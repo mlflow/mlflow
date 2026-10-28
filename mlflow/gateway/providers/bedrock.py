@@ -405,6 +405,7 @@ class AmazonBedrockProvider(BaseProvider):
         self, messages: list[dict[str, Any]], payload: dict[str, Any]
     ) -> dict[str, Any]:
         """Build kwargs for the Converse API call."""
+        guardrail_config = self._build_guardrail_config()
         system_prompts = []
         converse_messages = []
 
@@ -418,7 +419,15 @@ class AmazonBedrockProvider(BaseProvider):
             blocks = self._to_converse_cached_blocks(msg.get("content")) or [{"text": content}]
 
             if role == "system":
-                system_prompts.extend(blocks)
+                # Bedrock assesses a system prompt against the guardrail only when it is wrapped
+                # in ``guardContent``; a plain ``text`` block would let a caller smuggle input
+                # past the guardrail's checks by sending it with the system role.
+                system_prompts.extend(
+                    {"guardContent": {"text": {"text": block["text"]}}}
+                    if guardrail_config and "text" in block
+                    else block
+                    for block in blocks
+                )
             elif role == "assistant":
                 assistant_content = []
                 if tool_calls := msg.get("tool_calls"):
@@ -555,7 +564,7 @@ class AmazonBedrockProvider(BaseProvider):
             if bedrock_tools:
                 kwargs["toolConfig"] = {"tools": bedrock_tools}
 
-        if guardrail_config := self._build_guardrail_config():
+        if guardrail_config:
             kwargs["guardrailConfig"] = guardrail_config
 
         return kwargs
