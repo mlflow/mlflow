@@ -307,6 +307,7 @@ CREATE TABLE agent_plugin_versions (
 	ref VARCHAR(2048),
 	subpath VARCHAR(2048),
 	status VARCHAR(20) DEFAULT 'active'::character varying NOT NULL,
+	status_reason TEXT,
 	created_by VARCHAR(256),
 	last_updated_by VARCHAR(256),
 	created_at BIGINT NOT NULL,
@@ -437,15 +438,16 @@ CREATE TABLE logged_models (
 CREATE TABLE mcp_access_endpoints (
 	id VARCHAR(36) NOT NULL,
 	workspace VARCHAR(63) DEFAULT 'default'::character varying NOT NULL,
-	server_name VARCHAR(256) NOT NULL,
+	server_name VARCHAR(256),
 	server_version VARCHAR(128),
 	server_alias VARCHAR(256),
-	url VARCHAR(2048) NOT NULL,
-	transport_type VARCHAR(32) DEFAULT 'streamable-http'::character varying NOT NULL,
+	url VARCHAR(2048),
+	transport_type VARCHAR(32),
 	created_by VARCHAR(256),
 	last_updated_by VARCHAR(256),
 	created_at BIGINT NOT NULL,
 	last_updated_at BIGINT NOT NULL,
+	client_config JSON,
 	CONSTRAINT mcp_access_endpoints_pk PRIMARY KEY (id),
 	CONSTRAINT mcp_access_endpoints_server_fkey FOREIGN KEY(workspace, server_name) REFERENCES mcp_servers (workspace, name) ON DELETE CASCADE ON UPDATE CASCADE
 )
@@ -634,6 +636,7 @@ CREATE TABLE skill_versions (
 	last_updated_by VARCHAR(256),
 	created_at BIGINT NOT NULL,
 	last_updated_at BIGINT NOT NULL,
+	status_reason TEXT,
 	CONSTRAINT skill_versions_pk PRIMARY KEY (workspace, organization, name, version),
 	CONSTRAINT skill_versions_skill_fkey FOREIGN KEY(workspace, organization, name) REFERENCES skills (workspace, organization, name) ON DELETE CASCADE ON UPDATE CASCADE
 )
@@ -671,6 +674,18 @@ CREATE TABLE webhook_events (
 	action VARCHAR(50) NOT NULL,
 	CONSTRAINT webhook_event_pk PRIMARY KEY (webhook_id, entity, action),
 	CONSTRAINT webhook_events_webhook_id_fkey FOREIGN KEY(webhook_id) REFERENCES webhooks (webhook_id) ON DELETE CASCADE
+)
+
+
+CREATE TABLE agent_plugin_version_mcp_members (
+	plugin_workspace VARCHAR(63) DEFAULT 'default'::character varying NOT NULL,
+	plugin_organization VARCHAR(64) DEFAULT ''::character varying NOT NULL,
+	plugin_name VARCHAR(128) NOT NULL,
+	plugin_version VARCHAR(128) NOT NULL,
+	member_name VARCHAR(128) NOT NULL,
+	access_endpoint_id VARCHAR(36) NOT NULL,
+	CONSTRAINT agent_plugin_version_mcp_members_pk PRIMARY KEY (plugin_workspace, plugin_organization, plugin_name, plugin_version, member_name),
+	CONSTRAINT agent_plugin_version_mcp_members_plugin_fkey FOREIGN KEY(plugin_workspace, plugin_organization, plugin_name, plugin_version) REFERENCES agent_plugin_versions (workspace, organization, name, version) ON DELETE CASCADE ON UPDATE CASCADE
 )
 
 
