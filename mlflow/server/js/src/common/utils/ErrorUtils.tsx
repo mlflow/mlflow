@@ -13,6 +13,7 @@ class ErrorUtils {
     RUN_TRACKING: 'Run Tracking',
     MCP_REGISTRY: 'MCP Registry',
     SKILL_REGISTRY: 'Skill Registry',
+    AGENT_PLUGIN_REGISTRY: 'Agent Plugin Registry',
   };
 }
 

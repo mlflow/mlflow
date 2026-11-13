@@ -37,7 +37,7 @@ import { SkillPencilButton } from './SkillPencilButton';
 import { SkillTags } from './SkillTags';
 import { UseSkillInstructions } from './UseSkillInstructions';
 import { CopyButton } from '../../shared/building_blocks/CopyButton';
-import { flexRowStyles, inlineCodeStyles } from '../styles';
+import { flexRowStyles, inlineCodeStyles } from '../../common/styles/registry-styles';
 import Utils from '../../common/utils/Utils';
 
 const EDITABLE_STATUS_ORDER = [SkillStatus.DRAFT, SkillStatus.ACTIVE, SkillStatus.DEPRECATED];

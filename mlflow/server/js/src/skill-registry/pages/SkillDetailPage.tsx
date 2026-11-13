@@ -33,7 +33,7 @@ import {
   STATUS_TAG_COLOR,
   formatSkillStatusLabel,
 } from '../utils';
-import { headerIconStyles } from '../styles';
+import { headerIconStyles } from '../../common/styles/registry-styles';
 import { useSkillQuery } from '../hooks/useSkillQuery';
 import { useSkillVersionSelection } from '../hooks/useSkillVersionSelection';
 import { SkillIcon } from '../components/SkillIcon';

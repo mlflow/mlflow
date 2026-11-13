@@ -7,7 +7,7 @@ import { RegistryVersionList } from '../../common/components/RegistryVersionList
 import Utils from '../../common/utils/Utils';
 import type { SkillVersion } from '../types';
 import { formatSkillStatusLabel, STATUS_TAG_COLOR } from '../utils';
-import { flexColumnGapStyles, flexRowWrapStyles, tagListStyles } from '../styles';
+import { flexColumnGapStyles, flexRowWrapStyles, tagListStyles } from '../../common/styles/registry-styles';
 import { SkillLatestAliasTag } from './SkillLatestAliasTag';
 
 const SkillVersionSummary = ({ version, isLatest }: { version: SkillVersion; isLatest: boolean }) => {

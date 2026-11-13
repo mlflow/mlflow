@@ -23,7 +23,7 @@ import { SkillListTable } from '../components/SkillListTable';
 import { SkillListFilters } from '../components/SkillListFilters';
 import { SkillRegistryBetaTag } from '../components/SkillRegistryBetaTag';
 import { RegisterSkillModal } from '../components/RegisterSkillModal';
-import { flexColumnContainerStyles, headerIconStyles } from '../styles';
+import { flexColumnContainerStyles, headerIconStyles } from '../../common/styles/registry-styles';
 import SkillRegistryRoutes from '../routes';
 import { hasSkillCatalogFilters } from '../utils';
 import type { SkillSourceType } from '../types';

@@ -1,7 +1,7 @@
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { useIntl } from 'react-intl';
 import { AliasTag } from '../../common/components/AliasTag';
-import { tagListStyles } from '../styles';
+import { tagListStyles } from '../../common/styles/registry-styles';
 import { SkillLatestAliasTag } from './SkillLatestAliasTag';
 import { SkillPencilButton } from './SkillPencilButton';
 
