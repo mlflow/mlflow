@@ -208,11 +208,7 @@ class WorkspaceAwareSqlAlchemyStore(WorkspaceAwareMixin, SqlAlchemyStore):
             return query.filter(model.workspace == workspace)
 
         if model in (SqlAgentPluginVersionMember, SqlAgentPluginVersionMCPMember):
-            # Members carry their workspace as ``plugin_workspace``, not ``workspace``
-            # (the skill member table shares it with its skill_versions FK). Pre-wired so
-            # the store layer's future direct membership queries are workspace-scoped;
-            # not exercised yet (members are otherwise reached through their scoped
-            # parent version).
+            # These tables carry their workspace as ``plugin_workspace``, not ``workspace``
             return query.filter(model.plugin_workspace == workspace)
 
         return query
