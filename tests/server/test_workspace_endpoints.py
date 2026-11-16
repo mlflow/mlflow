@@ -7,7 +7,14 @@ import pytest
 from flask import Flask
 
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
+from mlflow.exceptions import MlflowException
+from mlflow.server import handlers
 from mlflow.server.handlers import get_endpoints
+from mlflow.store.tracing.registry import TraceStoreRegistry
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.tracking._tracking_service.registry import _build_tracking_store
+
+from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import MemoryTraceStore
 
 
 @pytest.fixture(autouse=True)
@@ -458,7 +465,8 @@ def test_update_workspace_rejects_trace_archival_retention_longer_than_32_chars(
     mock_workspace_store.update_workspace.assert_not_called()
 
 
-def test_delete_workspace_endpoint(app, mock_workspace_store):
+def test_delete_workspace_endpoint(app, mock_workspace_store, mock_tracking_store):
+    mock_tracking_store.supports_trace_stores.return_value = False
     with app.test_client() as client:
         response = client.delete("/api/3.0/mlflow/workspaces/team-e")
 
@@ -466,6 +474,73 @@ def test_delete_workspace_endpoint(app, mock_workspace_store):
     mock_workspace_store.delete_workspace.assert_called_once_with(
         "team-e", mode=WorkspaceDeletionMode.RESTRICT
     )
+    mock_tracking_store.before_workspace_deleted.assert_not_called()
+
+
+@pytest.mark.parametrize("trace_uri", [None, "test://host/traces"], ids=["default", "explicit"])
+@pytest.mark.parametrize(
+    ("mode", "status"),
+    [
+        (WorkspaceDeletionMode.RESTRICT, 400),
+        (WorkspaceDeletionMode.SET_DEFAULT, 400),
+        (WorkspaceDeletionMode.CASCADE, 204),
+    ],
+)
+def test_backend_workspace_hooks_run_through_host(
+    app, mock_workspace_store, monkeypatch, db_uri, tmp_path, mode, status, trace_uri
+):
+    registry = TraceStoreRegistry()
+    backend = MemoryTraceStore()
+    if trace_uri is None:
+        monkeypatch.delenv("MLFLOW_TRACE_STORE_URI", raising=False)
+        registry.register("sqlite", lambda uri: backend)
+    else:
+        monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", trace_uri)
+        registry.register("test", lambda uri: backend)
+    monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", registry)
+    monkeypatch.setattr(handlers, "_tracking_store", None)
+    store = handlers._get_tracking_store(db_uri, tmp_path.as_uri())
+    backend.traces["tr-orphan"] = ("team-e", mock.Mock())
+    try:
+        with app.test_client() as client:
+            response = client.delete(f"/api/3.0/mlflow/workspaces/team-e?mode={mode.value}")
+        assert response.status_code == status
+        if status == 204:
+            mock_workspace_store.delete_workspace.assert_called_once_with("team-e", mode=mode)
+            assert backend.traces == {}
+        else:
+            mock_workspace_store.delete_workspace.assert_not_called()
+            assert len(backend.traces) == 1
+    finally:
+        store._dispose_engine()
+
+
+def test_backend_workspace_cleanup_failure_is_logged_after_provider_success(
+    app, mock_workspace_store, monkeypatch, db_uri, tmp_path, caplog
+):
+    monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", "test://host/traces")
+    backend = MemoryTraceStore()
+    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
+    try:
+        with (
+            mock.patch(
+                "mlflow.server.handlers._get_tracking_store", return_value=store
+            ) as get_store,
+            mock.patch.object(
+                backend, "on_workspace_deleted", side_effect=MlflowException("cleanup failed")
+            ) as hook,
+        ):
+            with app.test_client() as client:
+                response = client.delete("/api/3.0/mlflow/workspaces/team-e?mode=CASCADE")
+        assert response.status_code == 204
+        get_store.assert_called_once()
+        hook.assert_called_once_with("team-e")
+        mock_workspace_store.delete_workspace.assert_called_once_with(
+            "team-e", mode=WorkspaceDeletionMode.CASCADE
+        )
+        assert "cleanup failed" in caplog.text
+    finally:
+        store._dispose_engine()
 
 
 def test_delete_default_workspace_rejected_by_validation(app, mock_workspace_store):
