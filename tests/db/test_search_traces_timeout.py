@@ -20,6 +20,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import DEADLINE_EXCEEDED, ErrorCode
 from mlflow.store.db.db_types import MYSQL, POSTGRES
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.tracking._tracking_service.registry import _build_tracking_store
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -33,7 +34,7 @@ _SLEEP_CONDITIONS = {
 def store(tmp_path: Path):
     artifact_uri = tmp_path / "artifacts"
     artifact_uri.mkdir()
-    store = SqlAlchemyStore(MLFLOW_TRACKING_URI.get(), artifact_uri.as_uri())
+    store = _build_tracking_store(SqlAlchemyStore, MLFLOW_TRACKING_URI.get(), artifact_uri.as_uri())
     try:
         yield store
     finally:
@@ -56,13 +57,13 @@ def experiment_id(store: SqlAlchemyStore) -> str:
 
 
 def _search_with_sleep(store: SqlAlchemyStore, experiment_id: str):
-    apply_filters = store._apply_trace_filter_clauses
+    apply_filters = store.trace_store._apply_trace_filter_clauses
 
     def apply_filters_with_sleep(stmt, *args):
         return apply_filters(stmt, *args).filter(sql.text(_SLEEP_CONDITIONS[store.db_type]))
 
     with mock.patch.object(
-        store, "_apply_trace_filter_clauses", side_effect=apply_filters_with_sleep
+        store.trace_store, "_apply_trace_filter_clauses", side_effect=apply_filters_with_sleep
     ) as mock_apply_filters:
         try:
             return store.search_traces(locations=[experiment_id])
