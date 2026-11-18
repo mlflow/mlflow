@@ -657,6 +657,18 @@ def test_otlp_ingested_attribute_is_not_double_encoded(value: Any, expected: str
     assert span.to_dict()["attributes"]["key"] == expected
 
 
+@pytest.mark.parametrize("key", ["custom.version", SpanAttributeKey.MCP_SERVER_VERSION])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("1", "1"), ("null", "null"), ("[]", []), ('"quoted"', "quoted")],
+)
+def test_otlp_json_strings_remain_raw_for_mcp_versions(key, value, expected):
+    span = create_otlp_ingested_span({key: value})
+    assert span.get_attribute(key) == (
+        value if key == SpanAttributeKey.MCP_SERVER_VERSION else expected
+    )
+
+
 @pytest.mark.parametrize(
     ("translator", "model_value"),
     [
