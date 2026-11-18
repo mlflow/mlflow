@@ -34,11 +34,13 @@ from mlflow.entities.assessment import (
 )
 from mlflow.entities.entity_type import EntityAssociationType
 from mlflow.entities.lifecycle_stage import LifecycleStage
+from mlflow.entities.mcp_server import validate_mcp_server_name
 from mlflow.entities.span import LazySpan, SpanType
 from mlflow.entities.span_status import SpanStatusCode
 from mlflow.entities.trace import Span
 from mlflow.entities.trace_info_v2 import TraceInfoV2
 from mlflow.entities.trace_location import TraceLocation
+from mlflow.entities.trace_mcp_server_link import MCPServerSpanObservation
 from mlflow.entities.trace_metrics import (
     MetricAggregation,
     MetricDataPoint,
@@ -82,6 +84,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlExperiment,
     SqlExperimentTag,
     SqlSpan,
+    SqlSpanMCPServerLink,
     SqlTraceInfo,
     SqlTraceMetadata,
     SqlTraceTag,
@@ -743,6 +746,78 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     RESOURCE_DOES_NOT_EXIST,
                 )
             return _build_trace_infos_from_rows(session, [trace_row])[0]
+
+    @staticmethod
+    def _upsert_span_mcp_server_links(
+        session: Session,
+        workspace: str,
+        links_by_trace: dict[str, list[MCPServerSpanObservation]],
+    ) -> None:
+        if not links_by_trace:
+            return
+        # PostgreSQL cannot update the same conflict key twice in a single INSERT.
+        observations = {
+            (trace_id, link.span_id, link.mcp_name): link
+            for trace_id, links in links_by_trace.items()
+            for link in links
+        }
+        _bulk_upsert(
+            session,
+            SqlSpanMCPServerLink,
+            [
+                {
+                    "trace_id": trace_id,
+                    "span_id": link.span_id,
+                    "mcp_workspace": workspace,
+                    "mcp_name": link.mcp_name,
+                    "mcp_version": link.mcp_version,
+                }
+                for (trace_id, _, _), link in observations.items()
+            ],
+        )
+
+    @staticmethod
+    def _delete_stale_span_mcp_server_links(
+        session: Session,
+        experiment_id: str,
+        observations_by_trace: dict[str, dict[str, MCPServerSpanObservation | None]],
+    ) -> None:
+        # All traces in a log_spans() batch belong to this experiment. Resolve its
+        # workspace inside the DELETE to avoid a separate query for plain spans.
+        workspace = (
+            session
+            .query(SqlExperiment.workspace)
+            .filter(SqlExperiment.experiment_id == int(experiment_id))
+            .scalar_subquery()
+        )
+        stale_filters = []
+        for trace_id, observations in observations_by_trace.items():
+            for span_id, observation in observations.items():
+                # Keep workspace in each OR branch so SQLite probes the trace/span
+                # primary key instead of scanning every link in the workspace.
+                stale_filter = and_(
+                    SqlSpanMCPServerLink.trace_id == trace_id,
+                    SqlSpanMCPServerLink.span_id == span_id,
+                    SqlSpanMCPServerLink.mcp_workspace == workspace,
+                )
+                if observation is not None:
+                    # Preserve the current identity's original creation timestamp.
+                    stale_filter = and_(
+                        stale_filter,
+                        SearchTraceUtils.get_sql_comparison_func("!=", session.bind.dialect.name)(
+                            SqlSpanMCPServerLink.mcp_name, observation.mcp_name
+                        ),
+                    )
+                stale_filters.append(stale_filter)
+
+        # Bound both the parameter count and expression depth across database dialects.
+        for batch in chunk_list(stale_filters, 100):
+            (
+                session
+                .query(SqlSpanMCPServerLink)
+                .filter(or_(*batch))
+                .delete(synchronize_session=False)
+            )
 
     def _get_sql_trace_info(
         self, session, trace_id, workspace=None, *, for_update=False
@@ -2342,6 +2417,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
 
         # Pre-compute per-trace aggregates outside the DB session (pure Python, no I/O)
         trace_aggregates: dict[str, _TraceAggregate] = {}
+        mcp_observations_by_trace: dict[str, dict[str, MCPServerSpanObservation | None]] = (
+            defaultdict(dict)
+        )
         all_span_rows = []
         for trace_id, trace_spans in spans_by_trace.items():
             min_start_ms = min(s.start_time_ns for s in trace_spans) // 1_000_000
@@ -2356,6 +2434,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             root_span_dict = None
             trace_tags_from_root_attr: dict[str, str] = {}
             for span in trace_spans:
+                mcp_observations_by_trace[trace_id][span.span_id] = _get_mcp_server_observation(
+                    span
+                )
                 span_dict = translate_span_when_storing(span)
                 span_cost = None
                 span_attributes = span_dict.get("attributes", {})
@@ -2659,6 +2740,29 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
 
             # --- Phase 3: Bulk upsert all spans ---
             _bulk_upsert(session, SqlSpan, all_span_rows)
+
+            self._delete_stale_span_mcp_server_links(
+                session=session,
+                experiment_id=location,
+                observations_by_trace={
+                    trace_id: mcp_observations_by_trace[trace_id]
+                    for trace_id in preexisting_trace_ids
+                },
+            )
+            links_by_trace = {
+                trace_id: links
+                for trace_id in all_trace_ids
+                if (
+                    links := [
+                        link
+                        for link in mcp_observations_by_trace[trace_id].values()
+                        if link is not None
+                    ]
+                )
+            }
+            if links_by_trace:
+                workspace = existing_traces[next(iter(links_by_trace))].experiment.workspace
+                self._upsert_span_mcp_server_links(session, workspace, links_by_trace)
 
             # --- Phase 4: Fetch trace finalization markers ---
             trace_ids_with_token_usage = {
@@ -4637,12 +4741,32 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
     span_filters = []
     run_id_filter = None
     span_start_time_lower_bound_ms = None
+    mcp_server_filters = []
 
     for clause in _parse_trace_filter(filter_string):
         key_type = clause.key_type
         key_name = clause.key
         value = clause.value
         comparator = clause.comparator.upper()
+
+        if SearchTraceUtils.is_mcp_server(key_type, key_name, comparator):
+            column = (
+                SqlSpanMCPServerLink.mcp_name
+                if key_name == "name"
+                else SqlSpanMCPServerLink.mcp_version
+            )
+            if key_name == "version" and dialect == MSSQL:
+                # BIN2 preserves Unicode identity; DATALENGTH also distinguishes trailing spaces.
+                version = sqlalchemy.literal(value, type_=column.type)
+                mcp_server_filters.extend([
+                    column.collate("Latin1_General_100_BIN2") == version,
+                    func.datalength(column) == func.datalength(version),
+                ])
+            else:
+                mcp_server_filters.append(
+                    SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(column, value)
+                )
+            continue
 
         # Check if this is an issue filter (stored in assessments table)
         # Note: Issue filters use the format 'issue.id = "issue-123"', which differs
@@ -4928,6 +5052,22 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                 session.query(entity).filter(key_filter, val_filter).subquery()
             )
 
+    if mcp_server_filters:
+        attribute_filters.append(
+            session
+            .query(SqlSpanMCPServerLink.trace_id)
+            .join(
+                SqlExperiment,
+                SqlExperiment.workspace == SqlSpanMCPServerLink.mcp_workspace,
+            )
+            .filter(
+                SqlSpanMCPServerLink.trace_id == SqlTraceInfo.request_id,
+                SqlExperiment.experiment_id == SqlTraceInfo.experiment_id,
+                *mcp_server_filters,
+            )
+            .exists()
+        )
+
     if span_attribute_filters:
         span_scope_filters = [SqlSpan.experiment_id == SqlTraceInfo.experiment_id]
         if span_start_time_lower_bound_ms is not None:
@@ -4956,6 +5096,31 @@ def _try_parse_json_string(value: str) -> str:
     except (json.JSONDecodeError, TypeError):
         return value
     return parsed if isinstance(parsed, str) else value
+
+
+def _get_mcp_server_observation(span: Span) -> MCPServerSpanObservation | None:
+    name = span.get_attribute(SpanAttributeKey.MCP_SERVER_NAME)
+    version = span.get_attribute(SpanAttributeKey.MCP_SERVER_VERSION)
+    if name is None and version is None:
+        return None
+    if not isinstance(name, str) or len(name) > 256:
+        _logger.warning("Skipping malformed MCP server name for span %s", span.span_id)
+        return None
+    try:
+        validate_mcp_server_name(name)
+    except MlflowException:
+        _logger.warning("Skipping malformed MCP server name for span %s", span.span_id)
+        return None
+    if version is not None and (
+        not isinstance(version, str)
+        or not version.strip()
+        or len(version) > 256
+        or "\x00" in version
+        or any(0xD800 <= ord(char) <= 0xDFFF for char in version)
+    ):
+        _logger.warning("Ignoring malformed MCP server version for span %s", span.span_id)
+        version = None
+    return MCPServerSpanObservation(span_id=span.span_id, mcp_name=name, mcp_version=version)
 
 
 def _span_aggregation_node(
