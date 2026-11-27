@@ -1553,6 +1553,27 @@ def test_sync_review_queue_to_dataset_skips_traces_it_cant_find(caplog):
     assert "Trace 'tr-1' in review queue 'rq1' wasn't found." in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("request_json", "inputs"),
+    [
+        ('{"question": "hi"}', {"question": "hi"}),
+        # How a trace stored in Unity Catalog comes back.
+        ('"{\\"question\\": \\"hi\\"}"', {"question": "hi"}),
+        ('"just text"', "just text"),
+    ],
+)
+def test_sync_review_queue_to_dataset_decodes_inputs(request_json, inputs):
+    trace = _synced_trace(request_json)
+    with (
+        mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
+        mock.patch(_GET_TRACE, return_value=trace),
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+    ):
+        sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    [records] = mock_get_dataset.return_value.merge_records.call_args.args
+    assert records[0]["inputs"] == inputs
+
+
 def test_sync_review_queue_to_dataset_with_no_traces_merges_nothing(caplog):
     with (
         mock.patch(_CALL, return_value=_items_page([_RECORD_ITEM])),

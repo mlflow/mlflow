@@ -1487,10 +1487,21 @@ def _queue_trace_ids(experiment_id: str, queue_id: str) -> tuple[list[str], int]
     return trace_ids, record_count
 
 
+def _trace_inputs(trace: Trace) -> Any:
+    inputs = json.loads(trace.data.request or "{}")
+    # A trace stored in Unity Catalog comes back with its inputs JSON-encoded twice.
+    if isinstance(inputs, str):
+        try:
+            inputs = json.loads(inputs)
+        except ValueError:
+            pass
+    return inputs
+
+
 def _dataset_record(trace: Trace) -> dict[str, Any]:
     # The record `LabelingSession.sync` builds from a session's trace: its request as the
     # inputs, the trace's expectations, and the trace's creator as the source.
-    record: dict[str, Any] = {"inputs": json.loads(trace.data.request or "{}"), "trace": trace}
+    record: dict[str, Any] = {"inputs": _trace_inputs(trace), "trace": trace}
     user = trace.info.trace_metadata.get("reviewApp.userName") or trace.info.tags.get(MLFLOW_USER)
     if user:
         record["source_id"] = user
