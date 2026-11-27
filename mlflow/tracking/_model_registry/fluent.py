@@ -54,7 +54,7 @@ from mlflow.utils.env_pack import (
     pack_env_for_databricks_model_serving,
 )
 from mlflow.utils.logging_utils import eprint
-from mlflow.utils.uri import is_databricks_unity_catalog_uri
+from mlflow.utils.uri import is_databricks_unity_catalog_uri, is_databricks_uri
 
 _logger = logging.getLogger(__name__)
 
@@ -362,19 +362,23 @@ def _get_logged_models_from_run(source_run: Run, model_name: str) -> list[Logged
         model_name: Name of the model to retrieve.
     """
     client = MlflowClient()
+    run_id = source_run.info.run_id
+    filter_string = f"name = '{model_name}'"
+    # Ask the server for this run's models only, instead of every model of that name in the
+    # experiment. The run is still matched client-side below.
+    # TODO: Drop the Databricks exception once that backend supports filtering by 'source_run_id'
+    if not is_databricks_uri(client.tracking_uri):
+        filter_string += f" AND source_run_id = '{run_id}'"
     logged_models = []
     page_token = None
 
     while True:
         logged_models_page = client.search_logged_models(
             experiment_ids=[source_run.info.experiment_id],
-            # TODO: Filter by 'source_run_id' once Databricks backend supports it
-            filter_string=f"name = '{model_name}'",
+            filter_string=filter_string,
             page_token=page_token,
         )
-        logged_models.extend(
-            m for m in logged_models_page if m.source_run_id == source_run.info.run_id
-        )
+        logged_models.extend(m for m in logged_models_page if m.source_run_id == run_id)
         if not logged_models_page.token:
             break
         page_token = logged_models_page.token

@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import subprocess
@@ -17,8 +18,10 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
 )
+from mlflow.store.entities.paged_list import PagedList
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
-from mlflow.tracking._model_registry.fluent import _register_model
+from mlflow.tracking._model_registry.fluent import _get_logged_models_from_run, _register_model
+from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.utils.databricks_utils import DatabricksRuntimeVersion
 from mlflow.utils.env_pack import EnvPackConfig
 
@@ -34,6 +37,40 @@ def test_register_model_with_runs_uri():
     register_model(f"runs:/{run.info.run_id}/model", "Model 1")
     mv = MlflowClient().get_model_version("Model 1", "1")
     assert mv.name == "Model 1"
+
+
+def test_register_model_with_runs_uri_selects_the_model_of_that_run():
+    class TestModel(mlflow.pyfunc.PythonModel):
+        def predict(self, model_input):
+            return model_input
+
+    with mlflow.start_run():
+        mlflow.pyfunc.log_model(name="model", python_model=TestModel())
+    with mlflow.start_run() as run:
+        model_info = mlflow.pyfunc.log_model(name="model", python_model=TestModel())
+
+    mv = register_model(f"runs:/{run.info.run_id}/model", "Model 1")
+    assert mv.source == f"models:/{model_info.model_id}"
+
+
+@pytest.mark.parametrize("databricks", [False, True])
+def test_get_logged_models_from_run_filters_by_source_run_id(databricks):
+    with mlflow.start_run() as run:
+        pass
+    run_id = run.info.run_id
+    expected_filter = (
+        "name = 'model'" if databricks else f"name = 'model' AND source_run_id = '{run_id}'"
+    )
+    with (
+        _use_tracking_uri("databricks") if databricks else contextlib.nullcontext(),
+        mock.patch.object(
+            MlflowClient, "search_logged_models", return_value=PagedList([], token=None)
+        ) as mock_search,
+    ):
+        assert _get_logged_models_from_run(run, "model") == []
+    mock_search.assert_called_once_with(
+        experiment_ids=[run.info.experiment_id], filter_string=expected_filter, page_token=None
+    )
 
 
 def test_register_model_with_non_runs_uri():
