@@ -166,10 +166,6 @@ Run it like any other pytest suite. The whole session is recorded as a single ML
 
 The best inputs for new tests are the ones that already failed for real users. If your application [logs user feedback](/genai/tracing/collect-user-feedback) on its traces, for example a boolean `user_satisfaction` feedback, use [`mlflow.search_traces`](/genai/tracing/search-traces) to find the traces where users gave a thumbs-down and print their inputs:
 
-:::note
-Filtering on `feedback.*` requires a SQL-backed tracking store, such as the default `sqlite:///mlflow.db` or a tracking server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
-:::
-
 ```python
 import json
 
@@ -185,6 +181,10 @@ for trace in traces:
     print(json.loads(trace.data.request))
 # {'question': 'What are your support hours?'}
 ```
+
+:::note
+Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or a tracking server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
+:::
 
 Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"question": "What are your support hours?"}}]` in Step 2, and add scorers that check the behavior the user expected. Pinning the inputs in the test, instead of searching traces when the test runs, keeps the suite deterministic and the failure covered even after the original trace is deleted.
 
