@@ -112,7 +112,22 @@ Or enable it for a single run with `pytest -p mlflow.pytest.plugin`.
 
 Mark the test with `@mlflow.test`, call <APILink fn="mlflow.genai.evaluate" /> with your agent and the scorers that encode the behavior you care about, then assert on the result.
 
-Here `agent` is a `pytest` fixture you define that returns your application, so `agent.invoke` is the entrypoint MLflow calls for each input.
+Here `agent` is a `pytest` fixture you define that returns your application, so `agent.invoke` is the entrypoint MLflow calls for each input. Define it in a `conftest.py` next to your tests, replacing `SupportAgent` with your real application:
+
+```python
+# tests/regression/conftest.py
+import pytest
+
+
+class SupportAgent:
+    def invoke(self, question: str) -> str:
+        return "Our support hours are 9am to 5pm, Monday to Friday."
+
+
+@pytest.fixture
+def agent():
+    return SupportAgent()
+```
 
 ```python
 # tests/regression/test_support_agent.py
@@ -146,6 +161,28 @@ pytest tests/regression/test_support_agent.py
 Run it like any other pytest suite. The whole session is recorded as a single MLflow run. Open the **Evaluation runs** page in the MLflow UI and select the run to inspect each test case, including its conversation, trace, and per-assertion results.
 
 <ImageBox src="/images/mlflow-3/eval-monitor/regression-test-case-detail.png" alt="Regression test run detail showing a test case's conversation and per-assertion pass/fail results" width="100%" />
+
+## Turn a thumbs-down trace into a test
+
+The best inputs for new tests are the ones that already failed for real users. If your application [logs user feedback](/genai/tracing/collect-user-feedback) on its traces, for example a boolean `user_satisfaction` feedback, use [`mlflow.search_traces`](/genai/tracing/search-traces) to find the traces where users gave a thumbs-down and print their inputs:
+
+```python
+import json
+
+import mlflow
+
+mlflow.set_experiment("<your-app-experiment>")
+
+traces = mlflow.search_traces(
+    filter_string="feedback.user_satisfaction = 'false'",
+    return_type="list",
+)
+for trace in traces:
+    print(json.loads(trace.data.request))
+# {'question': 'What are your support hours?'}
+```
+
+Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"question": "What are your support hours?"}}]` in Step 2, and add scorers that check the behavior the user expected. Pinning the inputs in the test, instead of searching traces when the test runs, keeps the suite deterministic and the failure covered even after the original trace is deleted.
 
 ## Run the suite in parallel
 
