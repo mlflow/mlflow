@@ -6,9 +6,14 @@ import pytest
 from urllib3.util.retry import Retry
 
 from mlflow.entities.webhook import Webhook, WebhookAction, WebhookEntity, WebhookEvent
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import (
+    _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS,
+    MLFLOW_ENABLE_WORKSPACES,
+)
 from mlflow.store.model_registry.file_store import FileStore
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore
+from mlflow.store.model_registry.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.webhooks.delivery import (
     _create_webhook_session,
     _send_webhook_request,
@@ -212,3 +217,35 @@ def test_send_webhook_request_omits_workspace_when_disabled(
 
     actual_payload = json.loads(session.post.call_args.kwargs["data"].decode("utf-8"))
     assert "workspace" not in actual_payload
+
+
+def test_deliver_webhook_cache_is_workspace_scoped(
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    # Skip DNS resolution of the webhook hostnames
+    monkeypatch.setenv(_MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.name, "true")
+    monkeypatch.setattr("mlflow.webhooks.delivery._webhook_cache", None)
+    store = WorkspaceAwareSqlAlchemyStore(db_uri)
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            store.create_webhook(
+                name=f"{workspace}-hook",
+                url=f"https://{workspace}.example.com/hook",
+                events=[webhook_event],
+            )
+
+    with patch("mlflow.webhooks.delivery._webhook_delivery_executor") as mock_executor:
+        for workspace in ("team-a", "team-b"):
+            with WorkspaceContext(workspace):
+                deliver_webhook(event=webhook_event, payload=webhook_payload, store=store)
+
+    delivered = [c.args[1] for c in mock_executor.submit.call_args_list]
+    assert [(w.workspace, w.url) for w in delivered] == [
+        ("team-a", "https://team-a.example.com/hook"),
+        ("team-b", "https://team-b.example.com/hook"),
+    ]
+    store.engine.dispose()
