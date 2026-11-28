@@ -222,7 +222,7 @@ def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[_WebhookCacheKey,
         with _webhook_cache_lock:
             # Check again in case another thread just created it
             if _webhook_cache is None:
-                # Max size of 1000 should be enough for event types across workspaces
+                # Bounded by (workspace, event) keys; on eviction, lookups fall back to the store
                 _webhook_cache = TTLCache(maxsize=1000, ttl=ttl_seconds)
 
     return _webhook_cache

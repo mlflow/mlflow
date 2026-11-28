@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -33,6 +34,13 @@ def sql_store(tmp_path: Path) -> SqlAlchemyStore:
     db_file = tmp_path / "test.db"
     db_uri = f"sqlite:///{db_file}"
     return SqlAlchemyStore(db_uri)
+
+
+@pytest.fixture
+def workspace_store(db_uri: str) -> Iterator[WorkspaceAwareSqlAlchemyStore]:
+    store = WorkspaceAwareSqlAlchemyStore(db_uri)
+    yield store
+    store.engine.dispose()
 
 
 @pytest.fixture
@@ -220,7 +228,7 @@ def test_send_webhook_request_omits_workspace_when_disabled(
 
 
 def test_deliver_webhook_cache_is_workspace_scoped(
-    db_uri: str,
+    workspace_store: WorkspaceAwareSqlAlchemyStore,
     monkeypatch: pytest.MonkeyPatch,
     webhook_event: WebhookEvent,
     webhook_payload: dict[str, str],
@@ -229,10 +237,9 @@ def test_deliver_webhook_cache_is_workspace_scoped(
     # Skip DNS resolution of the webhook hostnames
     monkeypatch.setenv(_MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.name, "true")
     monkeypatch.setattr("mlflow.webhooks.delivery._webhook_cache", None)
-    store = WorkspaceAwareSqlAlchemyStore(db_uri)
     for workspace in ("team-a", "team-b"):
         with WorkspaceContext(workspace):
-            store.create_webhook(
+            workspace_store.create_webhook(
                 name=f"{workspace}-hook",
                 url=f"https://{workspace}.example.com/hook",
                 events=[webhook_event],
@@ -241,11 +248,10 @@ def test_deliver_webhook_cache_is_workspace_scoped(
     with patch("mlflow.webhooks.delivery._webhook_delivery_executor") as mock_executor:
         for workspace in ("team-a", "team-b"):
             with WorkspaceContext(workspace):
-                deliver_webhook(event=webhook_event, payload=webhook_payload, store=store)
+                deliver_webhook(event=webhook_event, payload=webhook_payload, store=workspace_store)
 
     delivered = [c.args[1] for c in mock_executor.submit.call_args_list]
     assert [(w.workspace, w.url) for w in delivered] == [
         ("team-a", "https://team-a.example.com/hook"),
         ("team-b", "https://team-b.example.com/hook"),
     ]
-    store.engine.dispose()
