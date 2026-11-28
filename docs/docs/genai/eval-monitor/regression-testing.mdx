@@ -166,6 +166,10 @@ Run it like any other pytest suite. The whole session is recorded as a single ML
 
 The best inputs for new tests are the ones that already failed for real users. If your application [logs user feedback](/genai/tracing/collect-user-feedback) on its traces, for example a boolean `user_satisfaction` feedback, use [`mlflow.search_traces`](/genai/tracing/search-traces) to find the traces where users gave a thumbs-down and print their inputs:
 
+:::note
+Filtering on `feedback.*` requires a SQL-backed tracking store, such as the default `sqlite:///mlflow.db` or a tracking server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
+:::
+
 ```python
 import json
 
@@ -188,14 +192,14 @@ Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"ques
 
 Agent tests are slow: each one runs your real agent and its LLM-judge scorers. `pytest` runs tests sequentially by default, so even a modest suite quickly adds up to minutes. [pytest-xdist](https://pytest-xdist.readthedocs.io/) spreads the tests across worker processes to cut that down.
 
-First, install it and add a hook to your `conftest.py` so every worker reports to a single MLflow run. Without this hook, each worker records its own run and your results scatter across one run per worker:
+First, install it and add a hook to the `conftest.py` at the root of your project so every worker reports to a single MLflow run. Without this hook, each worker records its own run and your results scatter across one run per worker:
 
 ```bash
 pip install pytest-xdist
 ```
 
 ```python
-# conftest.py
+# conftest.py (project root)
 import os
 import mlflow
 
@@ -217,7 +221,7 @@ pytest -n 4           # fixed number of workers
 
 ## Running in CI
 
-Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent tracking server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the `conftest.py` from the previous section to keep all results on one run.
+Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent tracking server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the root `conftest.py` hook from the previous section to keep all results on one run.
 
 ```yaml
 # .github/workflows/agent-regression.yml
