@@ -35,10 +35,15 @@ from mlflow.genai.databricks.review_queues.entities import (
 )
 from mlflow.genai.labeling import stores as labeling_stores
 from mlflow.genai.labeling.labeling import LabelingSession
-from mlflow.protos.databricks_pb2 import INVALID_STATE, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    INVALID_STATE,
+    NOT_FOUND,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.tracing.fluent import get_trace
-from mlflow.tracing.utils import parse_trace_id_v4
+from mlflow.tracing.client import TracingClient
+from mlflow.tracing.utils import construct_trace_id_v4, parse_trace_id_v4
 from mlflow.utils.annotations import experimental
 from mlflow.utils.mlflow_tags import MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH
 
@@ -944,11 +949,7 @@ def _check_trace_experiments(experiment_id: str, traces: list[Trace]) -> None:
                 )
     if not in_uc:
         return
-    experiment = _client.call_api(
-        "GET", "/api/2.0/mlflow/experiments/get", params={"experiment_id": experiment_id}
-    ).get("experiment", {})
-    tags = {tag.get("key"): tag.get("value") for tag in experiment.get("tags", [])}
-    experiment_location = tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH)
+    experiment_location = _experiment_trace_location(experiment_id)
     for trace in in_uc:
         location, _ = parse_trace_id_v4(trace.info.trace_id)
         if location != experiment_location:
@@ -961,6 +962,26 @@ def _check_trace_experiments(experiment_id: str, traces: list[Trace]) -> None:
                 f"Trace {trace.info.trace_id!r} is stored in {location!r}, but a review queue "
                 f"can only hold traces from its own experiment, {experiment_id!r}, {stores}."
             )
+
+
+def _experiment_trace_location(experiment_id: str) -> str | None:
+    """Where the experiment stores its traces in Unity Catalog, if it does."""
+    experiment = _client.call_api(
+        "GET", "/api/2.0/mlflow/experiments/get", params={"experiment_id": experiment_id}
+    ).get("experiment", {})
+    tags = {tag.get("key"): tag.get("value") for tag in experiment.get("tags", [])}
+    return tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH)
+
+
+def _fetch_trace(trace_id: str) -> Trace | None:
+    # Fetch by the ID as given: `mlflow.get_trace` would give a plain ID the Unity Catalog
+    # location of the active experiment, which needn't be the experiment the trace is in.
+    try:
+        return TracingClient().get_trace(trace_id)
+    except MlflowException as e:
+        if e.error_code in (ErrorCode.Name(NOT_FOUND), ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)):
+            return None
+        raise
 
 
 def _dataset_id_from_name(name: str) -> str:
@@ -991,10 +1012,19 @@ def _add_session_items(
     dataset_record_ids: list[str] | None,
 ) -> None:
     if trace_ids:
-        # The labeling SDK takes traces, not IDs, so fetch them all before adding any.
+        # The labeling SDK takes traces, not IDs, so fetch them all before adding any. A plain
+        # ID of a trace stored in Unity Catalog is looked up where the session's experiment
+        # stores its traces, as a queue's server does.
+        plain = {t for t in trace_ids if not t.startswith("tr-") and not parse_trace_id_v4(t)[0]}
+        location = _experiment_trace_location(session.experiment_id) if plain else None
         fetched = []
         for trace_id in trace_ids:
-            if (trace := get_trace(trace_id, silent=True)) is None:
+            full_id = (
+                construct_trace_id_v4(location, trace_id)
+                if location and trace_id in plain
+                else trace_id
+            )
+            if (trace := _fetch_trace(full_id)) is None:
                 raise MlflowException(
                     f"Trace {trace_id!r} was not found.", error_code=RESOURCE_DOES_NOT_EXIST
                 )
