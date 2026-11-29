@@ -738,7 +738,7 @@ def test_delete_records():
     mock_store.get_dataset.return_value = EvaluationDataset(
         dataset_id="dataset123",
         name="test_dataset",
-        digest="digest123",
+        digest="digest456",
         created_time=123456789,
         last_update_time=987654321,
         profile='{"num_records": 1}',
@@ -755,6 +755,7 @@ def test_delete_records():
     # Verify cache was cleared
     assert dataset._records is None
     mock_store.get_dataset.assert_called_once_with("dataset123")
+    assert dataset.digest == "digest456"
     assert dataset.profile == '{"num_records": 1}'
     assert dataset.last_update_time == 987654321
 
