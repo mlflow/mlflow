@@ -47,7 +47,6 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.tracing.client import TracingClient
-from mlflow.tracing.fluent import get_trace
 from mlflow.tracing.utils import construct_trace_id_v4, parse_trace_id_v4
 from mlflow.utils.annotations import experimental
 from mlflow.utils.mlflow_tags import (
@@ -1589,7 +1588,7 @@ def sync_review_queue_to_dataset(
         )
     records = []
     for trace_id in trace_ids:
-        if (trace := get_trace(trace_id, silent=True)) is None:
+        if (trace := _fetch_trace(trace_id)) is None:
             _logger.warning("Trace %r in review queue %r wasn't found.", trace_id, queue_id)
             continue
         records.append(_dataset_record(trace))

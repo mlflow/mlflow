@@ -1123,7 +1123,6 @@ def test_add_review_queue_items_session_keeps_the_labeling_sdks_grants(
     labeling_store.add_dataset_to_session.assert_called_once()
 
 
-_GET_TRACE = "mlflow.genai.databricks.review_queues.api.get_trace"
 _FETCH_TRACE = "mlflow.genai.databricks.review_queues.api._fetch_trace"
 _TRACING_CLIENT = "mlflow.genai.databricks.review_queues.api.TracingClient"
 
@@ -1507,12 +1506,14 @@ def test_sync_review_queue_to_dataset_copies_the_queues_traces(caplog):
             _CALL, side_effect=lambda m, p, params=None: pages[params["page_token"]]
         ) as mock_call,
         mock.patch(_CALL_API, return_value=_experiment_at("main.traces.pfx")),
-        mock.patch(_GET_TRACE, side_effect=lambda trace_id, silent: traces[trace_id]),
+        mock.patch(_FETCH_TRACE, side_effect=traces.get) as mock_fetch,
         mock.patch(_GET_DATASET) as mock_get_dataset,
         caplog.at_level(logging.INFO, logger="mlflow.genai.databricks.review_queues.api"),
     ):
         result = sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
     assert result is None
+    # The `tr-` trace keeps its ID even though the experiment stores traces in Unity Catalog.
+    assert [c.args[0] for c in mock_fetch.call_args_list] == list(traces)
     assert {c.args[1] for c in mock_call.call_args_list} == {items}
     mock_get_dataset.assert_called_once_with(name="main.evals.set_a")
     mock_get_dataset.return_value.merge_records.assert_called_once_with([
@@ -1541,7 +1542,7 @@ def test_sync_review_queue_to_dataset_skips_traces_it_cant_find(caplog):
             _CALL, return_value=_items_page([_trace_item_dict("tr-1"), _trace_item_dict("tr-2")])
         ),
         mock.patch(_CALL_API) as mock_call_api,
-        mock.patch(_GET_TRACE, side_effect=[None, found]),
+        mock.patch(_FETCH_TRACE, side_effect=[None, found]),
         mock.patch(_GET_DATASET) as mock_get_dataset,
         caplog.at_level(logging.INFO, logger="mlflow.genai.databricks.review_queues.api"),
     ):
@@ -1567,7 +1568,7 @@ def test_sync_review_queue_to_dataset_decodes_inputs(request_json, inputs):
     trace = _synced_trace(request_json)
     with (
         mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
-        mock.patch(_GET_TRACE, return_value=trace),
+        mock.patch(_FETCH_TRACE, return_value=trace),
         mock.patch(_GET_DATASET) as mock_get_dataset,
     ):
         sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
@@ -1587,7 +1588,7 @@ def test_sync_review_queue_to_dataset_keeps_the_newest_expectation_of_each_name(
     )
     with (
         mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
-        mock.patch(_GET_TRACE, return_value=trace),
+        mock.patch(_FETCH_TRACE, return_value=trace),
         mock.patch(_GET_DATASET) as mock_get_dataset,
     ):
         sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
