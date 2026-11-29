@@ -1529,19 +1529,21 @@ def sync_review_queue_to_dataset(
     dataset_name: str | None = None,
 ) -> None:
     """
-    Copy a queue's traces, with the expectations reviewers recorded on them, into an
+    Copy every trace in a queue, with the expectations reviewers recorded on it, into an
     evaluation dataset.
 
-    This does for a queue what :py:meth:`mlflow.genai.LabelingSession.sync` does for a
-    labeling session. Every trace in the queue becomes a record, whatever its review status:
-    its request as the inputs, the expectations on the trace, if any, and the trace's creator
-    as the source. The dataset merges records with the same inputs. Dataset records in the
-    queue are skipped, since reviewers' answers on them are already saved in their dataset; the
-    review queue UI's "Add to evaluation dataset" skips them too.
+    Every trace in the queue becomes a record, whatever its review status: its request as the
+    inputs, the expectations on the trace, if any, and the trace's creator as the source. A
+    trace nobody has reviewed yet becomes a record without expectations. The dataset merges
+    records with the same inputs. Dataset records in the queue are skipped, since reviewers'
+    answers on them are already saved in their dataset; the review queue UI's "Add to
+    evaluation dataset" skips them too.
 
     To sync a :py:class:`mlflow.genai.LabelingSession`, pass the session in place of
     ``experiment_id`` and ``queue_id``, and pass ``dataset_name`` by keyword. It's synced with
-    :py:meth:`mlflow.genai.LabelingSession.sync`, as it is today.
+    :py:meth:`mlflow.genai.LabelingSession.sync`, as it is today, which copies only the traces
+    the Review App recorded on the session's items, so it can copy fewer items than a queue
+    sync does.
 
     .. code-block:: python
 
