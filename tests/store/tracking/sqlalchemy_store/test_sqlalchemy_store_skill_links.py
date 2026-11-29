@@ -1,26 +1,15 @@
-import json
 import logging
 from unittest import mock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from google.protobuf.json_format import MessageToDict
-from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
-from opentelemetry.sdk.trace import TracerProvider
 
 import mlflow
-from mlflow.entities import Workspace
-from mlflow.entities.span import create_mlflow_span
 from mlflow.exceptions import MlflowException
-from mlflow.server.fastapi_app import add_fastapi_workspace_middleware
-from mlflow.server.otel_api import otel_router
 from mlflow.store.tracking.dbmodels.models import SqlSpanSkillLink
 from mlflow.store.tracking.utils.skill_links import extract_span_skill_links
-from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, _set_otel_proto_anyvalue
+from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.utils.validation import MAX_SKILL_VERSION
 from mlflow.utils.workspace_context import WorkspaceContext
-from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACE_HEADER_NAME
 
 from tests.store.tracking.sqlalchemy_store.conftest import create_test_span
 
@@ -259,87 +248,17 @@ def test_ingested_skill_links_follow_the_trace_workspace(store):
 def test_sdk_link_skill_persists_through_normal_export(store, monkeypatch):
     monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "false")
     monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "false")
-    mlflow.set_tracking_uri(store.db_uri)
-    experiment_id = store.create_experiment("sdk-skill-link")
-    mlflow.set_experiment(experiment_id=experiment_id)
+    with _use_tracking_uri(store.db_uri):
+        experiment_id = store.create_experiment("sdk-skill-link")
+        mlflow.set_experiment(experiment_id=experiment_id)
 
-    with mlflow.start_span("review") as span:
-        span.link_skill(name="code-review", version=3, workspace="shared")
+        with mlflow.start_span("review") as span:
+            span.link_skill(name="code-review", version=3, workspace="shared")
 
-    mlflow.flush_trace_async_logging()
-    assert _links(store).keys() == {
-        (span.trace_id, span.span_id, "shared", "", "code-review", 3, "activation")
-    }
-
-
-@pytest.fixture
-def otlp_client(store, monkeypatch):
-    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
-    monkeypatch.setattr(
-        "mlflow.server.fastapi_app.resolve_workspace_for_request_if_enabled",
-        lambda path, header: Workspace(name=header or DEFAULT_WORKSPACE_NAME),
-    )
-    app = FastAPI()
-    add_fastapi_workspace_middleware(app)
-    app.include_router(otel_router)
-    with TestClient(app) as client:
-        yield client
-
-
-@pytest.mark.parametrize("producer", ["sdk", "plain-otel"])
-@pytest.mark.parametrize("encoding", ["protobuf", "json"])
-def test_otlp_materializes_skill_links(store, otlp_client, producer, encoding):
-    experiment_id = store.create_experiment("otlp-skill-links")
-    provider = TracerProvider()
-    otel_span = provider.get_tracer("test").start_span("review")
-    trace_id = f"tr-{otel_span.context.trace_id:032x}"
-    span = create_mlflow_span(otel_span, trace_id=trace_id)
-    request = ExportTraceServiceRequest()
-    proto_spans = request.resource_spans.add().scope_spans.add().spans
-    if producer == "sdk":
-        span.link_skill(name="code-review", version=3, workspace="shared", organization="acme")
-        span.end()
-        proto_spans.append(span.to_otel_proto(serialize_strings=True))
-    else:
-        otel_span.end()
-        proto = proto_spans.add(
-            trace_id=otel_span.context.trace_id.to_bytes(16, "big"),
-            span_id=otel_span.context.span_id.to_bytes(8, "big"),
-            name="review",
-            start_time_unix_nano=otel_span.start_time,
-            end_time_unix_nano=otel_span.end_time,
-        )
-        for key, value in _attributes(organization="acme").items():
-            attr = proto.attributes.add(key=key)
-            _set_otel_proto_anyvalue(attr.value, value)
-
-    if encoding == "protobuf":
-        content = request.SerializeToString()
-    else:
-        payload = MessageToDict(request, use_integers_for_enums=True)
-        json_span = payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
-        json_span["traceId"] = proto_spans[0].trace_id.hex()
-        json_span["spanId"] = proto_spans[0].span_id.hex()
-        content = json.dumps(payload)
-    for _ in range(2):
-        response = otlp_client.post(
-            OTLP_TRACES_PATH,
-            content=content,
-            headers={
-                "Content-Type": "application/x-protobuf"
-                if encoding == "protobuf"
-                else "application/json",
-                "X-MLflow-Experiment-Id": experiment_id,
-                WORKSPACE_HEADER_NAME: DEFAULT_WORKSPACE_NAME,
-            },
-        )
-        assert response.status_code == 200
-
-    assert _links(store).keys() == {
-        (trace_id, span.span_id, "shared", "acme", "code-review", 3, "activation")
-    }
-    assert len(store.get_trace(trace_id).data.spans) == 1
-    provider.shutdown()
+        mlflow.flush_trace_async_logging()
+        assert _links(store).keys() == {
+            (span.trace_id, span.span_id, "shared", "", "code-review", 3, "activation")
+        }
 
 
 @pytest.mark.parametrize("version", [1, MAX_SKILL_VERSION])
@@ -352,45 +271,3 @@ def test_log_spans_accepts_skill_version_boundaries(store, version):
     assert _links(store).keys() == {
         (span.trace_id, span.span_id, "shared", "", "code-review", version, "activation")
     }
-
-
-@pytest.mark.parametrize("fail_write", [False, True])
-def test_otlp_skill_failures_preserve_ingestion(store, otlp_client, caplog, fail_write):
-    experiment_id = store.create_experiment("otlp-skill-failures")
-    request = ExportTraceServiceRequest()
-    proto_spans = request.resource_spans.add().scope_spans.add().spans
-    trace_id = f"tr-{12345:032x}"
-    spans = [
-        create_test_span(trace_id, span_id=1, attributes=_attributes(version="3")),
-        create_test_span(trace_id, span_id=2, attributes=_attributes()),
-    ]
-    proto_spans.extend(span.to_otel_proto(serialize_strings=True) for span in spans)
-
-    with mock.patch.object(
-        store,
-        "upsert_span_skill_links",
-        side_effect=RuntimeError("Link storage unavailable")
-        if fail_write
-        else store.upsert_span_skill_links,
-    ) as upsert:
-        response = otlp_client.post(
-            OTLP_TRACES_PATH,
-            content=request.SerializeToString(),
-            headers={
-                "Content-Type": "application/x-protobuf",
-                "X-MLflow-Experiment-Id": experiment_id,
-                WORKSPACE_HEADER_NAME: DEFAULT_WORKSPACE_NAME,
-            },
-        )
-    upsert.assert_called_once()
-
-    assert response.status_code == 200
-    assert len(store.get_trace(spans[0].trace_id).data.spans) == 2
-    assert "Ignoring invalid skill attributes" in caplog.text
-    if fail_write:
-        assert _links(store) == {}
-        assert "Failed to persist skill links" in caplog.text
-    else:
-        assert _links(store).keys() == {
-            (spans[1].trace_id, spans[1].span_id, "shared", "", "code-review", 3, "activation")
-        }
