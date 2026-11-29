@@ -147,6 +147,17 @@ MLFLOW_ENABLE_ASSISTANT_SANDBOX = _BooleanEnvironmentVariable(
 )
 
 #: **Experimental** — subject to change or removal in a future release.
+#: Enables the tracking server's ``/mcp`` endpoint (``mlflow server --enable-mcp``).
+#: (default: ``False``)
+MLFLOW_SERVER_ENABLE_MCP = _BooleanEnvironmentVariable("MLFLOW_SERVER_ENABLE_MCP", False)
+
+#: Additional request header names to forward from HTTP MCP calls to the tracking API,
+#: separated by commas. Authorization and X-MLFLOW-WORKSPACE are forwarded by default.
+MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS = _EnvironmentVariable(
+    "MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS", str, ""
+)
+
+#: **Experimental** — subject to change or removal in a future release.
 #: Docker image used for server-side sandboxed execution (e.g. the assistant ``Bash`` sandbox).
 #: The image must have Python and MLflow installed. If the image is not present locally, a
 #: minimal one is built on first use, with the server's Python version and MLflow version. MLflow
