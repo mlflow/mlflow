@@ -251,6 +251,8 @@ def test_ingested_skill_links_follow_the_trace_workspace(store):
 def test_sdk_link_skill_persists_through_normal_export(store, monkeypatch):
     monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "false")
     monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "false")
+    # _use_tracking_uri restores the global override, but can unset CI's environment-only URI.
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", store.db_uri)
     with _use_tracking_uri(store.db_uri):
         experiment_id = store.create_experiment("sdk-skill-link")
         mlflow.set_experiment(experiment_id=experiment_id)
