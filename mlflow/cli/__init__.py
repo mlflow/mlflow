@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 import json
 import logging
 import os
@@ -26,6 +27,7 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_EXPERIMENT_NAME,
+    MLFLOW_SERVER_ENABLE_MCP,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
     MLFLOW_WORKSPACE,
     MLFLOW_WORKSPACE_STORE_URI,
@@ -551,6 +553,12 @@ def _validate_static_prefix(ctx, param, value):
     help="Enable backwards compatible workspaces mode for logical isolation of experiments, "
     + "registered models, and prompts.",
 )
+@click.option(
+    "--enable-mcp",
+    is_flag=True,
+    default=MLFLOW_SERVER_ENABLE_MCP.get,
+    help="Serve tracking tools at /mcp over Streamable HTTP. Requires uvicorn and mlflow[mcp].",
+)
 def server(
     ctx,
     backend_store_uri,
@@ -580,6 +588,7 @@ def server(
     secrets_cache_max_size,
     workspace_store_uri,
     enable_workspaces,
+    enable_mcp,
 ):
     """Run the MLflow tracking server (UI + REST API).
 
@@ -627,6 +636,15 @@ def server(
             )
 
         uvicorn_opts = "--reload --log-level debug"
+
+    if enable_mcp:
+        if gunicorn_opts is not None or waitress_opts is not None or artifacts_only:
+            raise click.UsageError(
+                "--enable-mcp requires the default uvicorn tracking server; it cannot be "
+                "combined with --gunicorn-opts, --waitress-opts, or --artifacts-only."
+            )
+        if importlib.util.find_spec("fastmcp") is None:
+            raise click.UsageError("--enable-mcp requires `pip install 'mlflow[mcp]'`.")
 
     _validate_server_args(
         ctx=ctx,
@@ -708,6 +726,7 @@ def server(
     # Keep environment flag in sync with the resolved boolean so server-side gating
     # (which reads MLFLOW_ENABLE_WORKSPACES.get()) has a single source of truth.
     os.environ[MLFLOW_ENABLE_WORKSPACES.name] = "true" if enable_workspaces else "false"
+    os.environ[MLFLOW_SERVER_ENABLE_MCP.name] = "true" if enable_mcp else "false"
     if enable_workspaces and workspace_store_uri:
         os.environ[MLFLOW_WORKSPACE_STORE_URI.name] = workspace_store_uri
     elif workspace_store_uri:

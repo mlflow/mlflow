@@ -932,6 +932,21 @@ def _store_supports_trace_archival(store: AbstractTrackingStore) -> bool:
     return bool(getattr(store, "supports_trace_archival", False))
 
 
+def is_trace_archival_enabled(store: AbstractTrackingStore | None = None) -> bool:
+    try:
+        config = get_trace_archival_server_config()
+    except Exception:
+        _logger.warning(
+            "Failed to load trace archival config; reporting it disabled.", exc_info=True
+        )
+        return False
+    return bool(
+        config
+        and config.enabled
+        and _store_supports_trace_archival(store if store is not None else _get_tracking_store())
+    )
+
+
 def _verify_tracking_store_workspace_support(tracking_store: AbstractTrackingStore) -> None:
     if not _store_supports_workspaces(tracking_store):
         raise MlflowException(
@@ -8117,7 +8132,7 @@ def _update_endpoint_guardrail_config():
     return _wrap_response(response_message)
 
 
-def build_server_info_payload() -> dict[str, Any]:
+def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str, Any]:
     # This JSON is returned with no login, including when basic auth is on.
     # Clients use it to learn how the server is set up before they authenticate.
     # Do not add secrets, credentials, tenant data, or internal addresses.
@@ -8151,20 +8166,7 @@ def build_server_info_payload() -> dict[str, Any]:
         trace_archival_enabled = False
     else:
         store = _get_tracking_store()
-        try:
-            trace_archival_config = get_trace_archival_server_config()
-        except Exception:
-            _logger.warning(
-                "Failed to load trace archival config while serving server-info; "
-                + "defaulting to disabled.",
-                exc_info=True,
-            )
-            trace_archival_config = None
-        trace_archival_enabled = bool(
-            trace_archival_config
-            and trace_archival_config.enabled
-            and _store_supports_trace_archival(store)
-        )
+        trace_archival_enabled = is_trace_archival_enabled(store)
 
         if isinstance(store, FileStore):
             store_type = "FileStore"
@@ -8229,6 +8231,7 @@ def build_server_info_payload() -> dict[str, Any]:
         SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED: presigned_transfers_supported,
         SERVER_INFO_FEATURES_ENABLED: {
             "gateway": MLFLOW_ENABLE_AI_GATEWAY.get(),
+            "tracking_mcp": tracking_mcp_enabled,
             "scheduled_issue_detection": scheduled_issue_detection_enabled,
         },
         SERVER_INFO_TRACKING_AUTH: MLFLOW_SERVER_INFO_TRACKING_AUTH.get() or "",

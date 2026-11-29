@@ -154,6 +154,17 @@ def test_filter_json_by_fields_missing_paths():
     assert filtered == {}
 
 
+def test_wildcards_preserve_literal_keys():
+    data = {
+        "info": {"tags": {"mlflow.traceName": "answer", "2026": "tag"}},
+        "data": {"spans": [{"attributes": {"llm.model.name": "model", "0": "attribute"}}]},
+    }
+    assert filter_json_by_fields(data, ["info.tags.*", "data.spans.*.attributes.*"]) == data
+    assert filter_json_by_fields(data, ["data.spans.0.attributes.0"]) == {
+        "data": {"spans": [{"attributes": {"0": "attribute"}}]}
+    }
+
+
 def test_filter_json_by_fields_partial_matches():
     data = {"info": {"trace_id": "tr-123", "state": "OK"}}
     filtered = filter_json_by_fields(data, ["info.trace_id", "info.nonexistent"])
