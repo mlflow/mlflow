@@ -1,0 +1,93 @@
+# Explicit skill links
+
+With a SQL-backed MLflow tracking server, ingested `mlflow.skill.*` attributes
+produce durable skill links. The declared skill does not need to exist in the
+registry. These examples use the existing tracing APIs.
+
+## MLflow SDK
+
+Set `MLFLOW_TRACKING_URI` to your tracking server and select an experiment:
+
+```python
+import mlflow
+
+mlflow.set_experiment("skill-link-example")
+
+with mlflow.start_span("review") as span:
+    span.link_skill(name="code-review", version=3, workspace="shared")
+
+mlflow.flush_trace_async_logging()
+```
+
+This records an activation of `shared/code-review/3` with an empty organization.
+The SDK emits the attributes; the server materializes the link after storing the
+trace.
+
+## Plain OpenTelemetry
+
+On a span exported to the tracking server's `/v1/traces` endpoint, set native
+OpenTelemetry attributes:
+
+```python
+span.set_attribute("mlflow.skill.workspace", "shared")
+span.set_attribute("mlflow.skill.organization", "acme")
+span.set_attribute("mlflow.skill.name", "code-review")
+span.set_attribute("mlflow.skill.version", 3)
+span.set_attribute("mlflow.skill.role", "usage")
+```
+
+Configure the exporter with `X-MLflow-Experiment-Id` for an existing experiment.
+For a server with workspaces enabled, also send `X-MLFLOW-WORKSPACE` for the
+experiment's workspace. This request workspace owns the trace and its links;
+`mlflow.skill.workspace` identifies the referenced skill's workspace.
+
+For example, save the following OTLP JSON as `skill-span.json`:
+
+```json
+{
+  "resourceSpans": [
+    {
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "0123456789abcdef0123456789abcdef",
+              "spanId": "0123456789abcdef",
+              "name": "review",
+              "startTimeUnixNano": "1806537600000000000",
+              "endTimeUnixNano": "1806537601000000000",
+              "attributes": [
+                { "key": "mlflow.skill.workspace", "value": { "stringValue": "shared" } },
+                { "key": "mlflow.skill.name", "value": { "stringValue": "code-review" } },
+                { "key": "mlflow.skill.version", "value": { "intValue": "3" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+```bash
+curl "$MLFLOW_TRACKING_URI/v1/traces" \
+  -H 'Content-Type: application/json' \
+  -H "X-MLflow-Experiment-Id: $MLFLOW_EXPERIMENT_ID" \
+  --data-binary @skill-span.json
+```
+
+Add your server's authentication and workspace headers when applicable. OTLP JSON
+encodes integer values as strings under `intValue`; `stringValue: "3"` is a string
+attribute and is rejected as a skill version.
+
+Workspace, name, and an integer version from 1 through 2147483647 are required.
+Organization defaults to `""`, and role defaults to `activation`; `usage` is also
+accepted. Invalid or incomplete declarations warn and skip the link while the
+trace and valid links in the same batch are retained. Link-storage failures also
+leave ingested traces intact; replaying the batch can retry the link writes.
+
+Replaying a valid observation preserves one link for each trace, span, skill
+workspace, organization, name, and version. If both roles are observed for that
+key, `activation` wins. This example covers ingestion and persistence; linked-skill
+fields in trace read/search responses are delivered separately.

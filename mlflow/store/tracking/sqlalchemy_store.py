@@ -203,6 +203,7 @@ from mlflow.store.tracking.skill_registry.sqlalchemy_mixin import (
     SqlAlchemySkillRegistryMixin,
 )
 from mlflow.store.tracking.sqlalchemy_store_upsert_utils import _bulk_upsert
+from mlflow.store.tracking.utils.skill_links import extract_span_skill_links
 from mlflow.store.tracking.utils.sql_trace_metrics_utils import (
     query_metrics,
     validate_query_trace_metrics_params,
@@ -6134,9 +6135,37 @@ class SqlAlchemyStore(
         """
         # Retry on DB deadlocks so a concurrent start_trace()/log_spans() race does not
         # drop metadata. Each attempt opens a fresh managed session.
-        return self._run_with_deadlock_retry(
+        logged_spans = self._run_with_deadlock_retry(
             self._log_spans_once, location, spans, tracking_uri=tracking_uri
         )
+        # The trace transaction must commit before link writes open their own sessions.
+        # Link failures must never roll back successfully ingested traces or spans.
+        self._log_span_skill_links(logged_spans)
+        return logged_spans
+
+    def _log_span_skill_links(self, spans: list[Span]) -> None:
+        links_by_trace: dict[str, list[SpanSkillLink]] = defaultdict(list)
+        for span in spans:
+            try:
+                if links := extract_span_skill_links(span):
+                    links_by_trace[span.trace_id].extend(links)
+            except Exception:
+                _logger.warning(
+                    "Failed to extract skill links from span %s of trace %s",
+                    span.span_id,
+                    span.trace_id,
+                    exc_info=_logger.isEnabledFor(logging.DEBUG),
+                )
+
+        for trace_id, links in links_by_trace.items():
+            try:
+                self.upsert_span_skill_links(trace_id, links)
+            except Exception:
+                _logger.warning(
+                    "Failed to persist skill links for trace %s",
+                    trace_id,
+                    exc_info=_logger.isEnabledFor(logging.DEBUG),
+                )
 
     def _log_spans_once(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
         if not spans:
