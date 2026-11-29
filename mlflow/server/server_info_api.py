@@ -3,7 +3,7 @@
 import functools
 
 import anyio
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from mlflow.exceptions import MlflowException
@@ -31,10 +31,13 @@ async def health() -> PlainTextResponse:
 
 @server_info_router.get("/api/3.0/mlflow/server-info")
 @server_info_router.get("/ajax-api/3.0/mlflow/server-info")
-async def get_server_info() -> Response:
+async def get_server_info(request: Request) -> Response:
     try:
         payload = await anyio.to_thread.run_sync(
-            build_server_info_payload,
+            functools.partial(
+                build_server_info_payload,
+                tracking_mcp_enabled=hasattr(request.app.state, "tracking_mcp"),
+            ),
             limiter=_get_server_info_limiter(),
         )
     except MlflowException as exc:

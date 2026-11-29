@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any, Mapping, Sequence
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
@@ -83,12 +84,14 @@ def _build_transport(
     headers: Mapping[str, str] | None,
     StreamableHttpTransport,
     SSETransport,
+    httpx_client_factory=None,
 ):
     header_dict = dict(headers) if headers else None
+    options = {"httpx_client_factory": httpx_client_factory} if httpx_client_factory else {}
     if transport_type == MCPRemoteTransportType.STREAMABLE_HTTP:
-        return StreamableHttpTransport(url=url, headers=header_dict)
+        return StreamableHttpTransport(url=url, headers=header_dict, **options)
     if transport_type == MCPRemoteTransportType.SSE:
-        return SSETransport(url=url, headers=header_dict)
+        return SSETransport(url=url, headers=header_dict, **options)
     raise MlflowException.invalid_parameter_value(
         f"Unsupported MCP transport for tool discovery: {transport_type!r}"
     )
@@ -99,10 +102,11 @@ async def _alist_tools(
     transport_type: MCPRemoteTransportType,
     headers: Mapping[str, str] | None,
     timeout_seconds: float,
+    httpx_client_factory=None,
 ) -> list[MCPTool]:
     Client, StreamableHttpTransport, SSETransport = _require_fastmcp()
     transport = _build_transport(
-        url, transport_type, headers, StreamableHttpTransport, SSETransport
+        url, transport_type, headers, StreamableHttpTransport, SSETransport, httpx_client_factory
     )
     # wait_for owns the advertised deadline; client budget is slightly larger
     # so a hung remote surfaces as "Timed out discovering" rather than a raw
@@ -133,13 +137,14 @@ def discover_mcp_tools(
     transport_type: MCPRemoteTransportType = MCPRemoteTransportType.STREAMABLE_HTTP,
     headers: Mapping[str, str] | None = None,
     timeout: float = DEFAULT_MCP_TOOL_DISCOVER_TIMEOUT_SECONDS,
+    httpx_client_factory: Callable | None = None,
 ) -> list[MCPTool]:
     """List tools from a deployed MCP server endpoint."""
     if timeout <= 0:
         raise MlflowException.invalid_parameter_value(f"timeout must be positive, got {timeout!r}")
     try:
         return _run_coro_sync(
-            _alist_tools(url, transport_type, headers, timeout),
+            _alist_tools(url, transport_type, headers, timeout, httpx_client_factory),
             timeout=timeout + _CLIENT_TIMEOUT_SLACK_SECONDS,
         )
     except MlflowException:
