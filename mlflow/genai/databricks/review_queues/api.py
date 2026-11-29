@@ -1108,18 +1108,24 @@ def add_review_queue_items(
         experiment_id: The experiment that owns the queue, or a labeling session.
         queue_id: The queue to attach to. Omit it for a labeling session.
         trace_ids: Trace IDs to attach, either ``tr-<id>`` or, for traces stored in
-            Unity Catalog, ``trace:/<location>/<id>``.
+            Unity Catalog, ``trace:/<location>/<id>``. Combines with ``traces`` and with
+            dataset records.
         dataset_id: Unity Catalog table ID of the dataset that owns ``dataset_record_ids``.
+            It only says which dataset the records are in: without ``dataset_record_ids`` it
+            attaches nothing. To attach every record in a dataset, pass its name with
+            ``dataset`` instead. Can't be combined with ``dataset``, and a labeling session
+            doesn't take it.
         dataset_record_ids: Dataset record IDs to attach. Requires ``dataset_id`` or
             ``dataset``.
         traces: Traces to attach, as :py:class:`mlflow.entities.Trace` objects, their JSON,
             or a pandas DataFrame with a ``trace`` column such as the result of
             :py:func:`mlflow.search_traces`. The same inputs as
             :py:meth:`mlflow.genai.LabelingSession.add_traces`. Each must be from the queue's
-            experiment.
+            experiment. Combines with ``trace_ids`` and with dataset records.
         dataset: The name of a dataset, i.e. its Unity Catalog table, in place of
             ``dataset_id``. Without ``dataset_record_ids``, every record in it is attached,
-            as :py:meth:`mlflow.genai.LabelingSession.add_dataset` does.
+            as :py:meth:`mlflow.genai.LabelingSession.add_dataset` does. Can't be combined
+            with ``dataset_id``.
 
     Returns:
         The resulting list of :py:class:`ReviewQueueItem`, or ``None`` for a labeling
