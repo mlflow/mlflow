@@ -4167,13 +4167,17 @@ def test_upsert_span_skill_links_role_conflicts(store_and_trace_info, roles, sin
         ("span_id", ""),
         ("span_id", "s" * 51),
         ("span_id", None),
+        pytest.param("span_id", "span\x00id", id="nul-span-id"),
         ("skill_workspace", ""),
         ("skill_workspace", "w" * 64),
+        pytest.param("skill_workspace", "sha\x00red", id="nul-workspace"),
         ("skill_organization", None),
         ("skill_organization", "o" * 65),
+        pytest.param("skill_organization", "ac\x00me", id="nul-organization"),
         ("skill_name", ""),
         ("skill_name", "n" * 129),
         ("skill_name", 1),
+        pytest.param("skill_name", "code\x00review", id="nul-name"),
         ("skill_version", 0),
         ("skill_version", -1),
         ("skill_version", True),
@@ -4222,7 +4226,9 @@ def test_upsert_span_skill_links_invalid_role_preserves_existing_links(store_and
     assert _stored_skill_links(store, trace.trace_id) == before
 
 
-@pytest.mark.parametrize("trace_id", ["", None, "t" * 51])
+@pytest.mark.parametrize(
+    "trace_id", ["", None, "t" * 51, pytest.param("tr-\x00", id="nul-trace-id")]
+)
 def test_upsert_span_skill_links_invalid_trace_id(store, trace_id):
     with pytest.raises(MlflowException, match="trace_id must be") as exc:
         store.upsert_span_skill_links(trace_id, [])

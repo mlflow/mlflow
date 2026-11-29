@@ -40,6 +40,9 @@ def _validate_string(name: str, value: object, max_length: int, allow_empty: boo
             f"{name} must be a {'possibly empty' if allow_empty else 'non-empty'} string "
             f"of at most {max_length} characters."
         )
+    # PostgreSQL cannot store NUL in text columns.
+    if "\x00" in value:
+        raise MlflowException.invalid_parameter_value(f"{name} must be free of NUL characters.")
 
 
 def _validate_span_skill_links(trace_id: str, links: list[SpanSkillLink]) -> None:

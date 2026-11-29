@@ -83,8 +83,9 @@ attribute and is rejected as a skill version.
 
 Workspace, name, and an integer version from 1 through 2147483647 are required.
 Organization defaults to `""`, and role defaults to `activation`; `usage` is also
-accepted. Invalid or incomplete declarations warn and skip the link while the
-trace and valid links in the same batch are retained. Link-storage failures also
+accepted. String coordinates cannot contain NUL characters. Invalid or incomplete
+declarations warn and skip the link while the trace and valid links in the same
+batch are retained. Link-storage failures also
 leave ingested traces intact; replaying the batch can retry the link writes.
 
 Replaying a valid observation preserves one link for each trace, span, skill

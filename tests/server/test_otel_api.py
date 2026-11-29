@@ -1282,13 +1282,24 @@ def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, 
 
 
 @pytest.mark.parametrize("fail_write", [False, True])
-def test_otlp_skill_failures_preserve_ingestion(skill_link_store, otlp_client, caplog, fail_write):
+@pytest.mark.parametrize(
+    "invalid_attributes",
+    [
+        pytest.param({"version": "3"}, id="string-version"),
+        pytest.param({"workspace": "sha\x00red"}, id="nul-workspace"),
+        pytest.param({"organization": "ac\x00me"}, id="nul-organization"),
+        pytest.param({"name": "code\x00review"}, id="nul-name"),
+    ],
+)
+def test_otlp_skill_failures_preserve_ingestion(
+    skill_link_store, otlp_client, caplog, fail_write, invalid_attributes
+):
     experiment_id = skill_link_store.create_experiment("otlp-skill-failures")
     request = ExportTraceServiceRequest()
     proto_spans = request.resource_spans.add().scope_spans.add().spans
     trace_id = f"tr-{12345:032x}"
     spans = [
-        create_test_span(trace_id, span_id=1, attributes=_skill_attributes(version="3")),
+        create_test_span(trace_id, span_id=1, attributes=_skill_attributes(**invalid_attributes)),
         create_test_span(trace_id, span_id=2, attributes=_skill_attributes()),
     ]
     proto_spans.extend(span.to_otel_proto(serialize_strings=True) for span in spans)
