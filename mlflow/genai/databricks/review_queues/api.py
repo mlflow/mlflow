@@ -403,7 +403,9 @@ def _unique_users(users: list[str]) -> list[str]:
     return list(dict.fromkeys(users))
 
 
-def _reject_queue_id_for_session(function: str, queue_id: Any, keyword: str | None) -> None:
+def _reject_queue_id_for_labeling_session(
+    function: str, queue_id: Any, keyword: str | None
+) -> None:
     # A session has no `queue_id`, so a second positional argument is a misplaced keyword,
     # e.g. `add_review_queue_member(session, "alice@example.com")`.
     if queue_id is not None:
@@ -430,7 +432,7 @@ def _current_labeling_session(session: LabelingSession) -> LabelingSession:
     )
 
 
-def _add_session_members(session: LabelingSession, users: list[str]) -> None:
+def _add_labeling_session_members(session: LabelingSession, users: list[str]) -> None:
     current = _current_labeling_session(session)
     if new_users := [u for u in users if u not in current.assigned_users]:
         current.set_assigned_users(current.assigned_users + new_users)
@@ -457,7 +459,7 @@ def _queues_only(function: Callable[_P, _R]) -> Callable[_P, _R]:
     return wrapper
 
 
-def _reject_grant_access_for_session(function: str, grant_access: bool) -> None:
+def _reject_grant_access_for_labeling_session(function: str, grant_access: bool) -> None:
     if not grant_access:
         raise MlflowException.invalid_parameter_value(
             f"`{function}` can't take `grant_access=False` with a `LabelingSession`: the labeling "
@@ -608,10 +610,10 @@ def add_review_queue_member(
         The added :py:class:`ReviewQueueMember`. For a labeling session, only ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("add_review_queue_member", queue_id, "user")
-        _reject_grant_access_for_session("add_review_queue_member", grant_access)
+        _reject_queue_id_for_labeling_session("add_review_queue_member", queue_id, "user")
+        _reject_grant_access_for_labeling_session("add_review_queue_member", grant_access)
         user = _require(user, "user")
-        _add_session_members(experiment_id, [user])
+        _add_labeling_session_members(experiment_id, [user])
         return ReviewQueueMember(user=user)
     queue_id = _require(queue_id, "queue_id")
     user = _require(user, "user")
@@ -653,7 +655,7 @@ def remove_review_queue_member(
         user: The reviewer to unassign.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("remove_review_queue_member", queue_id, "user")
+        _reject_queue_id_for_labeling_session("remove_review_queue_member", queue_id, "user")
         user = _require(user, "user")
         current = _current_labeling_session(experiment_id)
         if user in current.assigned_users:
@@ -704,7 +706,7 @@ def list_review_queue_members(
         ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("list_review_queue_members", queue_id, None)
+        _reject_queue_id_for_labeling_session("list_review_queue_members", queue_id, None)
         if max_results is not None or page_token is not None:
             raise MlflowException.invalid_parameter_value(
                 "`max_results` and `page_token` apply only to review queues. A labeling "
@@ -777,10 +779,10 @@ def add_review_queue_members(
         only ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("add_review_queue_members", queue_id, "users")
-        _reject_grant_access_for_session("add_review_queue_members", grant_access)
+        _reject_queue_id_for_labeling_session("add_review_queue_members", queue_id, "users")
+        _reject_grant_access_for_labeling_session("add_review_queue_members", grant_access)
         unique_users = _unique_users(_require(users, "users"))
-        _add_session_members(experiment_id, unique_users)
+        _add_labeling_session_members(experiment_id, unique_users)
         return [ReviewQueueMember(user=u) for u in unique_users]
     return _add_queue_members(
         experiment_id,
@@ -849,8 +851,8 @@ def set_review_queue_members(
         session, only ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("set_review_queue_members", queue_id, "users")
-        _reject_grant_access_for_session("set_review_queue_members", grant_access)
+        _reject_queue_id_for_labeling_session("set_review_queue_members", queue_id, "users")
+        _reject_grant_access_for_labeling_session("set_review_queue_members", grant_access)
         updated = experiment_id.set_assigned_users(_unique_users(_require(users, "users")))
         return [ReviewQueueMember(user=u) for u in updated.assigned_users]
 
@@ -1004,7 +1006,7 @@ def _dataset_record_ids(dataset_id: str) -> list[str]:
             return record_ids
 
 
-def _add_session_items(
+def _add_labeling_session_items(
     session: LabelingSession,
     trace_ids: list[str] | None,
     traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None",
@@ -1124,7 +1126,7 @@ def add_review_queue_items(
         session.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("add_review_queue_items", queue_id, None)
+        _reject_queue_id_for_labeling_session("add_review_queue_items", queue_id, None)
         if dataset_id is not None:
             raise MlflowException.invalid_parameter_value(
                 "A `LabelingSession` takes datasets by name: pass `dataset` instead of "
@@ -1138,7 +1140,7 @@ def add_review_queue_items(
             raise MlflowException.invalid_parameter_value(
                 "Specify `trace_ids`, `traces` or `dataset`."
             )
-        _add_session_items(experiment_id, trace_ids, traces, dataset, dataset_record_ids)
+        _add_labeling_session_items(experiment_id, trace_ids, traces, dataset, dataset_record_ids)
         return []
     queue_id = _require(queue_id, "queue_id")
     if dataset is not None and dataset_id is not None:
