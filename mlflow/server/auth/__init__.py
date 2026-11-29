@@ -1759,13 +1759,6 @@ def validate_can_create_prompt_optimization_job():
     )
     if endpoint_requirement is _OPTIMIZER_ENDPOINT_UNRESOLVED:
         return False
-    username = authenticate_request().username
-    # The handler logs the dataset as an input of the new run and the worker reads its records,
-    # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
-    if dataset_id := message.config.dataset_id:
-        experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
-        if not (experiment_ids and all(p.can_read for p in permissions)):
-            return False
     requirements = [
         Requirement(RESOURCE_TYPE_EXPERIMENT, experiment_id, "update"),
         # The handler creates a run in the experiment to track the optimization.
@@ -1784,7 +1777,15 @@ def validate_can_create_prompt_optimization_job():
     ]
     if endpoint_requirement is not None:
         requirements.append(endpoint_requirement)
-    return authorize(username, experiment, requirements)
+    username = authenticate_request().username
+    if not authorize(username, experiment, requirements):
+        return False
+    # The handler logs the dataset as an input of the new run and the worker reads its records,
+    # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
+    if dataset_id := message.config.dataset_id:
+        experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
+        return bool(experiment_ids) and all(p.can_read for p in permissions)
+    return True
 
 
 def validate_can_invoke_scorer():
@@ -5801,7 +5802,8 @@ def _experiment_permissions_for_dataset(dataset_id: str, username: str):
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
             return [], []
         raise
-    return experiment_ids, [_get_experiment_permission(eid, username) for eid in experiment_ids]
+    # A generator, so `all(...)` stops looking up grants at the first experiment that denies.
+    return experiment_ids, (_get_experiment_permission(eid, username) for eid in experiment_ids)
 
 
 def validate_can_read_dataset():
