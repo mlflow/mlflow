@@ -1003,7 +1003,7 @@ def test_add_review_queue_items_session_traces(labeling_store, traces):
     session = _session([])
     with mock.patch(_CALL) as mock_call:
         items = add_review_queue_items(session, traces=traces)
-    assert items == []
+    assert items is None
     mock_call.assert_not_called()
     [call] = labeling_store.add_traces_to_session.call_args_list
     assert call.args[0] is session

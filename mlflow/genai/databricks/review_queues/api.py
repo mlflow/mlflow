@@ -1060,7 +1060,7 @@ def add_review_queue_items(
     traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None" = None,
     dataset: str | None = None,
     dataset_record_ids: list[str] | None = None,
-) -> list[ReviewQueueItem]: ...
+) -> None: ...
 
 
 @experimental(version="3.17.1")
@@ -1073,7 +1073,7 @@ def add_review_queue_items(
     dataset_record_ids: list[str] | None = None,
     traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None" = None,
     dataset: str | None = None,
-) -> list[ReviewQueueItem]:
+) -> list[ReviewQueueItem] | None:
     """
     Attach traces and/or dataset records to a queue or a labeling session.
 
@@ -1091,7 +1091,7 @@ def add_review_queue_items(
     traces are fetched first; and :py:meth:`mlflow.genai.LabelingSession.add_dataset` for
     ``dataset``, which also grants the session's assigned users ``SELECT`` on it. A session
     takes datasets by name only, not ``dataset_id``. The labeling backend doesn't return the
-    items it adds, so for a session this returns an empty list.
+    items it adds, so for a session this returns ``None``.
 
     .. code-block:: python
 
@@ -1122,7 +1122,7 @@ def add_review_queue_items(
             as :py:meth:`mlflow.genai.LabelingSession.add_dataset` does.
 
     Returns:
-        The resulting list of :py:class:`ReviewQueueItem`, or an empty list for a labeling
+        The resulting list of :py:class:`ReviewQueueItem`, or ``None`` for a labeling
         session.
     """
     if isinstance(experiment_id, LabelingSession):
@@ -1141,7 +1141,7 @@ def add_review_queue_items(
                 "Specify `trace_ids`, `traces` or `dataset`."
             )
         _add_labeling_session_items(experiment_id, trace_ids, traces, dataset, dataset_record_ids)
-        return []
+        return None
     queue_id = _require(queue_id, "queue_id")
     if dataset is not None and dataset_id is not None:
         raise MlflowException.invalid_parameter_value(
