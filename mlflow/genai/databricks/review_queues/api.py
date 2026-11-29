@@ -911,6 +911,13 @@ def _check_trace_experiments(experiment_id: str, traces: list[Trace]) -> None:
                     )
             case TraceLocationType.UC_SCHEMA | TraceLocationType.UC_TABLE_PREFIX:
                 in_uc.append(trace)
+            case location_type:
+                # Such as an inference table: not where the server looks for the trace.
+                raise MlflowException.invalid_parameter_value(
+                    f"Trace {trace.info.trace_id!r} isn't stored in an experiment or in Unity "
+                    f"Catalog (its location type is {location_type.value}), but a review queue "
+                    f"can only hold traces from its own experiment, {experiment_id!r}."
+                )
     if not in_uc:
         return
     experiment = _client.call_api(

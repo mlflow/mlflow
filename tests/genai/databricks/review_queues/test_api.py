@@ -5,7 +5,14 @@ import pytest
 import requests
 
 import mlflow
-from mlflow.entities import Trace, TraceData, TraceInfo, TraceLocation, TraceState
+from mlflow.entities import (
+    Trace,
+    TraceData,
+    TraceInfo,
+    TraceLocation,
+    TraceLocationType,
+    TraceState,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.genai.databricks.review_queues import (
     InputCategorical,
@@ -836,6 +843,17 @@ def test_add_review_queue_items_from_uc_traces_checks_the_experiment_location():
             "which stores its traces in 'main.traces.pfx'",
         ),
         (_uc_trace("a1"), None, "which doesn't store traces in Unity Catalog"),
+        (
+            _trace("tr-9", TraceLocation(type=TraceLocationType.INFERENCE_TABLE)),
+            None,
+            r"isn't stored in an experiment or in Unity Catalog \(its location type is "
+            r"INFERENCE_TABLE\), but a review queue can only hold traces from its own experiment",
+        ),
+        (
+            _trace("tr-9", TraceLocation(type=TraceLocationType.TRACE_LOCATION_TYPE_UNSPECIFIED)),
+            None,
+            r"its location type is TRACE_LOCATION_TYPE_UNSPECIFIED",
+        ),
     ],
 )
 def test_add_review_queue_items_rejects_traces_from_elsewhere(trace, experiment, match):
