@@ -36,6 +36,21 @@ def _coerce_to_bool(value: Any) -> bool | None:
     return None
 
 
+def _yes_no_reading(value: Any) -> bool | None:
+    # Narrower than _coerce_to_bool: majority_vote only merges bools with "yes"/"no" (which
+    # includes CategoricalRating). Other labels in the judge vocabulary, such as
+    # "great"/"good"/"bad", are ordinal categories and keep the raw vote.
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "yes":
+            return True
+        if normalized == "no":
+            return False
+    return None
+
+
 def _require_numeric(values: list[Any]) -> None:
     # Numeric built-ins (mean/minimum/maximum) reject categorical/string values with a
     # clear error rather than letting statistics/min/max raise an opaque TypeError.
@@ -121,20 +136,20 @@ def _most_common(values: list[Any]) -> Any:
 
 def majority_vote(values: list[Any]) -> Feedback:
     _require_complete(values)
-    counts = Counter(values)
-    bools = [_coerce_to_bool(v) for v in values]
+    rationale = f"Majority vote over {len(values)} scorers: {dict(Counter(values))}"
+    bools = [_yes_no_reading(v) for v in values]
     if all(b is not None for b in bools):
         # Judges return "yes"/"no" while code scorers usually return True/False, so vote on
         # the shared yes/no reading rather than the raw values. Ties go to the negative side.
         # Return the most common original value on the winning side to preserve its type.
-        passed = sum(bools) > len(bools) / 2
+        yes_count = sum(bools)
+        no_count = len(bools) - yes_count
+        passed = yes_count > no_count
         winner = _most_common([v for v, b in zip(values, bools) if b is passed])
+        rationale += f", counted as yes/no: {{'yes': {yes_count}, 'no': {no_count}}}"
     else:
         winner = _most_common(values)
-    return Feedback(
-        value=winner,
-        rationale=f"Majority vote over {len(values)} scorers: {dict(counts)}",
-    )
+    return Feedback(value=winner, rationale=rationale)
 
 
 def mean(values: list[Any]) -> Feedback:

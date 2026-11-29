@@ -69,6 +69,27 @@ _NUMERIC_BUILTINS = [mean, minimum, maximum]
         pytest.param(
             majority_vote, ["yes", "maybe", "maybe"], "maybe", id="majority_vote-no_reading"
         ),
+        pytest.param(
+            majority_vote, [True, "maybe", "maybe"], "maybe", id="majority_vote-bool_no_reading"
+        ),
+        pytest.param(
+            majority_vote,
+            ["YES", "YES", " yes ", False, False],
+            "YES",
+            id="majority_vote-case_and_space",
+        ),
+        pytest.param(
+            majority_vote,
+            [CategoricalRating.NO, CategoricalRating.NO, True, False],
+            CategoricalRating.NO,
+            id="majority_vote-rating_enum",
+        ),
+        pytest.param(
+            majority_vote,
+            ["great", "good", "bad"],
+            "bad",
+            id="majority_vote-ordinal_labels_keep_raw_vote",
+        ),
         # mean
         pytest.param(mean, [1.0, 2.0, 3.0], 2.0, id="mean-basic"),
         pytest.param(mean, [2], 2, id="mean-single"),
@@ -258,6 +279,20 @@ def test_ensemble_majority_vote_mixes_yes_no_and_bool():
         ensemble_fn="majority_vote",
     )
     assert agg(outputs="hello").value is True
+
+
+def test_majority_vote_rationale_reports_yes_no_counts():
+    result = majority_vote(["no", "no", True, True, False])
+    assert result.value == "no"
+    assert result.rationale == (
+        "Majority vote over 5 scorers: {'no': 2, True: 2, False: 1}, "
+        "counted as yes/no: {'yes': 2, 'no': 3}"
+    )
+
+
+def test_majority_vote_rationale_without_yes_no_reading():
+    result = majority_vote(["x", "x", "y"])
+    assert result.rationale == "Majority vote over 3 scorers: {'x': 2, 'y': 1}"
 
 
 def test_ensemble_dispatches_mixed_signatures():
