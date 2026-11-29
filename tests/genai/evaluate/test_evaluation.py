@@ -863,6 +863,29 @@ def test_evaluate_warns_when_eval_request_id_tag_is_missing(server_config, caplo
     assert "NoneType" not in caplog.text
 
 
+def test_evaluate_warns_with_store_error_when_tagged_trace_cannot_be_read(server_config, caplog):
+    caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        return f"answer: {question}"
+
+    with mock.patch(
+        "mlflow.tracing.client.TracingClient.get_trace",
+        side_effect=MlflowException("The request result is too large to return."),
+    ) as mock_get_trace:
+        mlflow.genai.evaluate(
+            predict_fn=predict_fn,
+            data=[{"inputs": {"question": "What is MLflow?"}}],
+            scorers=[has_trace],
+        )
+
+    mock_get_trace.assert_called()
+    assert "Failed to read the trace from the tracking store (trace_id=tr-" in caplog.text
+    assert "The request result is too large to return." in caplog.text
+    assert "no trace tagged with" not in caplog.text
+
+
 def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(server_config):
     questions = ["What is MLflow?", "What is Spark?"]
 
