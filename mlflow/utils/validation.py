@@ -331,11 +331,11 @@ def validate_param_and_metric_name(name):
     # In windows system valid param and metric names: may only contain slashes, alphanumerics,
     # underscores, periods, dashes, and spaces.
     if is_windows():
-        return re.fullmatch(r"^[/\w.\- ]*$", name)
+        return re.fullmatch(r"^[/\w.\- ]+$", name)
 
     # For other system valid param and metric names: may only contain slashes, alphanumerics,
     # underscores, periods, dashes, colons, and spaces.
-    return re.fullmatch(r"^[/\w.\- :]*$", name)
+    return re.fullmatch(r"^[/\w.\- :]+$", name)
 
 
 def bad_character_message():
