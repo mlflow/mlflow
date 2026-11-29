@@ -1521,6 +1521,7 @@ def test_sync_review_queue_to_dataset_copies_the_queues_traces(caplog):
             "trace": v3,
             "source_id": "alice@example.com",
             "source_type": "HUMAN",
+            "tags": {"mlflow.user": "alice@example.com"},
             "expectations": {"answer": "hello"},
         },
         {
@@ -1572,6 +1573,26 @@ def test_sync_review_queue_to_dataset_decodes_inputs(request_json, inputs):
         sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
     [records] = mock_get_dataset.return_value.merge_records.call_args.args
     assert records[0]["inputs"] == inputs
+
+
+def test_sync_review_queue_to_dataset_keeps_the_newest_expectation_of_each_name():
+    trace = _synced_trace(
+        '{"question": "hi"}',
+        assessments=[
+            Expectation(name="answer", value="old", last_update_time_ms=1),
+            Expectation(name="answer", value="new", last_update_time_ms=3),
+            Expectation(name="answer", value="middle", last_update_time_ms=2),
+            Expectation(name="tone", value="formal", last_update_time_ms=1),
+        ],
+    )
+    with (
+        mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
+        mock.patch(_GET_TRACE, return_value=trace),
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+    ):
+        sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    [records] = mock_get_dataset.return_value.merge_records.call_args.args
+    assert records[0]["expectations"] == {"answer": "new", "tone": "formal"}
 
 
 def test_sync_review_queue_to_dataset_with_no_traces_merges_nothing(caplog):

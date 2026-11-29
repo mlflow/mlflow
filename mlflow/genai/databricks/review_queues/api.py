@@ -1499,14 +1499,24 @@ def _trace_inputs(trace: Trace) -> Any:
 
 
 def _dataset_record(trace: Trace) -> dict[str, Any]:
-    # The record `LabelingSession.sync` builds from a session's trace: its request as the
-    # inputs, the trace's expectations, and the trace's creator as the source.
+    # The trace's request as the inputs and its creator as the source, as `LabelingSession.sync`
+    # does. Its tags, and the newest expectation of each name, as the review queue UI's "Add to
+    # evaluation dataset" does.
     record: dict[str, Any] = {"inputs": _trace_inputs(trace), "trace": trace}
     user = trace.info.trace_metadata.get("reviewApp.userName") or trace.info.tags.get(MLFLOW_USER)
     if user:
         record["source_id"] = user
         record["source_type"] = "HUMAN"
-    expectations = {a.name: a.expectation.value for a in trace.info.assessments if a.expectation}
+    if trace.info.tags:
+        record["tags"] = dict(trace.info.tags)
+    expectations: dict[str, Any] = {}
+    newest_first = sorted(
+        (a for a in trace.info.assessments if a.expectation),
+        key=lambda a: a.last_update_time_ms or 0,
+        reverse=True,
+    )
+    for assessment in newest_first:
+        expectations.setdefault(assessment.name, assessment.expectation.value)
     if expectations:
         record["expectations"] = expectations
     return record
@@ -1533,11 +1543,12 @@ def sync_review_queue_to_dataset(
     evaluation dataset.
 
     Every trace in the queue becomes a record, whatever its review status: its request as the
-    inputs, the expectations on the trace, if any, and the trace's creator as the source. A
-    trace nobody has reviewed yet becomes a record without expectations. The dataset merges
-    records with the same inputs. Dataset records in the queue are skipped, since reviewers'
-    answers on them are already saved in their dataset; the review queue UI's "Add to
-    evaluation dataset" skips them too.
+    inputs, the expectations on the trace, if any, its tags, and the trace's creator as the
+    source. If a trace has more than one expectation with the same name, the most recently
+    updated one is used. A trace nobody has reviewed yet becomes a record without expectations.
+    The dataset merges records with the same inputs. Dataset records in the queue are skipped,
+    since reviewers' answers on them are already saved in their dataset; the review queue UI's
+    "Add to evaluation dataset" skips them too.
 
     To sync a :py:class:`mlflow.genai.LabelingSession`, pass the session in place of
     ``experiment_id`` and ``queue_id``, and pass ``dataset_name`` by keyword. It's synced with
