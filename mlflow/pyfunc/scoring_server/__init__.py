@@ -186,6 +186,37 @@ def infer_and_parse_data(data, schema: Schema = None):
         )
 
 
+_CSV_TRUE_VALUES = {"True", "TRUE", "true"}
+_CSV_FALSE_VALUES = {"False", "FALSE", "false"}
+
+
+def _parse_csv_bool_value(value):
+    if not isinstance(value, str):
+        # A blank cell, which `read_csv` reads as NaN
+        return value
+    if value in _CSV_TRUE_VALUES:
+        return True
+    if value in _CSV_FALSE_VALUES:
+        return False
+    # `read_csv` with a bool dtype also accepts numeric 1 and 0, such as `1` or `0.0`
+    try:
+        number = float(value)
+    except ValueError:
+        number = None
+    if number in (0, 1):
+        return bool(number)
+    raise ValueError(f"Invalid boolean value {value!r}")
+
+
+def _parse_csv_bool_column(column):
+    values = column.map(_parse_csv_bool_value).astype(object)
+    if values.isna().any():
+        # Keep blanks as missing values in an object column, which schema enforcement passes
+        # through unchanged rather than casting NaN to True
+        return values
+    return values.astype(bool)
+
+
 def parse_csv_input(csv_input, schema: Schema = None):
     """
     Args:
@@ -217,20 +248,31 @@ def parse_csv_input(csv_input, schema: Schema = None):
             # `read_csv` rejects datetime dtypes, so read those columns as strings and convert
             # them afterwards with `astype`, the conversion schema enforcement applies to string
             # columns. Unlike `pd.to_datetime` on the JSON path, it parses each value separately,
-            # so a column can mix formats such as `2024-01-01 10:00:00` and `2024-01-03T00:00:00`
+            # so a column can mix formats such as `2024-01-01 10:00:00` and `2024-01-03T00:00:00`.
+            # `read_csv` with a bool dtype rejects blank cells, so boolean columns are also read
+            # as strings and converted by `_parse_csv_bool_column`
             datetime_dtype = DataType.datetime.to_pandas()
-            datetime_columns = [name for name, dtype in dtypes.items() if dtype == datetime_dtype]
-            for name in datetime_columns:
+            bool_dtype = DataType.boolean.to_pandas()
+            string_read_columns = {
+                name: dtype
+                for name, dtype in dtypes.items()
+                if dtype in (datetime_dtype, bool_dtype)
+            }
+            for name in string_read_columns:
                 dtypes[name] = str
             df = pd.read_csv(csv_input, dtype=dtypes)
-            for name in datetime_columns:
+            for name, dtype in string_read_columns.items():
                 # Unnamed schemas key `dtypes` by column position, while CSV labels are strings
                 if not schema.has_input_names():
                     if name >= len(df.columns):
                         continue
                     name = df.columns[name]
                 if name in df.columns:
-                    df[name] = df[name].astype(datetime_dtype)
+                    df[name] = (
+                        df[name].astype(datetime_dtype)
+                        if dtype == datetime_dtype
+                        else _parse_csv_bool_column(df[name])
+                    )
             return df
     except Exception as e:
         _handle_serving_error(

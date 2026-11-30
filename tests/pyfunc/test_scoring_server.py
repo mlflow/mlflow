@@ -604,6 +604,66 @@ def test_parse_csv_with_datetime_schema_rejects_invalid_values():
     assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
 
 
+def test_parse_csv_with_boolean_schema_accepts_text_and_numeric_values():
+    schema = Schema([ColSpec("boolean", "flag")])
+    csv_str = "flag\nTrue\nfalse\nTRUE\n1\n0.0\n"
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["flag"].dtype == bool
+    assert df["flag"].tolist() == [True, False, True, True, False]
+
+
+def test_parse_csv_with_optional_boolean_schema_keeps_blanks_missing():
+    schema = Schema([ColSpec("double", "x"), ColSpec("boolean", "flag", required=False)])
+    df = pyfunc_scoring_server.parse_csv_input(
+        StringIO("x,flag\n1.0,True\n2.0,\n3.0,0\n"), schema=schema
+    )
+    assert df["flag"].dtype == object
+    assert df["flag"].tolist()[0] is True
+    assert pd.isna(df["flag"].tolist()[1])
+    assert df["flag"].tolist()[2] is False
+
+
+def test_parse_csv_with_unnamed_boolean_schema():
+    schema = Schema([ColSpec("double"), ColSpec("boolean")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("0,1\n1.5,True\n2.5,0\n"), schema=schema)
+    assert df["1"].dtype == bool
+    assert df["1"].tolist() == [True, False]
+
+
+@pytest.mark.parametrize("value", ["2", "yes", "t"])
+def test_parse_csv_with_boolean_schema_rejects_invalid_values(value):
+    schema = Schema([ColSpec("boolean", "flag")])
+    with pytest.raises(MlflowException, match="Invalid boolean value") as e:
+        pyfunc_scoring_server.parse_csv_input(StringIO(f"flag\n{value}\n"), schema=schema)
+    assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
+
+
+def test_predict_csv_with_optional_boolean_blank(tmp_path):
+    class FlagModel(PythonModel):
+        def predict(self, context, model_input, params=None):
+            return [str(v) for v in model_input["flag"]]
+
+    schema = Schema([ColSpec("double", "x"), ColSpec("boolean", "flag", required=False)])
+    model_path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        model_path, python_model=FlagModel(), signature=ModelSignature(inputs=schema)
+    )
+    csv_str = "x,flag\n1.0,True\n2.0,\n"
+    input_path = tmp_path / "input.csv"
+    input_path.write_text(csv_str)
+    output_path = tmp_path / "output.json"
+
+    pyfunc_scoring_server._predict(str(model_path), str(input_path), str(output_path), "csv")
+
+    assert json.loads(output_path.read_text()) == {"predictions": ["True", "nan"]}
+
+    response = score_model_in_process(
+        str(model_path), csv_str, pyfunc_scoring_server.CONTENT_TYPE_CSV
+    )
+    assert response.status_code == 200
+    assert response.json() == {"predictions": ["True", "nan"]}
+
+
 def test_parse_csv_with_tensor_schema_applies_dtype():
     schema = Schema([TensorSpec(np.dtype("float64"), (-1, 2))])
     df = pyfunc_scoring_server.parse_csv_input(StringIO("0,1\n1,0\n"), schema=schema)
