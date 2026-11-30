@@ -849,6 +849,20 @@ def test_custom_artifact_location_rejected_in_workspace(workspace_tracking_store
         assert excinfo.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
+def test_rename_experiment_name_conflict_is_workspace_scoped(workspace_tracking_store):
+    with WorkspaceContext("team-a"):
+        workspace_tracking_store.create_experiment("taken")
+        exp_a_id = workspace_tracking_store.create_experiment("other")
+        with pytest.raises(MlflowException, match=r"Experiment\(name=taken\) already exists") as e:
+            workspace_tracking_store.rename_experiment(exp_a_id, "taken")
+        assert e.value.error_code == "RESOURCE_ALREADY_EXISTS"
+
+    with WorkspaceContext("team-b"):
+        exp_b_id = workspace_tracking_store.create_experiment("other")
+        workspace_tracking_store.rename_experiment(exp_b_id, "taken")
+        assert workspace_tracking_store.get_experiment(exp_b_id).name == "taken"
+
+
 def test_experiment_lifecycle_operations_are_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-a"):
         exp_a_id = workspace_tracking_store.create_experiment("lifecycle-exp")
@@ -2822,6 +2836,46 @@ def test_upsert_online_scoring_config_custom_scorer_workspace_scoped(
         assert active_scorers[0].online_config.experiment_id == exp_a
 
 
+def test_upsert_online_scoring_config_destination_options_workspace_scoped(
+    workspace_tracking_store,
+):
+    steered_judge = json.dumps({
+        "instructions_judge_pydantic_data": {
+            "model": "gateway:/my-endpoint",
+            "inference_params": {"api_base": "http://127.0.0.1:9/"},
+        }
+    })
+    with WorkspaceContext("team-steered-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-steered-a")
+        with mock.patch.object(
+            workspace_tracking_store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+        ):
+            workspace_tracking_store.register_scorer(exp_a, "judge", steered_judge)
+        with pytest.raises(MlflowException, match="must not contain 'api_base'"):
+            workspace_tracking_store.upsert_online_scoring_config(
+                experiment_id=exp_a, scorer_name="judge", sample_rate=0.5
+            )
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_a, scorer_name="judge", sample_rate=0.0
+        )
+
+    # A scorer with the same name in another workspace is checked on its own payload.
+    with WorkspaceContext("team-steered-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-steered-b")
+        with mock.patch.object(
+            workspace_tracking_store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+        ):
+            workspace_tracking_store.register_scorer(exp_b, "judge", _gateway_model_scorer_json())
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_b, scorer_name="judge", sample_rate=0.5
+        )
+        active_scorers = workspace_tracking_store.get_active_online_scorers()
+        assert [s.online_config.experiment_id for s in active_scorers] == [exp_b]
+
+    with WorkspaceContext("team-steered-a"):
+        assert workspace_tracking_store.get_active_online_scorers() == []
+
+
 def test_find_completed_sessions_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-sessions-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-sessions-a")
@@ -2953,13 +3007,22 @@ def test_delete_dataset_records_workspace_scoped(workspace_tracking_store):
         assert len(records) == 2
         record_ids = [r.dataset_record_id for r in records]
 
+        before = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+
         # Same-workspace delete should succeed
-        deleted = workspace_tracking_store.delete_dataset_records(
-            dataset_a.dataset_id, record_ids[:1]
-        )
+        with mock.patch(
+            "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+            return_value=before.last_update_time + 1000,
+        ) as mock_time:
+            deleted = workspace_tracking_store.delete_dataset_records(
+                dataset_a.dataset_id, record_ids[:1]
+            )
+        mock_time.assert_called_once()
         assert deleted == 1
         remaining, _ = workspace_tracking_store._load_dataset_records(dataset_a.dataset_id)
         assert len(remaining) == 1
+        updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+        assert updated.digest != before.digest
 
 
 def test_gateway_config_resolver_scopes_bindings(gateway_workspace_store):

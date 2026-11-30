@@ -1,5 +1,6 @@
-# Preview a branch: gh workflow run verify.yml --ref <branch> -F pr_number=<number>
-# Add -F dry_run=false to publish the review on the specified PR.
+# Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
+# gh workflow run verify.yml --ref <branch> -F pr_number=<number> -F dry_run=true
+# To publish the review, use the default branch for --ref and set -F dry_run=false.
 name: Verify
 
 on:
@@ -15,7 +16,7 @@ on:
         description: "AI Gateway Claude model"
         required: false
         type: choice
-        default: databricks-claude-sonnet-5-5
+        default: databricks-claude-opus-5-5
         options:
           - databricks-claude-opus-5-5
           - databricks-claude-sonnet-5-5
@@ -80,6 +81,7 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           REQUESTER: ${{ github.event.comment.user.login || github.triggering_actor }}
         run: |
+          echo "$GITHUB_SERVER_URL/$REPO/pull/$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
           check_role() {
             local role
             role=$(gh api "repos/$REPO/collaborators/$1/permission" --jq .role_name) \
@@ -182,6 +184,7 @@ jobs:
           path: ${{ env.VERIFY_TMP_DIR }}/in
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
+      - uses: ./trusted/.github/actions/setup-java
       - name: Prepare PR diff
         env:
           HEAD_SHA: ${{ needs.gate.outputs.head }}
@@ -289,7 +292,7 @@ jobs:
         name: Generate session ID
         run: |
           echo "id=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
-      - name: Verify PR behavior
+      - name: Review code and verify PR behavior
         working-directory: trusted
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -297,7 +300,7 @@ jobs:
           ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
-          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5
+          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
           MODEL: ${{ inputs.model || 'databricks-claude-opus-5-5' }}
           EFFORT: ${{ inputs.effort || 'medium' }}
           SESSION_ID: ${{ steps.session.outputs.id }}

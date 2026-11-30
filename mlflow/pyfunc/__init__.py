@@ -1279,6 +1279,12 @@ class _ServedPyFuncModel(PyFuncModel):
         self._env_manager = value
 
 
+def _drain_server_output(server_stdout):
+    for line in server_stdout:
+        decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
+        _logger.info("[model server] %s", decoded.rstrip())
+
+
 def _load_model_or_server(
     model_uri: str, env_manager: str, model_config: dict[str, Any] | None = None
 ):
@@ -1355,6 +1361,15 @@ def _load_model_or_server(
             "MLflow model server failed to launch, server process stdout and stderr are:\n"
             + server_output
         ) from e
+
+    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
+        # Drain the server output so the pipe buffer doesn't fill up and block the server
+        threading.Thread(
+            target=_drain_server_output,
+            args=(scoring_server_proc.stdout,),
+            daemon=True,
+            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
+        ).start()
 
     return _ServedPyFuncModel(
         model_meta=model_meta,
