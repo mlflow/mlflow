@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,6 +75,7 @@ from mlflow.server.mcp_server_api import (
     search_mcp_servers,
 )
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.model_registry.rest_store import RestStore
 from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
     ASSISTANT_DELEGATION_HEADER,
 )
@@ -2346,7 +2348,14 @@ _B2_RUN_ROOT = "b2://bucket@s3.us-west-004.backblazeb2.com/1/run-1/artifacts"
 
 
 def _check_model_version_artifact_source_root(
-    monkeypatch, source, run_id, download_uri, run_root, model_id=None, referenced=None
+    monkeypatch,
+    source,
+    run_id,
+    download_uri,
+    run_root,
+    model_id=None,
+    referenced=None,
+    presigned=False,
 ):
     model_version = SimpleNamespace(source=source, run_id=run_id, model_id=model_id)
     versions = {("model", "1"): model_version}
@@ -2370,7 +2379,9 @@ def _check_model_version_artifact_source_root(
     monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
     monkeypatch.setattr(auth_module, "_get_tracking_store", lambda: tracking_store)
 
-    artifact_uri = auth_module._model_version_artifact_uri_within_source_root("model", "1")
+    artifact_uri = auth_module._model_version_artifact_uri_within_source_root(
+        "model", "1", presigned=presigned
+    )
 
     # Lineage and location come from one registry read, so they describe the same version.
     registry_store._get_model_version_and_download_uri.assert_called_once_with("model", "1")
@@ -2379,6 +2390,8 @@ def _check_model_version_artifact_source_root(
     if download_uri.startswith("runs:"):
         # A `runs:/` URI comes back resolved against the run's root, which is what gets served.
         source_path = download_uri.removeprefix(f"runs:/{run_id}").lstrip("/")
+        if presigned:
+            source_path = urllib.parse.unquote(urllib.parse.unquote(source_path))
         assert artifact_uri in (f"{run_root}/{source_path}".rstrip("/"), None)
         tracking_store.get_logged_model.assert_not_called()
     else:
@@ -2431,6 +2444,52 @@ def test_model_version_artifact_source_root_check(
         monkeypatch, source, run_id, storage_location or source, _RUN_ROOT
     )
     assert result is expected
+
+
+@pytest.mark.parametrize(
+    ("source", "presigned", "expected_location"),
+    [
+        # The byte stream reads the path as written, and signing decodes it, as both always have.
+        ("runs:/run-1/my%20model", False, f"{_RUN_ROOT}/my%20model"),
+        ("runs:/run-1/my%20model", True, f"{_RUN_ROOT}/my model"),
+        ("runs:/run-1/my%2520model", True, f"{_RUN_ROOT}/my model"),
+        ("runs:/run-1/my model", False, f"{_RUN_ROOT}/my model"),
+        ("runs:/run-1/my model", True, f"{_RUN_ROOT}/my model"),
+    ],
+)
+def test_model_version_artifact_source_root_check_decodes_runs_path_for_presigned(
+    monkeypatch, source, presigned, expected_location
+):
+    assert _check_model_version_artifact_source_root(
+        monkeypatch, source, "run-1", source, _RUN_ROOT, presigned=presigned
+    )
+    artifact_uri = auth_module._model_version_artifact_uri_within_source_root(
+        "model", "1", presigned=presigned
+    )
+    assert artifact_uri == expected_location
+
+
+def test_model_version_artifact_source_root_check_refuses_store_without_single_read(
+    monkeypatch, caplog
+):
+    # The REST store has no single-record read, so the default must refuse rather than pair two
+    # separate lookups.
+    registry_store = RestStore(lambda: None)
+    monkeypatch.setattr(registry_store, "get_model_version", mock.Mock())
+    monkeypatch.setattr(registry_store, "get_model_version_download_uri", mock.Mock())
+    monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
+    monkeypatch.setattr(auth_module, "_get_tracking_store", mock.Mock)
+    auth_module._warn_registry_store_reads_version_and_uri_separately.cache_clear()
+
+    with caplog.at_level(logging.WARNING, logger=auth_module.__name__):
+        for _ in range(2):
+            assert auth_module._model_version_artifact_uri_within_source_root("model", "1") is None
+
+    registry_store.get_model_version.assert_not_called()
+    registry_store.get_model_version_download_uri.assert_not_called()
+    warnings = [r for r in caplog.records if "single record" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "RestStore" in warnings[0].getMessage()
 
 
 @pytest.mark.parametrize(

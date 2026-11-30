@@ -4479,7 +4479,12 @@ def validate_can_read_model_version_artifact():
     ):
         return False
     version = request.args.get("version")
-    if (artifact_uri := _model_version_artifact_uri_within_source_root(name, version)) is None:
+    presigned = request.args.get("presigned") == "true"
+    if (
+        artifact_uri := _model_version_artifact_uri_within_source_root(
+            name, version, presigned=presigned
+        )
+    ) is None:
         return False
     _remember_authorized_model_version_artifact_uri(request.args.get("name"), version, artifact_uri)
     return True
@@ -4519,7 +4524,18 @@ def _is_uri_within_artifact_root(uri: str, root: str | None) -> bool:
     )
 
 
-def _model_version_artifact_uri_within_source_root(name: str, version: str | None) -> str | None:
+@functools.cache
+def _warn_registry_store_reads_version_and_uri_separately(store_type: str) -> None:
+    _logger.warning(
+        "Model version artifacts are served only to admins with the %s model registry store, "
+        "because it cannot read a version's lineage and download location from a single record.",
+        store_type,
+    )
+
+
+def _model_version_artifact_uri_within_source_root(
+    name: str, version: str | None, *, presigned: bool = False
+) -> str | None:
     """
     The artifact route reads the version's download URI with the server's own credentials, so it
     serves only URIs inside the artifact root of the run or logged model recorded on the version.
@@ -4532,10 +4548,15 @@ def _model_version_artifact_uri_within_source_root(name: str, version: str | Non
     registry_store = _get_model_registry_store()
     tracking_store = _get_tracking_store()
     # One read for both: separate lookups by name could pair this version's lineage with the
-    # location of a version that took over the name in between.
-    found = _fetch_or_none(
-        functools.partial(registry_store._get_model_version_and_download_uri, name), version
-    )
+    # location of a version that took over the name in between. A store that can't do that is
+    # refused rather than falling back to two lookups.
+    try:
+        found = _fetch_or_none(
+            functools.partial(registry_store._get_model_version_and_download_uri, name), version
+        )
+    except NotImplementedError:
+        _warn_registry_store_reads_version_and_uri_separately(type(registry_store).__name__)
+        return None
     if found is None:
         return None
     model_version, download_uri = found
@@ -4554,6 +4575,12 @@ def _model_version_artifact_uri_within_source_root(name: str, version: str | Non
         if (run := _fetch_or_none(tracking_store.get_run, run_id)) is None:
             return None
         run_root = run.info.artifact_uri
+        if presigned:
+            # Signing has always used the decoded path, while the byte stream uses it as written.
+            try:
+                source_path = validate_path_is_safe(source_path or "")
+            except MlflowException:
+                return None
         location = append_to_uri_path(run_root, source_path or "")
         return location if _is_uri_within_artifact_root(location, run_root) else None
     within = any(

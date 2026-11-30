@@ -346,15 +346,16 @@ class AbstractStore:
 
     def _get_model_version_and_download_uri(self, name, version) -> tuple[ModelVersion, str]:
         """
-        Get a model version together with its download location.
+        Get a model version together with its download location, read from a single record.
 
         Looking the two up separately can pair one version's lineage with another's location if the
-        name is re-pointed in between. Stores that can read both from a single record override this
-        so that the pair always describes the same version.
+        name is re-pointed in between, so there is no default built from those two lookups. The
+        tracking server's basic-auth app serves model version artifacts to non-admins only from
+        stores that implement this.
         """
-        return (
-            self.get_model_version(name, version),
-            self.get_model_version_download_uri(name, version),
+        raise NotImplementedError(
+            f"{type(self).__name__} does not read a model version and its download location from "
+            "a single record."
         )
 
     @abstractmethod
