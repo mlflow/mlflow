@@ -175,12 +175,8 @@ const HighlightedText = ({
     highlightTone === 'error'
       ? theme.colors.backgroundDanger
       : highlightTone === 'success'
-        ? theme.isDarkMode
-          ? theme.colors.green800
-          : theme.colors.green200
-        : theme.isDarkMode
-          ? theme.colors.yellow800
-          : theme.colors.yellow200;
+        ? theme.colors.backgroundSuccess
+        : theme.colors.backgroundWarning;
   const matches: Array<[number, number]> = [];
   for (const highlight of highlights) {
     if (!highlight) {
