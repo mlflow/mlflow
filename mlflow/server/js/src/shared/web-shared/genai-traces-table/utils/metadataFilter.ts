@@ -1,4 +1,4 @@
-import type { IntlShape } from 'react-intl';
+import type { IntlShape } from '@databricks/i18n';
 
 export const getMetadataFilterField = (key: string): string | undefined => {
   if (/[`";\\]|--|\/\*|\*\//.test(key) || [...key].some((character) => character < ' ')) return undefined;

@@ -5,6 +5,7 @@ import { FilterOp, type FilterClause } from '@databricks/web-shared/traces-table
 import {
   compileFilterModel,
   compileTagFilters,
+  isSupportedFilterClause,
   useMlflowTraceFilterFields,
   validateMetadataFilters,
 } from './filterModel';
@@ -149,6 +150,12 @@ describe('compileFilterModel', () => {
         const model = [{ field: 'metadata', operator: FilterOp.EQUALS, value: 'v', key }];
         expect(validateMetadataFilters(model, createIntl({ locale: 'en' }))).toContain('Metadata keys cannot');
         expect(compileFilterModel(model)).toEqual([]);
+        expect(
+          isSupportedFilterClause(
+            [{ id: 'metadata', label: 'Metadata', operators: [FilterOp.EQUALS], requiresKey: true }],
+            model[0],
+          ),
+        ).toBe(false);
       },
     );
 

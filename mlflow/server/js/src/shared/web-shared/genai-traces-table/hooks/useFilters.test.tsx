@@ -31,6 +31,14 @@ describe('useFilters - persistence', () => {
     jest.mocked(useSearchParams).mockReturnValue([mockSearchParams, mockSetSearchParams]);
   });
 
+  it('drops unsupported metadata URL clauses from the active filter model', () => {
+    mockSearchParams.append('filter', 'custom_metadata:bad;key::=::ignored');
+    mockSearchParams.append('filter', 'custom_metadata:my key::=::kept');
+    mockSearchParams.append('filter', 'status::=::OK');
+    const { result } = renderHook(() => useFilters());
+    expect(result.current[0].map(({ column }) => column)).toEqual(['custom_metadata:my key', 'status']);
+  });
+
   describe('persist=true', () => {
     it('saves filters to localStorage when setFilters is called', () => {
       const { result } = renderHook(() => useFilters({ persist: true, persistKey: 'test-key' }));
