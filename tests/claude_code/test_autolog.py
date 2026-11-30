@@ -464,3 +464,109 @@ async def test_receive_response_claims_prompt_sent_after_startup_messages():
     assert first_turn[-1].usage == {"input_tokens": 100, "output_tokens": 5}
     assert [m.content for m in second_turn if isinstance(m, UserMessage)] == ["And 3 + 3?"]
     assert second_turn[-1].usage == {"input_tokens": 150, "output_tokens": 7}
+
+
+def _two_turn_client(fake_query):
+    mock_self = MagicMock()
+    mock_self.query = fake_query
+    responses = [
+        [
+            AssistantMessage(content=[TextBlock(text="4")], model="claude-sonnet-4-20250514"),
+            _result_message(100, 5),
+        ],
+        [
+            AssistantMessage(content=[TextBlock(text="6")], model="claude-sonnet-4-20250514"),
+            _result_message(150, 7),
+        ],
+    ]
+
+    async def fake_receive_response():
+        for msg in responses.pop(0):
+            yield msg
+
+    mock_self.receive_response = fake_receive_response
+    patched_claude_sdk_init(MagicMock(), mock_self)
+    return mock_self
+
+
+@pytest.mark.asyncio
+async def test_query_failure_drops_its_prompt():
+    async def fake_query(prompt, *args, **kwargs):
+        if prompt == "Unsent prompt":
+            raise ConnectionError("write failed")
+
+    mock_self = _two_turn_client(fake_query)
+
+    with (
+        patch("mlflow.utils.autologging_utils.autologging_is_disabled", return_value=False),
+        patch("mlflow.claude_code.tracing.process_sdk_messages") as mock_process,
+    ):
+        with pytest.raises(ConnectionError, match="write failed"):
+            await mock_self.query("Unsent prompt")
+        await mock_self.query("What is 2 + 2?")
+        [msg async for msg in mock_self.receive_response()]
+        await mock_self.query("And 3 + 3?")
+        [msg async for msg in mock_self.receive_response()]
+
+    assert mock_process.call_count == 2
+    first_turn, second_turn = (c.args[0] for c in mock_process.call_args_list)
+    assert [m.content for m in first_turn if isinstance(m, UserMessage)] == ["What is 2 + 2?"]
+    assert [m.content for m in second_turn if isinstance(m, UserMessage)] == ["And 3 + 3?"]
+
+
+@pytest.mark.asyncio
+async def test_query_failure_drops_unsent_async_generator_prompt():
+    async def fake_query(prompt, *args, **kwargs):
+        if isinstance(prompt, str):
+            return
+        async for item in prompt:
+            if item["message"]["content"] == "Unsent prompt":
+                raise ConnectionError("write failed")
+
+    mock_self = _two_turn_client(fake_query)
+
+    async def prompt_generator():
+        yield {"type": "user", "message": {"role": "user", "content": "What is 2 + 2?"}}
+        yield {"type": "user", "message": {"role": "user", "content": "Unsent prompt"}}
+
+    with (
+        patch("mlflow.utils.autologging_utils.autologging_is_disabled", return_value=False),
+        patch("mlflow.claude_code.tracing.process_sdk_messages") as mock_process,
+    ):
+        with pytest.raises(ConnectionError, match="write failed"):
+            await mock_self.query(prompt_generator())
+        [msg async for msg in mock_self.receive_response()]
+        await mock_self.query("And 3 + 3?")
+        [msg async for msg in mock_self.receive_response()]
+
+    assert mock_process.call_count == 2
+    first_turn, second_turn = (c.args[0] for c in mock_process.call_args_list)
+    assert [m.content for m in first_turn if isinstance(m, UserMessage)] == ["What is 2 + 2?"]
+    assert [m.content for m in second_turn if isinstance(m, UserMessage)] == ["And 3 + 3?"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blank_content", ["   ", [{"type": "image"}]])
+async def test_receive_response_keeps_turns_aligned_after_prompt_without_text(blank_content):
+    async def fake_query(prompt, *args, **kwargs):
+        [item async for item in prompt]
+
+    mock_self = _two_turn_client(fake_query)
+
+    async def prompt_generator():
+        yield {"type": "user", "message": {"role": "user", "content": blank_content}}
+        yield {"type": "user", "message": {"role": "user", "content": "And 3 + 3?"}}
+
+    with (
+        patch("mlflow.utils.autologging_utils.autologging_is_disabled", return_value=False),
+        patch("mlflow.claude_code.tracing.process_sdk_messages") as mock_process,
+    ):
+        await mock_self.query(prompt_generator())
+        [msg async for msg in mock_self.receive_response()]
+        [msg async for msg in mock_self.receive_response()]
+
+    assert mock_process.call_count == 2
+    first_turn, second_turn = (c.args[0] for c in mock_process.call_args_list)
+    assert not any(isinstance(m, UserMessage) for m in first_turn)
+    assert [m.content for m in second_turn if isinstance(m, UserMessage)] == ["And 3 + 3?"]
+    assert second_turn[-1].usage == {"input_tokens": 150, "output_tokens": 7}

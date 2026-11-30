@@ -25,16 +25,28 @@ def patched_claude_sdk_init(original, self, options=None):
 
         result = original(self, options)
         # One entry per user prompt sent that no response stream has claimed yet, oldest
-        # first. Prompts without text content are kept as None so each prompt stays aligned
-        # with the response stream (turn) that answers it.
+        # first. Prompts without text content are kept too, so each prompt stays aligned with
+        # the response stream (turn) that answers it.
         pending_prompts = deque()
+
+        def discard_prompt(entry):
+            # Remove by identity: equal prompts sent by different queries are separate entries
+            for i, pending in enumerate(pending_prompts):
+                if pending is entry:
+                    del pending_prompts[i]
+                    return
 
         # query() sends the user prompt but doesn't echo it through receive_response()
         original_query = self.query
 
         async def wrapped_query(prompt, *args, **kwargs):
+            # Prompts this call queued that the SDK hasn't finished sending. If query()
+            # raises, they're dropped so they don't shift every later turn's prompt.
+            unsent = []
             if isinstance(prompt, str):
-                pending_prompts.append(UserMessage(content=prompt))
+                entry = UserMessage(content=prompt)
+                pending_prompts.append(entry)
+                unsent.append(entry)
             elif hasattr(prompt, "__aiter__"):
                 # prompt is an async generator yielding message dicts — wrap it
                 # to capture the user content while passing items through to the SDK
@@ -43,16 +55,20 @@ def patched_claude_sdk_init(original, self, options=None):
                 async def capturing_prompt():
                     async for item in original_prompt:
                         if isinstance(item, dict) and item.get("type") == "user":
-                            content = item.get("message", {}).get("content", "")
-                            pending_prompts.append(
-                                UserMessage(content=content)
-                                if isinstance(content, str) and content.strip()
-                                else None
-                            )
+                            entry = UserMessage(content=item.get("message", {}).get("content", ""))
+                            pending_prompts.append(entry)
+                            unsent.append(entry)
                         yield item
+                        # The SDK asks for the next item only after sending this one
+                        unsent.clear()
 
                 prompt = capturing_prompt()
-            return await original_query(prompt, *args, **kwargs)
+            try:
+                return await original_query(prompt, *args, **kwargs)
+            except BaseException:
+                for entry in unsent:
+                    discard_prompt(entry)
+                raise
 
         self.query = wrapped_query
 
@@ -80,7 +96,12 @@ def patched_claude_sdk_init(original, self, options=None):
                 if not claimed and pending_prompts:
                     pending_prompts.popleft()
                 raise
-            turn_messages = ([claimed_prompt] if claimed_prompt else []) + responses
+            has_text = (
+                claimed_prompt is not None
+                and isinstance(claimed_prompt.content, str)
+                and claimed_prompt.content.strip()
+            )
+            turn_messages = ([claimed_prompt] if has_text else []) + responses
             try:
                 from mlflow.utils.autologging_utils import autologging_is_disabled
 
