@@ -146,6 +146,10 @@ def majority_vote(values: list[Any]) -> Feedback:
         no_count = len(bools) - yes_count
         passed = yes_count > no_count
         winner = _most_common([v for v, b in zip(values, bools) if b is passed])
+        if isinstance(winner, str) and winner != winner.strip():
+            # Metric aggregation lowercases labels but doesn't trim them, so a padded label
+            # such as "yes " would be dropped from aggregate metrics.
+            winner = winner.strip()
         rationale += f", counted as yes/no: {{'yes': {yes_count}, 'no': {no_count}}}"
     else:
         winner = _most_common(values)

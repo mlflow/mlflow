@@ -80,6 +80,13 @@ _NUMERIC_BUILTINS = [mean, minimum, maximum]
         ),
         pytest.param(
             majority_vote,
+            ["yes ", "yes ", True, False, False],
+            "yes",
+            id="majority_vote-padded_winner_trimmed",
+        ),
+        pytest.param(majority_vote, ["YES", "no"], "no", id="majority_vote-case_insensitive_tie"),
+        pytest.param(
+            majority_vote,
             [CategoricalRating.NO, CategoricalRating.NO, True, False],
             CategoricalRating.NO,
             id="majority_vote-rating_enum",
@@ -544,6 +551,21 @@ def test_ensemble_in_evaluate(is_in_databricks):
     result = mlflow.genai.evaluate(data=data, scorers=[agg])
     # agg_any is order-independent, so the ensemble feedback is logged for every row
     assert "ensemble/mean" in result.metrics
+
+
+def test_ensemble_majority_vote_padded_label_in_evaluate(is_in_databricks):
+    @scorer
+    def _padded_yes(outputs) -> str:
+        return "yes "
+
+    data = pd.DataFrame({"inputs": [{"q": "a"}], "outputs": ["a"]})
+    agg = make_scorer_ensemble(
+        name="vote",
+        scorers=[_padded_yes, _padded_yes, _always_true, _always_false, _always_false],
+        ensemble_fn="majority_vote",
+    )
+    result = mlflow.genai.evaluate(data=data, scorers=[agg])
+    assert result.metrics["vote/mean"] == 1.0
 
 
 @pytest.mark.parametrize(
