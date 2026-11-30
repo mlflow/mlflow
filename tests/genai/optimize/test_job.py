@@ -4,6 +4,7 @@ from unittest import mock
 import pytest
 
 import mlflow
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import make_judge
 from mlflow.genai.optimize.job import (
@@ -213,6 +214,27 @@ def test_build_predict_fn_success():
         call_args = mock_litellm.completion.call_args
         assert call_args.kwargs["model"] == "openai/gpt-4o"
         mock_prompt.format.assert_called_with(question="What is AI?")
+
+
+@pytest.mark.parametrize("reserved_key", ["use_jinja_sandbox", "allow_partial"])
+def test_build_predict_fn_rejects_format_options_in_inputs(reserved_key):
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template="{% if q %}{{ q }}{% endif %}{{ ().__class__ }}",
+        model_config={"provider": "openai", "model_name": "gpt-4o"},
+    )
+    mock_litellm = mock.MagicMock()
+
+    with (
+        mock.patch("mlflow.genai.optimize.job.load_prompt", return_value=prompt),
+        mock.patch.dict("sys.modules", {"litellm": mock_litellm}),
+    ):
+        predict_fn = _build_predict_fn("prompts:/test/1")
+        with pytest.raises(MlflowException, match="reserved names"):
+            predict_fn(q="hi", **{reserved_key: False})
+
+    mock_litellm.completion.assert_not_called()
 
 
 def test_build_predict_fn_missing_model_config():

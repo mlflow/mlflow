@@ -35,6 +35,10 @@ _logger = logging.getLogger(__name__)
 
 _DEFAULT_OPTIMIZATION_JOB_MAX_WORKERS = 2
 
+# Keyword options of `PromptVersion.format`. Dataset inputs are template variables only and
+# must not be able to set these, e.g. turn off the Jinja2 sandbox.
+_PROMPT_FORMAT_OPTIONS = frozenset({"allow_partial", "use_jinja_sandbox"})
+
 
 class OptimizerType(str, Enum):
     """Supported prompt optimizer types."""
@@ -247,6 +251,11 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
     litellm_model = f"{provider}/{model_name}"
 
     def predict_fn(**kwargs: Any) -> Any:
+        if reserved := _PROMPT_FORMAT_OPTIONS.intersection(kwargs):
+            raise MlflowException.invalid_parameter_value(
+                f"Dataset inputs cannot use the reserved names {sorted(reserved)} as prompt "
+                "template variables."
+            )
         response = litellm.completion(
             model=litellm_model,
             messages=[{"role": "user", "content": prompt.format(**kwargs)}],
