@@ -544,11 +544,10 @@ describe('Experiment Issues', () => {
       const expectInProgress = async () => {
         if (empty) {
           expect(await screen.findByText('Detecting issues...')).toBeInTheDocument();
-          expect(screen.queryByRole('button', { name: buttonName })).not.toBeInTheDocument();
-        } else {
-          expect(await screen.findByRole('button', { name: 'Cancel detection' })).toBeEnabled();
-          expect(screen.queryByRole('button', { name: buttonName })).not.toBeInTheDocument();
         }
+        expect(await screen.findByRole('button', { name: 'Cancel detection' })).toBeEnabled();
+        expect(screen.getByRole('toolbar', { name: 'Search and detect issues' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: buttonName })).not.toBeInTheDocument();
       };
       await expectInProgress();
       await waitFor(() => expect(first.client.isFetching()).toBe(0));

@@ -11,6 +11,11 @@ const renderPanel = (onCancelDetection?: () => Promise<void>) =>
   );
 
 describe('CancelIssueDetectionButton', () => {
+  test('disables cancellation while no cancellation callback is available', () => {
+    renderPanel();
+    expect(screen.getByRole('button', { name: 'Cancel detection' })).toBeDisabled();
+  });
+
   test('cancels only after the dialog is confirmed', async () => {
     const onCancelDetection = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
     renderPanel(onCancelDetection);
