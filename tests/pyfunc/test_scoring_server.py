@@ -257,7 +257,7 @@ def test_scoring_server_responds_to_invalid_json_format_with_error_code_and_mess
         assert "The input must be a JSON dictionary with exactly one of the input fields" in message
 
 
-def test_scoring_server_responds_to_invalid_pandas_input_format_with_stacktrace_and_error_code(
+def test_scoring_server_responds_to_invalid_pandas_input_format_with_error_code(
     sklearn_model, model_path
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
@@ -287,9 +287,7 @@ def test_scoring_server_responds_to_invalid_pandas_input_format_with_stacktrace_
     assert "Dataframe records format must be a list of records. Got dictionary." in message
 
 
-def test_scoring_server_responds_to_invalid_dataframe_with_stacktrace_and_error_code(
-    sklearn_model, model_path
-):
+def test_scoring_server_responds_to_invalid_dataframe_with_error_code(sklearn_model, model_path):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
 
     invalid_dataframe_content = json.dumps({
@@ -307,7 +305,7 @@ def test_scoring_server_responds_to_invalid_dataframe_with_stacktrace_and_error_
     assert "Provided dataframe_split field is not a valid dataframe representation" in message
 
 
-def test_scoring_server_responds_to_incompatible_inference_dataframe_with_stacktrace_and_error_code(
+def test_scoring_server_responds_to_incompatible_inference_dataframe_with_error_code(
     sklearn_model, model_path
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
@@ -322,12 +320,10 @@ def test_scoring_server_responds_to_incompatible_inference_dataframe_with_stackt
     assert "error_code" in response_json
     assert response_json["error_code"] == ErrorCode.Name(BAD_REQUEST)
     assert "message" in response_json
-    assert "stack_trace" in response_json
+    assert "stack_trace" not in response_json
 
 
-def test_scoring_server_responds_to_invalid_csv_input_with_stacktrace_and_error_code(
-    sklearn_model, model_path
-):
+def test_scoring_server_responds_to_invalid_csv_input_with_error_code(sklearn_model, model_path):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
 
     # Any empty string is not valid pandas CSV
@@ -341,10 +337,10 @@ def test_scoring_server_responds_to_invalid_csv_input_with_stacktrace_and_error_
     assert "error_code" in response_json
     assert response_json["error_code"] == ErrorCode.Name(BAD_REQUEST)
     assert "message" in response_json
-    assert "stack_trace" in response_json
+    assert "stack_trace" not in response_json
 
 
-def test_scoring_server_responds_to_invalid_parquet_input_with_stacktrace_and_error_code(
+def test_scoring_server_responds_to_invalid_parquet_input_with_error_code(
     sklearn_model, model_path
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
@@ -360,7 +356,34 @@ def test_scoring_server_responds_to_invalid_parquet_input_with_stacktrace_and_er
     assert "error_code" in response_json
     assert response_json["error_code"] == ErrorCode.Name(BAD_REQUEST)
     assert "message" in response_json
-    assert "stack_trace" in response_json
+    assert "stack_trace" not in response_json
+
+
+@pytest.mark.parametrize(
+    ("data", "content_type"),
+    [
+        ("x\nabc\n", pyfunc_scoring_server.CONTENT_TYPE_CSV),
+        ("not parquet", pyfunc_scoring_server.CONTENT_TYPE_PARQUET),
+        (pd.DataFrame(np.array(range(10))), pyfunc_scoring_server.CONTENT_TYPE_JSON),
+    ],
+)
+def test_scoring_server_logs_traceback_instead_of_returning_it(
+    sklearn_model, model_path, data, content_type, caplog
+):
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+
+    with caplog.at_level("ERROR", logger=pyfunc_scoring_server.__name__):
+        response = score_model_in_process(
+            model_uri=os.path.abspath(model_path), data=data, content_type=content_type
+        )
+
+    assert response.status_code == 400
+    assert "Traceback" not in response.text
+    assert "stack_trace" not in response.json()
+    assert any(
+        record.name == pyfunc_scoring_server.__name__ and record.exc_info
+        for record in caplog.records
+    )
 
 
 def test_scoring_server_successfully_evaluates_correct_dataframes_with_pandas_records_orientation(
