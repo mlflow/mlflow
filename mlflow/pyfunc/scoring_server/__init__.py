@@ -20,7 +20,6 @@ import logging
 import os
 import shlex
 import sys
-import traceback
 from functools import wraps
 from typing import Any, NamedTuple
 
@@ -226,6 +225,7 @@ def parse_csv_input(csv_input, schema: Schema = None):
                 f" `pandas.DataFrame.to_csv()` method. Error: '{e}'"
             ),
             error_code=BAD_REQUEST,
+            log_level=logging.WARNING,
         )
 
 
@@ -247,6 +247,7 @@ def parse_parquet_input(parquet_input):
                 f" `pandas.DataFrame.to_parquet()` method. Error: '{e}'"
             ),
             error_code=BAD_REQUEST,
+            log_level=logging.WARNING,
         )
 
 
@@ -264,26 +265,25 @@ def predictions_to_json(raw_predictions, output, metadata=None):
     return json.dump({"predictions": predictions, **(metadata or {})}, output, cls=NumpyEncoder)
 
 
-def _handle_serving_error(error_message, error_code, include_traceback=True):
+def _handle_serving_error(error_message, error_code, log_level=logging.ERROR):
     """
-    Logs information about an exception thrown by model inference code that is currently being
-    handled and reraises it with the specified error message. The exception stack trace
-    is also included in the reraised error message.
+    Logs the exception that is currently being handled and reraises it with the specified error
+    message. The stack trace is not included in the reraised error, which is returned to the
+    client.
 
     Args:
         error_message: A message for the reraised exception.
         error_code: An appropriate error code for the reraised exception. This should be one of
             the codes listed in the `mlflow.protos.databricks_pb2` proto.
-        include_traceback: Whether to include the current traceback in the returned error.
+        log_level: The level to log the error at. At ``ERROR`` the stack trace is always logged;
+            at lower levels it is logged only when ``DEBUG`` logging is enabled.
     """
-    if include_traceback:
-        traceback_buf = StringIO()
-        traceback.print_exc(file=traceback_buf)
-        traceback_str = traceback_buf.getvalue()
-        e = MlflowException(message=error_message, error_code=error_code, stack_trace=traceback_str)
-    else:
-        e = MlflowException(message=error_message, error_code=error_code)
-    reraise(MlflowException, e)
+    _logger.log(
+        log_level,
+        error_message,
+        exc_info=log_level >= logging.ERROR or _logger.isEnabledFor(logging.DEBUG),
+    )
+    reraise(MlflowException, MlflowException(message=error_message, error_code=error_code))
 
 
 class InvocationsResponse(NamedTuple):
@@ -377,15 +377,14 @@ def invocations(data, content_type, model, input_schema):
             )
         e.message = f"Failed to predict data '{data}'. \nError: {e.message}"
         raise e
-    except Exception:
-        raise MlflowException(
-            message=(
-                "Encountered an unexpected error while evaluating the model. Verify"
-                " that the serialized input Dataframe is compatible with the model for"
-                " inference."
+    except Exception as e:
+        _handle_serving_error(
+            error_message=(
+                f"Encountered an unexpected error ({type(e).__name__}) while evaluating the"
+                " model. Verify that the serialized input Dataframe is compatible with the"
+                " model for inference."
             ),
             error_code=BAD_REQUEST,
-            stack_trace=traceback.format_exc(),
         )
     result = StringIO()
 
