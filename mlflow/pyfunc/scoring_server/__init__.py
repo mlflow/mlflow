@@ -370,13 +370,14 @@ def invocations(data, content_type, model, input_schema):
         e.message = f"Failed to predict data '{data}'. \nError: {e.message}"
         raise e
     except Exception:
-        message = (
-            "Encountered an unexpected error while evaluating the model. Verify"
-            " that the serialized input Dataframe is compatible with the model for"
-            " inference."
+        _handle_serving_error(
+            error_message=(
+                "Encountered an unexpected error while evaluating the model. Verify"
+                " that the serialized input Dataframe is compatible with the model for"
+                " inference."
+            ),
+            error_code=BAD_REQUEST,
         )
-        _logger.error(message, exc_info=True)
-        raise MlflowException(message=message, error_code=BAD_REQUEST)
     result = StringIO()
 
     # if the data was formatted using the unified LLM format,
