@@ -362,7 +362,7 @@ def test_scoring_server_responds_to_invalid_parquet_input_with_error_code(
 @pytest.mark.parametrize(
     ("data", "content_type"),
     [
-        ("x\nabc\n", pyfunc_scoring_server.CONTENT_TYPE_CSV),
+        ("", pyfunc_scoring_server.CONTENT_TYPE_CSV),
         ("not parquet", pyfunc_scoring_server.CONTENT_TYPE_PARQUET),
         (pd.DataFrame(np.array(range(10))), pyfunc_scoring_server.CONTENT_TYPE_JSON),
     ],
