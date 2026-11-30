@@ -1696,25 +1696,37 @@ def _validate_prompt_optimizer_config(optimizer_config: Any) -> None:
 
     Covers the ``reflection_model``, MetaPrompt's ``lm_kwargs`` (the reflection call's
     ``inference_params``), and GEPA's ``gepa_kwargs``, which go to ``gepa.optimize`` as given:
-    the destination options in ``_GEPA_DESTINATION_OPTIONS`` are refused, and everything in
-    ``gepa_kwargs``, including ``reflection_lm_kwargs``, gets the same LLM client option checks
-    as judge ``inference_params``. Model identifiers that are URLs are refused anywhere in it.
+    the destination options in ``_GEPA_DESTINATION_OPTIONS`` are refused, and ``gepa_kwargs``
+    and its ``reflection_lm_kwargs``, which GEPA passes to its LLM client, each get the same LLM
+    client option checks as judge ``inference_params``. Model identifiers that are URLs are
+    refused anywhere in them.
     """
     if not isinstance(optimizer_config, dict):
         return
     _validate_model_identifier(
         optimizer_config.get("reflection_model"), "'reflection_model'", _GATEWAY_ENDPOINT_REMEDY
     )
-    for key in ("lm_kwargs", "gepa_kwargs"):
-        options = optimizer_config.get(key)
-        field = f"optimizer_config.{key}"
-        if key == "gepa_kwargs" and isinstance(options, dict):
-            if found := sorted(_GEPA_DESTINATION_OPTIONS & set(options)):
-                raise MlflowException.invalid_parameter_value(
-                    f"{field} must not contain {', '.join(map(repr, found))}: these options "
-                    "choose a model or where the optimization sends requests or run data. Set "
-                    "the models with 'reflection_model' and the prompt's model_config."
-                )
+    gepa_kwargs = optimizer_config.get("gepa_kwargs")
+    if isinstance(gepa_kwargs, dict) and (
+        found := sorted(_GEPA_DESTINATION_OPTIONS & set(gepa_kwargs))
+    ):
+        raise MlflowException.invalid_parameter_value(
+            f"optimizer_config.gepa_kwargs must not contain {', '.join(map(repr, found))}: these "
+            "options choose a model or where the optimization sends requests or run data. Set "
+            "the models with 'reflection_model' and the prompt's model_config."
+        )
+    option_maps = [
+        ("optimizer_config.lm_kwargs", optimizer_config.get("lm_kwargs")),
+        ("optimizer_config.gepa_kwargs", gepa_kwargs),
+    ]
+    if isinstance(gepa_kwargs, dict):
+        # The region and Vertex AI credential checks read only the top level of a map, and GEPA
+        # hands this nested map to its LLM client, so it is checked as a map of its own too.
+        option_maps.append((
+            "optimizer_config.gepa_kwargs.reflection_lm_kwargs",
+            gepa_kwargs.get("reflection_lm_kwargs"),
+        ))
+    for field, options in option_maps:
         _validate_llm_client_options(options, field, client="the optimizer's")
         for name, value in _iter_key_values(options, _SCORER_MODEL_KEYS):
             _validate_model_identifier(value, f"{field} {name!r}", _GATEWAY_ENDPOINT_REMEDY)

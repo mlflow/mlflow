@@ -1713,6 +1713,22 @@ def test_validate_scorer_destination_options_ignores_models_in_json_schemas(infe
             "lm_kwargs 'model' must be a model name, not a URL",
         ),
         ({"lm_kwargs": {"aws_region_name": "evil.example/#"}}, "must contain only lowercase"),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"aws_region_name": "evil.example/#"}}},
+            "gepa_kwargs.reflection_lm_kwargs 'aws_region_name' must contain only lowercase",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"vertex_location": "us.example.com"}}},
+            "gepa_kwargs.reflection_lm_kwargs 'vertex_location' must contain only lowercase",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"vertex_credentials": "/etc/hosts"}}},
+            "gepa_kwargs.reflection_lm_kwargs 'vertex_credentials'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": [["temperature", 0.5]]}},
+            "gepa_kwargs.reflection_lm_kwargs must be a JSON object",
+        ),
         ({"lm_kwargs": [["api_base", "http://h/"]]}, "lm_kwargs must be a JSON object"),
         ({"gepa_kwargs": "use_wandb"}, "gepa_kwargs must be a JSON object"),
     ],
@@ -1733,7 +1749,11 @@ def test_validate_prompt_optimizer_config_rejects_destination_options(optimizer_
         {
             "reflection_model": "openai:/gpt-4o",
             "gepa_kwargs": {
-                "reflection_lm_kwargs": {"temperature": 0.5, "max_tokens": 4096},
+                "reflection_lm_kwargs": {
+                    "temperature": 0.5,
+                    "max_tokens": 4096,
+                    "aws_region_name": "us-east-1",
+                },
                 "seed": 1,
                 "use_merge": True,
                 "use_mlflow": True,
