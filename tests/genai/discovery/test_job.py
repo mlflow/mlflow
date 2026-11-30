@@ -489,3 +489,40 @@ def test_invoke_issue_detection_job_fails_the_run_when_sampling_fails():
     mock_client.set_terminated.assert_called_once_with(
         "run-123", RunStatus.to_string(RunStatus.FAILED)
     )
+
+
+@pytest.mark.parametrize("trace_ids", [["trace-1"], None])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "oobabooga:/http://169.254.169.254/latest",
+        "huggingface:/https://example.com/model",
+        "openai:/https://example.com/v1",
+    ],
+)
+def test_invoke_issue_detection_job_rejects_a_url_model_before_analyzing(trace_ids, model):
+    mock_client = mock.MagicMock()
+
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.discovery.job.sample_traces") as mock_sample,
+        mock.patch("mlflow.genai.discovery.job.discover_issues") as mock_discover,
+        pytest.raises(MlflowException, match="must be a model name, not a URL"),
+    ):
+        invoke_issue_detection_job(
+            experiment_id="exp-123",
+            trace_ids=trace_ids,
+            run_id="run-123",
+            categories=["correctness"],
+            model=model,
+        )
+
+    mock_sample.assert_not_called()
+    mock_discover.assert_not_called()
+    mock_client.link_traces_to_run.assert_not_called()
+    error_tag = mock_client.set_tag.call_args.args
+    assert error_tag[:2] == ("run-123", MLFLOW_ISSUE_DETECTION_ERROR)
+    assert model not in error_tag[2]
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FAILED)
+    )

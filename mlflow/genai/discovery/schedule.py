@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.experiment_tag import ExperimentTag
+from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
@@ -390,12 +391,32 @@ def _parse_fire_time(value: object) -> str:
     return DEFAULT_FIRE_TIME
 
 
+def _is_url(model: str) -> bool:
+    return "://" in model
+
+
+def validate_detection_model(model: str | None, field_name: str) -> None:
+    """
+    Reject a detection model identifier that is a URL, such as ``oobabooga:/https://host/path``.
+
+    LiteLLM sends requests for some providers (for example ``oobabooga`` and ``huggingface``) to
+    the model name itself when it is an ``http(s)://`` URL, so a URL there would choose the host
+    the server calls. The value is left out of the error, which a failed run records as a tag.
+    """
+    if isinstance(model, str) and _is_url(model):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must be a model name, not a URL. To call a custom endpoint, use an "
+            "AI Gateway endpoint ('gateway:/<name>') whose secret sets 'api_base'."
+        )
+
+
 def _parse_model_identifier(value: object) -> str:
     """
     One stored provider / model / endpoint name, or ``""`` when it is not usable.
 
     Interior whitespace and control characters are rejected rather than stripped: the value
-    becomes a model URI, and rewriting it could point a run at a different model.
+    becomes a model URI, and rewriting it could point a run at a different model. A URL is
+    rejected too; see ``validate_detection_model``.
     """
     if not isinstance(value, str):
         return ""
@@ -403,6 +424,8 @@ def _parse_model_identifier(value: object) -> str:
     if not stripped or len(stripped) > MAX_MODEL_IDENTIFIER_LENGTH:
         return ""
     if any(char.isspace() or ord(char) < 0x20 for char in stripped):
+        return ""
+    if _is_url(stripped):
         return ""
     return stripped
 

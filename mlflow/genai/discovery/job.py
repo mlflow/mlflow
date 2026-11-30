@@ -22,6 +22,7 @@ from mlflow.genai.discovery.checkpoint import (
 from mlflow.genai.discovery.constants import DEFAULT_MODEL
 from mlflow.genai.discovery.pipeline import discover_issues
 from mlflow.genai.discovery.sampling import sample_traces
+from mlflow.genai.discovery.schedule import validate_detection_model
 from mlflow.server.jobs import job
 from mlflow.server.jobs.utils import MLFLOW_SERVER_JOB_ID_ENV_VAR
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
@@ -181,6 +182,13 @@ def invoke_issue_detection_job(
             os.environ["MLFLOW_TRACKING_PASSWORD"] = internal_token
 
     client = MlflowClient()
+    # Checked here as well as in the submitting handlers, so a job queued before they checked
+    # cannot call the model either.
+    try:
+        validate_detection_model(model, "The issue detection model")
+    except MlflowException as error:
+        _record_failure(client, run_id, error)
+        raise
     if trace_ids is None:
         try:
             traces = sample_traces(
@@ -347,6 +355,17 @@ def run_scheduled_issue_detection_job(
             lower_bound_ms,
         )
     window = SampleWindow(lower_bound_ms=lower_bound_ms, now_ms=window_upper_bound_ms)
+    # The dispatcher already drops a URL model when it reads the schedule, but an occurrence
+    # queued before it did still carries one. It fails with a run that says why, like any other
+    # failed occurrence, and the watermark stays put, so a later occurrence covers this window.
+    try:
+        validate_detection_model(model, "The issue detection model")
+    except MlflowException as error:
+        run_id = _create_scheduled_run(
+            client, experiment_id, categories, model, total_traces=0, window=window
+        )
+        _record_failure(client, run_id, error)
+        raise
     window_clause = window.to_filter_clause()
 
     # Deliberately the window alone, without the schedule's clauses: they scope what this
