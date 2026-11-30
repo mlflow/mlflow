@@ -30,9 +30,10 @@ describe('large structured JSON preview', () => {
     const user = userEvent.setup();
     const data = JSON.stringify({ ...payload, unicode: 'café 日本語 🙂 Кириллица العربية', final: 'complete' });
     render(<ModelTraceExplorerCodeSnippetBody data={data} />, { wrapper: Providers });
+    expect(screen.getByText('"field-0"')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'See more' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Copy' }));
     expect(mockCopy).toHaveBeenCalledWith(data);
-    expect(JSON.parse(mockCopy.mock.calls[0][0] as string)).toEqual(JSON.parse(data));
     expect(screen.queryByText('"field-4999"')).not.toBeInTheDocument();
   });
 
@@ -46,13 +47,6 @@ describe('large structured JSON preview', () => {
     expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
     await user.click(screen.getByText('"document"'));
     expect(screen.getByText('"field-0"')).toBeInTheDocument();
-  });
-
-  it('mounts only the preview rows before See more is requested', () => {
-    render(<ModelTraceExplorerCodeSnippetBody data={JSON.stringify(payload)} />, { wrapper: Providers });
-    expect(screen.getByText('"field-0"')).toBeInTheDocument();
-    expect(screen.queryByText('"field-4999"')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'See more' })).toBeInTheDocument();
   });
 });
 
