@@ -73,6 +73,26 @@ def test_get_logged_models_from_run_filters_by_source_run_id(databricks):
     )
 
 
+def test_get_logged_models_from_run_falls_back_to_name_only_filter():
+    with mlflow.start_run() as run:
+        pass
+    run_id = run.info.run_id
+    model = mock.Mock(source_run_id=run_id)
+    other = mock.Mock(source_run_id="another-run")
+
+    def search(experiment_ids, filter_string, page_token):
+        if "source_run_id" in filter_string:
+            raise MlflowException.invalid_parameter_value("Invalid attribute key 'source_run_id'")
+        return PagedList([other, model], token=None)
+
+    with mock.patch.object(MlflowClient, "search_logged_models", side_effect=search) as mock_search:
+        assert _get_logged_models_from_run(run, "model") == [model]
+    assert [c.kwargs["filter_string"] for c in mock_search.call_args_list] == [
+        f"name = 'model' AND source_run_id = '{run_id}'",
+        "name = 'model'",
+    ]
+
+
 def test_register_model_with_non_runs_uri():
     create_model_patch = mock.patch.object(
         MlflowClient, "create_registered_model", return_value=RegisteredModel("Model 1")

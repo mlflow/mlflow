@@ -362,13 +362,31 @@ def _get_logged_models_from_run(source_run: Run, model_name: str) -> list[Logged
         model_name: Name of the model to retrieve.
     """
     client = MlflowClient()
-    run_id = source_run.info.run_id
-    filter_string = f"name = '{model_name}'"
-    # Ask the server for this run's models only, instead of every model of that name in the
-    # experiment. The run is still matched client-side below.
+    name_filter = f"name = '{model_name}'"
     # TODO: Drop the Databricks exception once that backend supports filtering by 'source_run_id'
-    if not is_databricks_uri(client.tracking_uri):
-        filter_string += f" AND source_run_id = '{run_id}'"
+    if is_databricks_uri(client.tracking_uri):
+        return _search_logged_models_of_run(client, source_run, name_filter)
+    # Ask the server for this run's models only, instead of every model of that name in the
+    # experiment. A tracking server can proxy a backend that does not support filtering by
+    # 'source_run_id' (a Databricks store behind an HTTP server), so a refused search falls back
+    # to the name-only filter. The run is matched client-side either way.
+    try:
+        return _search_logged_models_of_run(
+            client,
+            source_run,
+            f"{name_filter} AND source_run_id = '{source_run.info.run_id}'",
+        )
+    except MlflowException as e:
+        _logger.debug(
+            "Searching logged models by 'source_run_id' failed (%s); retrying by name only.", e
+        )
+        return _search_logged_models_of_run(client, source_run, name_filter)
+
+
+def _search_logged_models_of_run(
+    client: MlflowClient, source_run: Run, filter_string: str
+) -> list[LoggedModel]:
+    run_id = source_run.info.run_id
     logged_models = []
     page_token = None
 
