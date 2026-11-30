@@ -43,6 +43,7 @@ from mlflow.gateway.config import (
     VertexAIConfig,
 )
 from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATEWAY_OVERHEAD_HEADER
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.guardrails import _SANITIZE_BYPASS_HEADER, JudgeGuardrail
 from mlflow.gateway.providers.anthropic import AnthropicProvider
 from mlflow.gateway.providers.base import (
@@ -57,7 +58,11 @@ from mlflow.gateway.providers.openai import OpenAIProvider
 from mlflow.gateway.providers.portkey import PortkeyProvider
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import assert_public_upstream_url, upstream_ssrf_protection
+from mlflow.gateway.ssrf import (
+    assert_public_upstream_url,
+    stored_model_name_check,
+    upstream_ssrf_protection,
+)
 from mlflow.server.fastapi_app import add_gateway_timing_middleware
 from mlflow.server.gateway_api import (
     _build_endpoint_config,
@@ -241,37 +246,6 @@ def test_build_endpoint_config_litellm_default_chain_drops_vertex_credentials(ke
     )
     config = _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
     assert config.model.config.litellm_auth_config == {"vertex_project": "my-project"}
-
-
-@pytest.mark.parametrize(
-    ("provider", "model_name", "secret_value"),
-    [
-        ("oobabooga", "http://127.0.0.1:9999/internal", {}),
-        ("http:", "//127.0.0.1:9999/internal", {}),
-        ("oobabooga", "llama", {"model": "oobabooga/http://127.0.0.1:9999/internal"}),
-        ("sap", "https://127.0.0.1:9999/internal", {}),
-    ],
-)
-def test_build_endpoint_config_rejects_stored_url_model_name(provider, model_name, secret_value):
-    # LiteLLM sends oobabooga requests to the model itself when it is a URL.
-    model_config = GatewayModelConfig(
-        model_definition_id="md-test",
-        provider=provider,
-        model_name=model_name,
-        secret_value={"api_key": "sk-test", **secret_value},
-    )
-    with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
-        _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
-    assert exc.value.status_code == 502
-    assert "127.0.0.1" not in exc.value.detail
-
-
-@pytest.mark.parametrize("model_name", ["openai:/gpt-4o", "llama"])
-def test_build_endpoint_config_allows_plain_litellm_model_name(model_name):
-    config = _build_endpoint_config(
-        "test-ep", _make_model_config("oobabooga", model_name), EndpointType.LLM_V1_CHAT
-    )
-    assert config.model.name == model_name
 
 
 def _vertex_model_config(provider, key, value):
@@ -804,9 +778,130 @@ def test_create_provider_from_endpoint_name_litellm_with_api_base(store: SqlAlch
 
 @pytest.fixture(autouse=True)
 def reset_upstream_ssrf_protection():
-    # Provider creation sets the request-scoped flag; tests share one context, so clear it.
+    # Provider creation sets the request-scoped flags; tests share one context, so clear them.
     yield
     upstream_ssrf_protection.set(False)
+    stored_model_name_check.set(False)
+
+
+def _litellm_chat_response(model):
+    message = mock.MagicMock(role="assistant", content="hi", tool_calls=None)
+    choice = mock.MagicMock(index=0, message=message, finish_reason="stop")
+    usage = mock.MagicMock(
+        prompt_tokens=1, completion_tokens=1, total_tokens=2, prompt_tokens_details=None
+    )
+    return mock.MagicMock(
+        id="id", object="chat.completion", created=0, model=model, choices=[choice], usage=usage
+    )
+
+
+def _create_endpoint_with_models(store, name, model_names, **endpoint_kwargs):
+    # Rows written straight to the store, like ones stored before model names were checked.
+    secret = store.create_gateway_secret(
+        secret_name=f"{name}-key", secret_value={"api_key": "k"}, provider="oobabooga"
+    )
+    model_configs = []
+    for i, (linkage_type, model_name) in enumerate(model_names):
+        model_def = store.create_gateway_model_definition(
+            name=f"{name}-model-{i}",
+            secret_id=secret.secret_id,
+            provider="oobabooga",
+            model_name=model_name,
+        )
+        model_configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=linkage_type,
+                weight=1.0,
+                fallback_order=i if linkage_type == GatewayModelLinkageType.FALLBACK else None,
+            )
+        )
+    return store.create_gateway_endpoint(name=name, model_configs=model_configs, **endpoint_kwargs)
+
+
+_FALLBACK_KWARGS = {
+    "fallback_config": FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+}
+
+
+@pytest.mark.parametrize(
+    ("models", "served_model"),
+    [
+        (
+            [
+                (GatewayModelLinkageType.PRIMARY, "llama"),
+                (GatewayModelLinkageType.FALLBACK, "http://127.0.0.1:9999/internal"),
+            ],
+            "oobabooga/llama",
+        ),
+        (
+            [
+                (GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/internal"),
+                (GatewayModelLinkageType.FALLBACK, "llama"),
+            ],
+            "oobabooga/llama",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_stored_url_model_fails_only_its_own_route(store, models, served_model):
+    endpoint = _create_endpoint_with_models(store, "url-fallback", models, **_FALLBACK_KWARGS)
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with mock.patch(
+        "litellm.acompletion", return_value=_litellm_chat_response(served_model)
+    ) as mock_completion:
+        response = await provider.chat(
+            chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}])
+        )
+
+    assert response.choices[0].message.content == "hi"
+    mock_completion.assert_called_once()
+    assert mock_completion.call_args.kwargs["model"] == served_model
+
+
+@pytest.mark.asyncio
+async def test_stored_url_model_on_every_route_returns_502(store):
+    endpoint = _create_endpoint_with_models(
+        store,
+        "url-only",
+        [
+            (GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/a"),
+            (GatewayModelLinkageType.FALLBACK, "https://127.0.0.1:9999/b"),
+        ],
+        **_FALLBACK_KWARGS,
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with mock.patch("litellm.acompletion") as mock_completion:
+        with pytest.raises(AIGatewayException, match="must be a model name, not a URL") as exc:
+            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
+
+
+def test_traffic_split_with_stored_url_model_builds(store):
+    endpoint = _create_endpoint_with_models(
+        store,
+        "url-split",
+        [
+            (GatewayModelLinkageType.PRIMARY, "llama"),
+            (GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/internal"),
+        ],
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+
+    assert isinstance(provider, TrafficRouteProvider)
+    assert stored_model_name_check.get() is True
 
 
 def _create_endpoint(store: SqlAlchemyStore, name: str, provider: str, auth_config=None):

@@ -70,10 +70,9 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     TrafficRouteProvider,
 )
-from mlflow.gateway.providers.litellm import LiteLLMAdapter
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings, models
-from mlflow.gateway.ssrf import upstream_ssrf_protection
+from mlflow.gateway.ssrf import stored_model_name_check, upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
     aggregate_anthropic_messages_stream_chunks,
     aggregate_chat_stream_chunks,
@@ -102,7 +101,6 @@ from mlflow.utils.validation import (
     GATEWAY_DESTINATION_KEYS,
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
     _load_gateway_vertex_credentials,
-    _validate_model_identifier,
 )
 from mlflow.utils.workspace_context import get_request_workspace
 
@@ -420,8 +418,7 @@ def _build_endpoint_config(
 
     Raises:
         MlflowException: If provider configuration is invalid.
-        HTTPException: With status 502 if a stored Vertex AI service account key is invalid,
-            or if a stored model routed through LiteLLM is a URL.
+        HTTPException: With status 502 if a stored Vertex AI service account key is invalid.
     """
     provider_name = model_config.provider
     if not is_provider_allowed(provider_name):
@@ -624,7 +621,8 @@ def _build_endpoint_config(
         provider_config = LiteLLMConfig(**litellm_config)
         model_config.provider = Provider.LITELLM
 
-    endpoint_config = EndpointConfig(
+    # Build and return EndpointConfig
+    return EndpointConfig(
         name=endpoint_name,
         endpoint_type=endpoint_type,
         model={
@@ -633,21 +631,6 @@ def _build_endpoint_config(
             "config": provider_config.model_dump(),
         },
     )
-    if isinstance(provider_config, LiteLLMConfig):
-        # LiteLLM sends some providers' requests to a model that is an http(s):// URL, and rows
-        # stored before model names were validated on write can still hold one.
-        try:
-            _validate_model_identifier(
-                LiteLLMAdapter._get_litellm_model_name(endpoint_config),
-                "The endpoint's model name",
-            )
-            _validate_model_identifier(
-                (provider_config.litellm_auth_config or {}).get("model"),
-                "The endpoint's secret model",
-            )
-        except MlflowException as e:
-            raise HTTPException(status_code=502, detail=e.message) from None
-    return endpoint_config
 
 
 def _create_provider(
@@ -803,6 +786,9 @@ def _create_provider_from_endpoint_name(
     endpoint_config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
     _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
     _enable_upstream_ssrf_protection(endpoint_config)
+    # Checked when a route is called rather than here, so that a stored URL model on one
+    # fallback or traffic-split model does not take down the endpoint's other models.
+    stored_model_name_check.set(True)
     return _create_provider(
         endpoint_config, endpoint_type, enable_tracing=enable_tracing
     ), endpoint_config

@@ -10,7 +10,7 @@ from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.litellm import LiteLLMAdapter, LiteLLMProvider
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import upstream_ssrf_protection
+from mlflow.gateway.ssrf import stored_model_name_check, upstream_ssrf_protection
 from mlflow.utils.validation import (
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
     _validate_gateway_secret_auth_config,
@@ -1250,9 +1250,57 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
     mock_completion.assert_not_called()
 
 
+@pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
+@pytest.mark.parametrize(
+    ("name", "provider", "secret_model"),
+    [
+        ("http://127.0.0.1:9999/internal", "oobabooga", None),
+        ("//127.0.0.1:9999/internal", "http:", None),
+        ("llama", "oobabooga", "oobabooga/http://127.0.0.1:9999/internal"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_rejects_stored_url_model_name(operation, name, provider, secret_model):
+    # LiteLLM sends oobabooga requests to the model itself when it is a URL.
+    config = chat_config()
+    config["model"]["name"] = name
+    config["model"]["config"]["litellm_provider"] = provider
+    if secret_model is not None:
+        config["model"]["config"]["litellm_auth_config"]["model"] = secret_model
+    if operation == "embeddings":
+        config["endpoint_type"] = "llm/v1/embeddings"
+    token = stored_model_name_check.set(True)
+    try:
+        with (
+            mock.patch("litellm.acompletion") as completion,
+            mock.patch("litellm.aembedding") as embedding,
+        ):
+            provider = LiteLLMProvider(EndpointConfig(**config))
+            messages = [{"role": "user", "content": "Hello"}]
+            if operation == "embeddings":
+                call = provider.embeddings(embeddings.RequestPayload(input="hello"))
+            elif operation == "chat_stream":
+                call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
+            elif operation == "passthrough":
+                call = provider.passthrough(
+                    PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
+                )
+            else:
+                call = provider.chat(chat.RequestPayload(messages=messages))
+            with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
+                await call
+    finally:
+        stored_model_name_check.reset(token)
+    assert exc.value.status_code == 502
+    assert "127.0.0.1" not in exc.value.detail
+    completion.assert_not_called()
+    embedding.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_provider_keeps_operator_configured_url_model_name():
-    # Stored endpoints are checked in _build_endpoint_config; an operator's config is trusted.
+    # Only endpoints built from the tracking store are checked; an operator's config is trusted.
+    assert stored_model_name_check.get() is False
     config = chat_config()
     config["model"]["name"] = "http://127.0.0.1:9999/internal"
     config["model"]["config"]["litellm_provider"] = "oobabooga"
