@@ -23,7 +23,7 @@ import {
 } from './evalRunLineage';
 import { parseLinkedPromptsFromRunTags } from '../prompts/utils';
 import type { RunDetailsScorer, RunDetailsSidebarProps, RunDetailsStats } from './RunDetailsSidebar';
-import { getDisplayedEvalRunDatasetInput } from '../experiment-evaluation-runs/ExperimentEvaluationRunsPage.utils';
+import { getDisplayedEvalRunDatasetInput } from './datasetLineage';
 
 const ENDPOINT_KEYS = ['endpoint', 'model', 'model_name', 'served_entity'];
 

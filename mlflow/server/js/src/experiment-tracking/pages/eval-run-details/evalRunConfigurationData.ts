@@ -1,6 +1,6 @@
 import { getTraceCost, getTraceTokenUsage, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import type { UseGetRunQueryDataResponse } from '../../components/run-page/hooks/useGetRunQuery';
-import { getDisplayedEvalRunDatasetInput } from '../experiment-evaluation-runs/ExperimentEvaluationRunsPage.utils';
+import { getDisplayedEvalRunDatasetInput } from './datasetLineage';
 
 export interface EvalRunConfigurationMetadata {
   runName?: string;

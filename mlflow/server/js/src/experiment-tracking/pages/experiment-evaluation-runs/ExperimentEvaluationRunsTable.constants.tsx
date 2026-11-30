@@ -14,7 +14,8 @@ import {
 } from './ExperimentEvaluationRunsTableCellRenderers';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Theme, Interpolation } from '@emotion/react';
-import { getDisplayedEvalRunDatasetInput, type RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
+import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
 import { ExperimentEvaluationRunsPageMode } from './hooks/useExperimentEvaluationRunsPageMode';
 import { EvalRunsVisibilityHeaderCell } from './EvalRunsVisibilityHeaderCell';
 import { SelectAllHeaderCell } from './EvalRunsSelectAllHeaderCell';

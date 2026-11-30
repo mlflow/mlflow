@@ -14,3 +14,8 @@ export const getEvaluationDatasetId = (source: string | null | undefined): strin
     ? parsedSource.dataset_id || undefined
     : undefined;
 };
+
+export const getDisplayedEvalRunDatasetInput = <T extends { dataset?: { source?: string | null } | null }>(
+  datasetInputs: T[] | null | undefined,
+): T | undefined =>
+  datasetInputs?.find(({ dataset }) => getEvaluationDatasetId(dataset?.source) !== undefined) ?? datasetInputs?.[0];

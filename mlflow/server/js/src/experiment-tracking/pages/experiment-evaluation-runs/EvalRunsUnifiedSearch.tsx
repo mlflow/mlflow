@@ -19,7 +19,7 @@ import {
   quoteFilterValue,
 } from './evalRunsFilterFields';
 import { useEvalRunsFilterLabels } from './hooks/useEvalRunsFilterLabels';
-import { getDisplayedEvalRunDatasetInput } from './ExperimentEvaluationRunsPage.utils';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
 
 const MAX_OPTIONS = 5;
 const MAX_RECENT_OPTIONS = 2;

@@ -3,7 +3,8 @@ import type { RunsGroupByConfig } from '../../components/experiment-page/utils/e
 import type { RunGroupByGroupingValue } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { RunGroupingMode } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { getParentRunTagName } from '../../actions';
-import { getEvaluationDatasetId } from '../eval-run-details/datasetLineage';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
+import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
 import { getEvalRunLineageGroupValue } from '../eval-run-details/evalRunLineage';
 
 export type ExperimentEvaluationRunsGroupData = {
@@ -13,11 +14,6 @@ export type ExperimentEvaluationRunsGroupData = {
 };
 
 export type RunEntityOrGroupData = RunEntity | RunEntityWithChildren | ExperimentEvaluationRunsGroupData;
-
-export const getDisplayedEvalRunDatasetInput = <T extends { dataset?: { source?: string | null } | null }>(
-  datasetInputs: T[] | null | undefined,
-): T | undefined =>
-  datasetInputs?.find(({ dataset }) => getEvaluationDatasetId(dataset?.source) !== undefined) ?? datasetInputs?.[0];
 
 // string key for easy access in the map object
 const createGroupKey = (groupData: RunGroupByGroupingValue) => {
@@ -39,7 +35,11 @@ const getGroupValues = (run: RunEntity, groupBy: RunsGroupByConfig): RunGroupByG
         values.push({
           mode: RunGroupingMode.Dataset,
           groupByData: 'dataset',
-          value: getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset?.digest ?? null,
+          value:
+            (shouldEnableNewEvalRunsUi()
+              ? getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)
+              : run.inputs?.datasetInputs?.[0]
+            )?.dataset?.digest ?? null,
         });
         break;
       case RunGroupingMode.Param:

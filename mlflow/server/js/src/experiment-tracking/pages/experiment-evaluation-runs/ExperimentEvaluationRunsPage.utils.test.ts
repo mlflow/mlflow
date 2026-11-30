@@ -1,8 +1,7 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import type { ExperimentEvaluationRunsGroupData } from './ExperimentEvaluationRunsPage.utils';
 import {
   flattenRunEntityOrGroupData,
-  getDisplayedEvalRunDatasetInput,
   getGroupByRunsData,
   getNestedRuns,
 } from './ExperimentEvaluationRunsPage.utils';
@@ -14,6 +13,8 @@ import {
   RunGroupingAggregateFunction,
 } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { getParentRunTagName } from '../../actions';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
+import * as FeatureUtils from '../../../common/utils/FeatureUtils';
 
 const createMockDataset = (digest: string): RunDatasetWithTags => ({
   dataset: {
@@ -114,6 +115,22 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
 
       expect(result).toEqual(MOCK_RUNS);
       expect(result).toHaveLength(4);
+    });
+
+    it.each([true, false])('uses the displayed dataset digest for grouping with new UI=%s', (enabled) => {
+      const flag = jest.spyOn(FeatureUtils, 'shouldEnableNewEvalRunsUi').mockReturnValue(enabled);
+      try {
+        const stored = createMockDataset('stored');
+        stored.dataset.source = JSON.stringify({ dataset_id: 'd-stored' });
+        const run = createMockRun({ runUuid: 'mixed', datasets: [createMockDataset('inline'), stored] });
+        const groups = getGroupByRunsData([run], {
+          aggregateFunction: RunGroupingAggregateFunction.Average,
+          groupByKeys: [{ mode: RunGroupingMode.Dataset, groupByData: 'dataset' }],
+        }) as ExperimentEvaluationRunsGroupData[];
+        expect(groups[0].groupValues[0].value).toBe(enabled ? 'stored' : 'inline');
+      } finally {
+        flag.mockRestore();
+      }
     });
 
     it('should group runs by dataset digest', () => {

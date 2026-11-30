@@ -683,7 +683,7 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     expect(link).toHaveAttribute('target', '_blank');
   });
 
-  test('prefers an MLflow-stored dataset logged after an untracked input', async () => {
+  test.each([true, false])('selects the displayed dataset with new UI=%s', async (enableNewEvalRunsUi) => {
     const run = makeRun('run-1', {
       inputs: {
         datasetInputs: [
@@ -706,7 +706,12 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
         modelInputs: [],
       },
     } as Partial<RunEntityWithChildren>);
-    renderTable({ data: [run], enableNewEvalRunsUi: true });
+    renderTable({ data: [run], enableNewEvalRunsUi });
+    if (!enableNewEvalRunsUi) {
+      expect(screen.getByText('dataset')).toBeInTheDocument();
+      expect(screen.queryByText('golden-set')).not.toBeInTheDocument();
+      return;
+    }
 
     expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
     await userEvent.hover(screen.getByText('golden-set'));

@@ -21,7 +21,7 @@ import { defineMessage, FormattedMessage, useIntl } from 'react-intl';
 import { Bar, BarChart, Cell, Legend, ReferenceArea, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import type { NumberDomain } from 'recharts';
 import { getDefaultChartMetricKeys } from './getDefaultChartMetricKeys';
-import { getDisplayedEvalRunDatasetInput } from '../ExperimentEvaluationRunsPage.utils';
+import { getDisplayedEvalRunDatasetInput } from '../../eval-run-details/datasetLineage';
 import { EvalRunsMetricTimelineChart, type EvalRunsMetricTimelinePoint } from './EvalRunsMetricTimelineChart';
 import type { RunEntity } from '../../../types';
 import { RUNS_COLOR_PALETTE } from '../../../../common/color-palette';
