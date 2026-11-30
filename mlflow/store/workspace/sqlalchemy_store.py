@@ -9,6 +9,7 @@ from cachetools import TTLCache
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, sessionmaker
 
+from mlflow.entities.entity_type import EntityAssociationType
 from mlflow.entities.skill_source import SkillSourceType
 from mlflow.entities.workspace import TraceArchivalConfig, Workspace, WorkspaceDeletionMode
 from mlflow.environment_variables import (
@@ -23,6 +24,8 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.model_registry.dbmodels.models import SqlRegisteredModel, SqlWebhook
 from mlflow.store.tracking.dbmodels.models import (
+    SqlDataset,
+    SqlEntityAssociation,
     SqlEvaluationDataset,
     SqlExperiment,
     SqlGatewayBudgetPolicy,
@@ -30,10 +33,15 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayGuardrail,
     SqlGatewayModelDefinition,
     SqlGatewaySecret,
+    SqlInput,
+    SqlInputTag,
     SqlJob,
+    SqlLoggedModel,
     SqlMCPServer,
+    SqlRun,
     SqlSkill,
     SqlSkillVersion,
+    SqlTraceInfo,
 )
 from mlflow.store.workspace.abstract_store import (
     AbstractStore,
@@ -226,6 +234,7 @@ class SqlAlchemyStore(AbstractStore):
                                 INVALID_STATE,
                             )
                 elif mode == WorkspaceDeletionMode.CASCADE:
+                    self._delete_workspace_links(session, workspace_name)
                     for model in _WORKSPACE_ROOT_MODELS:
                         instances = (
                             session.query(model).filter(model.workspace == workspace_name).all()
@@ -285,6 +294,72 @@ class SqlAlchemyStore(AbstractStore):
             self._artifact_root_cache.pop(workspace_name, None)
         with self._trace_archival_config_cache_lock:
             self._trace_archival_config_cache.pop(workspace_name, None)
+
+    @staticmethod
+    def _delete_workspace_links(session, workspace_name: str) -> None:
+        # inputs and entity_associations reference their ends by id without foreign keys, so
+        # neither the ORM cascade nor ondelete="CASCADE" removes them. Delete the rows that
+        # point at the workspace's entities before those entities are deleted.
+        experiment_ids = sa.select(SqlExperiment.experiment_id).where(
+            SqlExperiment.workspace == workspace_name
+        )
+        run_ids = sa.select(SqlRun.run_uuid).where(SqlRun.experiment_id.in_(experiment_ids))
+        dataset_ids = sa.select(SqlDataset.dataset_uuid).where(
+            SqlDataset.experiment_id.in_(experiment_ids)
+        )
+        model_ids = sa.select(SqlLoggedModel.model_id).where(
+            SqlLoggedModel.experiment_id.in_(experiment_ids)
+        )
+        trace_ids = sa.select(SqlTraceInfo.request_id).where(
+            SqlTraceInfo.experiment_id.in_(experiment_ids)
+        )
+        evaluation_dataset_ids = sa.select(SqlEvaluationDataset.dataset_id).where(
+            SqlEvaluationDataset.workspace == workspace_name
+        )
+
+        input_filter = sa.or_(
+            sa.and_(SqlInput.source_type == "DATASET", SqlInput.source_id.in_(dataset_ids)),
+            sa.and_(
+                SqlInput.source_type.in_(["RUN_INPUT", "RUN_OUTPUT"]),
+                SqlInput.source_id.in_(run_ids),
+            ),
+            sa.and_(SqlInput.destination_type == "RUN", SqlInput.destination_id.in_(run_ids)),
+            sa.and_(
+                SqlInput.destination_type.in_(["MODEL_INPUT", "MODEL_OUTPUT"]),
+                SqlInput.destination_id.in_(model_ids),
+            ),
+        )
+        session.query(SqlInputTag).filter(
+            SqlInputTag.input_uuid.in_(sa.select(SqlInput.input_uuid).where(input_filter))
+        ).delete(synchronize_session=False)
+        session.query(SqlInput).filter(input_filter).delete(synchronize_session=False)
+
+        # entity_associations stores experiment ids as strings.
+        experiment_id_strings = sa.select(
+            sa.cast(SqlExperiment.experiment_id, sa.String(36))
+        ).where(SqlExperiment.workspace == workspace_name)
+        entity_ids = {
+            EntityAssociationType.EXPERIMENT: experiment_id_strings,
+            EntityAssociationType.RUN: run_ids,
+            EntityAssociationType.MODEL: model_ids,
+            EntityAssociationType.TRACE: trace_ids,
+            EntityAssociationType.EVALUATION_DATASET: evaluation_dataset_ids,
+        }
+        session.query(SqlEntityAssociation).filter(
+            sa.or_(
+                *(
+                    sa.and_(entity_type_col == entity_type, entity_id_col.in_(ids))
+                    for entity_type, ids in entity_ids.items()
+                    for entity_type_col, entity_id_col in (
+                        (SqlEntityAssociation.source_type, SqlEntityAssociation.source_id),
+                        (
+                            SqlEntityAssociation.destination_type,
+                            SqlEntityAssociation.destination_id,
+                        ),
+                    )
+                )
+            )
+        ).delete(synchronize_session=False)
 
     def get_default_workspace(self) -> Workspace:
         return self.get_workspace(DEFAULT_WORKSPACE_NAME)

@@ -5,11 +5,17 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
+from mlflow.entities.entity_type import EntityAssociationType
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.tracking.dbmodels.models import (
+    SqlDataset,
+    SqlEntityAssociation,
+    SqlEvaluationDataset,
     SqlGatewayEndpoint,
+    SqlInput,
+    SqlInputTag,
     SqlSkill,
     SqlSkillVersion,
 )
@@ -771,6 +777,76 @@ def test_delete_workspace_cascade_removes_experiment_with_runs(workspace_store):
             {"run_id": "run-in-team-a"},
         ).scalar()
         assert run_count == 0
+
+
+def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
+    session.execute(
+        sa.text(
+            "INSERT INTO experiments (experiment_id, name, workspace, lifecycle_stage) "
+            "VALUES (:id, :name, :ws, 'active')"
+        ),
+        {"id": experiment_id, "name": f"exp-{suffix}", "ws": workspace},
+    )
+    session.execute(
+        sa.text(
+            "INSERT INTO runs (run_uuid, name, experiment_id, lifecycle_stage, status, "
+            "source_type, start_time, end_time) "
+            "VALUES (:run_id, :name, :exp_id, 'active', 'FINISHED', 'LOCAL', 0, 0)"
+        ),
+        {"run_id": f"run-{suffix}", "name": "test-run", "exp_id": experiment_id},
+    )
+    session.add_all([
+        SqlDataset(
+            dataset_uuid=f"dataset-{suffix}",
+            experiment_id=experiment_id,
+            name="train",
+            digest="abc",
+            dataset_source_type="code",
+            dataset_source="{}",
+        ),
+        SqlEvaluationDataset(
+            dataset_id=f"eval-{suffix}",
+            workspace=workspace,
+            name=f"eval-{suffix}",
+            created_time=0,
+            last_update_time=0,
+        ),
+    ])
+    session.flush()
+    session.add_all([
+        SqlInput(
+            input_uuid=f"input-{suffix}",
+            source_type="DATASET",
+            source_id=f"dataset-{suffix}",
+            destination_type="RUN",
+            destination_id=f"run-{suffix}",
+        ),
+        SqlEntityAssociation(
+            association_id=f"assoc-{suffix}",
+            source_type=EntityAssociationType.EVALUATION_DATASET,
+            source_id=f"eval-{suffix}",
+            destination_type=EntityAssociationType.EXPERIMENT,
+            destination_id=str(experiment_id),
+        ),
+    ])
+    session.flush()
+    session.add(SqlInputTag(input_uuid=f"input-{suffix}", name="mlflow.data.context", value="x"))
+
+
+def test_delete_workspace_cascade_removes_inputs_and_entity_associations(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_run_with_links(session, workspace="team-a", experiment_id=999, suffix="a")
+        _seed_run_with_links(
+            session, workspace=DEFAULT_WORKSPACE_NAME, experiment_id=998, suffix="default"
+        )
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        assert [r.input_uuid for r in session.query(SqlInput)] == ["input-default"]
+        assert [r.input_uuid for r in session.query(SqlInputTag)] == ["input-default"]
+        assert [r.association_id for r in session.query(SqlEntityAssociation)] == ["assoc-default"]
 
 
 def test_delete_workspace_restrict_blocks_when_resources_exist(workspace_store):
