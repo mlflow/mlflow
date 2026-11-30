@@ -34,30 +34,24 @@ This information is available at both the span level (individual LLM calls) and 
 | Token Usage Tracking | >= 3.2.0       |
 | Cost Tracking        | >= 3.10.0      |
 
-We recommend starting the server with the `[genai]` extra installed:
+To enable cost tracking, install MLflow and start the **MLflow Tracking Server**:
 
 <TabsWrapper>
 <Tabs>
   <TabItem value="pip" label="pip" default>
 ```bash
-pip install 'mlflow[genai]>=3.10.0'
+pip install 'mlflow>=3.10.0'
 mlflow server
 ```
   </TabItem>
   <TabItem value="uv" label="uv">
 ```bash
-uv add 'mlflow[genai]>=3.10.0'
+uv add 'mlflow>=3.10.0'
 uv run mlflow server
 ```
   </TabItem>
 </Tabs>
 </TabsWrapper>
-
-:::tip[What is the GenAI extra?]
-
-The `[genai]` extra enables other powerful features such as <ins>[AI Gateway](/genai/governance/ai-gateway)</ins>, <ins>[Automatic Evaluation](/genai/eval-monitor/automatic-evaluations/)</ins>, and <ins>[Prompt Optimization](/genai/prompt-registry/optimize-prompts)</ins>. It is not required for cost tracking.
-
-:::
 
 :::info
 
