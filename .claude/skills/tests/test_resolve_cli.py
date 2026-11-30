@@ -255,6 +255,49 @@ def test_collect_skips_other_bot_reviewers(
 
 
 @pytest.mark.parametrize(
+    ("bot", "collected"), [("NAILAOPUS", True), ("COPILOT", False), ("VERIFY", False)]
+)
+def test_collect_body_only_bot_reviews(
+    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bot: str, collected: bool
+) -> None:
+    reviewer = getattr(cli, bot)
+    pr = {
+        "title": "Title",
+        "body": "",
+        "head": {
+            "sha": "head-sha",
+            "ref": "triage/issue-1",
+            "repo": {"full_name": "mlflow/mlflow"},
+        },
+        "state": "open",
+        "draft": False,
+        "user": {"id": cli.APP_ID, "login": cli.APP, "type": "Bot"},
+        "base": {"ref": "master"},
+    }
+    body = "Verification did not complete. See the workflow run for details."
+    review = {"state": "COMMENTED", "user": {"login": reviewer, "type": "Bot"}, "body": body}
+
+    def github_api(endpoint: str, *args: str) -> Any:
+        if endpoint == "repos/mlflow/mlflow/pulls/1":
+            return pr
+        if endpoint == "repos/mlflow/mlflow/pulls/1/reviews/12":
+            return review
+        return [[]]
+
+    timeline = [{"id": 12, "author": reviewer, "body": body, "threads": []}]
+    monkeypatch.setattr(cli, "api", Mock(side_effect=github_api))
+    monkeypatch.setattr(cli, "fetch_timeline", Mock(return_value=timeline))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github-output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("DEFAULT_BRANCH", "master")
+    context_path = tmp_path / "context.json"
+
+    cli.collect("mlflow/mlflow", "1", "12", context_path)
+
+    assert context_path.exists() == collected
+
+
+@pytest.mark.parametrize(
     "pr_update",
     [
         {},
@@ -488,7 +531,9 @@ def test_publish_pr_update(
         assert replies == earlier_replies == closures == []
 
 
-@pytest.mark.parametrize(("reviewer", "rerequested"), [("maintainer", True), ("VERIFY", False)])
+@pytest.mark.parametrize(
+    ("reviewer", "rerequested"), [("maintainer", True), ("mlflow-review[bot]", False)]
+)
 def test_publish_rerequests_review(
     cli: ModuleType,
     metadata_context: Path,
@@ -496,7 +541,6 @@ def test_publish_rerequests_review(
     reviewer: str,
     rerequested: bool,
 ) -> None:
-    reviewer = getattr(cli, reviewer, reviewer)
     out_dir = metadata_context.parent
     result = {"responses": {"PRRT_1": {"status": "resolved", "body": "Answered."}}}
     (out_dir / "publish.json").write_text(json.dumps(result))

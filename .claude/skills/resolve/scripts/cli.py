@@ -131,8 +131,10 @@ def collect(repo: str, number: str, review_id: str, context_path: Path) -> None:
     if not any(item.get("id") == context["review_id"] for item in timeline):
         raise ValueError("The submitted review is missing from the PR's reviews")
     review_body = review["body"] or ""
+    # Copilot and Verify bodies summarize their inline comments. A failed Verify run posts a
+    # body-only review that points to the workflow run.
     if not review_thread_ids(context) and (
-        not review_body.strip() or reviewer == COPILOT or review["state"] == "APPROVED"
+        not review_body.strip() or reviewer in {COPILOT, VERIFY} or review["state"] == "APPROVED"
     ):
         summary("The submitted review has no open feedback to address.")
         return
