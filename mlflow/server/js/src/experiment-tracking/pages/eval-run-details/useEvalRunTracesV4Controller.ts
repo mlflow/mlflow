@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useServerInfo } from '../../hooks/useServerInfo';
 import {
   createTraceLocationForExperiment,
   doesTraceSupportV4API,
@@ -142,6 +143,8 @@ export const useEvalRunTracesV4Controller = ({
     [experimentId],
   );
   const { numericAssessmentKeys, recordTraces } = useNumericAssessmentKeys(persistenceId);
+  const { data: serverInfo } = useServerInfo();
+  const sourceRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const { serverFilterModel, assessmentFilters } = useMemo(
     () => splitEvalRunAssessmentFilters(filterModel),
     [filterModel],
@@ -153,11 +156,11 @@ export const useEvalRunTracesV4Controller = ({
         runUuid,
         searchQuery: url.search,
         extraClauses: [
-          ...compileFilterModel(serverFilterModel, numericAssessmentKeys),
+          ...compileFilterModel(serverFilterModel, numericAssessmentKeys, sourceRegexSupported),
           ...compileTagFilters(url.tagFilters),
         ],
       }),
-    [runUuid, url.search, url.tagFilters, serverFilterModel, numericAssessmentKeys],
+    [runUuid, url.search, url.tagFilters, serverFilterModel, numericAssessmentKeys, sourceRegexSupported],
   );
   const orderBy = useMemo(() => buildOrderBy(url.sort, url.dir), [url.sort, url.dir]);
   const queryPageSize = isGroupedBySession ? GROUPED_TRACES_LIMIT : url.pageSize;

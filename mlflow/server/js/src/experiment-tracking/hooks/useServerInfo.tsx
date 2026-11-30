@@ -11,6 +11,7 @@ export const getServerInfoUrl = (): string => getAjaxUrl(SERVER_INFO_PATH);
 
 interface ServerInfoResponse {
   store_type: string | null;
+  trace_search_regex_supported?: boolean;
   workspaces_enabled: boolean;
   trace_archival_enabled: boolean;
   multipart_uploads_enabled: boolean;

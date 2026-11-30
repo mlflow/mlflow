@@ -13,6 +13,7 @@ import {
   type TracesQueryIdentity,
 } from '@databricks/web-shared/traces-table';
 import { useMonitoringConfig } from '@mlflow/mlflow/src/experiment-tracking/hooks/useMonitoringConfig';
+import { useServerInfo } from '@mlflow/mlflow/src/experiment-tracking/hooks/useServerInfo';
 // Reuse the generic (branding-free) datasets-v2 helpers.
 import { useDebouncedSearchInput } from './useDebouncedSearchInput';
 import type { TracesV4CustomColumns } from './useTracesV4CustomColumns';
@@ -119,6 +120,8 @@ export const useTracesV4Controller = ({ experimentId }: UseTracesV4ControllerPar
   );
 
   const { numericAssessmentKeys, recordTraces } = useNumericAssessmentKeys(experimentId);
+  const { data: serverInfo } = useServerInfo();
+  const sourceRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const filter = useMemo(
     () =>
       buildFilter({
@@ -126,9 +129,12 @@ export const useTracesV4Controller = ({ experimentId }: UseTracesV4ControllerPar
         timeRange,
         // Popover clauses and URL-backed tag clauses are ANDed together (tag filters are their own
         // URL-persisted concept, kept out of the in-memory popover model).
-        extraClauses: [...compileFilterModel(filterModel, numericAssessmentKeys), ...compileTagFilters(url.tagFilters)],
+        extraClauses: [
+          ...compileFilterModel(filterModel, numericAssessmentKeys, sourceRegexSupported),
+          ...compileTagFilters(url.tagFilters),
+        ],
       }),
-    [url.search, timeRange, filterModel, url.tagFilters, numericAssessmentKeys],
+    [url.search, timeRange, filterModel, url.tagFilters, numericAssessmentKeys, sourceRegexSupported],
   );
 
   const orderBy = useMemo(() => buildOrderBy(url.sort, url.dir), [url.sort, url.dir]);
