@@ -30,6 +30,18 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
     "aws_session_tags",
     "vertex_credentials",
     "vertex_ai_credentials",
+    "oci_key",
+    "oci_key_file",
+    "chatgpt_auth_file",
+    "cert_file_path",
+    "key_file_path",
+    "cert_str",
+    "key_str",
+    "client_secret",
+    "profile",
+    "apikey",
+    "token",
+    "zen_api_key",
 })
 
 

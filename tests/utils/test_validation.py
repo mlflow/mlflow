@@ -1065,6 +1065,14 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "aws_bedrock_control_plane_endpoint",
+        "token_exchange_endpoint",
+        "url",
+        "wx_credentials",
+        "watsonx_credentials",
+        "cert_url",
+        "deployment_url",
+        "service_key",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1086,6 +1094,15 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "aws_bedrock_control_plane_endpoint",
+        "token_exchange_endpoint",
+        "url",
+        "wx_credentials",
+        "watsonx_credentials",
+        "auth_url",
+        "cert_url",
+        "deployment_url",
+        "service_key",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
@@ -1690,6 +1707,17 @@ def test_validate_gateway_secret_auth_config_rejects_private_auth_url():
             _validate_gateway_secret_auth_config({
                 "auth_url": "https://auth.internal/oauth/token",
             })
+
+
+def test_validate_gateway_secret_auth_config_accepts_public_auth_url():
+    # SAP AI Core keeps its token URL in auth_config, where it is validated like api_base.
+    auth_config = {"client_id": "id", "auth_url": "https://auth.example.com/oauth/token"}
+    with patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        side_effect=_mock_getaddrinfo("8.8.8.8"),
+    ) as mock_getaddrinfo:
+        assert _validate_gateway_secret_auth_config(auth_config) == auth_config
+    mock_getaddrinfo.assert_called_once()
 
 
 def test_validate_gateway_secret_auth_config_accepts_public_api_base():

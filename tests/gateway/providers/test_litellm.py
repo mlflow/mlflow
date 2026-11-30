@@ -1355,6 +1355,10 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("aws_sts_endpoint", "http://10.0.0.1/"),
         ("sagemaker_base_url", "http://10.0.0.1/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
+        ("url", "http://10.0.0.1/"),
+        ("wx_credentials", {"url": "http://10.0.0.1/", "apikey": "k"}),
+        ("auth_url", "http://10.0.0.1/oauth/token"),
+        ("service_key", '{"url": "http://10.0.0.1/"}'),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(
@@ -1413,6 +1417,18 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
+        "oci_key",
+        "oci_key_file",
+        "chatgpt_auth_file",
+        "cert_file_path",
+        "key_file_path",
+        "cert_str",
+        "key_str",
+        "client_secret",
+        "profile",
+        "apikey",
+        "token",
+        "zen_api_key",
     ],
 )
 def test_credential_request_guard(key, value, protected):

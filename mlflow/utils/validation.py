@@ -1193,7 +1193,9 @@ def _validate_gateway_api_base(url: str) -> None:
 # the AWS endpoints litellm would otherwise derive from the region. ``sagemaker_base_url``
 # replaces the whole SageMaker runtime URL, which litellm then SigV4-signs with the stored AWS
 # credentials. OAuth destinations such as ``gigachat_auth_url`` receive provider credentials and
-# must follow the same policy.
+# must follow the same policy. watsonx reads its host from ``url`` or from the ``url`` inside
+# ``wx_credentials`` / ``watsonx_credentials``, and SAP AI Core reads its token and API hosts
+# from ``auth_url``, ``cert_url``, ``deployment_url`` and the URLs inside ``service_key``.
 GATEWAY_DESTINATION_KEYS = frozenset({
     "api_base",
     "base_url",
@@ -1201,14 +1203,24 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "fallbacks",
     "custom_llm_provider",
     "aws_bedrock_runtime_endpoint",
+    "aws_bedrock_control_plane_endpoint",
     "aws_sts_endpoint",
     "sagemaker_base_url",
     "gigachat_auth_url",
+    "token_exchange_endpoint",
+    "url",
+    "wx_credentials",
+    "watsonx_credentials",
+    "auth_url",
+    "cert_url",
+    "deployment_url",
+    "service_key",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated
-# ``secret_value`` map.
-_GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base"}
+# ``secret_value`` map. SAP's ``auth_url`` is the exception in ``auth_config``, where it is
+# validated like ``api_base``.
+_GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base", "auth_url"}
 _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 
 

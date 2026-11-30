@@ -869,6 +869,8 @@ def test_upstream_ssrf_protection_enabled_for_stored_base_url_alias(store: SqlAl
     [
         ("gigachat", {"gigachat_auth_url": "https://oauth.example.com/token"}),
         ("sagemaker", {"sagemaker_base_url": "http://10.0.0.1/invocations"}),
+        ("watsonx", {"url": "http://10.0.0.1/"}),
+        ("sap", {"auth_url": "http://10.0.0.1/oauth/token"}),
     ],
 )
 def test_upstream_ssrf_protection_enabled_for_stored_provider_destination(
