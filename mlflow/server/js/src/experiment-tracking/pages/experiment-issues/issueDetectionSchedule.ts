@@ -293,7 +293,7 @@ export const loadIssueDetectionSchedule = async (experimentId: string): Promise<
     if (error instanceof Error) return { ...schedule, nextRunMs: undefined, scopeError: error.message };
     throw error;
   }
-  return schedule.setting === 'off' ? schedule : { ...schedule, ...(await syncScheduleState(experimentId)) };
+  return schedule;
 };
 
 /**

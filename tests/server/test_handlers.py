@@ -11044,7 +11044,9 @@ def test_schedule_state_handler_invalid_scope_is_best_effort(mock_tracking_store
             "/ajax-api/3.0/mlflow/issues/schedule/state", json={"experiment_id": "exp-123"}
         )
     assert response.status_code == 200
-    assert response.get_json() == {"next_fire_time_ms": None}
+    payload = response.get_json()
+    assert payload["next_fire_time_ms"] is None
+    assert isinstance(payload["scope_error"], str) and payload["scope_error"]
     mock_tracking_store.set_experiment_tag.assert_not_called()
     assert "Could not read issue-detection schedule for experiment exp-123" in caplog.text
 
