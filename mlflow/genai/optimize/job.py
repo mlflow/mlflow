@@ -98,14 +98,22 @@ def _validate_job_llm_kwargs(params: Any, field_name: str) -> None:
     )
     # The LLM clients apply these after the model they resolve from `reflection_model`, so a
     # `model` key would call a model or gateway endpoint other than the one authorized at
-    # submission.
-    if params and "model" in params:
-        raise MlflowException.invalid_parameter_value(
-            f"{field_name} must not contain 'model'. Set the model with 'reflection_model'."
-        )
+    # submission. LiteLLM merges `extra_body` into the request body last, so its `model` would
+    # select another gateway endpoint while keeping the worker's authentication.
+    match params:
+        case {"model": _} | {"extra_body": {"model": _}}:
+            raise MlflowException.invalid_parameter_value(
+                f"{field_name} must not contain 'model'. Set the model with 'reflection_model'."
+            )
     # The worker runs with the server's credentials, and the job's optimizer config is logged
     # as a run parameter that anyone who can read the run can see.
-    if found := sorted({key for key, _ in _iter_key_values(params, GATEWAY_CREDENTIAL_KEYS)}):
+    credential_keys = {
+        key for key, _ in _iter_key_values(params, GATEWAY_CREDENTIAL_KEYS | {"api_key"})
+    }
+    for _, headers in _iter_key_values(params, frozenset({"extra_headers"})):
+        if isinstance(headers, dict):
+            credential_keys.update(key for key in headers if key.lower() == "authorization")
+    if found := sorted(credential_keys):
         raise MlflowException.invalid_parameter_value(
             f"{field_name} must not contain {', '.join(map(repr, found))}: provider "
             "credentials for the reflection model must be configured on the server, for example "

@@ -172,6 +172,9 @@ def test_create_gepa_optimizer_rejects_reflection_lm_vertex_credentials_token_ur
         ({"aws_profile_name": "admin"}, "must not contain 'aws_profile_name'"),
         ({"aws_role_name": "arn:aws:iam::123:role/admin"}, "must not contain 'aws_role_name'"),
         ({"extra": {"aws_access_key_id": "AKIA"}}, "must not contain 'aws_access_key_id'"),
+        ({"extra_body": {"model": "other-endpoint"}}, "must not contain 'model'"),
+        ({"api_key": "sk-test"}, "must not contain 'api_key'"),
+        ({"extra_headers": {"authorization": "Bearer x"}}, "must not contain 'authorization'"),
         (
             {
                 "vertex_credentials": json.dumps({
@@ -226,6 +229,9 @@ def test_create_metaprompt_optimizer_allowed_lm_kwargs():
         ([["api_base", "http://localhost:1234"]], "lm_kwargs must be a JSON object"),
         ({"model": "openai/other-endpoint"}, "lm_kwargs must not contain 'model'"),
         ({"aws_profile_name": "admin"}, "lm_kwargs must not contain 'aws_profile_name'"),
+        ({"extra_body": {"model": "other-endpoint"}}, "lm_kwargs must not contain 'model'"),
+        ({"api_key": "sk-test"}, "lm_kwargs must not contain 'api_key'"),
+        ({"extra_headers": {"Authorization": "Bearer x"}}, "must not contain 'Authorization'"),
     ],
 )
 def test_create_metaprompt_optimizer_rejects_lm_kwargs(lm_kwargs, match):
@@ -477,9 +483,9 @@ def test_optimize_prompts_job_marks_run_failed_on_invalid_optimizer_config():
     run_id = MlflowClient().create_run(experiment_id="0").info.run_id
 
     with (
-        mock.patch("mlflow.genai.optimize.job._build_predict_fn"),
-        mock.patch("mlflow.genai.optimize.job._load_scorers"),
-        mock.patch("mlflow.genai.optimize.job.load_prompt"),
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn") as mock_build_predict_fn,
+        mock.patch("mlflow.genai.optimize.job._load_scorers") as mock_load_scorers,
+        mock.patch("mlflow.genai.optimize.job.load_prompt") as mock_load_prompt,
         mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
     ):
         with pytest.raises(MlflowException, match="Unsupported gepa_kwargs"):
@@ -496,6 +502,9 @@ def test_optimize_prompts_job_marks_run_failed_on_invalid_optimizer_config():
                 scorer_names=["Correctness"],
             )
 
+    mock_build_predict_fn.assert_called_once_with("prompts:/test/1")
+    mock_load_scorers.assert_called_once_with(["Correctness"], "0")
+    mock_load_prompt.assert_called_once_with("prompts:/test/1")
     mock_optimize_prompts.assert_not_called()
     assert MlflowClient().get_run(run_id).info.status == "FAILED"
 
