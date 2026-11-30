@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Button, Empty, NoIcon, PlusIcon, SearchIcon } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
-import { emptyCenterStyles } from '../styles';
+import { emptyCenterStyles } from '../../common/styles/registry-styles';
 
 export const SkillRegistryEmptyState = ({
   title,

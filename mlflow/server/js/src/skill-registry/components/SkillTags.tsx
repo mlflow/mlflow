@@ -1,6 +1,6 @@
 import { Overflow, useDesignSystemTheme } from '@databricks/design-system';
 import { KeyValueTag } from '../../common/components/KeyValueTag';
-import { inlineFlexRowStyles, tagListStyles } from '../styles';
+import { inlineFlexRowStyles, tagListStyles } from '../../common/styles/registry-styles';
 
 export const SkillTags = ({ tags, wrap = false }: { tags: Record<string, string>; wrap?: boolean }) => {
   const { theme } = useDesignSystemTheme();

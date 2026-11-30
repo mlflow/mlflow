@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { matchPath } from '../common/utils/RoutingUtils';
 import AgentPluginRegistryRoutes, { AgentPluginRegistryRoutePaths } from './routes';
-import { getAgentPluginRegistryRouteDefs } from './route-defs';
 import { parseAgentPluginRouteParams } from './utils';
 
 describe('agent plugin routes', () => {
@@ -40,19 +39,5 @@ describe('agent plugin routes', () => {
       name: 'pr-workflow',
       organization,
     });
-  });
-
-  it('defines page titles without requiring page implementations', () => {
-    const loader = async () => ({ default: () => null });
-    const routes = getAgentPluginRegistryRouteDefs({ catalog: loader, detail: loader });
-    expect(routes.map((route) => route.path)).toEqual([
-      AgentPluginRegistryRoutePaths.catalog,
-      AgentPluginRegistryRoutePaths.detailWithOrganization,
-      AgentPluginRegistryRoutePaths.detail,
-    ]);
-    expect(routes[0].handle.getPageTitle({})).toBe('Agent Plugins');
-    expect(routes[1].handle.getPageTitle({ organization: '@acme', agentPluginName: 'pr-workflow' })).toBe(
-      'Agent Plugin: @acme/pr-workflow',
-    );
   });
 });

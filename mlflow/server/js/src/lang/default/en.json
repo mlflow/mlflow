@@ -1711,6 +1711,10 @@
     "defaultMessage": "Sending...",
     "description": "Send request button loading state"
   },
+  "3dEvL3": {
+    "defaultMessage": "Status",
+    "description": "Aria label for Agent Plugin Registry status filter"
+  },
   "3dtjfI": {
     "defaultMessage": "No minimum",
     "description": "Numeric question: min-value input placeholder when unbounded"
@@ -1750,6 +1754,10 @@
   "3n8Eue": {
     "defaultMessage": "Enter a model name not listed above. Capabilities may not be detected.",
     "description": "Help text for custom model input"
+  },
+  "3nFHKL": {
+    "defaultMessage": "Search Agent Plugins",
+    "description": "Placeholder for Agent Plugin Registry free-text search"
   },
   "3oBg7C": {
     "defaultMessage": "AI Gateway",
@@ -2138,6 +2146,10 @@
   "4qjOWx": {
     "defaultMessage": "Tools",
     "description": "Section header for tool definitions inside the playground settings drawer"
+  },
+  "4r/BLY": {
+    "defaultMessage": "Deprecated",
+    "description": "Agent plugin catalog status label for deprecated"
   },
   "4tpkvx": {
     "defaultMessage": "Show change from baseline",
@@ -3163,6 +3175,10 @@
     "defaultMessage": "Lowest value",
     "description": "Accessible label for tied minimum values in evaluation comparison"
   },
+  "7xapBY": {
+    "defaultMessage": "Retry",
+    "description": "Retry button for Agent Plugin Registry catalog error"
+  },
   "7yW27D": {
     "defaultMessage": "Total Count",
     "description": "Column header for total count"
@@ -3687,6 +3703,10 @@
     "defaultMessage": "Month",
     "description": "Time unit: month"
   },
+  "9V2Y+C": {
+    "defaultMessage": "Type text to search agent plugin names and descriptions. To search by tags or by names and tags,{newline}use a simplified version of the SQL {whereBold} clause.",
+    "description": "Tooltip explaining how to search agent plugins in the registry"
+  },
   "9W3kev": {
     "defaultMessage": "Register",
     "description": "Confirmation text to register the model"
@@ -3794,6 +3814,10 @@
   "9qUuQ6": {
     "defaultMessage": "Average of {count} values",
     "description": "Tooltip for numeric assessment average in session header"
+  },
+  "9s+NFh": {
+    "defaultMessage": "Description",
+    "description": "Header for the description column in the Agent Plugin Registry table"
   },
   "9tg3Dx": {
     "defaultMessage": "Description not updated",
@@ -3938,6 +3962,10 @@
   "ACNZd9": {
     "defaultMessage": "GenAI apps & agents",
     "description": "Label for experiments automatically identified as generative AI development"
+  },
+  "ACOkOw": {
+    "defaultMessage": "Examples:",
+    "description": "Text header for examples of Agent Plugin Registry search syntax"
   },
   "AEK/2K": {
     "defaultMessage": "Please enter instructions to run the judge",
@@ -4430,6 +4458,10 @@
   "Bjclkw": {
     "defaultMessage": "{metric} available for {available, number} of {count, number} loaded traces.",
     "description": "Coverage of recorded usage in the fetched traces for a comparison run"
+  },
+  "Bk3yVK": {
+    "defaultMessage": "All statuses",
+    "description": "Agent Plugin catalog source filter option for any status"
   },
   "BkDhmT": {
     "defaultMessage": "Chat",
@@ -5230,6 +5262,10 @@
   "EN0lUA": {
     "defaultMessage": "Columns",
     "description": "Label for the column selector button in the logged model list page"
+  },
+  "EOndp+": {
+    "defaultMessage": "Active",
+    "description": "Agent plugin catalog status label for active"
   },
   "EPcEi9": {
     "defaultMessage": "You have added rows with new input values, but you still need to evaluate the new data in order to save it.",
@@ -6807,6 +6843,10 @@
     "defaultMessage": "Select or type",
     "description": "Placeholder for a searchable trace filter value combobox"
   },
+  "JTe8+w": {
+    "defaultMessage": "Agent Plugins",
+    "description": "Sidebar link for agent plugins tab"
+  },
   "JUTcIz": {
     "defaultMessage": "Time created",
     "description": "Header for the time created column in the experiments table"
@@ -7010,6 +7050,10 @@
   "K2IAP7": {
     "defaultMessage": "Success",
     "description": "Column header for success rate"
+  },
+  "K37f8u": {
+    "defaultMessage": "You do not have permission to view agent plugins.",
+    "description": "Description for Agent Plugin Registry permission-denied state"
   },
   "K38TFe": {
     "defaultMessage": "Max tokens",
@@ -8923,6 +8967,10 @@
     "defaultMessage": "Bar chart",
     "description": "Accessible label for the bar chart toggle in the eval-runs chart"
   },
+  "Py43Rs": {
+    "defaultMessage": "Latest version",
+    "description": "Header for the latest version column in the Agent Plugin Registry table"
+  },
   "PymnbL": {
     "defaultMessage": "User",
     "description": "Header for the traces table user column"
@@ -10475,6 +10523,10 @@
     "defaultMessage": "Model registered successfully",
     "description": "Notification title for model registration succeeded on the logged model details page"
   },
+  "Ux9j8l": {
+    "defaultMessage": "Status",
+    "description": "Header for the derived parent status column in the Agent Plugin Registry table"
+  },
   "UxY4Fm": {
     "defaultMessage": "Icons could not be saved",
     "description": "Error notification when updating MCP server icons fails"
@@ -10742,6 +10794,10 @@
   "Vcxqhk": {
     "defaultMessage": "No views match your search",
     "description": "Empty state shown in the saved views dropdown when the search matches nothing"
+  },
+  "Vdmoiw": {
+    "defaultMessage": "Organization",
+    "description": "Header for the organization column in the Agent Plugin Registry table"
   },
   "VfGJFc": {
     "defaultMessage": "Deleted traces cannot be restored. Are you sure you want to proceed?",
@@ -12234,6 +12290,10 @@
   "aLRRam": {
     "defaultMessage": "Prompts",
     "description": "Header title for the registered prompts page"
+  },
+  "aMHbQm": {
+    "defaultMessage": "Last modified",
+    "description": "Header for the last modified column in the Agent Plugin Registry table"
   },
   "aMOq4p": {
     "defaultMessage": "See {mlflowLink} for more details.",
@@ -14579,6 +14639,10 @@
     "defaultMessage": "Run name",
     "description": "Column selector label for the run-name column"
   },
+  "hEgvZb": {
+    "defaultMessage": "All organizations",
+    "description": "Placeholder for Agent Plugin Registry organization typeahead when no organization is selected"
+  },
   "hFKR7V": {
     "defaultMessage": "Group traces by session",
     "description": "Accessible label for the group by session button in the V4 traces table toolbar"
@@ -15403,6 +15467,10 @@
     "defaultMessage": "Image failed to load",
     "description": "Registry icon editor error when an icon URL fails to load in the preview"
   },
+  "jX3FaR": {
+    "defaultMessage": "Beta",
+    "description": "Agent Plugin Registry beta feature tag"
+  },
   "jXfgov": {
     "defaultMessage": "All runs are hidden. Select at least one run to view charts.",
     "description": "Experiment tracking > runs charts > indication displayed when no runs are selected for comparison"
@@ -15954,6 +16022,10 @@
   "lIURTA": {
     "defaultMessage": "Name",
     "description": "Workspaces table name column header"
+  },
+  "lJ8XPT": {
+    "defaultMessage": "Draft",
+    "description": "Agent plugin catalog status label for draft"
   },
   "lJC4eF": {
     "defaultMessage": "Assessments",
@@ -17711,6 +17783,10 @@
     "defaultMessage": "Line smoothing",
     "description": "Runs charts > line chart > configuration > label for line smoothing slider control. The control allows changing data trace line smoothness from 1 to 100, where 1 is the original data trace and 100 is the smoothest trace. Line smoothing helps eliminate noise in the data."
   },
+  "ql+4gW": {
+    "defaultMessage": "Name",
+    "description": "Header for the name column in the Agent Plugin Registry table"
+  },
   "qmF8dw": {
     "defaultMessage": "You selected only {count, plural, one {1 trace} other {# traces}}. Analyze at least {recommended} for more accurate results.",
     "description": "Tip shown when fewer than the recommended number of traces are selected"
@@ -17730,6 +17806,10 @@
   "qr7dhT": {
     "defaultMessage": "None",
     "description": "Label for experiments with no automatically inferred experiment type"
+  },
+  "qrV+0b": {
+    "defaultMessage": "Source",
+    "description": "Aria label for Agent Plugin Registry source type filter"
   },
   "qskex0": {
     "defaultMessage": "Conversation completeness",
@@ -17922,6 +18002,10 @@
   "rKg3iE": {
     "defaultMessage": "View \"{name}\" saved.",
     "description": "Success toast shown after a traces view is saved"
+  },
+  "rKh58b": {
+    "defaultMessage": "Permission denied",
+    "description": "Title for Agent Plugin Registry permission-denied state"
   },
   "rMIdMr": {
     "defaultMessage": "New LLM judge",
@@ -18575,6 +18659,10 @@
     "defaultMessage": "An API key with this name already exists. Please choose a different name.",
     "description": "Error message for duplicate key name"
   },
+  "tPUTWi": {
+    "defaultMessage": "Create agent plugin",
+    "description": "Button that opens agent plugin registration"
+  },
   "tQDJsj": {
     "defaultMessage": "Issue detection runs cannot be used as a baseline",
     "description": "Tooltip explaining why an issue detection run cannot be set as the baseline"
@@ -18634,6 +18722,10 @@
   "tcoDj8": {
     "defaultMessage": "You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue.",
     "description": "Warning shown when more traces are selected than one issue detection run accepts"
+  },
+  "tePeWI": {
+    "defaultMessage": "Agent Plugins",
+    "description": "Agent Plugin Registry page title"
   },
   "tez9iz": {
     "defaultMessage": "About",
@@ -19202,6 +19294,10 @@
   "vaeS94": {
     "defaultMessage": "Platform Admin",
     "description": "Admin page title shown when the URL has no ?workspace=… (cross-workspace platform-admin view)"
+  },
+  "vav9ws": {
+    "defaultMessage": "All sources",
+    "description": "Agent Plugin catalog source filter option for any source"
   },
   "vbRrqF": {
     "defaultMessage": "Add question",
@@ -20222,6 +20318,10 @@
   "yftSot": {
     "defaultMessage": "Columns ({active}/{total})",
     "description": "Tooltip for the eval-runs columns button showing active vs total column counts"
+  },
+  "yiaeqg": {
+    "defaultMessage": "Use",
+    "description": "Header for the use-agent-plugin action column in the Agent Plugin Registry table"
   },
   "yjerKR": {
     "defaultMessage": "<link>Version {versionNumber}</link>",

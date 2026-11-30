@@ -2,23 +2,21 @@ import { createLazyRouteElement, type DocumentTitleHandle } from '../common/util
 import { AgentPluginRegistryPageId, AgentPluginRegistryRoutePaths } from './routes';
 import { formatAgentPluginIdentity, parseAgentPluginRouteParams } from './utils';
 
-type PageLoader = Parameters<typeof createLazyRouteElement>[0];
-
 const detailTitle: DocumentTitleHandle['getPageTitle'] = (params) => {
   const { name, organization } = parseAgentPluginRouteParams(params);
   return `Agent Plugin: ${formatAgentPluginIdentity(name, organization)}`;
 };
 
-export const getAgentPluginRegistryRouteDefs = (loaders: { catalog: PageLoader; detail: PageLoader }) => [
+export const getAgentPluginRegistryRouteDefs = () => [
   {
     path: AgentPluginRegistryRoutePaths.catalog,
-    element: createLazyRouteElement(loaders.catalog),
+    element: createLazyRouteElement(() => import('./pages/AgentPluginPage')),
     pageId: AgentPluginRegistryPageId.catalog,
     handle: { getPageTitle: () => 'Agent Plugins' } satisfies DocumentTitleHandle,
   },
   ...[AgentPluginRegistryRoutePaths.detailWithOrganization, AgentPluginRegistryRoutePaths.detail].map((path) => ({
     path,
-    element: createLazyRouteElement(loaders.detail),
+    element: null,
     pageId: AgentPluginRegistryPageId.detail,
     handle: { getPageTitle: detailTitle } satisfies DocumentTitleHandle,
   })),

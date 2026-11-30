@@ -4,7 +4,7 @@ import { MLFlowRoot } from './app';
 
 const renderApp = async () => {
   if (process.env['NODE_ENV'] === 'development' && process.env['REACT_APP_AGENT_PLUGINS_STUB'] === 'true') {
-    const { startAgentPluginDevStub } = await import('./agent-plugins/dev-stub');
+    const { startAgentPluginDevStub } = await import('./agent-plugins/stubs/dev-stub');
     startAgentPluginDevStub();
   }
   // eslint-disable-next-line @databricks/no-direct-react-root -- We should try to migrate this (FEINF-4568)
