@@ -165,6 +165,35 @@ def test_create_gepa_optimizer_rejects_reflection_lm_vertex_credentials_token_ur
         _create_optimizer("gepa", config)
 
 
+@pytest.mark.parametrize(
+    ("reflection_lm_kwargs", "match"),
+    [
+        ({"model": "openai/other-endpoint"}, "must not contain 'model'"),
+        ({"aws_profile_name": "admin"}, "must not contain 'aws_profile_name'"),
+        ({"aws_role_name": "arn:aws:iam::123:role/admin"}, "must not contain 'aws_role_name'"),
+        ({"extra": {"aws_access_key_id": "AKIA"}}, "must not contain 'aws_access_key_id'"),
+        (
+            {
+                "vertex_credentials": json.dumps({
+                    "type": "service_account",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                })
+            },
+            "must not contain 'vertex_credentials'",
+        ),
+    ],
+)
+def test_create_gepa_optimizer_rejects_reflection_lm_model_and_credentials(
+    reflection_lm_kwargs, match
+):
+    config = {
+        "reflection_model": "gateway:/allowed",
+        "gepa_kwargs": {"reflection_lm_kwargs": reflection_lm_kwargs},
+    }
+    with pytest.raises(MlflowException, match=match):
+        _create_optimizer("gepa", config)
+
+
 def test_create_optimizer_rejects_non_dict_optimizer_config():
     with pytest.raises(MlflowException, match="optimizer_config must be a JSON object"):
         _create_optimizer("gepa", ["reflection_model"])
@@ -195,6 +224,8 @@ def test_create_metaprompt_optimizer_allowed_lm_kwargs():
         ({"extra": {"base_url": "http://localhost:1234"}}, "lm_kwargs must not contain"),
         ({"aws_region_name": "evil.example/x"}, "aws_region_name"),
         ([["api_base", "http://localhost:1234"]], "lm_kwargs must be a JSON object"),
+        ({"model": "openai/other-endpoint"}, "lm_kwargs must not contain 'model'"),
+        ({"aws_profile_name": "admin"}, "lm_kwargs must not contain 'aws_profile_name'"),
     ],
 )
 def test_create_metaprompt_optimizer_rejects_lm_kwargs(lm_kwargs, match):
@@ -437,6 +468,34 @@ def test_optimize_prompts_job_marks_run_failed_on_dataset_errors(to_df_result, m
 
     mock_get_dataset.assert_called_once_with(dataset_id="dataset-123")
     mock_dataset.to_df.assert_called_once_with()
+    mock_optimize_prompts.assert_not_called()
+    assert MlflowClient().get_run(run_id).info.status == "FAILED"
+
+
+def test_optimize_prompts_job_marks_run_failed_on_invalid_optimizer_config():
+    # A job queued before submission validated the config must not leave its run RUNNING.
+    run_id = MlflowClient().create_run(experiment_id="0").info.run_id
+
+    with (
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn"),
+        mock.patch("mlflow.genai.optimize.job._load_scorers"),
+        mock.patch("mlflow.genai.optimize.job.load_prompt"),
+        mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
+    ):
+        with pytest.raises(MlflowException, match="Unsupported gepa_kwargs"):
+            optimize_prompts_job(
+                run_id=run_id,
+                experiment_id="0",
+                prompt_uri="prompts:/test/1",
+                dataset_id="",
+                optimizer_type="gepa",
+                optimizer_config={
+                    "reflection_model": "openai:/gpt-4o",
+                    "gepa_kwargs": {"run_dir": "/tmp"},
+                },
+                scorer_names=["Correctness"],
+            )
+
     mock_optimize_prompts.assert_not_called()
     assert MlflowClient().get_run(run_id).info.status == "FAILED"
 

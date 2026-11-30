@@ -29,6 +29,8 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
+    GATEWAY_CREDENTIAL_KEYS,
+    _iter_key_values,
     _validate_judge_inference_params,
     _validate_llm_client_kwargs,
     _validate_third_party_scorer_data,
@@ -87,6 +89,31 @@ _ALLOWED_JOB_GEPA_KWARGS = frozenset({
 })
 
 
+def _validate_job_llm_kwargs(params: Any, field_name: str) -> None:
+    _validate_llm_client_kwargs(
+        params,
+        field_name,
+        client="the reflection model's LLM client",
+        endpoint="the reflection model's endpoint",
+    )
+    # The LLM clients apply these after the model they resolve from `reflection_model`, so a
+    # `model` key would call a model or gateway endpoint other than the one authorized at
+    # submission.
+    if params and "model" in params:
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must not contain 'model'. Set the model with 'reflection_model'."
+        )
+    # The worker runs with the server's credentials, and the job's optimizer config is logged
+    # as a run parameter that anyone who can read the run can see.
+    if found := sorted({key for key, _ in _iter_key_values(params, GATEWAY_CREDENTIAL_KEYS)}):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must not contain {', '.join(map(repr, found))}: provider "
+            "credentials for the reflection model must be configured on the server, for example "
+            "through a gateway endpoint ('gateway:/<name>') or the provider's environment "
+            "variables."
+        )
+
+
 def _validate_job_gepa_kwargs(gepa_kwargs: Any) -> None:
     if gepa_kwargs is None:
         return
@@ -99,11 +126,8 @@ def _validate_job_gepa_kwargs(gepa_kwargs: Any) -> None:
             f"Unsupported gepa_kwargs: {unsupported}. Supported keys for prompt optimization "
             f"jobs: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
         )
-    _validate_llm_client_kwargs(
-        gepa_kwargs.get("reflection_lm_kwargs"),
-        "gepa_kwargs.reflection_lm_kwargs",
-        client="the reflection model's LLM client",
-        endpoint="the reflection model's endpoint",
+    _validate_job_llm_kwargs(
+        gepa_kwargs.get("reflection_lm_kwargs"), "gepa_kwargs.reflection_lm_kwargs"
     )
 
 
@@ -119,12 +143,7 @@ def _validate_job_optimizer_config(optimizer_type: str, optimizer_config: Any) -
     if optimizer_type_lower == OptimizerType.GEPA:
         _validate_job_gepa_kwargs(optimizer_config.get("gepa_kwargs"))
     elif optimizer_type_lower == OptimizerType.METAPROMPT:
-        _validate_llm_client_kwargs(
-            optimizer_config.get("lm_kwargs"),
-            "lm_kwargs",
-            client="the reflection model's LLM client",
-            endpoint="the reflection model's endpoint",
-        )
+        _validate_job_llm_kwargs(optimizer_config.get("lm_kwargs"), "lm_kwargs")
 
 
 class OptimizerType(str, Enum):
@@ -392,12 +411,14 @@ def optimize_prompts_job(
 
     dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
     predict_fn = _build_predict_fn(prompt_uri)
-    optimizer = _create_optimizer(optimizer_type, optimizer_config)
     loaded_scorers = _load_scorers(scorer_names, experiment_id)
     source_prompt = load_prompt(prompt_uri)
 
     # Resume the given run ID. Params have already been logged by the handler
     with start_run(run_id=run_id):
+        # Inside the run so that a config the submission check would now reject, such as one
+        # queued before that check existed, marks the run as failed instead of leaving it RUNNING.
+        optimizer = _create_optimizer(optimizer_type, optimizer_config)
         # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
         # every record for MLflow-backed datasets. Doing it inside the run marks the run as
         # failed if loading or validation raises.

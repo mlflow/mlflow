@@ -1212,6 +1212,23 @@ _GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base"}
 _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 
 
+# Credential selectors can take precedence over configured keys or select credentials from
+# the server's filesystem. They belong to endpoint configuration, never inference payloads.
+GATEWAY_CREDENTIAL_KEYS = frozenset({
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "aws_session_name",
+    "aws_profile_name",
+    "aws_role_name",
+    "aws_web_identity_token",
+    "aws_external_id",
+    "aws_session_tags",
+    "vertex_credentials",
+    "vertex_ai_credentials",
+})
+
+
 # Keys whose value becomes part of a provider's request host, such as
 # ``bedrock-runtime.{aws_region_name}.amazonaws.com``. The native providers and LiteLLM both build
 # hosts this way, so each value must be a bare region name.

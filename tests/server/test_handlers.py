@@ -8664,6 +8664,11 @@ def test_create_prompt_optimization_job_invalid_optimizer_config_json(mock_track
             "gepa_kwargs.reflection_lm_kwargs must not contain 'api_base'",
         ),
         (
+            OPTIMIZER_TYPE_GEPA,
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"model": "openai/other-endpoint"}}},
+            "gepa_kwargs.reflection_lm_kwargs must not contain 'model'",
+        ),
+        (
             OPTIMIZER_TYPE_METAPROMPT,
             {"lm_kwargs": {"api_base": "http://localhost:1234"}},
             "lm_kwargs must not contain 'api_base'",
