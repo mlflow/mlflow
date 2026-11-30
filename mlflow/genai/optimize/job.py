@@ -29,9 +29,9 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
-    _GATEWAY_ENDPOINT_REMEDY,
     _PROMPT_MODEL_CONFIG_REMEDY,
     _validate_model_identifier,
+    _validate_prompt_optimizer_config,
     _validate_scorer_destination_options,
 )
 
@@ -150,9 +150,7 @@ def _create_optimizer(
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
     # The submit handler checks this too, but jobs queued before it did run with their stored
     # config.
-    _validate_model_identifier(
-        config.get("reflection_model"), "'reflection_model'", _GATEWAY_ENDPOINT_REMEDY
-    )
+    _validate_prompt_optimizer_config(config)
 
     if optimizer_type_lower == OptimizerType.GEPA:
         reflection_model = config.get("reflection_model")

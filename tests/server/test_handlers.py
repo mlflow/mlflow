@@ -8688,6 +8688,48 @@ def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracki
     mock_submit_job.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("optimizer_config", "match"),
+    [
+        (
+            {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}},
+            "optimizer_config.gepa_kwargs must not contain 'mlflow_tracking_uri'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}},
+            "optimizer_config.gepa_kwargs must not contain 'api_base'",
+        ),
+    ],
+)
+def test_create_prompt_optimization_job_rejects_destination_options(
+    mock_tracking_store, optimizer_config, match
+):
+    with (
+        app.test_request_context(
+            method="POST",
+            json={
+                "experiment_id": "exp-123",
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": {
+                    "optimizer_type": 1,
+                    "dataset_id": "dataset-123",
+                    "scorers": ["Correctness"],
+                    "optimizer_config_json": json.dumps(
+                        {"reflection_model": "openai:/gpt-4o"} | optimizer_config
+                    ),
+                },
+            },
+        ),
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+    ):
+        response = _create_prompt_optimization_job()
+
+    assert response.status_code == 400
+    assert match in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
 def test_create_prompt_optimization_job_missing_experiment_id(mock_tracking_store):
     with app.test_request_context(
         method="POST",

@@ -39,6 +39,7 @@ from mlflow.utils.validation import (
     _validate_model_name,
     _validate_model_renaming,
     _validate_param_name,
+    _validate_prompt_optimizer_config,
     _validate_public_https_url,
     _validate_run_id,
     _validate_scorer_destination_options,
@@ -1682,6 +1683,66 @@ def test_validate_scorer_destination_options_ignores_models_in_json_schemas(infe
             "inference_params": inference_params,
         },
     })
+
+
+@pytest.mark.parametrize(
+    ("optimizer_config", "match"),
+    [
+        ({"reflection_model": "oobabooga:/http://h/x"}, "'reflection_model' must be a model name"),
+        ({"gepa_kwargs": {"task_lm": "openai/gpt-4o"}}, "must not contain 'task_lm'"),
+        (
+            {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}},
+            "must not contain 'mlflow_tracking_uri'",
+        ),
+        (
+            {"gepa_kwargs": {"use_wandb": True, "wandb_init_kwargs": {}}},
+            "must not contain 'use_wandb', 'wandb_init_kwargs'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}},
+            "optimizer_config.gepa_kwargs must not contain 'api_base'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"model": "huggingface/https://h/x"}}},
+            "optimizer_config.gepa_kwargs 'model' must be a model name, not a URL",
+        ),
+        ({"lm_kwargs": {"base_url": "http://h/"}}, "lm_kwargs must not contain 'base_url'"),
+        ({"lm_kwargs": {"url": "http://h/"}}, "lm_kwargs must not contain 'url'"),
+        (
+            {"lm_kwargs": {"model": "oobabooga/http://h/x"}},
+            "lm_kwargs 'model' must be a model name, not a URL",
+        ),
+        ({"lm_kwargs": {"aws_region_name": "evil.example/#"}}, "must contain only lowercase"),
+        ({"lm_kwargs": [["api_base", "http://h/"]]}, "lm_kwargs must be a JSON object"),
+        ({"gepa_kwargs": "use_wandb"}, "gepa_kwargs must be a JSON object"),
+    ],
+)
+def test_validate_prompt_optimizer_config_rejects_destination_options(optimizer_config, match):
+    with pytest.raises(MlflowException, match=match) as exc:
+        _validate_prompt_optimizer_config({"reflection_model": "openai:/gpt-4o"} | optimizer_config)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "optimizer_config",
+    [
+        None,
+        {},
+        {"reflection_model": "openai:/gpt-4o", "max_metric_calls": 10},
+        {"reflection_model": "gateway:/my-endpoint", "lm_kwargs": {"temperature": 1.0}},
+        {
+            "reflection_model": "openai:/gpt-4o",
+            "gepa_kwargs": {
+                "reflection_lm_kwargs": {"temperature": 0.5, "max_tokens": 4096},
+                "seed": 1,
+                "use_merge": True,
+                "use_mlflow": True,
+            },
+        },
+    ],
+)
+def test_validate_prompt_optimizer_config_accepts_tuning_options(optimizer_config):
+    _validate_prompt_optimizer_config(optimizer_config)
 
 
 def test_validate_scorer_destination_options_rejects_url_model_next_to_json_schema():

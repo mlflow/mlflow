@@ -59,6 +59,21 @@ def test_create_metaprompt_optimizer_missing_reflection_model():
         _create_optimizer("metaprompt", config)
 
 
+@pytest.mark.parametrize(
+    ("optimizer_type", "options", "match"),
+    [
+        ("gepa", {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}}, "mlflow_tracking_uri"),
+        ("gepa", {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}}, "api_base"),
+        ("metaprompt", {"lm_kwargs": {"api_base": "http://h/"}}, "api_base"),
+    ],
+)
+def test_create_optimizer_rejects_destination_options(optimizer_type, options, match):
+    # Jobs queued before the submit handler checked these run with their stored config.
+    config = {"reflection_model": "openai:/gpt-4o"} | options
+    with pytest.raises(MlflowException, match=f"must not contain '{match}'"):
+        _create_optimizer(optimizer_type, config)
+
+
 @pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
 def test_create_optimizer_rejects_url_reflection_model(optimizer_type):
     config = {"reflection_model": "oobabooga:/https://host/path"}

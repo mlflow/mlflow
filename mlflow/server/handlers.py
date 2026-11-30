@@ -482,7 +482,6 @@ from mlflow.utils.uri import (
     validate_query_string,
 )
 from mlflow.utils.validation import (
-    _GATEWAY_ENDPOINT_REMEDY,
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
     MAX_DATASET_RECORDS_PER_UPSERT,
     _validate_batch_log_api_req,
@@ -492,6 +491,7 @@ from mlflow.utils.validation import (
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
     _validate_model_identifier,
+    _validate_prompt_optimizer_config,
     _validate_scorer_destination_options,
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
@@ -9104,12 +9104,7 @@ def _create_prompt_optimization_job():
                 f"Invalid JSON in optimizer_config_json: {e}",
                 error_code=INVALID_PARAMETER_VALUE,
             )
-        if isinstance(optimizer_config, dict):
-            _validate_model_identifier(
-                optimizer_config.get("reflection_model"),
-                "'reflection_model'",
-                _GATEWAY_ENDPOINT_REMEDY,
-            )
+        _validate_prompt_optimizer_config(optimizer_config)
 
     # Create MLflow run upfront so run_id is immediately available
     # The job will resume this run when it starts executing
