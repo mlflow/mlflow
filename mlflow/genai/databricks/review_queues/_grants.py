@@ -155,11 +155,20 @@ def _grant_item_access(
     is_user_queue = queue.get("queue_type") == "USER"
     if is_user_queue:
         reviewers = [owner] if (owner := queue.get("owner")) else []
+        if not owner:
+            failures.append(
+                _Failure(
+                    f"access for the owner of review queue {queue_id!r}",
+                    MlflowException("The server returned the queue without an owner."),
+                )
+            )
     elif dataset_ids:
         reviewers = _member_users(experiment_id, queue_id, failures)
     else:
         return
     if not (reviewers := [r for r in reviewers if r.lower() != caller.lower()]):
+        if failures:
+            _warn([f"the reviewers of review queue {queue_id!r}"], failures)
         return
 
     table_grants: list[tuple[_Table, tuple[str, ...]]] = []

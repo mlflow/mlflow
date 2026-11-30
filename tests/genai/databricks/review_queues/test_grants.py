@@ -524,6 +524,42 @@ def test_members_listed_before_a_failure_are_still_granted(api, caplog):
     assert "access for the other members of review queue 'rq1'" in record.message
 
 
+@pytest.mark.parametrize(
+    "first_page",
+    [
+        _denied(),
+        # Only the caller was listed before the failure, so nobody is left to grant.
+        {"review_queue_members": [{"user": "owner@example.com"}], "next_page_token": "tok"},
+    ],
+)
+def test_member_lookup_failure_with_nobody_to_grant_is_warned(api, caplog, first_page):
+    fake = api({
+        **_queue("CUSTOM"),
+        ("GET", _MEMBERS_PATH, None): first_page,
+        ("GET", _MEMBERS_PATH, "tok"): _denied(),
+    })
+
+    with caplog.at_level(logging.WARNING, logger=_grants.__name__):
+        _grants.grant_item_access("1", "rq1", trace_ids=[], dataset_ids=["d1"])
+
+    assert fake.calls == [(*_ME, None)]
+    [record] = caplog.records
+    assert "Couldn't give the reviewers of review queue 'rq1' all the access" in record.message
+    assert "access for the other members of review queue 'rq1'" in record.message
+
+
+def test_user_queue_without_an_owner_is_warned(api, caplog):
+    fake = api(_queue("USER"))
+
+    with caplog.at_level(logging.WARNING, logger=_grants.__name__):
+        _grants.grant_item_access("1", "rq1", trace_ids=["tr-1"], dataset_ids=[])
+
+    assert fake.calls == [(*_ME, None)]
+    [record] = caplog.records
+    assert "access for the owner of review queue 'rq1'" in record.message
+    assert "The server returned the queue without an owner." in record.message
+
+
 def test_queue_lookup_failure_is_warned_and_grants_nothing(api, caplog):
     fake = api({("GET", _QUEUE_PATH, None): _denied()})
 
