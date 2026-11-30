@@ -866,8 +866,11 @@ def test_evaluate_warns_when_eval_request_id_tag_is_missing(server_config, caplo
 def test_evaluate_warns_with_store_error_when_tagged_trace_cannot_be_read(server_config, caplog):
     caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
 
+    trace_ids = []
+
     @mlflow.trace
     def predict_fn(question: str) -> str:
+        trace_ids.append(mlflow.get_active_trace_id())
         return f"answer: {question}"
 
     with mock.patch(
@@ -880,10 +883,42 @@ def test_evaluate_warns_with_store_error_when_tagged_trace_cannot_be_read(server
             scorers=[has_trace],
         )
 
-    mock_get_trace.assert_called()
-    assert "Failed to read the trace from the tracking store (trace_id=tr-" in caplog.text
+    # The last call is the evaluation row; earlier calls come from input validation.
+    trace_id = trace_ids[-1]
+    mock_get_trace.assert_called_once_with(trace_id)
+    assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
     assert "The request result is too large to return." in caplog.text
     assert "no trace tagged with" not in caplog.text
+
+
+def test_evaluate_logs_store_error_when_predict_fn_also_fails(server_config, caplog):
+    caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
+
+    trace_ids = []
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        trace_ids.append(mlflow.get_active_trace_id())
+        # Let input validation pass so the evaluation row is the one that fails.
+        if len(trace_ids) > 1:
+            raise ValueError("predict exploded")
+        return f"answer: {question}"
+
+    with mock.patch(
+        "mlflow.tracing.client.TracingClient.get_trace",
+        side_effect=MlflowException("The request result is too large to return."),
+    ):
+        mlflow.genai.evaluate(
+            predict_fn=predict_fn,
+            data=[{"inputs": {"question": "What is MLflow?"}}],
+            scorers=[has_trace],
+        )
+
+    assert len(trace_ids) == 2
+    trace_id = trace_ids[-1]
+    assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
+    assert "The request result is too large to return." in caplog.text
+    assert "predict exploded" in caplog.text
 
 
 def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(server_config):

@@ -908,11 +908,15 @@ def _run_predict(
             try:
                 eval_item.trace = TracingClient().get_trace(trace_id)
             except MlflowException as e:
+                read_error = (
+                    f"Failed to read the trace from the tracking store (trace_id={trace_id}): {e}"
+                )
                 if eval_item.error_message is None:
-                    eval_item.error_message = (
-                        f"Failed to read the trace from the tracking store "
-                        f"(trace_id={trace_id}): {e}"
-                    )
+                    eval_item.error_message = read_error
+                else:
+                    # predict_fn's error takes precedence for the row, so log the read error
+                    # separately to keep the store failure visible.
+                    _logger.warning(read_error)
         elif eval_item.error_message is None:
             _logger.warning(
                 "Failed to log trace and assessments to MLflow: no trace tagged with "
