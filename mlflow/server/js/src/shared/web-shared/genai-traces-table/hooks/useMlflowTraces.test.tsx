@@ -2260,6 +2260,15 @@ describe('createMlflowSearchFilter', () => {
     expect(filterString).toBe(expected);
   });
 
+  test('preserves colon keys and skips unsupported metadata without dropping other filters', () => {
+    const filter = createMlflowSearchFilter(undefined, undefined, [
+      { column: 'custom_metadata:a:b', operator: FilterOperator.EQUALS, value: 'match' },
+      { column: 'custom_metadata:bad;key', operator: FilterOperator.EQUALS, value: 'ignored' },
+      { column: STATE_COLUMN_ID, operator: FilterOperator.EQUALS, value: 'OK' },
+    ]);
+    expect(filter).toBe("request_metadata.`a:b` = 'match' AND attributes.status = 'OK'");
+  });
+
   test('keeps assessment equality and string operator values quoted', () => {
     const networkFilters = [
       {

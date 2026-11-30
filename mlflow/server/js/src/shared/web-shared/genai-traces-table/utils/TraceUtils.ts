@@ -76,7 +76,7 @@ export const getTagKeyFromColumnId = (columnId: string) => {
 };
 
 export const getCustomMetadataKeyFromColumnId = (columnId: string) => {
-  return columnId.split(':').pop();
+  return columnId.slice(columnId.indexOf(':') + 1);
 };
 
 export const createTagColumnId = (tagKey: string) => {

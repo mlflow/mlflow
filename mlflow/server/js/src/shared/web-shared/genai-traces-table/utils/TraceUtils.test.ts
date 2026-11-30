@@ -895,7 +895,7 @@ describe('getCustomMetadataKeyFromColumnId', () => {
   });
 
   it('handles column IDs with multiple colons', () => {
-    expect(getCustomMetadataKeyFromColumnId('custom_metadata:user:profile:id')).toBe('id');
+    expect(getCustomMetadataKeyFromColumnId('custom_metadata:user:profile:id')).toBe('user:profile:id');
   });
 
   it('returns empty string for invalid column ID', () => {
