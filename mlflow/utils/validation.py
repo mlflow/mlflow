@@ -1440,11 +1440,17 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     _validate_gateway_vertex_credentials(secret_value, "secret_value")
 
 
+# Options holding JSON schemas (structured output and tool definitions). Their property names are
+# request data, never LiteLLM options, so a schema property named ``url`` is not a destination.
+_JSON_SCHEMA_OPTION_KEYS = frozenset({"response_format", "tools", "functions"})
+
+
 def _find_destination_keys(value: Any) -> set[str]:
     if isinstance(value, dict):
         found = GATEWAY_DESTINATION_KEYS & set(value)
-        for nested in value.values():
-            found |= _find_destination_keys(nested)
+        for key, nested in value.items():
+            if key not in _JSON_SCHEMA_OPTION_KEYS:
+                found |= _find_destination_keys(nested)
         return found
     if isinstance(value, list):
         found: set[str] = set()
@@ -1453,6 +1459,8 @@ def _find_destination_keys(value: Any) -> set[str]:
             # such as trulens' `completion_kwargs` are materialized.
             if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
                 found |= GATEWAY_DESTINATION_KEYS & {nested[0]}
+                if nested[0] in _JSON_SCHEMA_OPTION_KEYS:
+                    continue
             found |= _find_destination_keys(nested)
         return found
     return set()

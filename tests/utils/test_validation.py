@@ -1323,6 +1323,46 @@ def test_find_destination_keys_handles_pair_lists_at_root(value, expected):
     assert _find_destination_keys(value) == expected
 
 
+_URL_PROPERTY_SCHEMA = {
+    "type": "object",
+    "properties": {"url": {"type": "string"}, "api_base": {"type": "string"}},
+}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "r", "schema": _URL_PROPERTY_SCHEMA},
+            }
+        },
+        {
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "fetch", "parameters": _URL_PROPERTY_SCHEMA},
+                }
+            ]
+        },
+        {"functions": [{"name": "fetch", "parameters": _URL_PROPERTY_SCHEMA}]},
+        {"completion_kwargs": [["response_format", _URL_PROPERTY_SCHEMA]]},
+    ],
+)
+def test_find_destination_keys_skips_json_schemas(value):
+    # Schema property names are request data, not LiteLLM options.
+    assert _find_destination_keys(value) == set()
+
+
+def test_find_destination_keys_reads_options_next_to_json_schemas():
+    value = {
+        "response_format": {"type": "json_schema", "json_schema": {"schema": _URL_PROPERTY_SCHEMA}},
+        "extra_body": {"url": "http://localhost:8001/v1"},
+    }
+    assert _find_destination_keys(value) == {"url"}
+
+
 def test_validate_third_party_scorer_data_rejects_pair_list_in_nested_options():
     with pytest.raises(MlflowException, match="must not contain 'api_base'"):
         _validate_third_party_scorer_data(
@@ -1551,6 +1591,12 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
         {"name": "builtin", "builtin_scorer_class": "Safety"},
         {"name": "not-a-dict", "instructions_judge_pydantic_data": "x"},
         _trulens_scorer({"threshold": 0.7}),
+        _instructions_judge({
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "r", "schema": _URL_PROPERTY_SCHEMA},
+            }
+        }),
     ],
 )
 def test_validate_judge_inference_params_accepts_benign_payloads(serialized_scorer):
