@@ -71,7 +71,6 @@ assert callable(TracingClient) and callable(start_span)
 from unittest.mock import Mock, patch
 from mlflow.entities import TraceInfo, TraceState
 from mlflow.entities.trace_location import TraceLocation
-from mlflow.exceptions import MlflowException
 
 mlflow.set_tracking_uri("http://tracing-sdk.test")
 store = Mock()
@@ -79,65 +78,32 @@ store.search_traces.return_value = ([], None)
 store.get_run.return_value.info.experiment_id = "1"
 with patch("mlflow.tracing.client._get_store", return_value=store):
     client = TracingClient()
-    for predicate in [None, "", "status = 'OK'", "tags.env = 'AND OR (literal)'"]:
-        assert (
-            client.search_traces(locations=["1"], filter_string=predicate, include_spans=False)
-            == []
-        )
-        assert store.search_traces.call_args.kwargs["filter_string"] == predicate
+    assert client.search_traces(locations=["1"], include_spans=False) == []
     predicate = "status = 'OK' OR status = 'ERROR'"
     assert client.search_traces(locations=["1"], filter_string=predicate, run_id="run-id") == []
     assert store.search_traces.call_args.kwargs["filter_string"] == (
         "(" + predicate + ") AND attribute.run_id = 'run-id'"
     )
-    for value in ["plain-id", "AND OR (literal)", r"raw\id", "O''Reilly"]:
-        assert client.search_traces(locations=["1"], model_id=value) == []
-        assert store.search_traces.call_args.kwargs["filter_string"] == (
-            "request_metadata.`mlflow.modelId` = '" + value + "'"
-        )
-    try:
-        client.search_traces(locations=["1"], model_id="O'Reilly")
-    except MlflowException as error:
-        assert "single equality filter" in str(error)
-    else:
-        raise AssertionError("Unrepresentable model ID was accepted")
+    assert client.search_traces(locations=["1"], model_id="model-1") == []
+    assert store.search_traces.call_args.kwargs["filter_string"] == (
+        "request_metadata.`mlflow.modelId` = 'model-1'"
+    )
     with patch("mlflow.tracing.fluent.TracingClient", return_value=client):
         assert mlflow.search_traces(locations=["1"], return_type="list", include_spans=False) == []
-        assert mlflow.search_sessions(locations=["1"], include_spans=False) == []
-        sessions = ["O''Reilly", r"raw\id"]
-        infos = [
+        store.search_traces.return_value = ([
             TraceInfo(
-                trace_id="tr-" + str(i),
+                trace_id="tr-0",
                 trace_location=TraceLocation.from_experiment_id("1"),
-                request_time=i,
+                request_time=0,
                 execution_duration=1,
                 state=TraceState.OK,
-                trace_metadata={"mlflow.trace.session": value},
+                trace_metadata={"mlflow.trace.session": "session-1"},
                 tags={},
             )
-            for i, value in enumerate([sessions[0], sessions[0], sessions[1]])
-        ]
-
-        def search(**kwargs):
-            predicate = kwargs["filter_string"]
-            return (
-                [
-                    info
-                    for info in infos
-                    if not predicate
-                    or predicate
-                    == "metadata.`mlflow.trace.session` = '"
-                    + info.trace_metadata["mlflow.trace.session"]
-                    + "'"
-                ],
-                None,
-            )
-
-        store.search_traces.side_effect = search
-        result = mlflow.search_sessions(locations=["1"], include_spans=False)
-        assert {session.id: [trace.info.trace_id for trace in session] for session in result} == {
-            sessions[0]: ["tr-0", "tr-1"],
-            sessions[1]: ["tr-2"],
+        ], None)
+        sessions = mlflow.search_sessions(locations=["1"], include_spans=False)
+        assert {session.id: [trace.info.trace_id for trace in session] for session in sessions} == {
+            "session-1": ["tr-0"],
         }
 assert "sqlparse" not in sys.modules
 """

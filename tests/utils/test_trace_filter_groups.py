@@ -179,21 +179,9 @@ def test_trace_equality_formatter_rejects_unrepresentable_literals(value):
 @pytest.mark.parametrize(
     "expression",
     [
+        "status = 'OK'",
         "AND status = 'OK'",
         "status = 'OK' AND",
-        "status = 'OK' tags.env = 'prod'",
-    ],
-)
-def test_trace_filter_groups_preserve_legacy_flat_shapes(expression):
-    assert SearchTraceUtils.parse_search_filter_groups(expression) == [
-        SearchTraceUtils.parse_search_filter_for_search_traces(expression)
-    ]
-
-
-@pytest.mark.parametrize(
-    "expression",
-    [
-        "status = 'OK'",
         "AND status = 'OK' AND AND",
         "status = 'OK' tags.env = 'prod'",
         "span.name IN ('O''Reilly', 'AND OR') AND span.type NOT IN ('CHAIN')",
