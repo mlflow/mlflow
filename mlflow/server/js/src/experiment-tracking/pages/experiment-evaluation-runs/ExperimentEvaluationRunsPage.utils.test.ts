@@ -1,10 +1,6 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import type { ExperimentEvaluationRunsGroupData } from './ExperimentEvaluationRunsPage.utils';
-import {
-  flattenRunEntityOrGroupData,
-  getGroupByRunsData,
-  getNestedRuns,
-} from './ExperimentEvaluationRunsPage.utils';
+import { flattenRunEntityOrGroupData, getGroupByRunsData, getNestedRuns } from './ExperimentEvaluationRunsPage.utils';
 import type { RunDatasetWithTags, RunEntity } from '../../types';
 import type { KeyValueEntity } from '../../../common/types';
 import type { RunsGroupByConfig } from '../../components/experiment-page/utils/experimentPage.group-row-utils';
