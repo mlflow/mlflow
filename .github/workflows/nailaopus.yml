@@ -246,12 +246,10 @@ jobs:
           # main after reviewing the diff. We'll migrate to release tags once
           # the bump cadence is stable.
           #
-          # The pinned revision also decides the model: this one reviews with
-          # Claude Sonnet 5.5 (`databricks-claude-sonnet-5-5` on the AI
-          # Gateway). The orchestrator names exact model versions, so a newer
-          # model doesn't get picked up on its own; moving to one takes an
-          # orchestrator change and another bump here.
-          ref: e74c27337cf4b7e69a4b4896b70725b340de53c7
+          # This revision replaces the custom review engine with Claude Code
+          # Sonnet 5.5 + Codex Sol and frozen 2025 memory. The installer
+          # below belongs to the same pinned implementation.
+          ref: 7f6e6d460995d0be65fdad58aefbb8c1c3facaee
           sparse-checkout: |
             nailaopus
           path: internal
@@ -269,6 +267,13 @@ jobs:
           tar xzf /tmp/rg.tar.gz -C /tmp
           sudo mv /tmp/ripgrep-15.2.0-x86_64-unknown-linux-musl/rg /usr/local/bin/rg
           rg --version
+
+      - uses: ./mlflow/.github/actions/setup-node
+        with:
+          node-version: "24"
+
+      - name: Install reviewers
+        run: bash internal/nailaopus/scripts/install_reviewers.sh
 
       - name: Parse review flags
         id: flags
