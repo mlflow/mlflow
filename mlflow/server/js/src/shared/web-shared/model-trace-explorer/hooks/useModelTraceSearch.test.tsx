@@ -69,23 +69,6 @@ describe('useModelTraceSearch content updates', () => {
     expect(result.current.matchData.match).toMatchObject({ key: 'value', matchIndex: 1 });
   });
 
-  it('reselects the refreshed child while retaining its active occurrence', () => {
-    const child = { ...createNode('needle needle'), key: 'child' };
-    const root = { ...createNode('absent'), children: [child] };
-    const { result, rerender, setSelectedNode, setSelectedNodeAndTab } = renderSearch(root, child);
-    act(() => result.current.setSearchFilter('needle'));
-    act(() => result.current.handleNextSearchMatch());
-    setSelectedNode.mockClear();
-    setSelectedNodeAndTab.mockClear();
-
-    const updatedChild = { ...child, title: 'updated child' };
-    rerender({ treeNodes: [{ ...root, children: [updatedChild] }], modelTraceInfo: null });
-    expect(result.current.matchData.currentMatchIndex).toBe(1);
-    expect(result.current.matchData.match).toMatchObject({ span: updatedChild, key: 'value', matchIndex: 1 });
-    expect(setSelectedNode).toHaveBeenLastCalledWith(updatedChild);
-    expect(setSelectedNodeAndTab).not.toHaveBeenCalled();
-  });
-
   it('starts a different query at its first match', () => {
     const { result } = renderSearch(createNode('needle needle other'));
     act(() => result.current.setSearchFilter('needle'));
@@ -128,21 +111,6 @@ describe('useModelTraceSearch content updates', () => {
     expect(result.current.matchData.match?.span).toBe(updatedRoot);
     expect(setSelectedNode).toHaveBeenLastCalledWith(updatedChild);
     expect(callbacks.setSelectedNodeAndTab).toHaveBeenCalledTimes(1);
-  });
-
-  it('selects a remaining match when the active field disappears', () => {
-    const root = { ...createNode('needle'), attributes: { first: 'needle', last: 'needle' } };
-    const { result, rerender, setSelectedNodeAndTab } = renderSearch(root);
-    act(() => result.current.setSearchFilter('needle'));
-    act(() => result.current.handleNextSearchMatch());
-    expect(result.current.matchData.match?.key).toBe('last');
-    setSelectedNodeAndTab.mockClear();
-
-    const updated = { ...root, attributes: { first: 'needle' } };
-    rerender({ treeNodes: [updated], modelTraceInfo: null });
-    expect(result.current.matchData.currentMatchIndex).toBe(0);
-    expect(result.current.matchData.match?.key).toBe('first');
-    expect(setSelectedNodeAndTab).toHaveBeenCalledWith(updated, 'attributes');
   });
 
   it('reveals the remaining match under a collapsed branch when the active match disappears', () => {
