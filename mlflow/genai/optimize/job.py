@@ -29,10 +29,8 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
-    _find_destination_keys,
-    _validate_gateway_region_keys,
-    _validate_gateway_vertex_credentials,
     _validate_judge_inference_params,
+    _validate_llm_client_kwargs,
     _validate_third_party_scorer_data,
 )
 
@@ -101,23 +99,32 @@ def _validate_job_gepa_kwargs(gepa_kwargs: Any) -> None:
             f"Unsupported gepa_kwargs: {unsupported}. Supported keys for prompt optimization "
             f"jobs: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
         )
-    lm_kwargs = gepa_kwargs.get("reflection_lm_kwargs")
-    if lm_kwargs is not None and not isinstance(lm_kwargs, dict):
-        raise MlflowException.invalid_parameter_value(
-            "gepa_kwargs.reflection_lm_kwargs must be a JSON object, "
-            f"got {type(lm_kwargs).__name__}."
-        )
-    # The reflection LM client applies these options as given, like judge `inference_params`.
-    if found := sorted(_find_destination_keys(lm_kwargs)):
-        raise MlflowException.invalid_parameter_value(
-            f"gepa_kwargs.reflection_lm_kwargs must not contain {', '.join(map(repr, found))}: "
-            "these options choose where the reflection model's requests are sent. Use a "
-            "gateway endpoint ('gateway:/<name>') or the provider's environment variables instead."
-        )
-    _validate_gateway_region_keys(lm_kwargs, "gepa_kwargs.reflection_lm_kwargs")
-    _validate_gateway_vertex_credentials(
-        lm_kwargs, "gepa_kwargs.reflection_lm_kwargs", allow_file=False
+    _validate_llm_client_kwargs(
+        gepa_kwargs.get("reflection_lm_kwargs"),
+        "gepa_kwargs.reflection_lm_kwargs",
+        client="the reflection model's LLM client",
+        endpoint="the reflection model's endpoint",
     )
+
+
+def _validate_job_optimizer_config(optimizer_type: str, optimizer_config: Any) -> None:
+    """Validate the options a prompt optimization job passes to the optimizer's LLM clients."""
+    if optimizer_config is None:
+        return
+    if not isinstance(optimizer_config, dict):
+        raise MlflowException.invalid_parameter_value(
+            f"optimizer_config must be a JSON object, got {type(optimizer_config).__name__}."
+        )
+    optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
+    if optimizer_type_lower == OptimizerType.GEPA:
+        _validate_job_gepa_kwargs(optimizer_config.get("gepa_kwargs"))
+    elif optimizer_type_lower == OptimizerType.METAPROMPT:
+        _validate_llm_client_kwargs(
+            optimizer_config.get("lm_kwargs"),
+            "lm_kwargs",
+            client="the reflection model's LLM client",
+            endpoint="the reflection model's endpoint",
+        )
 
 
 class OptimizerType(str, Enum):
@@ -203,6 +210,7 @@ def _create_optimizer(
     Raises:
         MlflowException: If optimizer type is not supported.
     """
+    _validate_job_optimizer_config(optimizer_type, optimizer_config)
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
 
@@ -213,7 +221,6 @@ def _create_optimizer(
                 "Missing required optimizer configuration: 'reflection_model' must be specified "
                 "in optimizer_config for the GEPA optimizer (e.g., 'openai:/gpt-4o')."
             )
-        _validate_job_gepa_kwargs(config.get("gepa_kwargs"))
         return GepaPromptOptimizer(
             reflection_model=reflection_model,
             max_metric_calls=config.get("max_metric_calls", 100),

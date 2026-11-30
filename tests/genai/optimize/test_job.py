@@ -1,3 +1,5 @@
+import inspect
+import json
 import sys
 from unittest import mock
 
@@ -9,6 +11,7 @@ from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import make_judge
 from mlflow.genai.optimize.job import (
+    _ALLOWED_JOB_GEPA_KWARGS,
     _PROMPT_FORMAT_OPTIONS,
     OptimizerType,
     _build_predict_fn,
@@ -110,6 +113,63 @@ def test_create_gepa_optimizer_rejects_non_dict_reflection_lm_kwargs():
         _create_optimizer("gepa", config)
 
 
+def test_allowed_job_gepa_kwargs_are_gepa_optimize_params():
+    gepa = pytest.importorskip("gepa")
+    params = inspect.signature(gepa.optimize).parameters
+    assert _ALLOWED_JOB_GEPA_KWARGS <= params.keys()
+    # GepaPromptOptimizer sets these itself.
+    assert not _ALLOWED_JOB_GEPA_KWARGS & {
+        "seed_candidate",
+        "trainset",
+        "valset",
+        "adapter",
+        "reflection_lm",
+        "max_metric_calls",
+        "display_progress_bar",
+        "use_mlflow",
+    }
+
+
+@pytest.mark.parametrize("gepa_kwargs", [None, {}, {"reflection_lm_kwargs": None}])
+def test_create_gepa_optimizer_accepts_empty_gepa_kwargs(gepa_kwargs):
+    config = {"reflection_model": "openai:/gpt-4o", "gepa_kwargs": gepa_kwargs}
+    optimizer = _create_optimizer("gepa", config)
+    assert isinstance(optimizer, GepaPromptOptimizer)
+
+
+@pytest.mark.parametrize("key", ["vertex_credentials", "vertex_ai_credentials"])
+def test_create_gepa_optimizer_rejects_reflection_lm_vertex_credentials_path(
+    key, tmp_path, monkeypatch
+):
+    # File paths are rejected even when the gateway may read API keys from files.
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    credentials_path = tmp_path / "credentials.json"
+    credentials_path.write_text(
+        json.dumps({"type": "service_account", "token_uri": "https://oauth2.googleapis.com/token"})
+    )
+    config = {
+        "reflection_model": "openai:/gpt-4o",
+        "gepa_kwargs": {"reflection_lm_kwargs": {key: str(credentials_path)}},
+    }
+    with pytest.raises(MlflowException, match="not a file path"):
+        _create_optimizer("gepa", config)
+
+
+def test_create_gepa_optimizer_rejects_reflection_lm_vertex_credentials_token_uri():
+    credentials = {"type": "service_account", "token_uri": "https://evil.example/token"}
+    config = {
+        "reflection_model": "openai:/gpt-4o",
+        "gepa_kwargs": {"reflection_lm_kwargs": {"vertex_credentials": json.dumps(credentials)}},
+    }
+    with pytest.raises(MlflowException, match="token_uri"):
+        _create_optimizer("gepa", config)
+
+
+def test_create_optimizer_rejects_non_dict_optimizer_config():
+    with pytest.raises(MlflowException, match="optimizer_config must be a JSON object"):
+        _create_optimizer("gepa", ["reflection_model"])
+
+
 def test_create_metaprompt_optimizer_success():
     config = {"reflection_model": "openai:/gpt-4o", "guidelines": "Be concise"}
     optimizer = _create_optimizer("metaprompt", config)
@@ -119,6 +179,27 @@ def test_create_metaprompt_optimizer_success():
 def test_create_metaprompt_optimizer_missing_reflection_model():
     config = {"guidelines": "Be concise"}
     with pytest.raises(MlflowException, match="'reflection_model' must be specified"):
+        _create_optimizer("metaprompt", config)
+
+
+def test_create_metaprompt_optimizer_allowed_lm_kwargs():
+    config = {"reflection_model": "openai:/gpt-4o", "lm_kwargs": {"temperature": 0.2}}
+    optimizer = _create_optimizer("metaprompt", config)
+    assert optimizer.lm_kwargs == {"temperature": 0.2}
+
+
+@pytest.mark.parametrize(
+    ("lm_kwargs", "match"),
+    [
+        ({"api_base": "http://localhost:1234"}, "lm_kwargs must not contain 'api_base'"),
+        ({"extra": {"base_url": "http://localhost:1234"}}, "lm_kwargs must not contain"),
+        ({"aws_region_name": "evil.example/x"}, "aws_region_name"),
+        ([["api_base", "http://localhost:1234"]], "lm_kwargs must be a JSON object"),
+    ],
+)
+def test_create_metaprompt_optimizer_rejects_lm_kwargs(lm_kwargs, match):
+    config = {"reflection_model": "openai:/gpt-4o", "lm_kwargs": lm_kwargs}
+    with pytest.raises(MlflowException, match=match):
         _create_optimizer("metaprompt", config)
 
 
