@@ -85,6 +85,14 @@ def _is_empty_database(engine):
 
 
 def _initialize_tables(engine):
+    if not _is_empty_database(engine):
+        _logger.warning(
+            "Upgrading the schema of an existing MLflow database (found version %s) to the "
+            "latest version. Schema migrations can be slow and are not guaranteed to be "
+            "transactional; take a backup of your database before upgrading MLflow. To migrate "
+            "explicitly instead, run 'mlflow db upgrade <database_uri>' before starting MLflow.",
+            _get_schema_version(engine),
+        )
     _logger.info("Creating initial MLflow database tables...")
     InitialBase.metadata.create_all(engine)
     _upgrade_db(engine)

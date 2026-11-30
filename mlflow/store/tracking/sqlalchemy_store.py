@@ -456,9 +456,9 @@ class SqlAlchemyStore(
         self.db_type = extract_db_type_from_uri(db_uri)
         self.artifact_root_uri = resolve_uri_if_local(default_artifact_root)
         self.engine = self._get_or_create_engine(db_uri)
-        # On a completely fresh MLflow installation against an empty database (verify database
-        # emptiness by checking that 'experiments' etc aren't in the list of table names), run all
-        # DB migrations
+        # Create the tables and run all DB migrations when any ORM-defined table is missing. This
+        # covers an empty database and an existing database created by an older MLflow version,
+        # which is migrated to the latest schema in place.
         if not mlflow.store.db.utils._all_tables_exist(self.engine):
             mlflow.store.db.utils._initialize_tables(self.engine)
 

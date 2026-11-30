@@ -65,7 +65,7 @@ When using database-backed stores, please note:
 
 - **Model Registry Integration**: [Model Registry](/ml/model-registry) functionality requires a database-backed store. See [this FAQ](/ml/tracking#tracking-with-model-registry) for more information.
 
-- **Schema Migrations**: `mlflow server` will fail against a database with an out-of-date schema. Always run `mlflow db upgrade [db_uri]` to upgrade your database schema before starting the server. Schema migrations can result in database downtime and may take longer on larger databases. **Always backup your database before running migrations.**
+- **Schema Migrations**: When `mlflow server`, or a client that connects to the database directly, starts against a database created by an older MLflow version, it migrates the database schema to the latest version in place, without asking for confirmation. To control when migrations run, run `mlflow db upgrade [db_uri]` before starting the server. Schema migrations can result in database downtime, may take longer on larger databases, and are not guaranteed to be transactional. **Always backup your database before upgrading MLflow.**
   :::
 
 :::note[parameter-limits]
