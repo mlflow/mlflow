@@ -39,10 +39,7 @@ const getGroupValues = (run: RunEntity, groupBy: RunsGroupByConfig): RunGroupByG
         values.push({
           mode: RunGroupingMode.Dataset,
           groupByData: 'dataset',
-          // in genai evaluate, it's not possible to have multiple dataset inputs,
-          // so we can just use the first one. however, this logic will need
-          // to be updated if we support multiple dataset inputs in the future
-          value: run.inputs?.datasetInputs?.[0]?.dataset?.digest ?? null,
+          value: getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset?.digest ?? null,
         });
         break;
       case RunGroupingMode.Param:

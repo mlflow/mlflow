@@ -301,7 +301,7 @@ export const getExperimentEvalRunsDefaultColumns = (
             enableSorting: true,
             sortingFn: 'alphanumeric',
             accessorFn: (row: RunEntityOrGroupData) =>
-              'subRuns' in row ? undefined : row.inputs?.datasetInputs?.[0]?.dataset?.digest,
+              'subRuns' in row ? undefined : getDisplayedEvalRunDatasetInput(row.inputs?.datasetInputs)?.dataset?.digest,
             meta: {
               styles: {
                 minWidth: 80,

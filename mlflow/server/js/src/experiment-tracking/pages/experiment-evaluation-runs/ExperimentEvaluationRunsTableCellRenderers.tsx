@@ -502,8 +502,8 @@ export const DatasetVersionCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({ ro
     return <div>-</div>;
   }
 
-  // Version == the input dataset's digest; eval runs have at most one dataset input.
-  const digest = row.original.inputs?.datasetInputs?.[0]?.dataset?.digest;
+  // Match the stored input displayed in the Dataset column.
+  const digest = getDisplayedEvalRunDatasetInput(row.original.inputs?.datasetInputs)?.dataset?.digest;
   if (!digest) {
     return <div>-</div>;
   }
