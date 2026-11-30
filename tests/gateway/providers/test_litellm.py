@@ -1250,7 +1250,7 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
     mock_completion.assert_not_called()
 
 
-@pytest.mark.parametrize("operation", ["chat", "embeddings", "passthrough"])
+@pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.asyncio
 async def test_provider_rejects_url_model_name(operation):
     # LiteLLM sends oobabooga requests to the model itself when it is a URL.
@@ -1267,6 +1267,8 @@ async def test_provider_rejects_url_model_name(operation):
         messages = [{"role": "user", "content": "Hello"}]
         if operation == "embeddings":
             call = provider.embeddings(embeddings.RequestPayload(input="hello"))
+        elif operation == "chat_stream":
+            call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
         elif operation == "passthrough":
             call = provider.passthrough(
                 PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
