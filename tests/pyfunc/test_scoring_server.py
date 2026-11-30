@@ -670,6 +670,7 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
     [
         (Schema([ColSpec("integer", "a")]), "a\n1\n2147483648\n", "out of range"),
         (Schema([ColSpec("long", "a")]), "a\n9223372036854775808\n", "out of range"),
+        (Schema([ColSpec("long", "a")]), "a\n1e999999999\n", "out of range"),
         (Schema([ColSpec("integer", "a")]), "a\n1.0\n1.5\n", "Invalid integer value"),
         (Schema([ColSpec("integer", "a")]), "a\ninf\n", "Invalid integer value"),
         (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n", "represented exactly"),
@@ -677,6 +678,7 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
         (Schema([ColSpec("double", "a")]), "a\n9007199254740993.0\n", "represented exactly"),
         (Schema([ColSpec("double", "a")]), "a\n9.007199254740993e15\n", "represented exactly"),
         (Schema([ColSpec("float", "a")]), "a\n123456789.0\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n100000000000000000000\n", "represented exactly"),
         (Schema([ColSpec("float", "a")]), "a\n-16777217\n", "represented exactly"),
         (Schema([ColSpec("float", "a")]), "a\n1e39\n", "out of range"),
         (Schema([ColSpec("double", "a")]), "a\n1e400\n", "Failed to parse input"),
@@ -690,6 +692,7 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
     ids=[
         "integer",
         "long",
+        "long_large_exponent",
         "integer_fraction",
         "integer_infinity",
         "double",
@@ -697,6 +700,7 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
         "double_decimal_notation",
         "double_scientific_notation",
         "float_decimal_notation",
+        "float_integer_token",
         "float",
         "float_overflow",
         "double_overflow",
@@ -733,6 +737,25 @@ def test_parse_csv_accepts_large_floats_written_by_to_csv():
     schema = Schema([ColSpec("double", "a")])
     df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
     assert df["a"].tolist() == values
+
+
+def test_parse_csv_accepts_large_float32_values_written_by_to_csv():
+    values = np.array([1e20, 123456792.0, -3.4e38], dtype=np.float32)
+    csv_str = pd.DataFrame({"a": values}).to_csv(index=False)
+    schema = Schema([ColSpec("float", "a")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["a"].dtype == np.float32
+    assert df["a"].tolist() == values.tolist()
+
+
+@pytest.mark.skipif(
+    np.dtype(np.longdouble).itemsize <= 8, reason="longdouble is float64 on this platform"
+)
+def test_parse_csv_leaves_wide_float_tensors_to_read_csv():
+    schema = Schema([TensorSpec(np.dtype(np.longdouble), (-1, 2))])
+    csv_str = "0,1\n1.0000000000000000001,1e400\n"
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    pd.testing.assert_frame_equal(df, pd.read_csv(StringIO(csv_str)))
 
 
 @pytest.mark.parametrize(

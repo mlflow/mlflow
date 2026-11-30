@@ -22,7 +22,7 @@ import shlex
 import sys
 import traceback
 from decimal import Decimal, InvalidOperation
-from functools import wraps
+from functools import partial, wraps
 from typing import Any, NamedTuple
 
 from mlflow.environment_variables import (
@@ -215,15 +215,26 @@ def _parse_csv_bool_column(column):
     return values.astype(bool)
 
 
-def _parse_csv_integer(value):
-    """Parse CSV text exactly as an integer, accepting integral decimals such as `1.0`."""
+def _parse_csv_integer(value, dtype):
+    """
+    Parse CSV text exactly as an integer of `dtype`, accepting integral decimals such as `1.0`.
+    """
+    import numpy as np
+
     if not isinstance(value, str):
         raise ValueError("Integer columns cannot hold missing values")
     try:
         number = Decimal(value)
     except InvalidOperation:
         raise ValueError(f"Invalid integer value {value!r}") from None
-    if not number.is_finite() or number != number.to_integral_value():
+    if not number.is_finite():
+        raise ValueError(f"Invalid integer value {value!r}")
+    # Check the range before `int()`, which would expand a short token such as `1e999999999`
+    # into a huge integer
+    info = np.iinfo(dtype)
+    if not info.min <= number <= info.max:
+        raise ValueError(f"Value {value!r} is out of range for {dtype}")
+    if number != number.to_integral_value():
         raise ValueError(f"Invalid integer value {value!r}")
     return int(number)
 
@@ -240,10 +251,10 @@ def _cast_csv_integers(numbers, dtype):
 def _check_csv_float(text, result, dtype):
     """
     Check that `result`, the float `dtype` value parsed from the CSV `text`, didn't overflow
-    and didn't round a whole number. A whole number in any notation, such as
-    `9.007199254740993e15`, must be held exactly unless `text` is how `result` itself prints,
-    as in `DataFrame.to_csv` output like `8.011182072309089e+17`. Fractions such as `0.1` round
-    to the nearest float.
+    and didn't round a whole number. A whole number in any notation, such as `9007199254740993`
+    or `9.007199254740993e15`, must be held exactly, unless it is written as a float (with a
+    decimal point or exponent) the way `result` itself prints, as in `DataFrame.to_csv` output
+    like `8.011182072309089e+17`. Fractions such as `0.1` round to the nearest float.
     """
     import numpy as np
 
@@ -254,10 +265,11 @@ def _check_csv_float(text, result, dtype):
         return
     if not np.isfinite(result):
         raise ValueError(f"Value {text!r} is out of range for {dtype}")
+    is_integer_token = text.strip().lstrip("+-").isdecimal()
     if (
         number == number.to_integral_value()
         and Decimal(float(result)) != number
-        and Decimal(str(result)) != number
+        and (is_integer_token or Decimal(str(result)) != number)
     ):
         raise ValueError(f"Value {text!r} cannot be represented exactly as {dtype}")
 
@@ -295,7 +307,7 @@ def _parse_csv_numeric_text_column(column, dtype):
     import numpy as np
 
     if dtype.kind in "iu":
-        return _cast_csv_integers(column.map(_parse_csv_integer), dtype)
+        return column.map(partial(_parse_csv_integer, dtype=dtype)).astype(dtype)
     # Parse each value from its own text, so `-0` keeps its sign
     values = column.astype("float64")
     with np.errstate(over="ignore"):
@@ -355,12 +367,15 @@ def parse_csv_input(csv_input, schema: Schema = None):
         if schema.is_tensor_spec():
             # Tensor-based schemas have no pandas dtypes. Schema enforcement casts named inputs
             # and single columns, but checks a multi-column frame for an unnamed input without
-            # casting, so convert the columns of a `(-1, N)` input with N > 1 to its dtype here
+            # casting, so convert the columns of a `(-1, N)` input with N > 1 to its dtype here.
+            # Numeric columns are parsed as float64 or int64, so float dtypes wider than float64,
+            # such as `longdouble`, are left out rather than losing precision and range
             tensor_spec = schema.inputs[0]
             dtype = tensor_spec.type
             if (
                 schema.has_input_names()
                 or dtype.kind not in "biuf"
+                or dtype.itemsize > 8
                 or len(tensor_spec.shape) != 2
                 or tensor_spec.shape[1] < 2
             ):
