@@ -497,9 +497,10 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         )
         self._records = None  # Clear cached records
 
-        # The deletion updates the profile in the backend; refresh it so this object's
-        # metadata matches its records when logged as a run input.
+        # The deletion updates the digest and profile in the backend; refresh them so this
+        # object's identity matches its records when logged as a run input.
         updated_dataset = tracking_store.get_dataset(self.dataset_id)
+        self._digest = updated_dataset.digest
         self._profile = updated_dataset.profile
         self.last_update_time = updated_dataset.last_update_time
         self.last_updated_by = updated_dataset.last_updated_by

@@ -3,7 +3,8 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from sqlalchemy import select
+from alembic import command
+from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.pool.impl import QueuePool
@@ -11,6 +12,7 @@ from sqlalchemy.pool.impl import QueuePool
 from mlflow.exceptions import MlflowException
 from mlflow.store.db import utils
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
+from mlflow.store.tracking.dbmodels.initial_models import Base as InitialBase
 from mlflow.utils.file_utils import path_to_local_sqlite_uri
 from mlflow.utils.time import get_current_time_millis
 
@@ -277,3 +279,51 @@ def test_get_current_time_millis_expression_raw_sql(db_type: str, expected: str)
 
     db_now = utils.get_current_time_millis_expression(db_type=db_type)
     assert str(db_now.compile(compile_kwargs={"literal_binds": True})) == expected
+
+
+def test_initialize_tables_does_not_warn_for_empty_database(tmp_path, caplog):
+    engine = utils.create_sqlalchemy_engine_with_retry(path_to_local_sqlite_uri(tmp_path / "db"))
+
+    with (
+        mock.patch("mlflow.store.db.utils._upgrade_db") as mock_upgrade_db,
+        caplog.at_level("WARNING", logger=utils.__name__),
+    ):
+        utils._initialize_tables(engine)
+
+    mock_upgrade_db.assert_called_once_with(engine)
+    assert not caplog.records
+
+
+def test_initialize_tables_warns_before_migrating_existing_database(tmp_path, caplog):
+    # Schema created by MLflow 3.16.0, which lacks tables added by later migrations
+    previous = "b7e2c1a4d9f3"
+    engine = utils.create_sqlalchemy_engine_with_retry(path_to_local_sqlite_uri(tmp_path / "db"))
+    config = utils._get_alembic_config(str(engine.url))
+    InitialBase.metadata.create_all(engine)
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, previous)
+    assert not utils._all_tables_exist(engine)
+
+    with caplog.at_level("WARNING", logger=utils.__name__):
+        utils._initialize_tables(engine)
+
+    [record] = caplog.records
+    assert f"from schema version {previous} to the latest version" in record.getMessage()
+    assert "Older MLflow versions will not be able to use" in record.getMessage()
+    assert utils._get_schema_version(engine) == utils._get_latest_schema_revision()
+
+
+def test_initialize_tables_does_not_warn_for_database_with_unrelated_tables(tmp_path, caplog):
+    engine = utils.create_sqlalchemy_engine_with_retry(path_to_local_sqlite_uri(tmp_path / "db"))
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)"))
+
+    with (
+        mock.patch("mlflow.store.db.utils._upgrade_db") as mock_upgrade_db,
+        caplog.at_level("WARNING", logger=utils.__name__),
+    ):
+        utils._initialize_tables(engine)
+
+    mock_upgrade_db.assert_called_once_with(engine)
+    assert not caplog.records

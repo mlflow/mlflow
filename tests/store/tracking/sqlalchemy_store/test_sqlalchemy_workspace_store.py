@@ -3007,13 +3007,22 @@ def test_delete_dataset_records_workspace_scoped(workspace_tracking_store):
         assert len(records) == 2
         record_ids = [r.dataset_record_id for r in records]
 
+        before = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+
         # Same-workspace delete should succeed
-        deleted = workspace_tracking_store.delete_dataset_records(
-            dataset_a.dataset_id, record_ids[:1]
-        )
+        with mock.patch(
+            "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+            return_value=before.last_update_time + 1000,
+        ) as mock_time:
+            deleted = workspace_tracking_store.delete_dataset_records(
+                dataset_a.dataset_id, record_ids[:1]
+            )
+        mock_time.assert_called_once()
         assert deleted == 1
         remaining, _ = workspace_tracking_store._load_dataset_records(dataset_a.dataset_id)
         assert len(remaining) == 1
+        updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+        assert updated.digest != before.digest
 
 
 def test_gateway_config_resolver_scopes_bindings(gateway_workspace_store):

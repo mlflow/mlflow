@@ -1986,7 +1986,7 @@ def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | N
     if mlflow.models.model.__mlflow_model__ is None:
         raise MlflowException(
             "If the model is logged as code, ensure the model is set using "
-            "mlflow.models.set_model() within the code file code file."
+            f"mlflow.models.set_model() within the code file {code_path}."
         )
     return mlflow.models.model.__mlflow_model__
 
