@@ -168,7 +168,9 @@ class LiteLLMProvider(BaseProvider):
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write.
+          only ``api_base`` is validated on write. For SAP AI Core, the token and API URLs in the
+          service key built from the stored ``auth_url`` and ``api_base`` are resolved and
+          checked the same way.
         - For endpoints the server builds from the tracking store, the model name is never a
           URL. LiteLLM sends some providers' requests to a model that is an ``http(s)://`` URL,
           and rows stored before model names were checked on write can still hold one. This
@@ -221,12 +223,36 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The endpoint's secret sets {', '.join(map(repr, stored_keys))}, which "
                 "is not supported: only 'api_base' may choose the upstream.",
             )
-        if api_base := kwargs.get("api_base"):
+        for url in [kwargs.get("api_base"), *self._sap_service_key_urls(kwargs)]:
+            if not url:
+                continue
             try:
-                await assert_public_upstream_host(api_base)
+                await assert_public_upstream_host(url)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         return kwargs
+
+    def _sap_service_key_urls(self, kwargs: dict[str, Any]) -> list[str]:
+        """The token and API URLs inside the SAP AI Core service key passed as ``api_key``.
+
+        ``_build_endpoint_config`` in ``mlflow.server.gateway_api`` packs the stored
+        ``auth_url`` and ``api_base`` into this service key, which LiteLLM reads instead of
+        ``api_base``, so the hosts in it are checked here like ``api_base``.
+        """
+        if self.litellm_config.litellm_provider != "sap":
+            return []
+        try:
+            service_key = json.loads(kwargs.get("api_key") or "")
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(service_key, dict):
+            return []
+        service_urls = service_key.get("serviceurls")
+        urls = [
+            service_key.get("url"),
+            service_urls.get("AI_API_URL") if isinstance(service_urls, dict) else None,
+        ]
+        return [url for url in urls if isinstance(url, str) and url]
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         import litellm

@@ -939,6 +939,51 @@ def test_chat_completions_with_stored_url_model_over_http(store, stream):
     mock_completion.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_stored_sap_connection_with_private_auth_url_returns_502(store):
+    # Written straight to the store, like a connection saved before its host resolved
+    # privately; the token URL is only checked again at request time.
+    secret = store.create_gateway_secret(
+        secret_name="sap-key",
+        secret_value={"client_secret": "secret"},
+        provider="sap",
+        auth_config={
+            "client_id": "id",
+            "auth_url": "https://10.0.0.1/oauth/token",
+            "api_base": "https://api.example.com",
+        },
+    )
+    model_def = store.create_gateway_model_definition(
+        name="sap-model", secret_id=secret.secret_id, provider="sap", model_name="gpt-4o"
+    )
+    store.create_gateway_endpoint(
+        name="sap-private-auth",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, "sap-private-auth", EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo",
+            mock.AsyncMock(return_value=[(None, None, None, None, ("8.8.8.8", 0))]),
+        ),
+    ):
+        with pytest.raises(HTTPException, match="not a public IP address") as exc:
+            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
+
+
 def _create_endpoint(store: SqlAlchemyStore, name: str, provider: str, auth_config=None):
     secret = store.create_gateway_secret(
         secret_name=f"{name}-key",
