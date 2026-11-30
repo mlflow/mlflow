@@ -21,6 +21,12 @@ describe('compileFilterModel', () => {
     expect(compileFilterModel([{ field: 'state', operator: FilterOp.EQUALS, value: '' }])).toEqual([]);
   });
 
+  test.each([FilterOp.EQUALS, FilterOp.NOT_EQUALS])('defaults source %s to an exact comparison', (operator) => {
+    expect(compileFilterModel([{ field: 'source', operator, value: 'app.py' }])).toEqual([
+      `request_metadata."mlflow.source.name" ${operator} 'app.py'`,
+    ]);
+  });
+
   describe('per-field clause compilation (matches createMlflowSearchFilter)', () => {
     test.each<{ name: string; clause: FilterClause; expected: string }>([
       {
