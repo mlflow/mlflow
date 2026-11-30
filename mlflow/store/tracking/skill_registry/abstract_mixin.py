@@ -370,3 +370,68 @@ class SkillRegistryMixin:
         last_updated_by: str | None = None,
     ) -> None:
         raise NotImplementedError(self.__class__.__name__)
+
+    # --- AgentPlugin tag operations ---
+
+    def set_agent_plugin_tag(
+        self,
+        name: str,
+        key: str,
+        value: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin_tag(
+        self,
+        name: str,
+        key: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def set_agent_plugin_version_tag(
+        self,
+        name: str,
+        version: str,
+        key: str,
+        value: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin_version_tag(
+        self,
+        name: str,
+        version: str,
+        key: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    # --- AgentPlugin alias operations ---
+
+    def get_agent_plugin_version_by_alias(
+        self,
+        name: str,
+        alias: str,
+        organization: str = "",
+    ) -> AgentPluginVersion:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def set_agent_plugin_alias(
+        self,
+        name: str,
+        alias: str,
+        version: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin_alias(
+        self,
+        name: str,
+        alias: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)

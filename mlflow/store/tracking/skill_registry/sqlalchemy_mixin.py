@@ -29,6 +29,8 @@ from mlflow.store.tracking.agent_plugin_import import import_agent_plugin
 from mlflow.store.tracking.agent_plugin_validation import prepare_agent_plugin_version
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
+    SqlAgentPluginAlias,
+    SqlAgentPluginTag,
     SqlAgentPluginVersion,
     SqlAgentPluginVersionMCPMember,
     SqlAgentPluginVersionMember,
@@ -777,6 +779,286 @@ class SqlAlchemySkillRegistryMixin:
                     "Agent Plugin version changed while being deleted; retry the operation",
                     error_code=RESOURCE_CONFLICT,
                 )
+
+            self._delete_agent_plugin_aliases_for_version(session, plugin_version)
+
+    # --- AgentPlugin tag operations ---
+
+    def set_agent_plugin_tag(
+        self,
+        name: str,
+        key: str,
+        value: str,
+        organization: str = "",
+    ) -> None:
+        self._validate_agent_plugin_identity(name, organization)
+        tag = _validate_skill_tag(key, value)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            self._get_entity_or_raise(
+                session,
+                SqlAgentPlugin,
+                {"name": name, "organization": organization},
+                "Agent plugin",
+            )
+            existing_tag = (
+                self
+                ._get_query(session, SqlAgentPluginTag)
+                .filter(
+                    SqlAgentPluginTag.name == name,
+                    SqlAgentPluginTag.organization == organization,
+                    SqlAgentPluginTag.key == tag.key,
+                )
+                .one_or_none()
+            )
+            if existing_tag is not None:
+                existing_tag.value = tag.value
+            else:
+                session.add(
+                    self._with_workspace_field(
+                        SqlAgentPluginTag(
+                            name=name,
+                            organization=organization,
+                            key=tag.key,
+                            value=tag.value,
+                        )
+                    )
+                )
+
+    def delete_agent_plugin_tag(
+        self,
+        name: str,
+        key: str,
+        organization: str = "",
+    ) -> None:
+        self._validate_agent_plugin_identity(name, organization)
+        key = _validate_skill_tag(key, "").key
+        with self.ManagedSessionMaker(read_only=False) as session:
+            deleted = (
+                self
+                ._get_query(session, SqlAgentPluginTag)
+                .filter(
+                    SqlAgentPluginTag.name == name,
+                    SqlAgentPluginTag.organization == organization,
+                    SqlAgentPluginTag.key == key,
+                )
+                .delete(synchronize_session=False)
+            )
+            if deleted == 0:
+                raise MlflowException(
+                    f"Tag '{key}' not found on Agent plugin '{name}'",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+
+    def set_agent_plugin_version_tag(
+        self,
+        name: str,
+        version: str,
+        key: str,
+        value: str,
+        organization: str = "",
+    ) -> None:
+        self._validate_agent_plugin_identity(name, organization)
+        tag = _validate_skill_tag(key, value)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            # A deleted or withdrawn version is not found here, as on a normal read.
+            self._get_agent_plugin_version_or_raise(session, name, version, organization)
+            existing_tag = (
+                self
+                ._get_query(session, SqlAgentPluginVersionTag)
+                .filter(
+                    SqlAgentPluginVersionTag.name == name,
+                    SqlAgentPluginVersionTag.organization == organization,
+                    SqlAgentPluginVersionTag.version == version,
+                    SqlAgentPluginVersionTag.key == tag.key,
+                )
+                .one_or_none()
+            )
+            if existing_tag is not None:
+                existing_tag.value = tag.value
+            else:
+                session.add(
+                    self._with_workspace_field(
+                        SqlAgentPluginVersionTag(
+                            name=name,
+                            organization=organization,
+                            version=version,
+                            key=tag.key,
+                            value=tag.value,
+                        )
+                    )
+                )
+
+    def delete_agent_plugin_version_tag(
+        self,
+        name: str,
+        version: str,
+        key: str,
+        organization: str = "",
+    ) -> None:
+        self._validate_agent_plugin_identity(name, organization)
+        key = _validate_skill_tag(key, "").key
+        with self.ManagedSessionMaker(read_only=False) as session:
+            deleted = (
+                self
+                ._get_query(session, SqlAgentPluginVersionTag)
+                .filter(
+                    SqlAgentPluginVersionTag.name == name,
+                    SqlAgentPluginVersionTag.organization == organization,
+                    SqlAgentPluginVersionTag.version == version,
+                    SqlAgentPluginVersionTag.key == key,
+                )
+                .delete(synchronize_session=False)
+            )
+            if deleted == 0:
+                raise MlflowException(
+                    f"Tag '{key}' not found on Agent plugin version '{name}' version '{version}'",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+
+    # --- AgentPlugin alias operations ---
+
+    def get_agent_plugin_version_by_alias(self, name: str, alias: str, organization: str = ""):
+        self._validate_agent_plugin_identity(name, organization)
+        if isinstance(alias, str) and alias.lower() == "latest":
+            return self.get_latest_agent_plugin_version(name, organization)
+        _validate_alias_name(alias, resource_type="Agent plugin")
+        _validate_alias_name_reserved(alias)
+        with self.ManagedSessionMaker() as session:
+            alias_row = (
+                self
+                ._get_query(session, SqlAgentPluginAlias)
+                .filter(
+                    SqlAgentPluginAlias.name == name,
+                    SqlAgentPluginAlias.organization == organization,
+                    SqlAgentPluginAlias.alias == alias,
+                )
+                .one_or_none()
+            )
+            if alias_row is None:
+                raise MlflowException(
+                    f"Alias '{alias}' not found for Agent plugin '{name}'",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+
+            plugin_version = (
+                self
+                ._agent_plugin_version_query(session)
+                .filter(
+                    SqlAgentPluginVersion.name == name,
+                    SqlAgentPluginVersion.organization == organization,
+                    SqlAgentPluginVersion.version == alias_row.version,
+                )
+                .one_or_none()
+            )
+            if plugin_version is None:
+                raise MlflowException(
+                    f"Alias '{alias}' for Agent plugin '{name}' points to a missing, deleted, "
+                    "or withdrawn version",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+            return plugin_version.to_mlflow_entity()
+
+    def set_agent_plugin_alias(
+        self, name: str, alias: str, version: str, organization: str = ""
+    ) -> None:
+        self._validate_agent_plugin_identity(name, organization)
+        _validate_alias_name(alias, resource_type="Agent plugin")
+        _validate_alias_name_reserved(alias)
+        for attempt in range(self.SET_SKILL_ALIAS_RETRIES):
+            try:
+                with self.ManagedSessionMaker(read_only=False) as session:
+                    self._get_agent_plugin_version_or_raise(session, name, version, organization)
+
+                    # This no-op update locks the plugin version row the alias points to,
+                    # until this `with` block ends. A concurrent soft delete of the same
+                    # version therefore cannot interleave with the alias write.
+                    locked = (
+                        self
+                        ._get_query(session, SqlAgentPluginVersion)
+                        .filter(
+                            SqlAgentPluginVersion.name == name,
+                            SqlAgentPluginVersion.organization == organization,
+                            SqlAgentPluginVersion.version == version,
+                            SqlAgentPluginVersion.status != SkillStatus.DELETED.value,
+                        )
+                        .update(
+                            {SqlAgentPluginVersion.status: SqlAgentPluginVersion.status},
+                            synchronize_session=False,
+                        )
+                    )
+                    if locked != 1:
+                        raise MlflowException(
+                            f"Agent plugin version '{name}' version '{version}' not found",
+                            error_code=RESOURCE_DOES_NOT_EXIST,
+                        )
+
+                    alias_row = (
+                        self
+                        ._get_query(session, SqlAgentPluginAlias)
+                        .filter(
+                            SqlAgentPluginAlias.name == name,
+                            SqlAgentPluginAlias.organization == organization,
+                            SqlAgentPluginAlias.alias == alias,
+                        )
+                        .one_or_none()
+                    )
+                    if alias_row is None:
+                        session.add(
+                            self._with_workspace_field(
+                                SqlAgentPluginAlias(
+                                    name=name,
+                                    organization=organization,
+                                    alias=alias,
+                                    version=version,
+                                )
+                            )
+                        )
+                    else:
+                        alias_row.version = version
+                    session.flush()
+                    return
+            except MlflowException as e:
+                if not isinstance(e.__cause__, IntegrityError):
+                    raise
+                if attempt == self.SET_SKILL_ALIAS_RETRIES - 1:
+                    raise
+
+    def delete_agent_plugin_alias(self, name: str, alias: str, organization: str = "") -> None:
+        self._validate_agent_plugin_identity(name, organization)
+        if isinstance(alias, str) and alias.lower() == "latest":
+            raise MlflowException(
+                "The 'latest' alias is resolved automatically and cannot be deleted",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        _validate_alias_name(alias, resource_type="Agent plugin")
+        _validate_alias_name_reserved(alias)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            deleted = (
+                self
+                ._get_query(session, SqlAgentPluginAlias)
+                .filter(
+                    SqlAgentPluginAlias.name == name,
+                    SqlAgentPluginAlias.organization == organization,
+                    SqlAgentPluginAlias.alias == alias,
+                )
+                .delete(synchronize_session=False)
+            )
+            if deleted == 0:
+                raise MlflowException(
+                    f"Alias '{alias}' not found on Agent plugin '{name}'",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+
+    @staticmethod
+    def _delete_agent_plugin_aliases_for_version(
+        session, plugin_version: SqlAgentPluginVersion
+    ) -> None:
+        session.query(SqlAgentPluginAlias).filter(
+            SqlAgentPluginAlias.workspace == plugin_version.workspace,
+            SqlAgentPluginAlias.organization == plugin_version.organization,
+            SqlAgentPluginAlias.name == plugin_version.name,
+            SqlAgentPluginAlias.version == plugin_version.version,
+        ).delete(synchronize_session=False)
 
     @staticmethod
     def _page_token_offset(
