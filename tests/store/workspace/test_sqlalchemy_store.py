@@ -16,8 +16,10 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayEndpoint,
     SqlInput,
     SqlInputTag,
+    SqlLoggedModel,
     SqlSkill,
     SqlSkillVersion,
+    SqlTraceInfo,
 )
 from mlflow.store.workspace.dbmodels.models import SqlWorkspace
 from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore
@@ -811,6 +813,21 @@ def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
             created_time=0,
             last_update_time=0,
         ),
+        SqlLoggedModel(
+            model_id=f"model-{suffix}",
+            experiment_id=experiment_id,
+            name="model",
+            artifact_location="/tmp",
+            creation_timestamp_ms=0,
+            last_updated_timestamp_ms=0,
+            status=0,
+        ),
+        SqlTraceInfo(
+            request_id=f"trace-{suffix}",
+            experiment_id=experiment_id,
+            timestamp_ms=0,
+            status="OK",
+        ),
     ])
     session.flush()
     session.add_all([
@@ -821,12 +838,42 @@ def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
             destination_type="RUN",
             destination_id=f"run-{suffix}",
         ),
+        SqlInput(
+            input_uuid=f"model-input-{suffix}",
+            source_type="RUN_INPUT",
+            source_id=f"run-{suffix}",
+            destination_type="MODEL_INPUT",
+            destination_id=f"model-{suffix}",
+        ),
+        SqlInput(
+            input_uuid=f"model-output-{suffix}",
+            source_type="RUN_OUTPUT",
+            source_id=f"run-{suffix}",
+            destination_type="MODEL_OUTPUT",
+            destination_id=f"model-{suffix}",
+        ),
         SqlEntityAssociation(
             association_id=f"assoc-{suffix}",
             source_type=EntityAssociationType.EVALUATION_DATASET,
             source_id=f"eval-{suffix}",
             destination_type=EntityAssociationType.EXPERIMENT,
             destination_id=str(experiment_id),
+        ),
+        SqlEntityAssociation(
+            association_id=f"trace-run-{suffix}",
+            source_type=EntityAssociationType.TRACE,
+            source_id=f"trace-{suffix}",
+            destination_type=EntityAssociationType.RUN,
+            destination_id=f"run-{suffix}",
+        ),
+        # Prompt version ids are not unique across workspaces, so both workspaces link the
+        # same one. Only the deleted workspace's association should be removed.
+        SqlEntityAssociation(
+            association_id=f"trace-prompt-{suffix}",
+            source_type=EntityAssociationType.TRACE,
+            source_id=f"trace-{suffix}",
+            destination_type=EntityAssociationType.PROMPT_VERSION,
+            destination_id="shared-prompt/1",
         ),
     ])
     session.flush()
@@ -844,9 +891,17 @@ def test_delete_workspace_cascade_removes_inputs_and_entity_associations(workspa
     workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
 
     with workspace_store.ManagedSessionMaker() as session:
-        assert [r.input_uuid for r in session.query(SqlInput)] == ["input-default"]
+        assert sorted(r.input_uuid for r in session.query(SqlInput)) == [
+            "input-default",
+            "model-input-default",
+            "model-output-default",
+        ]
         assert [r.input_uuid for r in session.query(SqlInputTag)] == ["input-default"]
-        assert [r.association_id for r in session.query(SqlEntityAssociation)] == ["assoc-default"]
+        assert sorted(r.association_id for r in session.query(SqlEntityAssociation)) == [
+            "assoc-default",
+            "trace-prompt-default",
+            "trace-run-default",
+        ]
 
 
 def test_delete_workspace_restrict_blocks_when_resources_exist(workspace_store):
