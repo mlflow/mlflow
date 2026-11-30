@@ -232,6 +232,12 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         Returns:
             Self for method chaining
 
+        .. note::
+            When the tracking backend is a remote server, large merges are sent in batches of
+            up to 1,000 records, and each batch is committed independently. If a batch fails,
+            records from earlier batches remain in the dataset. Retrying the merge is safe
+            because records are deduplicated by their inputs.
+
         Example:
             .. code-block:: python
 
@@ -291,8 +297,10 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
             for record in record_dicts:
                 record["tags"] = {MLFLOW_USER: user_tag, **(record.get("tags") or {})}
 
-        tracking_store.upsert_dataset_records(dataset_id=self.dataset_id, records=record_dicts)
+        # Drop the cached records before the upsert: earlier batches of a remote upsert may be
+        # committed even if it fails partway, and the records are reloaded on next access.
         self._records = None
+        tracking_store.upsert_dataset_records(dataset_id=self.dataset_id, records=record_dicts)
 
         # The upsert updates the digest, schema, and profile in the backend; refresh them so
         # this object's identity matches its records when logged as a run input.
@@ -489,9 +497,10 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         )
         self._records = None  # Clear cached records
 
-        # The deletion updates the profile in the backend; refresh it so this object's
-        # metadata matches its records when logged as a run input.
+        # The deletion updates the digest and profile in the backend; refresh them so this
+        # object's identity matches its records when logged as a run input.
         updated_dataset = tracking_store.get_dataset(self.dataset_id)
+        self._digest = updated_dataset.digest
         self._profile = updated_dataset.profile
         self.last_update_time = updated_dataset.last_update_time
         self.last_updated_by = updated_dataset.last_updated_by

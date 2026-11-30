@@ -1395,13 +1395,15 @@ def _enforce_array(data: Any, arr: Array, required: bool = True):
     if isinstance(arr.dtype, DataType):
         # TODO: this is still significantly slower than direct np.asarray dtype conversion
         # pd.Series conversion can be removed once we support direct validation on the numpy array
-        data_enforced = (
-            _enforce_mlflow_datatype("", pd.Series(data), arr.dtype).to_numpy(
-                dtype=arr.dtype.to_numpy()
-            )
-            if len(data) > 0
-            else data
-        )
+        if len(data) > 0:
+            values = _enforce_mlflow_datatype("", pd.Series(data), arr.dtype)
+            if isinstance(values.dtype, pd.StringDtype):
+                # pandas 3 infers StringDtype for string data, and its to_numpy(dtype=str)
+                # truncates every element to one character when a missing value is present.
+                values = pd.Series(data, dtype=object)
+            data_enforced = values.to_numpy(dtype=arr.dtype.to_numpy())
+        else:
+            data_enforced = data
     else:
         data_enforced = [_enforce_type(x, arr.dtype, required=required) for x in data]
 
@@ -1984,7 +1986,7 @@ def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | N
     if mlflow.models.model.__mlflow_model__ is None:
         raise MlflowException(
             "If the model is logged as code, ensure the model is set using "
-            "mlflow.models.set_model() within the code file code file."
+            f"mlflow.models.set_model() within the code file {code_path}."
         )
     return mlflow.models.model.__mlflow_model__
 
