@@ -347,7 +347,7 @@ def _parse_trace_filter(entry: object) -> ScheduleTraceFilter | CompiledTraceSco
         )
     # Anything that is not "tag" reads as request metadata, as it does in the tab, so a clause
     # written before this field existed is applied rather than dropped.
-    field: Literal["metadata", "tag"] = "tag" if entry.get("field") == "tag" else "metadata"
+    filter_field: Literal["metadata", "tag"] = "tag" if entry.get("field") == "tag" else "metadata"
     key = entry.get("key")
     if not isinstance(key, str):
         return None
@@ -364,7 +364,7 @@ def _parse_trace_filter(entry: object) -> ScheduleTraceFilter | CompiledTraceSco
         return None
     if _has_control_char(key) or _has_control_char(value):
         return None
-    return ScheduleTraceFilter(field=field, key=key, value=value)
+    return ScheduleTraceFilter(field=filter_field, key=key, value=value)
 
 
 def _is_ascii_decimal(text: str, max_digits: int) -> bool:
