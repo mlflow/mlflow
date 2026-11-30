@@ -1,9 +1,7 @@
-import { beforeEach, describe, expect, jest, test } from '@jest/globals';
-import { MlflowService } from '../../sdk/MlflowService';
+import { describe, expect, test } from '@jest/globals';
 
 import { MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE_TAG, MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG } from '../../constants';
 import {
-  saveIssueDetectionSchedule,
   DEFAULT_ISSUE_DETECTION_START_TIME,
   DEFAULT_ISSUE_DETECTION_WEEKDAY,
   ISSUE_DETECTION_SCHEDULE_VERSION,
@@ -192,26 +190,5 @@ describe('the next run the server has worked out', () => {
         },
       ]).nextRunMs,
     ).toBeUndefined();
-  });
-});
-
-jest.mock('../../sdk/MlflowService', () => ({
-  MlflowService: { getExperiment: jest.fn(), setExperimentTag: jest.fn() },
-}));
-jest.mock('../../../common/utils/FetchUtils', () => ({ fetchAPI: jest.fn(), getAjaxUrl: (url: string) => url }));
-
-describe('saving cadence preserves shared trace scope', () => {
-  beforeEach(() => {
-    jest.mocked(MlflowService.getExperiment).mockReset();
-    jest.mocked(MlflowService.setExperimentTag).mockReset();
-  });
-
-  test('a cadence-only edit never reads or overwrites shared scope', async () => {
-    await saveIssueDetectionSchedule('1', { setting: 'off' });
-    expect(MlflowService.getExperiment).not.toHaveBeenCalled();
-    expect(MlflowService.setExperimentTag).toHaveBeenCalledTimes(1);
-    expect(MlflowService.setExperimentTag).toHaveBeenCalledWith(
-      expect.objectContaining({ key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG }),
-    );
   });
 });

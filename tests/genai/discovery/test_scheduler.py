@@ -963,14 +963,18 @@ def test_shared_setup_edits_apply_to_the_next_occurrence_without_retiming(store,
 
 
 @pytest.mark.parametrize(
-    "entry",
+    "raw",
     [
-        {"field": "duration", "compiled": "trace.invalid = 'value'"},
-        {"field": "duration", "operator": ">", "value": "1000"},
-        {"field": "tag", "compiled": "tags.`team` = 'don''t'"},
+        json.dumps([{"field": "duration", "compiled": "trace.invalid = 'value'"}]),
+        json.dumps([{"field": "duration", "operator": ">", "value": "1000"}]),
+        json.dumps([{"field": "tag", "compiled": "tags.`team` = 'don''t'"}]),
+        "not-json",
+        "{}",
+        "null",
+        json.dumps([{"key": "team", "value": "search"}] * 21),
     ],
 )
-def test_invalid_shared_scope_never_dispatches_or_initializes_state(store, dispatch, entry, caplog):
+def test_invalid_shared_scope_never_dispatches_or_initializes_state(store, dispatch, raw, caplog):
     experiment_id = _experiment_with(
         store,
         "invalid-shared-scope",
@@ -978,7 +982,7 @@ def test_invalid_shared_scope_never_dispatches_or_initializes_state(store, dispa
     )
     store.set_experiment_tag(
         experiment_id,
-        ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, json.dumps([entry])),
+        ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, raw),
     )
     assert dispatch(ONE_PM_MS).call_count == 0
     assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
@@ -989,21 +993,3 @@ def test_invalid_shared_scope_never_dispatches_or_initializes_state(store, dispa
     assert all(r.levelno == logging.WARNING and r.exc_info is None for r in records)
     prefix = f"Could not read issue detection schedule for experiment {experiment_id}:"
     assert all(r.message.startswith(prefix) for r in records)
-
-
-@pytest.mark.parametrize(
-    "raw", ["not-json", "{}", "null", json.dumps([{"key": "team", "value": "search"}] * 21)]
-)
-def test_invalid_scope_envelope_never_dispatches(store, dispatch, raw):
-    experiment_id = _experiment_with(
-        store,
-        "invalid-envelope",
-        **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY)),
-    )
-    store.set_experiment_tag(
-        experiment_id, ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, raw)
-    )
-    assert dispatch(ONE_PM_MS).call_count == 0
-    assert dispatch(ONE_PM_MS + HOUR_MS).call_count == 0
-    assert _state(store, experiment_id) is None
-    assert MLFLOW_ISSUE_DETECTION_CHECKPOINT not in store.get_experiment(experiment_id).tags

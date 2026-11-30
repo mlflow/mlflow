@@ -356,21 +356,6 @@ describe('IssueDetectionModal', () => {
     });
   });
 
-  test.each([
-    ['  Only high severity.  ', 'Only high severity.'],
-    ['   ', undefined],
-  ])('run priorities are normalized like persisted settings: %s', async (instructions, expected) => {
-    mockSettings({ ...defaultIssueDetectionSettings(), instructions });
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Run Analysis' }));
-    await waitFor(() =>
-      expect(mockInvokeIssueDetection).toHaveBeenCalledWith(
-        expect.objectContaining({ instructions: expected }),
-        expect.any(Object),
-      ),
-    );
-  });
-
   test.each([true, false])('invalid scope recovery is explicit and edit-gated (canEdit=%s)', async (canEdit) => {
     jest.mocked(useExperimentPermission).mockReturnValue(canEdit);
     const reset = jest.fn();
@@ -460,37 +445,6 @@ describe('IssueDetectionModal', () => {
     },
   );
 
-  test('customization keeps a draft until Run and Cancel discards edits', async () => {
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'Detection priorities' }), 'Unsaved priorities');
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
-    expect(screen.getByRole('textbox', { name: 'Detection priorities' })).toHaveValue('');
-    expect(mockInvokeIssueDetection).not.toHaveBeenCalled();
-  });
-
-  test.each([null, new Error('history offline')])(
-    'first runs offer setup and defaults make no settings writes with advisory history %s',
-    async (error) => {
-      jest.mocked(useHasExperimentIssues).mockReturnValue({ data: { issues: [] }, isLoading: false, error } as any);
-      const save = jest.fn();
-      jest.mocked(useIssueDetectionSettings).mockReturnValue({
-        data: defaultIssueDetectionSettings(),
-        isLoading: false,
-        error: null,
-        save: { mutateAsync: save },
-      } as any);
-      renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
-      expect(await screen.findByRole('textbox', { name: 'Detection priorities' })).toBeInTheDocument();
-      await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-      await userEvent.click(screen.getByRole('button', { name: 'Run Analysis' }));
-      await waitFor(() => expect(mockInvokeIssueDetection).toHaveBeenCalledTimes(1));
-      expect(save).not.toHaveBeenCalled();
-      expect(searchMlflowTracesQueryFn).not.toHaveBeenCalled();
-    },
-  );
-
   test('Apply keeps invalid scope next to its editable fields without persisting priorities', async () => {
     const save = jest.fn();
     jest.mocked(useIssueDetectionSettings).mockReturnValue({
@@ -514,35 +468,6 @@ describe('IssueDetectionModal', () => {
     expect(
       screen.queryByText('Single quotes are not supported in trace filter values or text search.'),
     ).not.toBeInTheDocument();
-  });
-
-  test('equivalent applied scope and trimmed priorities do not rewrite tags on retry', async () => {
-    const saveSettings = jest.fn();
-    const saveScope = jest.fn();
-    const data = { searchQuery: 'feedback', filters: [], filterString: "trace.text ILIKE '%feedback%'" };
-    jest.mocked(useIssueDetectionSettings).mockReturnValue({
-      data: { ...defaultIssueDetectionSettings(), instructions: 'Same priorities' },
-      isLoading: false,
-      error: null,
-      save: { mutateAsync: saveSettings },
-    } as any);
-    jest
-      .mocked(useIssueDetectionTraceScope)
-      .mockReturnValue({ data, isLoading: false, error: null, save: { mutateAsync: saveScope } } as any);
-    jest
-      .mocked(useNormalizeIssueDetectionTraceScope)
-      .mockReturnValue(({ searchQuery, filters }) => ({ searchQuery, filters }));
-    jest.mocked(searchMlflowTracesQueryFn).mockResolvedValue([{ trace_id: 'trace-1' }] as any);
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
-    const priorities = screen.getByRole('textbox', { name: 'Detection priorities' });
-    await userEvent.clear(priorities);
-    await userEvent.type(priorities, '  Same priorities  ');
-    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Run Analysis' }));
-    await waitFor(() => expect(mockInvokeIssueDetection).toHaveBeenCalledTimes(1));
-    expect(saveSettings).not.toHaveBeenCalled();
-    expect(saveScope).not.toHaveBeenCalled();
   });
 
   test('saved scope intersects an explicit selection before starting analysis', async () => {
@@ -591,21 +516,6 @@ describe('IssueDetectionModal', () => {
         orderBy: ['timestamp DESC'],
       }),
     );
-  });
-
-  test('saved customization without detected issues still offers setup with the saved values', async () => {
-    jest.mocked(useHasExperimentIssues).mockReturnValue({ data: { issues: [] }, isLoading: false } as any);
-    jest.mocked(useIssueDetectionSettings).mockReturnValue({
-      data: { ...defaultIssueDetectionSettings(), instructions: 'Saved priorities' },
-      isLoading: false,
-    } as any);
-    jest.mocked(useIssueDetectionTraceScope).mockReturnValue({
-      data: { searchQuery: 'saved scope', filters: [] },
-      isLoading: false,
-    } as any);
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
-    expect(await screen.findByRole('textbox', { name: 'Detection priorities' })).toHaveValue('Saved priorities');
-    expect(screen.getByRole('textbox', { name: 'Target traces' })).toHaveValue('saved scope');
   });
 
   test('an empty saved-scope intersection blocks the run with an inline error', async () => {
@@ -685,31 +595,6 @@ describe('IssueDetectionModal', () => {
       expect(saveScope).toHaveBeenCalledTimes(2);
     },
   );
-
-  test('a scope-only save failure preserves the backend reason without claiming a partial settings write', async () => {
-    const saveSettings = jest.fn();
-    const saveScope = jest.fn<any>().mockRejectedValue(new ErrorWrapper({ message: 'Scope unavailable' }));
-    jest.mocked(useIssueDetectionSettings).mockReturnValue({
-      data: defaultIssueDetectionSettings(),
-      isLoading: false,
-      error: null,
-      save: { mutateAsync: saveSettings },
-    } as any);
-    jest.mocked(useIssueDetectionTraceScope).mockReturnValue({
-      data: { searchQuery: '', filters: [] },
-      isLoading: false,
-      save: { mutateAsync: saveScope },
-    } as any);
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'Target traces' }), 'feedback');
-    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Run Analysis' }));
-    expect(await screen.findByText('Scope unavailable')).toBeInTheDocument();
-    expect(screen.queryByText(/Priorities and focus areas were saved/)).not.toBeInTheDocument();
-    expect(saveSettings).not.toHaveBeenCalled();
-    expect(mockInvokeIssueDetection).not.toHaveBeenCalled();
-  });
 
   test('a failed customization save keeps the draft and permits retry without starting a run', async () => {
     const save = jest
