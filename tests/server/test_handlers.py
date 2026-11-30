@@ -62,6 +62,7 @@ from mlflow.entities.trace_metrics import (
 )
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.environment_variables import (
+    MLFLOW_ALLOWED_ARTIFACT_LOCATIONS,
     MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES,
     MLFLOW_ENABLE_WORKSPACES,
 )
@@ -2179,7 +2180,9 @@ def test_get_presigned_download_url_unsupported_repo(enable_serve_artifacts, tmp
 # --- Presigned upload URL handler tests ---
 
 
-def test_create_presigned_upload_url_success():
+def test_create_presigned_upload_url_success(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket")
+
     class MockPresignedUploadRepo(PresignedUploadMixin):
         def create_presigned_upload_url(self, artifact_path, expiration=900):
             return CreatePresignedUploadResponse(
@@ -2339,7 +2342,8 @@ def test_create_presigned_upload_url_rejects_path_traversal(path):
     assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
-def test_create_presigned_upload_url_with_custom_expiration():
+def test_create_presigned_upload_url_with_custom_expiration(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket")
     captured_expiration = {}
 
     class MockPresignedUploadRepo(PresignedUploadMixin):
@@ -2379,7 +2383,8 @@ def test_create_presigned_upload_url_with_custom_expiration():
     assert captured_expiration["value"] == 60
 
 
-def test_create_presigned_upload_url_default_expiration():
+def test_create_presigned_upload_url_default_expiration(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket")
     captured_expiration = {}
 
     class MockPresignedUploadRepo(PresignedUploadMixin):
@@ -2431,7 +2436,9 @@ def test_create_presigned_upload_url_blocked_in_artifacts_only_mode(monkeypatch)
     assert "artifacts-only" in response.get_data(as_text=True).lower()
 
 
-def test_create_presigned_upload_url_logged_model_success():
+def test_create_presigned_upload_url_logged_model_success(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket")
+
     class MockPresignedUploadRepo(PresignedUploadMixin):
         def create_presigned_upload_url(self, artifact_path, expiration=900):
             return CreatePresignedUploadResponse(
@@ -2640,7 +2647,8 @@ def test_create_presigned_upload_url_requires_exactly_one_via_request_parsing():
     assert "exactly one of run_id and model_id" in json_response["message"].lower()
 
 
-def test_create_presigned_upload_url_logged_model_with_custom_expiration():
+def test_create_presigned_upload_url_logged_model_with_custom_expiration(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket")
     captured_expiration = {}
 
     class MockPresignedUploadRepo(PresignedUploadMixin):
@@ -3105,8 +3113,9 @@ def test_create_experiment_rejects_host_addressed_artifact_location(
     ],
 )
 def test_create_experiment_accepts_non_host_addressed_artifact_location(
-    mock_get_request_message, mock_tracking_store, artifact_location
+    mock_get_request_message, mock_tracking_store, artifact_location, monkeypatch
 ):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket")
     mock_tracking_store.create_experiment.return_value = "1"
     mock_get_request_message.return_value = CreateExperiment(
         name="exp", artifact_location=artifact_location
@@ -9423,6 +9432,131 @@ def test_upload_artifact_handler_refuses_run_artifact_root_on_foreign_host():
             method="POST", query_string={"run_uuid": "run1", "path": "out.txt"}, data=b"payload"
         ):
             response = upload_artifact_handler()
+
+    assert response.status_code == 400
+    mock_get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "artifact_location",
+    [
+        "s3://other-bucket/prefix",
+        "s3://bucket/other",
+        "s3://bucket/rootx/1",
+        "s3://bucket/root/../other",
+        "gs://bucket/root/1",
+        "wasbs://container@account.blob.core.windows.net/root",
+    ],
+)
+def test_create_experiment_refuses_object_store_location_outside_server_roots(
+    mock_get_request_message, mock_tracking_store, monkeypatch, artifact_location
+):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+
+    response = _create_experiment()
+
+    assert response.status_code == 400
+    assert MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("env", "artifact_location"),
+    [
+        ({ARTIFACT_ROOT_ENV_VAR: "s3://bucket/root"}, "s3://bucket/root"),
+        ({ARTIFACT_ROOT_ENV_VAR: "s3://bucket/root/"}, "s3://bucket/root/team-a"),
+        ({ARTIFACTS_DESTINATION_ENV_VAR: "s3://bucket/dest"}, "s3://bucket/dest/1"),
+        ({MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name: "s3://team-bucket"}, "s3://team-bucket/x"),
+        ({MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name: "gs, S3"}, "s3://any-bucket/x"),
+    ],
+)
+def test_create_experiment_accepts_object_store_location_under_trusted_root(
+    mock_get_request_message, mock_tracking_store, monkeypatch, env, artifact_location
+):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+
+    assert _create_experiment().status_code == 200
+    mock_tracking_store.create_experiment.assert_called_once_with("exp", artifact_location, [])
+
+
+@pytest.mark.parametrize(
+    ("artifact_location", "status_code"),
+    [("s3://team-bucket/ws/1", 200), ("s3://other-bucket/ws/1", 400)],
+)
+def test_create_experiment_trusts_workspace_artifact_root(
+    mock_get_request_message, mock_tracking_store, monkeypatch, artifact_location, status_code
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+
+    workspace_store = mock.Mock()
+    workspace_store.resolve_artifact_root.return_value = ("s3://team-bucket/ws", False)
+
+    with (
+        mock.patch("mlflow.server.handlers._get_workspace_store", return_value=workspace_store),
+        WorkspaceContext("team"),
+    ):
+        response = _create_experiment()
+
+    assert response.status_code == status_code
+    workspace_store.resolve_artifact_root.assert_called_once_with(None, "team")
+
+
+def test_upload_artifact_handler_refuses_object_store_location_outside_server_roots(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_run = mock.MagicMock()
+    mock_run.info.artifact_uri = "s3://other-bucket/prefix/run1/artifacts"
+
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store") as mock_store,
+        mock.patch("mlflow.server.handlers.get_artifact_repository") as mock_get_repo,
+    ):
+        mock_store.return_value.get_run.return_value = mock_run
+        with app.test_request_context(
+            method="POST", query_string={"run_uuid": "run1", "path": "out.txt"}, data=b"payload"
+        ):
+            response = upload_artifact_handler()
+
+    assert response.status_code == 400
+    mock_get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("run_id", "run1"), ("model_id", "m-1")],
+)
+def test_create_presigned_upload_url_refuses_object_store_location_outside_server_roots(
+    mock_get_request_message, mock_tracking_store, monkeypatch, field, value
+):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_tracking_store.get_run.return_value.info.artifact_uri = (
+        "s3://other-bucket/prefix/run1/artifacts"
+    )
+    mock_tracking_store.get_logged_model.return_value.artifact_location = (
+        "s3://other-bucket/prefix/models/m-1/artifacts"
+    )
+    mock_get_request_message.return_value = CreatePresignedUploadUrl(
+        **{field: value}, path="model.pkl"
+    )
+
+    with (
+        app.test_request_context(method="POST", content_type="application/json"),
+        mock.patch("mlflow.server.handlers.get_artifact_repository") as mock_get_repo,
+    ):
+        response = _create_presigned_upload_url()
 
     assert response.status_code == 400
     mock_get_repo.assert_not_called()

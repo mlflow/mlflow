@@ -88,6 +88,7 @@ from mlflow.entities.trace_metrics import MetricAggregation, MetricViewType
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent, WebhookStatus
 from mlflow.environment_variables import (
+    MLFLOW_ALLOWED_ARTIFACT_LOCATIONS,
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX,
     MLFLOW_DEPLOYMENTS_TARGET,
@@ -1581,6 +1582,55 @@ def _validate_artifact_uri_scheme(uri: str, field_name: str) -> None:
         )
 
 
+# Object-store schemes whose repositories write to the bucket or container named in the URI with
+# the tracking server's own credentials.
+_BUCKET_ADDRESSED_ARTIFACT_SCHEMES = frozenset({"s3", "gs", "wasbs", "abfss", "r2", "b2"})
+
+
+def _is_location_under_root(uri: str, root: str) -> bool:
+    if "://" not in root:
+        return get_uri_scheme(uri) == root.lower()
+    parsed = urllib.parse.urlparse(uri)
+    parsed_root = urllib.parse.urlparse(root)
+    if (parsed.scheme.lower(), parsed.netloc) != (parsed_root.scheme.lower(), parsed_root.netloc):
+        return False
+    # Dot segments can be resolved away when the object URL is requested, so the key that is
+    # written would no longer be under the root.
+    if any(segment in (".", "..") for segment in parsed.path.split("/")):
+        return False
+    root_path = parsed_root.path.rstrip("/")
+    return parsed.path == root_path or parsed.path.startswith(root_path + "/")
+
+
+def _get_trusted_artifact_roots() -> list[str]:
+    from mlflow.server.constants import ARTIFACT_ROOT_ENV_VAR, ARTIFACTS_DESTINATION_ENV_VAR
+
+    roots = [os.environ.get(ARTIFACT_ROOT_ENV_VAR), os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR)]
+    if MLFLOW_ENABLE_WORKSPACES.get() and (workspace := workspace_context.get_request_workspace()):
+        workspace_root, _ = _get_workspace_store().resolve_artifact_root(None, workspace)
+        roots.append(workspace_root)
+    roots.extend(MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.get())
+    return [root for root in roots if root]
+
+
+def _validate_server_object_store_location(uri: str) -> None:
+    """
+    Refuse an object-store location outside the server's configured artifact roots, where the
+    server would write objects with its own credentials to a bucket the client chose.
+    """
+    if get_uri_scheme(uri) not in _BUCKET_ADDRESSED_ARTIFACT_SCHEMES:
+        return
+    if any(_is_location_under_root(uri, root) for root in _get_trusted_artifact_roots()):
+        return
+    raise MlflowException.invalid_parameter_value(
+        f"Artifact location '{uri}' is outside the tracking server's configured artifact storage "
+        "(--default-artifact-root, --artifacts-destination or the workspace's "
+        "default_artifact_root), so the server does not write to it with its own credentials. "
+        f"Set the {MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name} environment variable on the server "
+        "to allow it."
+    )
+
+
 def _get_artifact_repository_for_uri(artifact_uri: str) -> ArtifactRepository:
     """
     Build the artifact repository for a stored location the server did not configure itself,
@@ -1939,6 +1989,7 @@ def _create_experiment():
 
     if request_message.artifact_location:
         _validate_storage_location_uri(request_message.artifact_location, "artifact_location")
+        _validate_server_object_store_location(request_message.artifact_location)
     experiment_id = _get_tracking_store().create_experiment(
         request_message.name, request_message.artifact_location, tags
     )
@@ -2842,6 +2893,7 @@ def upload_artifact_handler():
             )
             path_to_log = _get_workspace_scoped_repo_path_if_enabled(path_to_log)
         else:
+            _validate_server_object_store_location(artifact_dir)
             artifact_repo = _get_artifact_repository_for_uri(artifact_dir)
             path_to_log = dirname
 
@@ -4352,6 +4404,7 @@ def _create_presigned_upload_url():
             "This endpoint requires a direct cloud storage artifact URI.",
             error_code=INVALID_PARAMETER_VALUE,
         )
+    _validate_server_object_store_location(artifact_uri)
     artifact_repo = (
         _get_artifact_repo(run) if run_id else _get_artifact_repository_for_uri(artifact_uri)
     )
