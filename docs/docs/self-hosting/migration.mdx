@@ -25,13 +25,13 @@ MLflow does not natively support upgrading the server while the server is runnin
 
 If you are using a database-backend store, run the following command to apply schema migrations before restarting the server. If you skip this step and the database is missing tables required by the new version, the upgraded server, or a client that connects to the database directly, applies the migrations automatically when it starts, so take the backup before starting any upgraded MLflow process against the database. If all required tables already exist but the schema is out of date, it fails to start until you run the command below.
 
-If you are upgrading a database created by MLflow 3.16.0 or earlier, follow [Upgrading a database with trace analytics data](/self-hosting/architecture/backend-store#upgrading-a-database-with-trace-analytics-data) instead. That migration removes legacy rows and requires every MLflow writer to be stopped and a backup to be taken first, so do not let an upgraded server run it automatically on start.
-
 ```bash
 mlflow db upgrade <backend-store-url>
 ```
 
 The command will update the database schema to the latest version using [Alembic](https://alembic.sqlalchemy.org/).
+
+If you are upgrading a database created by a version earlier than MLflow 3.17.0, follow [Upgrading a database with trace analytics data](/self-hosting/architecture/backend-store#upgrading-a-database-with-trace-analytics-data). That migration removes legacy rows and requires every MLflow writer to be stopped and a backup to be taken first, so do not let an upgraded server run it automatically on start.
 
 :::warning[important]
 
