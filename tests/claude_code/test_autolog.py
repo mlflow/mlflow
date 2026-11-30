@@ -2,6 +2,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+from claude_agent_sdk import ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, UserMessage
 
 import mlflow.anthropic
@@ -46,8 +47,22 @@ def test_patched_claude_sdk_init_wraps_receive_response():
     original_init = MagicMock()
     patched_claude_sdk_init(original_init, mock_self)
 
-    original_init.assert_called_once_with(mock_self, None)
+    original_init.assert_called_once_with(mock_self)
     assert mock_self.receive_response is not fake_receive_response
+
+
+def test_patched_claude_sdk_init_forwards_transport(monkeypatch: pytest.MonkeyPatch):
+    original_init = MagicMock(wraps=ClaudeSDKClient.__init__)
+
+    def init(self, *args, **kwargs):
+        patched_claude_sdk_init(original_init, self, *args, **kwargs)
+
+    monkeypatch.setattr(ClaudeSDKClient, "__init__", init)
+    transport = MagicMock()
+    client = ClaudeSDKClient(transport=transport)
+
+    original_init.assert_called_once_with(client, transport=transport)
+    assert {"query", "receive_response"} <= vars(client).keys()
 
 
 @pytest.mark.asyncio

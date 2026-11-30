@@ -18,11 +18,11 @@ from mlflow.utils.autologging_utils.config import AutoLoggingConfig
 _logger = logging.getLogger(__name__)
 
 
-def patched_claude_sdk_init(original, self, options=None):
+def patched_claude_sdk_init(original, self, *args, **kwargs):
     try:
         from claude_agent_sdk.types import UserMessage
 
-        result = original(self, options)
+        result = original(self, *args, **kwargs)
         messages = []
 
         # query() sends the user prompt but doesn't echo it through receive_response()
@@ -69,7 +69,7 @@ def patched_claude_sdk_init(original, self, options=None):
         return result
     except Exception as e:
         _logger.debug("Error in patched_claude_sdk_init: %s", e, exc_info=True)
-        return original(self, options)
+        return original(self, *args, **kwargs)
 
 
 def patched_class_call(original, self, *args, **kwargs):
