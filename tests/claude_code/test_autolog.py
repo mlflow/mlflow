@@ -3,7 +3,13 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, UserMessage
+from claude_agent_sdk.types import (
+    AssistantMessage,
+    ResultMessage,
+    SystemMessage,
+    TextBlock,
+    UserMessage,
+)
 
 import mlflow.anthropic
 from mlflow.anthropic.autolog import patched_claude_sdk_init
@@ -399,3 +405,62 @@ async def test_receive_response_assigns_queued_async_generator_prompts_to_their_
     assert len(second_turn) == 3
     assert second_turn[0].content == "And 3 + 3?"
     assert second_turn[2].usage == {"input_tokens": 150, "output_tokens": 7}
+
+
+@pytest.mark.asyncio
+async def test_receive_response_claims_prompt_sent_after_startup_messages():
+    mock_self = MagicMock()
+    inbox = asyncio.Queue()
+    turns = {
+        "What is 2 + 2?": [
+            AssistantMessage(content=[TextBlock(text="4")], model="claude-sonnet-4-20250514"),
+            _result_message(100, 5),
+        ],
+        "And 3 + 3?": [
+            AssistantMessage(content=[TextBlock(text="6")], model="claude-sonnet-4-20250514"),
+            _result_message(150, 7),
+        ],
+    }
+
+    async def fake_query(prompt, *args, **kwargs):
+        for msg in turns[prompt]:
+            inbox.put_nowait(msg)
+
+    mock_self.query = fake_query
+
+    async def fake_receive_response():
+        while True:
+            msg = await inbox.get()
+            yield msg
+            if isinstance(msg, ResultMessage):
+                return
+
+    mock_self.receive_response = fake_receive_response
+    patched_claude_sdk_init(MagicMock(), mock_self)
+
+    # The CLI emits SessionStart hook events before the first prompt is sent
+    inbox.put_nowait(SystemMessage(subtype="hook_started", data={}))
+    startup_message_seen = asyncio.Event()
+
+    async def read_first_turn():
+        async for _ in mock_self.receive_response():
+            startup_message_seen.set()
+
+    with (
+        patch("mlflow.utils.autologging_utils.autologging_is_disabled", return_value=False),
+        patch("mlflow.claude_code.tracing.process_sdk_messages") as mock_process,
+    ):
+        # The response stream is already being read when the first prompt is sent
+        reader = asyncio.create_task(read_first_turn())
+        await asyncio.wait_for(startup_message_seen.wait(), timeout=5)
+        await mock_self.query("What is 2 + 2?")
+        await asyncio.wait_for(reader, timeout=5)
+        await mock_self.query("And 3 + 3?")
+        [msg async for msg in mock_self.receive_response()]
+
+    assert mock_process.call_count == 2
+    first_turn, second_turn = (c.args[0] for c in mock_process.call_args_list)
+    assert [m.content for m in first_turn if isinstance(m, UserMessage)] == ["What is 2 + 2?"]
+    assert first_turn[-1].usage == {"input_tokens": 100, "output_tokens": 5}
+    assert [m.content for m in second_turn if isinstance(m, UserMessage)] == ["And 3 + 3?"]
+    assert second_turn[-1].usage == {"input_tokens": 150, "output_tokens": 7}

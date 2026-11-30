@@ -60,21 +60,24 @@ def patched_claude_sdk_init(original, self, options=None):
 
         async def wrapped_receive_response(*args, **kwargs):
             # Each receive_response() stream is one turn and answers the oldest unclaimed
-            # prompt. The stream claims it when its first message arrives, not at stream
-            # start, so an async generator passed to query() can still be yielding it. Later
-            # prompts stay queued for the streams that answer them.
+            # prompt. The stream claims it on the first message that arrives while a prompt
+            # is pending, not at stream start: an async generator passed to query() can still
+            # be yielding it, and messages such as SessionStart hook events can arrive before
+            # the prompt is sent. Later prompts stay queued for the streams that answer them.
+            claimed = False
             claimed_prompt = None
             responses = []
             try:
                 async for msg in original_receive_response(*args, **kwargs):
-                    if not responses and pending_prompts:
+                    if not claimed and pending_prompts:
                         claimed_prompt = pending_prompts.popleft()
+                        claimed = True
                     responses.append(msg)
                     yield msg
             except BaseException:
-                # A stream that fails before its first message still drops its own prompt,
+                # A stream that fails before claiming a prompt still drops its own prompt,
                 # so the next turn's trace doesn't pick it up.
-                if not responses and pending_prompts:
+                if not claimed and pending_prompts:
                     pending_prompts.popleft()
                 raise
             turn_messages = ([claimed_prompt] if claimed_prompt else []) + responses
