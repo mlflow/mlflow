@@ -151,11 +151,12 @@ class SqlAlchemySkillRegistryMixin:
         self, session, *, include_deleted=False, include_withdrawn=False
     ):
         query = self._get_query(session, SqlAgentPluginVersion).options(
-            subqueryload(SqlAgentPluginVersion.plugin).subqueryload(SqlAgentPlugin.plugin_aliases),
-            subqueryload(SqlAgentPluginVersion.version_tags),
-            # Load memberships in the same statement as the eligibility check. A
-            # subqueryload would re-evaluate that check and could return a selected
-            # version with empty memberships after a concurrent Skill withdrawal.
+            # Load all relationships needed by to_mlflow_entity() in the same
+            # statement as the eligibility check. A subqueryload would re-evaluate
+            # that check and could return a selected version with inconsistent
+            # relationships after a concurrent Skill withdrawal.
+            joinedload(SqlAgentPluginVersion.plugin).joinedload(SqlAgentPlugin.plugin_aliases),
+            joinedload(SqlAgentPluginVersion.version_tags),
             joinedload(SqlAgentPluginVersion.members),
             joinedload(SqlAgentPluginVersion.mcp_members),
         )

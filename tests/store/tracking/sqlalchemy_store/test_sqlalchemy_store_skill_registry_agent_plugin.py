@@ -11,9 +11,11 @@ from mlflow.exceptions import MlflowException
 from mlflow.store.db.db_types import POSTGRES
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
+    SqlAgentPluginAlias,
     SqlAgentPluginVersion,
     SqlAgentPluginVersionMCPMember,
     SqlAgentPluginVersionMember,
+    SqlAgentPluginVersionTag,
     SqlMCPAccessEndpoint,
     SqlMCPServer,
     SqlSkill,
@@ -270,6 +272,87 @@ def test_create_agent_plugin_version_rejects_skill_created_after_missing_parent(
             .count()
             == 0
         )
+
+
+def test_get_agent_plugin_version_preserves_relationships_during_skill_withdrawal(store):
+    if store._get_dialect() != POSTGRES:
+        pytest.skip("PostgreSQL READ COMMITTED concurrency coverage")
+
+    _seed_plugin_version(store)
+    _seed_skill_member(store, status=SkillStatus.ACTIVE)
+    workspace = store._get_active_workspace()
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add(
+            SqlAgentPluginAlias(
+                workspace=workspace,
+                organization="acme",
+                name="developer-tools",
+                alias="latest",
+                version="1.0.0",
+            )
+        )
+        session.add(
+            SqlAgentPluginVersionTag(
+                workspace=workspace,
+                organization="acme",
+                name="developer-tools",
+                version="1.0.0",
+                key="channel",
+                value="stable",
+            )
+        )
+
+    version_read = Event()
+    release = Event()
+    thread_state = local()
+
+    def pause_after_version_read(conn, cursor, statement, parameters, context, executemany):
+        if (
+            getattr(thread_state, "plugin_read", False)
+            and not getattr(thread_state, "paused", False)
+            and statement.lstrip().upper().startswith("SELECT")
+            and "FROM AGENT_PLUGIN_VERSIONS" in statement.upper()
+        ):
+            thread_state.paused = True
+            version_read.set()
+            assert release.wait(timeout=30)
+
+    sqlalchemy.event.listen(store.engine, "after_cursor_execute", pause_after_version_read)
+    try:
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="plugin-read") as executor:
+
+            def read_version():
+                thread_state.plugin_read = True
+                with WorkspaceContext("default"):
+                    return store.get_agent_plugin_version(
+                        "developer-tools", "1.0.0", organization="acme"
+                    )
+
+            future = executor.submit(read_version)
+            try:
+                assert version_read.wait(timeout=30)
+                with store.ManagedSessionMaker(read_only=False) as session:
+                    (
+                        session
+                        .query(SqlSkillVersion)
+                        .filter(
+                            SqlSkillVersion.workspace == workspace,
+                            SqlSkillVersion.organization == "acme",
+                            SqlSkillVersion.name == "linting",
+                            SqlSkillVersion.version == 1,
+                        )
+                        .update({SqlSkillVersion.status: SkillStatus.DELETED.value})
+                    )
+            finally:
+                release.set()
+            version = future.result(timeout=30)
+    finally:
+        release.set()
+        sqlalchemy.event.remove(store.engine, "after_cursor_execute", pause_after_version_read)
+
+    assert version.aliases == ["latest"]
+    assert version.tags == {"channel": "stable"}
+    assert version.skills == ["skills:/@acme/linting/1"]
 
 
 def test_create_agent_plugin_version_reports_dependency_conflict(store, monkeypatch):
