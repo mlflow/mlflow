@@ -1,6 +1,7 @@
 import datetime
 import os
 import random
+import re
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -713,5 +714,7 @@ def test_load_model_code_path_without_set_model(tmp_path, monkeypatch):
     monkeypatch.setattr(mlflow.models.model, "__mlflow_model__", None)
     code_path = tmp_path / "no_set_model.py"
     code_path.write_text("x = 1\n")
-    with pytest.raises(MlflowException, match=r"within the code file .+no_set_model\.py\.$"):
+    with pytest.raises(
+        MlflowException, match=rf"within the code file {re.escape(str(code_path))}\.$"
+    ):
         _load_model_code_path(str(code_path), None)
