@@ -1,4 +1,5 @@
 import logging
+import os
 
 from mlflow.tracking.context.abstract_context import RunContextProvider
 from mlflow.tracking.context.default_context import _get_main_file
@@ -16,11 +17,16 @@ def _resolve_git_info():
     main_file = _get_main_file()
     if main_file is None:
         return {}
-    return {
-        MLFLOW_GIT_COMMIT: get_git_commit(main_file),
-        MLFLOW_GIT_BRANCH: get_git_branch(main_file),
-        MLFLOW_GIT_REPO_URL: get_git_repo_url(main_file),
-    }
+    # Fall back to the working directory when the main file is git-ignored or outside a
+    # repository, e.g. a console-script launcher in `.venv/bin` started with `uv run <script>`.
+    for path in (main_file, os.getcwd()):
+        if commit := get_git_commit(path):
+            return {
+                MLFLOW_GIT_COMMIT: commit,
+                MLFLOW_GIT_BRANCH: get_git_branch(path),
+                MLFLOW_GIT_REPO_URL: get_git_repo_url(path),
+            }
+    return {}
 
 
 class GitRunContext(RunContextProvider):

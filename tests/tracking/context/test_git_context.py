@@ -76,3 +76,44 @@ def test_git_run_context_caching(patch_script_name):
         context.in_context()
         context.tags()
         assert mock_repo.call_count == 3
+
+
+@pytest.fixture
+def git_repo(tmp_path):
+    repo = git.Repo.init(tmp_path, initial_branch="main")
+    tmp_path.joinpath(".gitignore").write_text(".venv/\n")
+    repo.index.add([".gitignore"])
+    repo.index.commit("init")
+    repo.create_remote("origin", MOCK_REPO_URL)
+    launcher = tmp_path / ".venv" / "bin" / "log-run"
+    launcher.parent.mkdir(parents=True)
+    launcher.touch()
+    return repo
+
+
+def test_git_run_context_falls_back_to_cwd_for_ignored_main_file(git_repo, monkeypatch):
+    repo_dir = git_repo.working_tree_dir
+    monkeypatch.chdir(repo_dir)
+    monkeypatch.setattr("sys.argv", [f"{repo_dir}/.venv/bin/log-run"])
+    assert GitRunContext().tags() == {
+        MLFLOW_GIT_COMMIT: git_repo.head.commit.hexsha,
+        MLFLOW_GIT_BRANCH: "main",
+        MLFLOW_GIT_REPO_URL: MOCK_REPO_URL,
+    }
+
+
+def test_git_run_context_falls_back_to_cwd_for_main_file_outside_repo(
+    git_repo, tmp_path_factory, monkeypatch
+):
+    launcher = tmp_path_factory.mktemp("outside") / "log-run"
+    launcher.touch()
+    monkeypatch.chdir(git_repo.working_tree_dir)
+    monkeypatch.setattr("sys.argv", [str(launcher)])
+    assert GitRunContext().tags()[MLFLOW_GIT_COMMIT] == git_repo.head.commit.hexsha
+
+
+def test_git_run_context_not_in_context_when_main_file_and_cwd_are_ignored(git_repo, monkeypatch):
+    bin_dir = f"{git_repo.working_tree_dir}/.venv/bin"
+    monkeypatch.chdir(bin_dir)
+    monkeypatch.setattr("sys.argv", [f"{bin_dir}/log-run"])
+    assert not GitRunContext().in_context()
