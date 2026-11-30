@@ -139,7 +139,7 @@ describe('compileFilterModel', () => {
         expected: "span.status != 'OK'",
       },
     ])('$name', ({ clause, expected }) => {
-      expect(compileFilterModel([clause])).toEqual([expected]);
+      expect(compileFilterModel([clause], undefined, true)).toEqual([expected]);
     });
   });
 

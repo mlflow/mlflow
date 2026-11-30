@@ -382,7 +382,7 @@ from mlflow.store.artifact.host_policy import (
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
-from mlflow.store.db.db_types import DATABASE_ENGINES
+from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
@@ -453,6 +453,7 @@ from mlflow.utils.server_info import (
     SERVER_INFO_SKILL_CONTENT_MAX_SIZE,
     SERVER_INFO_STORE_TYPE,
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
+    SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED,
     SERVER_INFO_TRACKING_AUTH,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
@@ -7823,7 +7824,6 @@ def build_server_info_payload() -> dict[str, Any]:
     # Clients use it to learn how the server is set up before they authenticate.
     # Do not add secrets, credentials, tenant data, or internal addresses.
     from mlflow.server import ARTIFACTS_ONLY_ENV_VAR
-    from mlflow.store.db.db_types import MSSQL
     from mlflow.store.tracking.file_store import FileStore
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
@@ -7917,7 +7917,7 @@ def build_server_info_payload() -> dict[str, Any]:
 
     return {
         SERVER_INFO_STORE_TYPE: store_type,
-        "trace_search_regex_supported": trace_search_regex_supported,
+        SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED: trace_search_regex_supported,
         SERVER_INFO_WORKSPACES_ENABLED: MLFLOW_ENABLE_WORKSPACES.get(),
         SERVER_INFO_TRACE_ARCHIVAL_ENABLED: trace_archival_enabled,
         SERVER_INFO_MULTIPART_UPLOADS_ENABLED: multipart_uploads_enabled,

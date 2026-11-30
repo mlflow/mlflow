@@ -464,7 +464,7 @@ export const compileFilterModel = (
    * compare as numbers with the new evaluation runs UI.
    */
   numericAssessmentKeys: ReadonlySet<string> = NO_NUMERIC_ASSESSMENT_KEYS,
-  sourceRegexSupported = true,
+  sourceRegexSupported = false,
 ): string[] => {
   const enhanced = shouldEnableNewEvalRunsUi();
   return model
