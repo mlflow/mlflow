@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import inspect
 import json
@@ -920,6 +921,51 @@ def test_evaluate_logs_store_error_when_predict_fn_also_fails(server_config, cap
     assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
     assert "The request result is too large to return." in caplog.text
     assert "predict exploded" in caplog.text
+
+
+@pytest.mark.parametrize("trace_read_fails", [False, True], ids=["untagged", "read_fails"])
+def test_evaluate_does_not_score_dataset_trace_when_predict_fn_trace_is_missing(
+    server_config, trace_read_fails
+):
+    @mlflow.trace
+    def dataset_agent(question: str) -> str:
+        return "old answer"
+
+    dataset_agent("What is MLflow?")
+    dataset_trace = mlflow.get_trace(mlflow.get_last_active_trace_id(), flush=True)
+
+    @mlflow.trace
+    def agent(question: str) -> str:
+        return f"answer: {question}"
+
+    def predict_fn(question: str) -> str:
+        if trace_read_fails:
+            return agent(question)
+        # The pool thread lacks the evaluation context, so the agent's trace isn't tagged.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="untagged-agent") as executor:
+            return executor.submit(agent, question).result()
+
+    scored_traces = []
+
+    @scorer
+    def record_trace(trace):
+        scored_traces.append(trace)
+        return True
+
+    read_error = MlflowException("The request result is too large to return.")
+    with (
+        mock.patch("mlflow.tracing.client.TracingClient.get_trace", side_effect=read_error)
+        if trace_read_fails
+        else contextlib.nullcontext()
+    ):
+        mlflow.genai.evaluate(
+            predict_fn=predict_fn,
+            data=[{"inputs": {"question": "What is MLflow?"}, "trace": dataset_trace}],
+            scorers=[record_trace],
+        )
+
+    assert scored_traces == [None]
+    assert mlflow.get_trace(dataset_trace.info.trace_id).info.assessments == []
 
 
 def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(server_config):
