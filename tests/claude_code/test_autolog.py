@@ -46,8 +46,22 @@ def test_patched_claude_sdk_init_wraps_receive_messages():
     original_init = MagicMock()
     patched_claude_sdk_init(original_init, mock_self)
 
-    original_init.assert_called_once_with(mock_self, None)
+    original_init.assert_called_once_with(mock_self)
     assert mock_self.receive_messages is not fake_receive_messages
+
+
+def test_patched_claude_sdk_init_forwards_transport(monkeypatch: pytest.MonkeyPatch):
+    original_init = MagicMock(wraps=ClaudeSDKClient.__init__)
+
+    def init(self, *args, **kwargs):
+        patched_claude_sdk_init(original_init, self, *args, **kwargs)
+
+    monkeypatch.setattr(ClaudeSDKClient, "__init__", init)
+    transport = MagicMock()
+    client = ClaudeSDKClient(transport=transport)
+
+    original_init.assert_called_once_with(client, transport=transport)
+    assert {"query", "connect", "receive_messages"} <= vars(client).keys()
 
 
 def _result_message(input_tokens, output_tokens):

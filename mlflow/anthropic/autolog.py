@@ -45,11 +45,11 @@ class _ClaudeSdkConnection:
         self.turn_messages.clear()
 
 
-def patched_claude_sdk_init(original, self, options=None):
+def patched_claude_sdk_init(original, self, *args, **kwargs):
     try:
         from claude_agent_sdk.types import ResultMessage, UserMessage
 
-        result = original(self, options)
+        result = original(self, *args, **kwargs)
         # connect() replaces this instead of emptying it, so a query() or a message stream
         # left over from an earlier connection can only change that connection's state.
         connection = _ClaudeSdkConnection()
@@ -149,7 +149,7 @@ def patched_claude_sdk_init(original, self, options=None):
         return result
     except Exception as e:
         _logger.debug("Error in patched_claude_sdk_init: %s", e, exc_info=True)
-        return original(self, options)
+        return original(self, *args, **kwargs)
 
 
 def patched_class_call(original, self, *args, **kwargs):
