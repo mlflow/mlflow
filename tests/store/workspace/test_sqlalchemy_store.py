@@ -1,3 +1,4 @@
+import datetime
 import logging
 from unittest import mock
 
@@ -10,6 +11,7 @@ from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAssessmentDailyRollup,
     SqlDataset,
     SqlEntityAssociation,
     SqlEvaluationDataset,
@@ -19,7 +21,10 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlLoggedModel,
     SqlSkill,
     SqlSkillVersion,
+    SqlSpanCostDailyRollup,
     SqlTraceInfo,
+    SqlTraceMetricDailyRollup,
+    SqlTraceRollupRebuild,
 )
 from mlflow.store.workspace.dbmodels.models import SqlWorkspace
 from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore
@@ -781,6 +786,23 @@ def test_delete_workspace_cascade_removes_experiment_with_runs(workspace_store):
         assert run_count == 0
 
 
+_WORKSPACE_ASSOCIATION_TYPES = [
+    EntityAssociationType.EXPERIMENT,
+    EntityAssociationType.RUN,
+    EntityAssociationType.MODEL,
+    EntityAssociationType.TRACE,
+    EntityAssociationType.EVALUATION_DATASET,
+]
+
+
+def _workspace_association_ids(suffix):
+    return [
+        f"{entity_type}-{side}-{suffix}"
+        for entity_type in _WORKSPACE_ASSOCIATION_TYPES
+        for side in ("source", "destination")
+    ]
+
+
 def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
     session.execute(
         sa.text(
@@ -876,6 +898,32 @@ def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
             destination_id="shared-prompt/1",
         ),
     ])
+    # One association per entity type and side, with the other end on a prompt version
+    # (not workspace-scoped), so each branch of the deletion filter is exercised on its own.
+    entity_ids = {
+        EntityAssociationType.EXPERIMENT: str(experiment_id),
+        EntityAssociationType.RUN: f"run-{suffix}",
+        EntityAssociationType.MODEL: f"model-{suffix}",
+        EntityAssociationType.TRACE: f"trace-{suffix}",
+        EntityAssociationType.EVALUATION_DATASET: f"eval-{suffix}",
+    }
+    for entity_type, entity_id in entity_ids.items():
+        session.add_all([
+            SqlEntityAssociation(
+                association_id=f"{entity_type}-source-{suffix}",
+                source_type=entity_type,
+                source_id=entity_id,
+                destination_type=EntityAssociationType.PROMPT_VERSION,
+                destination_id="linked-prompt/1",
+            ),
+            SqlEntityAssociation(
+                association_id=f"{entity_type}-destination-{suffix}",
+                source_type=EntityAssociationType.PROMPT_VERSION,
+                source_id="linked-prompt/1",
+                destination_type=entity_type,
+                destination_id=entity_id,
+            ),
+        ])
     session.flush()
     session.add(SqlInputTag(input_uuid=f"input-{suffix}", name="mlflow.data.context", value="x"))
 
@@ -897,11 +945,56 @@ def test_delete_workspace_cascade_removes_inputs_and_entity_associations(workspa
             "model-output-default",
         ]
         assert [r.input_uuid for r in session.query(SqlInputTag)] == ["input-default"]
-        assert sorted(r.association_id for r in session.query(SqlEntityAssociation)) == [
+        assert sorted(r.association_id for r in session.query(SqlEntityAssociation)) == sorted([
             "assoc-default",
             "trace-prompt-default",
             "trace-run-default",
-        ]
+            *_workspace_association_ids("default"),
+        ])
+
+
+def test_delete_workspace_cascade_removes_rollups(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    day = datetime.date(2026, 1, 1)
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        for experiment_id, workspace in [(999, "team-a"), (998, DEFAULT_WORKSPACE_NAME)]:
+            session.execute(
+                sa.text(
+                    "INSERT INTO experiments (experiment_id, name, workspace, lifecycle_stage) "
+                    "VALUES (:id, :name, :ws, 'active')"
+                ),
+                {"id": experiment_id, "name": f"exp-{experiment_id}", "ws": workspace},
+            )
+            session.add_all([
+                SqlTraceRollupRebuild(
+                    experiment_id=experiment_id, rollup_day=day, rollup_family="trace"
+                ),
+                *(
+                    model(
+                        experiment_id=experiment_id,
+                        rollup_day=day,
+                        metric_name="m",
+                        grouping_set="all",
+                        sample_count=1,
+                    )
+                    for model in (
+                        SqlTraceMetricDailyRollup,
+                        SqlSpanCostDailyRollup,
+                        SqlAssessmentDailyRollup,
+                    )
+                ),
+            ])
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        for model in (
+            SqlTraceRollupRebuild,
+            SqlTraceMetricDailyRollup,
+            SqlSpanCostDailyRollup,
+            SqlAssessmentDailyRollup,
+        ):
+            assert [r.experiment_id for r in session.query(model)] == [998]
 
 
 def test_delete_workspace_restrict_blocks_when_resources_exist(workspace_store):

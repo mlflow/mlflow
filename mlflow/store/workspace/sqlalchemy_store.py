@@ -24,6 +24,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.model_registry.dbmodels.models import SqlRegisteredModel, SqlWebhook
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAssessmentDailyRollup,
     SqlDataset,
     SqlEntityAssociation,
     SqlEvaluationDataset,
@@ -41,7 +42,10 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlRun,
     SqlSkill,
     SqlSkillVersion,
+    SqlSpanCostDailyRollup,
     SqlTraceInfo,
+    SqlTraceMetricDailyRollup,
+    SqlTraceRollupRebuild,
 )
 from mlflow.store.workspace.abstract_store import (
     AbstractStore,
@@ -235,6 +239,7 @@ class SqlAlchemyStore(AbstractStore):
                             )
                 elif mode == WorkspaceDeletionMode.CASCADE:
                     self._delete_workspace_links(session, workspace_name)
+                    self._delete_workspace_rollups(session, workspace_name)
                     for model in _WORKSPACE_ROOT_MODELS:
                         instances = (
                             session.query(model).filter(model.workspace == workspace_name).all()
@@ -360,6 +365,24 @@ class SqlAlchemyStore(AbstractStore):
                 )
             )
         ).delete(synchronize_session=False)
+
+    @staticmethod
+    def _delete_workspace_rollups(session, workspace_name: str) -> None:
+        # Rollup tables have no experiment foreign key, and backends that reuse integer
+        # experiment ids (notably SQLite) would expose stale aggregates to a recreated
+        # experiment. Mirrors the cleanup in the tracking store's _hard_delete_experiment.
+        experiment_ids = sa.select(SqlExperiment.experiment_id).where(
+            SqlExperiment.workspace == workspace_name
+        )
+        for model in (
+            SqlTraceRollupRebuild,
+            SqlTraceMetricDailyRollup,
+            SqlSpanCostDailyRollup,
+            SqlAssessmentDailyRollup,
+        ):
+            session.query(model).filter(model.experiment_id.in_(experiment_ids)).delete(
+                synchronize_session=False
+            )
 
     def get_default_workspace(self) -> Workspace:
         return self.get_workspace(DEFAULT_WORKSPACE_NAME)
