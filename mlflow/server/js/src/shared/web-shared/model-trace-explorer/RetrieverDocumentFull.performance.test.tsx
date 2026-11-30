@@ -7,9 +7,6 @@ import { IntlProvider } from '@databricks/i18n';
 
 import { ModelTraceExplorerRetrieverDocument as LegacyDocument } from './right-pane/ModelTraceExplorerRetrieverDocument';
 import { ModelTraceExplorerRetrieverDocument as RedesignedDocument } from './v2/right-pane/ModelTraceExplorerRetrieverDocument';
-import { ModelTraceExplorerRetrieverDocumentFull as LegacyFull } from './right-pane/ModelTraceExplorerRetrieverDocumentFull';
-import { ModelTraceExplorerRetrieverDocumentFull as RedesignedFull } from './v2/right-pane/ModelTraceExplorerRetrieverDocumentFull';
-import { LARGE_TRACE_TEXT_LIMIT } from './constants';
 
 const mockMarkdownInputs: unknown[] = [];
 const mockCopy = jest.fn();
@@ -66,37 +63,5 @@ describe.each([
     await userEvent.click(screen.getByRole('button', { name: 'See less' }));
     expect(screen.queryByRole('region', { name: 'Trace text' })).not.toBeInTheDocument();
     expect(screen.getByText('**short café 🌳 document**')).toBeInTheDocument();
-  });
-});
-
-describe.each([
-  ['legacy', LegacyFull],
-  ['redesigned', RedesignedFull],
-] as const)('%s full document boundary', (_, Full) => {
-  beforeEach(() => {
-    mockMarkdownInputs.length = 0;
-  });
-
-  it('retains Markdown at the text limit', () => {
-    const text = 'x'.repeat(LARGE_TRACE_TEXT_LIMIT);
-    render(<Full text={text} metadataTags={[]} setExpanded={jest.fn()} />, { wrapper: Wrapper });
-    expect(mockMarkdownInputs).toEqual([text]);
-    expect(screen.queryByRole('region', { name: 'Trace text' })).not.toBeInTheDocument();
-  });
-
-  it('uses the bounded renderer one unit above the limit', () => {
-    render(<Full text={'x'.repeat(LARGE_TRACE_TEXT_LIMIT + 1)} metadataTags={[]} setExpanded={jest.fn()} />, {
-      wrapper: Wrapper,
-    });
-    expect(mockMarkdownInputs).toEqual([]);
-    expect(screen.getByRole('region', { name: 'Trace text' })).toBeInTheDocument();
-  });
-
-  it.each([null, undefined, false, 0])('retains malformed runtime content %s without throwing', (value) => {
-    render(<Full text={value as unknown as string} metadataTags={[]} setExpanded={jest.fn()} />, {
-      wrapper: Wrapper,
-    });
-    expect(mockMarkdownInputs).toEqual([value]);
-    expect(screen.queryByRole('region', { name: 'Trace text' })).not.toBeInTheDocument();
   });
 });

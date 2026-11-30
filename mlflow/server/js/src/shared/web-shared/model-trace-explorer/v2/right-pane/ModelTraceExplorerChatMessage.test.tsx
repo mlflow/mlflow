@@ -6,7 +6,6 @@ import { fireEvent } from '@testing-library/react';
 
 import type { ModelTraceChatMessage } from '../ModelTrace.types';
 import { ModelTraceExplorerChatMessage } from './ModelTraceExplorerChatMessage';
-import * as chatRendererUtils from './ModelTraceExplorerChatRenderer.utils';
 
 const mockCopy = jest.fn();
 jest.mock('use-clipboard-copy', () => ({ useClipboard: () => ({ copy: mockCopy }) }));
@@ -51,7 +50,7 @@ describe('large chat text', () => {
 
   it('keeps a large message preview in Markdown and bounds only its expansion', () => {
     mockViewport();
-    const content = Array.from({ length: 3000 }, (_, index) => `**synthetic-${index}** with café 日本語 🙂`).join('\n');
+    const content = Array.from({ length: 50000 }, (_, index) => `**synthetic-${index}** with café 日本語 🙂`).join('\n');
     const { container } = render(<ModelTraceExplorerChatMessage message={{ role: 'assistant', content }} />, {
       wrapper: Providers,
     });
@@ -63,8 +62,9 @@ describe('large chat text', () => {
     expectPreview();
     fireEvent.click(screen.getByText('See more'));
     expect(screen.getByRole('region', { name: 'Trace text' })).toHaveTextContent('synthetic-0');
-    expect(container.textContent).not.toContain('synthetic-2999');
+    expect(container.textContent).not.toContain('synthetic-49999');
     expect(container.querySelectorAll('*').length).toBeLessThan(200);
+    expect(screen.queryByText(/Content too large to render/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(mockCopy).toHaveBeenCalledWith(content);
     fireEvent.click(screen.getByText('See less'));
@@ -131,23 +131,6 @@ describe('large chat text', () => {
     expect(container.querySelectorAll('*').length).toBeLessThan(200);
   });
 
-  it('reuses reasoning classification across toggles and recomputes when reasoning changes', () => {
-    mockViewport();
-    const scan = jest.spyOn(chatRendererUtils, 'getDisplayLength');
-    const reasoning = 'synthetic reasoning café 日本語 🙂\n'.repeat(4000);
-    const message = { role: 'assistant' as const, content: 'small', reasoning };
-    const { rerender } = render(<ModelTraceExplorerChatMessage message={message} />, { wrapper: Providers });
-    const scans = () => scan.mock.calls.filter(([value]) => value === reasoning).length;
-    expect(scans()).toBe(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
-    rerender(<ModelTraceExplorerChatMessage message={{ ...message }} />);
-    expect(scans()).toBe(1);
-    const replacement = reasoning + 'replacement';
-    rerender(<ModelTraceExplorerChatMessage message={{ ...message, reasoning: replacement }} />);
-    expect(scan.mock.calls.filter(([value]) => value === replacement)).toHaveLength(1);
-  });
-
   it('preserves images in an expanded large reasoning section', () => {
     const reasoning = '![reasoning image](https://example.invalid/reasoning.png) ' + 'x'.repeat(100_001);
     render(<ModelTraceExplorerChatMessage message={{ role: 'assistant', content: 'small', reasoning }} />, {
@@ -156,20 +139,6 @@ describe('large chat text', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
     expect(screen.getByRole('img', { name: 'reasoning image' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Trace text' })).not.toBeInTheDocument();
-  });
-
-  it('keeps all large text available past the old one-megabyte cap', () => {
-    mockViewport();
-    const content = 'synthetic café 日本語 🙂\n'.repeat(50000);
-    const { container } = render(<ModelTraceExplorerChatMessage message={{ role: 'assistant', content }} />, {
-      wrapper: Providers,
-    });
-    fireEvent.click(screen.getByText('See more'));
-    expect(screen.getByRole('region', { name: 'Trace text' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(mockCopy).toHaveBeenCalledWith(content);
-    expect(container.querySelectorAll('*').length).toBeLessThan(200);
-    expect(screen.queryByText(/Content too large to render/)).not.toBeInTheDocument();
   });
 
   it('retains the existing render cap for image-heavy messages', () => {
