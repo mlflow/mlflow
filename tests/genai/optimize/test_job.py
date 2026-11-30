@@ -242,12 +242,15 @@ def test_build_predict_fn_rejects_url_model():
     mock_litellm = mock.MagicMock()
 
     with (
-        mock.patch("mlflow.genai.optimize.job.load_prompt", return_value=mock_prompt),
+        mock.patch(
+            "mlflow.genai.optimize.job.load_prompt", return_value=mock_prompt
+        ) as mock_load_prompt,
         mock.patch.dict("sys.modules", {"litellm": mock_litellm}),
     ):
         with pytest.raises(MlflowException, match="must be a model name, not a URL"):
             _build_predict_fn("prompts:/test/1")
 
+    mock_load_prompt.assert_called_once_with("prompts:/test/1")
     mock_litellm.completion.assert_not_called()
 
 
@@ -366,12 +369,14 @@ def test_optimize_prompts_job_calls():
 def test_optimize_prompts_job_setup_failure_marks_run_failed():
     error = MlflowException.invalid_parameter_value("rejected scorer")
     with (
-        mock.patch("mlflow.genai.optimize.job.set_experiment"),
-        mock.patch("mlflow.genai.optimize.job.get_dataset"),
-        mock.patch("mlflow.genai.optimize.job._build_predict_fn"),
-        mock.patch("mlflow.genai.optimize.job._create_optimizer"),
-        mock.patch("mlflow.genai.optimize.job._load_scorers", side_effect=error),
-        mock.patch("mlflow.genai.optimize.job.load_prompt"),
+        mock.patch("mlflow.genai.optimize.job.set_experiment") as mock_set_experiment,
+        mock.patch("mlflow.genai.optimize.job.get_dataset") as mock_get_dataset,
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn") as mock_build_predict_fn,
+        mock.patch("mlflow.genai.optimize.job._create_optimizer") as mock_create_optimizer,
+        mock.patch(
+            "mlflow.genai.optimize.job._load_scorers", side_effect=error
+        ) as mock_load_scorers,
+        mock.patch("mlflow.genai.optimize.job.load_prompt") as mock_load_prompt,
         mock.patch("mlflow.genai.optimize.job.start_run") as mock_start_run,
         mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
     ):
@@ -391,6 +396,12 @@ def test_optimize_prompts_job_setup_failure_marks_run_failed():
     mock_start_run.assert_called_once_with(run_id="run-123")
     _, exc_val, _ = mock_start_run.return_value.__exit__.call_args.args
     assert exc_val is error
+    mock_set_experiment.assert_called_once_with(experiment_id="exp-123")
+    mock_get_dataset.assert_called_once_with(dataset_id="dataset-123")
+    mock_build_predict_fn.assert_called_once_with("prompts:/test/1")
+    mock_create_optimizer.assert_called_once_with("gepa", {"reflection_model": "openai:/gpt-4o"})
+    mock_load_scorers.assert_called_once_with(["judge"], "exp-123")
+    mock_load_prompt.assert_not_called()
     mock_optimize_prompts.assert_not_called()
 
 

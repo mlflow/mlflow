@@ -434,3 +434,6 @@ def test_load_guardrails_fails_request_for_url_model_guardrail():
 
     with pytest.raises(UnsupportedGuardrailScorerError, match="must be a model name, not a URL"):
         load_guardrails(store, endpoint_config, request)
+
+    store.list_endpoint_guardrail_configs.assert_called_once_with("ep-1")
+    store.resolve_endpoint_in_scorer.assert_called_once_with(config.guardrail.scorer)
