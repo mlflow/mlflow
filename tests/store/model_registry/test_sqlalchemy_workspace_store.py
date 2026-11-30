@@ -121,6 +121,8 @@ def test_model_version_operations_are_workspace_scoped(workspace_registry_store)
         assert aliases == {"production": 1}
         download_uri = workspace_registry_store.get_model_version_download_uri("alpha", "1")
         assert download_uri == "s3://team-a/model"
+        mv_with_uri = workspace_registry_store._get_model_version_and_download_uri("alpha", "1")
+        assert (mv_with_uri[0].run_id, mv_with_uri[1]) == (mv_a.run_id, "s3://team-a/model")
 
     with WorkspaceContext("team-b"):
         workspace_registry_store.create_registered_model("beta")
@@ -142,6 +144,7 @@ def test_model_version_operations_are_workspace_scoped(workspace_registry_store)
             lambda: workspace_registry_store.delete_model_version_tag("alpha", "1", "env"),
             lambda: workspace_registry_store.delete_model_version("alpha", "1"),
             lambda: workspace_registry_store.get_model_version_download_uri("alpha", "1"),
+            lambda: workspace_registry_store._get_model_version_and_download_uri("alpha", "1"),
         )
         for call in version_scoped_calls:
             with pytest.raises(

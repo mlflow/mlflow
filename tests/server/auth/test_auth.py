@@ -78,6 +78,7 @@ from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider imp
     ASSISTANT_DELEGATION_HEADER,
 )
 from mlflow.utils import workspace_context
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
 from mlflow.utils.os import is_windows
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
@@ -2253,6 +2254,45 @@ def test_model_version_artifact_requires_source_within_recorded_root(
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
+def test_model_version_artifact_rejects_runs_source_linked_outside_run_root(
+    client: MlflowClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    username, password = create_user(client.tracking_uri)
+    with User(username, password, monkeypatch):
+        exp_id = client.create_experiment("mv-artifact-linked-exp")
+        rm = client.create_registered_model("mv-artifact-linked-model")
+    grant_role_permission(client.tracking_uri, username, "experiment", exp_id, "READ")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "MLmodel").write_text("outside the run root")
+    model_file = tmp_path / "MLmodel"
+    model_file.write_text("flavors: {}")
+    with User(username, password, monkeypatch):
+        run = client.create_run(exp_id)
+        run_id = run.info.run_id
+        client.log_artifact(run_id, str(model_file), "model")
+        run_root = Path(local_file_uri_to_path(run.info.artifact_uri))
+        (run_root / "linked").symlink_to(outside, target_is_directory=True)
+        inside = client.create_model_version(rm.name, f"runs:/{run_id}/model", run_id=run_id)
+        linked = client.create_model_version(rm.name, f"runs:/{run_id}/linked", run_id=run_id)
+
+    def get_artifact(model_version):
+        return requests.get(
+            f"{client.tracking_uri}/model-versions/get-artifact",
+            params={"name": rm.name, "version": model_version.version, "path": "MLmodel"},
+            auth=(username, password),
+        )
+
+    assert get_artifact(inside).status_code == 200
+    assert get_artifact(linked).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_model_version_artifact_from_deleted_logged_model_and_its_copy(
     client: MlflowClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -2313,14 +2353,15 @@ def _check_model_version_artifact_source_root(
     if referenced is not None:
         versions[("other-model", "1")] = referenced
 
-    def get_model_version(name, version):
+    def get_model_version_and_download_uri(name, version):
         if (name, version) not in versions:
             raise MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST)
-        return versions[(name, version)]
+        return versions[(name, version)], download_uri
 
     registry_store = mock.Mock()
-    registry_store.get_model_version.side_effect = get_model_version
-    registry_store.get_model_version_download_uri.return_value = download_uri
+    registry_store._get_model_version_and_download_uri.side_effect = (
+        get_model_version_and_download_uri
+    )
     tracking_store = mock.Mock()
     tracking_store.get_run.return_value = SimpleNamespace(
         info=SimpleNamespace(artifact_uri=run_root)
@@ -2331,17 +2372,22 @@ def _check_model_version_artifact_source_root(
 
     artifact_uri = auth_module._model_version_artifact_uri_within_source_root("model", "1")
 
-    registry_store.get_model_version.assert_called_once_with("model", "1")
-    registry_store.get_model_version_download_uri.assert_called_once_with("model", "1")
-    assert artifact_uri in (download_uri, None)
+    # Lineage and location come from one registry read, so they describe the same version.
+    registry_store._get_model_version_and_download_uri.assert_called_once_with("model", "1")
+    registry_store.get_model_version.assert_not_called()
+    registry_store.get_model_version_download_uri.assert_not_called()
+    if download_uri.startswith("runs:"):
+        # A `runs:/` URI comes back resolved against the run's root, which is what gets served.
+        source_path = download_uri.removeprefix(f"runs:/{run_id}").lstrip("/")
+        assert artifact_uri in (f"{run_root}/{source_path}".rstrip("/"), None)
+        tracking_store.get_logged_model.assert_not_called()
+    else:
+        assert artifact_uri in (download_uri, None)
     # The stores return the same root for any ID, so only looking up the recorded IDs proves the
     # check is bound to the version's own lineage.
     recorded_model_id = model_id or (
         source.removeprefix("models:/") if source.startswith("models:/m-") else None
     )
-    if download_uri.startswith("runs:"):
-        tracking_store.get_run.assert_not_called()
-        tracking_store.get_logged_model.assert_not_called()
     for call in tracking_store.get_run.call_args_list:
         assert call == mock.call(run_id)
     for call in tracking_store.get_logged_model.call_args_list:
@@ -2499,16 +2545,20 @@ def test_model_version_artifact_handler_ignores_uri_recorded_for_other_version(
 
 def _mock_source_root_stores(monkeypatch, download_uri, failing_method, error):
     registry_store = mock.Mock()
-    registry_store.get_model_version.return_value = SimpleNamespace(
-        source=download_uri, run_id="run-1", model_id="m-1"
+    registry_store._get_model_version_and_download_uri.return_value = (
+        SimpleNamespace(source=download_uri, run_id="run-1", model_id="m-1"),
+        download_uri,
     )
-    registry_store.get_model_version_download_uri.return_value = download_uri
     tracking_store = mock.Mock()
     tracking_store.get_run.return_value = SimpleNamespace(
         info=SimpleNamespace(artifact_uri=_RUN_ROOT)
     )
     tracking_store.get_logged_model.return_value = SimpleNamespace(artifact_location=_MODEL_ROOT)
-    store = registry_store if failing_method == "get_model_version" else tracking_store
+    store = (
+        registry_store
+        if failing_method == "_get_model_version_and_download_uri"
+        else tracking_store
+    )
     failing = getattr(store, failing_method)
     failing.side_effect = error
     monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
@@ -2518,7 +2568,11 @@ def _mock_source_root_stores(monkeypatch, download_uri, failing_method, error):
 
 @pytest.mark.parametrize(
     ("method", "expected"),
-    [("get_model_version", False), ("get_run", True), ("get_logged_model", False)],
+    [
+        ("_get_model_version_and_download_uri", False),
+        ("get_run", True),
+        ("get_logged_model", False),
+    ],
 )
 def test_model_version_artifact_source_root_check_missing_resource(monkeypatch, method, expected):
     failing = _mock_source_root_stores(
@@ -2532,7 +2586,9 @@ def test_model_version_artifact_source_root_check_missing_resource(monkeypatch, 
     failing.assert_called_once()
 
 
-@pytest.mark.parametrize("method", ["get_model_version", "get_run", "get_logged_model"])
+@pytest.mark.parametrize(
+    "method", ["_get_model_version_and_download_uri", "get_run", "get_logged_model"]
+)
 def test_model_version_artifact_source_root_check_reraises_store_failures(monkeypatch, method):
     failing = _mock_source_root_stores(
         monkeypatch, "s3://other-bucket/model", method, MlflowException("store unavailable")

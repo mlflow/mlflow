@@ -9,7 +9,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from mlflow.entities.logged_model_tag import LoggedModelTag
-from mlflow.entities.model_registry import ModelVersionTag, RegisteredModelTag
+from mlflow.entities.model_registry import ModelVersion, ModelVersionTag, RegisteredModelTag
 from mlflow.entities.model_registry.model_version_status import ModelVersionStatus
 from mlflow.entities.model_registry.model_version_tag import ModelVersionTag
 from mlflow.entities.model_registry.prompt import Prompt
@@ -343,6 +343,19 @@ class AbstractStore:
         Returns:
             A single URI location that allows reads for downloading.
         """
+
+    def _get_model_version_and_download_uri(self, name, version) -> tuple[ModelVersion, str]:
+        """
+        Get a model version together with its download location.
+
+        Looking the two up separately can pair one version's lineage with another's location if the
+        name is re-pointed in between. Stores that can read both from a single record override this
+        so that the pair always describes the same version.
+        """
+        return (
+            self.get_model_version(name, version),
+            self.get_model_version_download_uri(name, version),
+        )
 
     @abstractmethod
     def search_model_versions(

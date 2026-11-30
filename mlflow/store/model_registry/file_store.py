@@ -890,6 +890,13 @@ class FileStore(AbstractStore):
         model_version = self._fetch_file_model_version_if_exists(name, version)
         return model_version.storage_location or model_version.source
 
+    def _get_model_version_and_download_uri(self, name, version) -> tuple[ModelVersion, str]:
+        model_version = self._fetch_file_model_version_if_exists(name, version)
+        return (
+            model_version.to_mlflow_entity(),
+            model_version.storage_location or model_version.source,
+        )
+
     def _get_all_registered_model_paths(self):
         self._check_root_dir()
         return list_subdirs(join(self.root_directory, FileStore.MODELS_FOLDER_NAME), full_path=True)

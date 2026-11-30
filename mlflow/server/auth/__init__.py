@@ -523,6 +523,7 @@ from mlflow.utils.search_utils import (
 )
 from mlflow.utils.uri import (
     _decode,
+    append_to_uri_path,
     get_uri_scheme,
     is_local_uri,
     is_models_uri,
@@ -4522,19 +4523,22 @@ def _model_version_artifact_uri_within_source_root(name: str, version: str | Non
     """
     The artifact route reads the version's download URI with the server's own credentials, so it
     serves only URIs inside the artifact root of the run or logged model recorded on the version.
-    Returns the checked download URI, or None for a source outside those roots, such as an
-    external object store path.
+    Returns the location to serve, or None for a source outside those roots, such as an external
+    object store path. A `runs:/` URI is returned resolved against the run's artifact root, so the
+    handler serves the location that was checked rather than resolving the URI again.
     """
     if not version:
         return None
     registry_store = _get_model_registry_store()
     tracking_store = _get_tracking_store()
-    model_version = _fetch_or_none(
-        functools.partial(registry_store.get_model_version, name), version
+    # One read for both: separate lookups by name could pair this version's lineage with the
+    # location of a version that took over the name in between.
+    found = _fetch_or_none(
+        functools.partial(registry_store._get_model_version_and_download_uri, name), version
     )
-    if model_version is None:
+    if found is None:
         return None
-    download_uri = registry_store.get_model_version_download_uri(name, version)
+    model_version, download_uri = found
 
     run_id = model_version.run_id
     if RunsArtifactRepository.is_runs_uri(download_uri):
@@ -4542,12 +4546,20 @@ def _model_version_artifact_uri_within_source_root(name: str, version: str | Non
             return None
         source_run_id, source_path = RunsArtifactRepository.parse_runs_uri(download_uri)
         source_path_parts = _iteratively_unquote(source_path or "").split("/")
-        within = bool(run_id) and source_run_id == run_id and ".." not in source_path_parts
-    else:
-        within = any(
-            _is_uri_within_artifact_root(download_uri, root)
-            for root in _iter_model_version_source_roots(tracking_store, model_version)
-        )
+        if not run_id or source_run_id != run_id or ".." in source_path_parts:
+            return None
+        # Check where the URI lands under the run's artifact root, because a local directory there
+        # can be a symlink that leaves it, and serve that location: resolving the URI again would
+        # also fall back to a logged model outside the run's root.
+        if (run := _fetch_or_none(tracking_store.get_run, run_id)) is None:
+            return None
+        run_root = run.info.artifact_uri
+        location = append_to_uri_path(run_root, source_path or "")
+        return location if _is_uri_within_artifact_root(location, run_root) else None
+    within = any(
+        _is_uri_within_artifact_root(download_uri, root)
+        for root in _iter_model_version_source_roots(tracking_store, model_version)
+    )
     return download_uri if within else None
 
 
