@@ -5244,6 +5244,8 @@ class SqlAgentPlugin(Base):
             SqlAgentPluginVersion.name.label("name"),
             SqlAgentPluginVersion.version.label("version"),
             SqlAgentPluginVersion.status.label("status"),
+            SqlAgentPluginVersion.source_type.label("source_type"),
+            SqlAgentPluginVersion.search_text.label("search_text"),
             sa.func
             .row_number()
             .over(
@@ -5282,11 +5284,11 @@ class SqlAgentPlugin(Base):
         )
 
     @classmethod
-    def with_resolved_latest(cls, query):
+    def with_resolved_latest_columns(cls, query):
         latest_candidates = cls._resolved_latest_candidates_query().subquery(
             "agent_plugin_latest_candidates"
         )
-        return query.outerjoin(
+        query = query.outerjoin(
             latest_candidates,
             sa.and_(
                 latest_candidates.c.workspace == cls.workspace,
@@ -5298,6 +5300,17 @@ class SqlAgentPlugin(Base):
             with_expression(cls.resolved_latest_version, latest_candidates.c.version),
             with_expression(cls.resolved_status, latest_candidates.c.status),
         )
+        return query, {
+            "latest_version": latest_candidates.c.version,
+            "status": latest_candidates.c.status,
+            "source_type": latest_candidates.c.source_type,
+            "search_text": latest_candidates.c.search_text,
+        }
+
+    @classmethod
+    def with_resolved_latest(cls, query):
+        query, _ = cls.with_resolved_latest_columns(query)
+        return query
 
     def to_mlflow_entity(
         self,

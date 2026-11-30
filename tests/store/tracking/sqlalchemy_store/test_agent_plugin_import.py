@@ -245,6 +245,15 @@ def test_existing_member_description_is_replaced_from_submitted_metadata(store, 
     assert store.get_agent_plugin_version("plugin", "1.0.0").skills == ["skills:/review/1"]
 
 
+def test_imported_version_is_found_by_parent_and_manifest_text(store):
+    store.create_agent_plugin("plugin", description="Team code tools")
+    _import(store, plugin_json=MANIFEST | {"keywords": ["linting"]})
+
+    for text in ["Team code tools", "Plugin description", "linting"]:
+        found = store.search_agent_plugins(filter_string=f"search_text LIKE '%{text}%'")
+        assert [p.name for p in found] == ["plugin"]
+
+
 def test_import_helper_rejects_preexisting_skill_references(store):
     with pytest.raises(TypeError, match="unexpected keyword argument 'skills'"):
         agent_plugin_import.import_agent_plugin(store, name="plugin", skills=[])
@@ -254,8 +263,8 @@ def test_import_helper_rejects_preexisting_skill_references(store):
 def test_import_rolls_back_after_endpoint_and_membership_insertion(store):
     persist = store._persist_agent_plugin_version
 
-    def fail_after_insert(session, *args):
-        persist(session, *args)
+    def fail_after_insert(session, *args, **kwargs):
+        persist(session, *args, **kwargs)
         session.flush()
         raise MlflowException.invalid_parameter_value("Injected failure")
 

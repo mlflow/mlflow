@@ -263,6 +263,15 @@ class SkillRegistryMixin:
     def get_agent_plugin(self, name: str, organization: str = "") -> AgentPlugin:
         raise NotImplementedError(self.__class__.__name__)
 
+    def search_agent_plugins(
+        self,
+        filter_string: str | None = None,
+        max_results: int = SEARCH_MAX_RESULTS_DEFAULT,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+    ) -> PagedList[AgentPlugin]:
+        raise NotImplementedError(self.__class__.__name__)
+
     def update_agent_plugin(
         self,
         name: str,
