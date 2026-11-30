@@ -4,6 +4,9 @@ import math
 import os
 import random
 import signal
+import subprocess
+import sys
+import threading
 from io import BytesIO, StringIO
 from typing import Any, NamedTuple
 from unittest import mock
@@ -25,6 +28,7 @@ from mlflow.models import ModelSignature, infer_signature
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, ErrorCode
 from mlflow.pyfunc import PythonModel
 from mlflow.pyfunc.scoring_server import _get_jsonable_obj, get_cmd
+from mlflow.pyfunc.scoring_server.client import ScoringServerClient
 from mlflow.types import ColSpec, DataType, ParamSchema, ParamSpec, Schema
 from mlflow.types.schema import Array, Object, Property
 from mlflow.utils import env_manager as _EnvManager
@@ -415,13 +419,50 @@ def test_scoring_server_logs_predict_error_traceback_instead_of_returning_it(
 def test_drain_server_output_consumes_all_lines(caplog):
     server_stdout = BytesIO(b"line 1\n" + b"x" * 100_000 + b"\nline 3\n")
 
-    with caplog.at_level("DEBUG", logger=mlflow.pyfunc.__name__):
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
         mlflow.pyfunc._drain_server_output(server_stdout)
 
     assert server_stdout.read() == b""
     messages = [r.getMessage() for r in caplog.records if r.name == mlflow.pyfunc.__name__]
     assert messages[0] == "[model server] line 1"
     assert messages[-1] == "[model server] line 3"
+
+
+@pytest.mark.parametrize("is_port_connectable", [True, False])
+def test_load_model_or_server_drains_output_only_for_http_server(
+    sklearn_model, model_path, monkeypatch, is_port_connectable
+):
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+    server_proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read(); print('server output')"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    backend = mock.Mock()
+    backend.serve.return_value = server_proc
+    backend.serve_stdin.return_value = server_proc
+    monkeypatch.setattr(mlflow.pyfunc, "check_port_connectivity", lambda: is_port_connectable)
+    monkeypatch.setattr(mlflow.pyfunc, "get_flavor_backend", lambda *args, **kwargs: backend)
+    monkeypatch.setattr(ScoringServerClient, "wait_server_ready", lambda *args, **kwargs: None)
+    drain_server_output = mock.Mock(wraps=mlflow.pyfunc._drain_server_output)
+    monkeypatch.setattr(mlflow.pyfunc, "_drain_server_output", drain_server_output)
+
+    try:
+        mlflow.pyfunc._load_model_or_server(model_path, _EnvManager.VIRTUALENV)
+        server_proc.stdin.close()
+        server_proc.wait(timeout=10)
+        for thread in threading.enumerate():
+            if thread.name.startswith("mlflow_pyfunc_model_server_log_drainer_"):
+                thread.join(timeout=10)
+    finally:
+        server_proc.kill()
+        server_proc.wait()
+
+    if is_port_connectable:
+        drain_server_output.assert_called_once_with(server_proc.stdout)
+    else:
+        drain_server_output.assert_not_called()
 
 
 def test_scoring_server_successfully_evaluates_correct_dataframes_with_pandas_records_orientation(

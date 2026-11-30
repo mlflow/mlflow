@@ -1280,7 +1280,7 @@ class _ServedPyFuncModel(PyFuncModel):
 def _drain_server_output(server_stdout):
     for line in server_stdout:
         decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
-        _logger.debug("[model server] %s", decoded.rstrip())
+        _logger.info("[model server] %s", decoded.rstrip())
 
 
 def _load_model_or_server(
