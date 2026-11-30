@@ -4524,6 +4524,15 @@ def _is_uri_within_artifact_root(uri: str, root: str | None) -> bool:
     )
 
 
+@functools.cache
+def _warn_registry_store_reads_version_and_uri_separately(store_type: str) -> None:
+    _logger.warning(
+        "Model version artifacts are served only to admins with the %s model registry store, "
+        "because it cannot read a version's lineage and download location from a single record.",
+        store_type,
+    )
+
+
 def _model_version_artifact_uri_within_source_root(
     name: str, version: str | None, *, presigned: bool = False
 ) -> str | None:
@@ -4538,11 +4547,16 @@ def _model_version_artifact_uri_within_source_root(
         return None
     registry_store = _get_model_registry_store()
     tracking_store = _get_tracking_store()
-    # One read for both where the store supports it: separate lookups by name could pair this
-    # version's lineage with the location of a version that took over the name in between.
-    found = _fetch_or_none(
-        functools.partial(registry_store._get_model_version_and_download_uri, name), version
-    )
+    # One read for both: separate lookups by name could pair this version's lineage with the
+    # location of a version that took over the name in between. A store that can't read both from
+    # one record is refused rather than trusted with two lookups.
+    try:
+        found = _fetch_or_none(
+            functools.partial(registry_store._get_model_version_and_download_uri, name), version
+        )
+    except NotImplementedError:
+        _warn_registry_store_reads_version_and_uri_separately(type(registry_store).__name__)
+        return None
     if found is None:
         return None
     model_version, download_uri = found
@@ -4569,18 +4583,18 @@ def _model_version_artifact_uri_within_source_root(
                 return None
         location = append_to_uri_path(run_root, source_path or "")
         return location if _is_uri_within_artifact_root(location, run_root) else None
+    run = model_version.run_id and _fetch_or_none(tracking_store.get_run, model_version.run_id)
     within = any(
         _is_uri_within_artifact_root(download_uri, root)
-        for root in _iter_model_version_source_roots(tracking_store, model_version)
-    )
+        for root in _iter_recorded_source_roots(tracking_store, model_version, run)
+    ) or (run and _is_uri_within_readable_logged_model_of_run(tracking_store, run, download_uri))
     return download_uri if within else None
 
 
-def _iter_model_version_source_roots(tracking_store, model_version):
+def _iter_recorded_source_roots(tracking_store, model_version, run):
     # Only the run and logged model recorded on this version count. A copy's
     # `models:/<name>/<version>` source is not followed: that name can later point at a different
     # version, whose roots would then cover a location they were never checked against.
-    run = model_version.run_id and _fetch_or_none(tracking_store.get_run, model_version.run_id)
     if run:
         yield run.info.artifact_uri
     model_id = model_version.model_id or _model_id_from_source_uri(model_version.source)
@@ -4588,23 +4602,24 @@ def _iter_model_version_source_roots(tracking_store, model_version):
     get_logged_model = functools.partial(tracking_store.get_logged_model, allow_deleted=True)
     if model_id and (model := _fetch_or_none(get_logged_model, model_id)):
         yield model.artifact_location
-    if run:
-        yield from _iter_run_logged_model_roots(tracking_store, run)
 
 
-def _iter_run_logged_model_roots(tracking_store, run):
+def _is_uri_within_readable_logged_model_of_run(tracking_store, run, uri: str) -> bool:
     """
-    Artifact locations of the logged models the recorded run produced in its own experiment.
+    Whether `uri` is inside a logged model that the recorded run produced in its own experiment and
+    that the caller can read.
 
     The SQL registry doesn't store a version's `model_id`, so a version registered directly from a
     logged model's location, or copied from a version registered from one, records only the
-    model's source run. A logged model's location is assigned by the server under a new model ID,
-    so it never covers data written before the model existed. Models in other experiments are not
-    counted: anyone who can read the run could create one there naming the run as its source.
+    model's source run. That run doesn't vouch for every model it produced: a model can carry its
+    own permission, so the caller must be able to read the model that holds the location. A logged
+    model's location is assigned by the server under a new model ID, so it never covers data
+    written before the model existed, and models in other experiments are not counted, since anyone
+    who can read the run could create one there naming the run as its source.
     """
     run_id = run.info.run_id
     if not re.fullmatch(r"[\w-]+", run_id):
-        return
+        return False
     page_token = None
     while True:
         page = tracking_store.search_logged_models(
@@ -4613,9 +4628,12 @@ def _iter_run_logged_model_roots(tracking_store, run):
             page_token=page_token,
         )
         for model in page:
-            yield model.artifact_location
+            if _is_uri_within_artifact_root(uri, model.artifact_location) and (
+                _authorize_logged_model_id(model.model_id, "read")
+            ):
+                return True
         if not (page_token := page.token):
-            return
+            return False
 
 
 def validate_can_read_trace_artifact():
