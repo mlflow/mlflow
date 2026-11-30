@@ -1635,7 +1635,12 @@ MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES = _EnvironmentVariable(
 #: allows every location of that scheme. ``abfss``, ``r2`` and ``b2`` locations must also pass
 #: the host policy: a location on a host other than the server's configured artifact storage
 #: also requires its scheme in ``MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES``, and allowing a
-#: scheme there does not exempt its locations from this policy. (default: none)
+#: scheme there does not exempt its locations from this policy. The policy also applies to
+#: uploads for runs and logged models already stored at a location outside these roots, for
+#: example experiments created before upgrading, before ``--default-artifact-root`` was changed,
+#: or moved by ``mlflow db move-resources`` from a workspace with a different artifact root. List
+#: those locations here to keep uploading to them. Listing and downloading existing artifacts is
+#: not restricted. (default: none)
 MLFLOW_ALLOWED_ARTIFACT_LOCATIONS = _EnvironmentVariable(
     "MLFLOW_ALLOWED_ARTIFACT_LOCATIONS", _split_strip, []
 )

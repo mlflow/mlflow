@@ -1631,6 +1631,9 @@ def _validate_server_object_store_location(uri: str) -> None:
     """
     Refuse an object-store location outside the server's configured artifact roots, where the
     server would write objects with its own credentials to a bucket the client chose.
+
+    Only write paths (experiment creation, uploads and presigned upload URLs) call this, so
+    existing artifacts at such a location can still be listed and downloaded.
     """
     scheme = get_uri_scheme(uri)
     # A runs:/ alias resolves to another run's stored location, which may be outside the roots.
