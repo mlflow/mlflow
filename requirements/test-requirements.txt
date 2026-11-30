@@ -60,6 +60,9 @@ testcontainers
 litellm
 # required for testing Redis budget tracker
 fakeredis[lua]
+# fakeredis<2.41.0 fails on redis 8.2.0 (https://github.com/cunla/fakeredis-py/issues/636).
+# TODO: Replace this pin with `fakeredis>=2.41.0` once it clears the 7-day cooldown.
+redis<8.2
 # required for testing claude_code tracing
 claude-agent-sdk
 # required for testing zstd-compressed gateway request bodies
