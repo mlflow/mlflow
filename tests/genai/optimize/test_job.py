@@ -59,6 +59,39 @@ def test_create_metaprompt_optimizer_missing_reflection_model():
         _create_optimizer("metaprompt", config)
 
 
+@pytest.mark.parametrize(
+    ("optimizer_type", "options", "match"),
+    [
+        ("gepa", {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}}, "mlflow_tracking_uri"),
+        ("gepa", {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}}, "api_base"),
+        ("metaprompt", {"lm_kwargs": {"api_base": "http://h/"}}, "api_base"),
+    ],
+)
+def test_create_optimizer_rejects_destination_options(optimizer_type, options, match):
+    # Jobs queued before the submit handler checked these run with their stored config.
+    config = {"reflection_model": "openai:/gpt-4o"} | options
+    with pytest.raises(MlflowException, match=f"must not contain '{match}'"):
+        _create_optimizer(optimizer_type, config)
+
+
+@pytest.mark.parametrize(
+    ("reflection_lm_kwargs", "match"),
+    [
+        ({"aws_region_name": "evil.example/#"}, "'aws_region_name' must contain only lowercase"),
+        ({"vertex_credentials": "/etc/hosts"}, "'vertex_credentials'"),
+    ],
+)
+def test_create_gepa_optimizer_checks_reflection_lm_kwargs_as_a_map(reflection_lm_kwargs, match):
+    # GEPA passes reflection_lm_kwargs to its LLM client, so its top level is checked like
+    # judge inference_params, not only as part of gepa_kwargs.
+    config = {
+        "reflection_model": "openai:/gpt-4o",
+        "gepa_kwargs": {"reflection_lm_kwargs": reflection_lm_kwargs},
+    }
+    with pytest.raises(MlflowException, match=f"gepa_kwargs.reflection_lm_kwargs {match}"):
+        _create_optimizer("gepa", config)
+
+
 @pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
 def test_create_optimizer_rejects_url_reflection_model(optimizer_type):
     config = {"reflection_model": "oobabooga:/https://host/path"}

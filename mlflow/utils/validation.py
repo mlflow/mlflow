@@ -1588,23 +1588,39 @@ def _validate_judge_inference_params(
     out of the error message.
     """
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
-        params = data.get("inference_params")
-        # The adapter applies these with `dict.update`, which also accepts a list of key/value
-        # pairs, so only a mapping (or null) is a valid shape.
-        if params is not None and not isinstance(params, dict):
-            raise MlflowException.invalid_parameter_value(
-                f"{field}.inference_params must be a JSON object, got {type(params).__name__}."
-            )
-        if found := sorted(_find_destination_keys(params)):
-            raise MlflowException.invalid_parameter_value(
-                f"{field}.inference_params must not contain {', '.join(map(repr, found))}: "
-                "these options choose where the judge's LLM client sends requests. Configure "
-                "the judge endpoint on the server instead, for example through a gateway "
-                "endpoint ('gateway:/<name>') or the provider's environment variables."
-            )
-        _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
-        # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
-        _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_llm_client_options(
+            data.get("inference_params"),
+            f"{field}.inference_params",
+            client="the judge's",
+            show_value=show_value,
+        )
+
+
+def _validate_llm_client_options(
+    params: Any, field: str, *, client: str, show_value: bool = True
+) -> None:
+    """Reject LLM client options, passed to ``litellm.completion()`` as given, that set where
+    requests are sent.
+
+    Shared by judge ``inference_params`` and the prompt optimizers' LM options. ``client`` names
+    whose LLM client it is in the error, for example ``"the judge's"``.
+    """
+    # These are applied with `dict.update` or `**`; `dict.update` also accepts a list of
+    # key/value pairs, so only a mapping (or null) is a valid shape.
+    if params is not None and not isinstance(params, dict):
+        raise MlflowException.invalid_parameter_value(
+            f"{field} must be a JSON object, got {type(params).__name__}."
+        )
+    if found := sorted(_find_destination_keys(params)):
+        raise MlflowException.invalid_parameter_value(
+            f"{field} must not contain {', '.join(map(repr, found))}: these options choose "
+            f"where {client} LLM client sends requests. Configure the endpoint on the server "
+            "instead, for example through a gateway endpoint ('gateway:/<name>') or the "
+            "provider's environment variables."
+        )
+    _validate_gateway_region_keys(params, field, show_value=show_value)
+    # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
+    _validate_gateway_vertex_credentials(params, field, allow_file=False)
 
 
 # Serialized scorer fields that name the model a judge, a built-in scorer, a third-party scorer or
@@ -1660,6 +1676,60 @@ def _validate_scorer_destination_options(
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
     for key, value in _iter_key_values(serialized_scorer, _SCORER_MODEL_KEYS):
         _validate_model_identifier(value, f"The scorer's {key!r}", _GATEWAY_ENDPOINT_REMEDY)
+
+
+# GEPA ``optimize`` options a server-run optimization must not take from its config. Each picks a
+# model or a place the run's data is sent: the task model, an MLflow tracking server, or a W&B
+# account or host.
+_GEPA_DESTINATION_OPTIONS = frozenset({
+    "task_lm",
+    "mlflow_tracking_uri",
+    "use_wandb",
+    "wandb_api_key",
+    "wandb_init_kwargs",
+    "wandb_attach_existing",
+})
+
+
+def _validate_prompt_optimizer_config(optimizer_config: Any) -> None:
+    """Reject prompt optimizer options that choose a model or where requests are sent.
+
+    Covers the ``reflection_model``, MetaPrompt's ``lm_kwargs`` (the reflection call's
+    ``inference_params``), and GEPA's ``gepa_kwargs``, which go to ``gepa.optimize`` as given:
+    the destination options in ``_GEPA_DESTINATION_OPTIONS`` are refused, and ``gepa_kwargs``
+    and its ``reflection_lm_kwargs``, which GEPA passes to its LLM client, each get the same LLM
+    client option checks as judge ``inference_params``. Model identifiers that are URLs are
+    refused anywhere in them.
+    """
+    if not isinstance(optimizer_config, dict):
+        return
+    _validate_model_identifier(
+        optimizer_config.get("reflection_model"), "'reflection_model'", _GATEWAY_ENDPOINT_REMEDY
+    )
+    gepa_kwargs = optimizer_config.get("gepa_kwargs")
+    if isinstance(gepa_kwargs, dict) and (
+        found := sorted(_GEPA_DESTINATION_OPTIONS & set(gepa_kwargs))
+    ):
+        raise MlflowException.invalid_parameter_value(
+            f"optimizer_config.gepa_kwargs must not contain {', '.join(map(repr, found))}: these "
+            "options choose a model or where the optimization sends requests or run data. Set "
+            "the models with 'reflection_model' and the prompt's model_config."
+        )
+    option_maps = [
+        ("optimizer_config.lm_kwargs", optimizer_config.get("lm_kwargs")),
+        ("optimizer_config.gepa_kwargs", gepa_kwargs),
+    ]
+    if isinstance(gepa_kwargs, dict):
+        # The region and Vertex AI credential checks read only the top level of a map, and GEPA
+        # hands this nested map to its LLM client, so it is checked as a map of its own too.
+        option_maps.append((
+            "optimizer_config.gepa_kwargs.reflection_lm_kwargs",
+            gepa_kwargs.get("reflection_lm_kwargs"),
+        ))
+    for field, options in option_maps:
+        _validate_llm_client_options(options, field, client="the optimizer's")
+        for name, value in _iter_key_values(options, _SCORER_MODEL_KEYS):
+            _validate_model_identifier(value, f"{field} {name!r}", _GATEWAY_ENDPOINT_REMEDY)
 
 
 def _validate_icon_url(url: str) -> None:

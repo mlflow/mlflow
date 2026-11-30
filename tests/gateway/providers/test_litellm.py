@@ -1,4 +1,5 @@
 import asyncio
+import json
 from unittest import mock
 
 import pytest
@@ -1120,6 +1121,69 @@ def protected_request():
         yield
     finally:
         upstream_ssrf_protection.reset(token)
+
+
+def _sap_chat_config(auth_url, api_base):
+    config = chat_config()
+    config["model"]["config"]["litellm_provider"] = "sap"
+    config["model"]["config"]["litellm_auth_config"] = {
+        "api_key": json.dumps({
+            "clientid": "id",
+            "clientsecret": "secret",
+            "url": auth_url,
+            "serviceurls": {"AI_API_URL": api_base},
+        })
+    }
+    return config
+
+
+@pytest.mark.parametrize(
+    ("auth_url", "api_base"),
+    [
+        ("https://auth.internal.example/oauth/token", "https://api.example.com"),
+        ("https://auth.example.com/oauth/token", "https://api.internal.example"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_chat_blocks_private_sap_service_key_hosts(protected_request, auth_url, api_base):
+    # SAP AI Core reads its token and API URLs from the service key, not from api_base.
+    async def resolve(hostname):
+        return _addrinfo("10.0.0.1" if "internal" in hostname else "8.8.8.8")
+
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch("mlflow.gateway.ssrf._getaddrinfo", side_effect=resolve),
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**_sap_chat_config(auth_url, api_base)))
+        with pytest.raises(HTTPException, match="not a public IP address") as exc:
+            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_chat_allows_public_sap_service_key_hosts(protected_request):
+    with (
+        mock.patch(
+            "litellm.acompletion", return_value=mock_litellm_chat_response()
+        ) as mock_completion,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo", mock.AsyncMock(return_value=_addrinfo("8.8.8.8"))
+        ) as mock_resolve,
+    ):
+        provider = LiteLLMProvider(
+            EndpointConfig(
+                **_sap_chat_config("https://auth.example.com/oauth", "https://api.example.com")
+            )
+        )
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert sorted(call.args[0] for call in mock_resolve.call_args_list) == [
+        "api.example.com",
+        "auth.example.com",
+    ]
+    mock_completion.assert_called_once()
 
 
 @pytest.mark.asyncio
