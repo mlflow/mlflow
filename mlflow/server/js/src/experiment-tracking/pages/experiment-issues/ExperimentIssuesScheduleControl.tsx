@@ -161,6 +161,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
     weekday: storedWeekday,
     timezone: storedTimezone,
     nextRunMs,
+    scopeError,
     isLoading,
     isUpdating,
     loadError,
@@ -671,12 +672,22 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
           {view === 'main' && (
             <>
+              {scopeError && (
+                <FormUI.Message
+                  type="error"
+                  message={intl.formatMessage({
+                    defaultMessage:
+                      'Scheduled detection is blocked by an unreadable trace scope. Open detection settings to reset it.',
+                    description: 'Schedule modal error when saved trace scope prevents detection',
+                  })}
+                />
+              )}
               {/* Above the controls, because it is the one line here that describes the schedule
                   as it stands rather than the draft being edited. Shown only while both the
                   saved schedule and the draft are running: a paused schedule has a next fire
                   time recorded that it will never reach, and a draft turned off is about to stop
                   the one that would. */}
-              {setting !== 'off' && cadence !== 'off' && nextRunLabel && (
+              {!scopeError && setting !== 'off' && cadence !== 'off' && nextRunLabel && (
                 <Typography.Hint>{nextRunLabel}</Typography.Hint>
               )}
               {/* The cadence row and the timezone under it share one column sized to the row's

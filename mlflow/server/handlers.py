@@ -5941,7 +5941,7 @@ def _sync_issue_detection_schedule_state_handler():
         _logger.warning(
             "Could not read issue-detection schedule for experiment %s: %s", experiment_id, exc
         )
-        return jsonify({"next_fire_time_ms": None})
+        return jsonify({"next_fire_time_ms": None, "scope_error": str(exc)})
     if schedule is None:
         # Nothing stored, or a schedule this server does not recognize. Either way there is no
         # next run to report and no state worth writing.

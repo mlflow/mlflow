@@ -39,6 +39,7 @@ export interface UseIssueDetectionScheduleResult {
   weekday: number;
   /** When the server says the schedule next runs, or undefined when it has not said yet. */
   nextRunMs: number | undefined;
+  scopeError?: string;
   /**
    * The zone `startTime` is read in: the stored one, or undefined on a schedule with none, where
    * a save adopts the editor's browser zone. A time of day means nothing without it, so the modal
@@ -123,6 +124,7 @@ export const useIssueDetectionSchedule = ({
     startTime: schedule?.startTime ?? DEFAULT_ISSUE_DETECTION_START_TIME,
     weekday: schedule?.weekday ?? DEFAULT_ISSUE_DETECTION_WEEKDAY,
     nextRunMs: schedule?.nextRunMs,
+    scopeError: schedule?.scopeError,
     timezone: schedule?.timezone,
     model: schedule?.model,
     isLoading,

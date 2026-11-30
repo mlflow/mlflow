@@ -497,10 +497,11 @@ def parse_trace_filters(
             f"expected at most {MAX_TRACE_FILTERS} clauses"
         )
     filters = []
-    for entry in parsed:
+    for index, entry in enumerate(parsed, start=1):
         if (parsed_filter := _parse_trace_filter(entry)) is None:
             raise MlflowException.invalid_parameter_value(
-                "Invalid saved issue-detection trace scope clause"
+                f"Invalid saved issue-detection trace scope clause {index}: "
+                "expected a supported field, nonblank key, and safe key/value characters"
             )
         filters.append(parsed_filter)
     return tuple(filters)

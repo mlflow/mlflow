@@ -1,6 +1,7 @@
 import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { MlflowService } from '../../sdk/MlflowService';
 import { MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE_TAG, MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG } from '../../constants';
+import { readIssueDetectionTraceScope } from './issueDetectionTraceScope';
 
 /**
  * The experiment's recurring issue-detection schedule, as stored.
@@ -92,6 +93,7 @@ export interface IssueDetectionSchedule {
    * recorded against different timing would describe a schedule that no longer exists.
    */
   nextRunMs: number | undefined;
+  scopeError?: string;
   /** Undefined on a schedule saved before a model could be chosen: the server default applies. */
   model: IssueDetectionScheduleModel | undefined;
   /**
@@ -284,7 +286,14 @@ export const readIssueDetectionScheduleFromTags = (
 
 export const loadIssueDetectionSchedule = async (experimentId: string): Promise<IssueDetectionSchedule> => {
   const { experiment } = await MlflowService.getExperiment({ experiment_id: experimentId });
-  return readIssueDetectionScheduleFromTags(experiment?.tags);
+  const schedule = readIssueDetectionScheduleFromTags(experiment?.tags);
+  try {
+    readIssueDetectionTraceScope(experiment?.tags);
+  } catch (error) {
+    if (error instanceof Error) return { ...schedule, nextRunMs: undefined, scopeError: error.message };
+    throw error;
+  }
+  return schedule.setting === 'off' ? schedule : { ...schedule, ...(await syncScheduleState(experimentId)) };
 };
 
 /**
@@ -383,15 +392,18 @@ export interface IssueDetectionScheduleUpdate {
  * refusal all leave the state as the dispatcher would have found it, and its next pass still
  * corrects it -- so this must never fail a save that has already persisted.
  */
-const syncScheduleState = async (experimentId: string): Promise<number | undefined> => {
+const syncScheduleState = async (experimentId: string): Promise<{ nextRunMs?: number; scopeError?: string }> => {
   try {
     const response = (await fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/issues/schedule/state'), {
       method: 'POST',
       body: { experiment_id: experimentId },
-    })) as { next_fire_time_ms?: number | null };
-    return typeof response?.next_fire_time_ms === 'number' ? response.next_fire_time_ms : undefined;
+    })) as { next_fire_time_ms?: number | null; scope_error?: string };
+    return {
+      nextRunMs: typeof response?.next_fire_time_ms === 'number' ? response.next_fire_time_ms : undefined,
+      scopeError: typeof response?.scope_error === 'string' ? response.scope_error : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 };
 
@@ -439,7 +451,9 @@ export const saveIssueDetectionSchedule = async (
     // Answered by the server now that the cadence is written, so the dialog can say when the
     // schedule runs next the moment it is saved. Undefined if that call did not get through,
     // which is the old behaviour: no line until the dispatcher's next pass.
-    nextRunMs: await syncScheduleState(experimentId),
+    nextRunMs: undefined,
+    scopeError: current?.scopeError,
+    ...(await syncScheduleState(experimentId)),
     model: savedModel,
     timezone: savedTimezone,
   };

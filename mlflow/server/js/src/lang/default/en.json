@@ -19707,6 +19707,10 @@
     "defaultMessage": "{tokenCount, number} tokens",
     "description": "Compact token count in the trace details header"
   },
+  "yEsUks": {
+    "defaultMessage": "Scheduled detection is blocked by an unreadable trace scope. Open detection settings to reset it.",
+    "description": "Schedule modal error when saved trace scope prevents detection"
+  },
   "yFl8nB": {
     "defaultMessage": "This model will be deprecated on {date}",
     "description": "Deprecation warning in modal footer"
