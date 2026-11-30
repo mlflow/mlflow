@@ -426,7 +426,12 @@ def _parse_model(entry: object) -> ScheduleModel | None:
     raw_endpoint_name = entry.get("endpointName")
     if endpoint_name := _parse_model_identifier(raw_endpoint_name):
         return ScheduleModel(endpoint_name=endpoint_name)
-    if isinstance(raw_endpoint_name, str) and raw_endpoint_name.strip():
+    endpoint_chosen = (
+        bool(raw_endpoint_name.strip())
+        if isinstance(raw_endpoint_name, str)
+        else raw_endpoint_name is not None
+    )
+    if endpoint_chosen:
         # An endpoint was chosen but can't be used. Falling through to a provider kept in the
         # same envelope would run a model, and decrypt a secret, that the owner didn't pick.
         _logger.warning(
