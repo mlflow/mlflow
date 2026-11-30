@@ -263,7 +263,8 @@ def export_uv_requirements(
 
     Args:
         directory: The uv project directory. Defaults to the current working directory.
-        no_dev: Exclude development dependencies. Defaults to True.
+        no_dev: Exclude development dependencies unless explicitly selected in groups.
+            Defaults to True.
         no_hashes: Omit hashes from output. Defaults to True.
         frozen: Use frozen lockfile without updating. Defaults to True.
         groups: Optional list of dependency groups to include (additive with project deps).
@@ -286,7 +287,9 @@ def export_uv_requirements(
 
     cmd = [uv_bin, "export"]
 
-    if no_dev:
+    # uv gives exclusions precedence over --group, so an explicit dev selection
+    # must not also receive --no-dev.
+    if no_dev and "dev" not in (groups or []):
         cmd.append("--no-dev")
     if no_hashes:
         cmd.append("--no-hashes")
