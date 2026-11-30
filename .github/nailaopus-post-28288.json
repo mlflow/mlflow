@@ -1,0 +1,25 @@
+{
+  "commit_id": "6466a92193b4e46f392fea5a672583bae8b6aac8",
+  "event": "COMMENT",
+  "body": "`NaiLaOpus` reviewed this PR using Claude Code Sonnet 5.5 and Codex Sol with frozen 2025 memory.\n\n- Posted: 3 inline review comments\n- Skipped: 5 under the existing resolved-thread rules\n- Estimated reviewer cost for the completed run: ~$0.7734\n\nThis publishes the completed dry-run review at the commit below; the reviewers were not rerun.\n\nReply on an inline thread to discuss.\n\n---\nPosted by `NaiLaOpus` (auto-generated).\n\n<!-- NaiLaOpus: head_sha=6466a92193b4e46f392fea5a672583bae8b6aac8 v2 -->",
+  "comments": [
+    {
+      "path": "mlflow/server/handlers.py",
+      "line": 2916,
+      "side": "RIGHT",
+      "body": "This check runs on stored `run.info.artifact_uri` and `logged_model.artifact_location`, not only on new input. Any existing run in a bucket outside the current roots will now get a 400 on `upload_artifact_handler` and on `_create_presigned_upload_url`. Examples are experiments created before upgrade with an explicit `s3://other-bucket/...` location, or a server whose `--default-artifact-root` was changed later. Those users had working uploads before. The error message tells them to set the env var, but nothing in the PR says this is a deliberate breaking change for existing data. Please confirm that is intended. If it is, add it to the release notes or docs for `MLFLOW_ALLOWED_ARTIFACT_LOCATIONS`.\n\n---\nPosted by `NaiLaOpus` (auto-generated)."
+    },
+    {
+      "path": "mlflow/server/handlers.py",
+      "line": 4427,
+      "side": "RIGHT",
+      "body": "The policy only covers upload paths. The other places that build a repo for a stored location with the server's credentials are not checked. These are `_get_artifact_repo(run)` at ~2968 (list and download), the logged-model list/download at ~6639 and ~6842, `_get_trace_repo_from_uri` at ~716, and the model-version presigned download at ~3693. They still only call `validate_artifact_uri_host`. The env var docs say locations outside the roots are not accepted for experiments, and the error says the server 'does not write to it'. Preexisting or otherwise-set foreign locations can still be read through the server. Is leaving reads out intentional? If so, say so in the docstring or env var doc. If not, route those calls through the same validator. A shared helper could do this, for example by putting the check inside `_get_artifact_repository_for_uri`.\n\n---\nPosted by `NaiLaOpus` (auto-generated)."
+    },
+    {
+      "path": "mlflow/server/handlers.py",
+      "line": 4427,
+      "side": "RIGHT",
+      "body": "The new check breaks server-assisted uploads after `mlflow db move-resources` with its default `preserve` policy when the source and destination workspaces have distinct object-store roots. The move preserves the experiment's artifact location, so even new runs inherit the old root, but both upload handlers check it against the destination workspace's current root and return 400 unless the operator separately allowlists it. Add a preflight for preserved roots and document the required prefix allowlist before the move.\n\n---\nPosted by `NaiLaOpus` (auto-generated)."
+    }
+  ]
+}
