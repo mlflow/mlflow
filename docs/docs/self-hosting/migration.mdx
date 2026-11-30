@@ -23,7 +23,7 @@ MLflow does not natively support upgrading the server while the server is runnin
 
 ## Migrating the database
 
-If you are using a database-backend store, run the following command to apply schema migrations before restarting the server. If you skip this step, the upgraded server, or a client that connects to the database directly, applies the migrations automatically when it starts, so take the backup before starting any upgraded MLflow process against the database.
+If you are using a database-backend store, run the following command to apply schema migrations before restarting the server. If you skip this step and the database is missing tables required by the new version, the upgraded server, or a client that connects to the database directly, applies the migrations automatically when it starts, so take the backup before starting any upgraded MLflow process against the database. If all required tables already exist but the schema is out of date, it fails to start until you run the command below.
 
 ```bash
 mlflow db upgrade <backend-store-url>
