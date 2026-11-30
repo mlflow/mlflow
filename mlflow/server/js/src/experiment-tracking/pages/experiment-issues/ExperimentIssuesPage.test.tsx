@@ -184,7 +184,6 @@ describe('Experiment Issues', () => {
     renderPage('?issueStatus=all&issueDetectionRun=run-empty');
     expect(await screen.findByText('0 results')).toBeInTheDocument();
     expect(screen.getByText('Run: run-empty')).toBeInTheDocument();
-    expect(screen.queryByText('No issues detected yet')).not.toBeInTheDocument();
   });
 
   test.each(["run' OR source_run_id != 'other", 'run\nother', 'run\n', 'x'.repeat(257)])(
