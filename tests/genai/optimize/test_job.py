@@ -1,6 +1,7 @@
 import sys
 from unittest import mock
 
+import pandas as pd
 import pytest
 
 import mlflow
@@ -8,6 +9,7 @@ from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges import make_judge
 from mlflow.genai.optimize.job import (
+    _PROMPT_FORMAT_OPTIONS,
     OptimizerType,
     _build_predict_fn,
     _create_optimizer,
@@ -235,6 +237,38 @@ def test_build_predict_fn_rejects_format_options_in_inputs(reserved_key):
             predict_fn(q="hi", **{reserved_key: False})
 
     mock_litellm.completion.assert_not_called()
+
+
+def test_prompt_format_options_match_prompt_version_format():
+    assert _PROMPT_FORMAT_OPTIONS == {"allow_partial", "use_jinja_sandbox"}
+
+
+@pytest.mark.parametrize("reserved_key", ["use_jinja_sandbox", "allow_partial"])
+def test_optimize_prompts_job_rejects_format_options_in_any_record(reserved_key):
+    mock_dataset = mock.MagicMock()
+    mock_dataset.to_df.return_value = pd.DataFrame({
+        "inputs": [{"q": "first"}, {"q": "second", reserved_key: False}]
+    })
+
+    with (
+        mock.patch("mlflow.genai.optimize.job.get_dataset", return_value=mock_dataset),
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn") as mock_build_predict_fn,
+        mock.patch("mlflow.genai.optimize.job.set_experiment"),
+        mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
+    ):
+        with pytest.raises(MlflowException, match="reserved names"):
+            optimize_prompts_job(
+                run_id="run-123",
+                experiment_id="exp-123",
+                prompt_uri="prompts:/test/1",
+                dataset_id="dataset-123",
+                optimizer_type="gepa",
+                optimizer_config=None,
+                scorer_names=["Correctness"],
+            )
+
+    mock_build_predict_fn.assert_not_called()
+    mock_optimize_prompts.assert_not_called()
 
 
 def test_build_predict_fn_missing_model_config():

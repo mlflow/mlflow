@@ -1,8 +1,10 @@
+import inspect
 import logging
 from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Callable
 
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.genai.datasets import get_dataset
 from mlflow.genai.optimize import optimize_prompts
@@ -37,7 +39,27 @@ _DEFAULT_OPTIMIZATION_JOB_MAX_WORKERS = 2
 
 # Keyword options of `PromptVersion.format`. Dataset inputs are template variables only and
 # must not be able to set these, e.g. turn off the Jinja2 sandbox.
-_PROMPT_FORMAT_OPTIONS = frozenset({"allow_partial", "use_jinja_sandbox"})
+_PROMPT_FORMAT_OPTIONS = frozenset(
+    name
+    for name, param in inspect.signature(PromptVersion.format).parameters.items()
+    if name != "self" and param.kind is not inspect.Parameter.VAR_KEYWORD
+)
+
+
+def _validate_no_format_options(inputs: Any) -> None:
+    if isinstance(inputs, dict) and (reserved := _PROMPT_FORMAT_OPTIONS.intersection(inputs)):
+        raise MlflowException.invalid_parameter_value(
+            f"Dataset inputs cannot use the reserved names {sorted(reserved)} as prompt "
+            "template variables."
+        )
+
+
+def _validate_dataset_inputs(dataset: Any) -> None:
+    # Check every record up front: `optimize_prompts` turns predict_fn errors on individual
+    # records into scored output strings instead of failing the job.
+    df = dataset.to_df()
+    for inputs in df.get("inputs", []):
+        _validate_no_format_options(inputs)
 
 
 class OptimizerType(str, Enum):
@@ -251,11 +273,7 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
     litellm_model = f"{provider}/{model_name}"
 
     def predict_fn(**kwargs: Any) -> Any:
-        if reserved := _PROMPT_FORMAT_OPTIONS.intersection(kwargs):
-            raise MlflowException.invalid_parameter_value(
-                f"Dataset inputs cannot use the reserved names {sorted(reserved)} as prompt "
-                "template variables."
-            )
+        _validate_no_format_options(kwargs)
         response = litellm.completion(
             model=litellm_model,
             messages=[{"role": "user", "content": prompt.format(**kwargs)}],
@@ -307,6 +325,8 @@ def optimize_prompts_job(
     set_experiment(experiment_id=experiment_id)
 
     dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
+    if dataset is not None:
+        _validate_dataset_inputs(dataset)
     predict_fn = _build_predict_fn(prompt_uri)
     optimizer = _create_optimizer(optimizer_type, optimizer_config)
     loaded_scorers = _load_scorers(scorer_names, experiment_id)
