@@ -63,11 +63,15 @@ export interface PendingChild {
   name: string;
 }
 
+export interface PendingSubagent extends PendingChild {
+  mode: 'run' | 'session';
+}
+
 export interface ActiveTrace {
   rootSpan: SpanLike;
   pendingLlm: PendingChild | null;
   pendingTools: Map<string, PendingChild>;
-  pendingSubagents: Map<string, PendingChild>;
+  pendingSubagents: Map<string, PendingSubagent>;
   tokenUsage: {
     inputTokens: number;
     outputTokens: number;
@@ -192,6 +196,26 @@ export function sanitizeValue(value: unknown): unknown {
  * `*_end` event (crash, timeout, or malformed event sequence).
  */
 export function closePendingSpans(trace: ActiveTrace): void {
+  closeTurnSpans(trace);
+  for (const [, pending] of trace.pendingSubagents) {
+    pending.span.end();
+  }
+  trace.pendingSubagents.clear();
+}
+
+// OpenClaw sends subagent_ended when a `run` subagent finishes. A `session`
+// subagent outlives its run and reports an end only when killed, so the parent
+// trace does not wait for it.
+function hasPendingRunSubagents(trace: ActiveTrace): boolean {
+  for (const pending of trace.pendingSubagents.values()) {
+    if (pending.mode === 'run') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function closeTurnSpans(trace: ActiveTrace): void {
   if (trace.pendingLlm) {
     trace.pendingLlm.span.end();
     trace.pendingLlm = null;
@@ -200,10 +224,6 @@ export function closePendingSpans(trace: ActiveTrace): void {
     pending.span.end();
   }
   trace.pendingTools.clear();
-  for (const [, pending] of trace.pendingSubagents) {
-    pending.span.end();
-  }
-  trace.pendingSubagents.clear();
 }
 
 export function attachTokenUsage(rootSpan: SpanLike, tokenUsage: ActiveTrace['tokenUsage']): void {
@@ -292,6 +312,9 @@ export function createMLflowService(
   pluginConfig: Record<string, unknown> = {},
 ): OpenClawPluginService & { registerHooks: () => void } {
   const activeTraces = new Map<string, ActiveTrace>();
+  // Traces whose turn ended while subagents still ran, mapped to their session
+  // key. Kept out of activeTraces so a new turn in that session gets its own trace.
+  const waitingTraces = new Map<ActiveTrace, string>();
   const sessionByAgentId = new Map<string, string>();
   let lastActiveSessionKey: string | undefined;
   let warnedMissingAfterToolSessionKey = false;
@@ -370,6 +393,30 @@ export function createMLflowService(
     }
 
     return undefined;
+  }
+
+  function findSubagentTrace(
+    requesterSessionKey: string | undefined,
+    childSessionKey: string,
+  ): ActiveTrace | undefined {
+    const active = requesterSessionKey ? activeTraces.get(requesterSessionKey) : undefined;
+    if (active?.pendingSubagents.has(childSessionKey)) {
+      return active;
+    }
+    for (const trace of waitingTraces.keys()) {
+      if (trace.pendingSubagents.has(childSessionKey)) {
+        return trace;
+      }
+    }
+    return undefined;
+  }
+
+  // The exporter sends a trace when its root span ends and drops spans that end
+  // later, so the root stays open until its last `run` subagent reports back.
+  function waitForSubagents(sessionKey: string, trace: ActiveTrace): void {
+    closeTurnSpans(trace);
+    trace.lastActivityMs = Date.now();
+    waitingTraces.set(trace, sessionKey);
   }
 
   function getOrCreateTrace(sessionKey: string, prompt: string): ActiveTrace {
@@ -723,7 +770,11 @@ export function createMLflowService(
       });
 
       // Keyed by child session: one agent can run several subagents at once.
-      trace.pendingSubagents.set(childSessionKey, { span: subSpan, name: agentId });
+      trace.pendingSubagents.set(childSessionKey, {
+        span: subSpan,
+        name: agentId,
+        mode: evt.mode === 'session' ? 'session' : 'run',
+      });
     });
 
     api.on('subagent_ended', (event: unknown, agentCtx: unknown) => {
@@ -731,23 +782,20 @@ export function createMLflowService(
       const evt = event as Record<string, unknown>;
       const sessionKey = asNonEmptyString(ctx.requesterSessionKey);
       const childSessionKey = asNonEmptyString(evt.targetSessionKey);
-      // Reset and delete events can omit the requester. Leave those spans
-      // for closePendingSpans to close with the rest of the requester trace.
-      if (!sessionKey || !childSessionKey) {
+      if (!childSessionKey) {
         return;
       }
 
-      const trace = activeTraces.get(sessionKey);
-      if (!trace) {
+      // Reset and delete events can omit the requester. A waiting trace is found
+      // by the child alone. In an active turn, closePendingSpans closes the span
+      // with the rest of the turn.
+      const trace = findSubagentTrace(sessionKey, childSessionKey);
+      const pending = trace?.pendingSubagents.get(childSessionKey);
+      if (!trace || !pending) {
         return;
       }
 
       trace.lastActivityMs = Date.now();
-      const pending = trace.pendingSubagents.get(childSessionKey);
-      if (!pending) {
-        return;
-      }
-
       const error = asNonEmptyString(evt.error);
       pending.span.setOutputs({
         outcome: evt.outcome,
@@ -763,6 +811,14 @@ export function createMLflowService(
       }
       pending.span.end();
       trace.pendingSubagents.delete(childSessionKey);
+
+      const waitingKey = waitingTraces.get(trace);
+      if (waitingKey !== undefined && !hasPendingRunSubagents(trace)) {
+        waitingTraces.delete(trace);
+        finalizeTrace(waitingKey, trace, undefined, () => flushWithRetry('subagent-end')).catch(
+          () => undefined,
+        );
+      }
     });
 
     api.on('agent_end', (event: unknown, agentCtx: unknown) => {
@@ -804,7 +860,13 @@ export function createMLflowService(
             if (t) {
               activeTraces.delete(sessionKey);
               forgetSession(sessionKey);
-              await finalizeTrace(sessionKey, t, userId, () => flushWithRetry('agent-end'));
+              // Only a started service runs the sweep, so without one a
+              // waiting trace might never close.
+              if (cleanup && hasPendingRunSubagents(t)) {
+                waitForSubagents(sessionKey, t);
+              } else {
+                await finalizeTrace(sessionKey, t, userId, () => flushWithRetry('agent-end'));
+              }
             }
           } catch {
             // Silently ignore finalization errors
@@ -887,6 +949,17 @@ export function createMLflowService(
             );
           }
         }
+        // agent_end already ran for these, so the timeout says nothing about the
+        // turn. The root keeps the status agent_end gave it.
+        for (const [trace, key] of waitingTraces) {
+          if (now - trace.lastActivityMs > DEFAULT_STALE_TRACE_TIMEOUT_MS) {
+            log.warn(`mlflow: closing trace sessionKey=${key} still waiting on subagents`);
+            waitingTraces.delete(trace);
+            finalizeTrace(key, trace, undefined, () => flushWithRetry('stale-sweep')).catch(
+              () => undefined,
+            );
+          }
+        }
       }, DEFAULT_STALE_SWEEP_INTERVAL_MS);
 
       cleanup = () => {
@@ -899,14 +972,21 @@ export function createMLflowService(
       cleanup?.();
       cleanup = null;
 
-      for (const [sessionKey, trace] of activeTraces) {
+      // Clear first so a hook that fires while a flush is pending cannot end
+      // the same trace again.
+      const remaining = [
+        ...activeTraces,
+        ...Array.from(waitingTraces, ([trace, key]) => [key, trace] as const),
+      ];
+      activeTraces.clear();
+      waitingTraces.clear();
+      for (const [sessionKey, trace] of remaining) {
         try {
           await finalizeTrace(sessionKey, trace, undefined, () => flushWithRetry('shutdown'));
         } catch (err) {
           log.warn(`mlflow: error finalizing trace ${sessionKey} during shutdown: ${String(err)}`);
         }
       }
-      activeTraces.clear();
       sessionByAgentId.clear();
       lastActiveSessionKey = undefined;
 

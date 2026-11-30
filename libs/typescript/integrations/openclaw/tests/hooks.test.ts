@@ -23,53 +23,82 @@ jest.mock('@mlflow/core', () => ({
   })),
 }));
 
+jest.mock('openclaw/plugin-sdk/diagnostic-runtime', () => ({
+  onDiagnosticEvent: jest.fn(() => () => undefined),
+}));
+
 type Handler = (event: unknown, ctx: unknown) => void;
 
 const PARENT = 'agent:main:main';
 const CHILD = 'agent:main:subagent:1f0e';
+const OTHER_CHILD = 'agent:main:subagent:2a9c';
 
-function registerHooks(): Map<string, Handler> {
+function createService(): {
+  handlers: Map<string, Handler>;
+  service: ReturnType<typeof createMLflowService>;
+} {
   const handlers = new Map<string, Handler>();
   const api = {
     on: (name: string, handler: Handler) => handlers.set(name, handler),
   } as unknown as OpenClawPluginApi;
-  createMLflowService(api, {
+  const service = createMLflowService(api, {
     trackingUri: 'http://localhost:5000',
     experimentId: '0',
-  }).registerHooks();
-  return handlers;
+  });
+  return { handlers, service };
 }
 
-function subagentSpans(): { options: Record<string, unknown>; span: MockSpan }[] {
+type SpanCall = { options: Record<string, unknown>; span: MockSpan };
+
+function spans(): SpanCall[] {
   const mock = startSpan as unknown as jest.Mock;
-  return mock.mock.calls
-    .map(([options], i) => ({
-      options: options as Record<string, unknown>,
-      span: mock.mock.results[i].value as MockSpan,
-    }))
-    .filter(({ options }) => String(options.name).startsWith('subagent_'));
+  return mock.mock.calls.map(([options], i) => ({
+    options: options as Record<string, unknown>,
+    span: mock.mock.results[i].value as MockSpan,
+  }));
+}
+
+function subagentSpans(): SpanCall[] {
+  return spans().filter(({ options }) => String(options.name).startsWith('subagent_'));
+}
+
+function llmSpans(): SpanCall[] {
+  return spans().filter(({ options }) => options.name === 'llm_call');
+}
+
+function rootSpans(): MockSpan[] {
+  return spans()
+    .filter(({ options }) => options.name === 'openclaw_agent')
+    .map(({ span }) => span);
+}
+
+// agent_end finalizes in a microtask, and finalizing awaits the flush.
+function settle(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 // Payloads below mirror what OpenClaw passes to `subagent_spawned` and
 // `subagent_ended`: the parent session is on the context, the child on the event.
 describe('subagent hooks', () => {
   let handlers: Map<string, Handler>;
+  let service: ReturnType<typeof createMLflowService>;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    handlers = registerHooks();
+    ({ handlers, service } = createService());
+    service.registerHooks();
     handlers.get('llm_input')!({ prompt: 'hi' }, { sessionKey: PARENT });
   });
 
-  function spawn(childSessionKey = CHILD, requesterSessionKey = PARENT): void {
+  function spawn(childSessionKey = CHILD, requesterSessionKey = PARENT, mode = 'run'): void {
     handlers.get('subagent_spawned')!(
       {
         runId: 'run-1',
         childSessionKey,
         agentId: 'main',
         label: 'research',
-        mode: 'run',
-        threadRequested: false,
+        mode,
+        threadRequested: mode === 'session',
       },
       { runId: 'run-1', childSessionKey, requesterSessionKey },
     );
@@ -172,10 +201,9 @@ describe('subagent hooks', () => {
   });
 
   it('tracks concurrent subagents of the same agent separately', () => {
-    const other = 'agent:main:subagent:2a9c';
     spawn(CHILD);
-    spawn(other);
-    end({ reason: 'subagent-complete', outcome: 'ok' }, other);
+    spawn(OTHER_CHILD);
+    end({ reason: 'subagent-complete', outcome: 'ok' }, OTHER_CHILD);
 
     const [first, second] = subagentSpans();
     expect(first.span.end).not.toHaveBeenCalled();
@@ -189,5 +217,196 @@ describe('subagent hooks', () => {
       { childSessionKey: CHILD },
     );
     expect(subagentSpans()[0].span.end).not.toHaveBeenCalled();
+  });
+
+  function endTurn(): void {
+    handlers.get('agent_end')!({ success: true, messages: [] }, { sessionKey: PARENT });
+  }
+
+  // Only a started service runs the sweep that would close a waiting trace.
+  it('ends the parent trace with the turn when the service is not started', async () => {
+    spawn();
+    endTurn();
+    await settle();
+
+    expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
+  });
+
+  // With `sessions_yield` the parent turn ends while the subagent still runs.
+  describe('when the subagent outlives the parent turn', () => {
+    const ok = { reason: 'subagent-complete', outcome: 'ok' };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick'] });
+      service.start({ config: {}, logger: { info: jest.fn(), warn: jest.fn() } });
+    });
+
+    afterEach(async () => {
+      await service.stop?.();
+      jest.useRealTimers();
+    });
+
+    it('keeps the parent trace open until the subagent ends', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      const [root] = rootSpans();
+      const [sub] = subagentSpans();
+      const [llm] = llmSpans();
+      expect(llm.span.end).toHaveBeenCalledTimes(1);
+      expect(sub.span.end).not.toHaveBeenCalled();
+      expect(root.end).not.toHaveBeenCalled();
+
+      end(ok);
+      await settle();
+
+      expect(sub.span.setOutputs).toHaveBeenCalledWith(ok);
+      expect(sub.span.end).toHaveBeenCalledTimes(1);
+      expect(root.setOutputs).toHaveBeenCalledTimes(1);
+      expect(root.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for every subagent before ending the parent trace', async () => {
+      spawn(CHILD);
+      spawn(OTHER_CHILD);
+      endTurn();
+      await settle();
+
+      end(ok, CHILD);
+      await settle();
+      const [root] = rootSpans();
+      expect(root.end).not.toHaveBeenCalled();
+
+      end(ok, OTHER_CHILD);
+      await settle();
+      expect(root.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts a new trace for a turn that begins while the parent waits', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      handlers.get('llm_input')!({ prompt: 'next' }, { sessionKey: PARENT });
+      const [held, next] = rootSpans();
+      const [, nextLlm] = llmSpans();
+      expect(next).toBeDefined();
+      expect(nextLlm.options.parent).toBe(next);
+
+      end(ok);
+      await settle();
+      expect(subagentSpans()[0].span.setOutputs).toHaveBeenCalledWith(ok);
+      expect(held.end).toHaveBeenCalledTimes(1);
+      expect(next.end).not.toHaveBeenCalled();
+
+      endTurn();
+      await settle();
+      expect(next.end).toHaveBeenCalledTimes(1);
+      expect(held.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps two waiting turns of one session apart', async () => {
+      spawn(CHILD);
+      endTurn();
+      await settle();
+      handlers.get('llm_input')!({ prompt: 'next' }, { sessionKey: PARENT });
+      spawn(OTHER_CHILD);
+      endTurn();
+      await settle();
+
+      const [first, second] = rootSpans();
+      const [, otherSub] = subagentSpans();
+      expect(otherSub.options.parent).toBe(second);
+
+      end(ok, OTHER_CHILD);
+      await settle();
+      expect(second.end).toHaveBeenCalledTimes(1);
+      expect(first.end).not.toHaveBeenCalled();
+
+      end(ok, CHILD);
+      await settle();
+      expect(first.end).toHaveBeenCalledTimes(1);
+    });
+
+    // OpenClaw reports the end of a `session` subagent only when it is killed.
+    it('does not wait for a session subagent', async () => {
+      spawn(CHILD, PARENT, 'session');
+      endTurn();
+      await settle();
+
+      expect(subagentSpans()[0].span.end).toHaveBeenCalledTimes(1);
+      expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
+    });
+
+    it('ends the parent trace when only session subagents are left', async () => {
+      spawn(CHILD);
+      spawn(OTHER_CHILD, PARENT, 'session');
+      endTurn();
+      await settle();
+
+      end(ok, CHILD);
+      await settle();
+      const [, session] = subagentSpans();
+      expect(session.span.setOutputs).not.toHaveBeenCalled();
+      expect(session.span.end).toHaveBeenCalledTimes(1);
+      expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
+    });
+
+    // A session reset revokes the run's own end event and sends one without a requester.
+    it('records a reset of a subagent the parent waits for', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      handlers.get('subagent_ended')!(
+        {
+          targetSessionKey: CHILD,
+          targetKind: 'subagent',
+          reason: 'session-reset',
+          outcome: 'reset',
+        },
+        { childSessionKey: CHILD },
+      );
+      await settle();
+
+      const [sub] = subagentSpans();
+      expect(sub.span.setOutputs).toHaveBeenCalledWith({
+        outcome: 'reset',
+        reason: 'session-reset',
+      });
+      expect(sub.span.setLogLevel).toHaveBeenCalledWith('WARNING');
+      expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the parent trace at the inactivity timeout without failing it', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      // The service sweeps every minute and closes traces idle for 5 minutes.
+      const [root] = rootSpans();
+      const [sub] = subagentSpans();
+      jest.advanceTimersByTime(4 * 60 * 1000);
+      expect(root.end).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(2 * 60 * 1000);
+      await settle();
+      expect(sub.span.end).toHaveBeenCalledTimes(1);
+      expect(root.end).toHaveBeenCalledTimes(1);
+      expect(root.setStatus).not.toHaveBeenCalled();
+
+      end(ok);
+      expect(sub.span.setOutputs).not.toHaveBeenCalled();
+    });
+
+    it('ends a waiting parent trace on shutdown', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      await service.stop?.();
+      expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
+    });
   });
 });
