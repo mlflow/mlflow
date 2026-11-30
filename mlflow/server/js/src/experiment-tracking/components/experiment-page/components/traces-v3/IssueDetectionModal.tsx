@@ -514,8 +514,8 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
               issueDetectionError instanceof PermissionError
                 ? intl.formatMessage(
                     {
-                      defaultMessage: '{error} Contact your experiment admin for access.',
-                      description: 'Issue detection permission error with guidance for requesting experiment access',
+                      defaultMessage: '{error} Contact your experiment or API key admin for access.',
+                      description: 'Issue detection permission error with guidance for requesting access',
                     },
                     { error: issueDetectionError.message },
                   )

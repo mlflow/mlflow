@@ -255,7 +255,7 @@ describe('IssueDetectionModal', () => {
     renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
 
     expect(
-      screen.getByText('No write access to this experiment. Contact your experiment admin for access.'),
+      screen.getByText('No write access to this experiment. Contact your experiment or API key admin for access.'),
     ).toBeVisible();
     expect(defaultProps.onClose).not.toHaveBeenCalled();
     expect(mockInvokeIssueDetection).not.toHaveBeenCalled();
