@@ -34,7 +34,7 @@ This information is available at both the span level (individual LLM calls) and 
 | Token Usage Tracking | >= 3.2.0       |
 | Cost Tracking        | >= 3.10.0      |
 
-A self-hosted **MLflow Tracking Server** computes the cost of each LLM span when it stores the span. It uses <ins>[LiteLLM](https://www.litellm.ai/)</ins>'s model prices when LiteLLM is installed on the server, and otherwise the model price table bundled with MLflow (MLflow >= 3.11), so a plain `mlflow` installation records costs. On MLflow 3.10, install LiteLLM on the server to enable cost tracking.
+A self-hosted **MLflow Tracking Server** computes the cost of each LLM span when it stores the span. It uses <ins>[LiteLLM](https://www.litellm.ai/)</ins>'s model prices when LiteLLM is installed on the server, and otherwise the model price table bundled with MLflow (MLflow >= 3.11.1), so a plain `mlflow` installation records costs. On earlier versions, install LiteLLM on the server to enable cost tracking.
 
 We recommend starting the server with the `[genai]` extra installed:
 
@@ -77,7 +77,7 @@ Token usage and cost information is displayed in the MLflow Trace UI.
 
 The aggregated cost and trend charts are available on the **Usage** tab of the experiment's **Dashboard** page.
 
-<img src={useBaseUrl("/images/llms/tracing/overview-token-cost-charts.png")} alt="Token Usage and Cost charts on the Dashboard Usage tab" />
+<img src={useBaseUrl("/images/llms/tracing/overview-token-cost-charts.png")} alt="Token Usage and Cost charts on the Usage tab" />
 
 ## Accessing Programmatically
 
@@ -101,7 +101,7 @@ if total_usage:
     print(f"  Output tokens: {total_usage['output_tokens']}")
     print(f"  Total tokens: {total_usage['total_tokens']}")
 
-# Access cost (requires MLflow >= 3.10.0; on Databricks, also LiteLLM on the client)
+# Access cost (requires MLflow >= 3.10.0; on Databricks, use client-side LiteLLM or set cost attributes manually)
 total_cost = trace.info.cost
 if total_cost:
     print("\n== Total cost (USD): ==")
