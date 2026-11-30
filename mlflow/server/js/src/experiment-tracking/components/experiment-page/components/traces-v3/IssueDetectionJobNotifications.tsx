@@ -144,12 +144,13 @@ const setTrackedExperimentIds = (experimentIds: string[]) => {
 
 const setSubmittedIssueDetectionJobsForExperiment = (experimentId: string, jobs: SubmittedIssueDetectionJob[]) => {
   const storedJobs = jobs.map<StoredSubmittedIssueDetectionJob>(
-    ({ jobId, runId, traceCount, submittedAtMs, workspace }) => ({
+    ({ jobId, runId, traceCount, submittedAtMs, workspace, startTimeMs }) => ({
       jobId,
       runId,
       traceCount,
       submittedAtMs,
       workspace,
+      startTimeMs,
     }),
   );
   getSubmittedJobStore(experimentId).setItem(ISSUE_DETECTION_SUBMITTED_JOBS_STORAGE_KEY, JSON.stringify(storedJobs));
@@ -266,10 +267,13 @@ const TrackedIssueDetectionJobNotification = ({
   });
 
   useEffect(() => {
-    if (error instanceof NotFoundError) {
+    if (
+      error instanceof NotFoundError ||
+      (job.observedOnly && (error || (job.workspace !== undefined && job.workspace !== workspace)))
+    ) {
       onStopTracking(job);
     }
-  }, [error, job, onStopTracking]);
+  }, [error, job, onStopTracking, workspace]);
 
   useEffect(() => {
     // Observed jobs are live server work, not session submissions subject to the recovery TTL.

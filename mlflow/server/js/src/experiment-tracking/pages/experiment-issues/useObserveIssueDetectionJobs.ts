@@ -11,6 +11,9 @@ import { DETECTION_RUN_FILTER, RUNNING_POLL_INTERVAL_MS } from './detectionRunHi
 export const useObserveIssueDetectionJobs = (experimentId: string) => {
   const workspace = useActiveWorkspace();
   const observed = useRef(new Set<string>());
+  useEffect(() => {
+    observed.current.clear();
+  }, [experimentId, workspace]);
   const { data } = useQuery({
     queryKey: ['ACTIVE_ISSUE_DETECTION_JOBS', workspace, experimentId],
     queryFn: async () => {
