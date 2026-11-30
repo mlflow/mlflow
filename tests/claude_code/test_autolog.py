@@ -76,10 +76,18 @@ def _fake_client(replies=None):
 
     The n-th prompt sent is answered with ``replies[n]``, a list of messages to emit. An
     exception in that list makes the message stream raise it, and ``_STREAM_END`` ends the stream.
+    Connecting starts a new message stream, so unread messages of the previous one are gone.
     """
     client = ClaudeSDKClient()
     inbox = asyncio.Queue()
     replies = iter(replies or [_answer("4", 100, 5), _answer("6", 150, 7)])
+
+    async def fake_connect(*args, **kwargs):
+        while not inbox.empty():
+            inbox.get_nowait()
+
+    async def fake_disconnect():
+        pass
 
     def send(content):
         if content == _UNSENT_PROMPT:
@@ -100,6 +108,8 @@ def _fake_client(replies=None):
                 raise msg
             yield msg
 
+    client.connect = fake_connect
+    client.disconnect = fake_disconnect
     client.query = fake_query
     client.receive_messages = fake_receive_messages
     patched_claude_sdk_init(MagicMock(), client)
@@ -344,6 +354,29 @@ async def test_turn_read_across_two_streams_is_traced_once(mock_process):
     assert turn[0].content == "What is 2 + 2?"
     assert turn[1].content[0].text == "4"
     assert turn[2].usage == {"input_tokens": 100, "output_tokens": 5}
+
+
+@pytest.mark.asyncio
+async def test_unfinished_turn_does_not_leak_into_next_connection(mock_process):
+    client, _ = _fake_client()
+
+    async with client:
+        await client.query("What is 2 + 2?")
+        stream = client.receive_response()
+        await anext(stream)
+        # Leave the stream before the ResultMessage, then disconnect mid-turn
+        await stream.aclose()
+
+    async with client:
+        await client.query("And 3 + 3?")
+        [msg async for msg in client.receive_response()]
+
+    mock_process.assert_called_once()
+    turn = mock_process.call_args.args[0]
+    assert len(turn) == 3
+    assert turn[0].content == "And 3 + 3?"
+    assert turn[1].content[0].text == "6"
+    assert turn[2].usage == {"input_tokens": 150, "output_tokens": 7}
 
 
 @pytest.mark.asyncio

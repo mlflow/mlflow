@@ -95,6 +95,16 @@ def patched_claude_sdk_init(original, self, options=None):
             pending_prompts.clear()
             turn_messages.clear()
 
+        original_connect = self.connect
+
+        async def wrapped_connect(*args, **kwargs):
+            # A new connection answers nothing sent on the previous one. A turn left
+            # unfinished at disconnect() would otherwise leak into its first trace.
+            drop_unanswered()
+            return await original_connect(*args, **kwargs)
+
+        self.connect = wrapped_connect
+
         original_receive_messages = self.receive_messages
 
         async def wrapped_receive_messages(*args, **kwargs):
