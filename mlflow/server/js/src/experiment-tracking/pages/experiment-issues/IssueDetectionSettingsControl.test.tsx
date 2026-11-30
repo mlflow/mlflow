@@ -35,11 +35,11 @@ const server = setupServer(
   }),
 );
 
-const render = () => {
+const render = (linkText?: string) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, cacheTime: 0 } } });
   return renderWithDesignSystem(
     <QueryClientProvider client={client}>
-      <IssueDetectionSettingsControl experimentId="1" />
+      <IssueDetectionSettingsControl experimentId="1" linkText={linkText} />
     </QueryClientProvider>,
   );
 };
@@ -253,6 +253,14 @@ describe('IssueDetectionSettingsControl', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Issue detection settings' }));
     expect(await screen.findByRole('textbox', { name: /Detection priorities/ })).toHaveValue(
       'Only report high severity.',
+    );
+  });
+
+  test('shows the retry action in the failed inline settings link', async () => {
+    loadFails = true;
+    render('setting detection priorities');
+    expect(await screen.findByRole('button', { name: 'Retry loading issue detection settings' })).toHaveTextContent(
+      'Retry loading issue detection settings',
     );
   });
 

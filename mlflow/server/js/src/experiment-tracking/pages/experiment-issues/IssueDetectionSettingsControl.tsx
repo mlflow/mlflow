@@ -127,6 +127,11 @@ export const IssueDetectionSettingsControl = ({ experimentId, linkText }: IssueD
     description: 'Issues page > Accessible label and tooltip for the issue detection settings button',
   });
 
+  const retryLabel = intl.formatMessage({
+    defaultMessage: 'Retry loading issue detection settings',
+    description: 'Issue detection settings > Accessible label of the button that retries a failed settings read',
+  });
+
   return (
     <>
       {loadError ? (
@@ -145,16 +150,12 @@ export const IssueDetectionSettingsControl = ({ experimentId, linkText }: IssueD
             componentId={`${COMPONENT_ID}.retry-load`}
             type={linkText ? 'link' : undefined}
             icon={linkText ? undefined : <GearIcon />}
-            aria-label={intl.formatMessage({
-              defaultMessage: 'Retry loading issue detection settings',
-              description:
-                'Issue detection settings > Accessible label of the button that retries a failed settings read',
-            })}
+            aria-label={retryLabel}
             onClick={() => {
               void refetchSettings();
             }}
           >
-            {linkText}
+            {linkText ? retryLabel : undefined}
           </Button>
         </Tooltip>
       ) : (

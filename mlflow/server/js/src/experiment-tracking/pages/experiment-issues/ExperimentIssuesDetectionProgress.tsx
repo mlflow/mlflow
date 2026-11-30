@@ -65,7 +65,7 @@ export const ExperimentIssuesDetectionProgress = ({ experimentId }: ExperimentIs
         </Typography.Text>
         <Typography.Text color="secondary">
           <FormattedMessage
-            defaultMessage="If it has stopped making progress, cancel to start a new detection."
+            defaultMessage="If it has stopped making progress, use Cancel detection in the toolbar to start a new detection."
             description="Experiment issues tab > In-progress issue detection guidance on when to cancel"
           />
         </Typography.Text>

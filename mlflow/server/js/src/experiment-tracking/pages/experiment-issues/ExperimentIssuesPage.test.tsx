@@ -884,6 +884,16 @@ describe('Experiment Issues', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Run issue detection' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
   });
+  test('links stalled submissions to run history from the empty state', async () => {
+    issues = [];
+    latestRun = { info: { run_id: 'stalled-run', status: 'RUNNING', start_time: 1 }, data: { tags: [] } };
+    renderPage();
+    expect(await screen.findByRole('link', { name: 'View run history' })).toHaveAttribute(
+      'href',
+      '/experiments/1/issues/runs',
+    );
+  });
+
   test.each(['FAILED', 'SUCCEEDED'])('keeps run history in the toolbar after an empty %s run', async (status) => {
     // A detection with no findings keeps history reachable in the normal list layout.
     issues = [];
