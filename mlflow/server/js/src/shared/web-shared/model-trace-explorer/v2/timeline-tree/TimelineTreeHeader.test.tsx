@@ -232,13 +232,13 @@ const SelectedSpanWrapper = ({ modelTrace }: { modelTrace: ModelTrace }) => (
 );
 
 describe('ModelTraceExplorerViewStateProvider refreshed selection', () => {
-  it('keeps controls and row-state consumers stable when the trace tree refreshes', () => {
+  it('keeps controls and row-state consumers stable when the trace tree refreshes', async () => {
     let renders = 0;
     const SliceReader = memo(() => {
-      useModelTraceExplorerViewControls();
-      useModelTraceExplorerSpanRowState();
+      const controls = useModelTraceExplorerViewControls();
+      const rowState = useModelTraceExplorerSpanRowState();
       renders += 1;
-      return null;
+      return <button onClick={() => rowState.setActiveTab('attributes')}>{controls.activeTab}</button>;
     });
     const Provider = ({ modelTrace }: { modelTrace: ModelTrace }) => (
       <ModelTraceExplorerPreferencesProvider>
@@ -263,6 +263,9 @@ describe('ModelTraceExplorerViewStateProvider refreshed selection', () => {
     expect(screen.getByLabelText('Selected span')).toHaveTextContent('document-qa-chain refreshed');
     expect(rendersBeforeRefresh).toBeGreaterThan(0);
     expect(renders).toBe(rendersBeforeRefresh);
+    await userEvent.click(screen.getByRole('button', { name: 'content' }));
+    expect(screen.getByRole('button', { name: 'attributes' })).toBeInTheDocument();
+    expect(renders).toBeGreaterThan(rendersBeforeRefresh);
   });
 
   it('retains the selected span by key when refreshed span data replaces the tree', () => {
