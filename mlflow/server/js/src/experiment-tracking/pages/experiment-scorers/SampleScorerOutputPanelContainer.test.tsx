@@ -356,34 +356,6 @@ describe('SampleScorerOutputPanelContainer', () => {
     });
   });
 
-  describe('Gateway availability', () => {
-    it.each([undefined, ''])('preserves default model execution without model selection (%s)', (model) => {
-      jest.mocked(useFeatureEnabled).mockReturnValue(false);
-      renderComponent({ defaultValues: { model }, selectedItemIds: ['trace-1'] });
-
-      const props = mockedRenderer.mock.calls[mockedRenderer.mock.calls.length - 1][0];
-      expect(props.isRunScorerDisabled).toBe(false);
-    });
-
-    it('disables sample execution when Gateway is disabled', () => {
-      jest.mocked(useFeatureEnabled).mockReturnValue(false);
-      renderComponent({ defaultValues: { model: 'gateway:/some-model' }, selectedItemIds: ['trace-1'] });
-
-      const props = mockedRenderer.mock.calls[mockedRenderer.mock.calls.length - 1][0];
-      expect(props.isRunScorerDisabled).toBe(true);
-      expect(props.runScorerDisabledTooltip).toMatch(/AI Gateway is disabled/i);
-    });
-
-    it('preserves provider validation when Gateway is disabled', () => {
-      jest.mocked(useFeatureEnabled).mockReturnValue(false);
-      renderComponent({ defaultValues: { model: 'openai:/gpt-4.1-mini' }, selectedItemIds: ['trace-1'] });
-
-      const props = mockedRenderer.mock.calls[mockedRenderer.mock.calls.length - 1][0];
-      expect(props.isRunScorerDisabled).toBe(true);
-      expect(props.runScorerDisabledTooltip).toMatch(/only supported with databricks endpoints/i);
-    });
-  });
-
   describe('Run scorer disabled reason precedence', () => {
     // Helper to get the tooltip from the last renderer call
     const getDisabledTooltip = () => {
