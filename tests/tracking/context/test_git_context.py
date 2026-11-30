@@ -78,13 +78,18 @@ def test_git_run_context_caching(patch_script_name):
         assert mock_repo.call_count == 3
 
 
-@pytest.fixture
-def git_repo(tmp_path):
-    repo = git.Repo.init(tmp_path, initial_branch="main")
-    tmp_path.joinpath(".gitignore").write_text(".venv/\n")
+def _init_git_repo(path, branch="main", remote_url=MOCK_REPO_URL):
+    repo = git.Repo.init(path, initial_branch=branch)
+    path.joinpath(".gitignore").write_text(".venv/\n")
     repo.index.add([".gitignore"])
     repo.index.commit("init")
-    repo.create_remote("origin", MOCK_REPO_URL)
+    repo.create_remote("origin", remote_url)
+    return repo
+
+
+@pytest.fixture
+def git_repo(tmp_path):
+    repo = _init_git_repo(tmp_path)
     launcher = tmp_path / ".venv" / "bin" / "log-run"
     launcher.parent.mkdir(parents=True)
     launcher.touch()
@@ -117,3 +122,36 @@ def test_git_run_context_not_in_context_when_main_file_and_cwd_are_ignored(git_r
     monkeypatch.chdir(bin_dir)
     monkeypatch.setattr("sys.argv", [f"{bin_dir}/log-run"])
     assert not GitRunContext().in_context()
+
+
+def test_git_run_context_prefers_main_file_repo_over_cwd(git_repo, tmp_path_factory, monkeypatch):
+    other_dir = tmp_path_factory.mktemp("other")
+    other_repo = _init_git_repo(
+        other_dir, branch="other", remote_url="https://example.com/other.git"
+    )
+    script = other_dir / "script.py"
+    script.touch()
+    monkeypatch.chdir(git_repo.working_tree_dir)
+    monkeypatch.setattr("sys.argv", [str(script)])
+    assert GitRunContext().tags() == {
+        MLFLOW_GIT_COMMIT: other_repo.head.commit.hexsha,
+        MLFLOW_GIT_BRANCH: "other",
+        MLFLOW_GIT_REPO_URL: "https://example.com/other.git",
+    }
+
+
+def test_git_run_context_does_not_need_cwd_when_main_file_resolves(git_repo, monkeypatch):
+    script = git_repo.working_tree_dir + "/script.py"
+    open(script, "w").close()
+    monkeypatch.setattr("sys.argv", [script])
+    with mock.patch("os.getcwd", side_effect=FileNotFoundError) as mock_getcwd:
+        assert GitRunContext().tags()[MLFLOW_GIT_COMMIT] == git_repo.head.commit.hexsha
+    mock_getcwd.assert_not_called()
+
+
+def test_git_run_context_not_in_context_when_main_file_ignored_and_cwd_deleted(
+    git_repo, monkeypatch
+):
+    monkeypatch.setattr("sys.argv", [f"{git_repo.working_tree_dir}/.venv/bin/log-run"])
+    with mock.patch("os.getcwd", side_effect=FileNotFoundError):
+        assert not GitRunContext().in_context()
