@@ -1250,46 +1250,18 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
     mock_completion.assert_not_called()
 
 
-@pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
-@pytest.mark.parametrize(
-    ("name", "provider", "secret_model"),
-    [
-        ("http://127.0.0.1:9999/internal", "oobabooga", None),
-        ("//127.0.0.1:9999/internal", "http:", None),
-        ("llama", "oobabooga", "oobabooga/http://127.0.0.1:9999/internal"),
-    ],
-)
 @pytest.mark.asyncio
-async def test_provider_rejects_url_model_name(operation, name, provider, secret_model):
-    # LiteLLM sends oobabooga requests to the model itself when it is a URL.
+async def test_provider_keeps_operator_configured_url_model_name():
+    # Stored endpoints are checked in _build_endpoint_config; an operator's config is trusted.
     config = chat_config()
-    config["model"]["name"] = name
-    config["model"]["config"]["litellm_provider"] = provider
-    if secret_model is not None:
-        config["model"]["config"]["litellm_auth_config"]["model"] = secret_model
-    if operation == "embeddings":
-        config["endpoint_type"] = "llm/v1/embeddings"
-    with (
-        mock.patch("litellm.acompletion") as completion,
-        mock.patch("litellm.aembedding") as embedding,
-    ):
+    config["model"]["name"] = "http://127.0.0.1:9999/internal"
+    config["model"]["config"]["litellm_provider"] = "oobabooga"
+    with mock.patch(
+        "litellm.acompletion", return_value=mock_litellm_chat_response()
+    ) as mock_completion:
         provider = LiteLLMProvider(EndpointConfig(**config))
-        messages = [{"role": "user", "content": "Hello"}]
-        if operation == "embeddings":
-            call = provider.embeddings(embeddings.RequestPayload(input="hello"))
-        elif operation == "chat_stream":
-            call = anext(provider.chat_stream(chat.RequestPayload(messages=messages)))
-        elif operation == "passthrough":
-            call = provider.passthrough(
-                PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
-            )
-        else:
-            call = provider.chat(chat.RequestPayload(messages=messages))
-        with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
-            await call
-    assert exc.value.status_code == 502
-    completion.assert_not_called()
-    embedding.assert_not_called()
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
+    assert mock_completion.call_args[1]["model"] == "oobabooga/http://127.0.0.1:9999/internal"
 
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
@@ -1417,7 +1389,6 @@ async def test_chat_passes_stored_base_url_through_when_upstream_protection_is_o
 def _prepare_litellm_kwargs(payload, auth_config, protected):
     # The kwargs policy only needs configuration, not the optional transport runtime.
     provider = LiteLLMProvider.__new__(LiteLLMProvider)
-    provider.config = EndpointConfig(**chat_config())
     provider.litellm_config = LiteLLMConfig(litellm_auth_config=auth_config)
     token = upstream_ssrf_protection.set(protected)
     try:

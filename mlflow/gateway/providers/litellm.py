@@ -14,7 +14,6 @@ from mlflow.tracing.constant import TokenUsageKey
 from mlflow.utils.validation import (
     GATEWAY_DESTINATION_KEYS,
     GATEWAY_REGION_KEYS,
-    _validate_model_identifier,
 )
 
 # Credential selectors can take precedence over configured keys or select credentials from
@@ -157,9 +156,9 @@ class LiteLLMProvider(BaseProvider):
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
           only ``api_base`` is validated on write.
-        - The model name is never a URL. LiteLLM sends some providers' requests to a model
-          that is an ``http(s)://`` URL, and rows stored before model names were validated on
-          write can still hold one.
+
+        Stored model names that are URLs are refused when the server builds database-backed
+        endpoints (``_build_endpoint_config`` in ``mlflow.server.gateway_api``).
         """
         from fastapi import HTTPException
 
@@ -169,17 +168,6 @@ class LiteLLMProvider(BaseProvider):
             upstream_protection_enabled,
         )
 
-        try:
-            _validate_model_identifier(
-                self.adapter_class._get_litellm_model_name(self.config),
-                "The endpoint's model name",
-            )
-            _validate_model_identifier(
-                (self.litellm_config.litellm_auth_config or {}).get("model"),
-                "The endpoint's secret model",
-            )
-        except MlflowException as e:
-            raise HTTPException(status_code=502, detail=e.message) from None
         if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
             raise HTTPException(
                 status_code=400,

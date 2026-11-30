@@ -243,6 +243,37 @@ def test_build_endpoint_config_litellm_default_chain_drops_vertex_credentials(ke
     assert config.model.config.litellm_auth_config == {"vertex_project": "my-project"}
 
 
+@pytest.mark.parametrize(
+    ("provider", "model_name", "secret_value"),
+    [
+        ("oobabooga", "http://127.0.0.1:9999/internal", {}),
+        ("http:", "//127.0.0.1:9999/internal", {}),
+        ("oobabooga", "llama", {"model": "oobabooga/http://127.0.0.1:9999/internal"}),
+        ("sap", "https://127.0.0.1:9999/internal", {}),
+    ],
+)
+def test_build_endpoint_config_rejects_stored_url_model_name(provider, model_name, secret_value):
+    # LiteLLM sends oobabooga requests to the model itself when it is a URL.
+    model_config = GatewayModelConfig(
+        model_definition_id="md-test",
+        provider=provider,
+        model_name=model_name,
+        secret_value={"api_key": "sk-test", **secret_value},
+    )
+    with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
+        _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.status_code == 502
+    assert "127.0.0.1" not in exc.value.detail
+
+
+@pytest.mark.parametrize("model_name", ["openai:/gpt-4o", "llama"])
+def test_build_endpoint_config_allows_plain_litellm_model_name(model_name):
+    config = _build_endpoint_config(
+        "test-ep", _make_model_config("oobabooga", model_name), EndpointType.LLM_V1_CHAT
+    )
+    assert config.model.name == model_name
+
+
 def _vertex_model_config(provider, key, value):
     return GatewayModelConfig(
         model_definition_id="md-test",

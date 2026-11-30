@@ -70,6 +70,7 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     TrafficRouteProvider,
 )
+from mlflow.gateway.providers.litellm import LiteLLMAdapter
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings, models
 from mlflow.gateway.ssrf import upstream_ssrf_protection
@@ -101,6 +102,7 @@ from mlflow.utils.validation import (
     GATEWAY_DESTINATION_KEYS,
     GATEWAY_VERTEX_CREDENTIAL_KEYS,
     _load_gateway_vertex_credentials,
+    _validate_model_identifier,
 )
 from mlflow.utils.workspace_context import get_request_workspace
 
@@ -418,7 +420,8 @@ def _build_endpoint_config(
 
     Raises:
         MlflowException: If provider configuration is invalid.
-        HTTPException: With status 502 if a stored Vertex AI service account key is invalid.
+        HTTPException: With status 502 if a stored Vertex AI service account key is invalid,
+            or if a stored model routed through LiteLLM is a URL.
     """
     provider_name = model_config.provider
     if not is_provider_allowed(provider_name):
@@ -621,8 +624,7 @@ def _build_endpoint_config(
         provider_config = LiteLLMConfig(**litellm_config)
         model_config.provider = Provider.LITELLM
 
-    # Build and return EndpointConfig
-    return EndpointConfig(
+    endpoint_config = EndpointConfig(
         name=endpoint_name,
         endpoint_type=endpoint_type,
         model={
@@ -631,6 +633,21 @@ def _build_endpoint_config(
             "config": provider_config.model_dump(),
         },
     )
+    if isinstance(provider_config, LiteLLMConfig):
+        # LiteLLM sends some providers' requests to a model that is an http(s):// URL, and rows
+        # stored before model names were validated on write can still hold one.
+        try:
+            _validate_model_identifier(
+                LiteLLMAdapter._get_litellm_model_name(endpoint_config),
+                "The endpoint's model name",
+            )
+            _validate_model_identifier(
+                (provider_config.litellm_auth_config or {}).get("model"),
+                "The endpoint's secret model",
+            )
+        except MlflowException as e:
+            raise HTTPException(status_code=502, detail=e.message) from None
+    return endpoint_config
 
 
 def _create_provider(
