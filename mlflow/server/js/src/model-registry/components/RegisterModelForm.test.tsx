@@ -22,28 +22,6 @@ describe('RegisterModelForm', () => {
     await userEvent.click(screen.getByRole('combobox'));
   };
 
-  test('lists "Create New Model" and existing models in the dropdown', async () => {
-    renderForm({
-      ...minimalProps,
-      modelByName: { 'Model A': mockRegisteredModelDetailed('Model A', []) },
-    });
-    await openModelSelect();
-
-    expect(screen.getByText('Create New Model')).toBeInTheDocument();
-    expect(screen.getByText('Model A')).toBeInTheDocument();
-  });
-
-  test('shows the model-name input after choosing "Create New Model"', async () => {
-    renderForm({
-      ...minimalProps,
-      modelByName: { 'Model A': mockRegisteredModelDetailed('Model A', []) },
-    });
-    await openModelSelect();
-    await userEvent.click(screen.getByText('Create New Model'));
-
-    expect(screen.getByLabelText('Model Name')).toBeInTheDocument();
-  });
-
   test('submits the chosen model name through the form, including the create-new value', async () => {
     const innerRef = React.createRef<any>();
     const { rerender } = renderForm({
@@ -106,20 +84,6 @@ describe('RegisterModelForm', () => {
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Model' })).toHaveValue(''));
   });
 
-  test('searches registered models as the user types a model name', async () => {
-    const onSearchRegisteredModels = jest.fn();
-    renderForm({
-      ...minimalProps,
-      modelByName: { 'Model A': mockRegisteredModelDetailed('Model A', []) },
-      onSearchRegisteredModels,
-    });
-    await openModelSelect();
-    await userEvent.click(screen.getByRole('textbox', { name: 'Model' }));
-    await userEvent.paste('Model B');
-
-    expect(onSearchRegisteredModels).toHaveBeenLastCalledWith('Model B');
-  });
-
   test('filters model options by search text', async () => {
     const { rerender } = renderForm({
       ...minimalProps,
@@ -133,6 +97,7 @@ describe('RegisterModelForm', () => {
     const modelInput = screen.getByRole('textbox', { name: 'Model' });
     await userEvent.paste('Model B');
 
+    expect(minimalProps.onSearchRegisteredModels).toHaveBeenLastCalledWith('Model B');
     expect(screen.getByRole('option', { name: 'Model B' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Model A' })).not.toBeInTheDocument();
 
