@@ -1645,6 +1645,59 @@ def test_validate_scorer_destination_options_accepts_model_names(model):
 
 
 @pytest.mark.parametrize(
+    "inference_params",
+    [
+        {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "r",
+                    "schema": {
+                        "type": "object",
+                        "examples": [{"model": "https://huggingface.co/org/model"}],
+                    },
+                },
+            }
+        },
+        {
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "lookup",
+                        "parameters": {"type": "object", "default": {"model": "http://h/x"}},
+                    },
+                }
+            ]
+        },
+    ],
+)
+def test_validate_scorer_destination_options_ignores_models_in_json_schemas(inference_params):
+    # Schema data is request content, not the model the judge calls.
+    _validate_scorer_destination_options({
+        "name": "j",
+        "instructions_judge_pydantic_data": {
+            "model": "openai:/gpt-4o",
+            "inference_params": inference_params,
+        },
+    })
+
+
+def test_validate_scorer_destination_options_rejects_url_model_next_to_json_schema():
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options({
+            "name": "j",
+            "instructions_judge_pydantic_data": {
+                "model": "openai:/gpt-4o",
+                "inference_params": {
+                    "response_format": {"type": "json_object"},
+                    "model": "oobabooga/http://127.0.0.1/x",
+                },
+            },
+        })
+
+
+@pytest.mark.parametrize(
     ("make_scorer", "field"),
     [
         (

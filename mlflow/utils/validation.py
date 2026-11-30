@@ -1469,22 +1469,22 @@ def _find_destination_keys(value: Any) -> set[str]:
 def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, Any]]:
     """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``.
 
-    Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts.
+    Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts and
+    does not look inside JSON schemas (``_JSON_SCHEMA_OPTION_KEYS``).
     """
     if isinstance(value, dict):
         for key, nested in value.items():
             if key in keys:
                 yield key, nested
-            yield from _iter_key_values(nested, keys)
+            if key not in _JSON_SCHEMA_OPTION_KEYS:
+                yield from _iter_key_values(nested, keys)
     elif isinstance(value, list):
         for nested in value:
-            if (
-                isinstance(nested, list)
-                and len(nested) == 2
-                and isinstance(nested[0], str)
-                and nested[0] in keys
-            ):
-                yield nested[0], nested[1]
+            if isinstance(nested, list) and len(nested) == 2 and isinstance(nested[0], str):
+                if nested[0] in keys:
+                    yield nested[0], nested[1]
+                if nested[0] in _JSON_SCHEMA_OPTION_KEYS:
+                    continue
             yield from _iter_key_values(nested, keys)
 
 
