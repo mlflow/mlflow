@@ -531,24 +531,28 @@ def test_publish_pr_update(
         assert replies == earlier_replies == closures == []
 
 
-@pytest.mark.parametrize(
-    ("reviewer", "rerequested"), [("maintainer", True), ("mlflow-review[bot]", False)]
-)
-def test_publish_rerequests_review(
+@pytest.mark.parametrize("with_patch", [False, True])
+@pytest.mark.parametrize("verify", [False, True])
+def test_publish_requests_another_review(
     cli: ModuleType,
     metadata_context: Path,
     monkeypatch: pytest.MonkeyPatch,
-    reviewer: str,
-    rerequested: bool,
+    verify: bool,
+    with_patch: bool,
 ) -> None:
+    reviewer = cli.VERIFY if verify else "maintainer"
     out_dir = metadata_context.parent
     result = {"responses": {"PRRT_1": {"status": "resolved", "body": "Answered."}}}
     (out_dir / "publish.json").write_text(json.dumps(result))
+    if with_patch:
+        (out_dir / "fix.patch").touch()
     context = json.loads(metadata_context.read_text())
     context["timeline"][0]["author"] = reviewer
     metadata_context.write_text(json.dumps(context))
     repo = "mlflow/mlflow"
     endpoint = f"repos/{repo}/pulls/1"
+    issue_comments = f"repos/{repo}/issues/1/comments"
+    new_head = "0123456789abcdef0123456789abcdef01234567"
     pr = {
         **context["pr"],
         "state": "open",
@@ -576,19 +580,33 @@ def test_publish_rerequests_review(
             return {"users": []}
         return None
 
+    def update_branch(*args: Any) -> str:
+        pr["head"]["sha"] = new_head
+        return new_head
+
     api = Mock(side_effect=github_api)
     monkeypatch.setattr(cli, "api", api)
+    monkeypatch.setattr(cli, "git", Mock(return_value="staged-tree"))
+    monkeypatch.setattr(cli, "update_branch", Mock(side_effect=update_branch))
     monkeypatch.setattr(cli, "fetch_timeline", Mock(return_value=context["timeline"]))
 
     cli.publish(repo, "1", "12", metadata_context, out_dir)
 
+    review_requests = [entry for entry in api.call_args_list if entry.args[0] == issue_comments]
     rerequests = [
         entry
         for entry in api.call_args_list
         if entry.args[0] == f"{endpoint}/requested_reviewers/rerequest"
     ]
-    assert len(rerequests) == int(rerequested)
-    if rerequested:
+    if with_patch:
+        assert len(review_requests) == 1
+        assert review_requests[0].kwargs["data"]["body"].startswith("/review\n")
+    else:
+        assert review_requests == []
+    if verify:
+        assert rerequests == []
+    else:
+        assert len(rerequests) == 1
         assert rerequests[0].kwargs["data"] == {"reviewers": [reviewer]}
 
 
