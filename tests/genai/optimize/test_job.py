@@ -322,6 +322,9 @@ def test_optimize_prompts_job_has_metadata():
 
 def test_optimize_prompts_job_calls():
     mock_dataset = mock.MagicMock()
+    mock_dataset.to_df.return_value = pd.DataFrame({
+        "inputs": [{"question": "What is AI?"}, {"question": "What is ML?"}]
+    })
 
     mock_prompt = mock.MagicMock()
     mock_prompt.model_config = {"provider": "openai", "model_name": "gpt-4o"}
