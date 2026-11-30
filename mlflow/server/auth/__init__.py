@@ -23,7 +23,7 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import Any, Awaitable, Callable, Literal
@@ -1783,8 +1783,7 @@ def validate_can_create_prompt_optimization_job():
     # The handler logs the dataset as an input of the new run and the worker reads its records,
     # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
     if dataset_id := message.config.dataset_id:
-        experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
-        return bool(experiment_ids) and all(p.can_read for p in permissions)
+        return _can_read_dataset(dataset_id, username)
     return True
 
 
@@ -5795,20 +5794,27 @@ def _dataset_experiment_permissions():
     )
 
 
-def _experiment_permissions_for_dataset(dataset_id: str, username: str):
+def _experiment_permissions_for_dataset(
+    dataset_id: str, username: str
+) -> tuple[list[str], Iterator[Permission]]:
     try:
         experiment_ids = _get_tracking_store().get_dataset_experiment_ids(dataset_id)
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return [], []
+            return [], iter(())
         raise
     # A generator, so `all(...)` stops looking up grants at the first experiment that denies.
     return experiment_ids, (_get_experiment_permission(eid, username) for eid in experiment_ids)
 
 
-def validate_can_read_dataset():
-    experiment_ids, permissions = _dataset_experiment_permissions()
+def _can_read_dataset(dataset_id: str, username: str) -> bool:
+    # Read on every linked experiment is required; a missing or unlinked dataset is denied.
+    experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
     return bool(experiment_ids) and all(p.can_read for p in permissions)
+
+
+def validate_can_read_dataset():
+    return _can_read_dataset(_get_request_param("dataset_id"), authenticate_request().username)
 
 
 def validate_can_update_dataset():
