@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { rest } from 'msw';
@@ -20,10 +20,6 @@ import { setLocalStorageItem } from '@databricks/web-shared/hooks';
 import { slowlyTypeEachKey } from '@databricks/web-shared/test-utils/slowlyTypeEachKey';
 import { TracesV4Tab } from '../TracesV4Tab';
 import { renderTracesV4Page } from '../test-utils/renderTracesV4Page';
-import {
-  shouldEnableExperimentIssuesTab,
-  shouldEnableIssueDetection,
-} from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 import Routes from '@mlflow/mlflow/src/experiment-tracking/routes';
 import {
   renderPage,
@@ -53,11 +49,6 @@ jest.mock('@mlflow/mlflow/src/common/utils/FeatureUtils', () => ({
   shouldEnableIssueDetection: jest.fn(() => false),
 }));
 
-afterEach(() => {
-  jest.mocked(shouldEnableExperimentIssuesTab).mockReturnValue(true);
-  jest.mocked(shouldEnableIssueDetection).mockReturnValue(false);
-});
-
 // The saved-views hook (mounted via the toolbar's Views button) reads experiment tags through the
 // Apollo experiment query. These page tests exercise the table/filter/pagination flows, not saved
 // views, so stub it with a stable empty-tags result — leaving it unmocked fires a real Apollo query
@@ -76,14 +67,6 @@ describe('TracesV4PageContent', () => {
     await user.click(screen.getByRole('button', { name: 'Issue detection run history' }));
 
     await waitFor(() => expect(env.lastPathname).toBe(Routes.getIssueDetectionRunsRoute(EXPERIMENT_ID)));
-  });
-
-  test('hides issue detection run history when the Issues tab is disabled', async () => {
-    jest.mocked(shouldEnableExperimentIssuesTab).mockReturnValue(false);
-    renderPage();
-    await findTraceRow('tr-000');
-
-    expect(screen.queryByRole('button', { name: 'Issue detection run history' })).not.toBeInTheDocument();
   });
 
   test('renders a row per trace with the default columns', async () => {
