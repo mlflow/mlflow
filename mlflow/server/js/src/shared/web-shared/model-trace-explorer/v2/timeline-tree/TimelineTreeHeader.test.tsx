@@ -2,7 +2,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import { act, screen } from '@testing-library/react';
 import { render } from '@databricks/web-shared/test-utils/render';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
@@ -15,6 +15,8 @@ import {
 } from '../ModelTraceExplorerPreferencesContext';
 import {
   ModelTraceExplorerViewStateProvider,
+  useModelTraceExplorerViewControls,
+  useModelTraceExplorerSpanRowState,
   useModelTraceExplorerViewState,
 } from '../ModelTraceExplorerViewStateContext';
 import { TEST_SPAN_FILTER_STATE } from './TimelineTree.test-utils';
@@ -230,6 +232,39 @@ const SelectedSpanWrapper = ({ modelTrace }: { modelTrace: ModelTrace }) => (
 );
 
 describe('ModelTraceExplorerViewStateProvider refreshed selection', () => {
+  it('keeps controls and row-state consumers stable when the trace tree refreshes', () => {
+    let renders = 0;
+    const SliceReader = memo(() => {
+      useModelTraceExplorerViewControls();
+      useModelTraceExplorerSpanRowState();
+      renders += 1;
+      return null;
+    });
+    const Provider = ({ modelTrace }: { modelTrace: ModelTrace }) => (
+      <ModelTraceExplorerPreferencesProvider>
+        <ModelTraceExplorerViewStateProvider modelTrace={modelTrace} assessmentsPaneEnabled={false}>
+          <SliceReader />
+          <SelectedSpanReader />
+        </ModelTraceExplorerViewStateProvider>
+      </ModelTraceExplorerPreferencesProvider>
+    );
+    const { rerender } = render(<Provider modelTrace={MOCK_TRACE} />);
+    const rendersBeforeRefresh = renders;
+
+    rerender(
+      <Provider
+        modelTrace={{
+          ...MOCK_TRACE,
+          data: { spans: MOCK_TRACE.data.spans.map((span) => ({ ...span, name: `${span.name} refreshed` })) },
+        }}
+      />,
+    );
+
+    expect(screen.getByLabelText('Selected span')).toHaveTextContent('document-qa-chain refreshed');
+    expect(rendersBeforeRefresh).toBeGreaterThan(0);
+    expect(renders).toBe(rendersBeforeRefresh);
+  });
+
   it('retains the selected span by key when refreshed span data replaces the tree', () => {
     const { rerender } = render(<SelectedSpanWrapper modelTrace={MOCK_TRACE} />);
     expect(screen.getByLabelText('Selected span')).toHaveTextContent('document-qa-chain');
