@@ -21,7 +21,7 @@ import os
 import shlex
 import sys
 import traceback
-from functools import wraps
+from functools import partial, wraps
 from typing import Any, NamedTuple
 
 from mlflow.environment_variables import (
@@ -186,17 +186,14 @@ def infer_and_parse_data(data, schema: Schema = None):
         )
 
 
-_CSV_TRUE_VALUES = {"True", "TRUE", "true"}
-_CSV_FALSE_VALUES = {"False", "FALSE", "false"}
-
-
 def _parse_csv_bool_value(value):
     if not isinstance(value, str):
         # A blank cell, which `read_csv` reads as NaN
         return value
-    if value in _CSV_TRUE_VALUES:
+    # Match case-insensitively, as `read_csv` with a bool dtype does
+    if value.lower() == "true":
         return True
-    if value in _CSV_FALSE_VALUES:
+    if value.lower() == "false":
         return False
     # `read_csv` with a bool dtype also accepts numeric 1 and 0, such as `1` or `0.0`
     try:
@@ -217,6 +214,35 @@ def _parse_csv_bool_column(column):
     return values.astype(bool)
 
 
+def _cast_csv_numeric_column(column, dtype):
+    """
+    Cast a column whose dtype `read_csv` inferred to a numeric schema dtype. Passing the dtype to
+    `read_csv` instead silently wraps out-of-range integers and rounds whole numbers too large
+    for a float, so check that the dtype can represent every value exactly before casting.
+    Columns of any other kind, such as decimals for an integer dtype, are left to schema
+    enforcement, which rejects them.
+    """
+    import numpy as np
+
+    if column.dtype.kind in "iu":
+        if dtype.kind == "f":
+            # Every integer up to 2 ** (mantissa bits + 1) has an exact float representation
+            high = 2 ** (np.finfo(dtype).nmant + 1)
+            low = -high
+        else:
+            low = int(np.iinfo(dtype).min)
+            high = int(np.iinfo(dtype).max)
+        if not column.empty and (int(column.min()) < low or int(column.max()) > high):
+            raise ValueError(
+                f"Column {column.name!r} has values that {dtype} cannot represent exactly. "
+                f"Values must be between {low} and {high}"
+            )
+        return column.astype(dtype)
+    if column.dtype.kind == "f" and dtype.kind == "f":
+        return column.astype(dtype)
+    return column
+
+
 def parse_csv_input(csv_input, schema: Schema = None):
     """
     Args:
@@ -232,11 +258,18 @@ def parse_csv_input(csv_input, schema: Schema = None):
         elif schema.is_tensor_spec():
             # Tensor-based schemas have no pandas dtypes. Schema enforcement casts named inputs
             # and single columns, but checks a multi-column frame for an unnamed input without
-            # casting, so read numeric columns with that input's dtype here
+            # casting, so convert its columns to that input's dtype here
             dtype = schema.numpy_types()[0]
-            if not schema.has_input_names() and dtype.kind in "biuf":
-                return pd.read_csv(csv_input, dtype=dtype)
-            return pd.read_csv(csv_input)
+            if schema.has_input_names() or dtype.kind not in "biuf":
+                return pd.read_csv(csv_input)
+            df = pd.read_csv(csv_input, dtype=str if dtype.kind == "b" else None)
+            for name in df.columns:
+                df[name] = (
+                    _parse_csv_bool_column(df[name])
+                    if dtype.kind == "b"
+                    else _cast_csv_numeric_column(df[name], dtype)
+                )
+            return df
         else:
             # Only primitive types map to pandas dtypes. Leave other columns, such as Array,
             # Object, and AnyType, to pandas inference and schema enforcement
@@ -245,34 +278,39 @@ def parse_csv_input(csv_input, schema: Schema = None):
                 for name, spec in zip(schema.input_names(), schema.inputs)
                 if isinstance(spec.type, DataType)
             }
-            # `read_csv` rejects datetime dtypes, so read those columns as strings and convert
-            # them afterwards with `astype`, the conversion schema enforcement applies to string
-            # columns. Unlike `pd.to_datetime` on the JSON path, it parses each value separately,
-            # so a column can mix formats such as `2024-01-01 10:00:00` and `2024-01-03T00:00:00`.
-            # `read_csv` with a bool dtype rejects blank cells, so boolean columns are also read
-            # as strings and converted by `_parse_csv_bool_column`
+            # Only string columns are typed by `read_csv`. The others are converted afterwards:
+            # - `read_csv` rejects datetime dtypes, so datetime columns are read as strings and
+            #   converted with `astype`, the conversion schema enforcement applies to string
+            #   columns. Unlike `pd.to_datetime` on the JSON path, it parses each value
+            #   separately, so a column can mix formats such as `2024-01-01 10:00:00` and
+            #   `2024-01-03T00:00:00`.
+            # - `read_csv` with a bool dtype rejects blank cells, so boolean columns are read as
+            #   strings and converted by `_parse_csv_bool_column`.
+            # - Numeric columns are inferred and range-checked by `_cast_csv_numeric_column`.
             datetime_dtype = DataType.datetime.to_pandas()
             bool_dtype = DataType.boolean.to_pandas()
-            string_read_columns = {
-                name: dtype
-                for name, dtype in dtypes.items()
-                if dtype in (datetime_dtype, bool_dtype)
-            }
-            for name in string_read_columns:
-                dtypes[name] = str
-            df = pd.read_csv(csv_input, dtype=dtypes)
-            for name, dtype in string_read_columns.items():
+            read_dtypes = {}
+            converters = {}
+            for name, dtype in dtypes.items():
+                if dtype == datetime_dtype:
+                    read_dtypes[name] = str
+                    converters[name] = lambda column: column.astype(datetime_dtype)
+                elif dtype == bool_dtype:
+                    read_dtypes[name] = str
+                    converters[name] = _parse_csv_bool_column
+                elif getattr(dtype, "kind", None) in ("i", "u", "f"):
+                    converters[name] = partial(_cast_csv_numeric_column, dtype=dtype)
+                else:
+                    read_dtypes[name] = dtype
+            df = pd.read_csv(csv_input, dtype=read_dtypes)
+            for name, convert in converters.items():
                 # Unnamed schemas key `dtypes` by column position, while CSV labels are strings
                 if not schema.has_input_names():
                     if name >= len(df.columns):
                         continue
                     name = df.columns[name]
                 if name in df.columns:
-                    df[name] = (
-                        df[name].astype(datetime_dtype)
-                        if dtype == datetime_dtype
-                        else _parse_csv_bool_column(df[name])
-                    )
+                    df[name] = convert(df[name])
             return df
     except Exception as e:
         _handle_serving_error(
