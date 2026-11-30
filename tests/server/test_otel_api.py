@@ -394,29 +394,37 @@ def _post_spans_with_limit(monkeypatch, num_spans, max_spans):
         span.span_id = (i + 1).to_bytes(8, "big")
         span.name = f"span-{i}"
 
-    response = _make_test_client().post(
-        OTLP_TRACES_PATH,
-        content=request.SerializeToString(),
-        headers={
-            "Content-Type": "application/x-protobuf",
-            "X-MLflow-Experiment-Id": "42",
-        },
-    )
-    return response, mock_store
+    with mock.patch("mlflow.server.otel_api._logger.warning") as mock_warning:
+        response = _make_test_client().post(
+            OTLP_TRACES_PATH,
+            content=request.SerializeToString(),
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-MLflow-Experiment-Id": "42",
+            },
+        )
+    return response, mock_store, mock_warning
 
 
 def test_otlp_rejects_request_over_span_limit(monkeypatch):
-    response, mock_store = _post_spans_with_limit(monkeypatch, num_spans=4, max_spans=3)
+    response, mock_store, mock_warning = _post_spans_with_limit(
+        monkeypatch, num_spans=4, max_spans=3
+    )
 
     assert response.status_code == 413
     assert MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name in response.json()["detail"]
     mock_store.log_spans_async.assert_not_called()
+    mock_warning.assert_called_once()
+    assert mock_warning.call_args.args[2:] == (4, 3, MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name)
 
 
 def test_otlp_accepts_request_at_span_limit(monkeypatch):
-    response, mock_store = _post_spans_with_limit(monkeypatch, num_spans=3, max_spans=3)
+    response, mock_store, mock_warning = _post_spans_with_limit(
+        monkeypatch, num_spans=3, max_spans=3
+    )
 
     assert response.status_code == 200
+    mock_warning.assert_not_called()
     mock_store.log_spans_async.assert_awaited_once()
     assert len(mock_store.log_spans_async.call_args.args[1]) == 3
 

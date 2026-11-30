@@ -233,6 +233,15 @@ async def export_traces(
             for scope_span in resource_span.scope_spans
         )
         if num_spans > max_spans:
+            # OTel exporters don't print response bodies, so log the rejection server-side.
+            _logger.warning(
+                "Rejecting OTLP trace export request to %s: it contains %d spans, which exceeds "
+                "the maximum of %d spans per request set by %s.",
+                OTLP_TRACES_PATH,
+                num_spans,
+                max_spans,
+                MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name,
+            )
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail=(
