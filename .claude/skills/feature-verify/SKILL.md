@@ -1,6 +1,6 @@
 ---
 name: feature-verify
-description: Prove a change to MLflow works by driving the affected features the way a user does, using the maintained feature map, then post the evidence on the PR for reviewers to rate. Use before saying a user-facing change is done, or when asked to verify a PR or branch in the running app.
+description: Prove a change to MLflow works by driving the affected features the way a user does, using the maintained feature map, then post the evidence on the PR for reviewers to judge. Use before saying a user-facing change is done, or when asked to verify a PR or branch in the running app.
 ---
 
 # Verify a change through the feature map
@@ -89,5 +89,5 @@ uv run .claude/skills/feature-verify/scripts/report.py post \
   --report "$tmp_dir/out/report.json" --pr <number>
 ```
 
-Collaborators rate the comment with 👍 or 👎, and maintenance reads its learnings, so report
-only what you observed.
+The comment asks reviewers for a verdict, `/verification good` or `/verification bad <reason>`,
+and maintenance reads its learnings and bad verdicts, so report only what you observed.

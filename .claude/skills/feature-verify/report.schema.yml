@@ -2,8 +2,8 @@ $schema: https://json-schema.org/draft/2020-12/schema
 title: Feature verification report
 description: |
   Write the report as a JSON object matching this schema. report.py renders it as one PR
-  comment, which collaborators rate with reactions. Report only what you observed while driving
-  MLflow. Avoid @-mentions.
+  comment, which reviewers answer with a /verification good or bad verdict. Report only what you
+  observed while driving MLflow. Avoid @-mentions.
 type: object
 additionalProperties: false
 required:

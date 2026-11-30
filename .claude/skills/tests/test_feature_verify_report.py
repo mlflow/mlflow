@@ -123,6 +123,7 @@ def test_render_includes_checks_gaps_learnings_and_marker(report: ModuleType) ->
     assert "- ❌ `unmapped`: GET /ajax-api/2.0/mlflow/runs/search" in body
     assert "- Dark theme" in body
     assert "- `unmapped`: Map the runs search endpoint." in body
+    assert "/verification good\n/verification bad <what's wrong or missing>\n" in body
     marker = json.dumps({"head": HEAD, "features": ["search-runs"]})
     assert body.endswith(f"<!-- feature-verify-report:v1 {marker} -->\n")
 

@@ -27,6 +27,8 @@ import feature_map
 SCHEMA = Path(__file__).resolve().parents[1] / "report.schema.yml"
 # The feedback job finds reports by this marker, so keep it stable across report versions.
 MARKER = "feature-verify-report:v1"
+# Reviewers reply with this command to record a verdict on the report.
+VERDICT_COMMAND = "/verification"
 STATUS_ICONS = {"pass": "✅", "fail": "❌", "inconclusive": "⚠️"}
 # GitHub rejects comments longer than 65,536 characters.
 MAX_COMMENT_LENGTH = 60_000
@@ -115,7 +117,12 @@ def render(report: dict[str, Any]) -> str:
         lines += ["", "</details>", ""]
 
     lines += [
-        "React 👍 if this proof convinces you the change works, or 👎 if it doesn't.",
+        "**Reviewers:** is this proof convincing? Reply with one of:",
+        "",
+        "```text",
+        f"{VERDICT_COMMAND} good",
+        f"{VERDICT_COMMAND} bad <what's wrong or missing>",
+        "```",
         "",
         f"<!-- {MARKER} {json.dumps({'head': head, 'features': features})} -->",
     ]
