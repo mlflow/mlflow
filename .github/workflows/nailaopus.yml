@@ -249,7 +249,7 @@ jobs:
           # This revision replaces the custom review engine with Claude Code
           # Sonnet 5.5 + Codex Sol and frozen 2025 memory. The installer
           # below belongs to the same pinned implementation.
-          ref: 949e472dba25a1d70e45351ee3f6033c11393b80
+          ref: b9724b886aa78d92e84879adf8160a80e2696cb2
           sparse-checkout: |
             nailaopus
           path: internal
@@ -269,9 +269,11 @@ jobs:
           rg --version
 
       - uses: ./mlflow/.github/actions/setup-node
+        with:
+          node-version: "24"
 
-      - name: Install native review CLIs
-        run: bash internal/nailaopus/scripts/install_native_reviewers.sh
+      - name: Install reviewers
+        run: bash internal/nailaopus/scripts/install_reviewers.sh
 
       - name: Parse review flags
         id: flags
