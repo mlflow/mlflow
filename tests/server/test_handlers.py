@@ -9497,6 +9497,7 @@ def test_create_experiment_trusts_workspace_artifact_root(
 ):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
     monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_tracking_store.artifact_root_uri = "s3://bucket/root"
     mock_tracking_store.create_experiment.return_value = "1"
     mock_get_request_message.return_value = CreateExperiment(
         name="exp", artifact_location=artifact_location
@@ -9512,7 +9513,43 @@ def test_create_experiment_trusts_workspace_artifact_root(
         response = _create_experiment()
 
     assert response.status_code == status_code
-    workspace_store.resolve_artifact_root.assert_called_once_with(None, "team")
+    workspace_store.resolve_artifact_root.assert_called_once_with("s3://bucket/root", "team")
+    if status_code == 200:
+        mock_tracking_store.create_experiment.assert_called_once_with("exp", artifact_location, [])
+    else:
+        mock_tracking_store.create_experiment.assert_not_called()
+
+
+def test_create_experiment_trusts_tracking_store_artifact_root(
+    mock_get_request_message, mock_tracking_store
+):
+    mock_tracking_store.artifact_root_uri = "s3://store-bucket/root"
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location="s3://store-bucket/root/1"
+    )
+
+    assert _create_experiment().status_code == 200
+    mock_tracking_store.create_experiment.assert_called_once_with(
+        "exp", "s3://store-bucket/root/1", []
+    )
+
+
+@pytest.mark.parametrize("env_var", [ARTIFACT_ROOT_ENV_VAR, ARTIFACTS_DESTINATION_ENV_VAR])
+def test_create_experiment_does_not_treat_scheme_less_root_as_scheme_allowlist(
+    mock_get_request_message, mock_tracking_store, monkeypatch, env_var
+):
+    monkeypatch.setenv(env_var, "s3")
+    mock_tracking_store.artifact_root_uri = "s3"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location="s3://any-bucket/x"
+    )
+
+    response = _create_experiment()
+
+    assert response.status_code == 400
+    assert MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_experiment.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -9533,7 +9570,15 @@ def test_create_experiment_decodes_abfss_location_before_root_check(
         name="exp", artifact_location=artifact_location
     )
 
-    assert _create_experiment().status_code == status_code
+    response = _create_experiment()
+
+    assert response.status_code == status_code
+    if status_code == 200:
+        mock_tracking_store.create_experiment.assert_called_once_with("exp", artifact_location, [])
+    else:
+        message = json.loads(response.get_data())["message"]
+        assert MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name in message
+        mock_tracking_store.create_experiment.assert_not_called()
 
 
 @pytest.mark.parametrize("artifact_location", ["runs:/abc/artifacts", "RUNS:/abc/artifacts"])
@@ -9616,6 +9661,12 @@ def test_create_presigned_upload_url_refuses_object_store_location_outside_serve
 
     assert response.status_code == 400
     mock_get_repo.assert_not_called()
+    if field == "run_id":
+        mock_tracking_store.get_run.assert_called_once_with(value)
+        mock_tracking_store.get_logged_model.assert_not_called()
+    else:
+        mock_tracking_store.get_logged_model.assert_called_once_with(value)
+        mock_tracking_store.get_run.assert_not_called()
 
 
 def test_get_model_version_artifact_handler_refuses_source_on_foreign_host():

@@ -372,6 +372,7 @@ from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
 )
+from mlflow.server.constants import ARTIFACT_ROOT_ENV_VAR, ARTIFACTS_DESTINATION_ENV_VAR
 from mlflow.server.validation import _validate_content_type
 from mlflow.server.workspace_helpers import (
     _get_workspace_store,
@@ -1610,14 +1611,20 @@ def _is_location_under_root(uri: str, root: str) -> bool:
 
 
 def _get_trusted_artifact_roots() -> list[str]:
-    from mlflow.server.constants import ARTIFACT_ROOT_ENV_VAR, ARTIFACTS_DESTINATION_ENV_VAR
-
-    roots = [os.environ.get(ARTIFACT_ROOT_ENV_VAR), os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR)]
+    default_root = getattr(_get_tracking_store(), "artifact_root_uri", None)
+    roots = [
+        os.environ.get(ARTIFACT_ROOT_ENV_VAR),
+        os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR),
+        default_root,
+    ]
     if MLFLOW_ENABLE_WORKSPACES.get() and (workspace := workspace_context.get_request_workspace()):
-        workspace_root, _ = _get_workspace_store().resolve_artifact_root(None, workspace)
+        workspace_root, _ = _get_workspace_store().resolve_artifact_root(default_root, workspace)
         roots.append(workspace_root)
-    roots.extend(MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.get())
-    return [root for root in roots if root]
+    # Only an explicit allowlist entry may grant a whole scheme; a scheme-less configured root
+    # (such as a local directory named "s3") is a local path, not permission for every bucket.
+    roots = [root for root in roots if root and "://" in root]
+    roots.extend(root for root in MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.get() if root)
+    return roots
 
 
 def _validate_server_object_store_location(uri: str) -> None:
