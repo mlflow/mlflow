@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import os
 import random
@@ -364,15 +365,14 @@ def test_scoring_server_responds_to_invalid_parquet_input_with_error_code(
     [
         ("", pyfunc_scoring_server.CONTENT_TYPE_CSV),
         ("not parquet", pyfunc_scoring_server.CONTENT_TYPE_PARQUET),
-        (pd.DataFrame(np.array(range(10))), pyfunc_scoring_server.CONTENT_TYPE_JSON),
     ],
 )
-def test_scoring_server_logs_traceback_instead_of_returning_it(
+def test_scoring_server_logs_parse_error_as_warning(
     sklearn_model, model_path, data, content_type, caplog
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
 
-    with caplog.at_level("ERROR", logger=pyfunc_scoring_server.__name__):
+    with caplog.at_level("INFO", logger=pyfunc_scoring_server.__name__):
         response = score_model_in_process(
             model_uri=os.path.abspath(model_path), data=data, content_type=content_type
         )
@@ -380,10 +380,48 @@ def test_scoring_server_logs_traceback_instead_of_returning_it(
     assert response.status_code == 400
     assert "Traceback" not in response.text
     assert "stack_trace" not in response.json()
+    records = [r for r in caplog.records if r.name == pyfunc_scoring_server.__name__]
     assert any(
-        record.name == pyfunc_scoring_server.__name__ and record.exc_info
+        r.levelname == "WARNING" and "Failed to parse input" in r.getMessage() for r in records
+    )
+    assert not any(r.levelno >= logging.ERROR or r.exc_info for r in records)
+
+
+def test_scoring_server_logs_predict_error_traceback_instead_of_returning_it(
+    sklearn_model, model_path, caplog
+):
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+
+    with caplog.at_level("ERROR", logger=pyfunc_scoring_server.__name__):
+        response = score_model_in_process(
+            model_uri=os.path.abspath(model_path),
+            data=pd.DataFrame(np.array(range(10))),
+            content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
+        )
+
+    assert response.status_code == 400
+    assert "Traceback" not in response.text
+    response_json = response.json()
+    assert "stack_trace" not in response_json
+    assert "Encountered an unexpected error (ValueError)" in response_json["message"]
+    assert any(
+        record.name == pyfunc_scoring_server.__name__
+        and record.levelname == "ERROR"
+        and record.exc_info
         for record in caplog.records
     )
+
+
+def test_drain_server_output_consumes_all_lines(caplog):
+    server_stdout = BytesIO(b"line 1\n" + b"x" * 100_000 + b"\nline 3\n")
+
+    with caplog.at_level("DEBUG", logger=mlflow.pyfunc.__name__):
+        mlflow.pyfunc._drain_server_output(server_stdout)
+
+    assert server_stdout.read() == b""
+    messages = [r.getMessage() for r in caplog.records if r.name == mlflow.pyfunc.__name__]
+    assert messages[0] == "[model server] line 1"
+    assert messages[-1] == "[model server] line 3"
 
 
 def test_scoring_server_successfully_evaluates_correct_dataframes_with_pandas_records_orientation(
