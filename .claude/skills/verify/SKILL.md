@@ -62,21 +62,20 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ### Review angles
 
-- **Changed behavior.** Read each hunk in its enclosing function to find inputs, states, or
-  timing that produce a wrong result.
-- **Removed guarantees.** Identify cases handled by deleted or replaced code and check whether
-  the new implementation still covers them.
-- **Callers and contracts.** Trace assumptions about inputs, results, errors, and ordering
-  through callers and callees, including wrapper forwarding and the instance receiving the call.
-- **Reuse.** Name an existing implementation that handles the same cases and explain what
-  duplication it would remove.
-- **Simplification.** Show how to remove redundant state, repeated branches, or dead code
-  while preserving behavior.
-- **Efficiency.** Identify avoidable computation, I/O, sequential waits, or time spent holding
-  a resource, and explain how to reduce the cost.
+- **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
+  give a wrong result, and cases the old code handled that the new code misses.
+- **Callers and compatibility.** Trace assumptions about inputs, results, errors, and ordering
+  through callers, callees, and wrappers. Check that public APIs, REST payloads, persisted
+  data, and older clients still work.
+- **Missing changes.** Find code the PR should have changed but didn't: sibling implementations
+  (another store, flavor, or client) and docs or tests describing the old behavior. Cite the
+  changed line each should mirror.
+- **Code quality.** Find code an existing implementation already covers, redundant state,
+  repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
+  Say how to remove each.
 - **Repository style.** Check the changed files against the applicable style skills in
-  `$trusted_checkout/.claude/skills/`, such as `python-style` or `github-actions-style`.
-  Cite the rule and suggest a fix for each violation. If no style skill applies, say so.
+  `$trusted_checkout/.claude/skills/`, such as `python-style`. Cite the rule and a fix for each
+  violation, or say that no style skill applies.
 
 ### Launch the finders
 
