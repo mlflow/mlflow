@@ -376,9 +376,6 @@ def test_requestor():
         mock.patch("time.time", return_value=13579),
         source_name_patch,
         source_type_patch,
-        mock.patch(
-            "mlflow.tracking.context.git_context.GitRunContext.in_context", return_value=False
-        ),
     ):
         with mlflow.start_run(experiment_id="43", run_name=run_name):
             cr_body = message_to_json(

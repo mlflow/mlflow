@@ -247,12 +247,7 @@ def test_log_batch():
     params = [Param(key=key, value=value) for key, value in expected_params.items()]
     tags = [RunTag(key=key, value=value) for key, value in exact_expected_tags.items()]
 
-    with (
-        mock.patch(
-            "mlflow.tracking.context.git_context.GitRunContext.in_context", return_value=False
-        ),
-        start_run() as active_run,
-    ):
+    with start_run() as active_run:
         run_id = active_run.info.run_id
         MlflowClient().log_batch(run_id=run_id, metrics=metrics, params=params, tags=tags)
     client = tracking.MlflowClient()
@@ -434,12 +429,7 @@ def test_set_tags():
         MLFLOW_SOURCE_TYPE,
         MLFLOW_RUN_NAME,
     }
-    with (
-        mock.patch(
-            "mlflow.tracking.context.git_context.GitRunContext.in_context", return_value=False
-        ),
-        start_run() as active_run,
-    ):
+    with start_run() as active_run:
         run_id = active_run.info.run_id
         mlflow.set_tags(exact_expected_tags)
     finished_run = tracking.MlflowClient().get_run(run_id)

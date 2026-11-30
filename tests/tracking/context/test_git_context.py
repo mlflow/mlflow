@@ -16,6 +16,13 @@ MOCK_BRANCH_NAME = "feature/test"
 MOCK_REPO_URL = "git@github.com:mlflow/mlflow.git"
 
 
+@pytest.fixture(autouse=True)
+def disable_git_run_context():
+    # Overrides the fixture of the same name in tests/conftest.py so that these tests exercise
+    # the real git resolution.
+    return
+
+
 @pytest.fixture
 def patch_script_name():
     patch_sys_argv = mock.patch("sys.argv", [MOCK_SCRIPT_NAME])

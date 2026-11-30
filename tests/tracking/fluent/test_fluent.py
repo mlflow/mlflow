@@ -784,9 +784,6 @@ def test_start_run_with_parent():
         create_run_patch,
         user_patch,
         source_name_patch,
-        mock.patch(
-            "mlflow.tracking.context.git_context.GitRunContext.in_context", return_value=False
-        ),
     ):
         active_run = start_run(experiment_id=mock_experiment_id, nested=True)
         MlflowClient.create_run.assert_called_once_with(

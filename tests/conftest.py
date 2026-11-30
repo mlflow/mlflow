@@ -887,6 +887,16 @@ def tracking_uri_mock(db_uri: str, request: pytest.FixtureRequest) -> Iterator[s
         yield None
 
 
+@pytest.fixture(autouse=not IS_TRACING_SDK_ONLY)
+def disable_git_run_context(monkeypatch):
+    """
+    Keep run tags independent of whether pytest's working directory is inside a git repository.
+    ``GitRunContext`` falls back to the working directory, so without this, tests that compare
+    run tags would pick up the commit of the repository they are run from.
+    """
+    monkeypatch.setattr("mlflow.tracking.context.git_context._resolve_git_info", lambda: {})
+
+
 @pytest.fixture(autouse=True)
 def disable_workspace_mode_by_default(monkeypatch):
     """
