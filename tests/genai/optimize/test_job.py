@@ -47,6 +47,69 @@ def test_create_gepa_optimizer_missing_reflection_model():
         _create_optimizer("gepa", config)
 
 
+def test_create_gepa_optimizer_allowed_gepa_kwargs():
+    gepa_kwargs = {
+        "candidate_selection_strategy": "current_best",
+        "reflection_minibatch_size": 5,
+        "use_merge": True,
+        "seed": 42,
+        "reflection_lm_kwargs": {"temperature": 0.2},
+    }
+    config = {"reflection_model": "openai:/gpt-4o", "gepa_kwargs": gepa_kwargs}
+    optimizer = _create_optimizer("gepa", config)
+    assert optimizer.gepa_kwargs == gepa_kwargs
+
+
+@pytest.mark.parametrize(
+    "key", ["run_dir", "use_cloudpickle", "use_wandb", "mlflow_tracking_uri", "unknown_option"]
+)
+def test_create_gepa_optimizer_rejects_unsupported_gepa_kwargs(key):
+    config = {"reflection_model": "openai:/gpt-4o", "gepa_kwargs": {key: "x"}}
+    with pytest.raises(MlflowException, match=f"Unsupported gepa_kwargs: \\['{key}'\\]"):
+        _create_optimizer("gepa", config)
+
+
+@pytest.mark.parametrize("gepa_kwargs", [["run_dir", "/tmp"], "run_dir"])
+def test_create_gepa_optimizer_rejects_non_dict_gepa_kwargs(gepa_kwargs):
+    config = {"reflection_model": "openai:/gpt-4o", "gepa_kwargs": gepa_kwargs}
+    with pytest.raises(MlflowException, match="gepa_kwargs must be a JSON object"):
+        _create_optimizer("gepa", config)
+
+
+@pytest.mark.parametrize(
+    "reflection_lm_kwargs",
+    [
+        {"api_base": "http://localhost:1234"},
+        {"extra": {"base_url": "http://localhost:1234"}},
+    ],
+)
+def test_create_gepa_optimizer_rejects_reflection_lm_destination_keys(reflection_lm_kwargs):
+    config = {
+        "reflection_model": "openai:/gpt-4o",
+        "gepa_kwargs": {"reflection_lm_kwargs": reflection_lm_kwargs},
+    }
+    with pytest.raises(MlflowException, match="reflection_lm_kwargs must not contain"):
+        _create_optimizer("gepa", config)
+
+
+def test_create_gepa_optimizer_rejects_reflection_lm_region_path():
+    config = {
+        "reflection_model": "openai:/gpt-4o",
+        "gepa_kwargs": {"reflection_lm_kwargs": {"aws_region_name": "evil.example/x"}},
+    }
+    with pytest.raises(MlflowException, match="aws_region_name"):
+        _create_optimizer("gepa", config)
+
+
+def test_create_gepa_optimizer_rejects_non_dict_reflection_lm_kwargs():
+    config = {
+        "reflection_model": "openai:/gpt-4o",
+        "gepa_kwargs": {"reflection_lm_kwargs": [["api_base", "http://localhost:1234"]]},
+    }
+    with pytest.raises(MlflowException, match="reflection_lm_kwargs must be a JSON object"):
+        _create_optimizer("gepa", config)
+
+
 def test_create_metaprompt_optimizer_success():
     config = {"reflection_model": "openai:/gpt-4o", "guidelines": "Be concise"}
     optimizer = _create_optimizer("metaprompt", config)

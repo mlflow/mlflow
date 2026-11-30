@@ -29,6 +29,9 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
+    _find_destination_keys,
+    _validate_gateway_region_keys,
+    _validate_gateway_vertex_credentials,
     _validate_judge_inference_params,
     _validate_third_party_scorer_data,
 )
@@ -59,6 +62,62 @@ def _validate_dataset_inputs(df: Any) -> None:
     # records into scored output strings instead of failing the job.
     for inputs in df.get("inputs", []):
         _validate_no_format_options(inputs)
+
+
+# `gepa.optimize` options a job may set. Others, such as `run_dir` (gepa unpickles saved state
+# from it), the experiment tracker settings and `use_cloudpickle`, are not accepted from a job.
+_ALLOWED_JOB_GEPA_KWARGS = frozenset({
+    "acceptance_criterion",
+    "batch_sampler",
+    "cache_evaluation",
+    "candidate_selection_strategy",
+    "frontier_type",
+    "max_merge_invocations",
+    "max_reflection_cost",
+    "merge_val_overlap_floor",
+    "module_selector",
+    "perfect_score",
+    "raise_on_exception",
+    "reflection_lm_kwargs",
+    "reflection_minibatch_size",
+    "reflection_prompt_template",
+    "seed",
+    "skip_perfect_score",
+    "track_best_outputs",
+    "use_merge",
+    "val_evaluation_policy",
+})
+
+
+def _validate_job_gepa_kwargs(gepa_kwargs: Any) -> None:
+    if gepa_kwargs is None:
+        return
+    if not isinstance(gepa_kwargs, dict):
+        raise MlflowException.invalid_parameter_value(
+            f"gepa_kwargs must be a JSON object, got {type(gepa_kwargs).__name__}."
+        )
+    if unsupported := sorted(set(gepa_kwargs) - _ALLOWED_JOB_GEPA_KWARGS):
+        raise MlflowException.invalid_parameter_value(
+            f"Unsupported gepa_kwargs: {unsupported}. Supported keys for prompt optimization "
+            f"jobs: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
+        )
+    lm_kwargs = gepa_kwargs.get("reflection_lm_kwargs")
+    if lm_kwargs is not None and not isinstance(lm_kwargs, dict):
+        raise MlflowException.invalid_parameter_value(
+            "gepa_kwargs.reflection_lm_kwargs must be a JSON object, "
+            f"got {type(lm_kwargs).__name__}."
+        )
+    # The reflection LM client applies these options as given, like judge `inference_params`.
+    if found := sorted(_find_destination_keys(lm_kwargs)):
+        raise MlflowException.invalid_parameter_value(
+            f"gepa_kwargs.reflection_lm_kwargs must not contain {', '.join(map(repr, found))}: "
+            "these options choose where the reflection model's requests are sent. Use a "
+            "gateway endpoint ('gateway:/<name>') or the provider's environment variables instead."
+        )
+    _validate_gateway_region_keys(lm_kwargs, "gepa_kwargs.reflection_lm_kwargs")
+    _validate_gateway_vertex_credentials(
+        lm_kwargs, "gepa_kwargs.reflection_lm_kwargs", allow_file=False
+    )
 
 
 class OptimizerType(str, Enum):
@@ -154,6 +213,7 @@ def _create_optimizer(
                 "Missing required optimizer configuration: 'reflection_model' must be specified "
                 "in optimizer_config for the GEPA optimizer (e.g., 'openai:/gpt-4o')."
             )
+        _validate_job_gepa_kwargs(config.get("gepa_kwargs"))
         return GepaPromptOptimizer(
             reflection_model=reflection_model,
             max_metric_calls=config.get("max_metric_calls", 100),
