@@ -257,6 +257,7 @@ const DetectionRunsContent = ({ experimentId }: { experimentId: string }) => {
     params.delete(SELECTED_ISSUE_SPAN_ID_PARAM);
     params.delete(SELECTED_EVALUATION_ID_PARAM);
     params.set(ISSUE_DETECTION_RUN_PARAM, runId);
+    params.set('issueStatus', 'all');
     return {
       pathname: Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Issues),
       search: params.toString(),

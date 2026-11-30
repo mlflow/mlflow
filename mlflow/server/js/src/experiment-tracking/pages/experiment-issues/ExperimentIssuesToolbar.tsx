@@ -102,6 +102,11 @@ const STATUS_DIMENSION_LABEL = defineMessage({
   description: 'Experiment issues tab > Status dimension name in an active filter chip',
 });
 
+const RUN_DIMENSION_LABEL = defineMessage({
+  defaultMessage: 'Run',
+  description: 'Experiment issues tab > Originating detection run filter dimension',
+});
+
 /** The filter button and its popover of severity, category and status selections. */
 export const ExperimentIssuesFilterControl = ({
   controls,
@@ -555,10 +560,7 @@ export const ExperimentIssuesFilterChips = ({ controls }: { controls: Experiment
       {detectionRunId &&
         chip({
           componentId: `${COMPONENT_ID}.chip.detection-run`,
-          dimension: defineMessage({
-            defaultMessage: 'Run',
-            description: 'Experiment issues tab > Originating detection run filter dimension',
-          }),
+          dimension: RUN_DIMENSION_LABEL,
           value: detectionRunId,
           onClose: clearDetectionRun,
         })}
