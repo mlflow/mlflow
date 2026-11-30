@@ -907,7 +907,7 @@ def test_evaluate_logs_store_error_when_predict_fn_also_fails(server_config, cap
     with mock.patch(
         "mlflow.tracing.client.TracingClient.get_trace",
         side_effect=MlflowException("The request result is too large to return."),
-    ):
+    ) as mock_get_trace:
         mlflow.genai.evaluate(
             predict_fn=predict_fn,
             data=[{"inputs": {"question": "What is MLflow?"}}],
@@ -916,6 +916,7 @@ def test_evaluate_logs_store_error_when_predict_fn_also_fails(server_config, cap
 
     assert len(trace_ids) == 2
     trace_id = trace_ids[-1]
+    mock_get_trace.assert_called_once_with(trace_id)
     assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
     assert "The request result is too large to return." in caplog.text
     assert "predict exploded" in caplog.text
