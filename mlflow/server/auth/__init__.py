@@ -4136,9 +4136,14 @@ def validate_can_invoke_issue_detection():
     Issue detection creates a run in the request's experiment and, when ``secret_id`` is
     given, decrypts that gateway secret into the job environment. Require UPDATE on the
     experiment and USE on the secret, mirroring model-definition creation. The run it
-    creates puts this on the same create shape as ``validate_can_create_run``.
+    creates puts this on the same create shape as ``validate_can_create_run``. Its job reads the
+    requested traces straight from the store, so a trace DENY refuses the request, as it does
+    for invoking a scorer.
     """
-    if not _authorize_create_in_experiment(_get_request_param("experiment_id"), RESOURCE_TYPE_RUN):
+    trace = Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)
+    if not _authorize_create_in_experiment(
+        _get_request_param("experiment_id"), RESOURCE_TYPE_RUN, [trace]
+    ):
         return False
     body = request.get_json(silent=True)
     secret_id = body.get("secret_id") if isinstance(body, dict) else None
@@ -4188,8 +4193,9 @@ def validate_can_invoke_genai_evaluate():
     # The job runs every registered scorer the request names, so a DENY on one vetoes the
     # request, as for invoking a registered scorer. Unlike invoke, inline scorers get no
     # scorer-version check here: the UI sends only inline scorers, and adding that veto would
-    # newly deny those requests.
-    extra = []
+    # newly deny those requests. The job reads the requested traces straight from the store, so a
+    # trace DENY vetoes the request too.
+    extra = [Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)]
     for name in dict.fromkeys(names):
         scorer = (RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name))
         extra.append(Requirement(*scorer, ACTION_NOT_DENIED))

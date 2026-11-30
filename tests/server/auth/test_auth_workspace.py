@@ -3862,11 +3862,19 @@ def test_alternate_run_creation_paths_carry_the_run_veto(
         assert getattr(auth_module, validator)() is not run_denied
 
 
+@pytest.mark.parametrize(
+    ("path", "validator", "extra_body"),
+    [
+        ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
+        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
+        (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
+    ],
+)
 @pytest.mark.parametrize("trace_denied", [True, False])
-def test_detect_issues_carries_the_trace_veto(
-    workspace_permission_setup, monkeypatch, trace_denied
+def test_trace_reading_jobs_carry_the_trace_veto(
+    workspace_permission_setup, monkeypatch, path, validator, extra_body, trace_denied
 ):
-    # Detection's job reads the experiment's traces from the store, so a trace DENY refuses it.
+    # These jobs read the experiment's traces from the store, so a trace DENY refuses them.
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
@@ -3875,11 +3883,9 @@ def test_detect_issues_carries_the_trace_veto(
     if trace_denied:
         rows.append(("trace", "*", DENY.name))
     _grant(store, username, "team-a", rows)
-    body = {"experiment_id": "exp-2", "model": "gateway:/e"}
-    with auth_module.app.test_request_context(
-        "/api/3.0/mlflow/issues/detect", method="POST", json=body
-    ):
-        assert auth_module.validate_can_detect_issues() is not trace_denied
+    body = {"experiment_id": "exp-2", **extra_body}
+    with auth_module.app.test_request_context(path, method="POST", json=body):
+        assert getattr(auth_module, validator)() is not trace_denied
 
 
 @pytest.mark.parametrize(
