@@ -539,16 +539,17 @@ prod_models = mlflow.search_runs(
 
 MLflow automatically sets several system tags to capture execution context:
 
-| Tag                        | Description                              | When Set               |
-| -------------------------- | ---------------------------------------- | ---------------------- |
-| `mlflow.source.name`       | Source file or notebook name             | Always                 |
-| `mlflow.source.type`       | Source type (NOTEBOOK, JOB, LOCAL, etc.) | Always                 |
-| `mlflow.user`              | User who created the run                 | Always                 |
-| `mlflow.source.git.commit` | Git commit hash                          | When run from git repo |
-| `mlflow.source.git.branch` | Git branch name                          | MLflow Projects only   |
-| `mlflow.parentRunId`       | Parent run ID for nested runs            | Child runs only        |
-| `mlflow.docker.image.name` | Docker image used                        | Docker environments    |
-| `mlflow.note.content`      | **User-editable** description            | Manual only            |
+| Tag                         | Description                              | When Set                             |
+| --------------------------- | ---------------------------------------- | ------------------------------------ |
+| `mlflow.source.name`        | Source file or notebook name             | Always                               |
+| `mlflow.source.type`        | Source type (NOTEBOOK, JOB, LOCAL, etc.) | Always                               |
+| `mlflow.user`               | User who created the run                 | Always                               |
+| `mlflow.source.git.commit`  | Git commit hash                          | When run from git repo               |
+| `mlflow.source.git.branch`  | Git branch name                          | When run from git repo on a branch   |
+| `mlflow.source.git.repoURL` | URL of the git repository's first remote | When run from git repo with a remote |
+| `mlflow.parentRunId`        | Parent run ID for nested runs            | Child runs only                      |
+| `mlflow.docker.image.name`  | Docker image used                        | Docker environments                  |
+| `mlflow.note.content`       | **User-editable** description            | Manual only                          |
 
 :::tip[pro-tip]
 Use `mlflow.note.content` to document experiment insights, hypotheses, or results directly in the MLflow UI. This tag appears in a dedicated Notes section on the run page.
