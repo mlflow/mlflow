@@ -82,6 +82,12 @@ encodes integer values as strings under `intValue`; `stringValue: "3"` is a stri
 attribute and is rejected as a skill version.
 
 Workspace, name, and an integer version from 1 through 2147483647 are required.
+Names and organizations follow the same syntax rules as `span.link_skill()`, even
+for unregistered skills. Names allow up to 64 lowercase ASCII letters and digits,
+with single hyphens between alphanumeric groups. Organizations additionally allow
+single periods between groups, also up to 64 characters. These checks do not query
+the registry.
+
 Organization defaults to `""`, and role defaults to `activation`; `usage` is also
 accepted. String coordinates cannot contain NUL characters. Invalid or incomplete
 declarations warn and skip the link while the trace and valid links in the same

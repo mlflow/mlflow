@@ -8,6 +8,7 @@ from mlflow.store.entities.span_skill_link import (
     _validate_span_skill_links,
 )
 from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.utils.validation import _validate_organization_name, _validate_skill_name
 
 _logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ def extract_span_skill_links(span: Span) -> list[SpanSkillLink]:
             ),
         )
         _validate_span_skill_links(span.trace_id, [link])
+        _validate_skill_name(link.skill_name)
+        _validate_organization_name(link.skill_organization)
     except (MlflowException, TypeError, ValueError) as e:
         _logger.warning(
             "Ignoring invalid skill attributes on span %s of trace %s: %s",

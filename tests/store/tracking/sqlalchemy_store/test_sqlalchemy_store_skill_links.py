@@ -46,7 +46,9 @@ async def test_log_spans_materializes_skill_links(store, is_async):
         create_test_span("tr-first", span_id=1, attributes=_attributes()),
         create_test_span("tr-first", span_id=2, attributes=_attributes(role="usage")),
         create_test_span(
-            "tr-second", span_id=3, attributes=_attributes(name="another", organization="acme")
+            "tr-second",
+            span_id=3,
+            attributes=_attributes(name="another", organization="acme.ai-tools"),
         ),
     ]
 
@@ -62,7 +64,7 @@ async def test_log_spans_materializes_skill_links(store, is_async):
     expected = {
         ("tr-first", spans[0].span_id, "shared", "", "code-review", 3, "activation"),
         ("tr-first", spans[1].span_id, "shared", "", "code-review", 3, "usage"),
-        ("tr-second", spans[2].span_id, "shared", "acme", "another", 3, "activation"),
+        ("tr-second", spans[2].span_id, "shared", "acme.ai-tools", "another", 3, "activation"),
     }
     assert _links(store).keys() == expected
     assert len(store.get_trace("tr-first").data.spans) == 2
@@ -81,6 +83,10 @@ async def test_log_spans_materializes_skill_links(store, is_async):
         ("name", ""),
         ("name", ["code-review"]),
         ("name", "n" * 129),
+        pytest.param("name", "n" * 65, id="registry-name-length"),
+        pytest.param("name", "Code-Review", id="registry-name-uppercase"),
+        pytest.param("name", "code review", id="registry-name-whitespace"),
+        pytest.param("name", "review-🤖", id="registry-name-emoji"),
         pytest.param("name", "code\x00review", id="nul-name"),
         ("version", None),
         ("version", "3"),
@@ -93,6 +99,10 @@ async def test_log_spans_materializes_skill_links(store, is_async):
         ("organization", None),
         ("organization", 1),
         ("organization", "o" * 65),
+        pytest.param("organization", "Acme", id="registry-organization-uppercase"),
+        pytest.param("organization", "acme team", id="registry-organization-whitespace"),
+        pytest.param("organization", "acme🤖", id="registry-organization-emoji"),
+        pytest.param("organization", "acme..ai", id="registry-organization-periods"),
         pytest.param("organization", "ac\x00me", id="nul-organization"),
         ("role", None),
         ("role", ""),
@@ -266,13 +276,18 @@ def test_sdk_link_skill_persists_through_normal_export(store, monkeypatch):
         }
 
 
-@pytest.mark.parametrize("version", [1, MAX_SKILL_VERSION])
-def test_log_spans_accepts_skill_version_boundaries(store, version):
+@pytest.mark.parametrize(
+    ("version", "name", "organization"),
+    [(1, "a", ""), (MAX_SKILL_VERSION, "n" * 64, "o" * 64)],
+)
+def test_log_spans_accepts_skill_identity_boundaries(store, version, name, organization):
     experiment_id = store.create_experiment("skill-version-boundaries")
-    span = create_test_span("tr-boundary", attributes=_attributes(version=version))
+    span = create_test_span(
+        "tr-boundary", attributes=_attributes(version=version, name=name, organization=organization)
+    )
 
     store.log_spans(experiment_id, [span])
 
     assert _links(store).keys() == {
-        (span.trace_id, span.span_id, "shared", "", "code-review", version, "activation")
+        (span.trace_id, span.span_id, "shared", organization, name, version, "activation")
     }

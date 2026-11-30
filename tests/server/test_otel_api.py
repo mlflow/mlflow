@@ -1289,6 +1289,8 @@ def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, 
         pytest.param({"workspace": "sha\x00red"}, id="nul-workspace"),
         pytest.param({"organization": "ac\x00me"}, id="nul-organization"),
         pytest.param({"name": "code\x00review"}, id="nul-name"),
+        pytest.param({"name": "Code-Review"}, id="registry-name"),
+        pytest.param({"organization": "Acme"}, id="registry-organization"),
     ],
 )
 def test_otlp_skill_failures_preserve_ingestion(
