@@ -173,9 +173,7 @@ const HighlightedText = ({
   const { theme } = useDesignSystemTheme();
   const highlightBackgroundColor =
     highlightTone === 'error'
-      ? theme.isDarkMode
-        ? theme.colors.red800
-        : theme.colors.red200
+      ? theme.colors.backgroundDanger
       : highlightTone === 'success'
         ? theme.isDarkMode
           ? theme.colors.green800
@@ -389,7 +387,7 @@ const IssueEvidenceStep = ({
           ...(mono
             ? {
                 backgroundColor: theme.colors.backgroundSecondary,
-                borderRadius: theme.borders.borderRadiusSm + theme.spacing.xs / 2,
+                borderRadius: theme.borders.borderRadiusSm,
                 padding: `${theme.spacing.sm}px ${theme.spacing.sm + theme.spacing.xs / 2}px`,
               }
             : {}),
