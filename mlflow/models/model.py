@@ -917,10 +917,6 @@ class Model:
                 prompts=prompts,
             )
             flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
-            # `save_model` calls `load_model` to infer the model requirements, which may result in
-            # __pycache__ directories being created in the model directory.
-            for pycache in Path(local_path).rglob("__pycache__"):
-                shutil.rmtree(pycache, ignore_errors=True)
 
             if is_in_databricks_runtime():
                 _copy_model_metadata_for_uc_sharing(local_path, flavor)
@@ -995,6 +991,11 @@ class Model:
                 client = mlflow.MlflowClient()
                 for prompt in prompts:
                     client.link_prompt_version_to_run(run_id, prompt)
+
+            # `save_model` and the serving input validation load the model, which may result in
+            # __pycache__ directories being created in the model directory.
+            for pycache in Path(local_path).rglob("__pycache__"):
+                shutil.rmtree(pycache, ignore_errors=True)
 
             mlflow.tracking.fluent.log_artifacts(local_path, mlflow_model.artifact_path, run_id)
 
@@ -1226,10 +1227,6 @@ class Model:
                     model_id=model.model_id,
                 )
                 flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
-                # `save_model` calls `load_model` to infer the model requirements, which may result
-                # in __pycache__ directories being created in the model directory.
-                for pycache in Path(local_path).rglob("__pycache__"):
-                    shutil.rmtree(pycache, ignore_errors=True)
 
                 if is_in_databricks_runtime():
                     _copy_model_metadata_for_uc_sharing(local_path, flavor)
@@ -1304,6 +1301,11 @@ class Model:
                     mlflow_model.env_vars = env_vars
                     # mlflow_model is updated, rewrite the MLmodel file
                     mlflow_model.save(os.path.join(local_path, MLMODEL_FILE_NAME))
+
+                # `save_model` and the serving input validation load the model, which may result
+                # in __pycache__ directories being created in the model directory.
+                for pycache in Path(local_path).rglob("__pycache__"):
+                    shutil.rmtree(pycache, ignore_errors=True)
 
                 client.log_model_artifacts(model.model_id, local_path)
                 # If the model was previously identified as external, delete the tag because
