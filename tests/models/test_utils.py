@@ -25,6 +25,7 @@ from mlflow.models.utils import (
     _enforce_object,
     _enforce_property,
     _flatten_nested_params,
+    _load_model_code_path,
     _validate_and_get_model_code_path,
     _validate_model_code_from_notebook,
     get_model_version_from_model_uri,
@@ -706,3 +707,11 @@ def test_enforce_schema_with_missing_and_extra_columns(monkeypatch):
         MlflowException, match=r"Input schema validation failed.*extra inputs provided"
     ):
         _enforce_schema(input_data, schema)
+
+
+def test_load_model_code_path_without_set_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(mlflow.models.model, "__mlflow_model__", None)
+    code_path = tmp_path / "no_set_model.py"
+    code_path.write_text("x = 1\n")
+    with pytest.raises(MlflowException, match=r"within the code file .+no_set_model\.py\.$"):
+        _load_model_code_path(str(code_path), None)
