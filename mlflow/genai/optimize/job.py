@@ -89,6 +89,19 @@ _ALLOWED_JOB_GEPA_KWARGS = frozenset({
 })
 
 
+# LLM client kwargs and request headers that carry secrets. A job must not set them, since its
+# optimizer config is logged as a readable run parameter.
+_JOB_LLM_SECRET_KEYS = frozenset({"api_key", "azure_ad_token", "azure_password", "client_secret"})
+_JOB_LLM_AUTH_HEADERS = frozenset({
+    "api-key",
+    "authorization",
+    "x-api-key",
+    "x-goog-api-key",
+    "x-mlflow-authorization",
+    "x-portkey-api-key",
+})
+
+
 def _validate_job_llm_kwargs(params: Any, field_name: str) -> None:
     _validate_llm_client_kwargs(
         params,
@@ -108,11 +121,16 @@ def _validate_job_llm_kwargs(params: Any, field_name: str) -> None:
     # The worker runs with the server's credentials, and the job's optimizer config is logged
     # as a run parameter that anyone who can read the run can see.
     credential_keys = {
-        key for key, _ in _iter_key_values(params, GATEWAY_CREDENTIAL_KEYS | {"api_key"})
+        key for key, _ in _iter_key_values(params, GATEWAY_CREDENTIAL_KEYS | _JOB_LLM_SECRET_KEYS)
     }
-    for _, headers in _iter_key_values(params, frozenset({"extra_headers"})):
-        if isinstance(headers, dict):
-            credential_keys.update(key for key in headers if key.lower() == "authorization")
+    for header_field, headers in _iter_key_values(params, frozenset({"extra_headers", "headers"})):
+        if headers is None:
+            continue
+        if not isinstance(headers, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{field_name}.{header_field} must be a JSON object, got {type(headers).__name__}."
+            )
+        credential_keys.update(key for key in headers if key.lower() in _JOB_LLM_AUTH_HEADERS)
     if found := sorted(credential_keys):
         raise MlflowException.invalid_parameter_value(
             f"{field_name} must not contain {', '.join(map(repr, found))}: provider "

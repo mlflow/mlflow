@@ -175,6 +175,12 @@ def test_create_gepa_optimizer_rejects_reflection_lm_vertex_credentials_token_ur
         ({"extra_body": {"model": "other-endpoint"}}, "must not contain 'model'"),
         ({"api_key": "sk-test"}, "must not contain 'api_key'"),
         ({"extra_headers": {"authorization": "Bearer x"}}, "must not contain 'authorization'"),
+        ({"headers": {"X-Api-Key": "sk-test"}}, "must not contain 'X-Api-Key'"),
+        ({"extra_body": {"extra_headers": {"api-key": "x"}}}, "must not contain 'api-key'"),
+        ({"extra_headers": [["Authorization", "Bearer x"]]}, "extra_headers must be a JSON object"),
+        ({"azure_ad_token": "token"}, "must not contain 'azure_ad_token'"),
+        ({"client_secret": "secret"}, "must not contain 'client_secret'"),
+        ({"azure_password": "password"}, "must not contain 'azure_password'"),
         (
             {
                 "vertex_credentials": json.dumps({
@@ -220,6 +226,13 @@ def test_create_metaprompt_optimizer_allowed_lm_kwargs():
     assert optimizer.lm_kwargs == {"temperature": 0.2}
 
 
+def test_create_metaprompt_optimizer_allows_non_auth_headers():
+    lm_kwargs = {"extra_headers": {"X-Request-Id": "abc"}, "headers": None}
+    config = {"reflection_model": "openai:/gpt-4o", "lm_kwargs": lm_kwargs}
+    optimizer = _create_optimizer("metaprompt", config)
+    assert optimizer.lm_kwargs == lm_kwargs
+
+
 @pytest.mark.parametrize(
     ("lm_kwargs", "match"),
     [
@@ -232,6 +245,9 @@ def test_create_metaprompt_optimizer_allowed_lm_kwargs():
         ({"extra_body": {"model": "other-endpoint"}}, "lm_kwargs must not contain 'model'"),
         ({"api_key": "sk-test"}, "lm_kwargs must not contain 'api_key'"),
         ({"extra_headers": {"Authorization": "Bearer x"}}, "must not contain 'Authorization'"),
+        ({"headers": {"x-goog-api-key": "x"}}, "must not contain 'x-goog-api-key'"),
+        ({"headers": "Authorization: Bearer x"}, "lm_kwargs.headers must be a JSON object"),
+        ({"azure_ad_token": "token"}, "lm_kwargs must not contain 'azure_ad_token'"),
     ],
 )
 def test_create_metaprompt_optimizer_rejects_lm_kwargs(lm_kwargs, match):
