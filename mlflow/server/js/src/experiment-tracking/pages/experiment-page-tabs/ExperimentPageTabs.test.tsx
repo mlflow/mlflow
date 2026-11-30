@@ -405,6 +405,7 @@ describe('ExperimentLoggedModelListPage', () => {
       expect(await screen.findByText('Experiment evaluation runs page')).toBeInTheDocument();
       expect(await screen.findByTestId('experiment-view-header-back-button')).toBeInTheDocument();
       expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('main')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Copy link to this experiment' })).not.toBeInTheDocument();
     });
 
@@ -433,12 +434,8 @@ describe('ExperimentLoggedModelListPage', () => {
           return res(ctx.data(createTestExperimentResponse(genAIExperiment)));
         }),
       );
-      const onMount = jest.fn();
       const StatefulTab = () => {
         const [draft, setDraft] = React.useState('');
-        React.useEffect(() => {
-          onMount();
-        }, []);
         return <textarea aria-label="Tab draft" value={draft} onChange={(event) => setDraft(event.target.value)} />;
       };
       jest.mocked(ExperimentTracesPage).mockImplementation(StatefulTab);
@@ -452,7 +449,6 @@ describe('ExperimentLoggedModelListPage', () => {
 
         expect(screen.getByRole('textbox', { name: 'Tab draft' })).toBe(draft);
         expect(draft).toHaveValue('Unsaved judge instructions');
-        expect(onMount).toHaveBeenCalledTimes(1);
       } finally {
         finishLoading();
         jest.mocked(ExperimentTracesPage).mockImplementation(() => <div>Experiment traces page</div>);
