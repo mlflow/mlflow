@@ -3,6 +3,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+from anyio import ClosedResourceError
 from claude_agent_sdk import ClaudeSDKClient
 from claude_agent_sdk.types import (
     AssistantMessage,
@@ -76,13 +77,17 @@ def _fake_client(replies=None):
 
     The n-th prompt sent is answered with ``replies[n]``, a list of messages to emit. An
     exception in that list makes the message stream raise it, and ``_STREAM_END`` ends the stream.
-    Connecting starts a new message stream, so unread messages of the previous one are gone.
+    Connecting starts a new message stream: unread messages of the previous one are gone, and
+    reading a stream opened on the previous connection raises ``ClosedResourceError``.
     """
     client = ClaudeSDKClient()
     inbox = asyncio.Queue()
     replies = iter(replies or [_answer("4", 100, 5), _answer("6", 150, 7)])
+    connections = 0
 
     async def fake_connect(*args, **kwargs):
+        nonlocal connections
+        connections += 1
         while not inbox.empty():
             inbox.get_nowait()
 
@@ -103,7 +108,13 @@ def _fake_client(replies=None):
                 send(item["message"]["content"])
 
     async def fake_receive_messages():
-        while (msg := await inbox.get()) is not _STREAM_END:
+        connection = connections
+        while True:
+            if connection != connections:
+                raise ClosedResourceError("connection closed")
+            msg = await inbox.get()
+            if msg is _STREAM_END:
+                return
             if isinstance(msg, Exception):
                 raise msg
             yield msg
@@ -369,6 +380,30 @@ async def test_unfinished_turn_does_not_leak_into_next_connection(mock_process):
 
     async with client:
         await client.query("And 3 + 3?")
+        [msg async for msg in client.receive_response()]
+
+    mock_process.assert_called_once()
+    turn = mock_process.call_args.args[0]
+    assert len(turn) == 3
+    assert turn[0].content == "And 3 + 3?"
+    assert turn[1].content[0].text == "6"
+    assert turn[2].usage == {"input_tokens": 150, "output_tokens": 7}
+
+
+@pytest.mark.asyncio
+async def test_stream_of_previous_connection_keeps_next_connection_prompt(mock_process):
+    client, _ = _fake_client()
+
+    async with client:
+        await client.query("What is 2 + 2?")
+        old_stream = client.receive_response()
+        await anext(old_stream)
+
+    async with client:
+        await client.query("And 3 + 3?")
+        # Reading the previous connection's stream fails, which must not drop the new prompt
+        with pytest.raises(ClosedResourceError, match="connection closed"):
+            await anext(old_stream)
         [msg async for msg in client.receive_response()]
 
     mock_process.assert_called_once()

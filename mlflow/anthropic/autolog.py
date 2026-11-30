@@ -1,5 +1,6 @@
 import logging
 from collections import deque
+from dataclasses import dataclass, field
 from typing import Any
 
 import mlflow.anthropic
@@ -19,35 +20,51 @@ from mlflow.utils.autologging_utils.config import AutoLoggingConfig
 _logger = logging.getLogger(__name__)
 
 
+@dataclass
+class _ClaudeSdkConnection:
+    """
+    What autologging tracks for one connection of a ``ClaudeSDKClient``.
+    """
+
+    # One entry per user prompt sent whose turn hasn't ended yet, oldest first. Prompts
+    # without text content are kept too, so each prompt stays aligned with the turn that
+    # answers it.
+    pending_prompts: deque[Any] = field(default_factory=deque)
+    # Messages received so far for the turn in progress
+    turn_messages: list[Any] = field(default_factory=list)
+
+    def discard_prompt(self, entry: Any) -> None:
+        # Remove by identity: equal prompts sent by different queries are separate entries
+        for i, pending in enumerate(self.pending_prompts):
+            if pending is entry:
+                del self.pending_prompts[i]
+                return
+
+    def drop_unanswered(self) -> None:
+        self.pending_prompts.clear()
+        self.turn_messages.clear()
+
+
 def patched_claude_sdk_init(original, self, options=None):
     try:
         from claude_agent_sdk.types import ResultMessage, UserMessage
 
         result = original(self, options)
-        # One entry per user prompt sent whose turn hasn't ended yet, oldest first. Prompts
-        # without text content are kept too, so each prompt stays aligned with the turn that
-        # answers it.
-        pending_prompts = deque()
-        # Messages received so far for the turn in progress
-        turn_messages = []
-
-        def discard_prompt(entry):
-            # Remove by identity: equal prompts sent by different queries are separate entries
-            for i, pending in enumerate(pending_prompts):
-                if pending is entry:
-                    del pending_prompts[i]
-                    return
+        # connect() replaces this instead of emptying it, so a query() or a message stream
+        # left over from an earlier connection can only change that connection's state.
+        connection = _ClaudeSdkConnection()
 
         # query() sends the user prompt but doesn't echo it through receive_messages()
         original_query = self.query
 
         async def wrapped_query(prompt, *args, **kwargs):
+            conn = connection
             # Prompts this call queued that the SDK hasn't finished sending. If query()
             # raises, they're dropped so they don't shift every later turn's prompt.
             unsent = []
             if isinstance(prompt, str):
                 entry = UserMessage(content=prompt)
-                pending_prompts.append(entry)
+                conn.pending_prompts.append(entry)
                 unsent.append(entry)
             elif hasattr(prompt, "__aiter__"):
                 # prompt is an async generator yielding message dicts — wrap it
@@ -58,7 +75,7 @@ def patched_claude_sdk_init(original, self, options=None):
                     async for item in original_prompt:
                         if isinstance(item, dict) and item.get("type") == "user":
                             entry = UserMessage(content=item.get("message", {}).get("content", ""))
-                            pending_prompts.append(entry)
+                            conn.pending_prompts.append(entry)
                             unsent.append(entry)
                         yield item
                         # The SDK asks for the next item only after sending this one
@@ -69,16 +86,16 @@ def patched_claude_sdk_init(original, self, options=None):
                 return await original_query(prompt, *args, **kwargs)
             except BaseException:
                 for entry in unsent:
-                    discard_prompt(entry)
+                    conn.discard_prompt(entry)
                 raise
 
         self.query = wrapped_query
 
-        def end_turn():
-            messages = list(turn_messages)
-            turn_messages.clear()
-            if pending_prompts:
-                prompt = pending_prompts.popleft()
+        def end_turn(conn):
+            messages = list(conn.turn_messages)
+            conn.turn_messages.clear()
+            if conn.pending_prompts:
+                prompt = conn.pending_prompts.popleft()
                 if isinstance(prompt.content, str) and prompt.content.strip():
                     messages.insert(0, prompt)
             try:
@@ -91,16 +108,13 @@ def patched_claude_sdk_init(original, self, options=None):
             except Exception as e:
                 _logger.debug("Error building SDK trace: %s", e, exc_info=True)
 
-        def drop_unanswered():
-            pending_prompts.clear()
-            turn_messages.clear()
-
         original_connect = self.connect
 
         async def wrapped_connect(*args, **kwargs):
+            nonlocal connection
             # A new connection answers nothing sent on the previous one. A turn left
             # unfinished at disconnect() would otherwise leak into its first trace.
-            drop_unanswered()
+            connection = _ClaudeSdkConnection()
             return await original_connect(*args, **kwargs)
 
         self.connect = wrapped_connect
@@ -113,19 +127,20 @@ def patched_claude_sdk_init(original, self, options=None):
             # answers the oldest pending prompt, whichever method reads it and however many
             # streams it is read across. The trace is built before the ResultMessage is
             # yielded, because a caller that stops there never resumes this generator.
+            conn = connection
             try:
                 async for msg in original_receive_messages(*args, **kwargs):
-                    turn_messages.append(msg)
+                    conn.turn_messages.append(msg)
                     if isinstance(msg, ResultMessage):
-                        end_turn()
+                        end_turn(conn)
                     yield msg
             except Exception:
-                # The message stream failed, so nothing sent so far will be answered. Drop
-                # it so it can't shift the prompts of later turns.
-                drop_unanswered()
+                # The message stream failed, so nothing sent on its connection will be
+                # answered. Drop it so it can't shift the prompts of later turns.
+                conn.drop_unanswered()
                 raise
             # The message stream ended, which leaves what was sent just as unanswered
-            drop_unanswered()
+            conn.drop_unanswered()
 
         self.receive_messages = wrapped_receive_messages
         return result
