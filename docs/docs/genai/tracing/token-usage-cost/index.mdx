@@ -89,7 +89,7 @@ import mlflow
 
 # Get the most recent trace
 last_trace_id = mlflow.get_last_active_trace_id()
-trace = mlflow.get_trace(trace_id=last_trace_id)
+trace = mlflow.get_trace(trace_id=last_trace_id, flush=True)
 
 # Access token usage
 total_usage = trace.info.token_usage
@@ -116,7 +116,7 @@ import mlflow
 
 # Get the most recent trace
 last_trace_id = mlflow.get_last_active_trace_id()
-trace = mlflow.get_trace(trace_id=last_trace_id)
+trace = mlflow.get_trace(trace_id=last_trace_id, flush=True)
 
 # Access token usage and cost for each LLM call
 print("== Token usage and cost for each LLM call: ==")
