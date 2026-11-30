@@ -28,7 +28,7 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking.fluent import _get_experiment_id
-from mlflow.utils.workspace_context import WorkspaceContext
+from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 
 _DELIVER_FUNC = "mlflow.gateway.budget.deliver_webhook"
 _REGISTRY_STORE_FUNC = "mlflow.server.handlers._get_model_registry_store"
@@ -409,6 +409,42 @@ def test_refresh_fires_webhook_when_backfill_crosses_the_limit():
     assert payload["budget_amount"] == 100.0
     assert payload["current_spend"] == 150.0
     assert get_budget_tracker()._get_window_info("bp-test").exceeded is True
+
+
+def test_refresh_delivers_webhook_in_the_policy_workspace(tmp_path, db_uri, monkeypatch):
+    # The refresh is triggered by a request from one workspace, but the crossed window
+    # belongs to another. Webhooks are looked up in the active request workspace, so the
+    # alert must be delivered in the policy's workspace, not the triggering one.
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
+    with WorkspaceContext("budget-alert-b"):
+        policy = store.create_budget_policy(
+            budget_unit=BudgetUnit.USD,
+            budget_amount=100.0,
+            duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+            target_scope=BudgetTargetScope.WORKSPACE,
+            budget_action=BudgetAction.ALERT,
+        )
+
+    delivery_workspaces = []
+    with (
+        patch.object(store, "sum_gateway_trace_cost", return_value=150.0),
+        patch(
+            _DELIVER_FUNC,
+            side_effect=lambda **kwargs: delivery_workspaces.append(get_request_workspace()),
+        ) as mock_deliver,
+        patch(_REGISTRY_STORE_FUNC),
+        WorkspaceContext("budget-alert-a"),
+    ):
+        maybe_refresh_budget_policies(store)
+        assert get_request_workspace() == "budget-alert-a"
+
+    assert delivery_workspaces == ["budget-alert-b"]
+    payload = mock_deliver.call_args.kwargs["payload"]
+    assert payload["budget_policy_id"] == policy.budget_policy_id
+    assert payload["workspace"] == "budget-alert-b"
 
 
 def test_refresh_does_not_refire_for_an_already_exceeded_window():

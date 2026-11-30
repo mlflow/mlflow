@@ -5,6 +5,7 @@ firing exceeded-budget webhooks, and creating on_complete callbacks for budget r
 """
 
 import logging
+from contextlib import nullcontext
 
 from fastapi import HTTPException
 
@@ -13,6 +14,7 @@ from mlflow.entities import SpanType
 from mlflow.entities.gateway_budget_policy import BudgetAction, BudgetTargetScope
 from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
+from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.gateway.budget_tracker import BudgetWindow, get_budget_tracker
 from mlflow.gateway.tracing_utils import (
     _gateway_span_attributes,
@@ -24,6 +26,7 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import CostKey, SpanAttributeKey
 from mlflow.tracing.utils import calculate_cost_by_model_and_token_usage
+from mlflow.utils.workspace_context import ServerWorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 from mlflow.webhooks.delivery import deliver_webhook
 from mlflow.webhooks.types import BudgetPolicyExceededPayload
@@ -118,7 +121,8 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
                 # "already alerted" persisted apart from "currently exceeded", which is
                 # a larger change than this fix.
                 if registry_store := _get_registry_store():
-                    # No request workspace here: the payload falls back to the policy's own.
+                    # The windows come from every workspace, so pass no request workspace:
+                    # each alert is delivered in its policy's own workspace.
                     fire_budget_exceeded_webhooks(newly_exceeded, None, registry_store)
                 else:
                     _logger.debug(
@@ -164,6 +168,7 @@ def fire_budget_exceeded_webhooks(
         if policy.budget_action != BudgetAction.ALERT:
             continue
 
+        policy_workspace = policy.workspace or DEFAULT_WORKSPACE_NAME
         payload = BudgetPolicyExceededPayload(
             budget_policy_id=policy.budget_policy_id,
             budget_unit=policy.budget_unit.value,
@@ -172,11 +177,20 @@ def fire_budget_exceeded_webhooks(
             duration_unit=policy.duration.unit.value,
             duration_value=policy.duration.value,
             target_scope=policy.target_scope.value,
-            workspace=workspace or (policy.workspace or DEFAULT_WORKSPACE_NAME),
+            workspace=workspace or policy_workspace,
             target_value=policy.target_value,
             window_start=int(window.window_start.timestamp() * 1000),
         )
-        deliver_webhook(event=event, payload=payload, store=registry_store)
+        # Webhooks are looked up in the active request workspace. Without a request workspace
+        # (a policy refresh alerting on windows from every workspace), the active one belongs to
+        # whichever request triggered the refresh, so switch to the policy's own workspace.
+        delivery_context = (
+            ServerWorkspaceContext(policy_workspace)
+            if workspace is None and MLFLOW_ENABLE_WORKSPACES.get()
+            else nullcontext()
+        )
+        with delivery_context:
+            deliver_webhook(event=event, payload=payload, store=registry_store)
 
 
 def _create_budget_error_trace(
