@@ -6788,9 +6788,10 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
     `MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS`; the check is recursive, so a decorator nested inside an
     ensemble is caught too (see `custom_scorer_execution_blocked`). Decorator scorers with empty
     source code, which can never run, are rejected too. Third-party scorer kwargs and judge
-    inference params that would steer the judge's outbound requests are always rejected,
-    independent of that flag. Applied to caller payloads and to registered scorers fetched from
-    the store, since rows written before these checks existed can carry the same fields.
+    inference params that would steer the judge's outbound requests, and model identifiers
+    anywhere in the scorer that are URLs, are always rejected, independent of that flag. Applied
+    to caller payloads and to registered scorers fetched from the store, since rows written
+    before these checks existed can carry the same fields.
     """
     try:
         serialized_data = json.loads(serialized_scorer)

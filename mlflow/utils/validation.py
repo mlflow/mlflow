@@ -1602,8 +1602,8 @@ def _validate_model_identifier(model: Any, field_name: str) -> None:
     """
     if isinstance(model, str) and "://" in model:
         raise MlflowException.invalid_parameter_value(
-            f"{field_name} must be a model name, not a URL. Set a custom endpoint through a "
-            "gateway endpoint ('gateway:/<name>') or the 'api_base' of a gateway secret instead."
+            f"{field_name} must be a model name, not a URL. Set a custom endpoint through the "
+            "'api_base' of a gateway secret instead."
         )
 
 
