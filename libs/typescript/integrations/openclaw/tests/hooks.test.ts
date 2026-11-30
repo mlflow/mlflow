@@ -236,9 +236,9 @@ describe('subagent hooks', () => {
   describe('when the subagent outlives the parent turn', () => {
     const ok = { reason: 'subagent-complete', outcome: 'ok' };
 
-    beforeEach(() => {
+    beforeEach(async () => {
       jest.useFakeTimers({ doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick'] });
-      service.start({ config: {}, logger: { info: jest.fn(), warn: jest.fn() } });
+      await service.start({ config: {}, logger: { info: jest.fn(), warn: jest.fn() } });
     });
 
     afterEach(async () => {
