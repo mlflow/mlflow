@@ -95,17 +95,10 @@ export const noFocusAreaSelected = (settings: IssueDetectionSettings | undefined
  * a category list and free-text priorities on the invoke request rather than being spliced into
  * a prompt in the browser.
  *
- * **The stored value and the sent value can differ in exactly one case**: settings with every
- * focus area deselected are sent as every built-in category. An all-deselected state is kept
- * storable -- a tag written by hand or by another client can hold it, and the reader has to
- * mean something by it -- but it cannot be sent as-is, because a run with no categories can
- * report nothing.
- *
- * This is a resolution rather than an override. "Detect none of these" and "detect all of
- * these" encode the same intent, "do not restrict by category", since restricting to the empty
- * set is not a thing detection can usefully do. Both surfaces that can produce or launch that
- * state say so before the run starts: the settings modal while nothing is selected, and the
- * detection modal when the saved settings select nothing (see ``noFocusAreaSelected``).
+ * Legacy settings or tags written by another client can have every focus area deselected;
+ * run those with all built-in categories rather than analyzing nothing. The UI requires at
+ * least one focus area for new saves and Apply, while the run modal explains the fallback for
+ * an existing all-deselected record.
  */
 export const selectedDetectionCategories = (settings: IssueDetectionSettings | undefined): string[] => {
   const selected = Object.entries(settings?.categories ?? {})
