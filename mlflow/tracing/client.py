@@ -747,11 +747,12 @@ class TracingClient:
         try:
             return self.store.create_assessment(assessment)
         except MlflowException as e:
-            # The store also raises RESOURCE_DOES_NOT_EXIST when the `overrides` target is
+            # The store also raises not-found errors when the `overrides` target is
             # missing; flushing pending trace writes cannot fix that, so re-raise it as is.
-            if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST) or (
-                assessment.overrides and assessment.overrides in e.message
-            ):
+            if e.error_code not in (
+                ErrorCode.Name(RESOURCE_DOES_NOT_EXIST),
+                ErrorCode.Name(NOT_FOUND),
+            ) or (assessment.overrides and assessment.overrides in e.message):
                 raise
         # A trace that just ended in this process may not have been exported yet when async
         # trace logging is enabled, so flush pending trace writes and retry once.
