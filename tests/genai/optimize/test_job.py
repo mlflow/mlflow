@@ -24,6 +24,7 @@ from mlflow.protos.prompt_optimization_pb2 import (
     OPTIMIZER_TYPE_METAPROMPT,
     OPTIMIZER_TYPE_UNSPECIFIED,
 )
+from mlflow.tracking import MlflowClient
 
 
 def test_create_gepa_optimizer_success():
@@ -248,26 +249,41 @@ def test_prompt_format_options_match_prompt_version_format():
     assert _PROMPT_FORMAT_OPTIONS == {"allow_partial", "use_jinja_sandbox"}
 
 
-@pytest.mark.parametrize("reserved_key", ["use_jinja_sandbox", "allow_partial"])
-def test_optimize_prompts_job_rejects_format_options_in_any_record(reserved_key):
+@pytest.mark.parametrize(
+    ("to_df_result", "match"),
+    [
+        (
+            pd.DataFrame({"inputs": [{"q": "first"}, {"q": "second", "use_jinja_sandbox": False}]}),
+            "reserved names",
+        ),
+        (
+            pd.DataFrame({"inputs": [{"q": "first"}, {"q": "second", "allow_partial": False}]}),
+            "reserved names",
+        ),
+        (MlflowException("Failed to load dataset records"), "Failed to load dataset records"),
+    ],
+)
+def test_optimize_prompts_job_marks_run_failed_on_dataset_errors(to_df_result, match):
+    # The handler pre-creates the run, so the job must not leave it RUNNING when the dataset
+    # cannot be loaded or contains a reserved name in any record.
+    run_id = MlflowClient().create_run(experiment_id="0").info.run_id
     mock_dataset = mock.MagicMock()
-    mock_dataset.to_df.return_value = pd.DataFrame({
-        "inputs": [{"q": "first"}, {"q": "second", reserved_key: False}]
-    })
+    mock_dataset.to_df.side_effect = [to_df_result]
 
     with (
         mock.patch(
             "mlflow.genai.optimize.job.get_dataset", return_value=mock_dataset
         ) as mock_get_dataset,
-        mock.patch("mlflow.genai.optimize.job._build_predict_fn") as mock_build_predict_fn,
-        mock.patch("mlflow.genai.optimize.job.set_experiment") as mock_set_experiment,
-        mock.patch("mlflow.genai.optimize.job.MlflowClient") as mock_client,
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn"),
+        mock.patch("mlflow.genai.optimize.job._create_optimizer"),
+        mock.patch("mlflow.genai.optimize.job._load_scorers"),
+        mock.patch("mlflow.genai.optimize.job.load_prompt"),
         mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
     ):
-        with pytest.raises(MlflowException, match="reserved names"):
+        with pytest.raises(MlflowException, match=match):
             optimize_prompts_job(
-                run_id="run-123",
-                experiment_id="exp-123",
+                run_id=run_id,
+                experiment_id="0",
                 prompt_uri="prompts:/test/1",
                 dataset_id="dataset-123",
                 optimizer_type="gepa",
@@ -276,11 +292,9 @@ def test_optimize_prompts_job_rejects_format_options_in_any_record(reserved_key)
             )
 
     mock_get_dataset.assert_called_once_with(dataset_id="dataset-123")
-    mock_set_experiment.assert_called_once_with(experiment_id="exp-123")
     mock_dataset.to_df.assert_called_once_with()
-    mock_client.return_value.set_terminated.assert_called_once_with("run-123", status="FAILED")
-    mock_build_predict_fn.assert_not_called()
     mock_optimize_prompts.assert_not_called()
+    assert MlflowClient().get_run(run_id).info.status == "FAILED"
 
 
 def test_build_predict_fn_missing_model_config():
