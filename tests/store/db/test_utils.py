@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 from alembic import command
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.pool.impl import QueuePool
@@ -309,6 +309,21 @@ def test_initialize_tables_warns_before_migrating_existing_database(tmp_path, ca
         utils._initialize_tables(engine)
 
     [record] = caplog.records
-    assert f"existing MLflow database (found version {previous})" in record.getMessage()
-    assert "take a backup of your database" in record.getMessage()
+    assert f"from schema version {previous} to the latest version" in record.getMessage()
+    assert "Older MLflow versions will not be able to use" in record.getMessage()
     assert utils._get_schema_version(engine) == utils._get_latest_schema_revision()
+
+
+def test_initialize_tables_does_not_warn_for_database_with_unrelated_tables(tmp_path, caplog):
+    engine = utils.create_sqlalchemy_engine_with_retry(path_to_local_sqlite_uri(tmp_path / "db"))
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)"))
+
+    with (
+        mock.patch("mlflow.store.db.utils._upgrade_db") as mock_upgrade_db,
+        caplog.at_level("WARNING", logger=utils.__name__),
+    ):
+        utils._initialize_tables(engine)
+
+    mock_upgrade_db.assert_called_once_with(engine)
+    assert not caplog.records
