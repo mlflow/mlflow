@@ -1541,6 +1541,47 @@ def test_validate_judge_inference_params_accepts_benign_payloads(serialized_scor
 
 
 @pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        {
+            "name": "j",
+            "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
+        },
+        {"name": "j", "instructions_judge_pydantic_data": {"model": "huggingface:/https://h/x"}},
+        {"name": "c", "builtin_scorer_pydantic_data": {"model": "https://169.254.169.254/x"}},
+        {"name": "t", "third_party_scorer_data": {"kwargs": {"model": "oobabooga/http://h/x"}}},
+        {
+            "name": "memalign",
+            "memory_augmented_judge_data": {
+                "base_judge": _instructions_judge(None),
+                "embedding_model": "huggingface:/http://127.0.0.1/embed",
+            },
+        },
+        {
+            "name": "ensemble",
+            "ensemble_scorer_data": {
+                "scorers": [{"name": "j", "builtin_scorer_pydantic_data": {"model": "a:/b://c"}}]
+            },
+        },
+    ],
+)
+def test_validate_scorer_destination_options_rejects_url_model(serialized_scorer):
+    with pytest.raises(MlflowException, match="must be a model name, not a URL") as exc:
+        _validate_scorer_destination_options(serialized_scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "model", ["openai:/gpt-4o", "gateway:/my-endpoint", "endpoints:/my-endpoint", "databricks"]
+)
+def test_validate_scorer_destination_options_accepts_model_names(model):
+    _validate_scorer_destination_options({
+        "name": "j",
+        "instructions_judge_pydantic_data": {"model": model},
+    })
+
+
+@pytest.mark.parametrize(
     ("make_scorer", "field"),
     [
         (

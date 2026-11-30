@@ -137,6 +137,7 @@ from mlflow.protos.service_pb2 import (
     CalculateTraceFilterCorrelation,
     CreateExperiment,
     CreateGatewayEndpoint,
+    CreateGatewayModelDefinition,
     CreateGatewaySecret,
     CreatePresignedUploadUrl,
     DeleteScorer,
@@ -164,6 +165,7 @@ from mlflow.protos.service_pb2 import (
     StartTraceV3,
     TraceLocation,
     TraceTag,
+    UpdateGatewayModelDefinition,
     UpdateGatewaySecret,
 )
 from mlflow.protos.service_pb2 import (
@@ -197,6 +199,7 @@ from mlflow.server.handlers import (
     _create_artifact_file_response,
     _create_dataset_handler,
     _create_experiment,
+    _create_gateway_model_definition,
     _create_gateway_secret,
     _create_issue,
     _create_model_version,
@@ -276,6 +279,7 @@ from mlflow.server.handlers import (
     _set_trace_tag_v3,
     _start_trace_v3,
     _transition_stage,
+    _update_gateway_model_definition,
     _update_gateway_secret,
     _update_issue,
     _update_model_version,
@@ -13407,6 +13411,40 @@ def test_gateway_secret_handlers_skip_api_base_validation_when_unset(
 
     assert response.status_code == 200
     mock_getaddrinfo.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("handler", "request_message"),
+    [
+        (
+            _create_gateway_model_definition,
+            CreateGatewayModelDefinition(
+                name="m",
+                secret_id="s-123",
+                provider="oobabooga",
+                model_name="http://127.0.0.1:9999/internal",
+            ),
+        ),
+        (
+            _update_gateway_model_definition,
+            UpdateGatewayModelDefinition(
+                model_definition_id="d-123", model_name="https://169.254.169.254/latest"
+            ),
+        ),
+    ],
+)
+def test_gateway_model_definition_handlers_reject_url_model_name(
+    mock_get_request_message, mock_tracking_store, handler, request_message
+):
+    mock_get_request_message.return_value = request_message
+    response = handler()
+
+    assert response.status_code == 400
+    assert (
+        "model_name must be a model name, not a URL" in json.loads(response.get_data())["message"]
+    )
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+    mock_tracking_store.update_gateway_model_definition.assert_not_called()
 
 
 def test_create_gateway_secret_rejects_api_base_in_secret_value(

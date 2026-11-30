@@ -1587,17 +1587,40 @@ def _validate_judge_inference_params(
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
 
 
+# Serialized scorer fields that name the model a judge, a built-in scorer, a third-party scorer or
+# a MemAlign judge calls.
+_SCORER_MODEL_KEYS = frozenset({"model", "model_name", "reflection_lm", "embedding_model"})
+
+
+def _validate_model_identifier(model: Any, field_name: str) -> None:
+    """Reject a model identifier that is a URL, such as ``oobabooga:/https://host/path``.
+
+    LiteLLM sends requests for some providers (for example ``oobabooga`` and ``huggingface``)
+    to the model name itself when it is an ``http(s)://`` URL, so a URL there would choose the
+    upstream without going through the validated ``api_base``. The value is left out of the
+    error, since it can come from a stored row whose error is logged.
+    """
+    if isinstance(model, str) and "://" in model:
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must be a model name, not a URL. Set a custom endpoint through a "
+            "gateway endpoint ('gateway:/<name>') or the 'api_base' of a gateway secret instead."
+        )
+
+
 def _validate_scorer_destination_options(
     serialized_scorer: Any, *, show_value: bool = True
 ) -> None:
     """Reject a serialized scorer whose options set where its LLM client sends requests.
 
-    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks. Pass
-    ``show_value=False`` when checking a stored scorer whose error is logged, so that rejected
-    stored values stay out of the server logs.
+    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks, and rejects a
+    model identifier that is a URL anywhere in the scorer. Pass ``show_value=False`` when
+    checking a stored scorer whose error is logged, so that rejected stored values stay out of
+    the server logs.
     """
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
+    for key, value in _iter_key_values(serialized_scorer, _SCORER_MODEL_KEYS):
+        _validate_model_identifier(value, f"The scorer's {key!r}")
 
 
 def _validate_icon_url(url: str) -> None:

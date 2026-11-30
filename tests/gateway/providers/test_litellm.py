@@ -1250,6 +1250,36 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
     mock_completion.assert_not_called()
 
 
+@pytest.mark.parametrize("operation", ["chat", "embeddings", "passthrough"])
+@pytest.mark.asyncio
+async def test_provider_rejects_url_model_name(operation):
+    # LiteLLM sends oobabooga requests to the model itself when it is a URL.
+    config = chat_config()
+    config["model"]["name"] = "http://127.0.0.1:9999/internal"
+    config["model"]["config"]["litellm_provider"] = "oobabooga"
+    if operation == "embeddings":
+        config["endpoint_type"] = "llm/v1/embeddings"
+    with (
+        mock.patch("litellm.acompletion") as completion,
+        mock.patch("litellm.aembedding") as embedding,
+    ):
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        messages = [{"role": "user", "content": "Hello"}]
+        if operation == "embeddings":
+            call = provider.embeddings(embeddings.RequestPayload(input="hello"))
+        elif operation == "passthrough":
+            call = provider.passthrough(
+                PassthroughAction.OPENAI_CHAT, {"messages": messages}, headers=None
+            )
+        else:
+            call = provider.chat(chat.RequestPayload(messages=messages))
+        with pytest.raises(HTTPException, match="must be a model name, not a URL") as exc:
+            await call
+    assert exc.value.status_code == 502
+    completion.assert_not_called()
+    embedding.assert_not_called()
+
+
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.parametrize("key", ["aws_profile_name", "vertex_credentials"])
 @pytest.mark.asyncio
@@ -1375,6 +1405,7 @@ async def test_chat_passes_stored_base_url_through_when_upstream_protection_is_o
 def _prepare_litellm_kwargs(payload, auth_config, protected):
     # The kwargs policy only needs configuration, not the optional transport runtime.
     provider = LiteLLMProvider.__new__(LiteLLMProvider)
+    provider.config = EndpointConfig(**chat_config())
     provider.litellm_config = LiteLLMConfig(litellm_auth_config=auth_config)
     token = upstream_ssrf_protection.set(protected)
     try:

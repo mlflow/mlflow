@@ -490,8 +490,8 @@ from mlflow.utils.validation import (
     _validate_experiment_id,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
-    _validate_judge_inference_params,
-    _validate_third_party_scorer_data,
+    _validate_model_identifier,
+    _validate_scorer_destination_options,
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
     invalid_value,
@@ -6805,8 +6805,7 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
         raise MlflowException.invalid_parameter_value(
             custom_scorer_without_source_error_message(name)
         )
-    _validate_third_party_scorer_data(serialized_data)
-    _validate_judge_inference_params(serialized_data)
+    _validate_scorer_destination_options(serialized_data)
 
 
 @catch_mlflow_exception
@@ -7372,6 +7371,7 @@ def _create_gateway_model_definition():
             "created_by": [_assert_string],
         },
     )
+    _validate_model_identifier(request_message.model_name, "model_name")
     model_definition = _get_tracking_store().create_gateway_model_definition(
         name=request_message.name,
         secret_id=request_message.secret_id,
@@ -7437,6 +7437,7 @@ def _update_gateway_model_definition():
             "provider": [_assert_string],
         },
     )
+    _validate_model_identifier(request_message.model_name, "model_name")
     model_definition = _get_tracking_store().update_gateway_model_definition(
         model_definition_id=request_message.model_definition_id,
         name=request_message.name or None,
