@@ -28,6 +28,7 @@ from mlflow.genai.databricks.review_queues import (
     ReviewStatus,
     _client,
     _grants,
+    add_review_queue_item_assignees,
     add_review_queue_items,
     add_review_queue_member,
     add_review_queue_members,
@@ -42,9 +43,11 @@ from mlflow.genai.databricks.review_queues import (
     list_review_queue_members,
     list_review_queues,
     migrate_labeling_session,
+    remove_review_queue_item_assignees,
     remove_review_queue_items,
     remove_review_queue_member,
     resolve_effective_review_questions,
+    set_review_queue_item_assignees,
     set_review_queue_item_status,
     set_review_queue_members,
     sync_review_queue_to_dataset,
@@ -55,6 +58,8 @@ from mlflow.genai.databricks.review_queues.api import _fetch_trace
 from mlflow.genai.labeling import LabelingSession
 from mlflow.genai.labeling.stores import DatabricksLabelingStore
 from mlflow.protos.databricks_pb2 import (
+    ABORTED,
+    INVALID_PARAMETER_VALUE,
     INVALID_STATE,
     NOT_FOUND,
     PERMISSION_DENIED,
@@ -1167,13 +1172,24 @@ def test_add_review_queue_items_sends_batches_of_100():
     assert [i.item_id for i in items] == ["b100", "b100", "b50"]
 
 
-def test_add_review_queue_items_names_what_was_attached_when_a_later_batch_fails():
+def test_add_review_queue_items_says_some_may_be_attached_when_a_later_batch_fails():
     cap = MlflowException("Queue rq1 has 100 of at most 150 items.", INVALID_STATE)
     with mock.patch(_CALL, side_effect=[{"review_queue_items": [_ITEM]}, cap]):
-        with pytest.raises(MlflowException, match="Attached 100 of 160 items") as e:
+        with pytest.raises(MlflowException, match="some may already be attached") as e:
             add_review_queue_items("1", "rq1", trace_ids=[f"tr-{i}" for i in range(160)])
+    assert "Couldn't attach all 160 items" in e.value.message
+    assert "Attaching the same items again is safe." in e.value.message
     assert "Queue rq1 has 100 of at most 150 items." in e.value.message
     assert e.value.error_code == "INVALID_STATE"
+
+
+def test_add_review_queue_items_says_some_may_be_attached_when_the_first_batch_fails():
+    # The server attaches items one at a time, so even the first batch can fail partway.
+    cap = MlflowException("Queue rq1 has 150 of at most 150 items.", INVALID_STATE)
+    with mock.patch(_CALL, side_effect=cap):
+        with pytest.raises(MlflowException, match="some may already be attached") as e:
+            add_review_queue_items("1", "rq1", trace_ids=["tr-1", "tr-2"])
+    assert "Attached" not in e.value.message
 
 
 def test_add_review_queue_items_first_batch_failure_is_unchanged():
@@ -1224,7 +1240,7 @@ def test_add_review_queue_items_grants_what_was_attached_before_a_failure(grant_
     cap = MlflowException("Queue rq1 has 100 of at most 150 items.", INVALID_STATE)
     trace_ids = [f"tr-{i}" for i in range(160)]
     with mock.patch(_CALL, side_effect=[{"review_queue_items": []}, cap]):
-        with pytest.raises(MlflowException, match="Attached 100 of 160 items"):
+        with pytest.raises(MlflowException, match="some may already be attached"):
             add_review_queue_items("1", "rq1", trace_ids=trace_ids)
     assert grant_item_access.call_args.kwargs["trace_ids"] == trace_ids[:100]
 
@@ -1348,6 +1364,7 @@ def test_add_review_queue_items_session_dataset(labeling_store, record_ids):
         ((), {"dataset_id": "ds1", "dataset_record_ids": ["r1"]}, "instead of `dataset_id`"),
         ((), {"dataset_record_ids": ["r1"]}, "`dataset` is required"),
         ((), {}, "Specify `trace_ids`, `traces` or `dataset`"),
+        ((), {"trace_ids": ["tr-1"], "assignees": ["a@x.com"]}, "can't take `assignees`"),
     ],
 )
 def test_add_review_queue_items_session_validation(labeling_store, args, kwargs, match):
@@ -1376,6 +1393,9 @@ def test_add_review_queue_items_requires_queue_id():
         (set_review_queue_item_status, ("i1", "COMPLETE"), {}),
         (update_review_queue, (), {"display_name": "New name"}),
         (resolve_effective_review_questions, (), {}),
+        (set_review_queue_item_assignees, (), {"item_id": "i1", "assignees": ["a@x.com"]}),
+        (add_review_queue_item_assignees, (), {"item_ids": ["i1"], "assignees": ["a@x.com"]}),
+        (remove_review_queue_item_assignees, (), {"item_ids": ["i1"], "assignees": ["a@x.com"]}),
     ],
 )
 def test_queue_only_functions_reject_sessions(function, args, kwargs):
@@ -1397,10 +1417,67 @@ def test_queue_only_functions_reject_sessions(function, args, kwargs):
         set_review_queue_item_status,
         update_review_queue,
         resolve_effective_review_questions,
+        set_review_queue_item_assignees,
+        add_review_queue_item_assignees,
+        remove_review_queue_item_assignees,
     ],
 )
 def test_queue_only_functions_keep_their_signatures(function):
     assert inspect.signature(function).parameters["queue_id"].default is inspect.Parameter.empty
+
+
+def test_add_review_queue_items_with_assignees():
+    parent = "experiments/1/reviewQueues/rq1"
+    with mock.patch(_CALL, return_value={"review_queue_items": [_ITEM]}) as mock_call:
+        add_review_queue_items(
+            "1",
+            "rq1",
+            trace_ids=["tr-1"],
+            dataset_id="ds1",
+            dataset_record_ids=["r1"],
+            assignees=["Alice@example.com", "bob@example.com", "Alice@example.com"],
+        )
+    # Emails are sent as given: the server doesn't normalize case.
+    assignees = ["Alice@example.com", "bob@example.com"]
+    mock_call.assert_called_once_with(
+        "POST",
+        f"{parent}/items:batchCreate",
+        json={
+            "requests": [
+                {
+                    "parent": parent,
+                    "review_queue_item": {
+                        "kind": "V4_TRACE",
+                        "v4_trace": {"trace_id": "tr-1"},
+                        "assignees": assignees,
+                    },
+                },
+                {
+                    "parent": parent,
+                    "review_queue_item": {
+                        "kind": "DATASET_RECORD",
+                        "dataset_record": {"dataset_id": "ds1", "dataset_record_id": "r1"},
+                        "assignees": assignees,
+                    },
+                },
+            ]
+        },
+    )
+
+
+def test_add_review_queue_items_with_assignees_dedupes_items_ignoring_assignees():
+    with mock.patch(_CALL, return_value={"review_queue_items": [_ITEM]}) as mock_call:
+        add_review_queue_items("1", "rq1", trace_ids=["tr-1", "tr-1"], assignees=["a@x.com"])
+    assert _sent_items(mock_call) == [
+        {"kind": "V4_TRACE", "v4_trace": {"trace_id": "tr-1"}, "assignees": ["a@x.com"]}
+    ]
+
+
+def test_add_review_queue_items_rejects_assignees_as_a_string():
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match="`assignees` must be a list"):
+            add_review_queue_items("1", "rq1", trace_ids=["tr-1"], assignees="a@x.com")
+    mock_call.assert_not_called()
 
 
 def test_remove_review_queue_items():
@@ -1437,6 +1514,42 @@ def test_list_review_queue_items(status, expected_filter):
     )
     assert [i.item_id for i in items] == ["i1"]
     assert items.token == "tok"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_filter"),
+    [
+        ({"assignee": "Alice@example.com"}, 'assignee="Alice@example.com"'),
+        ({"unassigned": True}, "unassigned=true"),
+        ({"unassigned": None}, None),
+    ],
+)
+def test_list_review_queue_items_by_assignee(kwargs, expected_filter):
+    with mock.patch(_CALL, return_value={"review_queue_items": [_ITEM]}) as mock_call:
+        list_review_queue_items("1", "rq1", **kwargs)
+    mock_call.assert_called_once_with(
+        "GET",
+        "experiments/1/reviewQueues/rq1/items",
+        params={"filter": expected_filter, "page_size": None, "page_token": None},
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"status": "PENDING", "assignee": "a@x.com"}, "Pass at most one of `status`"),
+        ({"status": "PENDING", "unassigned": True}, "Pass at most one of `status`"),
+        ({"assignee": "a@x.com", "unassigned": True}, "Pass at most one of `status`"),
+        ({"unassigned": False}, "`unassigned=False` isn't supported"),
+        ({"assignee": 'a"@x.com'}, "can't contain a double quote"),
+    ],
+)
+def test_list_review_queue_items_rejects_filter_combinations(kwargs, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match) as e:
+            list_review_queue_items("1", "rq1", **kwargs)
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_call.assert_not_called()
 
 
 def test_set_review_queue_item_status():
@@ -1768,3 +1881,234 @@ def test_sync_review_queue_to_dataset_validation(labeling_store, args, kwargs, m
             sync_review_queue_to_dataset(*args, **kwargs)
     mock_call.assert_not_called()
     labeling_store.sync_session_expectations.assert_not_called()
+
+
+def test_set_review_queue_item_status_surfaces_permission_denied_on_assigned_items():
+    denied = MlflowException("Only the item's assignees can review it.", PERMISSION_DENIED)
+    with mock.patch(_CALL, side_effect=denied):
+        with pytest.raises(MlflowException, match="assignees") as e:
+            set_review_queue_item_status("1", "rq1", "i1", "COMPLETE")
+    assert e.value.error_code == "PERMISSION_DENIED"
+
+
+# ---- Item assignees ----
+
+_PARENT = "experiments/1/reviewQueues/rq1"
+_MODIFY = f"{_PARENT}/items:batchModifyAssignees"
+
+
+@pytest.fixture(autouse=True)
+def no_sleep():
+    with mock.patch("mlflow.genai.databricks.review_queues.api.time.sleep") as mock_sleep:
+        yield mock_sleep
+
+
+def _modify_response(method, path, *, json=None, params=None):
+    return {
+        "review_queue_items": [
+            {**_ITEM, "name": n, "assignees": json.get("add_assignees", [])} for n in json["names"]
+        ]
+    }
+
+
+def _item_names(n):
+    return [f"{_PARENT}/items/i{i}" for i in range(n)]
+
+
+@pytest.mark.parametrize(
+    ("num_users", "expected_sizes"),
+    [(1, [99, 99, 52]), (3, [97, 97, 56]), (5, [95, 95, 60])],
+)
+def test_add_review_queue_item_assignees_batches_by_names_plus_users(num_users, expected_sizes):
+    users = [f"u{i}@example.com" for i in range(num_users)]
+    item_ids = [f"i{i}" for i in range(250)]
+    with mock.patch(_CALL, side_effect=_modify_response) as mock_call:
+        items = add_review_queue_item_assignees("1", "rq1", item_ids, users)
+    sizes = [len(c.kwargs["json"]["names"]) for c in mock_call.call_args_list]
+    assert sizes == expected_sizes
+    for c in mock_call.call_args_list:
+        assert c.args == ("POST", _MODIFY)
+        assert c.kwargs["json"]["add_assignees"] == users
+        assert "remove_assignees" not in c.kwargs["json"]
+        assert len(c.kwargs["json"]["names"]) + len(users) <= 100
+    assert [n for c in mock_call.call_args_list for n in c.kwargs["json"]["names"]] == (
+        _item_names(250)
+    )
+    assert [i.item_id for i in items] == item_ids
+    assert items[0].assignees == users
+
+
+def test_add_review_queue_item_assignees_dedupes_items_and_users():
+    with mock.patch(_CALL, side_effect=_modify_response) as mock_call:
+        add_review_queue_item_assignees(
+            "1", "rq1", ["i0", "i1", "i0"], ["Alice@example.com", "Alice@example.com", "b@x.com"]
+        )
+    mock_call.assert_called_once_with(
+        "POST",
+        _MODIFY,
+        json={"names": _item_names(2), "add_assignees": ["Alice@example.com", "b@x.com"]},
+    )
+
+
+def test_remove_review_queue_item_assignees_batches_of_100():
+    item_ids = [f"i{i}" for i in range(250)]
+    with mock.patch(_CALL, side_effect=_modify_response) as mock_call:
+        items = remove_review_queue_item_assignees(
+            "1", "rq1", item_ids, ["a@x.com", "b@x.com", "c@x.com"]
+        )
+    assert [len(c.kwargs["json"]["names"]) for c in mock_call.call_args_list] == [100, 100, 50]
+    for c in mock_call.call_args_list:
+        assert c.kwargs["json"]["remove_assignees"] == ["a@x.com", "b@x.com", "c@x.com"]
+        assert "add_assignees" not in c.kwargs["json"]
+    assert len(items) == 250
+
+
+@pytest.mark.parametrize(
+    ("func", "verb", "done"),
+    [
+        (add_review_queue_item_assignees, "Added assignees to", 99),
+        (remove_review_queue_item_assignees, "Removed assignees from", 100),
+    ],
+)
+def test_modify_item_assignees_reports_the_earlier_batches_when_a_later_one_fails(func, verb, done):
+    error = MlflowException("b@x.com is not a member of the queue.", INVALID_PARAMETER_VALUE)
+    first = _modify_response("POST", _MODIFY, json={"names": _item_names(1)})
+    with mock.patch(_CALL, side_effect=[first, error]) as mock_call:
+        with pytest.raises(MlflowException, match=f"{verb} {done} of 250 items") as e:
+            func("1", "rq1", [f"i{i}" for i in range(250)], ["a@x.com"])
+    assert mock_call.call_count == 2
+    assert "Repeating the call is safe." in e.value.message
+    assert "b@x.com is not a member of the queue." in e.value.message
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    "func", [add_review_queue_item_assignees, remove_review_queue_item_assignees]
+)
+def test_modify_item_assignees_first_batch_failure_is_unchanged(func):
+    error = MlflowException("b@x.com is not a member of the queue.", INVALID_PARAMETER_VALUE)
+    with mock.patch(_CALL, side_effect=error):
+        with pytest.raises(MlflowException, match="^b@x.com is not a member of the queue.$"):
+            func("1", "rq1", ["i0"], ["b@x.com"])
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: add_review_queue_item_assignees("1", "rq1", ["i0"], ["a@x.com"]),
+        lambda: remove_review_queue_item_assignees("1", "rq1", ["i0"], ["a@x.com"]),
+        lambda: set_review_queue_item_assignees("1", "rq1", "i0", ["a@x.com"]),
+    ],
+)
+def test_item_assignee_functions_retry_aborted_then_raise(call, no_sleep):
+    aborted = MlflowException("Transaction conflict.", ABORTED)
+    with mock.patch(_CALL, side_effect=aborted) as mock_call:
+        with pytest.raises(MlflowException, match="Transaction conflict.") as e:
+            call()
+    assert e.value.error_code == "ABORTED"
+    assert mock_call.call_count == 4
+    assert [c.args[0] for c in no_sleep.call_args_list] == [1.0, 2.0, 4.0]
+    # Every attempt sends the same request.
+    assert all(c == mock_call.call_args_list[0] for c in mock_call.call_args_list)
+
+
+def test_item_assignee_functions_retry_aborted_then_succeed(no_sleep):
+    aborted = MlflowException("Transaction conflict.", ABORTED)
+    ok = _modify_response("POST", _MODIFY, json={"names": [f"{_PARENT}/items/i0"]})
+    with mock.patch(_CALL, side_effect=[aborted, ok]) as mock_call:
+        items = add_review_queue_item_assignees("1", "rq1", ["i0"], ["a@x.com"])
+    assert mock_call.call_count == 2
+    assert no_sleep.call_count == 1
+    assert [i.item_id for i in items] == ["i0"]
+
+
+def test_item_assignee_functions_do_not_retry_other_errors(no_sleep):
+    denied = MlflowException("Requires CAN_EDIT.", PERMISSION_DENIED)
+    with mock.patch(_CALL, side_effect=denied) as mock_call:
+        with pytest.raises(MlflowException, match="Requires CAN_EDIT."):
+            add_review_queue_item_assignees("1", "rq1", ["i0"], ["a@x.com"])
+    assert mock_call.call_count == 1
+    no_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: add_review_queue_item_assignees("1", "rq1", [f"i{i}" for i in range(250)], ["a"]),
+        lambda: remove_review_queue_item_assignees(
+            "1", "rq1", [f"i{i}" for i in range(250)], ["a"]
+        ),
+        lambda: set_review_queue_item_assignees("1", "rq1", "i0", ["a", "b"]),
+        lambda: add_review_queue_items("1", "rq1", trace_ids=["tr-1", "tr-2"], assignees=["a"]),
+    ],
+)
+def test_assignee_calls_send_identical_requests_when_repeated(call):
+    with mock.patch(_CALL, side_effect=_modify_or_item_response) as first:
+        call()
+    with mock.patch(_CALL, side_effect=_modify_or_item_response) as second:
+        call()
+    assert first.call_args_list == second.call_args_list
+
+
+def _modify_or_item_response(method, path, *, json=None, params=None):
+    if path.endswith(":batchModifyAssignees"):
+        return _modify_response(method, path, json=json)
+    if path.endswith(":batchCreate"):
+        return {"review_queue_items": [_ITEM]}
+    return {**_ITEM, "assignees": json["assignees"]}
+
+
+@pytest.mark.parametrize(
+    ("assignees", "expected"),
+    [(["Alice@example.com", "b@x.com", "b@x.com"], ["Alice@example.com", "b@x.com"]), ([], [])],
+)
+def test_set_review_queue_item_assignees(assignees, expected):
+    resp = {**_ITEM, "assignees": expected}
+    with mock.patch(_CALL, return_value=resp) as mock_call:
+        item = set_review_queue_item_assignees("1", "rq1", "i1", assignees)
+    name = f"{_PARENT}/items/i1"
+    mock_call.assert_called_once_with(
+        "PATCH",
+        name,
+        json={"name": name, "assignees": expected},
+        params={"update_mask": "assignees"},
+    )
+    assert item.assignees == expected
+
+
+@pytest.mark.parametrize(
+    ("call", "match"),
+    [
+        (lambda: add_review_queue_item_assignees("1", "rq1", ["i0"], []), "must not be empty"),
+        (lambda: remove_review_queue_item_assignees("1", "rq1", ["i0"], []), "must not be empty"),
+        (
+            lambda: add_review_queue_item_assignees("1", "rq1", ["i0"], "a@x.com"),
+            "`assignees` must be a list",
+        ),
+        (
+            lambda: add_review_queue_item_assignees("1", "rq1", "i0", ["a@x.com"]),
+            "`item_ids` must be a list",
+        ),
+        (
+            lambda: set_review_queue_item_assignees("1", "rq1", "i0", "a@x.com"),
+            "`assignees` must be a list",
+        ),
+        (
+            lambda: add_review_queue_item_assignees(
+                "1", "rq1", ["i0"], [f"u{i}" for i in range(100)]
+            ),
+            "Can't add 100 assignees at once",
+        ),
+    ],
+)
+def test_item_assignee_functions_validate_arguments(call, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match):
+            call()
+    mock_call.assert_not_called()
+
+
+def test_modify_item_assignees_with_no_items_sends_nothing():
+    with mock.patch(_CALL) as mock_call:
+        assert add_review_queue_item_assignees("1", "rq1", [], ["a@x.com"]) == []
+    mock_call.assert_not_called()
