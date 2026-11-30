@@ -26,10 +26,7 @@ from mlflow.telemetry.events import OptimizePromptsJobEvent
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
-from mlflow.utils.validation import (
-    _validate_judge_inference_params,
-    _validate_third_party_scorer_data,
-)
+from mlflow.utils.validation import _validate_scorer_destination_options
 
 _logger = logging.getLogger(__name__)
 
@@ -201,8 +198,7 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
         # Scorers registered before the server checked scorer payloads can carry options the
         # server now rejects, so the same checks run on the stored form here.
         serialized = scorer.model_dump()
-        _validate_third_party_scorer_data(serialized)
-        _validate_judge_inference_params(serialized)
+        _validate_scorer_destination_options(serialized)
         scorers.append(scorer)
 
     return scorers

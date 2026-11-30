@@ -1,3 +1,4 @@
+import json
 import os
 from unittest import mock
 
@@ -154,6 +155,33 @@ def test_invoke_genai_evaluate_job_setup_failure_marks_run_failed():
         mock_client.set_terminated.assert_called_once_with(
             "run-123", RunStatus.to_string(RunStatus.FAILED)
         )
+
+
+def test_invoke_genai_evaluate_job_rejects_url_model_scorer():
+    # A job queued before the submit handler checked model names runs with its stored payload.
+    mock_client = mock.MagicMock()
+    serialized = json.dumps({
+        "name": "judge",
+        "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
+    })
+
+    with (
+        mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json") as mock_validate,
+        mock.patch("mlflow.genai.evaluate") as mock_evaluate,
+    ):
+        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+            invoke_genai_evaluate_job(
+                trace_ids=["trace-1"],
+                serialized_scorers=[_serialized_scorer(), serialized],
+                run_id="run-123",
+            )
+
+    mock_validate.assert_not_called()
+    mock_evaluate.assert_not_called()
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FAILED)
+    )
 
 
 def test_invoke_genai_evaluate_job_evaluate_failure_defers_to_context_manager():

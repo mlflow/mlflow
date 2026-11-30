@@ -190,6 +190,18 @@ def test_load_scorers_rejects_registered_third_party_destination_kwargs():
     get_scorer.assert_called_once_with(name="coherence", experiment_id="exp-123")
 
 
+def test_load_scorers_rejects_registered_url_model():
+    registered = mock.Mock(**{
+        "model_dump.return_value": {
+            "name": "judge",
+            "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
+        }
+    })
+    with mock.patch("mlflow.genai.optimize.job.get_scorer", return_value=registered):
+        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+            _load_scorers(["judge"], "exp-123")
+
+
 def test_build_predict_fn_success():
     mock_prompt = mock.MagicMock()
     mock_prompt.model_config = {"provider": "openai", "model_name": "gpt-4o"}

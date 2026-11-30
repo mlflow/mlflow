@@ -1251,12 +1251,22 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
+@pytest.mark.parametrize(
+    ("name", "provider", "secret_model"),
+    [
+        ("http://127.0.0.1:9999/internal", "oobabooga", None),
+        ("//127.0.0.1:9999/internal", "http:", None),
+        ("llama", "oobabooga", "oobabooga/http://127.0.0.1:9999/internal"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_provider_rejects_url_model_name(operation):
+async def test_provider_rejects_url_model_name(operation, name, provider, secret_model):
     # LiteLLM sends oobabooga requests to the model itself when it is a URL.
     config = chat_config()
-    config["model"]["name"] = "http://127.0.0.1:9999/internal"
-    config["model"]["config"]["litellm_provider"] = "oobabooga"
+    config["model"]["name"] = name
+    config["model"]["config"]["litellm_provider"] = provider
+    if secret_model is not None:
+        config["model"]["config"]["litellm_auth_config"]["model"] = secret_model
     if operation == "embeddings":
         config["endpoint_type"] = "llm/v1/embeddings"
     with (

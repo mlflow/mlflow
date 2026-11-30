@@ -170,7 +170,14 @@ class LiteLLMProvider(BaseProvider):
         )
 
         try:
-            _validate_model_identifier(self.config.model.name, "The endpoint's model name")
+            _validate_model_identifier(
+                self.adapter_class._get_litellm_model_name(self.config),
+                "The endpoint's model name",
+            )
+            _validate_model_identifier(
+                (self.litellm_config.litellm_auth_config or {}).get("model"),
+                "The endpoint's secret model",
+            )
         except MlflowException as e:
             raise HTTPException(status_code=502, detail=e.message) from None
         if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
