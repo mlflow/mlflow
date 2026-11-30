@@ -21,6 +21,7 @@ import mlflow.sklearn
 from mlflow.environment_variables import MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT
 from mlflow.exceptions import MlflowException
 from mlflow.models import ModelSignature, infer_signature
+from mlflow.models.utils import _enforce_schema
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, ErrorCode
 from mlflow.pyfunc import PythonModel
 from mlflow.pyfunc.scoring_server import _get_jsonable_obj, get_cmd
@@ -665,37 +666,75 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("schema", "csv_str"),
+    ("schema", "csv_str", "match"),
     [
-        (Schema([ColSpec("integer", "a")]), "a\n1\n2147483648\n"),
-        (Schema([ColSpec("long", "a")]), "a\n9223372036854775808\n"),
-        (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n"),
-        (Schema([ColSpec("float", "a")]), "a\n-16777217\n"),
-        (Schema([TensorSpec(np.dtype("uint8"), (-1, 2))]), "0,1\n1,2\n256,-1\n"),
-        (Schema([TensorSpec(np.dtype("float64"), (-1, 2))]), "0,1\n1,9007199254740993\n"),
+        (Schema([ColSpec("integer", "a")]), "a\n1\n2147483648\n", "out of range"),
+        (Schema([ColSpec("long", "a")]), "a\n9223372036854775808\n", "out of range"),
+        (Schema([ColSpec("integer", "a")]), "a\n1.0\n1.5\n", "Invalid integer value"),
+        (Schema([ColSpec("integer", "a")]), "a\ninf\n", "Invalid integer value"),
+        (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n", "represented exactly"),
+        (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n0.5\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n-16777217\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n1e39\n", "out of range"),
+        (Schema([ColSpec("double", "a")]), "a\n1e400\n", "out of range"),
+        (Schema([TensorSpec(np.dtype("uint8"), (-1, 2))]), "0,1\n1,2\n256,-1\n", "out of range"),
+        (
+            Schema([TensorSpec(np.dtype("float64"), (-1, 2))]),
+            "0,1\n9007199254740993,0.5\n",
+            "represented exactly",
+        ),
     ],
-    ids=["integer", "long", "double", "float", "uint8_tensor", "float64_tensor"],
+    ids=[
+        "integer",
+        "long",
+        "integer_fraction",
+        "integer_infinity",
+        "double",
+        "double_with_decimal_row",
+        "float",
+        "float_overflow",
+        "double_overflow",
+        "uint8_tensor",
+        "float64_tensor_with_decimal",
+    ],
 )
-def test_parse_csv_rejects_numbers_the_schema_dtype_cannot_represent(schema, csv_str):
-    with pytest.raises(MlflowException, match="cannot represent exactly") as e:
+def test_parse_csv_rejects_numbers_the_schema_dtype_cannot_hold(schema, csv_str, match):
+    with pytest.raises(MlflowException, match=match) as e:
         pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
     assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
 
 
-def test_parse_csv_casts_numbers_at_the_schema_dtype_bounds():
-    schema = Schema([ColSpec("integer", "i"), ColSpec("double", "d")])
-    csv_str = "i,d\n2147483647,9007199254740992\n-2147483648,-9007199254740992\n"
+def test_parse_csv_casts_numbers_the_schema_dtype_can_hold():
+    schema = Schema([ColSpec("integer", "i"), ColSpec("long", "l"), ColSpec("double", "d")])
+    csv_str = (
+        "i,l,d\n"
+        "2147483647,9007199254740993,9007199254740992\n"
+        "-2147483648,1.0,-9007199254740994\n"
+        "1e3,2,0.5\n"
+    )
     df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
     assert df["i"].dtype == np.int32
-    assert df["i"].tolist() == [2147483647, -2147483648]
+    assert df["i"].tolist() == [2147483647, -2147483648, 1000]
+    assert df["l"].dtype == np.int64
+    assert df["l"].tolist() == [9007199254740993, 1, 2]
     assert df["d"].dtype == np.float64
-    assert df["d"].tolist() == [2.0**53, -(2.0**53)]
+    assert df["d"].tolist() == [2.0**53, -(2.0**53 + 2), 0.5]
 
 
-def test_parse_csv_leaves_decimals_in_integer_columns_to_schema_enforcement():
-    schema = Schema([ColSpec("integer", "a")])
-    df = pyfunc_scoring_server.parse_csv_input(StringIO("a\n1.5\n"), schema=schema)
+def test_parse_csv_with_blank_in_integer_column_returns_floats():
+    schema = Schema([ColSpec("integer", "a"), ColSpec("string", "b")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("a,b\n1,x\n,y\n"), schema=schema)
     assert df["a"].dtype == np.float64
+    assert df["a"].tolist()[0] == 1.0
+    assert pd.isna(df["a"].tolist()[1])
+
+
+@pytest.mark.parametrize("shape", [(-1,), (-1, 1)])
+def test_parse_csv_leaves_single_column_tensor_casting_to_schema_enforcement(shape):
+    schema = Schema([TensorSpec(np.dtype("bool"), shape)])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("a\n2\n0\n"), schema=schema)
+    assert df["a"].tolist() == [2, 0]
+    assert _enforce_schema(df, schema).reshape(-1).tolist() == [True, False]
 
 
 def test_parse_csv_with_tensor_schema_applies_dtype():
