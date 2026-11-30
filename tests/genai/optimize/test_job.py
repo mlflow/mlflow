@@ -256,9 +256,12 @@ def test_optimize_prompts_job_rejects_format_options_in_any_record(reserved_key)
     })
 
     with (
-        mock.patch("mlflow.genai.optimize.job.get_dataset", return_value=mock_dataset),
+        mock.patch(
+            "mlflow.genai.optimize.job.get_dataset", return_value=mock_dataset
+        ) as mock_get_dataset,
         mock.patch("mlflow.genai.optimize.job._build_predict_fn") as mock_build_predict_fn,
-        mock.patch("mlflow.genai.optimize.job.set_experiment"),
+        mock.patch("mlflow.genai.optimize.job.set_experiment") as mock_set_experiment,
+        mock.patch("mlflow.genai.optimize.job.MlflowClient") as mock_client,
         mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
     ):
         with pytest.raises(MlflowException, match="reserved names"):
@@ -272,6 +275,10 @@ def test_optimize_prompts_job_rejects_format_options_in_any_record(reserved_key)
                 scorer_names=["Correctness"],
             )
 
+    mock_get_dataset.assert_called_once_with(dataset_id="dataset-123")
+    mock_set_experiment.assert_called_once_with(experiment_id="exp-123")
+    mock_dataset.to_df.assert_called_once_with()
+    mock_client.return_value.set_terminated.assert_called_once_with("run-123", status="FAILED")
     mock_build_predict_fn.assert_not_called()
     mock_optimize_prompts.assert_not_called()
 
@@ -383,12 +390,13 @@ def test_optimize_prompts_job_calls():
         # Verify optimize_prompts was called with correct args
         mock_optimize_prompts.assert_called_once_with(
             predict_fn=mock_predict_fn,
-            train_data=mock_dataset,
+            train_data=mock_dataset.to_df.return_value,
             prompt_uris=["prompts:/test/1"],
             optimizer=mock_optimizer,
             scorers=mock_loaded_scorers,
             enable_tracking=True,
         )
+        mock_dataset.to_df.assert_called_once_with()
 
 
 def test_optimize_prompts_job_result_structure():

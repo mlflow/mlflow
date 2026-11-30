@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Callable
 
+from mlflow.entities import RunStatus
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.genai.datasets import get_dataset
@@ -54,10 +55,9 @@ def _validate_no_format_options(inputs: Any) -> None:
         )
 
 
-def _validate_dataset_inputs(dataset: Any) -> None:
+def _validate_dataset_inputs(df: Any) -> None:
     # Check every record up front: `optimize_prompts` turns predict_fn errors on individual
     # records into scored output strings instead of failing the job.
-    df = dataset.to_df()
     for inputs in df.get("inputs", []):
         _validate_no_format_options(inputs)
 
@@ -324,9 +324,17 @@ def optimize_prompts_job(
     """
     set_experiment(experiment_id=experiment_id)
 
-    dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
-    if dataset is not None:
-        _validate_dataset_inputs(dataset)
+    # Convert once and pass the DataFrame as training data; `to_df()` rebuilds and hashes
+    # every record for MLflow-backed datasets.
+    train_data = get_dataset(dataset_id=dataset_id).to_df() if dataset_id else None
+    if train_data is not None:
+        try:
+            _validate_dataset_inputs(train_data)
+        except Exception:
+            # The handler pre-creates the run, and this raises before `start_run` below
+            # could mark it as failed.
+            MlflowClient().set_terminated(run_id, status=RunStatus.to_string(RunStatus.FAILED))
+            raise
     predict_fn = _build_predict_fn(prompt_uri)
     optimizer = _create_optimizer(optimizer_type, optimizer_config)
     loaded_scorers = _load_scorers(scorer_names, experiment_id)
@@ -339,7 +347,7 @@ def optimize_prompts_job(
         client.link_prompt_version_to_run(run_id=run_id, prompt=source_prompt)
         result = optimize_prompts(
             predict_fn=predict_fn,
-            train_data=dataset,
+            train_data=train_data,
             prompt_uris=[prompt_uri],
             optimizer=optimizer,
             scorers=loaded_scorers,
