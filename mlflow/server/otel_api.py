@@ -30,6 +30,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from mlflow.entities.span import Span
+from mlflow.environment_variables import MLFLOW_OTLP_MAX_SPANS_PER_REQUEST
 from mlflow.exceptions import MlflowException
 from mlflow.server.handlers import _HANDLER_BLOCKED_TRACE_TAGS, _get_tracking_store
 from mlflow.server.otlp_metrics import (
@@ -223,6 +224,22 @@ async def export_traces(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid OpenTelemetry format",
+            )
+
+        max_spans = MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.get()
+        num_spans = sum(
+            len(scope_span.spans)
+            for resource_span in parsed_request.resource_spans
+            for scope_span in resource_span.scope_spans
+        )
+        if num_spans > max_spans:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=(
+                    f"OTLP trace export request contains {num_spans} spans, which exceeds the "
+                    f"maximum of {max_spans} spans per request. Send smaller batches or set "
+                    f"{MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name} to raise this limit."
+                ),
             )
 
         all_spans = []
