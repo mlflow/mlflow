@@ -223,13 +223,14 @@ describe('ExperimentIssueDetectionRunsPage', () => {
     async (status) => {
       storedRuns = [scheduled({ status })];
       renderPage(
-        '?issueSeverity=high&issueDetectionRun=previous&selectedIssueId=old&selectedEvaluationId=trace&selectedIssueSpanId=span',
+        '?issueStatus=pending&issueStatus=rejected&issueSeverity=high&issueDetectionRun=previous&selectedIssueId=old&selectedEvaluationId=trace&selectedIssueSpanId=span',
       );
       const link = await screen.findByRole('link', { name: 'View issues detected by run run-ok' });
       expect(link).toHaveTextContent('0');
       const href = new URL(link.getAttribute('href') ?? '', 'http://localhost');
       expect(href.pathname).toBe('/experiments/1/issues');
       expect(href.searchParams.getAll('issueDetectionRun')).toEqual(['run-ok']);
+      expect(href.searchParams.getAll('issueStatus')).toEqual(['all']);
       expect(href.searchParams.get('issueSeverity')).toBe('high');
       expect(href.searchParams.has('selectedIssueId')).toBe(false);
       expect(href.searchParams.has('selectedEvaluationId')).toBe(false);

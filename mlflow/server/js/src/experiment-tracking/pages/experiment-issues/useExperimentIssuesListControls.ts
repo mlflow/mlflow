@@ -48,10 +48,9 @@ export const useExperimentIssuesListState = (): ExperimentIssuesListState => {
   const categoryParams = params.getAll(ISSUE_CATEGORY_PARAM);
   const sortParam = params.get(ISSUE_SORT_PARAM);
   const statusParams = params.getAll(ISSUE_STATUS_PARAM);
-  const runParam = params.get(ISSUE_DETECTION_RUN_PARAM);
+  const runParam = params.get(ISSUE_DETECTION_RUN_PARAM) ?? '';
   // Match MLflow run IDs before placing URL input in the issue filter grammar.
-  const detectionRunId =
-    runParam && runParam.trim() === runParam && /^[a-zA-Z0-9][\w-]{0,255}$/.test(runParam) ? runParam : undefined;
+  const detectionRunId = /^[a-zA-Z0-9][\w-]{0,255}$/.test(runParam) ? runParam : undefined;
 
   // Filtering the canonical enums both validates, deduplicates, and gives shared links a stable order.
   const severities = useMemo(
