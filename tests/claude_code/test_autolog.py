@@ -448,6 +448,35 @@ async def test_ended_message_stream_drops_its_prompt(mock_process):
 
 
 @pytest.mark.asyncio
+async def test_turn_cut_short_by_stream_end_is_traced(mock_process):
+    partial = AssistantMessage(content=[TextBlock(text="4")], model="claude-sonnet-4-20250514")
+    client, _ = _fake_client([[partial, _STREAM_END], _answer("6", 150, 7)])
+
+    await client.query("What is 2 + 2?")
+    assert [msg async for msg in client.receive_response()] == [partial]
+    await client.query("And 3 + 3?")
+    [msg async for msg in client.receive_response()]
+
+    assert mock_process.call_count == 2
+    first_turn, second_turn = (c.args[0] for c in mock_process.call_args_list)
+    assert first_turn == [UserMessage(content="What is 2 + 2?"), partial]
+    assert _prompts(second_turn) == ["And 3 + 3?"]
+    assert second_turn[-1].usage == {"input_tokens": 150, "output_tokens": 7}
+
+
+@pytest.mark.asyncio
+async def test_stream_end_without_turn_in_progress_is_not_traced(mock_process):
+    client, inbox = _fake_client()
+    # e.g. hook events that arrive when no prompt has been sent
+    inbox.put_nowait(SystemMessage(subtype="hook_started", data={}))
+    inbox.put_nowait(_STREAM_END)
+
+    [msg async for msg in client.receive_response()]
+
+    mock_process.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_query_failure_drops_its_prompt(mock_process):
     client, _ = _fake_client()
 

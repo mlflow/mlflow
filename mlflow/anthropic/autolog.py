@@ -139,7 +139,10 @@ def patched_claude_sdk_init(original, self, options=None):
                 # answered. Drop it so it can't shift the prompts of later turns.
                 conn.drop_unanswered()
                 raise
-            # The message stream ended, which leaves what was sent just as unanswered
+            # The message stream ended. If that cut a turn short, trace what arrived of it.
+            # Whatever else was sent stays unanswered and is dropped like above.
+            if conn.pending_prompts and conn.turn_messages:
+                end_turn(conn)
             conn.drop_unanswered()
 
         self.receive_messages = wrapped_receive_messages
