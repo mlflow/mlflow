@@ -674,9 +674,12 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
         (Schema([ColSpec("integer", "a")]), "a\ninf\n", "Invalid integer value"),
         (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n", "represented exactly"),
         (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n0.5\n", "represented exactly"),
+        (Schema([ColSpec("double", "a")]), "a\n9007199254740993.0\n", "represented exactly"),
+        (Schema([ColSpec("double", "a")]), "a\n9.007199254740993e15\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n123456789.0\n", "represented exactly"),
         (Schema([ColSpec("float", "a")]), "a\n-16777217\n", "represented exactly"),
         (Schema([ColSpec("float", "a")]), "a\n1e39\n", "out of range"),
-        (Schema([ColSpec("double", "a")]), "a\n1e400\n", "out of range"),
+        (Schema([ColSpec("double", "a")]), "a\n1e400\n", "Failed to parse input"),
         (Schema([TensorSpec(np.dtype("uint8"), (-1, 2))]), "0,1\n1,2\n256,-1\n", "out of range"),
         (
             Schema([TensorSpec(np.dtype("float64"), (-1, 2))]),
@@ -691,6 +694,9 @@ def test_predict_csv_with_optional_boolean_blank(tmp_path):
         "integer_infinity",
         "double",
         "double_with_decimal_row",
+        "double_decimal_notation",
+        "double_scientific_notation",
+        "float_decimal_notation",
         "float",
         "float_overflow",
         "double_overflow",
@@ -719,6 +725,42 @@ def test_parse_csv_casts_numbers_the_schema_dtype_can_hold():
     assert df["l"].tolist() == [9007199254740993, 1, 2]
     assert df["d"].dtype == np.float64
     assert df["d"].tolist() == [2.0**53, -(2.0**53 + 2), 0.5]
+
+
+def test_parse_csv_accepts_large_floats_written_by_to_csv():
+    values = [8.011182072309089e17, -1.2345678901234567e20, 2.0**60, 6.02e23, 1e30]
+    csv_str = pd.DataFrame({"a": values}).to_csv(index=False)
+    schema = Schema([ColSpec("double", "a")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["a"].tolist() == values
+
+
+@pytest.mark.parametrize(
+    ("schema", "csv_str"),
+    [
+        (Schema([ColSpec("double", "a")]), "a\n-0\n-0.0\n"),
+        (Schema([ColSpec("float", "a")]), "a\n-0\n-0.0\n"),
+        # A large value makes the column parse from its text
+        (Schema([ColSpec("double", "a")]), "a\n-0\n-0.0\n9007199254740994\n"),
+    ],
+    ids=["double", "float", "double_parsed_from_text"],
+)
+def test_parse_csv_preserves_negative_zero(schema, csv_str):
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert np.signbit(df["a"].to_numpy()[:2]).all()
+
+
+class _UnseekableStringIO(StringIO):
+    def seekable(self):
+        return False
+
+
+def test_parse_csv_rereads_unseekable_stream_for_exact_parsing():
+    schema = Schema([ColSpec("long", "a"), ColSpec("double", "b")])
+    csv_input = _UnseekableStringIO("a,b\n9007199254740993,9007199254740994\n1.0,0.5\n")
+    df = pyfunc_scoring_server.parse_csv_input(csv_input, schema=schema)
+    assert df["a"].tolist() == [9007199254740993, 1]
+    assert df["b"].tolist() == [9007199254740994.0, 0.5]
 
 
 def test_parse_csv_with_blank_in_integer_column_returns_floats():
