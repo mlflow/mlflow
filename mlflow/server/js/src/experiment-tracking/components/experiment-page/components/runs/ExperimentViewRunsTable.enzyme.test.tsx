@@ -47,6 +47,8 @@ const mockGridApi = {
   hideOverlay: jest.fn(),
   setRowData: jest.fn(),
   resetRowHeights: jest.fn(),
+  refreshHeader: jest.fn(),
+  refreshCells: jest.fn(),
 };
 
 const mockColumnApi: any = {
@@ -200,6 +202,27 @@ describe('ExperimentViewRunsTable', () => {
         columnApi: expect.anything(),
       }),
     );
+  });
+
+  test('refreshes sort headers and cells only when the sort changes', () => {
+    const searchFacetsState = createExperimentPageSearchFacetsState();
+    mockGridApi.refreshHeader.mockClear();
+    mockGridApi.refreshCells.mockClear();
+    const wrapper = createWrapper({ searchFacetsState });
+
+    wrapper.setProps({ searchFacetsState: { ...searchFacetsState } });
+    expect(mockGridApi.refreshHeader).not.toHaveBeenCalled();
+    expect(mockGridApi.refreshCells).not.toHaveBeenCalled();
+
+    const sortedByMetric = { ...searchFacetsState, orderByKey: 'metrics.`m1`' };
+    wrapper.setProps({ searchFacetsState: sortedByMetric });
+    expect(mockGridApi.refreshHeader).toHaveBeenCalledTimes(1);
+    expect(mockGridApi.refreshCells).toHaveBeenLastCalledWith({ force: true });
+
+    wrapper.setProps({ searchFacetsState: { ...sortedByMetric, orderByAsc: !sortedByMetric.orderByAsc } });
+    expect(mockGridApi.refreshHeader).toHaveBeenCalledTimes(2);
+    expect(mockGridApi.refreshCells).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
   });
 
   test('should pass selected tag columns to column definitions', () => {
