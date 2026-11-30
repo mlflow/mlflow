@@ -173,7 +173,8 @@ class LiteLLMProvider(BaseProvider):
           URL. LiteLLM sends some providers' requests to a model that is an ``http(s)://`` URL,
           and rows stored before model names were checked on write can still hold one. This
           runs per call, so with fallbacks or a traffic split only the model being called fails
-          and the others still serve.
+          and the others still serve. A streaming response has already sent HTTP 200 by then, so
+          there the rejection reaches the client as an SSE error chunk.
         """
         from fastapi import HTTPException
 

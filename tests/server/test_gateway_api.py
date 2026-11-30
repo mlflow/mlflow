@@ -904,6 +904,41 @@ def test_traffic_split_with_stored_url_model_builds(store):
     assert stored_model_name_check.get() is True
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_chat_completions_with_stored_url_model_over_http(store, stream):
+    # Streaming responses send their headers before the provider runs, so the rejection
+    # arrives as an SSE error chunk under HTTP 200 rather than as a 502.
+    _create_endpoint_with_models(
+        store, "url-http", [(GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/internal")]
+    )
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        patch("mlflow.server.gateway_api._get_store", return_value=store),
+        patch("mlflow.server.gateway_api.get_request_workspace", return_value=None),
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
+        patch("litellm.acompletion") as mock_completion,
+    ):
+        response = TestClient(app).post(
+            "/gateway/mlflow/v1/chat/completions",
+            json={
+                "model": "url-http",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "stream": stream,
+            },
+        )
+
+    if stream:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert "must be a model name, not a URL" in response.text
+    else:
+        assert response.status_code == 502
+        assert "must be a model name, not a URL" in response.json()["detail"]
+    assert "127.0.0.1" not in response.text
+    mock_completion.assert_not_called()
+
+
 def _create_endpoint(store: SqlAlchemyStore, name: str, provider: str, auth_config=None):
     secret = store.create_gateway_secret(
         secret_name=f"{name}-key",
