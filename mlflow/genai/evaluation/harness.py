@@ -902,6 +902,8 @@ def _run_predict(
                     f"Failed to invoke the predict_fn with {eval_item.inputs}: {e}"
                 )
 
+        # A trace from the dataset row must not stand in for predict_fn's missing trace.
+        eval_item.trace = None
         # The exporter records this mapping only for traces tagged with the eval request ID, so
         # a mapped trace that cannot be read back is a store failure, not a missing tag.
         if trace_id := _EVAL_REQUEST_ID_TO_TRACE_ID.get(eval_request_id):
