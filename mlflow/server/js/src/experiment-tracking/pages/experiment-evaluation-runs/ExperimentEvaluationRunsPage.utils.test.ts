@@ -14,7 +14,12 @@ import {
 } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { getParentRunTagName } from '../../actions';
 import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
-import * as FeatureUtils from '../../../common/utils/FeatureUtils';
+import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
+
+jest.mock('../../../common/utils/FeatureUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
+  shouldEnableNewEvalRunsUi: jest.fn(() => true),
+}));
 
 const createMockDataset = (digest: string): RunDatasetWithTags => ({
   dataset: {
@@ -118,7 +123,7 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
     });
 
     it.each([true, false])('uses the displayed dataset digest for grouping with new UI=%s', (enabled) => {
-      const flag = jest.spyOn(FeatureUtils, 'shouldEnableNewEvalRunsUi').mockReturnValue(enabled);
+      const flag = jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(enabled);
       try {
         const stored = createMockDataset('stored');
         stored.dataset.source = JSON.stringify({ dataset_id: 'd-stored' });
@@ -129,7 +134,7 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
         }) as ExperimentEvaluationRunsGroupData[];
         expect(groups[0].groupValues[0].value).toBe(enabled ? 'stored' : 'inline');
       } finally {
-        flag.mockRestore();
+        flag.mockReturnValue(true);
       }
     });
 

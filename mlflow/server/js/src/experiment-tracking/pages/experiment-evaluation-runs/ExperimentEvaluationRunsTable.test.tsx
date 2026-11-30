@@ -706,13 +706,22 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
         modelInputs: [],
       },
     } as Partial<RunEntityWithChildren>);
-    renderTable({ data: [run], enableNewEvalRunsUi });
+    renderTable({
+      data: [run],
+      enableNewEvalRunsUi,
+      selectedColumns: {
+        ...getEvalRunsBaseSelectionState(enableNewEvalRunsUi),
+        [EvalRunsTableColumnId.datasetVersion]: true,
+      },
+    });
     if (!enableNewEvalRunsUi) {
       expect(screen.getByText('dataset')).toBeInTheDocument();
       expect(screen.queryByText('golden-set')).not.toBeInTheDocument();
       return;
     }
 
+    expect(screen.getByText('stored')).toBeInTheDocument();
+    expect(screen.queryByText('inline')).not.toBeInTheDocument();
     expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
     await userEvent.hover(screen.getByText('golden-set'));
     expect(await screen.findByRole('link', { name: /View dataset/ })).toHaveAttribute(
