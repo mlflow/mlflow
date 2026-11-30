@@ -152,7 +152,7 @@ describe('compileFilterModel', () => {
         expect(compileFilterModel(model)).toEqual([]);
         expect(
           isSupportedFilterClause(
-            [{ id: 'metadata', label: 'Metadata', operators: [FilterOp.EQUALS], requiresKey: true }],
+            [{ id: 'metadata', label: 'Metadata', operators: [FilterOp.EQUALS], valueInput: 'text', requiresKey: true }],
             model[0],
           ),
         ).toBe(false);
