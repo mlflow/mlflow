@@ -249,7 +249,7 @@ jobs:
           # This revision replaces the custom review engine with Claude Code
           # Sonnet 5.5 + Codex Sol and frozen 2025 memory. The installer
           # below belongs to the same pinned implementation.
-          ref: 122a941be0c3dcd78080c2785a98a271f8322ac9
+          ref: 949e472dba25a1d70e45351ee3f6033c11393b80
           sparse-checkout: |
             nailaopus
           path: internal
