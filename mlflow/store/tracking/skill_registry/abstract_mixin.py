@@ -263,6 +263,15 @@ class SkillRegistryMixin:
     def get_agent_plugin(self, name: str, organization: str = "") -> AgentPlugin:
         raise NotImplementedError(self.__class__.__name__)
 
+    def search_agent_plugins(
+        self,
+        filter_string: str | None = None,
+        max_results: int = SEARCH_MAX_RESULTS_DEFAULT,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+    ) -> PagedList[AgentPlugin]:
+        raise NotImplementedError(self.__class__.__name__)
+
     def update_agent_plugin(
         self,
         name: str,
@@ -368,5 +377,70 @@ class SkillRegistryMixin:
         organization: str = "",
         status_reason: str | None = None,
         last_updated_by: str | None = None,
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    # --- AgentPlugin tag operations ---
+
+    def set_agent_plugin_tag(
+        self,
+        name: str,
+        key: str,
+        value: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin_tag(
+        self,
+        name: str,
+        key: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def set_agent_plugin_version_tag(
+        self,
+        name: str,
+        version: str,
+        key: str,
+        value: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin_version_tag(
+        self,
+        name: str,
+        version: str,
+        key: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    # --- AgentPlugin alias operations ---
+
+    def get_agent_plugin_version_by_alias(
+        self,
+        name: str,
+        alias: str,
+        organization: str = "",
+    ) -> AgentPluginVersion:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def set_agent_plugin_alias(
+        self,
+        name: str,
+        alias: str,
+        version: str,
+        organization: str = "",
+    ) -> None:
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin_alias(
+        self,
+        name: str,
+        alias: str,
+        organization: str = "",
     ) -> None:
         raise NotImplementedError(self.__class__.__name__)

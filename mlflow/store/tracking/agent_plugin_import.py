@@ -293,7 +293,14 @@ def _import_once(store, definitions, status, status_reason, *, created_by=None, 
         session.flush()
         prepared = replace(prepared, skills=tuple(pins))
         plugin_version = store._persist_agent_plugin_version(
-            session, plugin, prepared, status, status_reason, created_by, now
+            session,
+            plugin,
+            prepared,
+            status,
+            status_reason,
+            created_by,
+            now,
+            parent_description=plugin.description,
         )
         session.flush()
         return plugin_version.to_mlflow_entity(), [row.to_mlflow_entity() for row in rows]

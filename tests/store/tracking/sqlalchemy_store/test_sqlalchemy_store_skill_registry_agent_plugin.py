@@ -7,6 +7,7 @@ import sqlalchemy
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.skill import SkillStatus
+from mlflow.entities.skill_source import SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.store.db.db_types import POSTGRES
 from mlflow.store.tracking.dbmodels.models import (
@@ -135,6 +136,20 @@ def _seed_skill_version(store, *, organization="acme", name="linting", version=1
         )
 
 
+def _create_plugin_version(store, version="1.0.0", **kwargs):
+    return store.create_agent_plugin_version(
+        "developer-tools",
+        organization="acme",
+        version=version,
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "developer-tools",
+            "version": version,
+        },
+        **kwargs,
+    )
+
+
 def test_create_agent_plugin_persists_parent_metadata(store):
     plugin = store.create_agent_plugin(
         "developer-tools",
@@ -148,6 +163,8 @@ def test_create_agent_plugin_persists_parent_metadata(store):
     assert plugin.description == "Developer tools"
     assert plugin.status is None
     assert plugin.latest_version is None
+    assert plugin.source_type is None
+    assert plugin.asset_counts == {"skills": 0, "mcp_servers": 0}
     assert plugin.created_by == "alice"
     assert plugin.last_updated_by == "alice"
     assert plugin.creation_timestamp is not None
@@ -839,6 +856,91 @@ def test_get_agent_plugin_returns_resolved_parent_metadata(store):
     assert plugin.status is SkillStatus.ACTIVE
 
 
+def test_agent_plugin_reads_summarize_the_latest_version(store):
+    store.create_agent_plugin("developer-tools", organization="acme")
+    _seed_skill_version(store, name="linting")
+    _seed_skill_version(store, name="formatting")
+    _create_plugin_version(store, "1.0.0", source="https://github.com/acme/developer-tools.git")
+    _create_plugin_version(
+        store,
+        "2.0.0",
+        skills=["skills:/@acme/linting/1", "skills:/@acme/formatting/1"],
+        mcp_servers={"search": MCPAccessEndpoint(url="https://example.com/mcp")},
+    )
+
+    plugin = store.get_agent_plugin("developer-tools", organization="acme")
+    updated = store.update_agent_plugin(
+        "developer-tools", organization="acme", last_updated_by="bob"
+    )
+
+    assert plugin.latest_version == "2.0.0"
+    assert plugin.source_type is SkillSourceType.ASSEMBLED
+    assert plugin.asset_counts == {"skills": 2, "mcp_servers": 1}
+    assert updated.source_type is SkillSourceType.ASSEMBLED
+    assert updated.asset_counts == {"skills": 2, "mcp_servers": 1}
+
+
+def test_agent_plugin_summary_counts_zero_for_a_version_without_members(store):
+    store.create_agent_plugin("developer-tools", organization="acme")
+    _create_plugin_version(store)
+
+    plugin = store.get_agent_plugin("developer-tools", organization="acme")
+
+    assert plugin.latest_version == "1.0.0"
+    assert plugin.source_type is SkillSourceType.ASSEMBLED
+    assert plugin.asset_counts == {"skills": 0, "mcp_servers": 0}
+
+
+def test_agent_plugin_summary_counts_each_mcp_name_even_when_they_share_an_endpoint(store):
+    store.create_agent_plugin("developer-tools", organization="acme")
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add(
+            SqlMCPAccessEndpoint(
+                id="shared-endpoint",
+                workspace=store._get_active_workspace(),
+                url="https://example.com/mcp",
+                transport_type="streamable-http",
+            )
+        )
+    _create_plugin_version(
+        store,
+        mcp_servers={
+            "search": MCPAccessEndpoint(id="shared-endpoint"),
+            "code": MCPAccessEndpoint(id="shared-endpoint"),
+        },
+    )
+
+    plugin = store.get_agent_plugin("developer-tools", organization="acme")
+
+    assert plugin.asset_counts == {"skills": 0, "mcp_servers": 2}
+
+
+def test_agent_plugin_summary_falls_back_when_the_latest_version_is_withdrawn(store):
+    store.create_agent_plugin("developer-tools", organization="acme")
+    _seed_skill_version(store)
+    _create_plugin_version(
+        store,
+        "1.0.0",
+        source="https://github.com/acme/developer-tools.git",
+        mcp_servers={"search": MCPAccessEndpoint(url="https://example.com/mcp")},
+        status=SkillStatus.DRAFT,
+    )
+    _create_plugin_version(store, "2.0.0", skills=["skills:/@acme/linting/1"])
+    before = store.get_agent_plugin("developer-tools", organization="acme")
+
+    store.update_skill_version("linting", 1, organization="acme", status=SkillStatus.DEPRECATED)
+    store.delete_skill_version("linting", 1, organization="acme")
+    after = store.get_agent_plugin("developer-tools", organization="acme")
+
+    assert before.latest_version == "2.0.0"
+    assert before.source_type is SkillSourceType.ASSEMBLED
+    assert before.asset_counts == {"skills": 1, "mcp_servers": 0}
+    assert after.latest_version == "1.0.0"
+    assert after.status is SkillStatus.DRAFT
+    assert after.source_type is SkillSourceType.GIT
+    assert after.asset_counts == {"skills": 0, "mcp_servers": 1}
+
+
 def test_get_agent_plugin_version_returns_immutable_snapshot(store):
     _seed_plugin_version(store)
 
@@ -942,6 +1044,8 @@ def test_deleted_skill_member_withdraws_plugin_version_from_normal_reads(store):
     versions = store.search_agent_plugin_versions("developer-tools", organization="acme")
     assert plugin.latest_version is None
     assert plugin.status is None
+    assert plugin.source_type is None
+    assert plugin.asset_counts == {"skills": 0, "mcp_servers": 0}
     assert versions == []
 
 

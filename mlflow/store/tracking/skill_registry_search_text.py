@@ -12,12 +12,7 @@ callers in the concrete search stories handle persistence.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from mlflow.store.tracking.dbmodels.models import (
-        SqlAgentPluginVersion,
-    )
+from typing import Any
 
 _WHITESPACE_RUN = re.compile(r"\s+")
 
@@ -41,44 +36,26 @@ def build_skill_search_text(
 
 def build_agent_plugin_version_search_text(
     name: str,
-    parent_description: str | None = None,
     organization: str = "",
-    manifest_description: str | None = None,
-    keywords: list[str] | None = None,
-    author_name: str | None = None,
+    parent_description: str | None = None,
+    plugin_json: dict[str, Any] | None = None,
 ) -> str:
     """Build the ``search_text`` projection for an agent-plugin version.
 
     Covers name, mutable parent description, organization, and the version's
     manifest description, keywords, and author name.
     """
+    manifest = plugin_json if isinstance(plugin_json, dict) else {}
+    keywords = manifest.get("keywords")
+    author = manifest.get("author")
     parts = [
         _normalize(name),
         _normalize(parent_description),
         _normalize(organization),
-        _normalize(manifest_description),
+        _normalize(manifest.get("description")),
     ]
-    if keywords:
+    if isinstance(keywords, list):
         parts.extend(_normalize(kw) for kw in keywords)
-    parts.append(_normalize(author_name))
+    if isinstance(author, dict):
+        parts.append(_normalize(author.get("name")))
     return " ".join(part for part in parts if part)
-
-
-def recompute_agent_plugin_version_search_text(
-    version_row: SqlAgentPluginVersion,
-    parent_description: str | None = None,
-) -> str:
-    """Convenience wrapper for an ``SqlAgentPluginVersion`` ORM row."""
-    # plugin_json is stored manifest data, so ignore fields that do not have the
-    # shape the RFC defines rather than failing or iterating a string's characters.
-    plugin_json = version_row.plugin_json if isinstance(version_row.plugin_json, dict) else {}
-    keywords = plugin_json.get("keywords")
-    author = plugin_json.get("author")
-    return build_agent_plugin_version_search_text(
-        name=version_row.name,
-        parent_description=parent_description,
-        organization=version_row.organization,
-        manifest_description=plugin_json.get("description"),
-        keywords=keywords if isinstance(keywords, list) else None,
-        author_name=author.get("name") if isinstance(author, dict) else None,
-    )
