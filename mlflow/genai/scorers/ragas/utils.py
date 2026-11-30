@@ -310,6 +310,7 @@ def create_mlflow_error_message_from_ragas_param(error_msg: str, metric_name: st
         message_parts.append(
             "\nExample: judge(inputs='...', outputs='...', "
             "expectations={'expected_retrieved_context': [{'content': 'expected document text'}]})"
+            "\nEach entry needs a 'content' field; entries with only a 'doc_uri' are ignored."
         )
     elif ragas_param == "retrieved_contexts":
         message_parts.append(

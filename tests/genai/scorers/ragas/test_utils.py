@@ -173,6 +173,11 @@ def test_map_scorer_inputs_with_only_rubrics():
             "expectations['expected_retrieved_context']",
             "expectations={'expected_retrieved_context':",
         ),
+        (
+            "reference_contexts",
+            "expectations['expected_retrieved_context']",
+            "entries with only a 'doc_uri' are ignored",
+        ),
         ("rubrics", "expectations['rubrics']", "expectations={'rubrics':"),
         (
             "reference_tool_calls",
