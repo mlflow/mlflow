@@ -5652,9 +5652,12 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     user1, password1 = create_user(client.tracking_uri)
     user2, password2 = create_user(client.tracking_uri)
 
-    # user1 creates an experiment
+    # user1 creates an experiment and a dataset linked to it
     with User(user1, password1, monkeypatch):
         experiment_id = client.create_experiment("prompt_optimization_create_test")
+    dataset_id = _create_dataset(
+        client.tracking_uri, (user1, password1), random_str(), experiment_id
+    )
 
     # Grant READ permission to user2 (not enough for create)
     grant_role_permission(
@@ -5673,7 +5676,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
             "source_prompt_uri": "prompts:/test/1",
             "config": {
                 "optimizer_type": 1,  # GEPA
-                "dataset_id": "test-dataset",
+                "dataset_id": dataset_id,
                 "scorers": ["Correctness"],
             },
         },
@@ -5691,7 +5694,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     )
 
     # user2 can now create jobs (EDIT grants can_update)
-    # The request will fail for other reasons (missing prompt, dataset, etc.)
+    # The request will fail for other reasons (missing prompt, etc.)
     # but should pass the permission check
     response = requests.post(
         url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
@@ -5700,7 +5703,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
             "source_prompt_uri": "prompts:/test/1",
             "config": {
                 "optimizer_type": 1,  # GEPA
-                "dataset_id": "test-dataset",
+                "dataset_id": dataset_id,
                 "scorers": ["Correctness"],
             },
         },
@@ -5708,6 +5711,36 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     )
     # Should not be 403 (permission denied)
     assert response.status_code != 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_prompt_optimization_job_create_requires_read_on_dataset(client, monkeypatch):
+    user1, password1 = create_user(client.tracking_uri)
+    user2, password2 = create_user(client.tracking_uri)
+    with User(user1, password1, monkeypatch):
+        experiment_id1 = client.create_experiment("dataset_owner")
+    with User(user2, password2, monkeypatch):
+        experiment_id2 = client.create_experiment("job_owner")
+    dataset_id = _create_dataset(
+        client.tracking_uri, (user1, password1), random_str(), experiment_id1
+    )
+
+    response = requests.post(
+        url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
+        json={
+            "experiment_id": experiment_id2,
+            "source_prompt_uri": "prompts:/test/1",
+            "config": {"optimizer_type": 1, "dataset_id": dataset_id},
+        },
+        auth=(user2, password2),
+    )
+    assert response.status_code == 403
+    with User(user2, password2, monkeypatch):
+        assert client.search_runs([experiment_id2]) == []
 
 
 def test_gateway_endpoint_invocation_requires_use_permission(fastapi_client, monkeypatch):

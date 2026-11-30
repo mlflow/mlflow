@@ -50,6 +50,7 @@ from mlflow.environment_variables import (
     MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT,
     MLFLOW_GENAI_EVAL_SCORER_RATE_LIMIT,
 )
+from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation import context
 from mlflow.genai.evaluation.constant import PREDICT_ERROR_COUNT_METRIC
 from mlflow.genai.evaluation.entities import (
@@ -93,6 +94,7 @@ from mlflow.genai.utils.trace_utils import (
 from mlflow.pyfunc.context import Context, set_prediction_context
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceTagKey
+from mlflow.tracing.fluent import _EVAL_REQUEST_ID_TO_TRACE_ID
 from mlflow.tracing.utils.copy import copy_trace_to_experiment
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
@@ -900,8 +902,22 @@ def _run_predict(
                     f"Failed to invoke the predict_fn with {eval_item.inputs}: {e}"
                 )
 
-        eval_item.trace = mlflow.get_trace(eval_request_id, silent=True)
-        if eval_item.trace is None and eval_item.error_message is None:
+        # The exporter records this mapping only for traces tagged with the eval request ID, so
+        # a mapped trace that cannot be read back is a store failure, not a missing tag.
+        if trace_id := _EVAL_REQUEST_ID_TO_TRACE_ID.get(eval_request_id):
+            try:
+                eval_item.trace = TracingClient().get_trace(trace_id)
+            except MlflowException as e:
+                read_error = (
+                    f"Failed to read the trace from the tracking store (trace_id={trace_id}): {e}"
+                )
+                if eval_item.error_message is None:
+                    eval_item.error_message = read_error
+                else:
+                    # predict_fn's error takes precedence for the row, so log the read error
+                    # separately to keep the store failure visible.
+                    _logger.warning(read_error)
+        elif eval_item.error_message is None:
             _logger.warning(
                 "Failed to log trace and assessments to MLflow: no trace tagged with "
                 "%s was found for this item (inputs=%s). A common cause is predict_fn "

@@ -648,6 +648,35 @@ def test_compare_evaluations_averages_same_name_feedbacks_per_trace():
     )
 
 
+def test_compare_evaluations_excludes_feedback_of_other_runs_on_the_same_traces():
+    trace_ids = []
+    for i in range(10):
+        with mlflow.start_span(f"request_{i}") as span:
+            span.set_inputs({"i": i})
+            span.set_outputs({"answer": i})
+        trace_ids.append(span.trace_id)
+    traces = [mlflow.get_trace(trace_id) for trace_id in trace_ids]
+
+    @scorer(name="passes")
+    def baseline_passes(trace) -> bool:
+        return False
+
+    @scorer(name="passes")
+    def candidate_passes(trace) -> bool:
+        return True
+
+    baseline_run_id = _evaluate(traces, scorers=[baseline_passes])
+    candidate_run_id = _evaluate(traces, scorers=[candidate_passes])
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id, log_results=False)
+
+    comparison = result.scorers["passes"]
+    assert comparison.n_paired == 10
+    assert comparison.method == "mcnemar_exact"
+    assert comparison.baseline_mean == 0.0
+    assert comparison.candidate_mean == 1.0
+
+
 def test_compare_evaluations_insufficient_pairs():
     baseline_run_id = _evaluate(_rows([0.1, 0.2, 0.3]))
     candidate_run_id = _evaluate(_rows([0.9]))
