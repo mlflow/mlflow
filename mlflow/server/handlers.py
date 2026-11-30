@@ -119,7 +119,6 @@ from mlflow.genai.discovery.schedule import (
     ScheduleModel,
     read_detection_schedule,
     scheduled_detection_available,
-    validate_detection_model,
 )
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.label_schemas.label_schemas import LabelSchemaType, _input_from_proto
@@ -5857,7 +5856,7 @@ def _invoke_issue_detection_handler():
         raise MlflowException(
             "Either 'endpoint_name' or both 'provider' and 'model' must be provided"
         )
-    validate_detection_model(model, "'model'")
+    _validate_model_identifier(model, "'model'", _GATEWAY_ENDPOINT_REMEDY)
 
     # Fail fast when no credential source exists, instead of submitting a job doomed to fail
     if not endpoint_name and not secret_id:
@@ -5978,7 +5977,7 @@ def _resolve_issue_detection_model(
     from mlflow.genai.discovery.job import _fetch_provider_credentials
 
     if model:
-        validate_detection_model(model, "`model`")
+        _validate_model_identifier(model, "`model`", _GATEWAY_ENDPOINT_REMEDY)
         provider, model_name = _parse_llm_model_uri(model)
         provider = provider.lower()
         if provider != "gateway":

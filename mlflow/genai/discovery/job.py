@@ -22,7 +22,6 @@ from mlflow.genai.discovery.checkpoint import (
 from mlflow.genai.discovery.constants import DEFAULT_MODEL
 from mlflow.genai.discovery.pipeline import discover_issues
 from mlflow.genai.discovery.sampling import sample_traces
-from mlflow.genai.discovery.schedule import validate_detection_model
 from mlflow.server.jobs import job
 from mlflow.server.jobs.utils import MLFLOW_SERVER_JOB_ID_ENV_VAR
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
@@ -38,6 +37,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
 from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS
+from mlflow.utils.validation import _GATEWAY_ENDPOINT_REMEDY, _validate_model_identifier
 
 _logger = logging.getLogger(__name__)
 
@@ -185,7 +185,7 @@ def invoke_issue_detection_job(
     # Checked here as well as in the submitting handlers, so a job queued before they checked
     # cannot call the model either.
     try:
-        validate_detection_model(model, "The issue detection model")
+        _validate_model_identifier(model, "The issue detection model", _GATEWAY_ENDPOINT_REMEDY)
     except MlflowException as error:
         _record_failure(client, run_id, error)
         raise
@@ -359,7 +359,7 @@ def run_scheduled_issue_detection_job(
     # queued before it did still carries one. It fails with a run that says why, like any other
     # failed occurrence, and the watermark stays put, so a later occurrence covers this window.
     try:
-        validate_detection_model(model, "The issue detection model")
+        _validate_model_identifier(model, "The issue detection model", _GATEWAY_ENDPOINT_REMEDY)
     except MlflowException as error:
         run_id = _create_scheduled_run(
             client, experiment_id, categories, model, total_traces=0, window=window

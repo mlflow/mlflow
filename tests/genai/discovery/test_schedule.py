@@ -8,7 +8,6 @@ import pytest
 
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.experiment_tag import ExperimentTag
-from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import FIRST_RUN_LOOKBACK_MS, STALE_WATERMARK_CAP_MS
 from mlflow.genai.discovery.schedule import (
     DEFAULT_FIRE_TIME,
@@ -35,7 +34,6 @@ from mlflow.genai.discovery.schedule import (
     reanchor_timing,
     scheduled_detection_available,
     scheduled_detection_secret_id,
-    validate_detection_model,
     write_detection_schedule,
     write_detection_schedule_state,
 )
@@ -922,29 +920,6 @@ def test_a_url_model_with_a_secret_names_no_secret_to_decrypt():
         },
     })
     assert scheduled_detection_secret_id(raw) == ""
-
-
-@pytest.mark.parametrize(
-    "model",
-    [None, "", "openai:/gpt-5.6-sol", "gateway:/prod-gateway", "anthropic:/claude-opus-4-8"],
-)
-def test_validate_detection_model_accepts_a_model_name(model):
-    validate_detection_model(model, "`model`")
-
-
-@pytest.mark.parametrize(
-    "model",
-    [
-        "oobabooga:/http://169.254.169.254/latest",
-        "huggingface:/https://example.com/model",
-        "http://127.0.0.1:8080/v1",
-        "gateway:/http://example.com",
-    ],
-)
-def test_validate_detection_model_rejects_a_url_without_echoing_it(model):
-    with pytest.raises(MlflowException, match="`model` must be a model name, not a URL") as e:
-        validate_detection_model(model, "`model`")
-    assert model not in e.value.message
 
 
 def test_surrounding_whitespace_is_trimmed_from_a_stored_identifier():
