@@ -47,6 +47,7 @@ def _make_policy(
     budget_action=BudgetAction.ALERT,
     target_scope=BudgetTargetScope.GLOBAL,
     target_value=None,
+    workspace=None,
 ):
     return GatewayBudgetPolicy(
         budget_policy_id=budget_policy_id,
@@ -58,6 +59,7 @@ def _make_policy(
         created_at=0,
         last_updated_at=0,
         target_value=target_value,
+        workspace=workspace,
     )
 
 
@@ -265,6 +267,30 @@ def test_fire_budget_exceeded_webhooks_with_workspace():
         fire_budget_exceeded_webhooks(crossed, workspace="my-ws", registry_store=MagicMock())
         payload = mock_deliver.call_args.kwargs["payload"]
         assert payload["workspace"] == "my-ws"
+
+
+def test_fire_budget_exceeded_webhooks_with_workspace_delivers_in_request_workspace(monkeypatch):
+    # A request's own cost crossing a policy owned by another workspace (here a GLOBAL one)
+    # keeps delivering in the request workspace.
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    tracker = get_budget_tracker()
+    tracker.refresh_policies([_make_policy(budget_amount=50.0, workspace="budget-alert-b")])
+    crossed = tracker.record_cost(60.0, workspace="budget-alert-a")
+
+    delivery_workspaces = []
+    with (
+        patch(
+            _DELIVER_FUNC,
+            side_effect=lambda **kwargs: delivery_workspaces.append(get_request_workspace()),
+        ) as mock_deliver,
+        WorkspaceContext("budget-alert-a"),
+    ):
+        fire_budget_exceeded_webhooks(
+            crossed, workspace="budget-alert-a", registry_store=MagicMock()
+        )
+
+    assert delivery_workspaces == ["budget-alert-a"]
+    assert mock_deliver.call_args.kwargs["payload"]["workspace"] == "budget-alert-a"
 
 
 # --- maybe_refresh_budget_policies tests ---
