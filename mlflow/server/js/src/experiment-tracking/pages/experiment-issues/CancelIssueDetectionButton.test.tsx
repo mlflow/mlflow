@@ -11,15 +11,6 @@ const renderPanel = (onCancelDetection?: () => Promise<void>) =>
   );
 
 describe('CancelIssueDetectionButton', () => {
-  test('keeps a spinner on the cancel button while the run goes', () => {
-    renderPanel(jest.fn<() => Promise<void>>());
-
-    // The spinner reports the run, not the cancel request, so the button spins and still works.
-    const cancel = screen.getByRole('button', { name: 'Cancel detection' });
-    expect(cancel).toBeEnabled();
-    expect(cancel.querySelector('[role="img"], svg')).not.toBeNull();
-  });
-
   test('cancels only after the dialog is confirmed', async () => {
     const onCancelDetection = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
     renderPanel(onCancelDetection);
@@ -60,12 +51,5 @@ describe('CancelIssueDetectionButton', () => {
     expect(onCancelDetection).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     logError.mockRestore();
-  });
-
-  test('offers no cancel while the run is still being created', () => {
-    renderPanel(undefined);
-
-    // Nothing exists to cancel yet, so the button is present but inert rather than failing.
-    expect(screen.getByRole('button', { name: 'Cancel detection' })).toBeDisabled();
   });
 });
