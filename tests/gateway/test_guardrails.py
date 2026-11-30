@@ -657,6 +657,26 @@ def test_from_entity_rejects_custom_code_scorer():
         JudgeGuardrail.from_entity(entity)
 
 
+def test_from_entity_rejects_url_model_scorer():
+    entity = mock.MagicMock()
+    entity.name = "url-guard"
+    entity.scorer.serialized_scorer = {
+        "name": "judge",
+        "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
+    }
+
+    with (
+        mock.patch("mlflow.genai.scorers.Scorer.model_validate") as mock_validate,
+        pytest.raises(
+            UnsupportedGuardrailScorerError, match="must be a model name, not a URL"
+        ) as e,
+    ):
+        JudgeGuardrail.from_entity(entity)
+
+    mock_validate.assert_not_called()
+    assert "https://host/path" not in e.value.message
+
+
 def _judge_entity(judge):
     entity = mock.MagicMock()
     entity.scorer.serialized_scorer = json.loads(json.dumps(judge.model_dump()))

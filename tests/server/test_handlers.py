@@ -8658,6 +8658,35 @@ def test_create_prompt_optimization_job_invalid_optimizer_config_json(mock_track
         assert "Invalid JSON in optimizer_config_json" in json_response["message"]
 
 
+def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracking_store):
+    with (
+        app.test_request_context(
+            method="POST",
+            json={
+                "experiment_id": "exp-123",
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": {
+                    "optimizer_type": 1,
+                    "dataset_id": "dataset-123",
+                    "scorers": ["Correctness"],
+                    "optimizer_config_json": json.dumps({
+                        "reflection_model": "oobabooga:/https://host/path"
+                    }),
+                },
+            },
+        ),
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+    ):
+        response = _create_prompt_optimization_job()
+
+    assert response.status_code == 400
+    json_response = json.loads(response.get_data())
+    assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "'reflection_model' must be a model name, not a URL" in json_response["message"]
+    mock_tracking_store.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
 def test_create_prompt_optimization_job_missing_experiment_id(mock_tracking_store):
     with app.test_request_context(
         method="POST",

@@ -409,3 +409,28 @@ def test_load_guardrails_fails_request_for_custom_scorer_guardrail():
 
     with pytest.raises(UnsupportedGuardrailScorerError, match="Guardrail 'safety' uses a custom"):
         load_guardrails(store, endpoint_config, request)
+
+
+def test_load_guardrails_fails_request_for_url_model_guardrail():
+    config = _make_guardrail_config(stage="BEFORE")
+    config.guardrail.scorer = ScorerVersion(
+        experiment_id="0",
+        scorer_name="judge",
+        scorer_version=1,
+        serialized_scorer=json.dumps({
+            "name": "judge",
+            "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
+        }),
+        creation_time=0,
+        scorer_id="s-judge",
+    )
+    store = mock.MagicMock()
+    store.list_endpoint_guardrail_configs.return_value = [config]
+    store.resolve_endpoint_in_scorer.side_effect = lambda scorer: scorer
+    endpoint_config = mock.MagicMock()
+    endpoint_config.endpoint_id = "ep-1"
+    request = mock.MagicMock()
+    request.base_url = "http://localhost:5000/"
+
+    with pytest.raises(UnsupportedGuardrailScorerError, match="must be a model name, not a URL"):
+        load_guardrails(store, endpoint_config, request)

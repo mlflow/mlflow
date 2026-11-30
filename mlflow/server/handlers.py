@@ -9103,6 +9103,10 @@ def _create_prompt_optimization_job():
                 f"Invalid JSON in optimizer_config_json: {e}",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        if isinstance(optimizer_config, dict):
+            _validate_model_identifier(
+                optimizer_config.get("reflection_model"), "'reflection_model'"
+            )
 
     # Create MLflow run upfront so run_id is immediately available
     # The job will resume this run when it starts executing

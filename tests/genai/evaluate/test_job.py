@@ -166,7 +166,9 @@ def test_invoke_genai_evaluate_job_rejects_url_model_scorer():
     })
 
     with (
-        mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
+        mock.patch(
+            "mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client
+        ) as mock_client_class,
         mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json") as mock_validate,
         mock.patch("mlflow.genai.evaluate") as mock_evaluate,
     ):
@@ -177,6 +179,7 @@ def test_invoke_genai_evaluate_job_rejects_url_model_scorer():
                 run_id="run-123",
             )
 
+    mock_client_class.assert_called_once_with()
     mock_validate.assert_not_called()
     mock_evaluate.assert_not_called()
     mock_client.set_terminated.assert_called_once_with(

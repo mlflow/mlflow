@@ -55,6 +55,13 @@ def test_create_metaprompt_optimizer_missing_reflection_model():
         _create_optimizer("metaprompt", config)
 
 
+@pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
+def test_create_optimizer_rejects_url_reflection_model(optimizer_type):
+    config = {"reflection_model": "oobabooga:/https://host/path"}
+    with pytest.raises(MlflowException, match="'reflection_model' must be a model name, not a URL"):
+        _create_optimizer(optimizer_type, config)
+
+
 def test_create_optimizer_unsupported_type():
     with pytest.raises(MlflowException, match="Unsupported optimizer type: 'invalid'"):
         _create_optimizer("invalid", None)
@@ -197,9 +204,11 @@ def test_load_scorers_rejects_registered_url_model():
             "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
         }
     })
-    with mock.patch("mlflow.genai.optimize.job.get_scorer", return_value=registered):
+    with mock.patch("mlflow.genai.optimize.job.get_scorer", return_value=registered) as get_scorer:
         with pytest.raises(MlflowException, match="must be a model name, not a URL"):
             _load_scorers(["judge"], "exp-123")
+    get_scorer.assert_called_once_with(name="judge", experiment_id="exp-123")
+    registered.model_dump.assert_called_once_with()
 
 
 def test_build_predict_fn_success():
@@ -225,6 +234,21 @@ def test_build_predict_fn_success():
         call_args = mock_litellm.completion.call_args
         assert call_args.kwargs["model"] == "openai/gpt-4o"
         mock_prompt.format.assert_called_with(question="What is AI?")
+
+
+def test_build_predict_fn_rejects_url_model():
+    mock_prompt = mock.MagicMock()
+    mock_prompt.model_config = {"provider": "oobabooga", "model_name": "https://host/path"}
+    mock_litellm = mock.MagicMock()
+
+    with (
+        mock.patch("mlflow.genai.optimize.job.load_prompt", return_value=mock_prompt),
+        mock.patch.dict("sys.modules", {"litellm": mock_litellm}),
+    ):
+        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+            _build_predict_fn("prompts:/test/1")
+
+    mock_litellm.completion.assert_not_called()
 
 
 def test_build_predict_fn_missing_model_config():
@@ -337,6 +361,37 @@ def test_optimize_prompts_job_calls():
             scorers=mock_loaded_scorers,
             enable_tracking=True,
         )
+
+
+def test_optimize_prompts_job_setup_failure_marks_run_failed():
+    error = MlflowException.invalid_parameter_value("rejected scorer")
+    with (
+        mock.patch("mlflow.genai.optimize.job.set_experiment"),
+        mock.patch("mlflow.genai.optimize.job.get_dataset"),
+        mock.patch("mlflow.genai.optimize.job._build_predict_fn"),
+        mock.patch("mlflow.genai.optimize.job._create_optimizer"),
+        mock.patch("mlflow.genai.optimize.job._load_scorers", side_effect=error),
+        mock.patch("mlflow.genai.optimize.job.load_prompt"),
+        mock.patch("mlflow.genai.optimize.job.start_run") as mock_start_run,
+        mock.patch("mlflow.genai.optimize.job.optimize_prompts") as mock_optimize_prompts,
+    ):
+        mock_start_run.return_value.__exit__.return_value = False
+        with pytest.raises(MlflowException, match="rejected scorer"):
+            optimize_prompts_job(
+                run_id="run-123",
+                experiment_id="exp-123",
+                prompt_uri="prompts:/test/1",
+                dataset_id="dataset-123",
+                optimizer_type="gepa",
+                optimizer_config={"reflection_model": "openai:/gpt-4o"},
+                scorer_names=["judge"],
+            )
+
+    # The failure is raised inside the resumed run, whose context manager then marks it FAILED.
+    mock_start_run.assert_called_once_with(run_id="run-123")
+    _, exc_val, _ = mock_start_run.return_value.__exit__.call_args.args
+    assert exc_val is error
+    mock_optimize_prompts.assert_not_called()
 
 
 def test_optimize_prompts_job_result_structure():
