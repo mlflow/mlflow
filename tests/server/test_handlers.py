@@ -8683,6 +8683,7 @@ def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracki
     json_response = json.loads(response.get_data())
     assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     assert "'reflection_model' must be a model name, not a URL" in json_response["message"]
+    assert "gateway:/<name>" in json_response["message"]
     mock_tracking_store.create_run.assert_not_called()
     mock_submit_job.assert_not_called()
 
@@ -13469,9 +13470,9 @@ def test_gateway_model_definition_handlers_reject_url_model_name(
     response = handler()
 
     assert response.status_code == 400
-    assert (
-        "model_name must be a model name, not a URL" in json.loads(response.get_data())["message"]
-    )
+    message = json.loads(response.get_data())["message"]
+    assert "model_name must be a model name, not a URL" in message
+    assert "'api_base' of a gateway secret" in message
     mock_tracking_store.create_gateway_model_definition.assert_not_called()
     mock_tracking_store.update_gateway_model_definition.assert_not_called()
 

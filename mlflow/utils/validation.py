@@ -1612,18 +1612,37 @@ def _validate_judge_inference_params(
 _SCORER_MODEL_KEYS = frozenset({"model", "model_name", "reflection_lm", "embedding_model"})
 
 
-def _validate_model_identifier(model: Any, field_name: str) -> None:
+_GATEWAY_API_BASE_REMEDY = (
+    "Set a custom endpoint through the 'api_base' of a gateway secret instead."
+)
+# Judges and prompt optimization's reflection model reach a custom endpoint through the gateway.
+_GATEWAY_ENDPOINT_REMEDY = (
+    "To call a custom endpoint, use a gateway endpoint ('gateway:/<name>') whose secret sets "
+    "'api_base'."
+)
+# The optimized prompt's own model is called with LiteLLM directly, outside the gateway.
+_PROMPT_MODEL_CONFIG_REMEDY = (
+    "Register a prompt version whose model_config names the model without a URL, and set the "
+    "provider's base URL in the environment the optimization job runs in (for example "
+    "HF_API_BASE for 'huggingface'), or run the optimization client-side with "
+    "mlflow.genai.optimize_prompts."
+)
+
+
+def _validate_model_identifier(
+    model: Any, field_name: str, remedy: str = _GATEWAY_API_BASE_REMEDY
+) -> None:
     """Reject a model identifier that is a URL, such as ``oobabooga:/https://host/path``.
 
     LiteLLM sends requests for some providers (for example ``oobabooga`` and ``huggingface``)
     to the model name itself when it is an ``http(s)://`` URL, so a URL there would choose the
     upstream without going through the validated ``api_base``. The value is left out of the
-    error, since it can come from a stored row whose error is logged.
+    error, since it can come from a stored row whose error is logged. ``remedy`` tells the
+    caller how to reach a custom endpoint from where the model is used.
     """
     if isinstance(model, str) and "://" in model:
         raise MlflowException.invalid_parameter_value(
-            f"{field_name} must be a model name, not a URL. Set a custom endpoint through the "
-            "'api_base' of a gateway secret instead."
+            f"{field_name} must be a model name, not a URL. {remedy}"
         )
 
 
@@ -1640,7 +1659,7 @@ def _validate_scorer_destination_options(
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
     for key, value in _iter_key_values(serialized_scorer, _SCORER_MODEL_KEYS):
-        _validate_model_identifier(value, f"The scorer's {key!r}")
+        _validate_model_identifier(value, f"The scorer's {key!r}", _GATEWAY_ENDPOINT_REMEDY)
 
 
 def _validate_icon_url(url: str) -> None:

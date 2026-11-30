@@ -1632,6 +1632,7 @@ def test_validate_scorer_destination_options_rejects_url_model(serialized_scorer
     with pytest.raises(MlflowException, match="must be a model name, not a URL") as exc:
         _validate_scorer_destination_options(serialized_scorer)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "gateway:/<name>" in exc.value.message
 
 
 @pytest.mark.parametrize(

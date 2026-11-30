@@ -58,8 +58,11 @@ def test_create_metaprompt_optimizer_missing_reflection_model():
 @pytest.mark.parametrize("optimizer_type", ["gepa", "metaprompt"])
 def test_create_optimizer_rejects_url_reflection_model(optimizer_type):
     config = {"reflection_model": "oobabooga:/https://host/path"}
-    with pytest.raises(MlflowException, match="'reflection_model' must be a model name, not a URL"):
+    with pytest.raises(
+        MlflowException, match="'reflection_model' must be a model name, not a URL"
+    ) as exc:
         _create_optimizer(optimizer_type, config)
+    assert "gateway:/<name>" in exc.value.message
 
 
 def test_create_optimizer_unsupported_type():
@@ -247,9 +250,13 @@ def test_build_predict_fn_rejects_url_model():
         ) as mock_load_prompt,
         mock.patch.dict("sys.modules", {"litellm": mock_litellm}),
     ):
-        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        with pytest.raises(MlflowException, match="must be a model name, not a URL") as exc:
             _build_predict_fn("prompts:/test/1")
 
+    # This call bypasses the gateway, so the gateway secret's api_base is not the way out.
+    assert "api_base" not in exc.value.message
+    assert "HF_API_BASE" in exc.value.message
+    assert "mlflow.genai.optimize_prompts" in exc.value.message
     mock_load_prompt.assert_called_once_with("prompts:/test/1")
     mock_litellm.completion.assert_not_called()
 
