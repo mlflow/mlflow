@@ -229,13 +229,18 @@ def test_build_predict_fn_rejects_format_options_in_inputs(reserved_key):
     mock_litellm = mock.MagicMock()
 
     with (
-        mock.patch("mlflow.genai.optimize.job.load_prompt", return_value=prompt),
+        mock.patch(
+            "mlflow.genai.optimize.job.load_prompt", return_value=prompt
+        ) as mock_load_prompt,
         mock.patch.dict("sys.modules", {"litellm": mock_litellm}),
+        mock.patch.object(prompt, "format", wraps=prompt.format) as mock_format,
     ):
         predict_fn = _build_predict_fn("prompts:/test/1")
         with pytest.raises(MlflowException, match="reserved names"):
             predict_fn(q="hi", **{reserved_key: False})
 
+    mock_load_prompt.assert_called_once_with("prompts:/test/1")
+    mock_format.assert_not_called()
     mock_litellm.completion.assert_not_called()
 
 
