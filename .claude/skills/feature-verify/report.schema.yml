@@ -1,0 +1,129 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Feature verification report
+description: |
+  Write the report as a JSON object matching this schema. report.py renders it as one PR
+  comment, which collaborators rate with reactions. Report only what you observed while driving
+  MLflow. Avoid @-mentions.
+type: object
+additionalProperties: false
+required:
+  - head_sha
+  - summary
+  - checks
+  - gaps
+  - learnings
+properties:
+  head_sha:
+    description: Commit you verified. report.py refuses to post when it is not the PR head.
+    type: string
+    pattern: ^[0-9a-f]{40}$
+  summary:
+    description: >-
+      One or two sentences that open with the verdict and the entry points it covers. Mention
+      failures and gaps, not your method.
+    type: string
+    minLength: 1
+    maxLength: 400
+  checks:
+    description: One entry per check you ran, in the order you ran them.
+    type: array
+    minItems: 1
+    maxItems: 30
+    items:
+      $ref: "#/$defs/check"
+  gaps:
+    description: Behavior the change affects that you could not verify. Use [] when there is none.
+    type: array
+    maxItems: 10
+    items:
+      $ref: "#/$defs/gap"
+  learnings:
+    description: >-
+      What the feature map lacked or got wrong during this run, for maintenance to re-prove on
+      master. Use [] when the map was complete and correct.
+    type: array
+    maxItems: 10
+    items:
+      $ref: "#/$defs/learning"
+$defs:
+  text:
+    type: string
+    minLength: 1
+    maxLength: 1000
+    pattern: \S
+  check:
+    type: object
+    additionalProperties: false
+    required:
+      - feature
+      - sub_feature
+      - entry_point
+      - input
+      - expected
+      - observed
+      - status
+    properties:
+      feature:
+        description: Feature id from the feature map, or null for an unmapped entry point.
+        type:
+          - string
+          - "null"
+      sub_feature:
+        description: Sub-feature id from the feature file, or null for an unmapped behavior.
+        type:
+          - string
+          - "null"
+      entry_point:
+        description: The UI route, REST endpoint, CLI command, or SDK call you drove.
+        $ref: "#/$defs/text"
+      input:
+        description: The exact command or user action.
+        $ref: "#/$defs/text"
+      expected:
+        $ref: "#/$defs/text"
+      observed:
+        description: The returned value or visible state, with a short output excerpt.
+        $ref: "#/$defs/text"
+      status:
+        type: string
+        enum:
+          - pass
+          - fail
+          - inconclusive
+  gap:
+    type: object
+    additionalProperties: false
+    required:
+      - behavior
+      - attempt
+    properties:
+      behavior:
+        $ref: "#/$defs/text"
+      attempt:
+        description: The command you ran, the error, and the recovery you tried.
+        $ref: "#/$defs/text"
+  learning:
+    type: object
+    additionalProperties: false
+    required:
+      - kind
+      - feature
+      - note
+    properties:
+      kind:
+        description: >-
+          unmapped: the change touched user-facing code no feature covers. recipe_failed: a
+          mapped step did not work as written. new_gotcha: a trap the feature file does not
+          mention.
+        type: string
+        enum:
+          - unmapped
+          - recipe_failed
+          - new_gotcha
+      feature:
+        type:
+          - string
+          - "null"
+      note:
+        description: What happened and the change to the map you would propose.
+        $ref: "#/$defs/text"

@@ -1,0 +1,156 @@
+import copy
+import importlib.util
+import json
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+from unittest import mock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPTS = ROOT / ".claude/skills/feature-verify/scripts"
+HEAD = "a" * 40
+
+REPORT: dict[str, Any] = {
+    "head_sha": HEAD,
+    "summary": "The run list filter works through the UI. Dark theme is unverified.",
+    "checks": [
+        {
+            "feature": "search-runs",
+            "sub_feature": "search-filter",
+            "entry_point": "Experiment page search box",
+            "input": "agent-browser fill --role searchbox --value 'metrics.acc > 0.5'",
+            "expected": "One run remains",
+            "observed": "One run, `run-a`, remains",
+            "status": "pass",
+        },
+        {
+            "feature": None,
+            "sub_feature": None,
+            "entry_point": "GET /ajax-api/2.0/mlflow/runs/search",
+            "input": "curl -s localhost:5000/ajax-api/2.0/mlflow/runs/search",
+            "expected": "200",
+            "observed": "500 Internal Server Error",
+            "status": "fail",
+        },
+    ],
+    "gaps": [{"behavior": "Dark theme", "attempt": "The browser crashed twice on reload."}],
+    "learnings": [{"kind": "unmapped", "feature": None, "note": "Map the runs search endpoint."}],
+}
+
+FEATURE = f"""---
+last_proven: "{"a1" * 20}"
+paths:
+  - mlflow/server/js/src
+---
+
+# Search runs
+
+Search lets a user filter runs in an experiment.
+
+## Sub-features
+
+- `search-filter` Filters runs by a metric expression.
+
+## How to get to it (user POV)
+
+- Type in the search box on the experiment page.
+
+## Driving it with agent-browser
+
+Preconditions:
+
+- **Filter (`search-filter`).** Run `agent-browser fill ...`. One run remains.
+
+## Gotchas
+
+- Results update after a debounce.
+"""
+
+
+@pytest.fixture(scope="module")
+def report() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("report", SCRIPTS / "report.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def features_dir(tmp_path: Path) -> Path:
+    (tmp_path / "README.md").write_text("## Features\n\n- [Search runs](./search-runs.md)\n")
+    (tmp_path / "search-runs.md").write_text(FEATURE)
+    return tmp_path
+
+
+def test_valid_report_passes(report: ModuleType, features_dir: Path) -> None:
+    assert report.validate(REPORT, features_dir) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "expected"),
+    [
+        (("head_sha",), "abc", "head_sha: 'abc' does not match '^[0-9a-f]{40}$'"),
+        (("checks", 0, "status"), "ok", "checks/0/status: 'ok' is not one of"),
+        (("checks", 0, "feature"), "missing", "checks/0: unknown feature 'missing'"),
+        (
+            ("checks", 0, "sub_feature"),
+            "search-sort",
+            "checks/0: search-runs has no sub-feature 'search-sort'",
+        ),
+        (("checks", 1, "sub_feature"), "search-filter", "checks/1: sub_feature needs a feature"),
+        (("learnings", 0, "feature"), "missing", "learnings/0: unknown feature 'missing'"),
+    ],
+)
+def test_invalid_report_is_reported(
+    report: ModuleType, features_dir: Path, path: tuple[Any, ...], value: Any, expected: str
+) -> None:
+    data = copy.deepcopy(REPORT)
+    target = data
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    assert any(error.startswith(expected) for error in report.validate(data, features_dir))
+
+
+def test_render_includes_checks_gaps_learnings_and_marker(report: ModuleType) -> None:
+    body = report.render(REPORT)
+    assert body.startswith("### Feature verification · `aaaaaaa`\n")
+    assert "- ✅ `search-runs` · `search-filter`: Experiment page search box" in body
+    assert "- ❌ `unmapped`: GET /ajax-api/2.0/mlflow/runs/search" in body
+    assert "- Dark theme" in body
+    assert "- `unmapped`: Map the runs search endpoint." in body
+    marker = json.dumps({"head": HEAD, "features": ["search-runs"]})
+    assert body.endswith(f"<!-- feature-verify-report:v1 {marker} -->\n")
+
+
+def test_render_neutralizes_mentions(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["summary"] = "Ask @someone."
+    assert "@​someone" in report.render(data)
+
+
+def test_render_rejects_oversized_reports(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["checks"] = [{**REPORT["checks"][0], "observed": "x" * 1000}] * 70
+    with pytest.raises(ValueError, match="shorten it below 60000"):
+        report.render(data)
+
+
+def test_post_refuses_a_stale_head(report: ModuleType) -> None:
+    with mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": "b" * 40})) as gh:
+        with pytest.raises(ValueError, match="PR head is b+, but the report verified a+"):
+            report.post(REPORT, "body", "mlflow/mlflow", 1)
+    gh.assert_called_once_with("pr", "view", "1", "--repo", "mlflow/mlflow", "--json", "headRefOid")
+
+
+def test_post_comments_on_the_pr(report: ModuleType) -> None:
+    url = "https://github.com/mlflow/mlflow/pull/1#issuecomment-1"
+    with mock.patch.object(report, "gh", side_effect=[json.dumps({"headRefOid": HEAD}), url]) as gh:
+        assert report.post(REPORT, "body", "mlflow/mlflow", 1) == url
+    gh.assert_called_with(
+        "pr", "comment", "1", "--repo", "mlflow/mlflow", "--body-file", "-", input="body"
+    )
