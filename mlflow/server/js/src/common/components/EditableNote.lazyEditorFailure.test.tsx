@@ -4,6 +4,8 @@ import { EditableNote } from './EditableNote';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { renderWithIntl, screen } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 
+jest.mock('./Prompt', () => ({ Prompt: jest.fn(() => null) }));
+
 jest.mock('./ThemeAwareReactMde', () => {
   throw new Error('Loading chunk failed');
 });

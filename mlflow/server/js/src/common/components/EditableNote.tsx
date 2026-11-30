@@ -14,6 +14,7 @@ import './EditableNote.css';
 import type { IntlShape } from 'react-intl';
 import { FormattedMessage, injectIntl } from 'react-intl';
 
+// A rejected chunk load requires a page reload, as with other lazy-loaded routes.
 const ThemeAwareReactMde = lazy(() =>
   import('./ThemeAwareReactMde').then((module) => ({ default: module.ThemeAwareReactMde })),
 );
