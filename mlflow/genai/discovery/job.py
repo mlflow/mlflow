@@ -41,6 +41,9 @@ from mlflow.utils.validation import _GATEWAY_ENDPOINT_REMEDY, _validate_model_id
 
 _logger = logging.getLogger(__name__)
 
+# The `model` tag of a scheduled run whose model was rejected as a URL.
+_REJECTED_MODEL_TAG = "(rejected: model name was a URL)"
+
 
 def _fetch_provider_credentials(
     store: SqlAlchemyStore, provider: str, secret_id: str
@@ -358,11 +361,12 @@ def run_scheduled_issue_detection_job(
     # The dispatcher already drops a URL model when it reads the schedule, but an occurrence
     # queued before it did still carries one. It fails with a run that says why, like any other
     # failed occurrence, and the watermark stays put, so a later occurrence covers this window.
+    # The run is tagged with a placeholder rather than the rejected URL.
     try:
         _validate_model_identifier(model, "The issue detection model", _GATEWAY_ENDPOINT_REMEDY)
     except MlflowException as error:
         run_id = _create_scheduled_run(
-            client, experiment_id, categories, model, total_traces=0, window=window
+            client, experiment_id, categories, _REJECTED_MODEL_TAG, total_traces=0, window=window
         )
         _record_failure(client, run_id, error)
         raise

@@ -5857,6 +5857,7 @@ def _invoke_issue_detection_handler():
             "Either 'endpoint_name' or both 'provider' and 'model' must be provided"
         )
     _validate_model_identifier(model, "'model'", _GATEWAY_ENDPOINT_REMEDY)
+    _validate_model_identifier(endpoint_name, "'endpoint_name'", _GATEWAY_ENDPOINT_REMEDY)
 
     # Fail fast when no credential source exists, instead of submitting a job doomed to fail
     if not endpoint_name and not secret_id:

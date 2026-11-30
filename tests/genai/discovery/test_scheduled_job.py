@@ -658,7 +658,11 @@ def test_an_occurrence_queued_with_a_url_model_fails_before_analyzing(occurrence
     occurrence.client.link_traces_to_run.assert_not_called()
     # It leaves a failed run saying why, as any other failed occurrence does, rather than
     # falling back to the default model.
-    assert _created_tags(occurrence.client)[MLFLOW_ISSUE_DETECTION_TRIGGER] == "schedule"
+    tags = _created_tags(occurrence.client)
+    assert tags[MLFLOW_ISSUE_DETECTION_TRIGGER] == "schedule"
+    # The run is tagged with a placeholder, so the rejected URL is not stored on it.
+    assert tags["model"] == "(rejected: model name was a URL)"
+    assert all(model not in str(value) for value in tags.values())
     error_tag = occurrence.client.set_tag.call_args.args
     assert error_tag[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
     assert "must be a model name, not a URL" in error_tag[2]

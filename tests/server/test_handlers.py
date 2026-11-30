@@ -11678,15 +11678,32 @@ def test_invoke_issue_detection_handler_unknown_provider_fails_fast(monkeypatch)
 
 
 @pytest.mark.parametrize(
-    ("provider", "model"),
+    ("selection", "field", "url"),
     [
-        ("oobabooga", "http://127.0.0.1:8080/v1"),
-        ("huggingface", "https://example.com/model"),
-        ("openai", "https://example.com/v1"),
+        (
+            {"provider": "oobabooga", "model": "http://127.0.0.1:8080/v1"},
+            "model",
+            "http://127.0.0.1:8080/v1",
+        ),
+        (
+            {"provider": "huggingface", "model": "https://example.com/model"},
+            "model",
+            "https://example.com/model",
+        ),
+        (
+            {"provider": "openai", "model": "https://example.com/v1"},
+            "model",
+            "https://example.com/v1",
+        ),
+        (
+            {"provider": "openai", "endpoint_name": "http://example.com/v1"},
+            "endpoint_name",
+            "http://example.com/v1",
+        ),
     ],
 )
 def test_invoke_issue_detection_handler_rejects_a_url_model(
-    monkeypatch, mock_tracking_store, provider, model
+    monkeypatch, mock_tracking_store, selection, field, url
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
     monkeypatch.setenv("OPENAI_API_KEY", "server-key")
@@ -11702,15 +11719,14 @@ def test_invoke_issue_detection_handler_rejects_a_url_model(
                 "experiment_id": "exp-123",
                 "trace_ids": ["trace-1"],
                 "categories": ["correctness"],
-                "provider": provider,
-                "model": model,
+                **selection,
             },
         )
 
     assert resp.status_code == 400
     message = resp.get_json()["message"]
-    assert "'model' must be a model name, not a URL" in message
-    assert model not in message
+    assert f"'{field}' must be a model name, not a URL" in message
+    assert url not in message
     mock_start_run.assert_not_called()
     mock_submit_job.assert_not_called()
 
