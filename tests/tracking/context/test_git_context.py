@@ -155,3 +155,15 @@ def test_git_run_context_not_in_context_when_main_file_ignored_and_cwd_deleted(
     monkeypatch.setattr("sys.argv", [f"{git_repo.working_tree_dir}/.venv/bin/log-run"])
     with mock.patch("os.getcwd", side_effect=FileNotFoundError):
         assert not GitRunContext().in_context()
+
+
+def test_git_run_context_uses_cwd_for_python_c(git_repo, monkeypatch):
+    monkeypatch.chdir(git_repo.working_tree_dir)
+    monkeypatch.setattr("sys.argv", ["-c"])
+    assert GitRunContext().tags()[MLFLOW_GIT_COMMIT] == git_repo.head.commit.hexsha
+
+
+def test_git_run_context_not_in_context_for_interactive_repl(git_repo, monkeypatch):
+    monkeypatch.chdir(git_repo.working_tree_dir)
+    monkeypatch.setattr("sys.argv", [""])
+    assert not GitRunContext().in_context()
