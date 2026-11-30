@@ -282,8 +282,7 @@ export const isSupportedFilterClause = (fields: FilterFieldDef[], clause: Filter
     (field) =>
       field.id === clause.field &&
       field.operators.includes(clause.operator) &&
-      (!field.requiresKey || (typeof clause.key === 'string' && clause.key.trim() !== '')) &&
-      (clause.field !== 'metadata' || Boolean(getMetadataFilterField(clause.key ?? ''))),
+      (!field.requiresKey || (typeof clause.key === 'string' && clause.key.trim() !== '')),
   );
 
 /**
