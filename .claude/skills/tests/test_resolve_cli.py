@@ -172,9 +172,11 @@ def resolve_schema() -> jsonschema.Draft202012Validator:
     )
 
 
+@pytest.mark.parametrize("bot", ["COPILOT", "NAILAOPUS", "VERIFY"])
 def test_collect_includes_current_pr_metadata(
-    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bot: str
 ) -> None:
+    reviewer = getattr(cli, bot)
     pr = {
         "title": "Current title",
         "body": "Current **Markdown** body",
@@ -190,7 +192,7 @@ def test_collect_includes_current_pr_metadata(
     }
     review = {
         "state": "CHANGES_REQUESTED",
-        "user": {"login": cli.COPILOT, "type": "Bot"},
+        "user": {"login": reviewer, "type": "Bot"},
         "body": "",
     }
 
@@ -206,7 +208,7 @@ def test_collect_includes_current_pr_metadata(
     timeline = [
         {
             "id": 12,
-            "author": cli.COPILOT,
+            "author": reviewer,
             "body": "",
             "threads": [{"id": "PRRT_1", "comments": [{"review_id": 12}]}],
         }
@@ -226,6 +228,30 @@ def test_collect_includes_current_pr_metadata(
     }
     assert api.call_count == 4
     fetch_timeline.assert_called_once_with("mlflow/mlflow", "1", "12")
+
+
+def test_collect_skips_other_bot_reviewers(
+    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pr = {
+        "head": {"ref": "triage/issue-1", "repo": {"full_name": "mlflow/mlflow"}},
+        "state": "open",
+        "draft": False,
+        "user": {"id": cli.APP_ID, "login": cli.APP, "type": "Bot"},
+        "base": {"ref": "master"},
+    }
+    review = {"state": "COMMENTED", "user": {"login": "other[bot]", "type": "Bot"}}
+    api = Mock(side_effect=[pr, review])
+    monkeypatch.setattr(cli, "api", api)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("DEFAULT_BRANCH", "master")
+    context_path = tmp_path / "context.json"
+
+    cli.collect("mlflow/mlflow", "1", "12", context_path)
+
+    assert not context_path.exists()
+    assert api.call_count == 2
+    assert "outside the resolver's scope" in (tmp_path / "summary.md").read_text()
 
 
 @pytest.mark.parametrize(
@@ -460,6 +486,66 @@ def test_publish_pr_update(
     else:
         timeline.assert_not_called()
         assert replies == earlier_replies == closures == []
+
+
+@pytest.mark.parametrize(("reviewer", "rerequested"), [("maintainer", True), ("VERIFY", False)])
+def test_publish_rerequests_review(
+    cli: ModuleType,
+    metadata_context: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reviewer: str,
+    rerequested: bool,
+) -> None:
+    reviewer = getattr(cli, reviewer, reviewer)
+    out_dir = metadata_context.parent
+    result = {"responses": {"PRRT_1": {"status": "resolved", "body": "Answered."}}}
+    (out_dir / "publish.json").write_text(json.dumps(result))
+    context = json.loads(metadata_context.read_text())
+    context["timeline"][0]["author"] = reviewer
+    metadata_context.write_text(json.dumps(context))
+    repo = "mlflow/mlflow"
+    endpoint = f"repos/{repo}/pulls/1"
+    pr = {
+        **context["pr"],
+        "state": "open",
+        "draft": False,
+        "user": {"id": cli.APP_ID, "login": cli.APP, "type": "Bot"},
+        "base": {"ref": "master"},
+        "head": {
+            "ref": context["head_ref"],
+            "sha": context["head_sha"],
+            "repo": {"full_name": repo},
+        },
+    }
+    review = {"state": "COMMENTED", "user": {"login": reviewer}}
+
+    def github_api(endpoint_arg: str, *args: str, **kwargs: Any) -> Any:
+        if endpoint_arg == endpoint:
+            return pr
+        if endpoint_arg == f"{endpoint}/reviews/12":
+            return review
+        if endpoint_arg == "graphql":
+            return {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}}
+        if endpoint_arg == "--paginate":
+            return [[]]
+        if endpoint_arg == f"{endpoint}/requested_reviewers":
+            return {"users": []}
+        return None
+
+    api = Mock(side_effect=github_api)
+    monkeypatch.setattr(cli, "api", api)
+    monkeypatch.setattr(cli, "fetch_timeline", Mock(return_value=context["timeline"]))
+
+    cli.publish(repo, "1", "12", metadata_context, out_dir)
+
+    rerequests = [
+        entry
+        for entry in api.call_args_list
+        if entry.args[0] == f"{endpoint}/requested_reviewers/rerequest"
+    ]
+    assert len(rerequests) == int(rerequested)
+    if rerequested:
+        assert rerequests[0].kwargs["data"] == {"reviewers": [reviewer]}
 
 
 def test_publish_retries_with_embedded_description_after_update(
