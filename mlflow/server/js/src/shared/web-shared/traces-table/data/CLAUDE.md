@@ -16,6 +16,10 @@ a different backend ignores these hooks and feeds the table from its own source.
 - **No URL/page ownership.** The consumer owns which page is current and passes `pageIndex` +
   `onPageIndexChange`. The hook returns data + cursor affordances only.
 - **Consumer owns `enabled`.** e.g. MLflow disables the query when no warehouse is selected.
+- **Pages never go stale on a timer.** Visited pages stay fresh and cached for the QueryClient
+  lifetime, so Prev/Next back to a page is instant. `refetch` invalidates every page of the active
+  result set, not only the visible one; the shared `SEARCH_MLFLOW_TRACES_QUERY_KEY` invalidation
+  (refresh, assessment edits) covers all result sets.
 
 The risk with a shared fetch hook is that it slowly absorbs product logic and stops being reusable.
 The structural guardrail is that the presentational files import nothing from here; the behavioral
