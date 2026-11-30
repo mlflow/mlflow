@@ -1594,12 +1594,19 @@ def _is_location_under_root(uri: str, root: str) -> bool:
     parsed_root = urllib.parse.urlparse(root)
     if (parsed.scheme.lower(), parsed.netloc) != (parsed_root.scheme.lower(), parsed_root.netloc):
         return False
+    path = parsed.path
+    root_path = parsed_root.path
+    if parsed.scheme.lower() == "abfss":
+        # The ADLS repository percent-decodes the path before writing (see `_parse_abfss_uri`),
+        # so encoded dots and slashes must be decoded before checking containment.
+        path = "/" + urllib.parse.unquote(path).lstrip("/")
+        root_path = "/" + urllib.parse.unquote(root_path).lstrip("/")
     # Dot segments can be resolved away when the object URL is requested, so the key that is
     # written would no longer be under the root.
-    if any(segment in (".", "..") for segment in parsed.path.split("/")):
+    if any(segment in (".", "..") for segment in path.split("/")):
         return False
-    root_path = parsed_root.path.rstrip("/")
-    return parsed.path == root_path or parsed.path.startswith(root_path + "/")
+    root_path = root_path.rstrip("/")
+    return path == root_path or path.startswith(root_path + "/")
 
 
 def _get_trusted_artifact_roots() -> list[str]:
@@ -1618,7 +1625,13 @@ def _validate_server_object_store_location(uri: str) -> None:
     Refuse an object-store location outside the server's configured artifact roots, where the
     server would write objects with its own credentials to a bucket the client chose.
     """
-    if get_uri_scheme(uri) not in _BUCKET_ADDRESSED_ARTIFACT_SCHEMES:
+    scheme = get_uri_scheme(uri)
+    # A runs:/ alias resolves to another run's stored location, which may be outside the roots.
+    if scheme == "runs":
+        raise MlflowException.invalid_parameter_value(
+            f"Artifact location cannot be a runs:/ URI. Given: '{uri}'"
+        )
+    if scheme not in _BUCKET_ADDRESSED_ARTIFACT_SCHEMES:
         return
     if any(_is_location_under_root(uri, root) for root in _get_trusted_artifact_roots()):
         return

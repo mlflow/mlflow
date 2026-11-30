@@ -1632,7 +1632,10 @@ MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES = _EnvironmentVariable(
 #: roots that the tracking server accepts for experiments and writes to with its own credentials,
 #: as a comma-separated list. Each entry is either a location prefix such as
 #: ``s3://team-bucket`` or ``s3://shared-bucket/mlflow``, or a bare scheme such as ``s3`` that
-#: allows every location of that scheme. (default: none)
+#: allows every location of that scheme. ``abfss``, ``r2`` and ``b2`` locations must also pass
+#: the host policy: a location on a host other than the server's configured artifact storage
+#: also requires its scheme in ``MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES``, and allowing a
+#: scheme there does not exempt its locations from this policy. (default: none)
 MLFLOW_ALLOWED_ARTIFACT_LOCATIONS = _EnvironmentVariable(
     "MLFLOW_ALLOWED_ARTIFACT_LOCATIONS", _split_strip, []
 )

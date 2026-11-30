@@ -9515,6 +9515,62 @@ def test_create_experiment_trusts_workspace_artifact_root(
     workspace_store.resolve_artifact_root.assert_called_once_with(None, "team")
 
 
+@pytest.mark.parametrize(
+    ("artifact_location", "status_code"),
+    [
+        ("abfss://fs@account.dfs.core.windows.net/root/1", 200),
+        ("abfss://fs@account.dfs.core.windows.net/root/%2e%2e/outside", 400),
+        ("abfss://fs@account.dfs.core.windows.net/root%2F..%2Foutside", 400),
+        ("abfss://fs@account.dfs.core.windows.net/rootx/1", 400),
+    ],
+)
+def test_create_experiment_decodes_abfss_location_before_root_check(
+    mock_get_request_message, mock_tracking_store, monkeypatch, artifact_location, status_code
+):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "abfss://fs@account.dfs.core.windows.net/root")
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+
+    assert _create_experiment().status_code == status_code
+
+
+@pytest.mark.parametrize("artifact_location", ["runs:/abc/artifacts", "RUNS:/abc/artifacts"])
+def test_create_experiment_refuses_runs_uri_artifact_location(
+    mock_get_request_message, mock_tracking_store, monkeypatch, artifact_location
+):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+
+    response = _create_experiment()
+
+    assert response.status_code == 400
+    assert "runs:/" in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+def test_upload_artifact_handler_refuses_runs_uri_artifact_location(monkeypatch):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
+    mock_run = mock.MagicMock()
+    mock_run.info.artifact_uri = "RUNS:/0123456789abcdef/artifacts/run1/artifacts"
+
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store") as mock_store,
+        mock.patch("mlflow.server.handlers.get_artifact_repository") as mock_get_repo,
+    ):
+        mock_store.return_value.get_run.return_value = mock_run
+        with app.test_request_context(
+            method="POST", query_string={"run_uuid": "run1", "path": "out.txt"}, data=b"payload"
+        ):
+            response = upload_artifact_handler()
+
+    assert response.status_code == 400
+    mock_get_repo.assert_not_called()
+
+
 def test_upload_artifact_handler_refuses_object_store_location_outside_server_roots(monkeypatch):
     monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, "s3://bucket/root")
     mock_run = mock.MagicMock()
