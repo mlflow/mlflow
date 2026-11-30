@@ -3601,14 +3601,12 @@ def _remember_authorized_model_version_artifact_uri(
     between could swap in a version whose source was never checked. Recording what was checked lets
     the handler serve exactly that.
     """
-    setattr(g, _AUTHORIZED_MODEL_VERSION_ARTIFACT_URI_ATTR, (name, version, artifact_uri))
+    setattr(g, _AUTHORIZED_MODEL_VERSION_ARTIFACT_URI_ATTR, {(name, version): artifact_uri})
 
 
 def _authorized_model_version_artifact_uri(name: str | None, version: str | None) -> str | None:
-    authorized = getattr(g, _AUTHORIZED_MODEL_VERSION_ARTIFACT_URI_ATTR, None)
-    if authorized is not None and authorized[:2] == (name, version):
-        return authorized[2]
-    return None
+    authorized = getattr(g, _AUTHORIZED_MODEL_VERSION_ARTIFACT_URI_ATTR, {})
+    return authorized.get((name, version))
 
 
 @catch_mlflow_exception

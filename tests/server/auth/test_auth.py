@@ -2253,7 +2253,7 @@ def test_model_version_artifact_requires_source_within_recorded_root(
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def test_model_version_artifact_from_copied_and_deleted_logged_model(
+def test_model_version_artifact_from_deleted_logged_model_and_its_copy(
     client: MlflowClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     username, password = create_user(client.tracking_uri)
@@ -2281,18 +2281,28 @@ def test_model_version_artifact_from_copied_and_deleted_logged_model(
         )
         client.delete_logged_model(logged_model.model_id)
 
-    for name, version in [(rm.name, original.version), (copy.name, copy.version)]:
-        response = requests.get(
+    def get_artifact(model_version):
+        return requests.get(
             f"{client.tracking_uri}/model-versions/get-artifact",
-            params={"name": name, "version": version, "path": "MLmodel"},
+            params={
+                "name": model_version.name,
+                "version": model_version.version,
+                "path": "MLmodel",
+            },
             auth=(username, password),
         )
-        assert response.status_code == 200
-        assert response.text == "flavors: {}"
+
+    response = get_artifact(original)
+    assert response.status_code == 200
+    assert response.text == "flavors: {}"
+    # The copy records the run but not the logged model, and its `models:/<name>/<version>` source
+    # is not followed, so the logged model's location is outside its recorded root.
+    assert get_artifact(copy).status_code == 403
 
 
 _RUN_ROOT = "s3://bucket/1/run-1/artifacts"
 _MODEL_ROOT = "s3://bucket/1/models/m-1/artifacts"
+_B2_RUN_ROOT = "b2://bucket@s3.us-west-004.backblazeb2.com/1/run-1/artifacts"
 
 
 def _check_model_version_artifact_source_root(
@@ -2321,24 +2331,21 @@ def _check_model_version_artifact_source_root(
 
     artifact_uri = auth_module._model_version_artifact_uri_within_source_root("model", "1")
 
-    assert registry_store.get_model_version.call_args_list[0] == mock.call("model", "1")
+    registry_store.get_model_version.assert_called_once_with("model", "1")
     registry_store.get_model_version_download_uri.assert_called_once_with("model", "1")
     assert artifact_uri in (download_uri, None)
     # The stores return the same root for any ID, so only looking up the recorded IDs proves the
     # check is bound to the version's own lineage.
-    recorded = list(versions.values())
-    recorded_run_ids = {v.run_id for v in recorded if v.run_id}
-    recorded_model_ids = {v.model_id for v in recorded if v.model_id} | {
-        v.source.removeprefix("models:/") for v in recorded if v.source.startswith("models:/m-")
-    }
+    recorded_model_id = model_id or (
+        source.removeprefix("models:/") if source.startswith("models:/m-") else None
+    )
     if download_uri.startswith("runs:"):
         tracking_store.get_run.assert_not_called()
         tracking_store.get_logged_model.assert_not_called()
     for call in tracking_store.get_run.call_args_list:
-        assert call.args[0] in recorded_run_ids
+        assert call == mock.call(run_id)
     for call in tracking_store.get_logged_model.call_args_list:
-        assert call.args[0] in recorded_model_ids
-        assert call.kwargs == {"allow_deleted": True}
+        assert call == mock.call(recorded_model_id, allow_deleted=True)
     return artifact_uri is not None
 
 
@@ -2400,36 +2407,19 @@ def test_model_version_artifact_source_root_check_uses_recorded_model_id(
     )
 
 
-@pytest.mark.parametrize(
-    ("referenced", "download_uri", "expected"),
-    [
-        # copy_model_version of a logged-model-backed version outside the run root
-        (
-            SimpleNamespace(source="models:/m-1", run_id="run-1", model_id=None),
-            f"{_MODEL_ROOT}/model",
-            True,
-        ),
-        (
-            SimpleNamespace(source="models:/m-1", run_id="run-1", model_id=None),
-            "s3://other-bucket/model",
-            False,
-        ),
-        (None, f"{_MODEL_ROOT}/model", False),
-        # A copy referencing itself is followed only a bounded number of times.
-        (
-            SimpleNamespace(source="models:/other-model/1", run_id=None, model_id=None),
-            f"{_MODEL_ROOT}/model",
-            False,
-        ),
-    ],
-)
-def test_model_version_artifact_source_root_check_follows_copied_version(
-    monkeypatch, referenced, download_uri, expected
+@pytest.mark.parametrize("download_uri", [f"{_RUN_ROOT}/model", f"{_MODEL_ROOT}/model"])
+def test_model_version_artifact_source_root_check_ignores_referenced_version(
+    monkeypatch, download_uri
 ):
+    # `other-model/1` records a run and a logged model whose roots contain the copy's location, but
+    # that name may have been re-pointed since the copy was made, so its roots don't count.
+    referenced = SimpleNamespace(source="models:/m-1", run_id="run-1", model_id=None)
     result = _check_model_version_artifact_source_root(
         monkeypatch, "models:/other-model/1", None, download_uri, _RUN_ROOT, referenced=referenced
     )
-    assert result is expected
+    assert result is False
+    auth_module._get_tracking_store().get_run.assert_not_called()
+    auth_module._get_tracking_store().get_logged_model.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -2445,9 +2435,14 @@ def test_model_version_artifact_source_root_check_follows_copied_version(
         ("s3://other-bucket/1/run-1/artifacts/model", _RUN_ROOT, False),
         ("gs://bucket/1/run-1/artifacts/model", _RUN_ROOT, False),
         ("s3://bucket/model", "s3://bucket/", False),
+        ("s3://Bucket/1/run-1/artifacts/model", _RUN_ROOT, False),
+        (f"{_B2_RUN_ROOT}/model", _B2_RUN_ROOT, True),
+        # In `b2://<bucket>@<host>` the bucket is part of the authority, so it is compared exactly.
+        (f"{_B2_RUN_ROOT.replace('bucket@', 'Bucket@')}/model", _B2_RUN_ROOT, False),
+        (f"{_B2_RUN_ROOT.replace('bucket@', 'other@')}/model", _B2_RUN_ROOT, False),
     ],
 )
-def test_is_uri_within_artifact_root_compares_object_keys_literally(uri, root, expected):
+def test_is_uri_within_artifact_root_compares_buckets_and_keys_literally(uri, root, expected):
     assert auth_module._is_uri_within_artifact_root(uri, root) is expected
 
 
@@ -2514,9 +2509,11 @@ def _mock_source_root_stores(monkeypatch, download_uri, failing_method, error):
     )
     tracking_store.get_logged_model.return_value = SimpleNamespace(artifact_location=_MODEL_ROOT)
     store = registry_store if failing_method == "get_model_version" else tracking_store
-    getattr(store, failing_method).side_effect = error
+    failing = getattr(store, failing_method)
+    failing.side_effect = error
     monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
     monkeypatch.setattr(auth_module, "_get_tracking_store", lambda: tracking_store)
+    return failing
 
 
 @pytest.mark.parametrize(
@@ -2524,7 +2521,7 @@ def _mock_source_root_stores(monkeypatch, download_uri, failing_method, error):
     [("get_model_version", False), ("get_run", True), ("get_logged_model", False)],
 )
 def test_model_version_artifact_source_root_check_missing_resource(monkeypatch, method, expected):
-    _mock_source_root_stores(
+    failing = _mock_source_root_stores(
         monkeypatch,
         f"{_MODEL_ROOT}/model",
         method,
@@ -2532,15 +2529,17 @@ def test_model_version_artifact_source_root_check_missing_resource(monkeypatch, 
     )
     artifact_uri = auth_module._model_version_artifact_uri_within_source_root("model", "1")
     assert (artifact_uri is not None) is expected
+    failing.assert_called_once()
 
 
 @pytest.mark.parametrize("method", ["get_model_version", "get_run", "get_logged_model"])
 def test_model_version_artifact_source_root_check_reraises_store_failures(monkeypatch, method):
-    _mock_source_root_stores(
+    failing = _mock_source_root_stores(
         monkeypatch, "s3://other-bucket/model", method, MlflowException("store unavailable")
     )
     with pytest.raises(MlflowException, match="store unavailable"):
         auth_module._model_version_artifact_uri_within_source_root("model", "1")
+    failing.assert_called_once()
 
 
 @pytest.mark.parametrize(

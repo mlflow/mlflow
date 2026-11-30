@@ -501,7 +501,7 @@ from mlflow.server.workspace_helpers import (
     resolve_workspace_for_request_if_enabled,
 )
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
-from mlflow.store.artifact.utils.models import ParsedModelUri, _parse_model_uri
+from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.skill_registry.artifact_paths import (
@@ -2783,18 +2783,13 @@ def _authorize_create_version(target: "tuple[str, str]") -> bool:
     )
 
 
-def _parse_models_source_uri(source: str) -> ParsedModelUri | None:
+def _model_id_from_source_uri(source: str) -> str | None:
     if not source or urllib.parse.urlparse(source).scheme != "models":
         return None
     try:
-        return _parse_model_uri(source)
+        return _parse_model_uri(source).model_id
     except Exception:
         return None
-
-
-def _model_id_from_source_uri(source: str) -> str | None:
-    parsed = _parse_models_source_uri(source)
-    return parsed.model_id if parsed else None
 
 
 def _can_read_model_version_source(
@@ -4492,7 +4487,8 @@ def validate_can_read_model_version_artifact():
 def _is_uri_within_artifact_root(uri: str, root: str | None) -> bool:
     """
     Stricter than `mlflow.server.handlers._is_uri_within_root`: resolves local paths, rejects
-    mixed local and remote URIs and `..` segments, and compares object-store keys literally.
+    mixed local and remote URIs and `..` segments, and compares buckets and object-store keys
+    literally.
     """
     if not root:
         return False
@@ -4517,7 +4513,7 @@ def _is_uri_within_artifact_root(uri: str, root: str | None) -> bool:
     return (
         bool(root_path)
         and parsed_uri.scheme.lower() == parsed_root.scheme.lower()
-        and parsed_uri.netloc.lower() == parsed_root.netloc.lower()
+        and parsed_uri.netloc == parsed_root.netloc
         and (parsed_uri.path == root_path or parsed_uri.path.startswith(f"{root_path}/"))
     )
 
@@ -4550,37 +4546,24 @@ def _model_version_artifact_uri_within_source_root(name: str, version: str | Non
     else:
         within = any(
             _is_uri_within_artifact_root(download_uri, root)
-            for root in _iter_model_version_source_roots(
-                registry_store, tracking_store, model_version
-            )
+            for root in _iter_model_version_source_roots(tracking_store, model_version)
         )
     return download_uri if within else None
 
 
-_MAX_MODEL_VERSION_SOURCE_HOPS = 10
-
-
-def _iter_model_version_source_roots(registry_store, tracking_store, model_version):
-    # `copy_model_version` records `models:/<name>/<version>` as the copy's source and stores the
-    # referenced version's download URI, so the referenced version's recorded roots bound the copy.
+def _iter_model_version_source_roots(tracking_store, model_version):
+    # Only the run and logged model recorded on this version count. A copy's
+    # `models:/<name>/<version>` source is not followed: that name can later point at a different
+    # version, whose roots would then cover a location they were never checked against.
+    if model_version.run_id and (
+        run := _fetch_or_none(tracking_store.get_run, model_version.run_id)
+    ):
+        yield run.info.artifact_uri
+    model_id = model_version.model_id or _model_id_from_source_uri(model_version.source)
+    # A soft-deleted logged model keeps its artifact location, and its versions stay readable.
     get_logged_model = functools.partial(tracking_store.get_logged_model, allow_deleted=True)
-    for _ in range(_MAX_MODEL_VERSION_SOURCE_HOPS):
-        if model_version.run_id and (
-            run := _fetch_or_none(tracking_store.get_run, model_version.run_id)
-        ):
-            yield run.info.artifact_uri
-        model_id = model_version.model_id or _model_id_from_source_uri(model_version.source)
-        # A soft-deleted logged model keeps its artifact location, and its versions stay readable.
-        if model_id and (model := _fetch_or_none(get_logged_model, model_id)):
-            yield model.artifact_location
-        source = _parse_models_source_uri(model_version.source)
-        if source is None or source.name is None or source.version is None:
-            return
-        model_version = _fetch_or_none(
-            functools.partial(registry_store.get_model_version, source.name), source.version
-        )
-        if model_version is None:
-            return
+    if model_id and (model := _fetch_or_none(get_logged_model, model_id)):
+        yield model.artifact_location
 
 
 def validate_can_read_trace_artifact():
