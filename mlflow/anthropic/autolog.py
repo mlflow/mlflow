@@ -21,13 +21,15 @@ _logger = logging.getLogger(__name__)
 
 def patched_claude_sdk_init(original, self, options=None):
     try:
-        from claude_agent_sdk.types import UserMessage
+        from claude_agent_sdk.types import ResultMessage, UserMessage
 
         result = original(self, options)
-        # One entry per user prompt sent that no response stream has claimed yet, oldest
-        # first. Prompts without text content are kept too, so each prompt stays aligned with
-        # the response stream (turn) that answers it.
+        # One entry per user prompt sent whose turn hasn't ended yet, oldest first. Prompts
+        # without text content are kept too, so each prompt stays aligned with the turn that
+        # answers it.
         pending_prompts = deque()
+        # Messages received so far for the turn in progress
+        turn_messages = []
 
         def discard_prompt(entry):
             # Remove by identity: equal prompts sent by different queries are separate entries
@@ -36,7 +38,7 @@ def patched_claude_sdk_init(original, self, options=None):
                     del pending_prompts[i]
                     return
 
-        # query() sends the user prompt but doesn't echo it through receive_response()
+        # query() sends the user prompt but doesn't echo it through receive_messages()
         original_query = self.query
 
         async def wrapped_query(prompt, *args, **kwargs):
@@ -72,47 +74,50 @@ def patched_claude_sdk_init(original, self, options=None):
 
         self.query = wrapped_query
 
-        original_receive_response = self.receive_response
-
-        async def wrapped_receive_response(*args, **kwargs):
-            # Each receive_response() stream is one turn and answers the oldest unclaimed
-            # prompt. The stream claims it on the first message that arrives while a prompt
-            # is pending, not at stream start: an async generator passed to query() can still
-            # be yielding it, and messages such as SessionStart hook events can arrive before
-            # the prompt is sent. Later prompts stay queued for the streams that answer them.
-            claimed = False
-            claimed_prompt = None
-            responses = []
-            try:
-                async for msg in original_receive_response(*args, **kwargs):
-                    if not claimed and pending_prompts:
-                        claimed_prompt = pending_prompts.popleft()
-                        claimed = True
-                    responses.append(msg)
-                    yield msg
-            except BaseException:
-                # A stream that fails before claiming a prompt still drops its own prompt,
-                # so the next turn's trace doesn't pick it up.
-                if not claimed and pending_prompts:
-                    pending_prompts.popleft()
-                raise
-            has_text = (
-                claimed_prompt is not None
-                and isinstance(claimed_prompt.content, str)
-                and claimed_prompt.content.strip()
-            )
-            turn_messages = ([claimed_prompt] if has_text else []) + responses
+        def end_turn():
+            messages = list(turn_messages)
+            turn_messages.clear()
+            if pending_prompts:
+                prompt = pending_prompts.popleft()
+                if isinstance(prompt.content, str) and prompt.content.strip():
+                    messages.insert(0, prompt)
             try:
                 from mlflow.utils.autologging_utils import autologging_is_disabled
 
                 if not autologging_is_disabled("anthropic"):
                     from mlflow.claude_code.tracing import process_sdk_messages
 
-                    process_sdk_messages(turn_messages)
+                    process_sdk_messages(messages)
             except Exception as e:
                 _logger.debug("Error building SDK trace: %s", e, exc_info=True)
 
-        self.receive_response = wrapped_receive_response
+        def drop_unanswered():
+            pending_prompts.clear()
+            turn_messages.clear()
+
+        original_receive_messages = self.receive_messages
+
+        async def wrapped_receive_messages(*args, **kwargs):
+            # Turns are tracked here because every message passes through receive_messages():
+            # receive_response() reads through it too. A turn ends at its ResultMessage and
+            # answers the oldest pending prompt, whichever method reads it and however many
+            # streams it is read across. The trace is built before the ResultMessage is
+            # yielded, because a caller that stops there never resumes this generator.
+            try:
+                async for msg in original_receive_messages(*args, **kwargs):
+                    turn_messages.append(msg)
+                    if isinstance(msg, ResultMessage):
+                        end_turn()
+                    yield msg
+            except Exception:
+                # The message stream failed, so nothing sent so far will be answered. Drop
+                # it so it can't shift the prompts of later turns.
+                drop_unanswered()
+                raise
+            # The message stream ended, which leaves what was sent just as unanswered
+            drop_unanswered()
+
+        self.receive_messages = wrapped_receive_messages
         return result
     except Exception as e:
         _logger.debug("Error in patched_claude_sdk_init: %s", e, exc_info=True)
