@@ -423,8 +423,17 @@ def _parse_model(entry: object) -> ScheduleModel | None:
     """
     if not isinstance(entry, dict):
         return None
-    if endpoint_name := _parse_model_identifier(entry.get("endpointName")):
+    raw_endpoint_name = entry.get("endpointName")
+    if endpoint_name := _parse_model_identifier(raw_endpoint_name):
         return ScheduleModel(endpoint_name=endpoint_name)
+    if isinstance(raw_endpoint_name, str) and raw_endpoint_name.strip():
+        # An endpoint was chosen but can't be used. Falling through to a provider kept in the
+        # same envelope would run a model, and decrypt a secret, that the owner didn't pick.
+        _logger.warning(
+            "Ignoring an unusable endpoint on an issue-detection schedule; the scheduled run "
+            "will use this server's default detection model"
+        )
+        return None
     provider = _parse_model_identifier(entry.get("provider"))
     model = _parse_model_identifier(entry.get("model"))
     if not provider or not model:

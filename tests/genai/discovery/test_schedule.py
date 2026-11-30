@@ -1,4 +1,5 @@
 import json
+import logging
 from dataclasses import replace
 from datetime import datetime
 from unittest import mock
@@ -920,6 +921,28 @@ def test_a_url_model_with_a_secret_names_no_secret_to_decrypt():
         },
     })
     assert scheduled_detection_secret_id(raw) == ""
+
+
+@pytest.mark.parametrize("endpoint_name", ["http://example.com", "prod gateway"])
+def test_an_unusable_endpoint_does_not_fall_through_to_a_provider(endpoint_name, caplog):
+    raw = json.dumps({
+        "version": SCHEDULE_VERSION,
+        "cadence": "daily",
+        "model": {
+            "endpointName": endpoint_name,
+            "provider": "openai",
+            "model": "gpt-5.6-sol",
+            "secretId": "secret-1",
+        },
+    })
+    with caplog.at_level(logging.WARNING, logger="mlflow.genai.discovery.schedule"):
+        parsed = parse_detection_schedule(raw)
+
+    # The endpoint was the owner's choice, so the provider kept beside it is not run instead,
+    # and its secret is not decrypted.
+    assert parsed.model is None
+    assert scheduled_detection_secret_id(raw) == ""
+    assert "Ignoring an unusable endpoint" in caplog.text
 
 
 def test_surrounding_whitespace_is_trimmed_from_a_stored_identifier():
