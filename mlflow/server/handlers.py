@@ -482,6 +482,7 @@ from mlflow.utils.uri import (
     validate_query_string,
 )
 from mlflow.utils.validation import (
+    _GATEWAY_ENDPOINT_REMEDY,
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
     MAX_DATASET_RECORDS_PER_UPSERT,
     _validate_batch_log_api_req,
