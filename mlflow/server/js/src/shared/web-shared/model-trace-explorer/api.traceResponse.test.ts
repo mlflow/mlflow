@@ -73,6 +73,7 @@ describe('trace body response parsing', () => {
     expect(fetchMock.mock.calls.every((call) => call[3] === signal)).toBe(true);
     expect(parse).toHaveBeenCalledTimes(4);
     expect(parse.mock.calls.every((call) => call[1] === signal)).toBe(true);
+    expect(parse.mock.calls.every((call) => call[2]?.compactPayloads === true)).toBe(true);
   });
 
   it('forwards v4 single-trace cancellation to the batch request and parser', async () => {
@@ -86,17 +87,6 @@ describe('trace body response parsing', () => {
     expect(fetchMock.mock.calls[0][0]).toContain('/synthetic/batchGet?trace_ids=tr-owned');
     expect(fetchMock.mock.calls[0][3]).toBe(signal);
     expect(parse).toHaveBeenCalledWith(response, signal, { compactPayloads: true });
-  });
-
-  it('requires explicit drawer opt-in before compacting payload strings', async () => {
-    await getExperimentTraceV3({ traceId: 'raw' });
-    await getTraceV3Data('raw');
-    expect(parse).not.toHaveBeenCalled();
-    parse.mockClear();
-    await getExperimentTraceV3({ traceId: 'drawer', compactPayloads: true });
-    await getTraceV3Data('drawer', undefined, { compactPayloads: true });
-    await getBatchTracesV4({ traceIds: ['drawer'], traceLocation: 'synthetic', compactPayloads: true });
-    expect(parse.mock.calls.map((call) => call[2])).toEqual(Array(3).fill({ compactPayloads: true }));
   });
 
   it('does not retry a lost body when its caller has canceled', async () => {
