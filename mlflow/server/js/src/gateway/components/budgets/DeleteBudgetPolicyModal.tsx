@@ -35,7 +35,8 @@ export const DeleteBudgetPolicyModal = ({ open, policy, onClose, onSuccess }: De
       itemName={formatBudgetPolicySummary(intl, policy)}
       itemType={intl.formatMessage({
         defaultMessage: 'budget policy',
-        description: 'Item type in the delete budget policy confirmation, for example "Delete the budget policy ..."',
+        description:
+          'Item type in the delete budget policy dialog. The dialog puts it into two sentences: "Are you sure you want to delete the {itemType} "{itemName}"?" and "Failed to delete {itemType}. Please try again."',
       })}
       componentId="mlflow.gateway.delete-budget-policy-modal"
     />

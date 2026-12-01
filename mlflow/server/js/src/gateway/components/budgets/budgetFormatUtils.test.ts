@@ -1,21 +1,32 @@
 import { describe, test, expect } from '@jest/globals';
 import { createIntl, createIntlCache } from 'react-intl';
-import enMessages from '../../../lang/default/en.json';
-import type { BudgetPolicy } from '../../types';
-import { formatBudgetPolicySummary, formatDuration, formatOnExceeded } from './budgetFormatUtils';
+import type { BudgetAction, BudgetPolicy, DurationUnit } from '../../types';
+import {
+  budgetActionMessages,
+  durationUnitMessages,
+  formatBudgetAmount,
+  formatBudgetPolicySummary,
+  formatDuration,
+  formatOnExceeded,
+  singlePeriodMessages,
+} from './budgetFormatUtils';
 
 const intl = createIntl({ locale: 'en' }, createIntlCache());
 
-// Message ids are content hashes, so a translated catalog has to look them up in the extracted messages.
-const messageId = (defaultMessage: string, description: string) => {
-  const entry = Object.entries(enMessages as Record<string, { defaultMessage: unknown; description?: string }>).find(
-    ([, message]) => message.defaultMessage === defaultMessage && message.description === description,
-  );
-  if (!entry) {
-    throw new Error(`No extracted message "${defaultMessage}" (${description})`);
-  }
-  return entry[0];
-};
+describe('formatBudgetAmount', () => {
+  test.each([
+    [100, 2, '$100'],
+    [1234.5, 2, '$1,234.5'],
+    [0.1234567, 6, '$0.123457'],
+  ])('formats %d with up to %d decimals as %s', (amount, digits, expected) => {
+    expect(formatBudgetAmount(intl, amount, 'USD', digits)).toBe(expected);
+  });
+
+  test('uses the number format of the app locale', () => {
+    const germanIntl = createIntl({ locale: 'de-DE' }, createIntlCache());
+    expect(formatBudgetAmount(germanIntl, 1234.5, 'USD')).toBe('$1.234,5');
+  });
+});
 
 describe('formatDuration', () => {
   test.each([
@@ -30,6 +41,11 @@ describe('formatDuration', () => {
   ])('formats %d %s as %s', (value, unit, expected) => {
     expect(formatDuration(intl, value, unit)).toBe(expected);
   });
+
+  test('shows a unit that has no message as the raw value', () => {
+    expect(formatDuration(intl, 5, 'YEARS' as DurationUnit)).toBe('5 YEARS');
+    expect(formatDuration(intl, 1, 'YEARS' as DurationUnit)).toBe('1 YEARS');
+  });
 });
 
 describe('formatOnExceeded', () => {
@@ -38,6 +54,10 @@ describe('formatOnExceeded', () => {
     ['REJECT' as const, 'Reject'],
   ])('formats %s as %s', (action, expected) => {
     expect(formatOnExceeded(intl, action)).toBe(expected);
+  });
+
+  test('shows an action that has no message as the raw value', () => {
+    expect(formatOnExceeded(intl, 'THROTTLE' as BudgetAction)).toBe('THROTTLE');
   });
 });
 
@@ -56,18 +76,34 @@ describe('formatBudgetPolicySummary', () => {
 
     expect(formatBudgetPolicySummary(intl, policy)).toBe('$100 / 15 Minutes — Reject');
   });
+
+  test('uses one number format when the app locale has no translations for the labels', () => {
+    const untranslatedIntl = createIntl({ locale: 'de-DE', messages: {}, onError: () => {} }, createIntlCache());
+    const policy: BudgetPolicy = {
+      budget_policy_id: 'bp-2',
+      budget_unit: 'USD',
+      budget_amount: 1234.5,
+      duration: { unit: 'MONTHS', value: 1000 },
+      target_scope: 'GLOBAL',
+      budget_action: 'ALERT',
+      created_at: 0,
+      last_updated_at: 0,
+    };
+
+    expect(formatBudgetPolicySummary(untranslatedIntl, policy)).toBe('$1.234,5 / 1.000 Months — Alert');
+  });
 });
 
 describe('with a translated catalog', () => {
+  // babel-plugin-formatjs adds the extracted id to each descriptor in Jest, the same as in the build.
   const translatedIntl = createIntl(
     {
       locale: 'fr',
       defaultLocale: 'en',
       messages: {
-        [messageId('Hourly', 'Budget reset period of 1 hour')]: 'Toutes les heures',
-        [messageId('{count, plural, one {Minute} other {Minutes}}', 'Budget reset period unit')]:
-          '{count, plural, one {minute} other {minutes}}',
-        [messageId('Reject', 'Budget policy action that rejects requests')]: 'Rejeter',
+        [singlePeriodMessages.HOURS!.id!]: 'Toutes les heures',
+        [durationUnitMessages.MINUTES.id!]: '{count, plural, one {minute} other {minutes}}',
+        [budgetActionMessages.REJECT.id!]: 'Rejeter',
       },
       // The catalog above is partial on purpose; untranslated messages fall back to English.
       onError: () => {},
