@@ -2792,6 +2792,47 @@ def test_search_traces(mlflow_client):
     assert traces.token is None
 
 
+def test_search_traces_by_skill_via_rest(mlflow_client):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("search traces by skill")
+
+    def _create_skill_trace(name, version):
+        span = mlflow_client.start_trace(name=name, experiment_id=experiment_id)
+        span.link_skill(name="code-review", version=version, workspace="shared")
+        mlflow_client.end_trace(trace_id=span.trace_id)
+        return span.trace_id
+
+    version_one = _create_skill_trace("code-review-v1", 1)
+    version_ten = _create_skill_trace("code-review-v10", 10)
+    mlflow.flush_trace_async_logging()
+
+    traces = mlflow_client.search_traces(
+        locations=[experiment_id],
+        filter_string="skill.workspace = 'shared' AND skill = 'code-review/1'",
+    )
+    assert [trace.info.trace_id for trace in traces] == [version_one]
+    assert traces.token is None
+
+    traces = mlflow_client.search_traces(
+        locations=[experiment_id],
+        filter_string="skill.workspace = 'shared' AND skill = 'code-review'",
+        max_results=1,
+        order_by=["timestamp ASC"],
+    )
+    assert [trace.info.trace_id for trace in traces] == [version_one]
+    assert traces.token is not None
+
+    traces = mlflow_client.search_traces(
+        locations=[experiment_id],
+        filter_string="skill.workspace = 'shared' AND skill = 'code-review'",
+        max_results=1,
+        order_by=["timestamp ASC"],
+        page_token=traces.token,
+    )
+    assert [trace.info.trace_id for trace in traces] == [version_ten]
+    assert traces.token is None
+
+
 def test_search_traces_parameter_validation(mlflow_client):
     with pytest.raises(
         MlflowException,

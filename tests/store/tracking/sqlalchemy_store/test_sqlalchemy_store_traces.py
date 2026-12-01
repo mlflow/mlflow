@@ -799,6 +799,8 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
     matching_trace = _create_trace(store, "skill-trace-1", exp_id)
     second_matching_trace = _create_trace(store, "skill-trace-2", exp_id)
     non_matching_trace = _create_trace(store, "skill-trace-3", exp_id)
+    version_ten_trace = _create_trace(store, "skill-trace-10", exp_id)
+    strict_name_trace = _create_trace(store, "skill-trace-strict", exp_id)
 
     store.upsert_span_skill_links(
         matching_trace.trace_id,
@@ -832,19 +834,46 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
             )
         ],
     )
+    store.upsert_span_skill_links(
+        version_ten_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_version=10,
+                span_id="span-6",
+            )
+        ],
+    )
+    store.upsert_span_skill_links(
+        strict_name_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_name="review-strict",
+                span_id="span-7",
+            )
+        ],
+    )
 
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review'")
-    assert len(traces) == 2
+    assert len(traces) == 3
     assert {trace.trace_id for trace in traces} == {
         matching_trace.trace_id,
         second_matching_trace.trace_id,
+        version_ten_trace.trace_id,
     }
 
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review/2'")
     assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
 
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'review/1'")
+    assert [trace.trace_id for trace in traces] == [matching_trace.trace_id]
+
     traces, _ = store.search_traces([exp_id], filter_string="skill = '@acme/review'")
     assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
+
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'review-strict/1'")
+    assert [trace.trace_id for trace in traces] == [strict_name_trace.trace_id]
 
 
 def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
@@ -893,6 +922,52 @@ def test_search_traces_rejects_invalid_skill_filter(store: SqlAlchemyStore, filt
     exp_id = store.create_experiment("test_invalid_skill_filter")
     with pytest.raises(MlflowException, match="(?i)skill|comparator|identity|version"):
         store.search_traces([exp_id], filter_string=filter_string)
+
+
+def test_search_traces_with_skill_filter_pagination_time_order_and_empty_results(
+    store: SqlAlchemyStore,
+):
+    exp_id = store.create_experiment("test_skill_filter_pagination")
+    matching_traces = [
+        _create_trace(store, f"skill-page-{index}", exp_id, request_time=index)
+        for index in range(1, 4)
+    ]
+    for index, trace in enumerate(matching_traces, start=1):
+        store.upsert_span_skill_links(
+            trace.trace_id,
+            [
+                _span_skill_link(
+                    skill_workspace=DEFAULT_WORKSPACE_NAME,
+                    skill_version=index,
+                    span_id=f"page-span-{index}",
+                )
+            ],
+        )
+
+    page, token = store.search_traces(
+        [exp_id],
+        filter_string="skill = 'review' AND timestamp_ms >= 2",
+        max_results=1,
+        order_by=["timestamp ASC"],
+    )
+    assert [trace.trace_id for trace in page] == [matching_traces[1].trace_id]
+    assert token is not None
+
+    page, token = store.search_traces(
+        [exp_id],
+        filter_string="skill = 'review' AND timestamp_ms >= 2",
+        max_results=1,
+        order_by=["timestamp ASC"],
+        page_token=token,
+    )
+    assert [trace.trace_id for trace in page] == [matching_traces[2].trace_id]
+    assert token is None
+
+    traces, token = store.search_traces(
+        [exp_id], filter_string="skill = 'missing-skill'", order_by=["timestamp ASC"]
+    )
+    assert traces == []
+    assert token is None
 
 
 def test_search_traces_uses_narrow_child_projections(store: SqlAlchemyStore):

@@ -54,6 +54,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
+from mlflow.store.entities.span_skill_link import SkillLinkRole, SpanSkillLink
 from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
     SqlEntityAssociation,
@@ -1724,6 +1725,41 @@ def test_search_traces_is_workspace_scoped(workspace_tracking_store, order_by):
         results, _ = workspace_tracking_store.search_traces(locations=[exp_b], order_by=order_by)
         assert len(results) == 1
         assert results[0].trace_id == trace_id_b
+
+
+def test_skill_filter_preserves_trace_location_authorization(workspace_tracking_store):
+    with WorkspaceContext("team-search-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-skill-search-a")
+        trace_id_a = "skill-trace-a"
+        _create_trace(workspace_tracking_store, trace_id_a, exp_a)
+        workspace_tracking_store.upsert_span_skill_links(
+            trace_id_a,
+            [
+                SpanSkillLink(
+                    span_id="skill-span-a",
+                    skill_workspace="team-search-b",
+                    skill_organization="",
+                    skill_name="review",
+                    skill_version=1,
+                    role=SkillLinkRole.ACTIVATION,
+                )
+            ],
+        )
+
+        # A trace owner may search by a skill reference from another workspace.
+        results, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a],
+            filter_string="skill.workspace = 'team-search-b' AND skill = 'review/1'",
+        )
+        assert [trace.trace_id for trace in results] == [trace_id_a]
+
+    with WorkspaceContext("team-search-b"):
+        # Referenced skill access must not grant access to the trace itself.
+        results, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a],
+            filter_string="skill.workspace = 'team-search-b' AND skill = 'review/1'",
+        )
+        assert results == []
 
 
 def test_search_traces_without_locations_is_workspace_scoped_for_span_filters(
