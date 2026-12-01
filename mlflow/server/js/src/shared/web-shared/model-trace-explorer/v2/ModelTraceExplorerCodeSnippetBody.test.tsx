@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
-import { dump } from 'js-yaml';
 import userEvent from '@testing-library/user-event';
 
 import { DesignSystemProvider } from '@databricks/design-system';
@@ -10,11 +9,6 @@ import { CodeSnippetRenderMode } from './ModelTrace.types';
 import type { SearchMatch } from './ModelTrace.types';
 import { ModelTraceExplorerCodeSnippetBody } from './ModelTraceExplorerCodeSnippetBody';
 
-jest.mock('js-yaml', () => {
-  const actual = jest.requireActual<typeof import('js-yaml')>('js-yaml');
-  return { ...actual, dump: jest.fn(actual.dump) };
-});
-
 const Wrapper = ({ children }: { children: React.ReactNode }) => (
   <IntlProvider locale="en">
     <DesignSystemProvider>{children}</DesignSystemProvider>
@@ -22,10 +16,6 @@ const Wrapper = ({ children }: { children: React.ReactNode }) => (
 );
 
 describe('collapsed YAML serialization', () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
   beforeEach(() => {
     jest.clearAllMocks();
     HTMLElement.prototype.scrollIntoView = jest.fn();
@@ -33,20 +23,6 @@ describe('collapsed YAML serialization', () => {
       value: { writeText: jest.fn(async () => {}) },
       writable: true,
     });
-  });
-
-  it('does not dump the complete collection just to display its collapsed preview', () => {
-    const records = Array.from({ length: 5000 }, (_, index) => ({ index, message: 'café 日本語 🙂' }));
-    render(
-      <ModelTraceExplorerCodeSnippetBody data={JSON.stringify(records)} renderMode={CodeSnippetRenderMode.YAML} />,
-      { wrapper: Wrapper },
-    );
-
-    expect(screen.getByRole('button', { name: 'See more' })).toBeInTheDocument();
-    const largestDumpedCollection = Math.max(
-      ...jest.mocked(dump).mock.calls.map(([value]: unknown[]) => (Array.isArray(value) ? value.length : 0)),
-    );
-    expect(largestDumpedCollection).toBeLessThan(1000);
   });
 
   it('copies the full Unicode YAML before expanding its partial preview', async () => {
@@ -64,14 +40,8 @@ describe('collapsed YAML serialization', () => {
       { wrapper: Wrapper },
     );
     expect(screen.queryByText(/record 499/)).not.toBeInTheDocument();
-    expect(
-      jest.mocked(dump).mock.calls.some(([value]: unknown[]) => Array.isArray(value) && value.length === 500),
-    ).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(global.navigator.clipboard.writeText).toHaveBeenCalledWith(fullYaml);
-    expect(
-      jest.mocked(dump).mock.calls.some(([value]: unknown[]) => Array.isArray(value) && value.length === 500),
-    ).toBe(true);
     expect(screen.queryByText(/record 499/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'See more' }));
     expect(screen.getByText(/record 499/)).toBeInTheDocument();

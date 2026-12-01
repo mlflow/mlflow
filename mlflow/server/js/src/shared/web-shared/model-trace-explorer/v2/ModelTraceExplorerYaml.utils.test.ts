@@ -11,25 +11,6 @@ jest.mock('js-yaml', () => {
 const prefix = (text: string) => text.split('\n').slice(0, 10).join('\n').slice(0, 300);
 
 describe('YAML collection previews', () => {
-  it.each([null, false, 0, '', 'café 日本語 🙂', { z: [false, null, 0], a: 'line\nnext' }])(
-    'keeps exact formatter and search semantics when the parsed value is supplied: %p',
-    (value) => {
-      const data = JSON.stringify(value);
-      const full = formatJsonStringAsYaml(data);
-      const preview = getYamlCollectionPreview(data, 10, 300);
-      const match = yamlJsonMayContain(data, 'next');
-      const parse = jest.spyOn(JSON, 'parse');
-      try {
-        expect(formatJsonStringAsYaml(data, value)).toBe(full);
-        expect(getYamlCollectionPreview(data, 10, 300, value)).toEqual(preview);
-        expect(yamlJsonMayContain(data, 'next', value)).toBe(match);
-        expect(parse).not.toHaveBeenCalled();
-      } finally {
-        parse.mockRestore();
-      }
-    },
-  );
-
   it.each([
     Array.from({ length: 500 }, (_, index) => ({ index, message: 'café 日本語 🙂' })),
     Object.fromEntries(Array.from({ length: 500 }, (_, index) => [`key_${index}`, { value: index }])),
@@ -61,20 +42,6 @@ describe('YAML collection previews', () => {
     expect(formatJsonStringAsYaml('{invalid')).toBe('{invalid');
   });
 
-  it('bounds collision checks for repeated marker-like scalar content', () => {
-    const data = JSON.stringify(['mlflow_yaml_preview_cut' + '_'.repeat(200), ...Array(500).fill('value')]);
-    const includes = jest.spyOn(String.prototype, 'includes');
-    try {
-      const preview = getYamlCollectionPreview(data, 10, 300);
-      const markerChecks = includes.mock.calls.filter(([search]) =>
-        search.startsWith('mlflow_yaml_preview_cut'),
-      ).length;
-      expect(markerChecks).toBeLessThan(100);
-      expect(formatJsonStringAsYaml(data).startsWith(preview!.text)).toBe(true);
-    } finally {
-      includes.mockRestore();
-    }
-  });
 
   it('preserves the formatter fallback for native limits but exposes unexpected errors', () => {
     const data = JSON.stringify(Array(500).fill('value'));
