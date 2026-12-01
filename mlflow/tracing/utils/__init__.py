@@ -32,7 +32,13 @@ from mlflow.tracing.constant import (
     CostKey as CostKey,
 )
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
-from mlflow.utils.providers import _cost_per_token_from_custom_catalog, _lookup_model_info
+from mlflow.utils.providers import (
+    _cost_from_model_info,
+    _cost_per_token_from_custom_catalog,
+    _get_catalog_entry,
+    _load_bundled_provider,
+    _lookup_model_info,
+)
 from mlflow.utils.providers import cost_per_token as builtin_cost_per_token
 from mlflow.version import IS_TRACING_SDK_ONLY
 
@@ -525,22 +531,31 @@ def calculate_cost_by_model_and_token_usage(
             multiplier = (info or {}).get("regional_endpoint_uplift_multiplier", 1.0)
             result = tuple(cost * multiplier for cost in result)
 
-    # Vertex-backed Gemini aliases may only exist in Gemini's catalog. Fill missing
-    # LiteLLM prices with the native provider lookup / bundled scan, never replace a
-    # successful tier-aware price. Native pricing already applies the regional uplift.
-    if litellm is not None and result is None:
-        providers = [model_provider.lower(), None] if model_provider else [None]
-        for provider in providers:
-            with suppress(Exception):
-                result = builtin_cost_per_token(
-                    model=model_name,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    custom_llm_provider=provider,
-                    **builtin_cache_kwargs,
-                )
-            if result is not None:
-                break
+    # Relabeling Vertex Gemini calls must not lose aliases from Gemini's catalog.
+    # Limit this fallback to Vertex and these two bundled catalogs, never a cross-provider
+    # scan. Use the matched entry's multiplier (if any), without applying it a second time.
+    if (
+        litellm is not None
+        and result is None
+        and model_provider
+        and model_provider.lower() == "vertex_ai"
+    ):
+        for provider in ("vertex_ai", "gemini"):
+            if info := _get_catalog_entry(_load_bundled_provider(provider), model_name):
+                with suppress(Exception):
+                    result = _cost_from_model_info(
+                        info,
+                        prompt_tokens,
+                        completion_tokens,
+                        cache_read_input_tokens=cache_kwargs.get("cache_read_input_tokens"),
+                        cache_creation_input_tokens=cache_kwargs.get("cache_creation_input_tokens"),
+                        cache_creation_input_tokens_above_1hr=builtin_cache_kwargs.get(
+                            "cache_creation_input_tokens_above_1hr"
+                        ),
+                        vertex_location=model_region,
+                    )
+                if result is not None:
+                    break
 
     if result is None:
         _logger.debug(f"Failed to calculate cost for model {model_name}")
