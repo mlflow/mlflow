@@ -93,7 +93,7 @@ if total_usage:
     print(f"  Output tokens: {total_usage['output_tokens']}")
     print(f"  Total tokens: {total_usage['total_tokens']}")
 
-# Access cost (requires MLflow >= 3.10.0; on Databricks, use client-side LiteLLM or set cost attributes manually)
+# Access cost (requires MLflow >= 3.10.0)
 total_cost = trace.info.cost
 if total_cost:
     print("\n== Total cost (USD): ==")
