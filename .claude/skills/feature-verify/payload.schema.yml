@@ -55,8 +55,11 @@ properties:
       $ref: "#/$defs/check"
   findings:
     description: >-
-      Problems you observed outside the checks, such as failing tests, broken callers, or a
-      wrong claim in the change. Prioritize by impact. Use [] when there is none.
+      Problems the change causes, observed outside the checks, such as failing tests, broken
+      callers, or a wrong claim in the change. Tell the user about problems the change didn't
+      cause instead of listing them here. Report a finding inferred from the source only on
+      conclusive evidence, after searching the whole repository. Prioritize by impact. Use []
+      when there is none.
     type: array
     maxItems: 10
     items:

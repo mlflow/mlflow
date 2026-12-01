@@ -209,3 +209,17 @@ def test_publish_comments_on_the_pr(report: ModuleType) -> None:
     gh.assert_called_with(
         "pr", "comment", "1", "--repo", "mlflow/mlflow", "--body-file", "-", input="body"
     )
+
+
+@pytest.mark.parametrize(
+    ("pr_head", "expected"),
+    [
+        (HEAD, None),
+        ("b" * 40, f"PR head is {'b' * 40}, but the report verified {HEAD}"),
+    ],
+)
+def test_stale_head_compares_the_pr_head(
+    report: ModuleType, pr_head: str, expected: str | None
+) -> None:
+    with mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": pr_head})):
+        assert report.stale_head(REPORT, "mlflow/mlflow", 1) == expected

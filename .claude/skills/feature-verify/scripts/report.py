@@ -167,12 +167,18 @@ def gh(*args: str, input: str | None = None) -> str:
     return subprocess.check_output(["gh", *args], input=input, text=True)
 
 
-def publish(report: dict[str, Any], body: str, repo: str, pr: int) -> str:
+def stale_head(report: dict[str, Any], repo: str, pr: int) -> str | None:
     head = json.loads(gh("pr", "view", str(pr), "--repo", repo, "--json", "headRefOid"))[
         "headRefOid"
     ]
-    if head != report["head_sha"]:
-        raise ValueError(f"PR head is {head}, but the report verified {report['head_sha']}")
+    if head == report["head_sha"]:
+        return None
+    return f"PR head is {head}, but the report verified {report['head_sha']}"
+
+
+def publish(report: dict[str, Any], body: str, repo: str, pr: int) -> str:
+    if error := stale_head(report, repo, pr):
+        raise ValueError(error)
     return gh("pr", "comment", str(pr), "--repo", repo, "--body-file", "-", input=body).strip()
 
 
@@ -201,6 +207,10 @@ def main() -> int:
         if args.command == "validate":
             sys.stdout.write("Report payload is valid.\n")
         elif args.dry_run:
+            # Like /verify, look up the PR even in a dry run, so a wrong number or a moved head
+            # shows up before the real post.
+            if warning := stale_head(report, args.repo, args.pr):
+                sys.stderr.write(f"Warning: {warning}. Publishing would fail.\n")
             sys.stdout.write(body)
         else:
             sys.stdout.write(publish(report, body, args.repo, args.pr) + "\n")

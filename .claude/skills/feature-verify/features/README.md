@@ -45,7 +45,8 @@ these four H2 sections in this order:
 
 1. `Sub-features` lists one `` - `sub-feature-id` description `` bullet per behavior.
 2. `How to get to it (user POV)` lists every user entry point.
-3. `Driving it with <harness>` starts with `Preconditions:`, then has one bullet per
+3. `Driving it with <harness>` starts with a line that is exactly `Preconditions:`, followed by
+   the shared setup, then has one bullet per
    sub-feature that names its id in backticks and pairs a user action with an exact command and
    the observable result.
 4. `Gotchas` lists traps that can waste or invalidate a verification run.
@@ -56,7 +57,9 @@ state, commands, and observable proof.
 ## How to add or change an entry
 
 Prove every new or changed check live on master, set `last_proven` to that commit, and run
-`uv run .claude/skills/feature-verify/scripts/feature_map.py validate`.
+`uv run .claude/skills/feature-verify/scripts/feature_map.py validate`. `last_proven` vouches for
+every check in the file, so leave out any sub-feature you couldn't prove, and add it once it's
+proven.
 
 - **New feature.** Add `<feature-id>.md` following the contract and list it under Features.
 - **New check.** Add a sub-feature bullet and a matching driving bullet.

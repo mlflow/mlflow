@@ -20,7 +20,12 @@ git diff --name-only "$(git merge-base HEAD origin/master)" |
 
 Read the map's README and every matched feature file. For each path under `unmapped` that a user
 can reach, find its entry points in the code, plan checks for it, and record an `unmapped`
-learning. Also plan checks for the behavior the change itself adds or fixes.
+learning. Also plan checks for the behavior the change itself adds or fixes. When nothing
+matches, those checks are the whole run.
+
+When the diff changes only comments, show that the code is otherwise identical instead of running
+the feature checks. For Python, compare `ast.dump(ast.parse(...))` of each changed file at the
+base and the head. If a comment states how the code behaves, check that claim too.
 
 ## 2. Launch
 
