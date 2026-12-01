@@ -367,9 +367,7 @@ jobs:
           MLFLOW_TRACKING_URI: databricks
           MLFLOW_EXPERIMENT_ID: ${{ steps.telemetry-proxy.outputs.experiment-id }}
           MLFLOW_TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+          MLFLOW_TRACKING_TOKEN: ${{ steps.telemetry-proxy.outputs.placeholder-token }}
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           OTEL_TRACES_EXPORTER: ${{ steps.telemetry.outcome == 'success' && 'otlp' || 'none' }}

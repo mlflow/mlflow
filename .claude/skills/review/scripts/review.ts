@@ -3,8 +3,15 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureInitialized, processNotify } from "@mlflow/codex";
-import { flushTraces, SpanStatusCode, SpanType, updateCurrentTrace, withSpan } from "@mlflow/core";
+import { processNotify } from "@mlflow/codex";
+import {
+  flushTraces,
+  init,
+  SpanStatusCode,
+  SpanType,
+  updateCurrentTrace,
+  withSpan,
+} from "@mlflow/core";
 import { context, propagation } from "@opentelemetry/api";
 
 const [trusted, checkout, tmpDir] = process.argv.slice(2);
@@ -48,11 +55,12 @@ async function execute(command: string[], env: NodeJS.ProcessEnv) {
 }
 
 async function review(env: NodeJS.ProcessEnv) {
-  const claudeEnv = Object.fromEntries(
+  const agentEnv = Object.fromEntries(
     Object.entries(env).filter(
       ([key]) => !key.startsWith("DATABRICKS_") && !key.startsWith("MLFLOW_"),
     ),
   );
+  const claudeEnv = { ...agentEnv };
   Object.assign(claudeEnv, {
     CLAUDE_CONFIG_DIR: join(tmpDir, "claude-home"),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
@@ -110,7 +118,7 @@ async function review(env: NodeJS.ProcessEnv) {
         "--out-dir",
         out,
       ],
-      env,
+      agentEnv,
     ),
   ];
   try {
@@ -164,7 +172,11 @@ async function review(env: NodeJS.ProcessEnv) {
 if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
   await review(process.env);
 } else {
-  if (!ensureInitialized()) throw new Error("Review tracing is not configured");
+  init({
+    trackingUri: "databricks",
+    host: "http://localhost:8081",
+    databricksToken: process.env.MLFLOW_TRACKING_TOKEN,
+  });
   try {
     await withSpan(
       async (root) => {

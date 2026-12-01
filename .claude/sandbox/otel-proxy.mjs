@@ -1,6 +1,5 @@
-// Forwards Claude Code's OTLP traces, logs, and metrics to the Databricks OTel ingest endpoint, adding the
-// bearer token and Unity Catalog table headers so the sandboxed agent never sees the token. Only
-// the fixed routes are served, so the agent cannot use the token for any other API or table.
+// Forwards telemetry and native MLflow trace metadata to one Databricks UC location.
+// The real bearer stays in this process; callers use a local placeholder token.
 import http from "node:http";
 import https from "node:https";
 
@@ -34,6 +33,7 @@ const routes = {
   "/v1/logs": { path: "/api/2.0/otel/v1/logs", table: `${location}_otel_logs` },
   "/v1/metrics": { path: "/api/2.0/otel/v1/metrics", table: `${location}_otel_metrics` },
 };
+routes["/api/2.0/otel/v1/traces"] = routes["/v1/traces"];
 
 function handle(request, response) {
   let local;
@@ -51,7 +51,11 @@ function handle(request, response) {
     response.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
     return;
   }
-  const route = routes[local.pathname];
+  const traceInfo = local.pathname.match(
+    /^\/api\/4\.0\/mlflow\/traces\/([^/]+)\/([0-9a-f]{32})\/info$/,
+  );
+  const route =
+    routes[local.pathname] ?? (traceInfo?.[1] === location ? { path: local.pathname } : undefined);
   if (!route || request.method !== "POST") {
     response.writeHead(404).end();
     return;
@@ -71,6 +75,24 @@ function handle(request, response) {
   request.on("end", () => {
     if (response.headersSent) return;
     const body = Buffer.concat(chunks);
+    if (traceInfo) {
+      let info;
+      try {
+        info = JSON.parse(body);
+      } catch {
+        response.writeHead(400).end();
+        return;
+      }
+      const uc = info?.trace_location?.uc_table_prefix;
+      if (
+        info?.trace_id !== `trace:/${location}/${traceInfo[2]}` ||
+        info?.trace_location?.type !== "UC_TABLE_PREFIX" ||
+        `${uc?.catalog_name}.${uc?.schema_name}.${uc?.table_prefix}` !== location
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+    }
     const upstream = new URL(route.path, host);
     const outgoing = https.request(
       upstream,
@@ -78,9 +100,11 @@ function handle(request, response) {
         method: "POST",
         headers: {
           authorization: "Bearer " + token,
-          "content-type": request.headers["content-type"] ?? "application/x-protobuf",
+          "content-type": traceInfo
+            ? "application/json"
+            : (request.headers["content-type"] ?? "application/x-protobuf"),
           "content-length": body.length,
-          "x-databricks-uc-table-name": route.table,
+          ...(route.table ? { "x-databricks-uc-table-name": route.table } : {}),
         },
       },
       (incoming) => {
