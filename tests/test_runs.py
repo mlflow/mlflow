@@ -12,6 +12,7 @@ import mlflow
 from mlflow import experiments
 from mlflow.exceptions import MlflowException
 from mlflow.runs import create_run, link_traces, list_run
+from mlflow.store.entities.paged_list import PagedList
 from mlflow.tracing.constant import TraceExperimentTagKey
 
 
@@ -32,6 +33,21 @@ def test_list_run():
         pass
     result = CliRunner().invoke(list_run, ["--experiment-id", "0"])
     assert "apple" in result.output
+
+
+def test_list_run_returns_every_page():
+    for name in ["apple", "banana"]:
+        with mlflow.start_run(run_name=name):
+            pass
+    runs = mlflow.search_runs(["0"], output_format="list")
+    pages = [PagedList(runs[:1], "token"), PagedList(runs[1:], None)]
+
+    with mock.patch("mlflow.runs._get_store") as get_store:
+        get_store.return_value.search_runs.side_effect = pages
+        result = CliRunner().invoke(list_run, ["--experiment-id", "0"])
+
+    assert "apple" in result.output
+    assert "banana" in result.output
 
 
 def test_list_run_experiment_id_required():
