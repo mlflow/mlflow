@@ -1,4 +1,5 @@
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -137,14 +138,19 @@ def check(path: Path) -> list[str]:
     return [e for v in validators for e in v(skill)]
 
 
-def main(argv: list[str]) -> bool:
+def list_skill_paths() -> list[Path]:
+    out = subprocess.check_output(["git", "ls-files", "--", ":(glob)**/SKILL.md"], text=True)
+    return [Path(p) for p in out.splitlines()]
+
+
+def main() -> bool:
     failed = False
-    for arg in argv:
-        for err in check(Path(arg)):
-            print(f"{arg}: {err}", file=sys.stderr)
+    for path in list_skill_paths():
+        for err in check(path):
+            print(f"{path}: {err}", file=sys.stderr)
             failed = True
     return failed
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())
