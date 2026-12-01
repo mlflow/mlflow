@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -24,6 +25,30 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     spec.loader.exec_module(module)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     return module
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ["/review", "/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->"],
+)
+def test_collect_review_request(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, comment: str
+) -> None:
+    context = {"state": "open", "head": {"sha": REVIEWED}}
+    command = Mock(return_value=json.dumps(context))
+    monkeypatch.setattr(cli, "command", command)
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    args = argparse.Namespace(
+        comment=comment, repo="mlflow/mlflow", pr_number="1", out_path=tmp_path / "context.json"
+    )
+
+    assert cli.collect(args) == 0
+    command.assert_called_once_with(
+        sys.executable, cli.PR_CONTEXT, "--repo", args.repo, "--pr-number", "1"
+    )
+    assert json.loads(args.out_path.read_text()) == context
+    assert "allowed=true" in output.read_text().splitlines()
 
 
 def publish(
