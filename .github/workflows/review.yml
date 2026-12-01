@@ -1,7 +1,7 @@
 # Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
-# gh workflow run verify.yml --ref <branch> -F pr_number=<number> -F dry_run=true
+# gh workflow run review.yml --ref <branch> -F pr_number=<number> -F dry_run=true
 # To publish the review, use the default branch for --ref and set -F dry_run=false.
-name: Verify
+name: Review
 
 on:
   issue_comment:
@@ -36,14 +36,14 @@ on:
 concurrency:
   # Queue verification per PR; give unrelated events unique groups so they don't delay it.
   # Examples:
-  # - verify-12345: workflow dispatch or /verify on PR #12345
+  # - verify-12345: workflow dispatch or /review on PR #12345
   # - verify-ignored-123456789: unrelated event with run ID 123456789
   group: >-
     ${{ format('verify-{0}',
       github.event_name == 'workflow_dispatch' && inputs.pr_number ||
       github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
-      startsWith(github.event.comment.body, '/verify') && github.event.issue.number ||
+      startsWith(github.event.comment.body, '/review') && github.event.issue.number ||
       format('ignored-{0}', github.run_id)) }}
   cancel-in-progress: false
   queue: max
@@ -62,7 +62,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        (github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
-        startsWith(github.event.comment.body, '/verify')))
+        startsWith(github.event.comment.body, '/review')))
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -72,8 +72,8 @@ jobs:
       allowed: ${{ steps.pr.outputs.allowed }}
       head: ${{ steps.pr.outputs.head }}
     steps:
-      # Mirrors the `/review` gate in nailaopus.yml. The job-level author_association check
-      # is only a prefilter: it admits any collaborator or org member, and dispatch skips it.
+      # The job-level author_association check is only a prefilter: it admits any collaborator
+      # or org member, and dispatch skips it.
       - name: Check user permission
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -108,7 +108,7 @@ jobs:
             User:*) check_role "$author" ;;
             *) echo "::error::PR author $author ($type) is not trusted"; exit 1 ;;
           esac
-      # The workflow ref is the default branch for /verify and the selected ref for dispatch.
+      # The workflow ref is the default branch for /review and the selected ref for dispatch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -121,7 +121,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
-          COMMENT: ${{ github.event_name == 'workflow_dispatch' && '/verify' || github.event.comment.body }}
+          COMMENT: ${{ github.event_name == 'workflow_dispatch' && '/review' || github.event.comment.body }}
         run: |
           python3 .claude/skills/verify/scripts/cli.py collect --repo "$REPO" --pr-number "$PR_NUMBER" \
             --comment "$COMMENT" --out-path "$RUNNER_TEMP/pr_context.json"
@@ -162,7 +162,7 @@ jobs:
       issues: read
       pull-requests: read
     steps:
-      # The workflow ref is the default branch for /verify and the selected ref for dispatch.
+      # The workflow ref is the default branch for /review and the selected ref for dispatch.
       - parallel:
           - name: Checkout trusted workflow files
             id: trusted
@@ -194,14 +194,14 @@ jobs:
         working-directory: pr
         run: |
           if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]; then
-            echo '::error::PR head changed before checkout; run /verify again.'
+            echo '::error::PR head changed before checkout; run /review again.'
             exit 1
           fi
           gh pr diff "$PR_NUMBER" --repo "$REPO" \
             | "$GITHUB_WORKSPACE/trusted/.claude/scripts/mask-diff.sh" > "$VERIFY_TMP_DIR/in/pr.diff"
           pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
           if ! jq -e --arg head "$HEAD_SHA" '.head.sha == $head' <<< "$pr" > /dev/null; then
-            echo '::error::PR head changed while fetching the diff; run /verify again.'
+            echo '::error::PR head changed while fetching the diff; run /review again.'
             exit 1
           fi
       - name: Install agent tools
