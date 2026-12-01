@@ -912,6 +912,88 @@ def test_builtin_cost_fallback_with_cache_tokens():
     assert result["input_cost"] == pytest.approx(0.00225)
 
 
+def test_builtin_cost_normalizes_disjoint_cache_token_counts():
+    # Anthropic-style disjoint counts: input_tokens excludes the cache tokens.
+    disjoint = {
+        "input_tokens": 229,
+        "output_tokens": 118001,
+        "cache_read_input_tokens": 4899982,
+        "cache_creation_input_tokens": 909507,
+    }
+    inclusive = {**disjoint, "input_tokens": 229 + 4899982 + 909507}
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        disjoint_result = calculate_cost_by_model_and_token_usage(
+            "claude-opus-4-6", disjoint, model_provider="anthropic"
+        )
+        inclusive_result = calculate_cost_by_model_and_token_usage(
+            "claude-opus-4-6", inclusive, model_provider="anthropic"
+        )
+    assert inclusive_result is not None
+    assert disjoint_result == inclusive_result
+
+
+def test_disjoint_cache_token_counts_passed_to_litellm_as_inclusive(mock_litellm_cost):
+    if mock_litellm_cost is None:
+        pytest.skip("litellm is not installed")
+    usage = {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read_input_tokens": 200,
+        "cache_creation_input_tokens": 50,
+    }
+    calculate_cost_by_model_and_token_usage("claude-opus-4-6", usage)
+    mock_litellm_cost.assert_called()
+    assert all(call.kwargs["prompt_tokens"] == 260 for call in mock_litellm_cost.call_args_list)
+
+
+@pytest.mark.parametrize(
+    ("input_tokens", "cache_read_input_tokens"),
+    [(None, None), (None, 200), ("100", None), ("100", 200), (100, "50")],
+)
+def test_builtin_cost_with_malformed_token_counts_returns_none(
+    input_tokens, cache_read_input_tokens
+):
+    usage = {
+        "input_tokens": input_tokens,
+        "output_tokens": 5,
+        "cache_read_input_tokens": cache_read_input_tokens,
+    }
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        result = calculate_cost_by_model_and_token_usage("gpt-4o", usage)
+    assert result is None
+
+
+# 250 == cache_read + cache_creation: the boundary where counts are already inclusive.
+@pytest.mark.parametrize("input_tokens", [250, 1000])
+def test_inclusive_cache_token_counts_passed_to_litellm_unchanged(mock_litellm_cost, input_tokens):
+    if mock_litellm_cost is None:
+        pytest.skip("litellm is not installed")
+    usage = {
+        "input_tokens": input_tokens,
+        "output_tokens": 5,
+        "cache_read_input_tokens": 200,
+        "cache_creation_input_tokens": 50,
+    }
+    calculate_cost_by_model_and_token_usage("claude-opus-4-6", usage)
+    mock_litellm_cost.assert_called()
+    assert all(
+        call.kwargs["prompt_tokens"] == input_tokens for call in mock_litellm_cost.call_args_list
+    )
+
+
+@pytest.mark.parametrize("cost", [(-1.0, 2.0), (1.0, -2.0)])
+def test_negative_cost_returns_none(cost):
+    with (
+        mock.patch.dict("sys.modules", {"litellm": None}),
+        mock.patch("mlflow.utils.providers.cost_per_token", return_value=cost) as cost_per_token,
+    ):
+        result = calculate_cost_by_model_and_token_usage(
+            "gpt-4o", {"input_tokens": 100, "output_tokens": 50}, model_provider="openai"
+        )
+    cost_per_token.assert_called_once()
+    assert result is None
+
+
 def test_builtin_cost_prices_1hr_cache_creation_higher():
     # claude-haiku-4-5 publishes a 1-hour cache-creation rate higher than the 5-minute rate,
     # so pricing part of the cache-creation tokens at the 1-hour rate raises the input cost.
@@ -1001,6 +1083,18 @@ def test_builtin_cost_uses_databricks_catalog_for_databricks_names_with_provider
     assert result["total_cost"] > 0
 
 
+def test_builtin_cost_for_vertex_ai_publisher_prefixed_model(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        result = calculate_cost_by_model_and_token_usage(
+            "zai-org/glm-5.2-maas",
+            {"input_tokens": 1000, "output_tokens": 500},
+            model_provider="vertex_ai",
+        )
+    assert result is not None
+    assert result["total_cost"] > 0
+
+
 @pytest.fixture
 def custom_model_catalog(tmp_path, monkeypatch):
     catalog = {
@@ -1020,6 +1114,14 @@ def custom_model_catalog(tmp_path, monkeypatch):
                 "pricing": {"input_per_million_tokens": 0.0, "output_per_million_tokens": 0.0},
             },
             "unpriced-model": {"mode": "chat"},
+            "acme/prefixed-model": {
+                "mode": "chat",
+                "pricing": {"input_per_million_tokens": 10.0, "output_per_million_tokens": 10.0},
+            },
+            "acme/my-model": {
+                "mode": "chat",
+                "pricing": {"input_per_million_tokens": 90.0, "output_per_million_tokens": 90.0},
+            },
         },
     }
     (tmp_path / "ollama.json").write_text(json.dumps(catalog))
@@ -1039,7 +1141,14 @@ def litellm_cost(mock_litellm_cost):
 @pytest.mark.usefixtures("custom_model_catalog")
 @pytest.mark.parametrize(
     ("model_name", "expected_cost"),
-    [("my-model", 0.01), ("ollama/my-model", 0.01), ("free-model", 0.0)],
+    [
+        ("my-model", 0.01),
+        ("ollama/my-model", 0.01),
+        ("free-model", 0.0),
+        ("acme/prefixed-model", 0.01),
+        # The stripped name "my-model" takes precedence over the full-name key
+        ("acme/my-model", 0.01),
+    ],
 )
 def test_custom_model_catalog_price_takes_precedence_over_litellm(
     litellm_cost, model_name, expected_cost
