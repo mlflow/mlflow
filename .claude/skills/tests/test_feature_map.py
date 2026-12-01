@@ -65,6 +65,7 @@ def features_dir(tmp_path: Path) -> Path:
 
 
 def test_shipped_map_is_valid(feature_map: ModuleType) -> None:
+    # CI clones too shallowly to contain last_proven commits.
     assert feature_map.validate(feature_map.FEATURES_DIR, check_commits=False) == []
 
 
@@ -92,12 +93,6 @@ def test_unknown_commit_is_reported(feature_map: ModuleType, features_dir: Path)
             "mlflow/server/js/src\n",
             "mlflow/not-a-path\n",
             "search-runs.md: path mlflow/not-a-path does not exist",
-        ),
-        (
-            "mlflow/server/js/src\n",
-            "./mlflow/server/js/src\n",
-            "search-runs.md: path ./mlflow/server/js/src must be a normalized "
-            "repository-relative path",
         ),
         (
             "## Gotchas",

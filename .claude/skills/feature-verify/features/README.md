@@ -79,4 +79,5 @@ maintenance pass and are never removed without a maintainer's approval.
 
 ## Features
 
-The map has no features yet.
+- [Experiment rename](./experiment-rename.md): renaming an experiment in the Settings tab or through `experiments/update`.
+- [Run tags](./run-tags.md): setting and deleting run tags in the Overview tab's Tags box, and through `runs/set-tag` and `runs/delete-tag`.
