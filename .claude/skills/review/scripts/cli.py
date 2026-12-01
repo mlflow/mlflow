@@ -190,20 +190,8 @@ def publish(args: argparse.Namespace) -> int:
         write_step_summary(
             "Dry run: no review or media was published. Local media paths are not GitHub links."
         )
-        return 0
-    try:
-        posted = api(f"{endpoint}/reviews", data=review)
-    except subprocess.CalledProcessError:
-        if not stale:
-            raise
-        # A force-push can drop the reviewed commit from the PR, and a review can't be
-        # anchored to a commit outside it, so the inline comments move into the body.
-        body = review["body"]
-        if comments:
-            folded = "\n\n".join(summary_block(**c) for c in comments)
-            body += f"\n\n<details><summary>Comments</summary>\n\n{folded}\n\n</details>"
-        posted = api(f"{endpoint}/reviews", data={"event": review["event"], "body": body})
-    sys.stdout.write(posted["html_url"] + "\n")
+    else:
+        sys.stdout.write(api(f"{endpoint}/reviews", data=review)["html_url"] + "\n")
     return 0
 
 
