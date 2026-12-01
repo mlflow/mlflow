@@ -1499,24 +1499,24 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 2.0,
-        "output_per_million_tokens": 10.0,
-        "cache_read_per_million_tokens": 0.1,
+        "input_per_million_tokens": 4.0,
+        "output_per_million_tokens": 20.0,
+        "cache_read_per_million_tokens": 0.2,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 1.0,
-            "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.05
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 10.0,
+            "cache_read_per_million_tokens": 0.1
           },
           "flex": {
-            "input_per_million_tokens": 1.0,
-            "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.05
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 10.0,
+            "cache_read_per_million_tokens": 0.1
           },
           "priority": {
-            "input_per_million_tokens": 3.6,
-            "output_per_million_tokens": 18.0,
-            "cache_read_per_million_tokens": 0.18
+            "input_per_million_tokens": 7.2,
+            "output_per_million_tokens": 36.0,
+            "cache_read_per_million_tokens": 0.36
           }
         },
         "tooling": {
@@ -1534,7 +1534,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-carbon": {
       "mode": "chat",
@@ -1543,24 +1543,24 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 2.0,
-        "output_per_million_tokens": 10.0,
-        "cache_read_per_million_tokens": 0.1,
+        "input_per_million_tokens": 4.0,
+        "output_per_million_tokens": 20.0,
+        "cache_read_per_million_tokens": 0.2,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 1.0,
-            "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.05
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 10.0,
+            "cache_read_per_million_tokens": 0.1
           },
           "flex": {
-            "input_per_million_tokens": 1.0,
-            "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.05
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 10.0,
+            "cache_read_per_million_tokens": 0.1
           },
           "priority": {
-            "input_per_million_tokens": 3.6,
-            "output_per_million_tokens": 18.0,
-            "cache_read_per_million_tokens": 0.18
+            "input_per_million_tokens": 7.2,
+            "output_per_million_tokens": 36.0,
+            "cache_read_per_million_tokens": 0.36
           }
         },
         "tooling": {
@@ -1578,7 +1578,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-11"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-hydrogen": {
       "mode": "chat",
