@@ -108,5 +108,5 @@ uv run .claude/skills/feature-verify/scripts/report.py publish --payload "$tmp_d
 `publish` is a dry run by default. Show the user the preview, and post it only after the user
 agrees, by adding `--no-dry-run`.
 
-The comment asks reviewers for a verdict, `/verification good` or `/verification bad <reason>`,
-and maintenance reads its learnings and bad verdicts, so report only what you observed.
+The comment asks reviewers to react 👍 or 👎, and to explain a 👎 with a `/verification <reason>`
+reply. Maintenance reads its learnings and the 👎 reasons, so report only what you observed.

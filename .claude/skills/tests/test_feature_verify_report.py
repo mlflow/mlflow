@@ -177,7 +177,8 @@ def test_render_includes_checks_gaps_learnings_and_marker(report: ModuleType) ->
         f"[`mlflow/server/handlers.py:12`]({url})\n\n**🐛 Issue:** Searching returns 500." in body
     )
     assert "- `unmapped`: Map the runs search endpoint." in body
-    assert "/verification good\n/verification bad <what's wrong or missing>\n" in body
+    assert "React 👍 or 👎 to this comment." in body
+    assert "reply `/verification <what's wrong or missing>`" in body
     marker = json.dumps({"head": HEAD, "verdict": "fail", "features": ["search-runs"]})
     assert body.endswith(f"<!-- feature-verify-report:v1 {marker} -->\n")
 

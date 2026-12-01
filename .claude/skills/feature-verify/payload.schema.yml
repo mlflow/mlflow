@@ -2,7 +2,7 @@ $schema: https://json-schema.org/draft/2020-12/schema
 title: Feature verification report
 description: |
   Write the report payload as a JSON object matching this schema. report.py publishes it as one PR
-  comment, which reviewers answer with a /verification good or bad verdict. Report only what you
+  comment, which reviewers vote on with 👍 or 👎. Report only what you
   observed while driving MLflow. Avoid @-mentions.
 
   Save screenshots or recordings in the supplied temporary directory's out/media folder, and

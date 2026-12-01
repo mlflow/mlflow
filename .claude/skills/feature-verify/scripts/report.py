@@ -28,8 +28,8 @@ import feature_map
 SCHEMA = Path(__file__).resolve().parents[1] / "payload.schema.yml"
 # The feedback job finds reports by this marker, so keep it stable across report versions.
 MARKER = "feature-verify-report:v1"
-# Reviewers reply with this command to record a verdict on the report.
-VERDICT_COMMAND = "/verification"
+# Reviewers vote with 👍 or 👎 on the report, and may explain a 👎 in a reply starting with this.
+REASON_COMMAND = "/verification"
 STATUS_ICONS = {"pass": "✅", "fail": "❌", "inconclusive": "⚠️"}
 VERDICT_LABELS = {"pass": "✅ Pass", "fail": "❌ Fail", "incomplete": "⚠️ Incomplete"}
 # GitHub rejects comments longer than 65,536 characters.
@@ -148,12 +148,8 @@ def render(report: dict[str, Any], repo: str) -> str:
         lines += ["", "</details>", ""]
 
     lines += [
-        "**Reviewers:** is this proof convincing? Reply with one of:",
-        "",
-        "```text",
-        f"{VERDICT_COMMAND} good",
-        f"{VERDICT_COMMAND} bad <what's wrong or missing>",
-        "```",
+        "**Reviewers:** is this proof convincing? React 👍 or 👎 to this comment. For 👎, you can "
+        f"also reply `{REASON_COMMAND} <what's wrong or missing>` so the feature map gets fixed.",
         "",
         f"<!-- {MARKER} {json.dumps({'head': head, 'verdict': verdict, 'features': features})} -->",
     ]
