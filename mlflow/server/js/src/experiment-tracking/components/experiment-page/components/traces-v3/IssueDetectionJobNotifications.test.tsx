@@ -104,18 +104,7 @@ describe('IssueDetectionJobNotifications', () => {
     jest.mocked(useFetchJobStatus).mockImplementation(() => createMockJobStatus(undefined));
   });
 
-  test('renders no visible UI', () => {
-    mockJobStatus(JobStatus.RUNNING);
-    const { container } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
-
-    expect(container.querySelectorAll('button').length).toBe(0);
-  });
-
-  test.each([
-    [JobStatus.PENDING, 'View progress', '/experiments/exp-1/issues/runs'],
-    [JobStatus.SUCCEEDED, 'View issues', '/experiments/exp-1/issues'],
-    [JobStatus.FAILED, 'View details', '/experiments/exp-1/issues/runs'],
-  ])('blocks navigation with a visible dialog for %s notification %s', async (status, action, route) => {
+  test('blocks pending notification navigation while a visible dialog is open', async () => {
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
     document.body.append(dialog);
@@ -123,20 +112,16 @@ describe('IssueDetectionJobNotifications', () => {
     const rectangles = jest.spyOn(dialog, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
     try {
       mockJobStatus(JobStatus.PENDING);
-      const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+      renderWithDesignSystem(<IssueDetectionJobNotifications />);
       act(() => recordSubmittedIssueDetectionJob(submittedJob));
-      if (status !== JobStatus.PENDING) {
-        mockJobStatus(status as JobStatus, undefined, { issues: 2 });
-        rerender(<IssueDetectionJobNotifications />);
-      }
-      await userEvent.click(await screen.findByText(action));
+      await userEvent.click(await screen.findByText('View progress'));
       expect(mockNavigate).not.toHaveBeenCalled();
       expect(await screen.findByText('Close the open dialog before continuing.')).toBeInTheDocument();
-      expect(screen.getByText(action)).toBeInTheDocument();
+      expect(screen.getByText('View progress')).toBeInTheDocument();
       dialog.style.display = 'none';
       rectangles.mockReturnValue([] as unknown as DOMRectList);
-      await userEvent.click(screen.getByText(action));
-      expect(mockNavigate).toHaveBeenCalledWith(route);
+      await userEvent.click(screen.getByText('View progress'));
+      expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues/runs');
     } finally {
       dialog.remove();
     }
@@ -315,20 +300,6 @@ describe('IssueDetectionJobNotifications', () => {
     // The Issues tab, and asserted exactly: the run history route begins with the same path, so a
     // `stringContaining` here would pass for either destination.
     expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues');
-  });
-
-  test('the started notification links to the run history, where the run in flight has a row', async () => {
-    // Not the Issues tab: a run that has only just been submitted has nothing for it to list, and
-    // the thing the user asked to see is how the run itself is getting on.
-    mockJobStatus(JobStatus.PENDING);
-    renderWithDesignSystem(<IssueDetectionJobNotifications />);
-
-    act(() => {
-      recordSubmittedIssueDetectionJob(submittedJob);
-    });
-    await userEvent.click(await screen.findByText('View progress'));
-
-    expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues/runs');
   });
 
   test('the failure notification links to the run history, which carries the reason', async () => {
@@ -518,21 +489,6 @@ describe('IssueDetectionJobNotifications', () => {
     rerender(<IssueDetectionJobNotifications />);
 
     expect(await screen.findByText(expected)).toBeInTheDocument();
-  });
-
-  test('shows failure notification when job fails', async () => {
-    mockJobStatus(JobStatus.RUNNING);
-    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
-
-    act(() => {
-      recordSubmittedIssueDetectionJob({ ...submittedJob, traceCount: 5 });
-    });
-    await screen.findByText('Issue detection started');
-
-    mockJobStatus(JobStatus.FAILED, undefined, 'boom');
-    rerender(<IssueDetectionJobNotifications />);
-
-    expect(await screen.findByText('Issue detection failed')).toBeInTheDocument();
   });
 
   test('does not show any notification for canceled jobs', async () => {

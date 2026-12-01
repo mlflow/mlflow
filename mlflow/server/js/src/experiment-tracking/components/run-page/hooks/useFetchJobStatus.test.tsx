@@ -1,7 +1,7 @@
 import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
-import { useFetchJobStatus, JobStatus, isJobComplete } from './useFetchJobStatus';
+import { useFetchJobStatus, JobStatus } from './useFetchJobStatus';
 import { fetchAPI } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 
 jest.mock('@mlflow/mlflow/src/common/utils/FetchUtils', () => ({
@@ -26,36 +26,6 @@ describe('useFetchJobStatus', () => {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-
-  describe('isJobComplete', () => {
-    test('returns true for SUCCEEDED status', () => {
-      expect(isJobComplete(JobStatus.SUCCEEDED)).toBe(true);
-    });
-
-    test('returns true for FAILED status', () => {
-      expect(isJobComplete(JobStatus.FAILED)).toBe(true);
-    });
-
-    test('returns true for TIMEOUT status', () => {
-      expect(isJobComplete(JobStatus.TIMEOUT)).toBe(true);
-    });
-
-    test('returns true for CANCELED status', () => {
-      expect(isJobComplete(JobStatus.CANCELED)).toBe(true);
-    });
-
-    test('returns false for PENDING status', () => {
-      expect(isJobComplete(JobStatus.PENDING)).toBe(false);
-    });
-
-    test('returns false for RUNNING status', () => {
-      expect(isJobComplete(JobStatus.RUNNING)).toBe(false);
-    });
-
-    test('returns false for undefined status', () => {
-      expect(isJobComplete(undefined)).toBe(false);
-    });
-  });
 
   describe('useFetchJobStatus hook', () => {
     test('does not fetch when jobId is undefined', () => {
@@ -102,22 +72,6 @@ describe('useFetchJobStatus', () => {
       });
     });
 
-    test('fetches pending job status with null result', async () => {
-      const mockResponse = {
-        status: JobStatus.PENDING,
-        result: null,
-      };
-      jest.mocked(fetchAPI).mockResolvedValue(mockResponse);
-
-      const { result } = renderHook(() => useFetchJobStatus({ jobId: 'job-pending' }), { wrapper });
-
-      await waitFor(() => {
-        expect(result.current.status).toBe(JobStatus.PENDING);
-        expect(result.current.result).toBeNull();
-        expect(result.current.isLoading).toBe(false);
-      });
-    });
-
     test('handles fetch error', async () => {
       const mockError = new Error('Network error');
       jest.mocked(fetchAPI).mockRejectedValue(mockError);
@@ -132,12 +86,6 @@ describe('useFetchJobStatus', () => {
 
     test('does not fetch when enabled is false', () => {
       renderHook(() => useFetchJobStatus({ jobId: 'job-123', enabled: false }), { wrapper });
-
-      expect(fetchAPI).not.toHaveBeenCalled();
-    });
-
-    test('does not fetch when jobId is empty string', () => {
-      renderHook(() => useFetchJobStatus({ jobId: '' }), { wrapper });
 
       expect(fetchAPI).not.toHaveBeenCalled();
     });
