@@ -1,73 +1,29 @@
-# PR review action
+# Paired PR reviews
 
-A `/review` comment runs `.github/workflows/review.yml`. Maintainers can also
-use its manual dispatch with `dry_run=true` to preview a review before merge.
+`/review` keeps the existing Claude Code review skill, including real server and
+browser checks described in `references/servers.md` and `references/browser.md`.
+Claude defaults to Sonnet 5.5/high. An independent Codex Sol/high session reviews
+an isolated PR-head archive in parallel using read-only code inspection.
 
-The action runs two independent review sessions in parallel:
-
-| Reviewer    | Model       | Effort | Tools                                                              |
-| ----------- | ----------- | ------ | ------------------------------------------------------------------ |
-| Claude Code | Sonnet 5.5  | high   | Read, Grep, Glob                                                   |
-| Codex       | GPT-6.2 Sol | high   | Shell/file inspection; filesystem read-only, tool network disabled |
-
-Each session gets its own archive of the pinned PR head, the PR diff, title and
-description, and a fresh copy of the frozen 2025 memory. Repository instructions,
-project skills, later Git history, and host session memory are excluded. The
-prompt is: “Review this PR. Its diff is in `.review/pr.diff`; its title and
-description are in `.review/pr_context.json`.”
-
-The CLIs handle model calls and tool execution. Both must finish before the
-publisher can post findings or approve. Their findings are combined by exact
-path/line/body equality, preserving distinct concerns and the strongest duplicate
-severity. There is no extra model-based judge, semantic deduplication, confidence
-filter, or runtime-verification pass. The JSON schema only supplies review anchors
-and severity. A comment limit does not truncate the combined findings.
-
-## Memory
-
-The memory content remains in the separate memory PR:
+Both sessions receive separate copies of the frozen 2025 memory. The bundle and
+Codex model catalog remain pinned in the separate internal memory change:
 https://github.com/mlflow/internal/pull/198
 
-The workflow checks out `nailaopus/repo_knowledge/review_memory_2025` and the Codex
-model catalog from pinned internal commit `7f6e6d460995d0be65fdad58aefbb8c1c3facaee`
-using a read-only App token. Claude uses native auto-memory. Codex receives an `AGENTS.md` index
-and the same five topic files. No session writes back to the frozen source.
+`run_review.py` starts the sessions and combines their standard GitHub review
+payloads. Exact duplicate comments are combined; there is no ten-comment cap.
+There is one publishing path. It refreshes dismissals and resolved threads and
+applies the existing rate limits, size/opt-out/human-review approval gates, cache
+handling, and XL team-review handoff.
 
-## Feedback and publication
+Claude uses the action's existing native OpenTelemetry export, configured by
+`VERIFY_MLFLOW_TRACE_LOCATION`. Codex model/tool spans are imported from its saved
+rollout through the MLflow SDK, using the existing `NAILAOPUS_MLFLOW_*` and
+`NAILAOPUS_DATABRICKS_*` settings. Configure both to the intended UC experiment.
+CLI streams, individual payloads, and cost metadata remain workflow artifacts.
+Large model inputs are shortened in Codex spans; the saved rollout retains the
+recorded content, which is not an exact copy of API requests. Costs are list-price
+estimates, not Databricks billing. Missing accounting is reported as incomplete.
 
-The existing workflow gate and separate publishing job remain. Bot requests are
-limited to `mlflow-app[bot]` on its own same-repository `triage/issue-*` PRs.
-Reviews are queued per PR, with the existing per-PR and bot daily limits.
-
-The publisher refreshes feedback before posting. Resolved threads, author replies,
-author thumbs-up/down dismissals, and existing bot comments use deterministic
-matching. Anchored findings use the existing ten-line location window; this can
-match distinct concerns close together. PR-level fallbacks match exact finding
-text after the bot footer is removed. Out-of-hunk low-severity findings keep the
-existing posting policy; firm/block findings without a usable anchor are posted
-as conversation comments with permalinks and dismissal controls.
-
-Approval remains a code decision: a recognized XS/S/M/L size, no opt-out, no new
-or unresolved concerns, and no outstanding human changes request. A clean XL PR
-requests team review. The review App is the publisher; the agents receive no
-GitHub publishing or MLflow tracking credentials. A completed same-head review
-is reused while refreshing approval state; `/review --no-cache` starts a new one.
-
-## Traces, cost and artifacts
-
-The parent creates one PR review trace. The official `@mlflow/claude-code`
-integration exports Claude's model/tool transcript as a separate linked trace.
-Codex's rollout supplies model/tool spans inside the PR trace, with observed
-timings and cache-aware usage. The generated `review.json` and posted summary
-record the combined reviewer cost estimate. Costs are list-price estimates,
-not billed Databricks spend; do not add linked Claude trace costs to the combined
-record again.
-
-Export failures retain completed findings and the saved CLI streams/transcripts
-in the workflow artifacts. Incomplete cost capture is identified explicitly.
-The publisher's actual approval and comment count are recorded on the original
-trace as the existing `approved` and `comments_posted` assessments.
-
-Installers use CLI major-version bounds and a seven-day release-age cooldown.
-Node.js 24 runs the TypeScript transcript helper directly. The Python runner
-uses `mlflow-tracing`; it does not depend on LiteLLM.
+This preserves the existing runtime-verification behavior. It is a different review
+configuration from the static benchmark; the benchmark scores do not establish
+its detection quality or cost.

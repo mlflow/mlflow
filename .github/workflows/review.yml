@@ -248,6 +248,7 @@ jobs:
         with:
           python-version: "3.12"
       - uses: ./trusted/.github/actions/setup-node
+      - uses: ./trusted/.github/actions/setup-java
       - name: Prepare PR diff
         env:
           HEAD_SHA: ${{ needs.gate.outputs.head }}
@@ -267,9 +268,16 @@ jobs:
             echo '::error::PR head changed while fetching the diff; run /review again.'
             exit 1
           fi
-      - name: Install reviewers
+      - name: Install reviewers and browser tools
         run: |
           bash trusted/.claude/skills/review/install_reviewers.sh
+          trusted/.claude/scripts/install-agent-browser.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install FFmpeg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          trusted/.claude/scripts/install-ffmpeg.sh
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
@@ -306,6 +314,50 @@ jobs:
           cat "$RUNNER_TEMP/verify-gateway-proxy.log"
           echo '::error::Gateway proxy did not become ready.'
           exit 1
+      # The proxy holds the telemetry token and forwards only OTLP requests. Set the variable
+      # to the <catalog>.<schema>.<table_prefix> of a UC-linked experiment to enable export.
+      - id: telemetry
+        name: Mint telemetry token
+        if: vars.VERIFY_MLFLOW_TRACE_LOCATION != ''
+        uses: ./trusted/.github/actions/mint-telemetry-token
+        with:
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Start telemetry proxy
+        id: telemetry-proxy
+        if: steps.telemetry.outcome == 'success'
+        env:
+          TELEMETRY_TOKEN: ${{ steps.telemetry.outputs.token }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
+        run: |
+          placeholder_token=$(openssl rand -hex 32)
+          echo "::add-mask::$placeholder_token"
+          printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
+          printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
+            DATABRICKS_HOST="$DATABRICKS_HOST" TRACE_LOCATION="$TRACE_LOCATION" \
+            node trusted/.claude/sandbox/otel-proxy.mjs \
+            > "$RUNNER_TEMP/verify-telemetry-proxy.log" 2>&1 &
+          proxy_pid=$!
+          unset TELEMETRY_TOKEN placeholder_token
+          echo "$proxy_pid" > "$RUNNER_TEMP/verify-telemetry-proxy.pid"
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$proxy_pid" 2>/dev/null; then
+              break
+            fi
+            if curl --noproxy '*' -fsS http://127.0.0.1:8081/healthz > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/verify-telemetry-proxy.log"
+          echo '::error::Telemetry proxy did not become ready.'
+          exit 1
+      - id: session
+        name: Generate session ID
+        run: |
+          echo "id=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
       - name: Review with Claude Code Sonnet and Codex Sol
         working-directory: trusted
         env:
@@ -314,31 +366,50 @@ jobs:
           ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
           OPENAI_BASE_URL: http://127.0.0.1:8080/codex
           OPENAI_API_KEY: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           MODEL: ${{ inputs.model || 'databricks-claude-sonnet-5-5' }}
           EFFORT: ${{ inputs.effort || 'high' }}
+          SESSION_ID: ${{ steps.session.outputs.id }}
           MLFLOW_ENABLE_TRACING: ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING }}
           MLFLOW_TRACKING_URI: databricks
           MLFLOW_EXPERIMENT_ID: ${{ secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID }}
-          MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
           DATABRICKS_HOST: ${{ secrets.NAILAOPUS_DATABRICKS_HOST }}
           DATABRICKS_CLIENT_ID: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_ID }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET }}
+          CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
+          CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
+          OTEL_TRACES_EXPORTER: ${{ steps.telemetry.outcome == 'success' && 'otlp' || 'none' }}
+          OTEL_LOGS_EXPORTER: ${{ steps.telemetry.outcome == 'success' && 'otlp' || 'none' }}
+          OTEL_METRICS_EXPORTER: ${{ steps.telemetry.outcome == 'success' && 'otlp' || 'none' }}
+          OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+          OTEL_EXPORTER_OTLP_HEADERS: ${{ steps.telemetry.outcome == 'success' && format('Authorization={0} {1}', 'Bearer', steps.telemetry-proxy.outputs.placeholder-token) || '' }}
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://localhost:8081/v1/traces
+          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://localhost:8081/v1/logs
+          OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://localhost:8081/v1/metrics
+          OTEL_LOG_USER_PROMPTS: "1"
+          OTEL_LOG_ASSISTANT_RESPONSES: "1"
+          OTEL_LOG_TOOL_DETAILS: "1"
+          OTEL_LOG_TOOL_CONTENT: "1"
+          OTEL_RESOURCE_ATTRIBUTES: github.pr_number=${{ github.event.issue.number || inputs.pr_number }},github.pr_url=${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.issue.number || inputs.pr_number }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AGENT_BROWSER_ARGS: --no-sandbox
+          AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.VERIFY_TMP_DIR }}/out/media
         run: |
-          mkdir -p "$VERIFY_TMP_DIR/out/media"
+          mkdir -p "$VERIFY_TMP_DIR/out/media" "$VERIFY_TMP_DIR/work"
+          if [ "$CLAUDE_CODE_ENABLE_TELEMETRY" = 1 ]; then
+            echo "MLflow telemetry session: \`$SESSION_ID\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
           trap 'echo "::$token::"' EXIT
           timeout --kill-after=10s 60m setsid bash -o pipefail -c '
             echo "$$" > "$RUNNER_TEMP/verify-agent.pgid"
-            uv run --no-project --exclude-newer P7D --python 3.12 --script "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/reviewers.py" \
+            uv run --no-project --exclude-newer P7D --python 3.12 --script "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/run_review.py" \
+              --trusted "$GITHUB_WORKSPACE/trusted" \
               --checkout "$GITHUB_WORKSPACE/pr" \
-              --context "$VERIFY_TMP_DIR/in/pr_context.json" \
-              --diff "$VERIFY_TMP_DIR/in/pr.diff" \
-              --out-dir "$VERIFY_TMP_DIR/out" \
-              --memory "$GITHUB_WORKSPACE/review-memory/nailaopus/repo_knowledge/review_memory_2025" \
-              --model "$MODEL" --effort "$EFFORT"
+              --tmp-dir "$VERIFY_TMP_DIR" \
+              --memory "$GITHUB_WORKSPACE/review-memory/nailaopus/repo_knowledge/review_memory_2025"
           '
       - name: Stop agent processes
         if: always()
@@ -349,19 +420,6 @@ jobs:
               kill -KILL -- "-$pgid" 2>/dev/null || true
             fi
           fi
-      - name: Upload reviewer streams
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verify-stream-${{ github.run_id }}
-          path: |
-            ${{ env.VERIFY_TMP_DIR }}/out/claude-code-stream.jsonl
-            ${{ env.VERIFY_TMP_DIR }}/out/codex-stream.jsonl
-            ${{ env.VERIFY_TMP_DIR }}/out/*rollout*
-            ${{ env.VERIFY_TMP_DIR }}/out/*transcript*
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 7
       - name: Reset trusted checkout
         if: always() && steps.trusted.outcome == 'success'
         working-directory: trusted
@@ -377,24 +435,26 @@ jobs:
         run: |
           uv run --no-project python "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/cli.py" validate \
             --payload "$VERIFY_TMP_DIR/out/payload.json" --media-dir "$VERIFY_TMP_DIR/out/media" \
-            --diff "$VERIFY_TMP_DIR/in/pr.diff" --context "$VERIFY_TMP_DIR/in/pr_context.json" \
-            --review-record "$VERIFY_TMP_DIR/out/review.json"
+            --diff "$VERIFY_TMP_DIR/in/pr.diff"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: verify-out-${{ github.run_id }}
           path: ${{ env.VERIFY_TMP_DIR }}/out/
           overwrite: true
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
-      - name: Stop gateway proxy
+      - name: Stop proxies
         if: always()
         run: |
-          if [ -s "$RUNNER_TEMP/verify-gateway-proxy.log" ]; then
-            cat "$RUNNER_TEMP/verify-gateway-proxy.log"
-          fi
-          if [ -f "$RUNNER_TEMP/verify-gateway-proxy.pid" ]; then
-            kill "$(cat "$RUNNER_TEMP/verify-gateway-proxy.pid")" 2>/dev/null || true
-          fi
+          for proxy in gateway telemetry; do
+            if [ -s "$RUNNER_TEMP/verify-$proxy-proxy.log" ]; then
+              cat "$RUNNER_TEMP/verify-$proxy-proxy.log"
+            fi
+            if [ -f "$RUNNER_TEMP/verify-$proxy-proxy.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/verify-$proxy-proxy.pid")" 2>/dev/null || true
+            fi
+          done
 
   publish:
     needs: [gate, verify]
@@ -407,7 +467,12 @@ jobs:
     # Keep absolute media references from the review payload valid on this runner.
     env:
       VERIFY_TMP_DIR: /tmp/verify
-      MLFLOW_ENABLE_TRACING: ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING }}
+      MLFLOW_ASSESSMENTS_ENABLED: >-
+        ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING == 'true' &&
+            secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID != '' &&
+            secrets.NAILAOPUS_DATABRICKS_HOST != '' &&
+            secrets.NAILAOPUS_DATABRICKS_CLIENT_ID != '' &&
+            secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET != '' }}
     steps:
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -467,7 +532,7 @@ jobs:
           if [ "$CACHED" = true ]; then
             args+=(--cached)
           elif [ "$REVIEW_READY" = true ]; then
-            args+=(--payload "$VERIFY_TMP_DIR/out/payload.json" --review-record "$VERIFY_TMP_DIR/out/review.json")
+            args+=(--payload "$VERIFY_TMP_DIR/out/payload.json" --posting-result "$VERIFY_TMP_DIR/out/posting.json")
           fi
           if [ "$DRY_RUN" != true ]; then
             args+=(--no-dry-run)
@@ -476,9 +541,10 @@ jobs:
       - name: Record review assessments
         if: >-
           steps.publication.outcome == 'success' && needs.verify.result == 'success' &&
-          env.MLFLOW_ENABLE_TRACING == 'true' &&
+          env.MLFLOW_ASSESSMENTS_ENABLED == 'true' &&
           (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         env:
+          MLFLOW_ENABLE_TRACING: ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING }}
           MLFLOW_TRACKING_URI: databricks
           MLFLOW_EXPERIMENT_ID: ${{ secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID }}
           MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
@@ -487,5 +553,5 @@ jobs:
           DATABRICKS_CLIENT_SECRET: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET }}
         run: |
           uv run --no-project --exclude-newer P7D --python 3.12 --script .claude/skills/review/scripts/assessments.py \
-            --review-record "$VERIFY_TMP_DIR/out/review.json" \
+            --usage "$VERIFY_TMP_DIR/out/usage.json" \
             --posting-result "$VERIFY_TMP_DIR/out/posting.json"
