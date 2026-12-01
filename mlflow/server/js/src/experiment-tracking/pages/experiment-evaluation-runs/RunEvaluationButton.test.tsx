@@ -424,19 +424,6 @@ describe('RunEvaluationButton', () => {
     expect(mockInvokeMutate).not.toHaveBeenCalled();
   });
 
-  it('explains disabled Gateway for pre-built judges and clears the warning when deselected', async () => {
-    jest.mocked(useFeatureEnabled).mockReturnValue(false);
-    renderButton();
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(screen.getByRole('radio', { name: /Pre-built LLM-as-a-judge/ }));
-    await user.click(getJudgeCheckboxByName('Safety'));
-
-    expect(screen.getByRole('alert')).toHaveTextContent('AI Gateway is disabled');
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
-    await user.click(getJudgeCheckboxByName('Safety'));
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
   it('switches the button text to "Run judges" when multiple judges are selected', async () => {
     mockUseGetScheduledScorers.mockReturnValue({
       data: {

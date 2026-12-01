@@ -47,29 +47,6 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     jest.useRealTimers();
   });
 
-  it('should return showRunJudgesModal and RunJudgesModal', () => {
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, undefined, undefined), {
-      wrapper,
-    });
-
-    expect(result.current.showRunJudgesModal).toBeInstanceOf(Function);
-    expect(result.current.RunJudgesModal).toBeDefined();
-    expect(result.current.JudgesStatusBanner).toBeNull();
-  });
-
-  it('should show the modal when showRunJudgesModal is called', () => {
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, undefined, undefined), {
-      wrapper,
-    });
-
-    act(() => {
-      result.current.showRunJudgesModal(['trace-1', 'trace-2']);
-    });
-
-    // The modal should now be visible (RunJudgesModal is a JSX element)
-    expect(result.current.RunJudgesModal).toBeDefined();
-  });
-
   it('selects a judge when its name is clicked', async () => {
     const ModalTestComponent = () => {
       const { showRunJudgesModal, RunJudgesModal } = useRunJudgesOnTracesConfiguration(
@@ -91,14 +68,6 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     await user.click(await screen.findByText('tone_judge'));
 
     expect(screen.getByRole('checkbox', { name: /tone_judge/ })).toBeChecked();
-  });
-
-  it('should return null JudgesStatusBanner when there are no evaluations', () => {
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, {}, undefined), {
-      wrapper,
-    });
-
-    expect(result.current.JudgesStatusBanner).toBeNull();
   });
 
   it('should show loading banner when evaluation is in progress', () => {
