@@ -10,6 +10,7 @@ from mlflow.utils.databricks_utils import (
     get_databricks_host_creds,
     get_workspace_id,
     get_workspace_url,
+    is_databricks_default_tracking_uri,
 )
 
 
@@ -223,13 +224,18 @@ class ReviewQueue:
     def url(self) -> str:
         """A link to the queue in the Databricks UI, like a labeling session's ``url``."""
         query = {"selectedQueueId": self.queue_id}
-        if workspace_url := get_workspace_url():
-            # In a Databricks notebook the workspace is known, so name it, as the UI's links do.
+        tracking_uri = get_tracking_uri()
+        # A notebook's own workspace is the one queues are read from only with the default
+        # `databricks` tracking URI; a profile such as `databricks://remote` can name another.
+        if is_databricks_default_tracking_uri(tracking_uri) and (
+            workspace_url := get_workspace_url()
+        ):
+            # Name the workspace, as the UI's links do.
             host = workspace_url
             if (workspace_id := get_workspace_id()) and str(workspace_id) != "0":
                 query = {"o": str(workspace_id), **query}
         else:
-            host = get_databricks_host_creds(get_tracking_uri()).host
+            host = get_databricks_host_creds(tracking_uri).host
         path = f"/ml/experiments/{self.experiment_id}/review-queue"
         return f"{host.rstrip('/')}{path}?{urlencode(query)}"
 
