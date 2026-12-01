@@ -45,14 +45,23 @@ def compute_aggregated_metrics(
         scorer_stats: Invocation stats by scorer name. Logged as ``<scorer>/error_count`` for
             scorers that failed at least once.
 
+    A feedback with no value and no error means the scorer declined to judge the row (for
+    example, a numeric check on a non-numeric answer). It is left out of the aggregations and
+    counted as ``<name>/unevaluable_count``, so a run where a scorer judged fewer rows does not
+    look the same as one where it judged them all.
+
     Returns:
         Dictionary of aggregated metrics (metric name -> aggregated value)
     """
     # Collect assessment values in a flat dictionary
     assessment_values: dict[str, list[float]] = collections.defaultdict(list)
+    unevaluable_counts: collections.Counter[str] = collections.Counter()
     for eval_result in eval_results:
         for assessment in eval_result.assessments:
             if isinstance(assessment, Feedback):
+                if assessment.value is None and assessment.error is None:
+                    unevaluable_counts[assessment.name] += 1
+                    continue
                 value = _cast_assessment_value_to_float(assessment)
                 if value is not None:  # Exclude None from aggregation
                     assessment_values[assessment.name].append(value)
@@ -86,22 +95,30 @@ def compute_aggregated_metrics(
         for agg_name, agg_value in aggregation_results.items():
             result[f"{name}/{agg_name}"] = agg_value
 
+    # Count rows each scorer declined to judge. A custom aggregation of the same name takes
+    # precedence.
+    for name, count in unevaluable_counts.items():
+        _set_count_metric(result, f"{name}/unevaluable_count", count)
+
     # Count failures per scorer invocation (a row, or a session for session-level scorers), the
     # same count as the failure summary. A custom aggregation named "error_count" takes precedence.
     for name, stat in (scorer_stats or {}).items():
         if not stat.has_failures:
             continue
-        key = f"{name}/error_count"
-        if (
-            len(key) > MAX_ENTITY_KEY_LENGTH
-            or not validate_param_and_metric_name(key)
-            or path_not_unique(key)
-        ):
-            _logger.warning("Skipping scorer error count with invalid metric key %r.", key)
-            continue
-        result.setdefault(key, stat.failure_count)
+        _set_count_metric(result, f"{name}/error_count", stat.failure_count)
 
     return result
+
+
+def _set_count_metric(result: dict[str, float], key: str, count: int) -> None:
+    if (
+        len(key) > MAX_ENTITY_KEY_LENGTH
+        or not validate_param_and_metric_name(key)
+        or path_not_unique(key)
+    ):
+        _logger.warning("Skipping scorer count with invalid metric key %r.", key)
+        return
+    result.setdefault(key, count)
 
 
 def _cast_assessment_value_to_float(assessment: Feedback) -> float | None:

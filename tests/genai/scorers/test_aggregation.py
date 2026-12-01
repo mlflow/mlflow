@@ -269,3 +269,79 @@ def test_compute_aggregated_metrics_custom_error_count_aggregation_wins():
     result = compute_aggregated_metrics(eval_results, [scorer], scorer_stats=scorer_stats)
 
     assert result == {"scorer/error_count": 42.0}
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        # Some rows unevaluable: the mean covers the judged rows, the count covers the rest.
+        ([1.0, 0.0, None], {"scorer/mean": pytest.approx(0.5), "scorer/unevaluable_count": 1}),
+        # Every row unevaluable: only the count is logged.
+        ([None, None], {"scorer/unevaluable_count": 2}),
+    ],
+)
+def test_compute_aggregated_metrics_logs_unevaluable_count(values, expected):
+    scorer = Scorer(name="scorer")
+    eval_results = [
+        EvalResult(
+            eval_item=_EVAL_ITEM,
+            assessments=[
+                Feedback(name="scorer", value=value, rationale="no total in the document")
+            ],
+        )
+        for value in values
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == expected
+
+
+def test_compute_aggregated_metrics_counts_unevaluable_and_errors_separately():
+    scorer = Scorer(name="scorer")
+    eval_results = [
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=1.0)]),
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=None)]),
+        EvalResult(
+            eval_item=_EVAL_ITEM,
+            assessments=[Feedback(name="scorer", error=Exception("judge timeout"))],
+        ),
+    ]
+    scorer_stats = {"scorer": ScorerStat(failure_count=1, total_count=3)}
+
+    result = compute_aggregated_metrics(eval_results, [scorer], scorer_stats=scorer_stats)
+
+    assert result == {
+        "scorer/mean": pytest.approx(1.0),
+        "scorer/unevaluable_count": 1,
+        "scorer/error_count": 1,
+    }
+
+
+def test_compute_aggregated_metrics_counts_unevaluable_per_feedback_name():
+    scorer = Scorer(name="multi")
+    eval_results = [
+        EvalResult(
+            eval_item=_EVAL_ITEM,
+            assessments=[Feedback(name="clarity", value=1.0), Feedback(name="total", value=None)],
+        ),
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == {"clarity/mean": pytest.approx(1.0), "total/unevaluable_count": 1}
+
+
+def test_compute_aggregated_metrics_custom_unevaluable_count_aggregation_wins():
+    def unevaluable_count(x: list[float]) -> float:
+        return 42.0
+
+    scorer = Scorer(name="scorer", aggregations=[unevaluable_count])
+    eval_results = [
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=1.0)]),
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=None)]),
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == {"scorer/unevaluable_count": 42.0}
