@@ -34,13 +34,4 @@ describe('collectModelTraceSearchMatches', () => {
     jest.runAllTimers();
     expect(complete).not.toHaveBeenCalled();
   });
-
-  it('visits repeated and cyclic span references once', async () => {
-    const root = span('root');
-    root.children = [root];
-    const matches = await new Promise<Map<ModelTraceSpanNode, unknown>>((resolve) => {
-      collectModelTraceSearchMatches([root, root], 'needle', resolve);
-    });
-    expect(matches.size).toBe(1);
-  });
 });

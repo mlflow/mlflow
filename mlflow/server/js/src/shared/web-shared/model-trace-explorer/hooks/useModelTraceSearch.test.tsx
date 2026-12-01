@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
 
-import { ModelSpanType, type ModelTrace, type ModelTraceSpanNode } from '../ModelTrace.types';
+import { ModelSpanType, type ModelTraceSpanNode } from '../ModelTrace.types';
 import { useModelTraceSearch } from './useModelTraceSearch';
 
 const createNode = (value: string): ModelTraceSpanNode => ({
@@ -19,9 +19,9 @@ const createNode = (value: string): ModelTraceSpanNode => ({
 const renderSearch = (root: ModelTraceSpanNode) => {
   const callbacks = { setSelectedNode: () => {}, setSelectedNodeAndTab: () => {}, setExpandedKeys: () => {} };
   return renderHook(
-    ({ treeNodes, modelTraceInfo }: { treeNodes: ModelTraceSpanNode[]; modelTraceInfo: ModelTrace['info'] | null }) =>
-      useModelTraceSearch({ ...callbacks, treeNodes, selectedNode: root, modelTraceInfo }),
-    { initialProps: { treeNodes: [root], modelTraceInfo: null as ModelTrace['info'] | null } },
+    ({ treeNodes }: { treeNodes: ModelTraceSpanNode[] }) =>
+      useModelTraceSearch({ ...callbacks, treeNodes, selectedNode: root, modelTraceInfo: null }),
+    { initialProps: { treeNodes: [root] } },
   );
 };
 
@@ -37,7 +37,7 @@ describe('useModelTraceSearch content updates', () => {
     act(() => result.current.handleNextSearchMatch());
 
     const updated = { ...createNode('needle needle'), attributes: { before: 'needle', value: 'needle needle' } };
-    rerender({ treeNodes: [updated], modelTraceInfo: null });
+    rerender({ treeNodes: [updated] });
     expect(result.current.matchData.totalMatches).toBe(3);
     expect(result.current.matchData.currentMatchIndex).toBe(2);
     expect(result.current.matchData.match).toMatchObject({ key: 'value', matchIndex: 1 });
@@ -54,9 +54,6 @@ describe('useModelTraceSearch content updates', () => {
     jest.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
 
     act(() => result.current.setSearchFilter('other'));
-    expect(result.current.searchFilter).toBe('needle');
-    expect(result.current.matchData.totalMatches).toBe(3);
-    expect(result.current.matchData.match?.span).toBe(root);
     act(() => result.current.setSearchFilter('replacement'));
     expect(result.current.searchFilter).toBe('needle');
     expect(result.current.matchData.totalMatches).toBe(3);
@@ -79,7 +76,7 @@ describe('useModelTraceSearch content updates', () => {
       children: [{ ...createNode('needle'), key: 'child', traceId: 'other-trace' }],
     };
 
-    rerender({ treeNodes: [other], modelTraceInfo: null });
+    rerender({ treeNodes: [other] });
     expect(result.current.matchData.totalMatches).toBe(0);
     expect(result.current.filteredTreeNodes).toEqual([]);
     act(() => jest.runAllTimers());

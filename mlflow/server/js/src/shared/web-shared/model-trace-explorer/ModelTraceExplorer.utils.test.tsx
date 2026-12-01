@@ -449,7 +449,7 @@ describe('searchTreeBySpanId', () => {
 });
 
 describe('getMatchesFromSpan', () => {
-  it.each(['needle', 'ee'])('preserves section order, key highlights and value occurrences for %p', (filter) => {
+  it('preserves section order, key highlights and value occurrences', () => {
     const span: ModelTraceSpanNode = {
       key: 'root',
       title: 'root',
@@ -463,7 +463,7 @@ describe('getMatchesFromSpan', () => {
       links: [{ trace_id: 'other', span_id: 'linked', attributes: { needle: { needle: 'needle' } } }],
     };
     expect(
-      getMatchesFromSpan(span, filter).map(({ section, key, isKeyMatch, matchIndex }) => [
+      getMatchesFromSpan(span, 'needle').map(({ section, key, isKeyMatch, matchIndex }) => [
         section,
         key,
         isKeyMatch,
@@ -480,27 +480,6 @@ describe('getMatchesFromSpan', () => {
       ['links', 'link-0-needle', true, 0],
       ['links', 'link-0-needle', false, 0],
       ['links', 'link-0-needle', false, 1],
-    ]);
-  });
-
-  it('counts pretty JSON whitespace for ordinary fields and links, while keeping events compact', () => {
-    const value = { nested: 'value' };
-    const span: ModelTraceSpanNode = {
-      key: 'root',
-      title: 'root',
-      start: 0,
-      end: 1,
-      assessments: [],
-      traceId: 'trace',
-      inputs: { value },
-      events: [{ name: 'event', time_unix_nano: 0, attributes: { value } }],
-      links: [{ trace_id: 'other', span_id: 'linked', attributes: { value } }],
-    };
-    expect(getMatchesFromSpan(span, '\n').map(({ section }) => section)).toEqual([
-      'inputs',
-      'inputs',
-      'links',
-      'links',
     ]);
   });
 

@@ -257,6 +257,11 @@ export const ModelTraceExplorerDetailView = ({
     [selectedWorkflowNode, sortedSpans, handleNavigateSpan, setSelectedNode],
   );
 
+  const setSearchSelectedNode = useCallback(
+    (node: ModelTraceSpanNode) => setSelectedNodeAndTab(node, activeTab),
+    [setSelectedNodeAndTab, activeTab],
+  );
+
   const {
     matchData,
     searchFilter,
@@ -269,7 +274,7 @@ export const ModelTraceExplorerDetailView = ({
   } = useModelTraceSearch({
     treeNodes: topLevelNodes,
     selectedNode,
-    setSelectedNode,
+    setSelectedNode: setSearchSelectedNode,
     setSelectedNodeAndTab,
     setExpandedKeys,
     modelTraceInfo,
