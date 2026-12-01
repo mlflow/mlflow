@@ -180,6 +180,7 @@ def run(args: argparse.Namespace) -> None:
             "-",
         ]
         transcript = out / "codex-rollout.jsonl"
+        failure: Exception | None = None
         try:
             with (out / "codex-stream.jsonl").open("w") as stream:
                 subprocess.run(
@@ -192,6 +193,8 @@ def run(args: argparse.Namespace) -> None:
                     check=True,
                     timeout=600,
                 )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            failure = error
         finally:
             transcripts = list((home / "sessions").rglob("*.jsonl"))
             if len(transcripts) == 1:
@@ -203,10 +206,15 @@ def run(args: argparse.Namespace) -> None:
             for line in (out / "codex-stream.jsonl").read_text().splitlines()
             if line.strip()
         ]
-        if any(e.get("type") in {"turn.failed", "error"} for e in stream_events):
-            raise RuntimeError("Codex did not complete its review; see codex-stream.jsonl")
-        response = (out / "codex-candidates.json").read_text()
-        Candidates.model_validate_json(response)
+        if failure is None and not any(e.get("type") == "turn.completed" for e in stream_events):
+            failure = RuntimeError("Codex did not complete; see codex-stream.jsonl")
+        response_path = out / "codex-candidates.json"
+        response = response_path.read_text() if response_path.exists() else ""
+        if failure is None:
+            try:
+                Candidates.model_validate_json(response)
+            except ValueError as error:
+                failure = error
         try:
             events = [
                 json.loads(line) for line in transcript.read_text().splitlines() if line.strip()
@@ -222,17 +230,25 @@ def run(args: argparse.Namespace) -> None:
                 )
         except Exception as error:
             usage["usage_error"] = str(error)
-        session_id = next(e["thread_id"] for e in stream_events if e["type"] == "thread.started")
-        (out / "codex-notify.json").write_text(
-            json.dumps({
-                "type": "agent-turn-complete",
-                "thread-id": session_id,
-                "input-messages": [PROMPT],
-                "last-assistant-message": response,
-            })
-            + "\n"
+        if failure is not None:
+            usage["execution_error"] = str(failure)
+            usage["cost_complete"] = False
+        session_id = next(
+            (e["thread_id"] for e in stream_events if e["type"] == "thread.started"), None
         )
+        if session_id:
+            (out / "codex-notify.json").write_text(
+                json.dumps({
+                    "type": "agent-turn-complete",
+                    "thread-id": session_id,
+                    "input-messages": [PROMPT],
+                    "last-assistant-message": response,
+                })
+                + "\n"
+            )
         (out / "codex-usage.json").write_text(json.dumps(usage, indent=2) + "\n")
+        if failure is not None:
+            raise failure
 
 
 def main() -> None:
@@ -251,6 +267,9 @@ def main() -> None:
         """
         if not (args.out_dir / "codex-notify.json").exists():
             await asyncio.to_thread(run, args)
+        usage = json.loads((args.out_dir / "codex-usage.json").read_text())
+        if usage.get("execution_error"):
+            raise RuntimeError(usage["execution_error"])
         return Candidates.model_validate_json((args.out_dir / "codex-candidates.json").read_text())
 
     server.run()

@@ -187,6 +187,8 @@ if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
           process.env.CODEX_HOME = join(out, "codex-session");
           try {
             await processNotify(readJson(join(out, "codex-notify.json")));
+            const codexError = readJson(join(out, "codex-usage.json")).execution_error;
+            if (codexError) root.setStatus(SpanStatusCode.ERROR, codexError);
           } catch (error) {
             root.setAttribute("review.codex_trace_error", String(error));
             root.setStatus(SpanStatusCode.ERROR, String(error));
