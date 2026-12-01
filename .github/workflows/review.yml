@@ -261,10 +261,9 @@ jobs:
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          trusted/.claude/scripts/install-ffmpeg.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
