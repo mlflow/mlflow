@@ -339,6 +339,12 @@ jobs:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
         run: |
+          request=$(jq -cn --arg location "$TRACE_LOCATION" \
+            '{filter: ("tags.mlflow.experiment.databricksTraceDestinationPath = '\''" + $location + "'\''"), max_results: 1}')
+          experiment_id=$(curl -fsS "$DATABRICKS_HOST/api/2.0/mlflow/experiments/search" \
+            -H "Authorization: Bearer $TELEMETRY_TOKEN" -H 'Content-Type: application/json' \
+            -d "$request" | jq -er '.experiments[0].experiment_id // error("No experiment linked to the review trace location")')
+          echo "experiment-id=$experiment_id" >> "$GITHUB_OUTPUT"
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
@@ -379,6 +385,7 @@ jobs:
           SESSION_ID: ${{ steps.session.outputs.id }}
           MLFLOW_ENABLE_TRACING: ${{ steps.telemetry.outcome == 'success' && 'true' || 'false' }}
           MLFLOW_TRACKING_URI: databricks
+          MLFLOW_EXPERIMENT_ID: ${{ steps.telemetry-proxy.outputs.experiment-id }}
           MLFLOW_TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
