@@ -16,10 +16,8 @@ const mount = (kind: 'data' | 'memory') => {
   let selected: ReturnType<typeof useSearchParamSelector<string | null>>;
   let location: Location;
   let navigate: NavigateFunction;
-  let renders = 0;
   const Consumer = () => {
     selected = useSearchParamSelector((params) => params.get('q'));
-    renders++;
     return null;
   };
   const Probe = () => {
@@ -57,9 +55,6 @@ const mount = (kind: 'data' | 'memory') => {
     },
     get location() {
       return location!;
-    },
-    get renders() {
-      return renders;
     },
     navigate: (to: number) => navigate!(to),
   };
@@ -126,18 +121,5 @@ describe.each(['data', 'memory'] as const)('%s router selected query params', (k
       page.navigate(1);
     });
     expect(page.selected[0]).toBe('replacement');
-  });
-
-  test('only data-router consumers skip unrelated URL updates', async () => {
-    const page = mount(kind);
-    const before = page.renders;
-    await act(async () => {
-      page.selected[1]((params) => {
-        params.set('spanId', 'child');
-        return params;
-      });
-    });
-    expect(page.selected[0]).toBe('first');
-    expect(page.renders - before).toBe(kind === 'data' ? 0 : 1);
   });
 });

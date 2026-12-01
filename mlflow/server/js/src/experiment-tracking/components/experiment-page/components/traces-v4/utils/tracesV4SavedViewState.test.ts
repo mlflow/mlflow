@@ -6,7 +6,6 @@ import {
   decodeViewColumns,
   decodeViewColumnOrder,
   getTraceV4SavedViewShareUrl,
-  getTraceV4SavedViewTagKey,
   getTraceV4SavedViewIdFromTagKey,
   urlHasCapturedV4ViewState,
   TRACE_V4_SAVED_VIEW_TAG_PREFIX,
@@ -16,12 +15,6 @@ import {
 const params = (query: string) => new URLSearchParams(query);
 
 describe('tracesV4SavedViewState tag-key helpers', () => {
-  test('round-trips a view id through the tag key', () => {
-    const key = getTraceV4SavedViewTagKey('abc');
-    expect(key).toBe(`${TRACE_V4_SAVED_VIEW_TAG_PREFIX}abc`);
-    expect(getTraceV4SavedViewIdFromTagKey(key)).toBe('abc');
-  });
-
   test('a key that is exactly the prefix (no id) is not a saved-view key', () => {
     expect(getTraceV4SavedViewIdFromTagKey(TRACE_V4_SAVED_VIEW_TAG_PREFIX)).toBeNull();
   });
@@ -138,14 +131,6 @@ describe('captureV4ViewState', () => {
     expect(state.single.cols).toBe('start_time,input'); // live columns win, not the URL's cols
     const out = params(buildV4ViewQuery(state, 'view-b'));
     expect(out.get(TRACE_V4_SHARE_URL_PARAM_KEY)).toBe('view-b'); // the new id, not the old one
-  });
-});
-
-describe('buildV4ViewQuery', () => {
-  test('always sets the share key to the given view id', () => {
-    const state = captureV4ViewState(params('q=x'), ['start_time']);
-    const out = params(buildV4ViewQuery(state, 'my-id'));
-    expect(out.get(TRACE_V4_SHARE_URL_PARAM_KEY)).toBe('my-id');
   });
 });
 

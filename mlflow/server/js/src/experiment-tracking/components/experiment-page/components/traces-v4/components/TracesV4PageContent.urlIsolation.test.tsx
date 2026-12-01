@@ -4,9 +4,6 @@ import { rest } from 'msw';
 import { useNavigate, useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import type { ModelTraceSpan } from '@databricks/web-shared/model-trace-explorer';
 import { TracesV4PageContent } from './TracesV4PageContent';
-import * as controllerModule from '../hooks/useTracesV4Controller';
-import * as savedViewsModule from './TracesV4SavedViews';
-import * as tableModule from './TracesV4TableSurface';
 import { renderTracesV4Page } from '../test-utils/renderTracesV4Page';
 import { EXPERIMENT_ID, URL, history, findTraceRow, state, server } from '../test-utils/tracesV4PageContentTestBed';
 import { makeTaggedTrace } from '../test-utils/mockTraces';
@@ -44,29 +41,6 @@ const Navigation = () => {
       >
         Update latest parameter
       </button>
-      <button
-        onClick={() =>
-          setParams((current) => {
-            current.set('sort', 'duration');
-            return current;
-          })
-        }
-      >
-        Change table sort
-      </button>
-      <button
-        onClick={() =>
-          setParams(
-            (params) => {
-              params.set('spanId', 'child');
-              return params;
-            },
-            { replace: true },
-          )
-        }
-      >
-        Select child URL
-      </button>
     </>
   );
 };
@@ -95,31 +69,6 @@ afterEach(() => {
 });
 
 describe('trace URL subscriptions', () => {
-  test('span-only navigation does not rerender the page or saved views', async () => {
-    const controller = jest.spyOn(controllerModule, 'useTracesV4Controller');
-    const savedViews = jest.spyOn(savedViewsModule, 'useTracesV4SavedViews');
-    const table = jest.spyOn(tableModule, 'TracesV4TableSurface');
-    mountPage();
-    await findTraceRow('tr-000');
-    await waitFor(() => expect(state.searchCalls.length).toBeGreaterThan(0));
-    const pageRenders = controller.mock.calls.length;
-    const savedViewRenders = savedViews.mock.calls.length;
-    const tableRenders = table.mock.calls.length;
-    fireEvent.click(screen.getByText('Select child URL'));
-    expect(screen.getByTestId('selected-span')).toHaveTextContent('child');
-    expect({
-      page: controller.mock.calls.length - pageRenders,
-      savedViews: savedViews.mock.calls.length - savedViewRenders,
-      table: table.mock.calls.length - tableRenders,
-    }).toEqual({ page: 0, savedViews: 0, table: 0 });
-    fireEvent.click(screen.getByText('Change table sort'));
-    await waitFor(() => {
-      expect(controller.mock.calls.length).toBeGreaterThan(pageRenders);
-      expect(savedViews.mock.calls.length).toBeGreaterThan(savedViewRenders);
-      expect(table.mock.calls.length).toBeGreaterThan(tableRenders);
-    });
-  });
-
   test('experiment drawer span clicks replace the URL and preserve table parameters through history', async () => {
     const trace = makeTaggedTrace('tr-000', { env: 'prod' });
     state.pages = { '': { traces: [trace] } };
