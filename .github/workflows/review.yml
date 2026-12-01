@@ -42,7 +42,8 @@ concurrency:
     ${{ format('review-{0}',
       github.event_name == 'workflow_dispatch' && inputs.pr_number ||
       github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
-      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+      (github.event.comment.user.login == 'mlflow-app[bot]' ||
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)) &&
       startsWith(github.event.comment.body, '/review') && github.event.issue.number ||
       format('ignored-{0}', github.run_id)) }}
   cancel-in-progress: false
@@ -61,7 +62,8 @@ jobs:
       github.repository == 'mlflow/mlflow' && vars.REVIEW_DISABLED != 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
-        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+        (github.event.comment.user.login == 'mlflow-app[bot]' ||
+         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)) &&
         startsWith(github.event.comment.body, '/review')))
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -91,7 +93,9 @@ jobs:
               *) echo "::error::$1 needs the admin or maintain role (has $role)"; exit 1 ;;
             esac
           }
-          check_role "$REQUESTER"
+          if [[ "$GITHUB_EVENT_NAME" != issue_comment || "$REQUESTER" != 'mlflow-app[bot]' ]]; then
+            check_role "$REQUESTER"
+          fi
           IFS=$'\t' read -r author type head_repo head_ref < <(
             gh api "repos/$REPO/pulls/$PR_NUMBER" \
               --jq '[.user.login, .user.type, .head.repo.full_name // "", .head.ref] | @tsv'
