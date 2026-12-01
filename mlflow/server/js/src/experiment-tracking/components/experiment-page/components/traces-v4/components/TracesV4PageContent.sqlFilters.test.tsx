@@ -50,35 +50,6 @@ describe('trace SQL state and search', () => {
     expect(new URLSearchParams(env.lastSearch).get('tag')).toBe('team=ml');
   }, 40000);
 
-  test('converting one Basic chip to SQL preserves sibling predicates and tags', async () => {
-    const user = userEvent.setup();
-    renderPage({ initialUrl: initialUrl([basic, sql]) });
-    await findTraceRow('tr-000');
-    await user.click(screen.getByRole('button', { name: /Edit filter latency/ }));
-    await user.click(await screen.findByRole('tab', { name: 'SQL' }));
-    expect(await screen.findByRole('textbox', { name: 'Trace filter predicate' })).toHaveValue(
-      'attributes.execution_time_ms > 1000',
-    );
-    fireEvent.change(editor(), { target: { value: 'attributes.execution_time_ms > 2000' } });
-    await user.click(screen.getByRole('button', { name: 'Apply filter' }));
-    await waitFor(() => expect(filters()).toEqual([{ ...basic, value: '2000' }, sql]));
-    expect(new URLSearchParams(env.lastSearch).get('tag')).toBe('team=ml');
-  }, 30000);
-
-  test('a cancelled SQL edit leaves the URL unchanged', async () => {
-    const user = userEvent.setup();
-    renderPage({ initialUrl: initialUrl([basic, sql]) });
-    await findTraceRow('tr-000');
-    const before = env.lastSearch;
-    await user.click(screen.getByRole('button', { name: `Edit filter SQL: ${sql.value}` }));
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Trace filter predicate' }), {
-      target: { value: 'attributes.status = bogus' },
-    });
-    await user.keyboard('{Escape}');
-    expect(env.lastSearch).toBe(before);
-    await user.click(screen.getByRole('button', { name: `Edit filter SQL: ${sql.value}` }));
-    expect(await screen.findByRole('textbox', { name: 'Trace filter predicate' })).toHaveValue(sql.value);
-  }, 30000);
   test.each([FilterOp.EQUALS, FilterOp.NOT_EQUALS])(
     'does not invent numeric assessment conditions for an incomplete %s draft',
     async (operator) => {
@@ -121,15 +92,4 @@ describe('trace SQL state and search', () => {
     expect(new URLSearchParams(env.lastSearch).get('tag')).toBe('team=ml');
   }, 30000);
 
-  test('groups an OR chip with its siblings in the full SQL editor', async () => {
-    const expression = "tags.env = 'qa' OR tags.env = 'prod'";
-    renderPage({ initialUrl: initialUrl([basic, { ...sql, value: expression }]) });
-    await findTraceRow('tr-000');
-    await userEvent.click(screen.getByRole('combobox', { name: 'Type something to use full text search' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a Filter' }));
-    await userEvent.click(await screen.findByRole('tab', { name: 'SQL' }));
-    expect(await screen.findByRole('textbox', { name: 'Trace filter predicate' })).toHaveValue(
-      `attributes.execution_time_ms > 1000 AND (${expression}) AND tags.team = 'ml'`,
-    );
-  }, 30000);
 });

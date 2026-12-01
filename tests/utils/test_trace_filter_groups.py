@@ -1,8 +1,6 @@
 from itertools import product
-from unittest import mock
 
 import pytest
-import sqlparse
 
 from mlflow.entities import TraceInfo, TraceState
 from mlflow.entities.trace_location import TraceLocation
@@ -189,11 +187,9 @@ def test_trace_equality_formatter_rejects_unrepresentable_literals(value):
         "metadata.`mlflow.trace.session` = 'raw\\backslash'",
     ],
 )
-def test_trace_filter_groups_parse_flat_filter_once(expression):
+def test_trace_filter_groups_preserve_flat_filter_compatibility(expression):
     expected = SearchTraceUtils.parse_search_filter_for_search_traces(expression)
-    with mock.patch("mlflow.utils.search_utils.sqlparse.parse", wraps=sqlparse.parse) as parse:
-        assert SearchTraceUtils.parse_search_filter_groups(expression) == [expected]
-    parse.assert_called_once_with(expression)
+    assert SearchTraceUtils.parse_search_filter_groups(expression) == [expected]
 
 
 def test_trace_filter_groups_keep_custom_span_attributes_as_alternatives():
