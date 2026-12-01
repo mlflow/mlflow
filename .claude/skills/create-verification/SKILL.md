@@ -43,8 +43,10 @@ repository, never placeholders. For an incident, follow the incident recipe in t
 Run each new feature file's checks end to end as the feature-verify skill describes: launch,
 doctor, drive every sub-feature, capture evidence, clean up. Fix any step that fails and rerun
 it. Never weaken a check to make it pass. A check that fails on master because the product is
-broken is a product bug: report it to the user and leave it out of the map. Then set
-`last_proven` to the master commit you proved on and run:
+broken is a product bug: report it to the user and leave it out of the map. Leave out any
+sub-feature you couldn't run, such as UI checks when the frontend won't start, and tell the user,
+because `last_proven` vouches for every check in the file. Then set `last_proven` to the master
+commit you proved on and run:
 
 ```bash
 uv run .claude/skills/feature-verify/scripts/feature_map.py validate
