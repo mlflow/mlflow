@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import inspect
+import itertools
 import json
 import logging
 import queue
@@ -30,6 +31,7 @@ from mlflow.genai.evaluation.harness import (
     AUTO_INITIAL_RPS,
     NoOpRateLimiter,
     _get_new_expectations,
+    _log_assessments,
     _run_predict,
     _run_score,
     _ScoreSubmitter,
@@ -2590,6 +2592,36 @@ def test_backpressure_limits_in_flight_items(monkeypatch):
     assert observed_max == buffer
 
 
+def test_evaluate_logs_assessment_logging_error_count():
+    @scorer
+    def ok(outputs):
+        return True
+
+    data = [{"inputs": {"q": f"q{i}"}, "outputs": f"a{i}"} for i in range(3)]
+    call_index = itertools.count()
+
+    def fail_first_call(*args, **kwargs):
+        if next(call_index) == 0:
+            raise MlflowException("boom")
+        return _log_assessments(*args, **kwargs)
+
+    with (
+        mock.patch("mlflow.genai.evaluation.harness._log_assessments", side_effect=fail_first_call),
+        mock.patch("mlflow.genai.evaluation.harness._logger.warning") as mock_warning,
+    ):
+        result = mlflow.genai.evaluate(data=data, scorers=[ok])
+
+    assert result.metrics == {"ok/mean": 1.0, "assessment_logging_error_count": 1}
+    assert mlflow.get_run(result.run_id).data.metrics["assessment_logging_error_count"] == 1
+    summaries = [
+        call.args[0]
+        for call in mock_warning.call_args_list
+        if call.args[0].startswith("Assessments were not logged to MLflow")
+    ]
+    assert len(summaries) == 1
+    assert "for 1 of 3 rows" in summaries[0]
+
+
 def test_evaluate_skips_scorers_on_rows_where_predict_fn_raised():
     scored = []
 
@@ -3095,6 +3127,58 @@ def test_run_score_skips_logging_and_surfaces_error_when_trace_is_none():
     assert "Failed to invoke the predict_fn: boom" in mock_warning.call_args[0][0]
 
 
+@pytest.mark.parametrize(
+    ("predict_failed", "expected"),
+    [
+        pytest.param(False, True, id="scored"),
+        pytest.param(True, False, id="predict_failed"),
+    ],
+)
+def test_run_score_flags_assessment_logging_failure_when_trace_is_none(predict_failed, expected):
+    eval_item = _make_eval_item(trace=None)
+    eval_item.predict_failed = predict_failed
+
+    @scorer
+    def always_pass(outputs):
+        return True
+
+    _run_score(
+        eval_item,
+        scorers=[always_pass],
+        run_id=None,
+        scorer_rate_limiter=NoOpRateLimiter(),
+    )
+
+    assert eval_item.assessment_logging_failed is expected
+
+
+@pytest.mark.parametrize(
+    ("log_error", "expected"),
+    [
+        pytest.param(MlflowException("boom"), True, id="logging_raises"),
+        pytest.param(None, False, id="logging_succeeds"),
+    ],
+)
+def test_run_score_flags_assessment_logging_failure_when_logging_raises(
+    mlflow_experiment_trace, log_error, expected
+):
+    eval_item = _make_eval_item(trace=mlflow_experiment_trace)
+
+    @scorer
+    def always_pass(outputs):
+        return True
+
+    with mock.patch("mlflow.genai.evaluation.harness._log_assessments", side_effect=log_error):
+        _run_score(
+            eval_item,
+            scorers=[always_pass],
+            run_id=None,
+            scorer_rate_limiter=NoOpRateLimiter(),
+        )
+
+    assert eval_item.assessment_logging_failed is expected
+
+
 def test_get_new_expectations_filters_existing(mlflow_experiment_trace):
     eval_item = _make_eval_item(trace=mlflow_experiment_trace, expectations={"correctness": "yes"})
     with mock.patch(
@@ -3216,6 +3300,25 @@ def test_run_multi_turn_skips_session_with_only_none_traces():
         submitter.run_multi_turn(multi_turn_eval_results, progress_bar=None)
     mock_eval_session.assert_not_called()
     assert multi_turn_eval_results == {}
+
+
+def test_run_multi_turn_flags_assessment_logging_failure(mlflow_experiment_trace):
+    valid_item = _make_eval_item(trace=mlflow_experiment_trace)
+    session_result = EvalResult(eval_item=valid_item, assessments=[])
+    submitter = _make_score_submitter({"session-1": [valid_item]})
+    with (
+        mock.patch(
+            "mlflow.genai.evaluation.harness.evaluate_session_level_scorers",
+            return_value=session_result,
+        ),
+        mock.patch(
+            "mlflow.genai.evaluation.harness._log_assessments",
+            side_effect=MlflowException("boom"),
+        ),
+    ):
+        submitter.run_multi_turn({}, progress_bar=None)
+
+    assert valid_item.assessment_logging_failed is True
 
 
 def test_run_multi_turn_merges_results_across_levels_sharing_anchor(mlflow_experiment_trace):

@@ -52,7 +52,10 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation import context
-from mlflow.genai.evaluation.constant import PREDICT_ERROR_COUNT_METRIC
+from mlflow.genai.evaluation.constant import (
+    ASSESSMENT_LOGGING_ERROR_COUNT_METRIC,
+    PREDICT_ERROR_COUNT_METRIC,
+)
 from mlflow.genai.evaluation.entities import (
     EvalItem,
     EvalResult,
@@ -482,6 +485,7 @@ class _ScoreSubmitter:
                 assessments=eval_result.assessments,
             )
         except Exception as e:
+            eval_result.eval_item.assessment_logging_failed = True
             trace = eval_result.eval_item.trace
             trace_id = trace.info.trace_id if trace else "<unknown>"
             _logger.warning(f"Failed to log multi-turn assessments for trace {trace_id}: {e}")
@@ -790,6 +794,15 @@ def run(
         result is not None and result.eval_item.predict_failed for result in eval_results
     ):
         aggregated_metrics[PREDICT_ERROR_COUNT_METRIC] = predict_error_count
+    if assessment_logging_error_count := sum(
+        result is not None and result.eval_item.assessment_logging_failed for result in eval_results
+    ):
+        aggregated_metrics[ASSESSMENT_LOGGING_ERROR_COUNT_METRIC] = assessment_logging_error_count
+        _logger.warning(
+            f"Assessments were not logged to MLflow for {assessment_logging_error_count} of "
+            f"{len(eval_items)} rows, so their traces are missing scores. The run metrics still "
+            "include those scores. See the warnings above for each row's error."
+        )
     mlflow.log_metrics(aggregated_metrics, dataset=dataset)
 
     try:
@@ -985,6 +998,8 @@ def _run_score(
     if eval_item.trace is None:
         # No trace to attach tags/assessments to (e.g. predict_fn raised before producing one).
         # Surface the underlying error instead of failing on the missing trace.
+        if eval_result.assessments:
+            eval_item.assessment_logging_failed = True
         _logger.warning(
             "Skipping logging tags and assessments to MLflow because no trace is available"
             + (f": {eval_item.error_message}" if eval_item.error_message else ".")
@@ -1004,6 +1019,7 @@ def _run_score(
             assessments=eval_result.assessments,
         )
     except Exception as e:
+        eval_item.assessment_logging_failed = True
         _logger.warning(f"Failed to log trace and assessments to MLflow: {e}")
 
     return eval_result

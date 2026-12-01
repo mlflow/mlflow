@@ -111,6 +111,9 @@ class EvalItem:
     """Whether ``predict_fn`` raised for this item. Scorers are skipped for such items."""
     predict_failed: bool = False
 
+    """Whether assessments computed for this item could not be logged to its trace."""
+    assessment_logging_failed: bool = False
+
     @classmethod
     def from_trace(cls, trace: Trace) -> "EvalItem":
         """
