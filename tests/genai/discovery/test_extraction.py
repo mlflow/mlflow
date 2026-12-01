@@ -442,7 +442,18 @@ def test_extract_failing_traces_no_failures(make_trace):
 
 @pytest.mark.parametrize(
     "value",
-    [CategoricalRating.NO, "No", "false", 0, {"passed": "false"}, {"passed": "no"}],
+    [
+        CategoricalRating.NO,
+        "No",
+        "false",
+        "fail",
+        "0",
+        0,
+        {"passed": "false"},
+        {"passed": "no"},
+        {"passed": "fail"},
+        {"passed": "0"},
+    ],
 )
 def test_extract_failing_traces_reads_a_no_verdict_as_a_failure(make_trace, value):
     trace = make_trace()
@@ -455,7 +466,17 @@ def test_extract_failing_traces_reads_a_no_verdict_as_a_failure(make_trace, valu
 
 
 @pytest.mark.parametrize(
-    "value", [CategoricalRating.YES, "True", 1, {"passed": "true"}, {"passed": "yes"}]
+    "value",
+    [
+        CategoricalRating.YES,
+        "True",
+        "pass",
+        "1",
+        1,
+        {"passed": "true"},
+        {"passed": "yes"},
+        {"passed": "pass"},
+    ],
 )
 def test_extract_failing_traces_reads_a_yes_verdict_as_a_pass(make_trace, value):
     trace = make_trace()

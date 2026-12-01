@@ -15,6 +15,7 @@ from mlflow.genai.discovery.constants import (
     FAILURE_LABEL_SYSTEM_PROMPT,
 )
 from mlflow.genai.discovery.entities import _ConversationAnalysis, _TriageResult
+from mlflow.genai.judges.constants import _AFFIRMATIVE_VALUES, _NEGATIVE_VALUES
 from mlflow.genai.utils.llm_utils import _call_llm, _TokenCounter
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
 
@@ -319,26 +320,28 @@ def extract_failure_labels(
 def _read_passed(value) -> bool | None:
     """Read a pass/fail verdict, or ``None`` when the value doesn't say which.
 
-    A string is read by its word, so ``"no"`` (a ``CategoricalRating`` or a judge's
-    ``"false"``) is a failure rather than a truthy non-empty string.
+    A string is read by its word through the judges' shared verdict vocabulary, so ``"no"``
+    (a ``CategoricalRating``), a judge's ``"false"``, ``"fail"`` or ``"0"`` is a failure rather
+    than a truthy non-empty string.
     """
     if isinstance(value, (bool, int, float)):
         return bool(value)
     if isinstance(value, str):
-        match value.strip().lower():
-            case "yes" | "true":
-                return True
-            case "no" | "false":
-                return False
+        normalized = value.strip().lower()
+        if normalized in _AFFIRMATIVE_VALUES:
+            return True
+        if normalized in _NEGATIVE_VALUES:
+            return False
     return None
 
 
 def _parse_assessment_value(value) -> tuple[bool | None, list[str]]:
     """Parse a feedback value into (passed, categories).
 
-    Handles bool, number, and yes/no or true/false string values, and dict[str, str]
-    structured output with "passed" and "categories" keys. ``passed`` is ``None`` when the
-    value has no readable verdict, such as a dict without "passed" or an unknown word.
+    Handles bool, number, and verdict-word string values (yes/no, true/false, pass/fail, 1/0,
+    ...), and dict[str, str] structured output with "passed" and "categories" keys. ``passed``
+    is ``None`` when the value has no readable verdict, such as a dict without "passed" or an
+    unknown word.
     """
     if isinstance(value, dict):
         passed = _read_passed(value.get("passed"))
@@ -376,14 +379,14 @@ def extract_failing_traces(
 
     ``scorer_names`` can be a single scorer name or a list. A trace is
     considered failing if ANY scorer's most-recent Feedback reads as a
-    failure (``False``, ``0``, ``"no"`` or ``"false"``), and rationales from all failing
-    scorers are combined.
+    failure (``False``, ``0``, or a negative word such as ``"no"``, ``"false"`` or ``"fail"``),
+    and rationales from all failing scorers are combined.
 
     A scorer that errored says nothing about the trace: the judge failed, so the trace is
     recorded as a scorer problem rather than classified. A scorer that returned no value, or a
-    value with no readable verdict (a dict without "passed", or a word other than yes/no or
-    true/false), leaves the trace unclassified. Neither is a pass, and both are counted so a run
-    cannot report a clean scan over a sample it never judged.
+    value with no readable verdict (a dict without "passed", or a word outside the judges'
+    verdict vocabulary), leaves the trace unclassified. Neither is a pass, and both are counted
+    so a run cannot report a clean scan over a sample it never judged.
 
     With ``run_id``, only the verdicts that run logged count, plus any a human gave. A trace
     keeps every earlier run's verdicts, so without it a trace this run didn't judge is read on a
