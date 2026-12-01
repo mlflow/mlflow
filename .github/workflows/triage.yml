@@ -1453,7 +1453,7 @@ jobs:
           PR_NUMBER: ${{ steps.open.outputs.number }}
         run: |
           gh pr comment "$PR_NUMBER" --repo "$REPO" --body '/autoformat'
-      - name: Request NaiLaOpus review
+      - name: Request review
         if: steps.open.outcome == 'success'
         continue-on-error: true
         env:
