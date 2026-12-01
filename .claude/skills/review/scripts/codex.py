@@ -108,6 +108,7 @@ def prepare(args: argparse.Namespace, tree: Path, home: Path) -> None:
     shutil.copyfile(args.diff, review / "pr.diff")
     shutil.copyfile(args.context, review / "pr_context.json")
     base = os.environ["ANTHROPIC_BASE_URL"].rstrip("/").removesuffix("/anthropic") + "/codex/v1"
+    codex_install = Path(shutil.which("codex")).resolve().parents[2]
     (home / "config.toml").write_text(f'''
 model = "{MODEL}"
 model_reasoning_effort = "high"
@@ -121,6 +122,7 @@ project_doc_fallback_filenames = []
 [permissions.review.filesystem]
 ":minimal" = "read"
 ":workspace_roots" = "read"
+{json.dumps(str(codex_install))} = "read"
 [permissions.review.network]
 enabled = false
 [shell_environment_policy]
