@@ -74,9 +74,10 @@ def write_step_outputs(**values: str) -> None:
 
 
 def collect(args: argparse.Namespace) -> int:
-    if re.match(r"/review\s+--", args.comment, re.ASCII):
+    comment = re.sub(r"<!--.*?-->", " ", args.comment, flags=re.DOTALL)
+    if re.match(r"/review\s+--", comment, re.ASCII):
         raise ValueError("Options are no longer supported; use plain /review.")
-    if not re.fullmatch(r"/review\s*", args.comment, re.ASCII):
+    if not re.fullmatch(r"/review\s*", comment, re.ASCII):
         sys.stdout.write("Not a /review command.\n")
         return 0
     context = json.loads(
