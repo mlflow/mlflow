@@ -13,7 +13,7 @@ on:
         required: true
         type: number
       model:
-        description: "Claude Code review model (Codex uses Sol/high)"
+        description: "Claude Code review model (Codex candidate tool uses Sol/high)"
         required: false
         type: choice
         default: databricks-claude-sonnet-5-5
@@ -351,7 +351,7 @@ jobs:
         name: Generate session ID
         run: |
           echo "id=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
-      - name: Review with Claude Code Sonnet and Codex Sol
+      - name: Review with Claude Code and its Codex candidate tool
         working-directory: trusted
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

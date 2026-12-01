@@ -4,9 +4,8 @@ description: |
   Write the review payload as a JSON object matching this schema. Do not request changes,
   create a review, or approve the PR yourself. Avoid @-mentions.
 
-  Claude Code and Codex each return this shape. The combined payload preserves both bodies;
-  its event can be APPROVE only when both reviewers chose APPROVE and there are no findings.
-  The publisher may downgrade that event using current PR feedback and approval restrictions.
+  Claude Code returns this shape after assessing its own findings and Codex tool candidates.
+  The publisher may downgrade the event using current PR feedback and approval restrictions.
 
   Save screenshots or recordings in the supplied temporary directory's out/media folder.
   When they support a finding or verification gap, cite their absolute paths in that inline

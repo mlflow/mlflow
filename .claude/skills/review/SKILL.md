@@ -60,6 +60,14 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ## 2. Find candidates
 
+Call `mcp__codex__find_candidates` once during candidate discovery, alongside the finders below.
+It runs Codex Sol on the same PR snapshot and returns candidates with source evidence and
+inspection gaps. Treat its output as candidates to assess, together with the other finders'
+results. Include every Codex candidate in the check plan. Retain distinct source-supported
+findings even when runtime reproduction is unavailable. If the tool fails, disclose the gap
+and continue the review.
+Claude owns runtime checks, merging duplicates, and the single final review payload.
+
 ### Review angles
 
 - **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
