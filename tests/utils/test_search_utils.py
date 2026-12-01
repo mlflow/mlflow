@@ -436,6 +436,49 @@ def test_span_filter_list_rejects_invalid_values(literal):
 
 
 @pytest.mark.parametrize(
+    ("filter_string", "expected"),
+    [
+        (
+            "skill = 'code-review'",
+            {"type": "attribute", "key": "skill", "comparator": "=", "value": "code-review"},
+        ),
+        (
+            "skill = '@acme/code-review/1'",
+            {
+                "type": "attribute",
+                "key": "skill",
+                "comparator": "=",
+                "value": "@acme/code-review/1",
+            },
+        ),
+        (
+            "skill.workspace = 'shared'",
+            {"type": "skill", "key": "workspace", "comparator": "=", "value": "shared"},
+        ),
+    ],
+)
+def test_skill_trace_filter_parses_valid_expression(filter_string, expected):
+    assert SearchTraceUtils.parse_search_filter_for_search_traces(filter_string) == [expected]
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "skill != 'code-review'",
+        "skill.workspace LIKE 'shared'",
+        "skill.organization = 'acme'",
+        "skill = 'code_review'",
+        "skill = 'code-review@production'",
+        "skill = '@acme'",
+        "skill = 'code-review/latest'",
+    ],
+)
+def test_skill_trace_filter_rejects_invalid_expression(filter_string):
+    with pytest.raises(MlflowException, match="(?i)skill|comparator|identity|version"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+
+
+@pytest.mark.parametrize(
     ("filter_string", "error_message"),
     [
         ("metric.acc >= 0.94; metrics.rmse < 1", "Search filter contained multiple expression"),
