@@ -734,8 +734,8 @@ def update_assessment(
     """
     Update an existing assessment.
 
-    NOTE: Assessment names cannot be changed once set. Only value, rationale,
-    and metadata can be updated.
+    NOTE: Assessment names cannot be changed once set. Only value, rationale
+    (feedback only), and metadata can be updated.
 
     \b
     Examples:
@@ -744,7 +744,7 @@ def update_assessment(
         --value '{"accuracy": 0.98}' --rationale "Updated after review"
 
     \b
-    # Update only the rationale
+    # Update only the rationale of a feedback
     mlflow traces update-assessment --trace-id tr-abc123 --assessment-id asmt-def456 \\
         --rationale "Revised evaluation"
     """

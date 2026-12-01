@@ -95,6 +95,7 @@ def test_update_assessment_on_expectation(runner, option, value, exit_code, upda
 
     assert result.exit_code == exit_code
     mock_get.assert_called_once_with("tr-1", "a-1")
+    assert mock_update.call_count == len(updated_values)
     updated = [c.args[2] for c in mock_update.call_args_list]
     assert all(isinstance(assessment, Expectation) for assessment in updated)
     assert [assessment.value for assessment in updated] == updated_values
