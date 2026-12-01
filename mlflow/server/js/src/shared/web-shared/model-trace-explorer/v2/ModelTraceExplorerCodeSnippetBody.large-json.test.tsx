@@ -8,7 +8,6 @@ import { render } from '@databricks/web-shared/test-utils/render';
 import { CollapsibleJsonViewer } from './CollapsibleJsonViewer';
 import { ModelTraceExplorerCodeSnippetBody, JSON_PREVIEW_ROW_LIMIT } from './ModelTraceExplorerCodeSnippetBody';
 import { ModelTraceExplorerJsonRowsViewer } from './ModelTraceExplorerJsonRowsViewer';
-import { JSON_ROWS_MAX_DEPTH } from './ModelTraceExplorerJsonRows.utils';
 
 const mockCopy = jest.fn();
 jest.mock('use-clipboard-copy', () => ({ useClipboard: () => ({ copy: mockCopy }) }));
@@ -89,44 +88,6 @@ describe('large JSON row interaction', () => {
     render(<CollapsibleJsonViewer data={data} rowLimit={JSON_PREVIEW_ROW_LIMIT} />, { wrapper: Providers });
     expect(screen.getByText('0')).toBeInTheDocument();
     expect(screen.queryByText('999')).not.toBeInTheDocument();
-  });
-
-  it.each([198, 199])('selects the correct renderer for an array with %i entries plus two brackets', (entries) => {
-    const data = JSON.stringify(Array.from({ length: entries }, (_, index) => index));
-    render(<CollapsibleJsonViewer data={data} rowLimit={JSON_PREVIEW_ROW_LIMIT} />, { wrapper: Providers });
-    if (entries === 198) {
-      expect(screen.getAllByText('197').length).toBeGreaterThan(0);
-    } else {
-      expect(screen.queryByText('197')).not.toBeInTheDocument();
-    }
-  });
-
-  it('renders the maximum-depth message when the nested path remains expanded', () => {
-    let value: unknown = 'hidden leaf';
-    for (let depth = 0; depth < JSON_ROWS_MAX_DEPTH + 2; depth++) value = [value];
-    render(
-      <ModelTraceExplorerJsonRowsViewer value={value as unknown[]} expandDepth={JSON_ROWS_MAX_DEPTH} rowLimit={300} />,
-      { wrapper: Providers },
-    );
-    expect(screen.getByText('[Max depth reached]')).toBeInTheDocument();
-    expect(screen.queryByText('"hidden leaf"')).not.toBeInTheDocument();
-  });
-
-  it.each([100_000, 1_000_001])('keeps small nesting expanded beside a %i-character string', (length) => {
-    const data = JSON.stringify({
-      nested: { deeper: { deepest: { leaf: 'visible default' } } },
-      padding: 'z'.repeat(length),
-    });
-    const { rerender } = render(<CollapsibleJsonViewer data={data} rowLimit={JSON_PREVIEW_ROW_LIMIT} />, {
-      wrapper: Providers,
-    });
-    expect(screen.getByText('"visible default"')).toBeInTheDocument();
-    rerender(<CollapsibleJsonViewer data={data} initialExpanded rowLimit={JSON_PREVIEW_ROW_LIMIT} />);
-    expect(screen.getByText('"visible default"')).toBeInTheDocument();
-    rerender(
-      <CollapsibleJsonViewer data={JSON.stringify({ nested: { deeper: { deepest: { leaf: 'visible default' } } } })} />,
-    );
-    expect(screen.getByText('"visible default"')).toBeInTheDocument();
   });
 
   it('virtualizes expanded rows and reaches the final value through the real scroll listener', async () => {

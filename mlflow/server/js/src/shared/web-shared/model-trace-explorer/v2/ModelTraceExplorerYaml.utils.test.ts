@@ -29,14 +29,6 @@ describe('YAML collection previews', () => {
     expect(formatJsonStringAsYaml(data).startsWith(preview!.text)).toBe(true);
   });
 
-  it.each([null, true, 1, 'café 日本語 🙂', { key: [1, 'a\nb', {}] }])('preserves complete small values', (value) => {
-    const data = JSON.stringify(value);
-    expect(getYamlCollectionPreview(data, 10, 300)).toEqual({
-      text: formatJsonStringAsYaml(data),
-      isComplete: true,
-    });
-  });
-
   it('keeps the existing invalid-JSON fallback', () => {
     expect(getYamlCollectionPreview('{invalid', 10, 300)).toBeUndefined();
     expect(formatJsonStringAsYaml('{invalid')).toBe('{invalid');

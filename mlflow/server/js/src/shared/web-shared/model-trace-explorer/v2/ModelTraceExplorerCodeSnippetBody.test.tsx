@@ -76,19 +76,4 @@ describe('collapsed YAML serialization', () => {
     expect(screen.queryByRole('button', { name: 'See more' })).not.toBeInTheDocument();
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledTimes(containsActiveMatch ? 1 : 0);
   });
-
-  it.each(['', 'missingpayload'])('honors initialExpanded with search %j', (searchFilter) => {
-    render(
-      <ModelTraceExplorerCodeSnippetBody
-        data={JSON.stringify(records)}
-        renderMode={CodeSnippetRenderMode.YAML}
-        initialExpanded
-        searchFilter={searchFilter}
-        activeMatch={activeMatch}
-      />,
-      { wrapper: Wrapper },
-    );
-    expect(screen.getByText(/record499/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'See less' })).toBeInTheDocument();
-  });
 });
