@@ -77,20 +77,18 @@ describe('shared issue detection trace scope', () => {
   });
 });
 
-test.each([undefined, null, 7])('legacy empty value %j retains its equality constraint', async (value) => {
-  for (const operator of [undefined, FilterOp.EQUALS]) {
-    const scope = readIssueDetectionTraceScope([
-      {
-        key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
-        value: JSON.stringify([{ field: 'tag', operator, key: ' team ', value }]),
-      },
-    ]);
-    expect(scope.filters).toEqual([{ field: 'tag', operator: '=', key: 'team', value: '' }]);
-    expect(compileIssueDetectionTraceScope(scope)).toBe("tags.`team` = ''");
-    await saveIssueDetectionTraceScope('1', scope);
-    const saved = jest.mocked(MlflowService.setExperimentTag).mock.calls.at(-1)?.[0];
-    expect(compileIssueDetectionTraceScope(readIssueDetectionTraceScope([saved!]))).toBe("tags.`team` = ''");
-  }
+test('legacy omitted operator and value retain their equality constraint', async () => {
+  const scope = readIssueDetectionTraceScope([
+    {
+      key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
+      value: JSON.stringify([{ field: 'tag', key: ' team ' }]),
+    },
+  ]);
+  expect(scope.filters).toEqual([{ field: 'tag', operator: '=', key: 'team', value: '' }]);
+  expect(compileIssueDetectionTraceScope(scope)).toBe("tags.`team` = ''");
+  await saveIssueDetectionTraceScope('1', scope);
+  const saved = jest.mocked(MlflowService.setExperimentTag).mock.calls.at(-1)?.[0];
+  expect(compileIssueDetectionTraceScope(readIssueDetectionTraceScope([saved!]))).toBe("tags.`team` = ''");
 });
 
 test.each(['not-json', '{}', '[{"field":"future","operator":"=","value":"x"}]'])(

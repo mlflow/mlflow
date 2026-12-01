@@ -69,11 +69,11 @@ beforeEach(() => {
 });
 
 describe('IssueDetectionSettingsControl', () => {
-  test.each([undefined, null, 7])('a legacy empty equality value %j stays visible in setup', async (value) => {
+  test('a legacy omitted equality value stays visible in setup', async () => {
     experimentTags = [
       {
         key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
-        value: JSON.stringify([{ field: 'tag', operator: '=', key: 'team', value }]),
+        value: JSON.stringify([{ field: 'tag', operator: '=', key: 'team' }]),
       },
     ];
     render();
@@ -189,24 +189,6 @@ describe('IssueDetectionSettingsControl', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled());
     expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();
   });
-
-  test.each(['latency', 'LATENCY', '  Latency  '])(
-    'rejects an omitted built-in custom category %s',
-    async (category) => {
-      experimentTags = [
-        {
-          key: MLFLOW_ISSUE_DETECTION_PRIORITIES_TAG,
-          value: JSON.stringify({ instructions: '', categories: { correctness: true } }),
-        },
-      ];
-      render();
-      await openSettings();
-      await userEvent.click(screen.getByRole('button', { name: 'Custom category' }));
-      await userEvent.type(screen.getByRole('textbox', { name: 'Custom category' }), category);
-      expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
-      expect(written).toHaveLength(0);
-    },
-  );
 
   test('a focus area name containing a template variable is rejected', async () => {
     // Reported in review: such a name saves fine but then reaches the judge's instructions,

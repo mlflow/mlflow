@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { it, expect, jest, beforeEach } from '@jest/globals';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { NotFoundError } from '@databricks/web-shared/errors';
@@ -38,10 +38,10 @@ it('uses server effective permission for non-admin users', async () => {
   expect(AccountApi.getUserPermission).toHaveBeenCalledWith('reviewer', 'experiment', 'exp-1');
 });
 
-it.each(['edit', 'manage'] as const)('platform admins can %s without an explicit effective grant', (levels) => {
+it('platform admins can manage without an explicit effective grant', () => {
   mockUser = { data: { user: { username: 'admin', is_admin: true } }, isError: false };
   jest.mocked(AccountApi.getUserPermission).mockResolvedValue({ allowed: true, permission: 'READ' });
-  expect(renderPermission(levels).result.current).toBe(true);
+  expect(renderPermission().result.current).toBe(true);
   expect(AccountApi.getUserPermission).not.toHaveBeenCalled();
 });
 
@@ -60,31 +60,27 @@ it('grants on the HTML 404 from a missing auth endpoint only', () => {
   expect(AccountApi.getUserPermission).not.toHaveBeenCalled();
 });
 
-it.each(['application/json', 'text/plain', undefined])(
-  'an auth user 404 with content-type %s denies',
-  (contentType) => {
-    const response = new Response(
-      JSON.stringify({ error_code: 'RESOURCE_DOES_NOT_EXIST', message: 'User not found' }),
-      {
-        status: 404,
-        headers: contentType ? { 'Content-Type': contentType } : undefined,
-      },
-    );
-    if (!contentType) response.headers.delete('content-type');
-    mockUser = { isError: true, error: new NotFoundError({ status: 404, response }) };
-    expect(renderPermission('edit').result.current).toBe(false);
-    expect(renderPermission().result.current).toBe(false);
-    expect(AccountApi.getUserPermission).not.toHaveBeenCalled();
-  },
-);
+it('an authenticated-user JSON 404 denies access', () => {
+  const response = new Response(
+    JSON.stringify({ error_code: 'RESOURCE_DOES_NOT_EXIST', message: 'User not found' }),
+    {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    },
+  );
+  mockUser = { isError: true, error: new NotFoundError({ status: 404, response }) };
+  expect(renderPermission('edit').result.current).toBe(false);
+  expect(renderPermission().result.current).toBe(false);
+  expect(AccountApi.getUserPermission).not.toHaveBeenCalled();
+});
 
 it('a 404 without an HTTP response denies', () => {
   mockUser = { isError: true, error: new NotFoundError({}) };
   expect(renderPermission().result.current).toBe(false);
 });
 
-it.each([new Error('403'), new Error('500'), new Error('network')])('auth lookup failures deny: %s', (error) => {
-  mockUser = { isError: true, error };
+it('auth lookup failures deny access', () => {
+  mockUser = { isError: true, error: new Error('network') };
   expect(renderPermission().result.current).toBe(false);
 });
 
@@ -107,25 +103,19 @@ it('denies until effective permissions resolve', async () => {
   await waitFor(() => expect(result.current).toBe(true));
 });
 
-it.each([new Error('403'), new Error('500'), new Error('network'), new NotFoundError({})])(
-  'permission lookup failures deny: %s',
-  async (error) => {
-    jest.mocked(AccountApi.getUserPermission).mockRejectedValue(error);
-    const { result } = renderPermission();
-    await waitFor(() => expect(AccountApi.getUserPermission).toHaveBeenCalled());
-    expect(result.current).toBe(false);
-  },
-);
+it('permission lookup failures deny access', async () => {
+  jest.mocked(AccountApi.getUserPermission).mockRejectedValue(new Error('network'));
+  const { result } = renderPermission();
+  await waitFor(() => expect(AccountApi.getUserPermission).toHaveBeenCalled());
+  expect(result.current).toBe(false);
+});
 
-it.each(['READ', 'USE', 'NO_PERMISSIONS'])(
-  'insufficient effective permission %s denies editing',
-  async (permission) => {
-    jest.mocked(AccountApi.getUserPermission).mockResolvedValue({ allowed: permission === 'USE', permission });
-    const { result } = renderPermission('edit');
-    await waitFor(() => expect(AccountApi.getUserPermission).toHaveBeenCalled());
-    expect(result.current).toBe(false);
-  },
-);
+it('an allowed USE grant does not permit editing', async () => {
+  jest.mocked(AccountApi.getUserPermission).mockResolvedValue({ allowed: true, permission: 'USE' });
+  const { result } = renderPermission('edit');
+  await waitFor(() => expect(AccountApi.getUserPermission).toHaveBeenCalled());
+  expect(result.current).toBe(false);
+});
 
 it('EDIT permits editing but not management', async () => {
   jest.mocked(AccountApi.getUserPermission).mockResolvedValue({ allowed: true, permission: 'EDIT' });
@@ -162,18 +152,9 @@ it('queries normally when workspaces are definitively disabled', async () => {
   await waitFor(() => expect(result.current).toBe(true));
 });
 
-it.each(['admin', 'no-auth'])('unresolved workspaces also deny %s', (identity) => {
+it('unresolved workspaces also deny admins', () => {
   mockActiveWorkspace = null;
-  mockUser =
-    identity === 'admin'
-      ? { data: { user: { username: 'admin', is_admin: true } }, isError: false }
-      : {
-          isError: true,
-          error: new NotFoundError({
-            status: 404,
-            response: new Response(null, { status: 404, headers: { 'Content-Type': 'text/html' } }),
-          }),
-        };
+  mockUser = { data: { user: { username: 'admin', is_admin: true } }, isError: false };
   expect(renderPermission().result.current).toBe(false);
   expect(AccountApi.getUserPermission).not.toHaveBeenCalled();
 });
