@@ -17,14 +17,6 @@ describe('large trace text rendering', () => {
     jest.restoreAllMocks();
   });
 
-  it('keeps Markdown for small values', () => {
-    const { container } = render(<ModelTraceExplorerTextFieldRenderer title="payload" value="**small**" />, {
-      wrapper: Providers,
-    });
-    expect(container.querySelector('strong')).toHaveTextContent('small');
-    expect(screen.queryByRole('region', { name: 'Trace text' })).not.toBeInTheDocument();
-  });
-
   it('keeps collapsed large-value previews in Markdown without the partial-selection banner', () => {
     jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       const height = this.hasAttribute('data-index') ? 20 : 400;

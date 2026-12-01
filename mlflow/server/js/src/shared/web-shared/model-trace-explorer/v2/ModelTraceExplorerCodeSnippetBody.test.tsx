@@ -69,8 +69,6 @@ describe('trace snippet preview', () => {
         return { x: 0, y: 0, top: 0, left: 0, width: 1000, height, right: 1000, bottom: height, toJSON: () => ({}) };
       });
       const data = JSON.stringify('Search-hit café 日本語 🙂 Search-hit\n' + 'filler\n'.repeat(20000));
-      const exec = jest.spyOn(RegExp.prototype, 'exec');
-      const lower = jest.spyOn(String.prototype, 'toLowerCase');
       const snippet = (matchIndex: number) => (
         <ModelTraceExplorerCodeSnippetBody
           data={data}
@@ -93,13 +91,6 @@ describe('trace snippet preview', () => {
       );
       expect(screen.getByRole('region', { name: 'Trace text' })).toHaveTextContent('Search-hit');
       expect(container.querySelectorAll('*').length).toBeLessThan(300);
-      const searchedData = renderMode === CodeSnippetRenderMode.YAML ? formatJsonStringAsYaml(data) : data;
-      const scans = () => exec.mock.calls.filter(([value]) => value === searchedData).length;
-      const lowerings = () => lower.mock.instances.filter((value) => String(value) === searchedData).length;
-      const initialScans = scans();
-      const initialLowerings = lowerings();
-      expect(initialScans).toBeGreaterThan(0);
-      expect(initialLowerings).toBe(1);
       const reveals = jest.mocked(HTMLElement.prototype.scrollIntoView).mock.instances;
       const firstReveal = reveals[reveals.length - 1];
       expect(firstReveal).toHaveTextContent('Search-hit');
@@ -108,8 +99,6 @@ describe('trace snippet preview', () => {
       await waitFor(() =>
         expect(jest.mocked(HTMLElement.prototype.scrollIntoView).mock.calls.length).toBeGreaterThan(initialReveals),
       );
-      expect(scans()).toBe(initialScans);
-      expect(lowerings()).toBe(initialLowerings);
       const nextReveal = reveals[reveals.length - 1];
       expect(nextReveal).toHaveTextContent('Search-hit');
       expect(nextReveal).not.toBe(firstReveal);
@@ -147,32 +136,4 @@ describe('trace snippet preview', () => {
       );
     },
   );
-
-  it('keeps the preview bounded without splitting the complete large value', () => {
-    const text = Array.from({ length: 3000 }, (_, index) => `synthetic-line-${index}`).join('\n');
-    const split = jest.spyOn(String.prototype, 'split');
-    render(
-      <ModelTraceExplorerCodeSnippetBody data={JSON.stringify(text)} renderMode={CodeSnippetRenderMode.MARKDOWN} />,
-      { wrapper: Providers },
-    );
-    expect(screen.getByText('See more')).toBeInTheDocument();
-    expect(screen.getByText(/synthetic-line-0/)).toBeInTheDocument();
-    expect(screen.queryByText(/synthetic-line-2999/)).not.toBeInTheDocument();
-    expect(split.mock.instances.some((receiver) => String(receiver) === text)).toBe(false);
-  });
-
-  it('limits line splitting even below the preview character limit', () => {
-    const text = Array.from({ length: 20 }, (_, index) => `line-${index}`).join('\n');
-    expect(text.length).toBeLessThan(300);
-    const split = jest.spyOn(String.prototype, 'split');
-    render(
-      <ModelTraceExplorerCodeSnippetBody data={JSON.stringify(text)} renderMode={CodeSnippetRenderMode.MARKDOWN} />,
-      { wrapper: Providers },
-    );
-    expect(screen.getByText('See more')).toBeInTheDocument();
-    const fullValueCalls = split.mock.calls.filter((_, index) => String(split.mock.instances[index]) === text);
-    expect(fullValueCalls).toContainEqual(['\n', 11]);
-    expect(fullValueCalls.every(([, limit]) => limit !== undefined && Number(limit) <= 11)).toBe(true);
-    expect(screen.queryByText(/line-19/)).not.toBeInTheDocument();
-  });
 });

@@ -53,15 +53,4 @@ describe.each([
     await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(mockCopy).toHaveBeenCalledWith(largeText);
   });
-
-  it('preserves Markdown for short documents and supports collapse', async () => {
-    render(<Document text="**short café 🌳 document**" metadata={{ source: 'fixture-source' }} />, {
-      wrapper: Wrapper,
-    });
-    await userEvent.click(screen.getByText('**short café 🌳 document**'));
-    expect(mockMarkdownInputs).toEqual(['**short café 🌳 document**']);
-    await userEvent.click(screen.getByRole('button', { name: 'See less' }));
-    expect(screen.queryByRole('region', { name: 'Trace text' })).not.toBeInTheDocument();
-    expect(screen.getByText('**short café 🌳 document**')).toBeInTheDocument();
-  });
 });

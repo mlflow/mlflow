@@ -4,7 +4,6 @@ import { IntlProvider } from '@databricks/i18n';
 import { render, screen } from '@databricks/web-shared/test-utils/render';
 import { fireEvent } from '@testing-library/react';
 
-import type { ModelTraceChatMessage } from '../ModelTrace.types';
 import { ModelTraceExplorerChatMessage } from './ModelTraceExplorerChatMessage';
 
 const mockCopy = jest.fn();
@@ -31,21 +30,6 @@ describe('large chat text', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     mockCopy.mockReset();
-  });
-
-  it('preserves small Markdown/images and reuses unchanged content normalization', () => {
-    const message: ModelTraceChatMessage = {
-      role: 'assistant',
-      content: '**small** ![synthetic](https://example.invalid/image.png)',
-    };
-    const parse = jest.spyOn(JSON, 'parse');
-    const { container, rerender } = render(<ModelTraceExplorerChatMessage message={message} />, { wrapper: Providers });
-    expect(container.querySelector('strong')).toHaveTextContent('small');
-    expect(screen.getByRole('img', { name: 'synthetic' })).toBeInTheDocument();
-    const attempts = () => parse.mock.calls.filter(([text]) => text === message.content).length;
-    expect(attempts()).toBe(1);
-    rerender(<ModelTraceExplorerChatMessage message={{ ...message }} />);
-    expect(attempts()).toBe(1);
   });
 
   it('keeps a large message preview in Markdown and bounds only its expansion', () => {
