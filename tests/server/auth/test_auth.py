@@ -78,7 +78,9 @@ from mlflow.server.mcp_server_api import (
     search_mcp_server_versions,
     search_mcp_servers,
 )
+from mlflow.store.entities.span_skill_link import SpanSkillLink
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
     ASSISTANT_DELEGATION_HEADER,
 )
@@ -102,6 +104,7 @@ from tests.server.auth.auth_test_utils import (
     grant_role_permission,
     write_isolated_auth_config,
 )
+from tests.store.tracking.sqlalchemy_store.conftest import create_test_span
 from tests.tracking.integration_test_utils import (
     _init_server,
     _send_rest_tracking_post_request,
@@ -7534,6 +7537,50 @@ def test_trace_get_v3_permission(client, monkeypatch):
         client.tracking_uri, experiment_id, user2, "READ", (user1, password1)
     )
     assert get_trace_v3((user2, password2)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+def test_linked_skills_follow_trace_read_permission(client, monkeypatch, tmp_path):
+    owner = create_user(client.tracking_uri)
+    reader = create_user(client.tracking_uri)
+    with User(*owner, monkeypatch):
+        experiment_id = client.create_experiment("skill-trace-permissions")
+
+    # Seed observations through the same internal store contract as span ingestion.
+    store = _get_store(f"sqlite:///{tmp_path / 'sqlalchemy.db'}", (tmp_path / "artifacts").as_uri())
+    span = create_test_span("tr-linked-skill")
+    store.log_spans(experiment_id, [span])
+    store.upsert_span_skill_links(
+        span.trace_id, [SpanSkillLink(span.span_id, "private-catalog", "review", 3)]
+    )
+    url = f"{client.tracking_uri}/api/3.0/mlflow/traces"
+    search = {"locations": [{"mlflow_experiment": {"experiment_id": experiment_id}}]}
+    assert requests.get(f"{url}/{span.trace_id}", auth=reader).status_code == 403
+    assert requests.post(f"{url}/search", json=search, auth=reader).status_code == 403
+
+    _grant_experiment_permission(client.tracking_uri, experiment_id, reader[0], "READ", owner)
+    expected = [
+        {
+            "workspace": "private-catalog",
+            "organization": "",
+            "name": "review",
+            "version": 3,
+            "observations": [{"span_id": span.span_id, "role": "activation"}],
+        }
+    ]
+    get = requests.get(f"{url}/{span.trace_id}", auth=reader)
+    get.raise_for_status()
+    assert get.json()["trace"]["trace_info"]["linked_skills"] == expected
+    result = requests.post(f"{url}/search", json=search, auth=reader)
+    result.raise_for_status()
+    assert result.json()["traces"][0]["linked_skills"] == expected
+    with User(*reader, monkeypatch):
+        info = client.get_trace(span.trace_id, display=False).info
+        assert info.to_dict()["linked_skills"] == expected
+        traces = client.search_traces(locations=[experiment_id], include_spans=False)
+        assert [t.info.linked_skills for t in traces] == [info.linked_skills]
 
 
 @pytest.mark.parametrize(

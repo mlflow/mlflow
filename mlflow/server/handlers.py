@@ -4634,6 +4634,8 @@ def _start_trace_v3():
         StartTraceV3(),
         schema={"trace": [_assert_required]},
     )
+    # This response field is derived from persisted span observations.
+    request_message.trace.trace_info.ClearField("linked_skills")
     trace_info = TraceInfo.from_proto(request_message.trace.trace_info)
     # Trace tags such as the artifact location are system-managed, so drop blocked tags from
     # client requests the same way the V2 end-trace handler does.

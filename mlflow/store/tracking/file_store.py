@@ -1808,6 +1808,8 @@ class FileStore(AbstractStore):
 
         # Create updated TraceInfo with artifact location tag
         trace_info.tags.update(tags)
+        # Linked skills come from persisted span observations in the SQL tracking store.
+        trace_info.linked_skills = []
         self._save_trace_info(trace_info, trace_dir)
         # Save assessments to its own folder. They belong to the trace being saved, so
         # override any trace id they carry, like SqlAlchemyStore.start_trace does.

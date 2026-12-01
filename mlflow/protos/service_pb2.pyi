@@ -4065,6 +4065,7 @@ class TraceInfoV3(_message.Message):
     TRACE_METADATA_FIELD_NUMBER: _builtins.int
     ASSESSMENTS_FIELD_NUMBER: _builtins.int
     TAGS_FIELD_NUMBER: _builtins.int
+    LINKED_SKILLS_FIELD_NUMBER: _builtins.int
     trace_id: _builtins.str
     """The primary key associated with the trace"""
     client_request_id: _builtins.str
@@ -4120,6 +4121,10 @@ class TraceInfoV3(_message.Message):
     def tags(self) -> _containers.ScalarMap[_builtins.str, _builtins.str]:
         """Mutable, user-defined tags for the trace, e.g. "question_topic": "DBSQL" """
 
+    @_builtins.property
+    def linked_skills(self) -> _containers.RepeatedCompositeFieldContainer[Global___LinkedSkill]:
+        """Recorded skill versions and the spans that observed them. Populated on read."""
+
     def __init__(
         self,
         *,
@@ -4136,10 +4141,11 @@ class TraceInfoV3(_message.Message):
         trace_metadata: _abc.Mapping[_builtins.str, _builtins.str] | None = ...,
         assessments: _abc.Iterable[_assessments_pb2.Assessment] | None = ...,
         tags: _abc.Mapping[_builtins.str, _builtins.str] | None = ...,
+        linked_skills: _abc.Iterable[Global___LinkedSkill] | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["client_request_id", b"client_request_id", "execution_duration", b"execution_duration", "request", b"request", "request_preview", b"request_preview", "request_time", b"request_time", "response", b"response", "response_preview", b"response_preview", "state", b"state", "trace_id", b"trace_id", "trace_location", b"trace_location"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["assessments", b"assessments", "client_request_id", b"client_request_id", "execution_duration", b"execution_duration", "request", b"request", "request_preview", b"request_preview", "request_time", b"request_time", "response", b"response", "response_preview", b"response_preview", "state", b"state", "tags", b"tags", "trace_id", b"trace_id", "trace_location", b"trace_location", "trace_metadata", b"trace_metadata"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["assessments", b"assessments", "client_request_id", b"client_request_id", "execution_duration", b"execution_duration", "linked_skills", b"linked_skills", "request", b"request", "request_preview", b"request_preview", "request_time", b"request_time", "response", b"response", "response_preview", b"response_preview", "state", b"state", "tags", b"tags", "trace_id", b"trace_id", "trace_location", b"trace_location", "trace_metadata", b"trace_metadata"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -8976,6 +8982,62 @@ class DeleteWorkspace(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___DeleteWorkspace: _TypeAlias = DeleteWorkspace  # noqa: Y015
+
+@_typing.final
+class LinkedSkill(_message.Message):
+    """Registry coordinates as recorded on the trace, including after the skill is moved or deleted."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Observation(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        SPAN_ID_FIELD_NUMBER: _builtins.int
+        ROLE_FIELD_NUMBER: _builtins.int
+        span_id: _builtins.str
+        role: _builtins.str
+        """Either "activation" or "usage"."""
+        def __init__(
+            self,
+            *,
+            span_id: _builtins.str | None = ...,
+            role: _builtins.str | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["role", b"role", "span_id", b"span_id"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["role", b"role", "span_id", b"span_id"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    WORKSPACE_FIELD_NUMBER: _builtins.int
+    ORGANIZATION_FIELD_NUMBER: _builtins.int
+    NAME_FIELD_NUMBER: _builtins.int
+    VERSION_FIELD_NUMBER: _builtins.int
+    OBSERVATIONS_FIELD_NUMBER: _builtins.int
+    workspace: _builtins.str
+    organization: _builtins.str
+    """Empty for a skill outside a named organization."""
+    name: _builtins.str
+    version: _builtins.int
+    @_builtins.property
+    def observations(self) -> _containers.RepeatedCompositeFieldContainer[Global___LinkedSkill.Observation]: ...
+    def __init__(
+        self,
+        *,
+        workspace: _builtins.str | None = ...,
+        organization: _builtins.str | None = ...,
+        name: _builtins.str | None = ...,
+        version: _builtins.int | None = ...,
+        observations: _abc.Iterable[Global___LinkedSkill.Observation] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["name", b"name", "organization", b"organization", "version", b"version", "workspace", b"workspace"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["name", b"name", "observations", b"observations", "organization", b"organization", "version", b"version", "workspace", b"workspace"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___LinkedSkill: _TypeAlias = LinkedSkill  # noqa: Y015
 
 # Appended by dev/generate_protos.py:
 from google.protobuf import service as _service

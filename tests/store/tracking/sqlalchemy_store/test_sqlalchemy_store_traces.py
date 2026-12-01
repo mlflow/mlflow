@@ -31,6 +31,8 @@ from mlflow.entities import (
     ExperimentTag,
     Feedback,
     Link,
+    LinkedSkill,
+    SkillObservation,
     SpanType,
     ViewType,
     trace_location,
@@ -4366,13 +4368,51 @@ def test_upsert_span_skill_links_identity_and_trace_unchanged(store_and_trace_in
     rows = _stored_skill_links(store, trace.trace_id)
     assert len(rows) == len(links)
     assert all(row["role"] == "activation" and row["created_at"] > 0 for row in rows)
-    assert store.get_trace_info(trace.trace_id).to_dict() == before
+    after = store.get_trace_info(trace.trace_id).to_dict()
+    assert len(after.pop("linked_skills")) == len(links) - 1
+    assert after == before
     with store.ManagedSessionMaker() as session:
         assert session.query(SqlSpan).filter_by(trace_id=trace.trace_id).count() == 0
 
     other = _create_trace(store, "other-skill-trace", trace.experiment_id)
     store.upsert_span_skill_links(other.trace_id, [link])
     assert len(_stored_skill_links(store, other.trace_id)) == 1
+
+
+def test_linked_skills_across_trace_reads(store):
+    experiment_id = store.create_experiment("linked-skills")
+    activation = create_test_span("tr-linked", span_id=1)
+    usage = create_test_span("tr-linked", span_id=2, parent_id=1)
+    ordinary = create_test_span("tr-ordinary")
+    store.log_spans(experiment_id, [activation, usage, ordinary])
+
+    first = _span_skill_link(span_id=activation.span_id)
+    second = replace(first, span_id=usage.span_id, role=SkillLinkRole.USAGE)
+    store.upsert_span_skill_links(
+        activation.trace_id, [second, first, replace(first, skill_organization="acme")]
+    )
+    store.upsert_span_skill_links(activation.trace_id, [second])
+
+    activated = SkillObservation(activation.span_id, "activation")
+    used = SkillObservation(usage.span_id, "usage")
+    expected = [
+        LinkedSkill("shared", "", "review", 1, [activated, used]),
+        LinkedSkill("shared", "acme", "review", 1, [activated]),
+    ]
+    info = store.get_trace_info(activation.trace_id)
+    assert info.linked_skills == expected
+    assert TraceInfo.from_dict(info.to_dict()) == info
+    assert store.get_trace(activation.trace_id).info.linked_skills == expected
+    trace_ids = [ordinary.trace_id, activation.trace_id]
+    assert [info.linked_skills for info in store.batch_get_trace_infos(trace_ids)] == [[], expected]
+    assert [t.info.linked_skills for t in store.batch_get_traces(trace_ids)] == [[], expected]
+    results, token = store.search_traces(locations=[experiment_id])
+    assert token is None
+    assert {t.trace_id: t.linked_skills for t in results} == {
+        ordinary.trace_id: [],
+        activation.trace_id: expected,
+    }
+    assert "linked_skills" not in store.get_trace_info(ordinary.trace_id).to_dict()
 
 
 @pytest.mark.parametrize("role", list(SkillLinkRole))
@@ -4532,6 +4572,9 @@ def test_upsert_span_skill_links_is_workspace_scoped(store, existing, empty_batc
         with pytest.raises(MlflowException, match="Trace with ID .* not found") as exc:
             store.upsert_span_skill_links(trace.trace_id, links)
         assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+        with pytest.raises(MlflowException, match="not found"):
+            store.get_trace_info(trace.trace_id)
+        assert store.batch_get_trace_infos([trace.trace_id]) == []
 
     with WorkspaceContext("team-skill-a"):
         assert store.get_trace_info(trace.trace_id).to_dict() == before_trace
@@ -4642,6 +4685,11 @@ def test_upsert_span_skill_links_survive_registry_deletion(store_and_trace_info)
     before = _stored_skill_links(store, trace.trace_id)
     store.update_skill("review", description="updated")
     store.delete_skill("review")
+    assert store.get_trace_info(trace.trace_id).linked_skills == [
+        LinkedSkill(
+            DEFAULT_WORKSPACE_NAME, "", "review", 1, [SkillObservation(link.span_id, "activation")]
+        )
+    ]
     store.upsert_span_skill_links(trace.trace_id, [link])
     assert _stored_skill_links(store, trace.trace_id) == before
     assert store.delete_traces(trace.experiment_id, trace_ids=[trace.trace_id]) == 1

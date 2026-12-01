@@ -56,6 +56,7 @@ from mlflow.entities.issue_detection_run import IssueDetectionRun, IssueDetectio
 from mlflow.entities.issue_evidence import IssueEvidence, IssueEvidenceStep
 from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.link import Link
+from mlflow.entities.linked_skill import LinkedSkill, SkillObservation
 from mlflow.entities.logged_model import LoggedModel
 from mlflow.entities.logged_model_input import LoggedModelInput
 from mlflow.entities.logged_model_output import LoggedModelOutput
@@ -157,6 +158,8 @@ __all__ = [
     "Trace",
     "TraceData",
     "TraceInfo",
+    "LinkedSkill",
+    "SkillObservation",
     "Session",
     "TraceLocation",
     "TraceLocationType",
