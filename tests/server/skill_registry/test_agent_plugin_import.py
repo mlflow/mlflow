@@ -1,0 +1,623 @@
+import json
+import tarfile
+from threading import Thread
+from unittest import mock
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+from werkzeug.serving import make_server
+
+from mlflow.entities.skill_version import SkillVersion
+from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.exceptions import MlflowException
+from mlflow.genai.skill_content.digest import compute_tree_digest
+from mlflow.genai.skill_content.pull import pull_skill_version
+from mlflow.protos.databricks_pb2 import RESOURCE_CONFLICT
+from mlflow.server import STATIC_PREFIX_ENV_VAR, agent_plugin_import, handlers
+from mlflow.server import app as flask_app
+from mlflow.server.agent_plugin_api import (
+    agent_plugin_router,
+    get_agent_plugin_api_route_prefixes,
+    is_agent_plugin_api_path,
+)
+from mlflow.server.constants import ARTIFACTS_ONLY_ENV_VAR
+from mlflow.server.fastapi_app import add_registry_exception_handlers
+from mlflow.server.skill_registry.artifacts import store_skill_tree
+from mlflow.server.skill_registry_api import skill_registry_router
+from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPluginVersion,
+    SqlMCPAccessEndpoint,
+    SqlSkillVersion,
+)
+from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.tracking._tracking_service.utils import _use_tracking_uri
+from mlflow.utils.workspace_context import WorkspaceContext
+
+from tests.server.skill_registry.conftest import SKILL_FILES, skill_archive, stored_files
+
+PREFIX = "/api/3.0/mlflow/agent-plugins"
+MANIFEST = {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "name": "plugin",
+    "version": "1",
+}
+MEMBER = {"name": "reviewer", "subpath": "skills/reviewer", "description": "Reviews code"}
+FILES = {
+    "plugin.json": json.dumps(MANIFEST).encode(),
+    **{f"skills/reviewer/{key}": value for key, value in SKILL_FILES.items()},
+    "README.md": b"Extra package content",
+}
+METADATA = {"plugin_json": MANIFEST, "member_skills": [MEMBER]}
+
+
+@pytest.fixture
+def client(store):
+    app = FastAPI()
+    add_registry_exception_handlers(app)
+    for prefix in get_agent_plugin_api_route_prefixes():
+        app.include_router(agent_plugin_router, prefix=prefix)
+
+    @app.middleware("http")
+    async def username(request, call_next):
+        request.state.username = "alice"
+        return await call_next(request)
+
+    with TestClient(app) as result:
+        yield result
+
+
+def _upload(client, metadata=None, files=None, *, prefix=PREFIX, extra_members=()):
+    return client.post(
+        f"{prefix}/import",
+        files={
+            "metadata": (None, json.dumps(METADATA if metadata is None else metadata)),
+            "content": (
+                "plugin.tar.gz",
+                skill_archive(FILES if files is None else files, extra_members=extra_members),
+                "application/gzip",
+            ),
+        },
+    )
+
+
+def _assert_empty(store):
+    with store.ManagedSessionMaker() as session:
+        assert session.query(SqlAgentPluginVersion).count() == 0
+        assert session.query(SqlSkillVersion).count() == 0
+
+
+@pytest.fixture(params=["upload", "reference", "nested-reference"])
+def import_stored_package(request, client, artifact_root):
+    def register(metadata=None, files=None):
+        metadata = METADATA if metadata is None else metadata
+        files = FILES if files is None else files
+        if request.param == "upload":
+            return _upload(client, metadata, files)
+        subpath = "nested/plugin" if request.param == "nested-reference" else None
+        for path, data in files.items():
+            target = artifact_root / "external/package" / (subpath or "") / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return client.post(
+            f"{PREFIX}/import",
+            json={
+                **metadata,
+                "source": "mlflow-artifacts:/external/package",
+                "subpath": subpath,
+            },
+        )
+
+    return register
+
+
+@pytest.fixture
+def artifact_http_server(artifact_root):
+    server = make_server("127.0.0.1", 0, flask_app, threaded=True)
+    thread = Thread(target=server.serve_forever, name="import-artifact-server", daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=10)
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(
+    ("source_type", "source"),
+    [
+        ("git", "https://example.com/plugin"),
+        ("zip", "https://example.com/plugin.zip"),
+        ("oci", "ghcr.io/example/plugin:v1"),
+    ],
+)
+def test_remote_import_returns_complete_entities_without_fetching(
+    client, store, no_artifact_serving, prefix, source_type, source
+):
+    with mock.patch.object(agent_plugin_import, "_download_existing_package") as download:
+        response = client.post(
+            f"{prefix}/import",
+            json={
+                **METADATA,
+                "source_type": source_type,
+                "source": source,
+                "status": "draft",
+                "status_reason": "Review pending",
+                "mcp_servers": {
+                    "reviewer": {
+                        "client_config": {
+                            "type": "streamable-http",
+                            "url": "https://example.com/mcp",
+                        }
+                    }
+                },
+            },
+        )
+        download.assert_not_called()
+    assert response.status_code == 200, response.text
+    data = response.json()
+    plugin = data["plugin_version"]
+    assert plugin["version"] == "1.0.0"
+    assert plugin["skills"] == ["skills:/reviewer/1"]
+    assert set(plugin["mcp_servers"]["reviewer"]) == {"id"}
+    skill = data["member_skill_versions"][0]
+    assert skill["name"] == "reviewer"
+    assert skill["source_type"] == source_type
+    assert skill["source"] == plugin["source"]
+    assert skill["subpath"] == MEMBER["subpath"]
+    assert skill["status_reason"] == plugin["status_reason"] == "Review pending"
+    assert skill["created_by"] == plugin["created_by"] == "alice"
+    assert store.get_skill("reviewer").description == "Reviews code"
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_upload_stores_one_package_and_derives_member_sources(client, store, artifact_root, prefix):
+    response = _upload(client, prefix=prefix)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    plugin = result["plugin_version"]
+    skill = result["member_skill_versions"][0]
+    assert plugin["source_type"] == skill["source_type"] == "mlflow"
+    assert plugin["source"].startswith("mlflow-artifacts:/agent-plugins/plugin/")
+    assert skill["source"] == plugin["source"]
+    tree = artifact_root / plugin["source"].removeprefix("mlflow-artifacts:/")
+    assert stored_files(tree) == sorted(FILES)
+    assert (tree / skill["subpath"] / "SKILL.md").read_bytes() == SKILL_FILES["SKILL.md"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source": None},
+        {"source_type": "mlflow"},
+        {"source_type": "assembled"},
+        {"created_by": "forged"},
+        {"skills": ["skills:/reviewer/1"]},
+        {"plugin_json": {**MANIFEST, "name": None}},
+        {"plugin_json": {**MANIFEST, "name": 123}},
+        {"member_skills": [{**MEMBER, "source": "https://example.com/other.git"}]},
+        {"member_skills": [{**MEMBER, "subpath": "../outside"}]},
+        {"mcp_servers": {"bad": {"id": "endpoint", "client_config": {}}}},
+        {"mcp_servers": {"bad": {"id": "endpoint", "server_name": None}}},
+        {"mcp_servers": {"bad": {"endpoint_id": "endpoint"}}},
+        {"mcp_servers": {"bad": {"id": ""}}},
+        {
+            "mcp_servers": {
+                "bad": {
+                    "client_config": {
+                        "type": "streamable-http",
+                        "url": "https://example.com",
+                        "headers": {"X": "a\r\nb"},
+                    }
+                }
+            }
+        },
+    ],
+)
+def test_invalid_json_has_no_registry_effects(client, store, changes):
+    response = client.post(
+        f"{PREFIX}/import",
+        json={
+            **METADATA,
+            "source": "https://example.com/plugin.git",
+            **changes,
+        },
+    )
+    assert response.status_code == 400, response.text
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source": "https://example.com/plugin.git"},
+        {"source_type": "git"},
+        {"ref": "main"},
+        {"subpath": "nested"},
+        {"member_skills": [{**MEMBER, "digest": "a" * 64}]},
+        {"member_skills": [{**MEMBER, "description": "Wrong description"}]},
+        {"member_skills": [{**MEMBER, "name": "other"}]},
+        {"member_skills": [{**MEMBER, "subpath": "missing"}]},
+        {"plugin_json": {**MANIFEST, "version": "2"}},
+    ],
+)
+def test_invalid_upload_is_rejected_before_storage(client, store, artifact_root, changes):
+    response = _upload(client, METADATA | changes)
+    assert response.status_code in (400, 404), response.text
+    assert stored_files(artifact_root) == []
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("kind", ["traversal", "symlink", "hardlink", "fifo"])
+def test_unsafe_archive_is_rejected(client, store, artifact_root, kind):
+    entry = tarfile.TarInfo("../escape" if kind == "traversal" else "unsafe")
+    if kind != "traversal":
+        entry.type = {
+            "symlink": tarfile.SYMTYPE,
+            "hardlink": tarfile.LNKTYPE,
+            "fifo": tarfile.FIFOTYPE,
+        }[kind]
+        entry.linkname = "skills/reviewer/SKILL.md"
+    response = _upload(client, extra_members=[entry])
+    assert response.status_code == 400, response.text
+    assert stored_files(artifact_root) == []
+    _assert_empty(store)
+
+
+def test_upload_checks_digest(client, store, artifact_root, tmp_path):
+    skill_dir = tmp_path / "skill"
+    for path, data in SKILL_FILES.items():
+        target = skill_dir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    digest = compute_tree_digest(skill_dir)
+    response = _upload(client, {**METADATA, "member_skills": [{**MEMBER, "digest": digest}]})
+    assert response.status_code == 200, response.text
+    assert response.json()["member_skill_versions"][0]["digest"] == digest
+
+
+def test_stored_content_computes_omitted_digest(import_stored_package, store, artifact_root):
+    response = import_stored_package()
+    assert response.status_code == 200, response.text
+    skill = response.json()["member_skill_versions"][0]
+    directory = (
+        artifact_root / skill["source"].removeprefix("mlflow-artifacts:/") / skill["subpath"]
+    )
+    assert skill["digest"] == compute_tree_digest(directory)
+    assert store.get_skill_version("reviewer", 1).digest == skill["digest"]
+
+
+def test_stored_content_rejects_mismatched_digest(import_stored_package, store):
+    response = import_stored_package({
+        **METADATA,
+        "member_skills": [{**MEMBER, "digest": "a" * 64}],
+    })
+    assert response.status_code == 400
+    assert response.json()["message"] == "Member digest does not match package content."
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize(
+    "stored_manifest",
+    [
+        {"name": "other", "version": "1"},
+        {"name": "plugin", "version": "9.9.9"},
+        {"name": None, "version": "1"},
+        {"name": "plugin", "version": None},
+        {"name": "plugin", "version": "invalid"},
+        [],
+    ],
+)
+def test_schema_less_manifest_cannot_contradict_package_identity(
+    import_stored_package, store, stored_manifest
+):
+    response = import_stored_package(
+        files=FILES | {"plugin.json": json.dumps(stored_manifest).encode()}
+    )
+    assert response.status_code == 400, response.text
+    assert "plugin.json" in response.json()["message"]
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("stored_manifest", [{"name": "plugin", "version": "1.0"}, {}])
+def test_schema_less_manifest_allows_consistent_or_synthesized_identity(
+    import_stored_package, stored_manifest
+):
+    response = import_stored_package(
+        files=FILES | {"plugin.json": json.dumps(stored_manifest).encode()}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["plugin_version"]["version"] == "1.0.0"
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_imported_skill_pulls_independently_and_verifies_digest(
+    import_stored_package,
+    client,
+    artifact_root,
+    artifact_http_server,
+    tmp_path,
+    tamper,
+):
+    response = import_stored_package()
+    assert response.status_code == 200, response.text
+    client.app.include_router(skill_registry_router, prefix="/api/3.0/mlflow/skills")
+    response = client.get("/api/3.0/mlflow/skills/reviewer/versions/1")
+    assert response.status_code == 200, response.text
+    version = SkillVersion.from_dict(response.json())
+    assert version.digest is not None
+    if tamper:
+        package = artifact_root / version.source.artifact_path.removeprefix("mlflow-artifacts:/")
+        (package / version.source.subpath / "SKILL.md").write_text("Changed after import")
+    destination = tmp_path / "pulled-skill"
+    with _use_tracking_uri(artifact_http_server):
+        if tamper:
+            with pytest.raises(MlflowException, match="[Dd]igest"):
+                pull_skill_version(version, destination)
+            assert not destination.exists()
+        else:
+            assert pull_skill_version(version, destination) == destination
+            assert stored_files(destination) == sorted(SKILL_FILES)
+            assert (destination / "SKILL.md").read_bytes() == SKILL_FILES["SKILL.md"]
+            assert compute_tree_digest(destination) == version.digest
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_prepared_mcp_overrides_may_differ_from_package_file(import_stored_package, store, reuse):
+    original = {"type": "streamable-http", "url": "https://old.example.com/mcp"}
+    replacement = {"type": "streamable-http", "url": "https://new.example.com/mcp"}
+    if reuse:
+        with store.ManagedSessionMaker(read_only=False) as session:
+            session.add(
+                SqlMCPAccessEndpoint(
+                    id="existing",
+                    workspace="default",
+                    client_config=replacement,
+                )
+            )
+    response = import_stored_package(
+        metadata=METADATA
+        | {
+            "mcp_servers": {
+                "search": {"id": "existing"} if reuse else {"client_config": replacement},
+                "extra": {"client_config": replacement},
+            }
+        },
+        files=FILES | {"mcp.json": json.dumps({"mcpServers": {"search": original}}).encode()},
+    )
+    assert response.status_code == 200, response.text
+    members = response.json()["plugin_version"]["mcp_servers"]
+    assert set(members) == {"search", "extra"}
+    if reuse:
+        assert members["search"] == {"id": "existing"}
+    with store.ManagedSessionMaker() as session:
+        for member in members.values():
+            endpoint = session.get(SqlMCPAccessEndpoint, member["id"])
+            assert endpoint.client_config == replacement
+
+
+@pytest.mark.parametrize(("code", "cleanup"), [(RESOURCE_CONFLICT, True), (None, False)])
+def test_registry_failure_cleans_only_definitely_rejected_uploads(
+    client, store, artifact_root, code, cleanup
+):
+    error = MlflowException("Commit failed", error_code=code)
+    with mock.patch.object(store, "import_agent_plugin", side_effect=error) as register:
+        response = _upload(client)
+        register.assert_called_once()
+    assert response.status_code >= 400
+    assert bool(stored_files(artifact_root)) is not cleanup
+    _assert_empty(store)
+
+
+def test_partial_upload_is_removed(client, store, artifact_root):
+    def partial(tree, path):
+        store_skill_tree(tree, path)
+        raise MlflowException("Upload interrupted")
+
+    with mock.patch.object(agent_plugin_import, "store_skill_tree", side_effect=partial) as upload:
+        response = _upload(client)
+        upload.assert_called_once()
+    assert response.status_code == 500
+    assert stored_files(artifact_root) == []
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("subpath", [None, "nested/plugin"])
+def test_existing_artifact_import_does_not_upload_or_claim_cleanup(
+    client, store, artifact_root, subpath
+):
+    root = artifact_root / "external/package"
+    for path, data in FILES.items():
+        target = root / (subpath or "") / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    metadata = {**METADATA, "source": "mlflow-artifacts:/external/package", "subpath": subpath}
+    with mock.patch.object(agent_plugin_import, "store_skill_tree") as upload:
+        response = client.post(f"{PREFIX}/import", json=metadata)
+        assert response.status_code == 200, response.text
+        response = client.post(f"{PREFIX}/import", json=metadata)
+        assert response.status_code == 400, response.text
+        upload.assert_not_called()
+    assert len(stored_files(root)) == len(FILES)
+    version = store.get_skill_version("reviewer", 1)
+    assert version.source.subpath == "/".join(filter(None, [subpath, MEMBER["subpath"]]))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "mlflow-artifacts:/missing",
+        "mlflow-artifacts:/workspaces/other/package",
+        "mlflow-artifacts:/external/%70ackage",
+        "mlflow-artifacts:/skills/reviewer/token",
+        "runs:/0123456789abcdef0123456789abcdef/package",
+        "models:/model/1",
+    ],
+)
+def test_invalid_existing_artifact_source(client, store, artifact_root, source):
+    response = client.post(f"{PREFIX}/import", json={**METADATA, "source": source})
+    assert response.status_code in (400, 404), response.text
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("upload", [False, True])
+def test_mlflow_import_requires_artifact_serving(client, store, no_artifact_serving, upload):
+    response = (
+        _upload(client)
+        if upload
+        else client.post(
+            f"{PREFIX}/import", json={**METADATA, "source": "mlflow-artifacts:/external/package"}
+        )
+    )
+    assert response.status_code == 501, response.text
+    _assert_empty(store)
+
+
+def test_import_honors_static_prefix(monkeypatch, store):
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, "/mlflow")
+    app = FastAPI()
+    add_registry_exception_handlers(app)
+    for prefix in get_agent_plugin_api_route_prefixes():
+        assert prefix.startswith("/mlflow/")
+        assert is_agent_plugin_api_path(f"{prefix}/import")
+        app.include_router(agent_plugin_router, prefix=prefix)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/mlflow{PREFIX}/import",
+            json={
+                **METADATA,
+                "source": "https://example.com/plugin.git",
+            },
+        )
+    assert response.status_code == 200, response.text
+
+
+def test_artifacts_only_server_rejects_import(client, monkeypatch):
+    monkeypatch.setenv(ARTIFACTS_ONLY_ENV_VAR, "true")
+    response = client.post(f"{PREFIX}/import", json=METADATA)
+    assert response.status_code == 503, response.text
+
+
+def test_import_openapi_documents_both_formats(client):
+    spec = client.get("/openapi.json").json()
+    content = spec["paths"][f"{PREFIX}/import"]["post"]["requestBody"]["content"]
+    assert set(content) == {"application/json", "multipart/form-data"}
+    assert (
+        content["application/json"]["schema"]["properties"]["member_skills"]["items"]["type"]
+        == "object"
+    )
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+def test_metadata_size_is_bounded(client, store, artifact_root, multipart, monkeypatch):
+    monkeypatch.setattr("mlflow.server.skill_registry_api._MAX_REGISTRATION_METADATA_SIZE", 10)
+    response = _upload(client) if multipart else client.post(f"{PREFIX}/import", json=METADATA)
+    assert response.status_code == 413, response.text
+    assert response.json()["error_code"] == "BAD_REQUEST"
+    _assert_empty(store)
+
+
+def test_uncertain_result_after_commit_preserves_retrievable_package(client, store, artifact_root):
+    register = store.import_agent_plugin
+
+    def uncertain(**kwargs):
+        register(**kwargs)
+        raise MlflowException("Connection lost after commit")
+
+    with mock.patch.object(store, "import_agent_plugin", side_effect=uncertain) as attempt:
+        response = _upload(client)
+        attempt.assert_called_once()
+    assert response.status_code == 500
+    version = store.get_agent_plugin_version("plugin", "1.0.0")
+    tree = artifact_root / version.source.artifact_path.removeprefix("mlflow-artifacts:/")
+    assert stored_files(tree) == sorted(FILES)
+    assert (
+        store.get_skill_version("reviewer", 1).source.artifact_path == version.source.artifact_path
+    )
+
+
+def test_workspace_import_keeps_records_and_artifacts_in_request_workspace(
+    client, artifact_root, db_uri, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    store = WorkspaceAwareSqlAlchemyStore(db_uri, artifact_root.as_uri())
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: store)
+    with WorkspaceContext("team-a"):
+        response = _upload(client)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    plugin = data["plugin_version"]
+    assert plugin["workspace"] == data["member_skill_versions"][0]["workspace"] == "team-a"
+    path = plugin["source"].removeprefix("mlflow-artifacts:/")
+    assert stored_files(artifact_root / "workspaces/team-a" / path) == sorted(FILES)
+    assert not (artifact_root / path).exists()
+    with WorkspaceContext("team-b"):
+        response = client.post(f"{PREFIX}/import", json={**METADATA, "source": plugin["source"]})
+        assert response.status_code == 404, response.text
+        with pytest.raises(MlflowException, match="not found"):
+            store.get_agent_plugin_version("plugin", "1.0.0")
+
+
+@pytest.mark.parametrize("part", ["metadata", "content"])
+def test_duplicate_multipart_parts_are_rejected(client, store, artifact_root, part):
+    fields = [
+        ("metadata", (None, json.dumps(METADATA))),
+        ("content", ("package.tar.gz", skill_archive(FILES))),
+        (part, (None, "duplicate")),
+    ]
+    response = client.post(f"{PREFIX}/import", files=fields)
+    assert response.status_code == 400, response.text
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("kind", ["compressed", "decompressed"])
+def test_archive_size_limits(client, store, artifact_root, monkeypatch, kind):
+    if kind == "compressed":
+        monkeypatch.setattr(agent_plugin_import, "get_max_upload_size", lambda: 10)
+    else:
+        monkeypatch.setattr(agent_plugin_import, "get_max_decompressed_size", lambda: 10)
+    response = _upload(client)
+    assert response.status_code == 400, response.text
+    assert stored_files(artifact_root) == []
+    _assert_empty(store)
+
+
+def test_existing_package_symlink_is_rejected_before_reading(
+    client, store, artifact_root, tmp_path
+):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_text("secret")
+    package = artifact_root / "external"
+    package.mkdir()
+    (package / "link").symlink_to(outside, target_is_directory=True)
+    response = client.post(
+        f"{PREFIX}/import", json={**METADATA, "source": "mlflow-artifacts:/external"}
+    )
+    assert response.status_code == 400, response.text
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("selector", [{"server_version": "1.0.0"}, {"server_alias": "latest"}])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_import_accepts_mcp_server_selectors_and_remote_forms(client, store, selector, legacy):
+    name = "io.github.example/server"
+    store.create_mcp_server_version(server_json={"name": name, "version": "1.0.0"})
+    config = {"type": "streamable-http", "url": "https://example.com/mcp"}
+    endpoint = {"url": config["url"]} if legacy else {"client_config": config}
+    response = client.post(
+        f"{PREFIX}/import",
+        json={
+            **METADATA,
+            "source": "https://example.com/plugin.git",
+            "mcp_servers": {"tool": endpoint | {"server_name": name} | selector},
+        },
+    )
+    assert response.status_code == 200, response.text
+    reference = response.json()["plugin_version"]["mcp_servers"]["tool"]
+    stored = store.get_mcp_access_endpoint(name, reference["id"])
+    assert stored.server_name == name
+    assert stored.server_version == selector.get("server_version")
+    assert stored.server_alias == selector.get("server_alias")

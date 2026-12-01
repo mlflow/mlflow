@@ -275,6 +275,30 @@ class SkillRegistryMixin:
 
     # --- AgentPluginVersion operations ---
 
+    def import_agent_plugin(
+        self,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        member_skills: list[dict[str, Any]] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source_type: str | None = None,
+        source: str | None = None,
+        ref: str | None = None,
+        subpath: str | None = None,
+        status: SkillStatus | str = SkillStatus.ACTIVE,
+        status_reason: str | None = None,
+        created_by: str | None = None,
+    ) -> tuple[AgentPluginVersion, list[SkillVersion]]:
+        """Create a packaged plugin, fresh member versions, and endpoints in one transaction.
+
+        Inputs are client-prepared metadata; this method never downloads packages. The
+        server validates uploaded or existing artifact content before calling it. Stores
+        without transactional import support must fail without partially registering members.
+        """
+        raise NotImplementedError(self.__class__.__name__)
+
     def create_agent_plugin_version(
         self,
         name: str,

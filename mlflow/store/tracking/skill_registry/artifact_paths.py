@@ -127,6 +127,13 @@ def to_artifact_uri(artifact_path: str) -> str:
     return f"{MLFLOW_ARTIFACTS_URI_PREFIX}{artifact_path}"
 
 
+def new_agent_plugin_upload_path(name: str, organization: str = "") -> str:
+    """Allocate a separate package tree for each import attempt, including retries."""
+    _validate_agent_plugin_name(name)
+    _validate_organization_name(organization)
+    return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{uuid.uuid4().hex}"
+
+
 def artifact_path_from_uri(source: str) -> str | None:
     """The path inside MLflow artifact storage named by ``source``, or ``None`` if it is not one."""
     if not isinstance(source, str) or not source.startswith(MLFLOW_ARTIFACTS_URI_PREFIX):
