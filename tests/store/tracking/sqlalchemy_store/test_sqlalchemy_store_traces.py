@@ -794,6 +794,107 @@ def test_search_traces_with_filter(store_with_traces, filter_string, expected_id
     assert actual_ids == expected_ids
 
 
+def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("test_skill_filter")
+    matching_trace = _create_trace(store, "skill-trace-1", exp_id)
+    second_matching_trace = _create_trace(store, "skill-trace-2", exp_id)
+    non_matching_trace = _create_trace(store, "skill-trace-3", exp_id)
+
+    store.upsert_span_skill_links(
+        matching_trace.trace_id,
+        [
+            _span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME, span_id="span-1"),
+            _span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME, span_id="span-2"),
+        ],
+    )
+    store.upsert_span_skill_links(
+        second_matching_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_version=2,
+                span_id="span-3",
+            ),
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_organization="acme",
+                span_id="span-4",
+            ),
+        ],
+    )
+    store.upsert_span_skill_links(
+        non_matching_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_name="other-skill",
+                span_id="span-5",
+            )
+        ],
+    )
+
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'review'")
+    assert len(traces) == 2
+    assert {trace.trace_id for trace in traces} == {
+        matching_trace.trace_id,
+        second_matching_trace.trace_id,
+    }
+
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'review/2'")
+    assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
+
+    traces, _ = store.search_traces([exp_id], filter_string="skill = '@acme/review'")
+    assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
+
+
+def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("test_skill_workspace_filter")
+    shared_trace = _create_trace(store, "shared-skill-trace", exp_id)
+    default_trace = _create_trace(store, "default-skill-trace", exp_id)
+    mixed_reference_trace = _create_trace(store, "mixed-reference-trace", exp_id)
+
+    store.upsert_span_skill_links(
+        shared_trace.trace_id,
+        [_span_skill_link(skill_workspace="shared")],
+    )
+    store.upsert_span_skill_links(
+        default_trace.trace_id,
+        [_span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME)],
+    )
+    store.upsert_span_skill_links(
+        mixed_reference_trace.trace_id,
+        [
+            _span_skill_link(skill_workspace="shared", skill_name="other-skill"),
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_name="review",
+            ),
+        ],
+    )
+
+    traces, _ = store.search_traces(
+        [exp_id], filter_string="skill.workspace = 'shared' AND skill = 'review'"
+    )
+    assert [trace.trace_id for trace in traces] == [shared_trace.trace_id]
+
+    with pytest.raises(MlflowException, match="skill.workspace filters require a skill filter"):
+        store.search_traces([exp_id], filter_string="skill.workspace = 'shared'")
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "skill != 'review'",
+        "skill.workspace LIKE 'shared'",
+        "skill = 'review@production'",
+    ],
+)
+def test_search_traces_rejects_invalid_skill_filter(store: SqlAlchemyStore, filter_string):
+    exp_id = store.create_experiment("test_invalid_skill_filter")
+    with pytest.raises(MlflowException, match="(?i)skill|comparator|identity|version"):
+        store.search_traces([exp_id], filter_string=filter_string)
+
+
 def test_search_traces_uses_narrow_child_projections(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("narrow-child-projections")
     _create_trace(
