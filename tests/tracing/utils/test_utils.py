@@ -1433,31 +1433,53 @@ def test_builtin_cost_regional_endpoint_uplift(location, monkeypatch):
     with mock.patch.dict("sys.modules", {"litellm": None}):
         base = calculate_cost_by_model_and_token_usage("gemini-3.5-flash", usage, "vertex_ai")
         result = calculate_cost_by_model_and_token_usage(
-            "gemini-3.5-flash", usage, "vertex_ai", location
+            "gemini-3.5-flash", usage, "vertex_ai", model_region=location
         )
     multiplier = 1.1 if location in ("eu", "europe-west4") else 1.0
     assert result == pytest.approx({key: value * multiplier for key, value in base.items()})
 
 
-def test_regional_endpoint_location_forwarded_to_litellm(mock_litellm_cost):
-    calculate_cost_by_model_and_token_usage(
-        "gemini-3.5-flash", {"input_tokens": 1000}, "vertex_ai", "eu"
-    )
-    assert mock_litellm_cost.call_args.kwargs["vertex_location"] == "eu"
+@pytest.mark.parametrize("location", [None, "", "global", "GLOBAL", "eu", "europe-west4"])
+@pytest.mark.parametrize("multiplier", [None, 1.1])
+@pytest.mark.parametrize("model", ["gemini-3.1-pro-preview", "not-in-native-catalog"])
+def test_regional_endpoint_preserves_older_litellm_tier_pricing(location, multiplier, model):
+    usage = {"input_tokens": 300000, "output_tokens": 1000, "cache_read_input_tokens": 1000}
 
+    # This explicit older signature rejects vertex_location. Its tier-aware result differs
+    # from the native calculator's flat rate, and must survive adding endpoint metadata.
+    def older_cost_per_token(
+        model, prompt_tokens, completion_tokens, custom_llm_provider, cache_read_input_tokens
+    ):
+        return 1.2, 0.018
 
-def test_regional_endpoint_uplift_with_older_litellm(monkeypatch):
-    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
-    usage = {"input_tokens": 1000, "output_tokens": 500}
-    with mock.patch.dict("sys.modules", {"litellm": None}):
-        expected = calculate_cost_by_model_and_token_usage(
-            "gemini-3.5-flash", usage, "vertex_ai", "eu"
-        )
-    with mock.patch("litellm.cost_per_token", side_effect=TypeError("unknown vertex_location")):
+    info = {"regional_endpoint_uplift_multiplier": multiplier} if multiplier else None
+    with (
+        mock.patch("litellm.cost_per_token", side_effect=older_cost_per_token) as litellm_cost,
+        mock.patch(
+            "mlflow.tracing.utils._lookup_model_info", return_value=info
+        ) as lookup_model_info,
+    ):
         result = calculate_cost_by_model_and_token_usage(
-            "gemini-3.5-flash", usage, "vertex_ai", "eu"
+            model, usage, "vertex_ai", model_region=location
         )
-    assert result == expected
+    litellm_cost.assert_called_once_with(
+        model=model,
+        prompt_tokens=300000,
+        completion_tokens=1000,
+        custom_llm_provider="vertex_ai",
+        cache_read_input_tokens=1000,
+    )
+    regional = location in ("eu", "europe-west4")
+    if regional:
+        lookup_model_info.assert_called_once_with(model, "vertex_ai")
+    else:
+        lookup_model_info.assert_not_called()
+    uplift = multiplier if regional and multiplier else 1.0
+    assert result == pytest.approx({
+        "input_cost": 1.2 * uplift,
+        "output_cost": 0.018 * uplift,
+        "total_cost": 1.218 * uplift,
+    })
 
 
 @pytest.mark.parametrize("use_litellm", [False, True])
@@ -1487,7 +1509,7 @@ def test_regional_endpoint_uplift_from_custom_catalog(tmp_path, monkeypatch, use
                 "gemini-test",
                 {"input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 200},
                 "vertex_ai",
-                "eu",
+                model_region="eu",
             )
             litellm_cost.assert_not_called()
         assert result == pytest.approx({
@@ -1512,6 +1534,6 @@ def test_calculate_span_cost_forwards_model_region(monkeypatch):
     with mock.patch.dict("sys.modules", {"litellm": None}):
         cost = calculate_span_cost(span)
         expected = calculate_cost_by_model_and_token_usage(
-            "gemini-3.5-flash", {"input_tokens": 1000}, "vertex_ai", "eu"
+            "gemini-3.5-flash", {"input_tokens": 1000}, "vertex_ai", model_region="eu"
         )
     assert cost == expected

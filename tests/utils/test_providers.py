@@ -767,7 +767,9 @@ def test_cost_per_token_regional_uplift(location, multiplier):
         pricing["regional_endpoint_uplift_multiplier"] = multiplier
     info = _flatten_catalog_entry({"pricing": pricing})
     assert info.get("regional_endpoint_uplift_multiplier") == multiplier
-    with mock.patch("mlflow.utils.providers._lookup_model_info", return_value=info):
+    with mock.patch(
+        "mlflow.utils.providers._lookup_model_info", return_value=info
+    ) as lookup_model_info:
         input_cost, output_cost = cost_per_token(
             "gemini-test",
             prompt_tokens=1000,
@@ -777,6 +779,7 @@ def test_cost_per_token_regional_uplift(location, multiplier):
             cache_creation_input_tokens_above_1hr=40,
             vertex_location=location,
         )
+    lookup_model_info.assert_called_once_with("gemini-test", None)
     uplift = multiplier if location in ("eu", "europe-west4") and multiplier else 1.0
     assert input_cost == pytest.approx((700e-6 + 200 * 0.1e-6 + 60 * 3e-6 + 40 * 4e-6) * uplift)
     assert output_cost == pytest.approx(0.001 * uplift)

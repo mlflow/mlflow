@@ -1085,11 +1085,14 @@ def test_budget_fallback_forwards_model_region():
         },
     )
     with (
-        patch("mlflow.gateway.budget._get_model_span_info", return_value=[info]),
+        patch(
+            "mlflow.gateway.budget._get_model_span_info", return_value=[info]
+        ) as get_model_span_info,
         patch(
             "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
             return_value={CostKey.TOTAL_COST: 1.1},
         ) as calculate_cost,
     ):
         assert _compute_cost_from_child_spans("trace-id") == 1.1
-    calculate_cost.assert_called_once_with("gemini-test", usage, "vertex_ai", "eu")
+    get_model_span_info.assert_called_once_with("trace-id")
+    calculate_cost.assert_called_once_with("gemini-test", usage, "vertex_ai", model_region="eu")
