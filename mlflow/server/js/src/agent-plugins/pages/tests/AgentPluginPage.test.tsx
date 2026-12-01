@@ -122,7 +122,8 @@ describe('AgentPluginPage', () => {
     await screen.findByRole('link', { name: 'pr-workflow' });
     const search = screen.getByPlaceholderText('Search Agent Plugins');
 
-    await userEvent.type(search, filter);
+    await userEvent.click(search);
+    await userEvent.paste(filter);
     await waitFor(() => expect(capturedFilters).toContain(filter));
 
     await userEvent.clear(search);

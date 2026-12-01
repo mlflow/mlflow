@@ -19,7 +19,6 @@ import { FormattedMessage, useIntl } from 'react-intl';
 import {
   formatAgentPluginIdentity,
   formatAgentPluginOrganization,
-  formatAgentPluginSourceLabel,
   isAgentPluginDimmed,
   STATUS_TAG_COLOR,
 } from '../utils';
