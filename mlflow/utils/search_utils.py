@@ -2311,8 +2311,7 @@ class SearchTraceUtils(SearchUtils):
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             raise MlflowException(
-                "Expected a quoted string value for skill filters. "
-                f"Got value {token.value}",
+                f"Expected a quoted string value for skill filters. Got value {token.value}",
                 error_code=INVALID_PARAMETER_VALUE,
             )
         elif identifier_type == cls._TAG_IDENTIFIER:
