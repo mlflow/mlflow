@@ -142,11 +142,24 @@ def _generate_hmac_signature(secret: str, delivery_id: str, timestamp: str, payl
     return f"{WEBHOOK_SIGNATURE_VERSION},{signature_b64}"
 
 
+def _get_request_user() -> str | None:
+    """Return the authenticated request username stamped by MLflow auth, if any."""
+    try:
+        from flask import g, has_request_context
+    except ImportError:
+        return None
+    if not has_request_context():
+        return None
+    user = getattr(g, "mlflow_authenticated_user", None)
+    return user if isinstance(user, str) and user else None
+
+
 def _send_webhook_request(
     webhook: Webhook,
     payload: WebhookPayload,
     event: WebhookEvent,
     session: requests.Session,
+    user: str | None = None,
 ) -> requests.Response:
     """Send a webhook request to the specified URL with retry logic.
 
@@ -155,6 +168,7 @@ def _send_webhook_request(
         payload: The payload to send
         event: The webhook event type
         session: Configured requests session with retry logic
+        user: Authenticated username that triggered the event, if available
 
     Returns:
         requests.Response object from the webhook request
@@ -170,6 +184,8 @@ def _send_webhook_request(
     }
     if MLFLOW_ENABLE_WORKSPACES.get():
         webhook_payload["workspace"] = webhook.workspace
+    if user is not None:
+        webhook_payload["user"] = user
 
     payload_json = json.dumps(webhook_payload)
     payload_bytes = payload_json.encode("utf-8")
@@ -280,9 +296,10 @@ def _send_webhook_with_error_handling(
     payload: WebhookPayload,
     event: WebhookEvent,
     session: requests.Session,
+    user: str | None = None,
 ) -> None:
     try:
-        _send_webhook_request(webhook, payload, event, session)
+        _send_webhook_request(webhook, payload, event, session, user=user)
     except Exception as e:
         _logger.error(
             f"Failed to send webhook to {webhook.url} for event {event}: {e}",
@@ -302,6 +319,7 @@ def _deliver_webhook_impl(
     webhooks = _get_cached_webhooks_by_event(store, event, ttl_seconds)
     if active_webhooks := [w for w in webhooks if w.status.is_active()]:
         session = _get_or_create_webhook_session()
+        user = _get_request_user()
         for webhook in active_webhooks:
             _webhook_delivery_executor.submit(
                 _send_webhook_with_error_handling,
@@ -309,6 +327,7 @@ def _deliver_webhook_impl(
                 payload,
                 event,
                 session,
+                user,
             )
 
 
@@ -347,7 +366,11 @@ def test_webhook(webhook: Webhook, event: WebhookEvent | None = None) -> Webhook
     try:
         test_payload = get_example_payload_for_event(test_event)
         response = _send_webhook_request(
-            webhook=webhook, payload=test_payload, event=test_event, session=session
+            webhook=webhook,
+            payload=test_payload,
+            event=test_event,
+            session=session,
+            user=_get_request_user(),
         )
         return WebhookTestResult(
             success=response.status_code < 400,
