@@ -1460,6 +1460,7 @@ def test_regional_endpoint_preserves_older_litellm_tier_pricing(location, multip
         mock.patch(
             "mlflow.tracing.utils._lookup_model_info", return_value=info
         ) as lookup_model_info,
+        mock.patch("mlflow.tracing.utils.builtin_cost_per_token") as native_cost,
     ):
         result = calculate_cost_by_model_and_token_usage(
             model, usage, "vertex_ai", model_region=location
@@ -1471,6 +1472,7 @@ def test_regional_endpoint_preserves_older_litellm_tier_pricing(location, multip
         custom_llm_provider="vertex_ai",
         cache_read_input_tokens=1000,
     )
+    native_cost.assert_not_called()
     regional = location in ("eu", "europe-west4", "bogus")
     if regional:
         lookup_model_info.assert_called_once_with(model, "vertex_ai")
@@ -1559,3 +1561,124 @@ def test_vertex_claude_regional_cost_with_and_without_litellm(monkeypatch):
     )
     assert native_cost == pytest.approx(cost)
     assert cost["total_cost"] == pytest.approx(sum(base) * 1.1)
+
+
+@pytest.mark.parametrize("location", ["global", "eu"])
+@pytest.mark.parametrize(
+    "model",
+    ["gemini-flash-latest", "gemini-pro-latest", "gemini-flash-lite-latest", "gemma-3-27b-it"],
+)
+def test_vertex_gemini_alias_priced_with_litellm(model, location, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    result = calculate_cost_by_model_and_token_usage(
+        model, {"input_tokens": 1000, "output_tokens": 500}, "vertex_ai", model_region=location
+    )
+    expected = builtin_cost_per_token(model, 1000, 500)
+    assert result == pytest.approx({
+        "input_cost": expected[0],
+        "output_cost": expected[1],
+        "total_cost": sum(expected),
+    })
+    if model == "gemini-flash-latest":
+        assert result["total_cost"] == pytest.approx(0.002625)
+
+
+@pytest.mark.parametrize("location", ["global", "eu"])
+@pytest.mark.parametrize("missing_price", [None, ValueError("Model not priced by LiteLLM")])
+@pytest.mark.parametrize("model", ["gemini-flash-latest", "gemini-3.5-flash"])
+def test_native_catalog_fills_missing_litellm_price(model, location, missing_price, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    usage = {
+        "input_tokens": 1000,
+        "output_tokens": 500,
+        "cache_read_input_tokens": 100,
+        "cache_creation_input_tokens": 100,
+        "cache_creation_input_tokens_above_1hr": 50,
+    }
+    expected = builtin_cost_per_token(
+        model,
+        1000,
+        500,
+        cache_read_input_tokens=100,
+        cache_creation_input_tokens=100,
+        cache_creation_input_tokens_above_1hr=50,
+        custom_llm_provider="vertex_ai" if model == "gemini-3.5-flash" else None,
+        vertex_location=location,
+    )
+    with (
+        mock.patch(
+            "litellm.cost_per_token", side_effect=missing_price, return_value=None
+        ) as litellm_cost,
+        mock.patch(
+            "mlflow.tracing.utils.builtin_cost_per_token", wraps=builtin_cost_per_token
+        ) as native_cost,
+    ):
+        result = calculate_cost_by_model_and_token_usage(
+            model, usage, "vertex_ai", model_region=location
+        )
+    assert litellm_cost.call_count == 2
+    native_cost.assert_any_call(
+        model=model,
+        prompt_tokens=1000,
+        completion_tokens=500,
+        custom_llm_provider="vertex_ai",
+        cache_read_input_tokens=100,
+        cache_creation_input_tokens=100,
+        cache_creation_input_tokens_above_1hr=50,
+        **({"vertex_location": location} if location != "global" else {}),
+    )
+    assert result == pytest.approx({
+        "input_cost": expected[0],
+        "output_cost": expected[1],
+        "total_cost": sum(expected),
+    })
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "deep-research-max-preview-04-2026",
+        "gemini-1.5-flash",
+        "gemini-2.0-flash-exp-image-generation",
+        "gemini-2.5-flash-native-audio-latest",
+        "gemini-2.5-flash-native-audio-preview-09-2025",
+        "gemini-2.5-flash-native-audio-preview-12-2025",
+        "gemini-3.1-flash-live-preview",
+        "gemini-3.5-live-translate-preview",
+        "gemini-exp-1114",
+        "gemini-exp-1206",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+        "gemini-gemma-2-27b-it",
+        "gemini-gemma-2-9b-it",
+        "gemini-pro-latest",
+        "gemini-robotics-er-1.6-preview",
+        "gemini-robotics-er-2-streaming-preview",
+        "gemma-3-27b-it",
+        "gemma-4-31b-it",
+        "genie-4",
+        "learnlm-1.5-pro-experimental",
+        "lyria-3-clip-preview",
+        "lyria-3-pro-preview",
+        "lyria-3.5",
+        "lyria-3.5-clip-preview",
+        "lyria-3.5-pro-preview",
+        "lyria-realtime-exp",
+        "nano-banana-pro-preview",
+        "veo-3.1-lite-generate-preview",
+    ],
+)
+def test_vertex_gemini_only_catalog_models_have_fallback(model, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    usage = {"input_tokens": 1000, "output_tokens": 500}
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        expected = calculate_cost_by_model_and_token_usage(
+            model, usage, "vertex_ai", model_region="eu"
+        )
+    with mock.patch("litellm.cost_per_token", return_value=None) as litellm_cost:
+        result = calculate_cost_by_model_and_token_usage(
+            model, usage, "vertex_ai", model_region="eu"
+        )
+    assert litellm_cost.call_count == 2
+    assert expected is not None
+    assert result == pytest.approx(expected)

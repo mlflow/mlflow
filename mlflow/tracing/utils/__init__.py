@@ -525,6 +525,23 @@ def calculate_cost_by_model_and_token_usage(
             multiplier = (info or {}).get("regional_endpoint_uplift_multiplier", 1.0)
             result = tuple(cost * multiplier for cost in result)
 
+    # Vertex-backed Gemini aliases may only exist in Gemini's catalog. Fill missing
+    # LiteLLM prices with the native provider lookup / bundled scan, never replace a
+    # successful tier-aware price. Native pricing already applies the regional uplift.
+    if litellm is not None and result is None:
+        providers = [model_provider.lower(), None] if model_provider else [None]
+        for provider in providers:
+            with suppress(Exception):
+                result = builtin_cost_per_token(
+                    model=model_name,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    custom_llm_provider=provider,
+                    **builtin_cache_kwargs,
+                )
+            if result is not None:
+                break
+
     if result is None:
         _logger.debug(f"Failed to calculate cost for model {model_name}")
         return None
