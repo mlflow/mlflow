@@ -1,6 +1,7 @@
 {
   "name": "mlflow-pr-reviewers",
   "private": true,
+  "type": "module",
   "engines": {
     "node": ">=24"
   },
@@ -9,6 +10,8 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-code": ">=2.1.309 <3",
+    "@mlflow/codex": ">=0.4.0 <1",
+    "@mlflow/core": ">=0.4.0 <1",
     "@openai/codex": ">=0.171.0 <1"
   }
 }

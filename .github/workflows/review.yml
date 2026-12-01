@@ -124,7 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          LIMIT: 20
+          LIMIT: 50
         run: |
           since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           runs=$(
@@ -219,7 +219,7 @@ jobs:
               path: pr
               persist-credentials: false
               fetch-depth: 2
-      - name: Mint read-only review memory token
+      - name: Get read access to frozen review memory
         id: memory-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -363,11 +363,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
+          ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
           ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
-          OPENAI_BASE_URL: http://127.0.0.1:8080/codex
+          OPENAI_BASE_URL: http://localhost:8080/codex
           OPENAI_API_KEY: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           MODEL: ${{ inputs.model || 'databricks-claude-sonnet-5-5' }}
           EFFORT: ${{ inputs.effort || 'high' }}
@@ -375,6 +375,7 @@ jobs:
           MLFLOW_ENABLE_TRACING: ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING }}
           MLFLOW_TRACKING_URI: databricks
           MLFLOW_EXPERIMENT_ID: ${{ secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID }}
+          MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
           DATABRICKS_HOST: ${{ secrets.NAILAOPUS_DATABRICKS_HOST }}
           DATABRICKS_CLIENT_ID: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_ID }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET }}

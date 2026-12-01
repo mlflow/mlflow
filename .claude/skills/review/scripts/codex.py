@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyyaml", "mlflow-tracing>=3.18", "opentelemetry-sdk<1.43", "opentelemetry-api<1.43"]
+# dependencies = ["pyyaml"]
 # ///
 """Review an isolated PR head with Codex and preserve its native rollout."""
 
@@ -11,13 +11,10 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import mlflow
 import yaml
-from mlflow.tracing.constant import SpanAttributeKey
 
 MODEL = "system.ai.gpt-6-2-sol"
 # Standard list estimates per million tokens, not Databricks billed prices.
@@ -152,109 +149,6 @@ stream_max_retries = 1
 ''')
 
 
-def timestamp(event: dict[str, Any]) -> int:
-    return int(datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp() * 1e9)
-
-
-def rollout_records(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    history: list[dict[str, Any]] = []
-    pending: list[dict[str, Any]] = []
-    records: list[dict[str, Any]] = []
-    tools: dict[str, dict[str, Any]] = {}
-    responses: set[str] = set()
-    context: dict[str, Any] = {}
-    start = timestamp(events[0])
-    for event in events:
-        payload, now = event.get("payload", {}), timestamp(event)
-        if event["type"] in {"session_meta", "turn_context"}:
-            context[event["type"]] = payload
-        elif event["type"] == "response_item":
-            kind = payload.get("type")
-            if kind in {"function_call_output", "custom_tool_call_output"}:
-                tools[payload["call_id"]].update(outputs=payload, end=now)
-                history.append(payload)
-                start = max(start, now)
-            elif kind == "message" and payload.get("role") != "assistant":
-                history.append(payload)
-            else:
-                pending.append(payload)
-                if kind in {"function_call", "custom_tool_call"}:
-                    tool = {
-                        "name": payload["name"],
-                        "type": "TOOL",
-                        "inputs": payload,
-                        "start": now,
-                    }
-                    tools[payload["call_id"]] = tool
-                    records.append(tool)
-        elif event["type"] == "token_usage_record":
-            ident = payload["response_id"]
-            if ident in responses:
-                raise ValueError("Duplicate native Codex response usage")
-            responses.add(ident)
-            records.append({
-                "name": "codex.model_response",
-                "type": "LLM",
-                "start": start,
-                "end": now,
-                "inputs": {"context": dict(context), "messages": list(history)},
-                "outputs": pending,
-                "usage": payload["usage"],
-                "response_id": ident,
-            })
-            history.extend(pending)
-            pending, start = [], now
-    if pending or any("end" not in record for record in records):
-        raise ValueError("Native Codex response or tool boundaries are incomplete")
-    return records
-
-
-def export_trace(
-    records: list[dict[str, Any]],
-    events: list[dict[str, Any]],
-    payload: dict[str, Any],
-) -> str:
-    mlflow.set_experiment(experiment_id=os.environ["MLFLOW_EXPERIMENT_ID"])
-    with mlflow.tracing.context(session_id=os.environ.get("SESSION_ID")):
-        parent = mlflow.start_span_no_context(
-            "codex_review", span_type="AGENT", start_time_ns=timestamp(events[0])
-        )
-        parent.set_inputs({"model": MODEL, "prompt": PROMPT})
-        parent.set_attribute("review.cost_basis", "List-price estimate; not Databricks billed USD")
-        for record in records:
-            inputs = record["inputs"]
-            attributes: dict[str, Any] = {}
-            if record["type"] == "LLM":
-                serialized = json.dumps(inputs, ensure_ascii=True)
-                if len(serialized) > 96 * 1024:
-                    inputs = {"truncated": True, "preview": serialized[: 40 * 1024]}
-                usage = record["usage"]
-                attributes = {
-                    SpanAttributeKey.MODEL: MODEL,
-                    SpanAttributeKey.MODEL_PROVIDER: "databricks",
-                    SpanAttributeKey.CHAT_USAGE: {
-                        "input_tokens": usage["input_tokens"],
-                        "output_tokens": usage["output_tokens"],
-                        "total_tokens": usage["input_tokens"] + usage["output_tokens"],
-                        "cache_read_input_tokens": usage["cached_input_tokens"],
-                        "cache_creation_input_tokens": usage.get("cache_write_input_tokens", 0),
-                    },
-                    SpanAttributeKey.LLM_COST: estimate_cost(usage),
-                }
-            span = mlflow.start_span_no_context(
-                record["name"],
-                span_type=record["type"],
-                parent_span=parent,
-                inputs=inputs,
-                start_time_ns=record["start"],
-                attributes=attributes,
-            )
-            span.end(outputs=record["outputs"], end_time_ns=record["end"])
-        parent.end(outputs=payload, end_time_ns=timestamp(events[-1]))
-    mlflow.flush_trace_async_logging()
-    return parent.trace_id
-
-
 def run(args: argparse.Namespace) -> None:
     out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -330,7 +224,8 @@ def run(args: argparse.Namespace) -> None:
         ]
         if any(e.get("type") in {"turn.failed", "error"} for e in stream_events):
             raise RuntimeError("Codex did not complete its review; see codex-stream.jsonl")
-        payload = json.loads((out / "codex.json").read_text())
+        response = (out / "codex.json").read_text()
+        payload = json.loads(response)
         if payload["comments"]:
             payload["event"] = "COMMENT"
             (out / "codex.json").write_text(json.dumps(payload, indent=2) + "\n")
@@ -340,8 +235,7 @@ def run(args: argparse.Namespace) -> None:
                 for line in (out / "codex-rollout.jsonl").read_text().splitlines()
                 if line.strip()
             ]
-            records = rollout_records(events)
-            calls = [r["usage"] for r in records if r["type"] == "LLM"]
+            calls = [e["payload"]["usage"] for e in events if e["type"] == "token_usage_record"]
             if calls:
                 usage.update(
                     estimated_cost_usd=sum(estimate_cost(call)["total_cost"] for call in calls),
@@ -350,12 +244,33 @@ def run(args: argparse.Namespace) -> None:
                     cached_input_tokens=sum(call["cached_input_tokens"] for call in calls),
                     cost_complete=True,
                 )
-            if os.environ.get("MLFLOW_ENABLE_TRACING") == "true" and os.environ.get(
-                "MLFLOW_EXPERIMENT_ID"
-            ):
-                usage["trace_id"] = export_trace(records, events, payload)
         except Exception as error:
-            usage["trace_or_usage_error"] = str(error)
+            usage["usage_error"] = str(error)
+        if os.environ.get("MLFLOW_ENABLE_TRACING") == "true":
+            # Run the official integration in the trusted parent, keeping tracking credentials
+            # out of the reviewer process. CODEX_HOME lets it find the original transcript.
+            try:
+                session_id = next(
+                    e["thread_id"] for e in stream_events if e["type"] == "thread.started"
+                )
+                notify = {
+                    "type": "agent-turn-complete",
+                    "thread-id": session_id,
+                    "input-messages": [PROMPT],
+                    "last-assistant-message": response,
+                }
+                result = subprocess.run(
+                    ["node", Path(__file__).with_name("trace_codex_review.ts")],
+                    input=json.dumps(notify),
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                    env={**os.environ, "CODEX_HOME": str(home)},
+                    timeout=60,
+                )
+                usage.update(json.loads(result.stdout))
+            except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as error:
+                usage["trace_error"] = getattr(error, "stderr", None) or str(error)
         (out / "codex-usage.json").write_text(json.dumps(usage, indent=2) + "\n")
 
 
