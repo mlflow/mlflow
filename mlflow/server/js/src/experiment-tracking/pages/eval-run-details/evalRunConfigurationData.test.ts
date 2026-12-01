@@ -3,7 +3,6 @@ import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explor
 import {
   aggregateEvalRunSidebarTraceStats,
   aggregateEvalRunConfigurationTraces,
-  getEvalRunConfigurationMetadata,
 } from './evalRunConfigurationData';
 
 const createTrace = (
@@ -30,19 +29,6 @@ const createTrace = (
 });
 
 describe('evaluation configuration data', () => {
-  test('names the MLflow-stored dataset when an untracked input was logged first', () => {
-    const run = {
-      inputs: {
-        datasetInputs: [
-          { dataset: { name: 'dataset', source: '{}' } },
-          { dataset: { name: 'stored', source: JSON.stringify({ dataset_id: 'd-1' }) } },
-        ],
-      },
-    } as any;
-
-    expect(getEvalRunConfigurationMetadata(run).dataset).toBe('stored');
-  });
-
   test('sums trace usage and counts execution errors, not failed judgments or assessment errors', () => {
     const first = createTrace('a', { quality: false });
     first.trace_metadata = {

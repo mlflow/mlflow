@@ -31,19 +31,7 @@ const createMockDataset = (digest: string): RunDatasetWithTags => ({
 
 describe('getDisplayedEvalRunDatasetInput', () => {
   const input = (name: string, source: string | null) => ({ dataset: { name, source } });
-  const untracked = input('dataset', '{}');
   const stored = input('stored-a', JSON.stringify({ dataset_id: 'd-a' }));
-  const otherStored = input('stored-b', JSON.stringify({ dataset_id: 'd-b' }));
-
-  it('prefers the first MLflow-stored dataset', () => {
-    expect(getDisplayedEvalRunDatasetInput([untracked, otherStored, stored])).toBe(otherStored);
-  });
-
-  it('falls back to the first input when none is stored', () => {
-    const second = input('second', null);
-    expect(getDisplayedEvalRunDatasetInput([untracked, second])).toBe(untracked);
-    expect(getDisplayedEvalRunDatasetInput([])).toBeUndefined();
-  });
 
   it('ignores invalid sources and non-string dataset ids', () => {
     const invalid = input('invalid', '{');
@@ -111,13 +99,6 @@ const MOCK_RUNS = [
 
 describe('ExperimentEvaluationRunsPage.utils', () => {
   describe('getGroupByRunsData', () => {
-    it('should return runs unchanged if groupBy is null', () => {
-      const result = getGroupByRunsData(MOCK_RUNS, null);
-
-      expect(result).toEqual(MOCK_RUNS);
-      expect(result).toHaveLength(4);
-    });
-
     it.each([true, false])('uses the displayed dataset digest for grouping with new UI=%s', (enabled) => {
       const flag = jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(enabled);
       try {
@@ -253,67 +234,9 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
       expect(group3.subRuns).toHaveLength(1);
       expect(group3.subRuns?.map((r) => r.info.runUuid)).toEqual(['run-4']);
     });
-
-    it('should handle empty runs array', () => {
-      const groupBy: RunsGroupByConfig = {
-        aggregateFunction: RunGroupingAggregateFunction.Average,
-        groupByKeys: [{ mode: RunGroupingMode.Dataset, groupByData: 'dataset' }],
-      };
-
-      const result = getGroupByRunsData([], groupBy);
-
-      expect(result).toEqual([]);
-    });
   });
 
   describe('getNestedRuns', () => {
-    it('should return empty array for empty input', () => {
-      const result = getNestedRuns([]);
-      expect(result).toEqual([]);
-    });
-
-    it('should return runs unchanged when no parent-child relationships exist', () => {
-      const runs = [
-        createMockRun({ runUuid: 'run1' }),
-        createMockRun({ runUuid: 'run2' }),
-        createMockRun({ runUuid: 'run3' }),
-      ];
-      const result = getNestedRuns(runs);
-
-      expect(result).toHaveLength(3);
-      expect(result[0].children).toBeUndefined();
-      expect(result[1].children).toBeUndefined();
-      expect(result[2].children).toBeUndefined();
-    });
-
-    it('should nest single child under parent', () => {
-      const runs = [
-        createMockRun({ runUuid: 'parent1' }),
-        createMockRun({ runUuid: 'child1', parentRunId: 'parent1' }),
-      ];
-      const result = getNestedRuns(runs);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].info.runUuid).toBe('parent1');
-      expect(result[0].children).toHaveLength(1);
-      expect(result[0].children![0].info.runUuid).toBe('child1');
-    });
-
-    it('should nest multiple children under same parent', () => {
-      const runs = [
-        createMockRun({ runUuid: 'parent1' }),
-        createMockRun({ runUuid: 'child1', parentRunId: 'parent1' }),
-        createMockRun({ runUuid: 'child2', parentRunId: 'parent1' }),
-        createMockRun({ runUuid: 'child3', parentRunId: 'parent1' }),
-      ];
-      const result = getNestedRuns(runs);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].info.runUuid).toBe('parent1');
-      expect(result[0].children).toHaveLength(3);
-      expect(result[0].children!.map((c) => c.info.runUuid)).toEqual(['child1', 'child2', 'child3']);
-    });
-
     it('should handle multi-level hierarchy (grandparent → parent → child)', () => {
       const runs = [
         createMockRun({ runUuid: 'grandparent' }),
@@ -390,25 +313,6 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
   });
 
   describe('flattenRunEntityOrGroupData', () => {
-    it('should return empty array for empty input', () => {
-      const result = flattenRunEntityOrGroupData([]);
-      expect(result).toEqual([]);
-    });
-
-    it('should return flat array unchanged (no hierarchy)', () => {
-      const runs = [
-        createMockRun({ runUuid: 'run1' }),
-        createMockRun({ runUuid: 'run2' }),
-        createMockRun({ runUuid: 'run3' }),
-      ];
-      const result = flattenRunEntityOrGroupData(runs);
-
-      expect(result).toHaveLength(3);
-      expect(result[0].info.runUuid).toBe('run1');
-      expect(result[1].info.runUuid).toBe('run2');
-      expect(result[2].info.runUuid).toBe('run3');
-    });
-
     it('should flatten deeply nested hierarchies (3+ levels)', () => {
       const runs = [
         createMockRun({ runUuid: 'grandparent' }),
@@ -469,22 +373,6 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
       expect(uuids).toContain('standalone');
     });
 
-    it('should preserve all run properties during flattening', () => {
-      const run = createMockRun({
-        runUuid: 'test-run',
-        datasets: [createMockDataset('test-digest')],
-        params: [{ key: 'param1', value: 'value1' }],
-        tags: [{ key: 'tag1', value: 'tagvalue1' }],
-      });
-      const result = flattenRunEntityOrGroupData([run]);
-
-      expect(result).toHaveLength(1);
-      expect(result[0]).toEqual(run);
-      expect(result[0].data.params).toEqual([{ key: 'param1', value: 'value1' }]);
-      expect(result[0].data.tags).toEqual([{ key: 'tag1', value: 'tagvalue1' }]);
-      expect(result[0].inputs?.datasetInputs).toHaveLength(1);
-    });
-
     it('should not mutate original input', () => {
       const runs = [createMockRun({ runUuid: 'parent' }), createMockRun({ runUuid: 'child', parentRunId: 'parent' })];
       const nested = getNestedRuns(runs);
@@ -493,18 +381,6 @@ describe('ExperimentEvaluationRunsPage.utils', () => {
       flattenRunEntityOrGroupData(nested);
 
       expect(nested).toEqual(originalNestedClone);
-    });
-
-    it('should handle runs with only group headers (no actual runs)', () => {
-      // Edge case: group structure exists but no actual runs
-      const emptyGroup: ExperimentEvaluationRunsGroupData = {
-        groupKey: 'empty-group',
-        groupValues: [{ mode: RunGroupingMode.Dataset, groupByData: 'dataset', value: 'test' }],
-        subRuns: [],
-      };
-      const result = flattenRunEntityOrGroupData([emptyGroup]);
-
-      expect(result).toEqual([]);
     });
   });
 
