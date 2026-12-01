@@ -371,13 +371,12 @@ jobs:
           MODEL: ${{ inputs.model || 'databricks-claude-sonnet-5-5' }}
           EFFORT: ${{ inputs.effort || 'high' }}
           SESSION_ID: ${{ steps.session.outputs.id }}
-          MLFLOW_ENABLE_TRACING: ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING }}
+          MLFLOW_ENABLE_TRACING: ${{ steps.telemetry.outcome == 'success' && 'true' || 'false' }}
           MLFLOW_TRACKING_URI: databricks
-          MLFLOW_EXPERIMENT_ID: ${{ secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID }}
           MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
-          DATABRICKS_HOST: ${{ secrets.NAILAOPUS_DATABRICKS_HOST }}
-          DATABRICKS_CLIENT_ID: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           OTEL_TRACES_EXPORTER: ${{ steps.telemetry.outcome == 'success' && 'otlp' || 'none' }}
@@ -405,7 +404,7 @@ jobs:
           trap 'echo "::$token::"' EXIT
           timeout --kill-after=10s 60m setsid bash -o pipefail -c '
             echo "$$" > "$RUNNER_TEMP/verify-agent.pgid"
-            uv run --no-project --exclude-newer P7D --python 3.12 --script "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/run_review.py" \
+            node "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/review.ts" \
               --trusted "$GITHUB_WORKSPACE/trusted" \
               --checkout "$GITHUB_WORKSPACE/pr" \
               --tmp-dir "$VERIFY_TMP_DIR" \
@@ -467,12 +466,7 @@ jobs:
     # Keep absolute media references from the review payload valid on this runner.
     env:
       VERIFY_TMP_DIR: /tmp/verify
-      MLFLOW_ASSESSMENTS_ENABLED: >-
-        ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING == 'true' &&
-            secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID != '' &&
-            secrets.NAILAOPUS_DATABRICKS_HOST != '' &&
-            secrets.NAILAOPUS_DATABRICKS_CLIENT_ID != '' &&
-            secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET != '' }}
+      MLFLOW_ASSESSMENTS_ENABLED: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION != '' }}
     steps:
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -544,13 +538,11 @@ jobs:
           env.MLFLOW_ASSESSMENTS_ENABLED == 'true' &&
           (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         env:
-          MLFLOW_ENABLE_TRACING: ${{ vars.NAILAOPUS_MLFLOW_ENABLE_TRACING }}
           MLFLOW_TRACKING_URI: databricks
-          MLFLOW_EXPERIMENT_ID: ${{ secrets.NAILAOPUS_MLFLOW_EXPERIMENT_ID }}
           MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
-          DATABRICKS_HOST: ${{ secrets.NAILAOPUS_DATABRICKS_HOST }}
-          DATABRICKS_CLIENT_ID: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.NAILAOPUS_DATABRICKS_CLIENT_SECRET }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
         run: |
           uv run --no-project --exclude-newer P7D --python 3.12 --script .claude/skills/review/scripts/assessments.py \
             --usage "$VERIFY_TMP_DIR/out/usage.json" \

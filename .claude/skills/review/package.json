@@ -12,6 +12,7 @@
     "@anthropic-ai/claude-code": ">=2.1.309 <3",
     "@mlflow/codex": ">=0.4.0 <1",
     "@mlflow/core": ">=0.4.0 <1",
-    "@openai/codex": ">=0.171.0 <1"
+    "@openai/codex": ">=0.171.0 <1",
+    "@opentelemetry/api": ">=1.9.0 <2"
   }
 }

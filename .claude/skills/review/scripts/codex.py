@@ -113,7 +113,7 @@ model = "{MODEL}"
 model_reasoning_effort = "high"
 model_provider = "mlflow_review_gateway"
 model_catalog_json = {json.dumps(str(args.model_catalog.resolve()))}
-developer_instructions = "Use static inspection only. Do not execute repository code or modify files."
+developer_instructions = "Use static inspection. Do not execute repository code or modify files."
 service_tier = "default"
 web_search = "disabled"
 approval_policy = "never"
@@ -194,6 +194,7 @@ def run(args: argparse.Namespace) -> None:
             out / "codex.json",
             "-",
         ]
+        transcript = out / "codex-rollout.jsonl"
         try:
             with (out / "codex-stream.jsonl").open("w") as stream:
                 subprocess.run(
@@ -209,7 +210,9 @@ def run(args: argparse.Namespace) -> None:
         finally:
             transcripts = list((home / "sessions").rglob("*.jsonl"))
             if len(transcripts) == 1:
-                shutil.copyfile(transcripts[0], out / "codex-rollout.jsonl")
+                transcript = out / "codex-session" / transcripts[0].relative_to(home)
+                transcript.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(transcripts[0], transcript)
         stream_events = [
             json.loads(line)
             for line in (out / "codex-stream.jsonl").read_text().splitlines()
@@ -224,9 +227,7 @@ def run(args: argparse.Namespace) -> None:
             (out / "codex.json").write_text(json.dumps(payload, indent=2) + "\n")
         try:
             events = [
-                json.loads(line)
-                for line in (out / "codex-rollout.jsonl").read_text().splitlines()
-                if line.strip()
+                json.loads(line) for line in transcript.read_text().splitlines() if line.strip()
             ]
             calls = [e["payload"]["usage"] for e in events if e["type"] == "token_usage_record"]
             if calls:
@@ -239,31 +240,16 @@ def run(args: argparse.Namespace) -> None:
                 )
         except Exception as error:
             usage["usage_error"] = str(error)
-        if os.environ.get("MLFLOW_ENABLE_TRACING") == "true":
-            # Run the official integration in the trusted parent, keeping tracking credentials
-            # out of the reviewer process. CODEX_HOME lets it find the original transcript.
-            try:
-                session_id = next(
-                    e["thread_id"] for e in stream_events if e["type"] == "thread.started"
-                )
-                notify = {
-                    "type": "agent-turn-complete",
-                    "thread-id": session_id,
-                    "input-messages": [PROMPT],
-                    "last-assistant-message": response,
-                }
-                result = subprocess.run(
-                    ["node", Path(__file__).with_name("trace_codex_review.ts")],
-                    input=json.dumps(notify),
-                    text=True,
-                    capture_output=True,
-                    check=True,
-                    env={**os.environ, "CODEX_HOME": str(home)},
-                    timeout=60,
-                )
-                usage.update(json.loads(result.stdout))
-            except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as error:
-                usage["trace_error"] = getattr(error, "stderr", None) or str(error)
+        session_id = next(e["thread_id"] for e in stream_events if e["type"] == "thread.started")
+        (out / "codex-notify.json").write_text(
+            json.dumps({
+                "type": "agent-turn-complete",
+                "thread-id": session_id,
+                "input-messages": [PROMPT],
+                "last-assistant-message": response,
+            })
+            + "\n"
+        )
         (out / "codex-usage.json").write_text(json.dumps(usage, indent=2) + "\n")
 
 
