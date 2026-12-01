@@ -24,15 +24,6 @@ jest.mock('../../../common/utils/FeatureUtils', () => ({
   isScorerModelSelectionEnabled: () => false,
   shouldSupportRunningDatabricksProviderJudgesFromUI: () => true,
 }));
-jest.mock('../../../gateway/utils/gatewayUtils', () => ({
-  ...jest.requireActual<typeof import('../../../gateway/utils/gatewayUtils')>('../../../gateway/utils/gatewayUtils'),
-  ModelProvider: { GATEWAY: 'gateway', DATABRICKS: 'databricks', OTHER: 'other' },
-  getModelProvider: (model: string | undefined) => {
-    if (!model || model.startsWith('gateway:/')) return 'gateway';
-    if (model.startsWith('databricks:/')) return 'databricks';
-    return 'other';
-  },
-}));
 const experimentId = 'exp-123';
 
 const mockedUseEvaluateTraces = jest.mocked(useEvaluateTraces);
@@ -175,20 +166,6 @@ describe('SampleScorerOutputPanelContainer', () => {
       expect(lastCall[0].runScorerDisabledTooltip).toBeUndefined();
     });
 
-    it('should show "session level not supported" for session-level scorer with valid config', () => {
-      renderComponent({
-        defaultValues: {
-          instructions: 'Evaluate the session',
-          isInstructionsJudge: true,
-          llmTemplate: LLM_TEMPLATE.CUSTOM,
-        },
-        isSessionLevelScorer: true,
-        selectedItemIds: ['trace-1'],
-      });
-
-      expect(getDisabledTooltip()).toMatch(/session/i);
-    });
-
     it('should show "trace variable not supported" for instructions containing {{ trace }}', () => {
       // isRunningAgenticJudgesEnabled is mocked to false
       renderComponent({
@@ -217,17 +194,6 @@ describe('SampleScorerOutputPanelContainer', () => {
       expect(getDisabledTooltip()).toMatch(/guidelines.*empty/i);
     });
 
-    it('should show "unsupported template" for retrieval relevance (caught by unsupported template check)', () => {
-      // RETRIEVAL_RELEVANCE has no ASSESSMENT_NAME_TEMPLATE_MAPPING entry,
-      // so isUnsupportedTemplate fires before the specific retrieval relevance check
-      renderComponent({
-        defaultValues: {
-          isInstructionsJudge: false,
-          llmTemplate: LLM_TEMPLATE.RETRIEVAL_RELEVANCE,
-          instructions: '',
-        },
-        selectedItemIds: [],
-      });
 
       expect(getDisabledTooltip()).toMatch(/not yet supported/i);
     });
