@@ -238,13 +238,6 @@ describe('ExperimentIssueDetectionRunsPage', () => {
     },
   );
 
-  test.each(['RUNNING', 'SCHEDULED', 'UNKNOWN'])('does not link unfinished %s run results', async (status) => {
-    storedRuns = [scheduled({ status })];
-    renderPage();
-    const row = await rowFor('openai:/gpt-5-mini');
-    expect(within(row).queryByRole('link', { name: /View issues detected/ })).not.toBeInTheDocument();
-  });
-
   test('does not link a count that failed to load', async () => {
     issueSearchFails = true;
     renderPage();

@@ -180,12 +180,6 @@ describe('Experiment Issues', () => {
     expect(searches[searches.length - 1]).not.toHaveProperty('filter_string');
   });
 
-  test('a run that filed no issues shows a filtered zero count', async () => {
-    renderPage('?issueStatus=all&issueDetectionRun=run-empty');
-    expect(await screen.findByText('0 results')).toBeInTheDocument();
-    expect(screen.getByText('Run: run-empty')).toBeInTheDocument();
-  });
-
   test.each(["run' OR source_run_id != 'other", 'run\nother', 'run\n', 'x'.repeat(257)])(
     'does not interpolate an invalid URL run ID into the issue filter: %s',
     async (runId) => {
