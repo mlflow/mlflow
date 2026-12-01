@@ -8,6 +8,7 @@ from click.testing import CliRunner
 from mlflow.cli.traces import commands
 from mlflow.entities import (
     AssessmentSourceType,
+    Expectation,
     MlflowExperimentLocation,
     Trace,
     TraceData,
@@ -69,6 +70,49 @@ def test_get_command_params():
     param_names = [p.name for p in get_cmd.params]
     assert "trace_id" in param_names
     assert "extract_fields" in param_names
+
+
+def test_update_assessment_keeps_expectation_type(runner):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.get_assessment.return_value = Expectation(name="answer", value="Paris")
+        result = runner.invoke(
+            commands,
+            [
+                "update-assessment",
+                "--trace-id",
+                "tr-1",
+                "--assessment-id",
+                "a-1",
+                "--value",
+                "Lyon",
+            ],
+        )
+
+    assert result.exit_code == 0
+    updated = client.return_value.update_assessment.call_args.args[2]
+    assert isinstance(updated, Expectation)
+    assert updated.value == "Lyon"
+
+
+def test_update_assessment_rejects_rationale_for_expectation(runner):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.get_assessment.return_value = Expectation(name="answer", value="Paris")
+        result = runner.invoke(
+            commands,
+            [
+                "update-assessment",
+                "--trace-id",
+                "tr-1",
+                "--assessment-id",
+                "a-1",
+                "--rationale",
+                "x",
+            ],
+        )
+
+    assert result.exit_code == 2
+    assert "--rationale is not supported" in result.output
+    client.return_value.update_assessment.assert_not_called()
 
 
 def test_assessment_source_type_choices():
