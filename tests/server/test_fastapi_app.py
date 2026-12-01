@@ -75,6 +75,8 @@ _NATIVE_ROUTER_PROBES = (
     ("POST", "/gateway/mlflow/v1/chat/completions"),
     ("GET", "/ajax-api/3.0/mlflow/assistant/config"),
     ("POST", "/ajax-api/3.0/mlflow/skills"),
+    ("POST", "/ajax-api/3.0/mlflow/agent-plugins/import"),
+    ("POST", "/api/3.0/mlflow/agent-plugins/import"),
 )
 
 

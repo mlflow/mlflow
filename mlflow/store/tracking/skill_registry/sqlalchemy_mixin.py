@@ -25,6 +25,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import NOT_SET, SEARCH_MAX_RESULTS_DEFAULT
+from mlflow.store.tracking.agent_plugin_import import import_agent_plugin
 from mlflow.store.tracking.agent_plugin_validation import prepare_agent_plugin_version
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
@@ -289,6 +290,39 @@ class SqlAlchemySkillRegistryMixin:
                 .to_mlflow_entity()
             )
 
+    def import_agent_plugin(
+        self,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        member_skills: list[dict[str, Any]] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source_type: str | None = None,
+        source: str | None = None,
+        ref: str | None = None,
+        subpath: str | None = None,
+        status: SkillStatus | str = SkillStatus.ACTIVE,
+        status_reason: str | None = None,
+        created_by: str | None = None,
+    ):
+        return import_agent_plugin(
+            self,
+            name=name,
+            organization=organization,
+            version=version,
+            plugin_json=plugin_json,
+            member_skills=member_skills,
+            mcp_servers=mcp_servers,
+            source_type=source_type,
+            source=source,
+            ref=ref,
+            subpath=subpath,
+            status=status,
+            status_reason=status_reason,
+            created_by=created_by,
+        )
+
     def create_agent_plugin_version(
         self,
         name: str,
@@ -341,83 +375,9 @@ class SqlAlchemySkillRegistryMixin:
                 skills=skills,
                 mcp_servers=mcp_servers,
             )
-            source_fields = (
-                {
-                    "source_type": prepared.source.source_type.value,
-                    "source": prepared.source.source,
-                    "ref": prepared.source.ref,
-                    "subpath": prepared.source.subpath,
-                }
-                if prepared.source is not None
-                else {"source_type": SkillSourceType.ASSEMBLED.value}
+            plugin_version = self._persist_agent_plugin_version(
+                session, plugin, prepared, parsed_status.value, status_reason, created_by, now
             )
-            plugin_version = self._with_workspace_field(
-                SqlAgentPluginVersion(
-                    workspace=workspace,
-                    organization=organization,
-                    name=name,
-                    version=prepared.version,
-                    plugin_json=prepared.plugin_json,
-                    search_text=build_skill_search_text(name=name),
-                    status=parsed_status.value,
-                    status_reason=status_reason,
-                    created_by=created_by,
-                    last_updated_by=created_by,
-                    created_at=now,
-                    last_updated_at=now,
-                    plugin=plugin,
-                    **source_fields,
-                )
-            )
-            session.add(plugin_version)
-            for skill_uri in prepared.skills:
-                parsed_skill = parse_skill_uri(skill_uri)
-                session.add(
-                    SqlAgentPluginVersionMember(
-                        plugin_workspace=workspace,
-                        plugin_organization=organization,
-                        plugin_name=name,
-                        plugin_version=prepared.version,
-                        member_name=parsed_skill.name,
-                        member_organization=parsed_skill.organization,
-                        member_version=parsed_skill.version,
-                        plugin_version_rel=plugin_version,
-                    )
-                )
-            for member_name, endpoint in prepared.mcp_servers.items():
-                endpoint_id = endpoint.id or f"ae-{uuid.uuid4().hex}"
-                if endpoint.id is None:
-                    session.add(
-                        SqlMCPAccessEndpoint(
-                            id=endpoint_id,
-                            workspace=workspace,
-                            server_name=endpoint.server_name,
-                            server_version=endpoint.server_version,
-                            server_alias=endpoint.server_alias,
-                            url=endpoint.url,
-                            transport_type=(
-                                endpoint.transport_type.value
-                                if endpoint.transport_type is not None
-                                else None
-                            ),
-                            created_by=created_by,
-                            last_updated_by=created_by,
-                            created_at=now,
-                            last_updated_at=now,
-                            client_config=endpoint.client_config,
-                        )
-                    )
-                session.add(
-                    SqlAgentPluginVersionMCPMember(
-                        plugin_workspace=workspace,
-                        plugin_organization=organization,
-                        plugin_name=name,
-                        plugin_version=prepared.version,
-                        member_name=member_name,
-                        access_endpoint_id=endpoint_id,
-                        plugin_version_rel=plugin_version,
-                    )
-                )
             try:
                 session.flush()
             except IntegrityError as e:
@@ -450,6 +410,91 @@ class SqlAlchemySkillRegistryMixin:
                     error_code=RESOURCE_CONFLICT,
                 ) from e
             return plugin_version.to_mlflow_entity()
+
+    def _persist_agent_plugin_version(
+        self, session, plugin, prepared, status, status_reason, created_by, now
+    ):
+        workspace = plugin.workspace
+        name = plugin.name
+        organization = plugin.organization
+        source_fields = (
+            {
+                "source_type": prepared.source.source_type.value,
+                "source": prepared.source.source,
+                "ref": prepared.source.ref,
+                "subpath": prepared.source.subpath,
+            }
+            if prepared.source is not None
+            else {"source_type": SkillSourceType.ASSEMBLED.value}
+        )
+        plugin_version = self._with_workspace_field(
+            SqlAgentPluginVersion(
+                workspace=workspace,
+                organization=organization,
+                name=name,
+                version=prepared.version,
+                plugin_json=prepared.plugin_json,
+                search_text=build_skill_search_text(name=name),
+                status=status,
+                status_reason=status_reason,
+                created_by=created_by,
+                last_updated_by=created_by,
+                created_at=now,
+                last_updated_at=now,
+                plugin=plugin,
+                **source_fields,
+            )
+        )
+        session.add(plugin_version)
+        for skill_uri in prepared.skills:
+            parsed_skill = parse_skill_uri(skill_uri)
+            session.add(
+                SqlAgentPluginVersionMember(
+                    plugin_workspace=workspace,
+                    plugin_organization=organization,
+                    plugin_name=name,
+                    plugin_version=prepared.version,
+                    member_name=parsed_skill.name,
+                    member_organization=parsed_skill.organization,
+                    member_version=parsed_skill.version,
+                    plugin_version_rel=plugin_version,
+                )
+            )
+        for member_name, endpoint in prepared.mcp_servers.items():
+            endpoint_id = endpoint.id or f"ae-{uuid.uuid4().hex}"
+            if endpoint.id is None:
+                session.add(
+                    SqlMCPAccessEndpoint(
+                        id=endpoint_id,
+                        workspace=workspace,
+                        server_name=endpoint.server_name,
+                        server_version=endpoint.server_version,
+                        server_alias=endpoint.server_alias,
+                        url=endpoint.url,
+                        transport_type=(
+                            endpoint.transport_type.value
+                            if endpoint.transport_type is not None
+                            else None
+                        ),
+                        created_by=created_by,
+                        last_updated_by=created_by,
+                        created_at=now,
+                        last_updated_at=now,
+                        client_config=endpoint.client_config,
+                    )
+                )
+            session.add(
+                SqlAgentPluginVersionMCPMember(
+                    plugin_workspace=workspace,
+                    plugin_organization=organization,
+                    plugin_name=name,
+                    plugin_version=prepared.version,
+                    member_name=member_name,
+                    access_endpoint_id=endpoint_id,
+                    plugin_version_rel=plugin_version,
+                )
+            )
+        return plugin_version
 
     def get_agent_plugin_version(self, name: str, version: str, organization: str = ""):
         self._validate_agent_plugin_identity(name, organization)

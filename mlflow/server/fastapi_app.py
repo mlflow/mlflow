@@ -31,6 +31,11 @@ from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATE
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, ErrorCode
 from mlflow.server import app as flask_app
+from mlflow.server.agent_plugin_api import (
+    agent_plugin_router,
+    get_agent_plugin_api_route_prefixes,
+    is_agent_plugin_api_path,
+)
 from mlflow.server.artifact_router import artifact_router
 from mlflow.server.artifact_transfer import reject_proxied_artifact_upload
 from mlflow.server.asgi_utils import get_routed_asgi_path
@@ -228,7 +233,7 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
         if is_mcp_server_api_path(path):
             exc = scoped_mcp_search_limit_error(request, exc)
             return mlflow_exception_response(exc, handler_name="mcp_mlflow_exception_handler")
-        if is_skill_registry_api_path(path):
+        if is_skill_registry_api_path(path) or is_agent_plugin_api_path(path):
             return mlflow_exception_response(exc, handler_name="skills_mlflow_exception_handler")
         if original_mlflow_exception_handler is not None:
             response = original_mlflow_exception_handler(request, exc)
@@ -242,7 +247,11 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
         request: Request, exc: RequestValidationError
     ):
         path = get_routed_asgi_path(request)
-        if is_mcp_server_api_path(path) or is_skill_registry_api_path(path):
+        if (
+            is_mcp_server_api_path(path)
+            or is_skill_registry_api_path(path)
+            or is_agent_plugin_api_path(path)
+        ):
             return _request_validation_error_response(exc)
         if is_missing_experiment_id_header_error(path, exc.errors()):
             log_missing_experiment_id_header()
@@ -251,7 +260,7 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
     @fastapi_app.exception_handler(HTTPException)
     async def registry_http_exception_handler(request: Request, exc: HTTPException):
         path = get_routed_asgi_path(request)
-        if is_skill_registry_api_path(path):
+        if is_skill_registry_api_path(path) or is_agent_plugin_api_path(path):
             return JSONResponse(
                 status_code=exc.status_code,
                 content={
@@ -423,6 +432,8 @@ def create_fastapi_app(flask_app: Flask = flask_app):
         fastapi_app.include_router(mcp_server_router, prefix=route_prefix)
     for route_prefix in get_skill_registry_api_route_prefixes():
         fastapi_app.include_router(skill_registry_router, prefix=route_prefix)
+    for route_prefix in get_agent_plugin_api_route_prefixes():
+        fastapi_app.include_router(agent_plugin_router, prefix=route_prefix)
 
     fastapi_app.include_router(server_info_router, prefix=static_prefix)
 

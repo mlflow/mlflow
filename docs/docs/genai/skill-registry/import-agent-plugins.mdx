@@ -1,0 +1,90 @@
+---
+title: Import Agent Plugins through REST
+description: Register a packaged Agent Plugin and its new Skill versions in one transaction.
+---
+
+# Import Agent Plugins through REST
+
+`POST /api/3.0/mlflow/agent-plugins/import` registers a client-prepared package. The same route is available under `/ajax-api/3.0/mlflow/agent-plugins/import`. Both honor the server's static prefix and request workspace.
+
+The server creates the plugin version, fresh integer versions for its Skills, new inline MCP access endpoints, and memberships in one registry transaction. A failure rolls back these records together. The response contains `plugin_version` and `member_skill_versions`, including allocated versions and endpoint IDs, so clients can use the result without follow-up reads.
+
+## External packages
+
+Fetch and inspect Git, OCI, or ZIP content on the client, then submit its canonical manifest and discovered members as JSON. The registry server validates the metadata without fetching the external source.
+
+```json
+{
+  "plugin_json": {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "name": "review-tools",
+    "version": "1.0.0"
+  },
+  "organization": "acme",
+  "source_type": "git",
+  "source": "https://github.com/acme/review-tools.git",
+  "ref": "v1.0.0",
+  "member_skills": [
+    {
+      "name": "code-review",
+      "subpath": "skills/code-review",
+      "description": "Review code changes"
+    }
+  ],
+  "mcp_servers": {
+    "search": {
+      "client_config": {
+        "type": "streamable-http",
+        "url": "https://tools.example.com/mcp"
+      }
+    }
+  }
+}
+```
+
+An explicit `source_type` may be `git`, `oci`, or `zip`; omission enables inference. Only Git accepts `ref`. The optional package `subpath` selects the plugin within the source. Each member's `subpath` is relative to that package; the stored Skill source combines both paths. A member may also supply a lowercase SHA-256 `digest`.
+
+The request or manifest must supply a version. Versions are normalized to SemVer and must agree when both are present. Importing an existing plugin version fails. Skill names must be unique in the package. A Skill name already owned outside this plugin's history in the same organization and workspace rejects the entire import.
+
+The atomic import operation can create a new version under an existing plugin parent. Each submitted Skill description replaces its parent description; an omitted or null description clears it, and search text is rebuilt from the resulting name and description. Previous Skill versions and plugin memberships remain unchanged. Higher-level predecessor selection and membership-evolution workflows are handled by re-import.
+
+To reuse an existing MCP endpoint, submit only `{"endpoint_id": "ae-..."}` for that member. Import reads its current configuration without modifying it. Every inline configuration receives a new endpoint ID, even when another endpoint has identical configuration. Returned MCP members contain only `endpoint_id`, for both reused and newly created endpoints. The standalone MCP access endpoint resource and Python endpoint entities continue to use `id`.
+
+Remote endpoints also accept the existing `url` and `transport_type` fields. If supplied alongside `client_config`, they must agree. An optional `server_name` associates the endpoint with an MCP server; `server_version` (a string) and `server_alias` are mutually exclusive selectors that require this association.
+
+Clients discover root `mcp.json` entries and apply caller overrides before submitting `mcp_servers`. Overrides may replace discovered configurations with new configurations or existing endpoint IDs, and may add members. The server validates the resulting submission without requiring it to equal the packaged file.
+
+## Local packages
+
+Send `multipart/form-data` with exactly two parts:
+
+- `metadata`: the import JSON, with `source`, `source_type`, `ref`, and `subpath` omitted or null.
+- `content`: a gzip-compressed tar archive rooted at the package directory.
+
+The server requires artifact serving, validates archive paths and sizes, checks member `SKILL.md` metadata and supplied digests against the content, and stores the package under a unique `agent-plugins/` artifact path before committing the registry transaction. Every member records this complete package URI plus its own subpath. Supporting files remain in the package even when they are not registered members. Packages with no Skills or no members are supported.
+
+For uploads and existing artifact packages, the server computes and persists a digest for every Skill, even when the client omits it. A supplied digest must match. Independently pulling the Skill verifies that digest against the downloaded content.
+
+A root `plugin.json` declaring an Agent Plugins schema must match the submitted manifest after version normalization, including when it uses a newer schema version. A root manifest explicitly declaring another schema does not override the client-prepared manifest selected by the Claude Code or generic adapter. When a schema-less `plugin.json` declares a name or version, those identity fields must still match the submitted plugin; adapters may synthesize fields absent from that file.
+
+Agent Plugins schema detection recognizes HTTP and HTTPS URLs, case variations in the hostname, and an empty trailing `#`. The submitted schema identifier is preserved. A nonempty fragment is rejected for an Agent Plugins schema because the manifest must identify the root schema.
+
+Upload limits use `MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE`, shared with standalone Skill uploads. Symbolic links, hard links, special files, and paths escaping the package are rejected.
+
+## Existing MLflow artifact packages
+
+Submit JSON with a canonical, workspace-relative `mlflow-artifacts:/path/to/package` source and omit `source_type`. An optional package `subpath` selects a directory inside it. Artifact serving must be enabled. The server verifies that the package exists in the current workspace and that its member paths, metadata, and supplied digests match, without uploading another copy.
+
+This endpoint accepts package directories addressed through `mlflow-artifacts:/`. It does not accept `runs:/`, `models:/`, encoded path spellings, explicit `workspaces/` prefixes, or standalone `skills/` upload trees. Resolve other locators to a suitable workspace-relative package URI before submitting them. Referencing a package does not transfer ownership of its artifacts.
+
+For registry-owned uploads, `source` must identify exactly `mlflow-artifacts:/agent-plugins/[@<organization>/]<name>/<token>`, where the token is the server-generated 32-character lowercase hexadecimal upload identifier. Select an inner directory with `subpath`; ancestor and descendant source URIs are rejected. This keeps plugin and Skill references on the same upload root for final-reference retention. External package paths such as `mlflow-artifacts:/external/package` remain supported.
+
+## Authorization availability
+
+Agent Plugin authorization and creator grants are pending [RHAI-57320](https://redhat.atlassian.net/browse/RHAI-57320). With basic auth enabled, import is explicitly disabled: unauthenticated requests receive HTTP 401, and authenticated requests receive HTTP 403, including for administrators. This applies to both JSON and multipart imports and both API prefixes, regardless of `MLFLOW_BASIC_AUTH_FAIL_CLOSED`. Permission-aware import will become available when the full authorization and grant workflow is implemented.
+
+## Status and failures
+
+Creation accepts `active` (the default) or `draft`. Only `draft` may carry `status_reason`. The status and reason apply to the plugin version and every newly created Skill version. Audit fields are set by the server and cannot be supplied in metadata.
+
+Partial uploads and uploads rejected before a registry commit are cleaned up best-effort. If a failure leaves the commit outcome uncertain, the server retains the bytes so a committed version remains usable. Failures when importing an existing artifact reference never delete the referenced content.

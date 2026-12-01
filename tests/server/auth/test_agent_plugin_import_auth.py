@@ -1,0 +1,76 @@
+import json
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from mlflow.server import STATIC_PREFIX_ENV_VAR, agent_plugin_api, auth
+from mlflow.server.agent_plugin_api import (
+    agent_plugin_router,
+    get_agent_plugin_api_route_prefixes,
+)
+
+
+@pytest.fixture(params=["", "/mlflow"])
+def static_prefix(request, monkeypatch):
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, request.param)
+    return request.param
+
+
+@pytest.fixture
+def client(static_prefix, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "false")
+    app = FastAPI()
+    for prefix in get_agent_plugin_api_route_prefixes():
+        app.include_router(agent_plugin_router, prefix=prefix)
+    auth.add_fastapi_permission_middleware(app)
+    with TestClient(app) as result:
+        yield result
+
+
+@pytest.mark.parametrize("prefix", ["api", "ajax-api"])
+@pytest.mark.parametrize("fail_closed", ["true", "false"])
+@pytest.mark.parametrize("identity", ["anonymous", "user", "admin"])
+@pytest.mark.parametrize("multipart", [False, True])
+def test_import_is_blocked_until_authorization_is_implemented(
+    client, static_prefix, monkeypatch, prefix, fail_closed, identity, multipart
+):
+    monkeypatch.setenv("MLFLOW_BASIC_AUTH_FAIL_CLOSED", fail_closed)
+    user = (
+        None
+        if identity == "anonymous"
+        else SimpleNamespace(id=1, username="alice", is_admin=identity == "admin")
+    )
+    metadata = {
+        "plugin_json": {
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "plugin",
+            "version": "1.0.0",
+        }
+    }
+    payload = (
+        {
+            "files": {
+                "metadata": (None, json.dumps(metadata)),
+                "content": ("plugin.tar.gz", b"must not be inspected", "application/gzip"),
+            }
+        }
+        if multipart
+        else {"json": metadata | {"source": "https://example.com/plugin.git"}}
+    )
+    with (
+        mock.patch.object(auth, "authenticate_fastapi_request_user", return_value=user) as login,
+        mock.patch.object(agent_plugin_api, "import_plugin") as import_plugin,
+    ):
+        response = client.post(
+            f"{static_prefix}/{prefix}/3.0/mlflow/agent-plugins/import", **payload
+        )
+        login.assert_called_once()
+        import_plugin.assert_not_called()
+    assert response.status_code == (401 if identity == "anonymous" else 403)
+    if identity == "anonymous":
+        assert response.headers["www-authenticate"] == 'Basic realm="mlflow"'
+    else:
+        assert response.text == "Permission denied"
