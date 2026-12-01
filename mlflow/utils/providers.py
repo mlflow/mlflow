@@ -395,9 +395,10 @@ def cost_per_token(
             cache-creation rate otherwise; the remaining cache-creation tokens use the standard
             (5-minute) rate. A single request may mix both TTLs.
 
-        vertex_location: Vertex AI endpoint location. A known non-global location (including
-            multi-region endpoints such as ``eu``) applies the model's regional endpoint uplift
-            to all token costs. Unknown locations retain the base price.
+        vertex_location: Vertex AI endpoint location. None, an empty string, and ``global``
+            (case-insensitive) retain the base price. Every other non-empty string applies
+            the model's regional endpoint uplift to all token costs, including multi-region
+            endpoints such as ``eu``. Location names are not validated.
 
     Returns:
         A tuple of (input_cost, output_cost) in USD, or None if the model is not found.

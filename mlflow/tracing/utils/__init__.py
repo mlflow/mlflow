@@ -33,6 +33,7 @@ from mlflow.tracing.constant import (
 )
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
 from mlflow.utils.providers import _cost_per_token_from_custom_catalog, _lookup_model_info
+from mlflow.utils.providers import cost_per_token as builtin_cost_per_token
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 _logger = logging.getLogger(__name__)
@@ -454,8 +455,7 @@ def calculate_cost_by_model_and_token_usage(
         import litellm
         from litellm import cost_per_token
     except ImportError:
-        from mlflow.utils.providers import cost_per_token
-
+        cost_per_token = builtin_cost_per_token
         litellm = None
         cache_kwargs = builtin_cache_kwargs
 

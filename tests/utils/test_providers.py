@@ -753,7 +753,7 @@ def test_fetch_remote_provider_supports_file_url(tmp_path, monkeypatch):
     assert "test-model" in result
 
 
-@pytest.mark.parametrize("location", [None, "", "global", "GLOBAL", "eu", "europe-west4"])
+@pytest.mark.parametrize("location", [None, "", "global", "GLOBAL", "eu", "europe-west4", "bogus"])
 @pytest.mark.parametrize("multiplier", [None, 1.1])
 def test_cost_per_token_regional_uplift(location, multiplier):
     pricing = {
@@ -780,7 +780,7 @@ def test_cost_per_token_regional_uplift(location, multiplier):
             vertex_location=location,
         )
     lookup_model_info.assert_called_once_with("gemini-test", None)
-    uplift = multiplier if location in ("eu", "europe-west4") and multiplier else 1.0
+    uplift = multiplier if location in ("eu", "europe-west4", "bogus") and multiplier else 1.0
     assert input_cost == pytest.approx((700e-6 + 200 * 0.1e-6 + 60 * 3e-6 + 40 * 4e-6) * uplift)
     assert output_cost == pytest.approx(0.001 * uplift)
 
@@ -790,5 +790,53 @@ def test_bundled_gemini_regional_uplift(monkeypatch):
     base = cost_per_token("gemini-3.5-flash", 1000, 500, custom_llm_provider="vertex_ai")
     regional = cost_per_token(
         "gemini-3.5-flash", 1000, 500, custom_llm_provider="vertex_ai", vertex_location="eu"
+    )
+    assert regional == pytest.approx(tuple(cost * 1.1 for cost in base))
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-1@default",
+        "claude-fable-5-2",
+        "claude-fable-5-2@default",
+        "claude-fable-5@default",
+        "claude-haiku-4-5",
+        "claude-haiku-4-5@20251001",
+        "claude-haiku-5-5",
+        "claude-haiku-5-5@default",
+        "claude-mythos-5-2",
+        "claude-mythos-5-2@default",
+        "claude-opus-4-5",
+        "claude-opus-4-5@20251101",
+        "claude-opus-4-6",
+        "claude-opus-4-6@default",
+        "claude-opus-4-7",
+        "claude-opus-4-7@default",
+        "claude-opus-4-8",
+        "claude-opus-4-8@default",
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-opus-5-5@default",
+        "claude-opus-5@default",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-5@20250929",
+        "claude-sonnet-4-6",
+        "claude-sonnet-4-6@default",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-5@default",
+        "claude-sonnet-5@default",
+    ],
+)
+def test_bundled_vertex_claude_regional_uplift(model, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    info = _load_bundled_provider("vertex_ai")[model]
+    assert info["regional_endpoint_uplift_multiplier"] == 1.1
+    base = cost_per_token(model, 1000, 500, custom_llm_provider="vertex_ai")
+    regional = cost_per_token(
+        model, 1000, 500, custom_llm_provider="vertex_ai", vertex_location="us-east5"
     )
     assert regional == pytest.approx(tuple(cost * 1.1 for cost in base))
