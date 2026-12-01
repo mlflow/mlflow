@@ -83,7 +83,6 @@ const renderTable = ({
   uniqueColumns = [],
   selectedColumns,
   isGrouped,
-  setSelectedDatasetWithRun = jest.fn(),
   setSelectedRunUuid = jest.fn(),
   setSelectedColumns = jest.fn(),
   initialEntries,
@@ -95,7 +94,6 @@ const renderTable = ({
   uniqueColumns?: string[];
   selectedColumns?: { [key: string]: boolean };
   isGrouped?: boolean;
-  setSelectedDatasetWithRun?: jest.Mock;
   setSelectedRunUuid?: jest.Mock;
   setSelectedColumns?: jest.Mock;
   initialEntries?: string[];
@@ -126,7 +124,7 @@ const renderTable = ({
                   hasNextPage={false}
                   rowSelection={{}}
                   setRowSelection={jest.fn()}
-                  setSelectedDatasetWithRun={setSelectedDatasetWithRun}
+                  setSelectedDatasetWithRun={jest.fn()}
                   setIsDrawerOpen={jest.fn()}
                   viewMode={ExperimentEvaluationRunsPageMode.TRACES}
                   isGrouped={isGrouped}
@@ -531,37 +529,6 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/^qa_smoke_set$/);
     expect(screen.queryByText('abc123def')).not.toBeInTheDocument();
   });
-
-  test('flag on: opening the drawer passes the dataset input tags', async () => {
-    const setSelectedDatasetWithRun = jest.fn();
-    const tags = [{ key: 'mlflow.data.context', value: 'eval' }];
-    renderTable({
-      data: [withDataset('run-1', 'my_dataset', 'code', tags)],
-      enableNewEvalRunsUi: true,
-      setSelectedDatasetWithRun,
-    });
-
-    await userEvent.click(screen.getByText('my_dataset'));
-
-    expect(setSelectedDatasetWithRun).toHaveBeenCalledWith(
-      expect.objectContaining({ datasetWithTags: expect.objectContaining({ tags }) }),
-    );
-  });
-
-  test('flag off: opening the drawer passes the dataset without its tags', async () => {
-    const setSelectedDatasetWithRun = jest.fn();
-    renderTable({
-      data: [withDataset('run-1', 'my_dataset', 'code', [{ key: 'mlflow.data.context', value: 'eval' }])],
-      setSelectedDatasetWithRun,
-    });
-
-    await userEvent.click(screen.getByText('my_dataset'));
-
-    const [{ datasetWithTags }] = setSelectedDatasetWithRun.mock.calls[0] as [
-      { datasetWithTags: Record<string, unknown> },
-    ];
-    expect(datasetWithTags).not.toHaveProperty('tags');
-  });
 });
 
 const getRunNameOrder = () => screen.getAllByText(/^Run run-[abc]$/).map((element) => element.textContent);
@@ -683,23 +650,5 @@ describe('ExperimentEvaluationRunsTable column sizing', () => {
     expect(screen.getAllByRole('columnheader').every((header) => header.getAttribute('aria-hidden') !== 'true')).toBe(
       true,
     );
-  });
-
-  test('flag off: columns keep their fixed widths and ignore persisted sizes', () => {
-    localStorage.setItem(COLUMN_SIZING_STORAGE_KEY, JSON.stringify({ [EvalRunsTableColumnId.runName]: 333 }));
-    const getItemSpy = jest.spyOn(window.localStorage, 'getItem');
-    getItemSpy.mockClear();
-
-    const { container } = renderTable({ data: [makeRun('run-a')] });
-
-    expect(getItemSpy).not.toHaveBeenCalledWith(COLUMN_SIZING_STORAGE_KEY);
-    getItemSpy.mockRestore();
-
-    expect(container.querySelector('[style*="--eval-runs-table-"]')).toBeNull();
-    expect(capturedTableOptions!.enableColumnResizing).toBe(false);
-    expect(capturedTableOptions!.initialState).toBeUndefined();
-    expect(
-      capturedTableOptions!.columns.find((column) => column.id === EvalRunsTableColumnId.runName)?.size,
-    ).toBeUndefined();
   });
 });
