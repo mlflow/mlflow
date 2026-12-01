@@ -13683,3 +13683,116 @@ def test_issue_handlers_accept_int64_timestamps_and_omitted_optional_fields(oper
         else:
             assert method.call_args.kwargs["last_seen_timestamp"] == int(timestamp)
         assert "metadata" not in method.call_args.kwargs
+
+
+def _memalign_scorer_json(episodic_trace_ids):
+    return json.dumps({
+        "name": "memalign_judge",
+        "memory_augmented_judge_data": {
+            "base_judge": {
+                "name": "memalign_judge",
+                "instructions_judge_pydantic_data": {
+                    "instructions": "Rate {{ outputs }}",
+                    "model": "openai:/gpt-4",
+                },
+            },
+            "episodic_trace_ids": episodic_trace_ids,
+            "semantic_memory": [],
+        },
+    })
+
+
+def _trace_infos_by_experiment(trace_ids):
+    return [
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=EntityTraceLocation.from_experiment_id(
+                "exp-123" if trace_id.startswith("own") else "exp-999"
+            ),
+            request_time=1234567890,
+            state=TraceState.OK,
+        )
+        for trace_id in trace_ids
+    ]
+
+
+def test_invoke_scorer_rejects_episodic_traces_from_other_experiments(mock_tracking_store):
+    mock_tracking_store.batch_get_trace_infos.side_effect = _trace_infos_by_experiment
+
+    with mock.patch("mlflow.server.jobs.submit_job") as mock_submit, app.test_client() as c:
+        response = c.post(
+            "/ajax-api/3.0/mlflow/scorer/invoke",
+            json={
+                "experiment_id": "exp-123",
+                "serialized_scorer": _memalign_scorer_json(["own-trace-2", "victim-trace"]),
+                "trace_ids": ["own-trace-1"],
+            },
+        )
+
+    assert response.status_code == 403
+    assert response.get_json()["message"] == "Not all requested traces could be accessed."
+    mock_tracking_store.batch_get_trace_infos.assert_called_once_with([
+        "own-trace-2",
+        "victim-trace",
+    ])
+    mock_submit.assert_not_called()
+
+
+def test_invoke_scorer_rejects_registered_scorer_with_foreign_episodic_traces(
+    mock_tracking_store,
+):
+    mock_tracking_store.batch_get_trace_infos.side_effect = _trace_infos_by_experiment
+    registered = mock.MagicMock()
+    registered._serialized_scorer = _memalign_scorer_json(["victim-trace"])
+    registered.scorer_version = 1
+
+    with (
+        mock.patch(
+            "mlflow.server.handlers._get_registered_scorer", return_value=registered
+        ) as mock_get_registered_scorer,
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit,
+        app.test_client() as c,
+    ):
+        response = c.post(
+            "/ajax-api/3.0/mlflow/scorer/invoke",
+            json={
+                "experiment_id": "exp-123",
+                "serialized_scorer": _memalign_scorer_json([]),
+                "scorer_name": "memalign_judge",
+                "scorer_version": 1,
+                "trace_ids": ["own-trace-1"],
+            },
+        )
+
+    assert response.status_code == 403
+    mock_get_registered_scorer.assert_called_once_with(
+        mock_tracking_store, "exp-123", "memalign_judge", 1
+    )
+    mock_submit.assert_not_called()
+
+
+def test_invoke_genai_evaluate_handler_rejects_episodic_traces_from_other_experiments(
+    monkeypatch, mock_tracking_store
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    mock_tracking_store.batch_get_trace_infos.side_effect = _trace_infos_by_experiment
+    mock_client = mock.MagicMock()
+
+    with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        mock.patch("mlflow.server.handlers.MlflowClient", return_value=mock_client),
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+            json={
+                "experiment_id": "exp-123",
+                "trace_ids": ["own-trace-1"],
+                "serialized_scorers": [_memalign_scorer_json(["victim-trace"])],
+            },
+        )
+
+    assert resp.status_code == 403
+    assert resp.get_json()["error_code"] == "PERMISSION_DENIED"
+    mock_client.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()

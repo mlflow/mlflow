@@ -509,7 +509,7 @@ def test_online_jobs_run_custom_scorers_only_in_job_containers(
         ),
     ]
 
-    runnable = _online_scorers_this_job_can_run(online_scorers)
+    runnable = _online_scorers_this_job_can_run(online_scorers, "1", mock.MagicMock())
 
     assert [s.name for s in runnable] == expected
 
@@ -530,3 +530,50 @@ def test_scorer_jobs_pass_the_trace_inputs_and_outputs_to_scorers(sqlite_trackin
             "inputs": {"question": i},
             "outputs": {"answer": "x" * (i + 1)},
         }
+
+
+def test_online_jobs_skip_judges_with_episodic_traces_from_other_experiments():
+    config = OnlineScoringConfig(
+        online_scoring_config_id="c",
+        scorer_id="s",
+        sample_rate=1.0,
+        experiment_id="1",
+        filter_string=None,
+    )
+
+    def memalign(name, episodic_trace_ids):
+        serialized = json.dumps({
+            "name": name,
+            "memory_augmented_judge_data": {
+                "base_judge": {
+                    "name": name,
+                    "instructions_judge_pydantic_data": {
+                        "model": "gateway:/ep",
+                        "instructions": "{{ outputs }}",
+                    },
+                },
+                "episodic_trace_ids": episodic_trace_ids,
+                "semantic_memory": [],
+            },
+        })
+        return OnlineScorer(name=name, serialized_scorer=serialized, online_config=config)
+
+    def trace_info(trace_id):
+        return TraceInfo(
+            trace_id=trace_id,
+            trace_location=TraceLocation.from_experiment_id("2" if "foreign" in trace_id else "1"),
+            request_time=0,
+            state=TraceState.OK,
+        )
+
+    store = mock.MagicMock()
+    store.batch_get_trace_infos.side_effect = lambda ids: [trace_info(t) for t in ids]
+    online_scorers = [memalign("own", ["own-trace"]), memalign("leaky", ["foreign-trace"])]
+
+    runnable = _online_scorers_this_job_can_run(online_scorers, "1", store)
+
+    assert [s.name for s in runnable] == ["own"]
+    assert store.batch_get_trace_infos.call_args_list == [
+        mock.call(["own-trace"]),
+        mock.call(["foreign-trace"]),
+    ]

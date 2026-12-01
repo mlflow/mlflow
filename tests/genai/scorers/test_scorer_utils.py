@@ -20,6 +20,7 @@ from mlflow.genai.scorers.scorer_utils import (
     extract_endpoint_ref,
     extract_model_from_serialized_scorer,
     find_custom_scorer_without_source,
+    get_episodic_trace_ids,
     get_scorer_definition_digest,
     get_tool_call_signature,
     is_gateway_model,
@@ -1061,3 +1062,32 @@ def test_definition_digest_is_none_when_the_definition_cannot_be_hashed(unhashab
 )
 def test_find_custom_scorer_without_source(serialized, expected):
     assert find_custom_scorer_without_source(serialized) == expected
+
+
+def test_get_episodic_trace_ids_walks_nested_scorers():
+    inner = {"memory_augmented_judge_data": {"episodic_trace_ids": ["tr-2", "tr-3"]}}
+    serialized = {
+        "ensemble_scorer_data": {
+            "scorers": [
+                {
+                    "memory_augmented_judge_data": {
+                        "base_judge": inner,
+                        "episodic_trace_ids": ["tr-1"],
+                    }
+                },
+                {"instructions_judge_pydantic_data": {"instructions": "{{ outputs }}"}},
+                {"memory_augmented_judge_data": {"episodic_trace_ids": ["tr-1", "tr-2"]}},
+            ]
+        }
+    }
+    assert get_episodic_trace_ids(serialized) == ["tr-1", "tr-2", "tr-3"]
+    assert (
+        get_episodic_trace_ids({"memory_augmented_judge_data": {"episodic_trace_ids": None}}) == []
+    )
+
+
+@pytest.mark.parametrize("episodic_trace_ids", ["tr-1", [1], {"id": "tr-1"}])
+def test_get_episodic_trace_ids_rejects_non_string_lists(episodic_trace_ids):
+    serialized = {"memory_augmented_judge_data": {"episodic_trace_ids": episodic_trace_ids}}
+    with pytest.raises(MlflowException, match="must be a list of strings"):
+        get_episodic_trace_ids(serialized)
