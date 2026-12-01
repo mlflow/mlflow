@@ -4,11 +4,11 @@ import { rest } from 'msw';
 import { IntlProvider } from 'react-intl';
 import { getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 import { QueryClient, QueryClientProvider } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
-import { setupServer } from '../../common/utils/setup-msw';
-import { createMockAgentPlugin } from '../test-utils';
-import { AgentPluginStatus } from '../types';
-import type { AgentPluginCatalogFilters } from '../utils';
-import { useAgentPluginListQuery } from './useAgentPluginListQuery';
+import { setupServer } from '../../../common/utils/setup-msw';
+import { createMockAgentPlugin } from '../../test-utils';
+import { AgentPluginStatus } from '../../types';
+import type { AgentPluginCatalogFilters } from '../../utils';
+import { useAgentPluginListQuery } from '../useAgentPluginListQuery';
 
 const BASE_URL = 'ajax-api/3.0/mlflow/agent-plugins';
 
