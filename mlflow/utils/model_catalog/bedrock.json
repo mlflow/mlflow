@@ -13371,8 +13371,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 200000,
-        "max_output": 64000,
-        "max_tokens": 64000
+        "max_output": 64000
       },
       "pricing": {
         "input_per_million_tokens": 1.1,
@@ -13394,8 +13393,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2026-10-15",
-      "last_updated_at": "2026-09-18"
+      "last_updated_at": "2026-12-01"
     },
     "eu.anthropic.claude-haiku-5-5": {
       "mode": "chat",
@@ -22120,9 +22118,9 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 3.3,
-        "output_per_million_tokens": 19.8,
-        "cache_read_per_million_tokens": 0.33
+        "input_per_million_tokens": 3.375,
+        "output_per_million_tokens": 20.25,
+        "cache_read_per_million_tokens": 0.3375
       },
       "capabilities": {
         "function_calling": true,
@@ -22131,7 +22129,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-5.6-cyber": {
       "mode": "chat",
@@ -22161,17 +22159,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 0.264,
-        "output_per_million_tokens": 1.584,
-        "cache_read_per_million_tokens": 0.0264,
-        "cache_write_per_million_tokens": 0.33,
+        "input_per_million_tokens": 0.27,
+        "output_per_million_tokens": 1.62,
+        "cache_read_per_million_tokens": 0.027,
+        "cache_write_per_million_tokens": 0.3375,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 0.528,
-            "cache_write_per_million_tokens": 0.66,
-            "cache_read_per_million_tokens": 0.0528,
-            "output_per_million_tokens": 2.376
+            "input_per_million_tokens": 0.54,
+            "cache_write_per_million_tokens": 0.675,
+            "cache_read_per_million_tokens": 0.054,
+            "output_per_million_tokens": 2.43
           }
         ]
       },
@@ -22182,7 +22180,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-5.6-terra": {
       "mode": "chat",
@@ -22191,17 +22189,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 2.64,
-        "output_per_million_tokens": 15.84,
-        "cache_read_per_million_tokens": 0.264,
-        "cache_write_per_million_tokens": 3.3,
+        "input_per_million_tokens": 2.7,
+        "output_per_million_tokens": 16.2,
+        "cache_read_per_million_tokens": 0.27,
+        "cache_write_per_million_tokens": 3.375,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 5.28,
-            "cache_write_per_million_tokens": 6.6,
-            "cache_read_per_million_tokens": 0.528,
-            "output_per_million_tokens": 23.76
+            "input_per_million_tokens": 5.4,
+            "cache_write_per_million_tokens": 6.75,
+            "cache_read_per_million_tokens": 0.54,
+            "output_per_million_tokens": 24.3
           }
         ]
       },
@@ -22212,7 +22210,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-oss-120b-1:0": {
       "mode": "chat",
