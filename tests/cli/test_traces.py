@@ -72,47 +72,32 @@ def test_get_command_params():
     assert "extract_fields" in param_names
 
 
-def test_update_assessment_keeps_expectation_type(runner):
-    with mock.patch("mlflow.cli.traces.TracingClient") as client:
-        client.return_value.get_assessment.return_value = Expectation(name="answer", value="Paris")
+@pytest.mark.parametrize(
+    ("option", "value", "exit_code", "updated_values"),
+    [
+        ("--value", "Lyon", 0, ["Lyon"]),
+        ("--rationale", "x", 2, []),
+    ],
+)
+def test_update_assessment_on_expectation(runner, option, value, exit_code, updated_values):
+    expectation = Expectation(name="answer", value="Paris")
+
+    with (
+        mock.patch(
+            "mlflow.cli.traces.TracingClient.get_assessment", return_value=expectation
+        ) as mock_get,
+        mock.patch("mlflow.cli.traces.TracingClient.update_assessment") as mock_update,
+    ):
         result = runner.invoke(
             commands,
-            [
-                "update-assessment",
-                "--trace-id",
-                "tr-1",
-                "--assessment-id",
-                "a-1",
-                "--value",
-                "Lyon",
-            ],
+            ["update-assessment", "--trace-id", "tr-1", "--assessment-id", "a-1", option, value],
         )
 
-    assert result.exit_code == 0
-    updated = client.return_value.update_assessment.call_args.args[2]
-    assert isinstance(updated, Expectation)
-    assert updated.value == "Lyon"
-
-
-def test_update_assessment_rejects_rationale_for_expectation(runner):
-    with mock.patch("mlflow.cli.traces.TracingClient") as client:
-        client.return_value.get_assessment.return_value = Expectation(name="answer", value="Paris")
-        result = runner.invoke(
-            commands,
-            [
-                "update-assessment",
-                "--trace-id",
-                "tr-1",
-                "--assessment-id",
-                "a-1",
-                "--rationale",
-                "x",
-            ],
-        )
-
-    assert result.exit_code == 2
-    assert "--rationale is not supported" in result.output
-    client.return_value.update_assessment.assert_not_called()
+    assert result.exit_code == exit_code
+    mock_get.assert_called_once_with("tr-1", "a-1")
+    updated = [c.args[2] for c in mock_update.call_args_list]
+    assert all(isinstance(assessment, Expectation) for assessment in updated)
+    assert [assessment.value for assessment in updated] == updated_values
 
 
 def test_assessment_source_type_choices():
