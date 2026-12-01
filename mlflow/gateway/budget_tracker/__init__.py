@@ -271,6 +271,16 @@ def _policy_applies(
     return policy.workspace == effective_workspace
 
 
+def _current_window(policy: GatewayBudgetPolicy, now: datetime) -> BudgetWindow:
+    """Return the window of ``policy`` that contains ``now``, with no spend."""
+    window_start = _compute_window_start(policy.duration, now)
+    return BudgetWindow(
+        policy=policy,
+        window_start=window_start,
+        window_end=_compute_window_end(policy.duration, window_start),
+    )
+
+
 def _window_as_of(window: BudgetWindow, now: datetime) -> BudgetWindow:
     """Return the window that is current at ``now``.
 
@@ -280,9 +290,4 @@ def _window_as_of(window: BudgetWindow, now: datetime) -> BudgetWindow:
     """
     if now < window.window_end:
         return window
-    window_start = _compute_window_start(window.policy.duration, now)
-    return BudgetWindow(
-        policy=window.policy,
-        window_start=window_start,
-        window_end=_compute_window_end(window.policy.duration, window_start),
-    )
+    return _current_window(window.policy, now)

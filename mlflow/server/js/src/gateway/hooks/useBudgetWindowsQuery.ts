@@ -7,8 +7,9 @@ const MIN_REFETCH_INTERVAL_MS = 5_000;
 const MAX_REFETCH_INTERVAL_MS = 5 * 60_000;
 // Gives the server a moment to start the next window before the list asks again.
 const WINDOW_END_GRACE_MS = 1_000;
-// While the request fails (e.g. the server is restarting), the windows only look ended, so ask
-// less often than the minimum instead of every 5 s.
+// While the request fails (e.g. the server is restarting), keep asking so the list recovers; a
+// permanent error keeps polling at this rate too. Ask less often than the minimum: any windows we
+// have only look ended because no fresh data arrives.
 const FAILED_REFETCH_INTERVAL_MS = 30_000;
 
 /**
@@ -21,12 +22,14 @@ export const getBudgetWindowsRefetchInterval = (
   failed: boolean = false,
   now: number = Date.now(),
 ): number | false => {
+  // Checked before the windows: a failed first request leaves no data, and with `retry: false`
+  // nothing else would ask again once the server recovers.
+  if (failed) {
+    return FAILED_REFETCH_INTERVAL_MS;
+  }
   const windowEnds = (data?.windows ?? []).map((w) => Number(w.window_end_ms));
   if (!windowEnds.length) {
     return false;
-  }
-  if (failed) {
-    return FAILED_REFETCH_INTERVAL_MS;
   }
   const untilFirstEnd = Math.min(...windowEnds) - now + WINDOW_END_GRACE_MS;
   return Math.min(Math.max(untilFirstEnd, MIN_REFETCH_INTERVAL_MS), MAX_REFETCH_INTERVAL_MS);
