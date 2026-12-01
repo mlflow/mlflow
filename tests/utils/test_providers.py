@@ -751,3 +751,41 @@ def test_fetch_remote_provider_supports_file_url(tmp_path, monkeypatch):
     result = _fetch_remote_provider("test_provider")
     assert result is not None
     assert "test-model" in result
+
+
+@pytest.mark.parametrize("location", [None, "", "global", "GLOBAL", "eu", "europe-west4"])
+@pytest.mark.parametrize("multiplier", [None, 1.1])
+def test_cost_per_token_regional_uplift(location, multiplier):
+    pricing = {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 2.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 3.0,
+        "cache_write_1hr_per_million_tokens": 4.0,
+    }
+    if multiplier is not None:
+        pricing["regional_endpoint_uplift_multiplier"] = multiplier
+    info = _flatten_catalog_entry({"pricing": pricing})
+    assert info.get("regional_endpoint_uplift_multiplier") == multiplier
+    with mock.patch("mlflow.utils.providers._lookup_model_info", return_value=info):
+        input_cost, output_cost = cost_per_token(
+            "gemini-test",
+            prompt_tokens=1000,
+            completion_tokens=500,
+            cache_read_input_tokens=200,
+            cache_creation_input_tokens=100,
+            cache_creation_input_tokens_above_1hr=40,
+            vertex_location=location,
+        )
+    uplift = multiplier if location in ("eu", "europe-west4") and multiplier else 1.0
+    assert input_cost == pytest.approx((700e-6 + 200 * 0.1e-6 + 60 * 3e-6 + 40 * 4e-6) * uplift)
+    assert output_cost == pytest.approx(0.001 * uplift)
+
+
+def test_bundled_gemini_regional_uplift(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    base = cost_per_token("gemini-3.5-flash", 1000, 500, custom_llm_provider="vertex_ai")
+    regional = cost_per_token(
+        "gemini-3.5-flash", 1000, 500, custom_llm_provider="vertex_ai", vertex_location="eu"
+    )
+    assert regional == pytest.approx(tuple(cost * 1.1 for cost in base))

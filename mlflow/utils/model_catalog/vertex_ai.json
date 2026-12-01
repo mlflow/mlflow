@@ -2507,6 +2507,7 @@
         "input_per_million_tokens": 0.5,
         "output_per_million_tokens": 3.0,
         "cache_read_per_million_tokens": 0.05,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.25,
@@ -2544,7 +2545,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.1-flash-image-preview": {
       "mode": "image_generation",
@@ -2595,6 +2596,7 @@
         "input_per_million_tokens": 0.25,
         "output_per_million_tokens": 1.5,
         "cache_read_per_million_tokens": 0.025,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.125,
@@ -2633,7 +2635,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.1-flash-lite-image": {
       "mode": "image_generation",
@@ -2810,6 +2812,7 @@
         "input_per_million_tokens": 1.5,
         "output_per_million_tokens": 9.0,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.75,
@@ -2847,7 +2850,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.5-flash-lite": {
       "mode": "chat",
@@ -2859,6 +2862,7 @@
         "input_per_million_tokens": 0.3,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.03,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.15,
@@ -2891,7 +2895,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.6-flash": {
       "mode": "chat",
@@ -2903,6 +2907,7 @@
         "input_per_million_tokens": 0.75,
         "output_per_million_tokens": 3.75,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.375,
@@ -2936,7 +2941,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-28",
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.7-flash": {
       "mode": "chat",
@@ -2948,6 +2953,7 @@
         "input_per_million_tokens": 0.75,
         "output_per_million_tokens": 3.75,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.375,
@@ -2981,7 +2987,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-28",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.8-flash": {
       "mode": "chat",
@@ -2993,6 +2999,7 @@
         "input_per_million_tokens": 0.75,
         "output_per_million_tokens": 3.75,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.375,
@@ -3025,7 +3032,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.8-flash-cyber": {
       "mode": "chat",
@@ -3037,6 +3044,7 @@
         "input_per_million_tokens": 1.5,
         "output_per_million_tokens": 7.5,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.75,
@@ -3069,7 +3077,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-argon": {
       "mode": "chat",
@@ -3081,6 +3089,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3125,6 +3134,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3157,7 +3167,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-13"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-carbon": {
       "mode": "chat",
@@ -3169,6 +3179,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3213,6 +3224,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3245,7 +3257,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-11"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-hydrogen": {
       "mode": "chat",
@@ -3257,6 +3269,7 @@
         "input_per_million_tokens": 1.5,
         "output_per_million_tokens": 7.5,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.75,
@@ -3289,7 +3302,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-13"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-neon": {
       "mode": "chat",
@@ -3301,6 +3314,7 @@
         "input_per_million_tokens": 3.0,
         "output_per_million_tokens": 15.0,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
@@ -3333,7 +3347,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-neon-cyber-permissive": {
       "mode": "chat",
@@ -3345,6 +3359,7 @@
         "input_per_million_tokens": 3.0,
         "output_per_million_tokens": 15.0,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
@@ -3377,7 +3392,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-embedding-001": {
       "mode": "embedding",

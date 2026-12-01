@@ -32,6 +32,7 @@ from mlflow.tracing.utils import (
     aggregate_cost_from_spans,
     aggregate_usage_from_spans,
     calculate_cost_by_model_and_token_usage,
+    calculate_span_cost,
     capture_function_input_args,
     construct_full_inputs,
     dump_span_attribute_value,
@@ -1423,3 +1424,94 @@ def test_trace_decorator_records_numpy_inputs_and_outputs():
     span = trace.data.spans[0]
     assert span.inputs == {"n": 3}
     assert span.outputs == {"vector": [0, 1, 2], "score": 0.5}
+
+
+@pytest.mark.parametrize("location", [None, "global", "eu", "europe-west4"])
+def test_builtin_cost_regional_endpoint_uplift(location, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    usage = {"input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 200}
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        base = calculate_cost_by_model_and_token_usage("gemini-3.5-flash", usage, "vertex_ai")
+        result = calculate_cost_by_model_and_token_usage(
+            "gemini-3.5-flash", usage, "vertex_ai", location
+        )
+    multiplier = 1.1 if location in ("eu", "europe-west4") else 1.0
+    assert result == pytest.approx({key: value * multiplier for key, value in base.items()})
+
+
+def test_regional_endpoint_location_forwarded_to_litellm(mock_litellm_cost):
+    calculate_cost_by_model_and_token_usage(
+        "gemini-3.5-flash", {"input_tokens": 1000}, "vertex_ai", "eu"
+    )
+    assert mock_litellm_cost.call_args.kwargs["vertex_location"] == "eu"
+
+
+def test_regional_endpoint_uplift_with_older_litellm(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    usage = {"input_tokens": 1000, "output_tokens": 500}
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        expected = calculate_cost_by_model_and_token_usage(
+            "gemini-3.5-flash", usage, "vertex_ai", "eu"
+        )
+    with mock.patch("litellm.cost_per_token", side_effect=TypeError("unknown vertex_location")):
+        result = calculate_cost_by_model_and_token_usage(
+            "gemini-3.5-flash", usage, "vertex_ai", "eu"
+        )
+    assert result == expected
+
+
+@pytest.mark.parametrize("use_litellm", [False, True])
+def test_regional_endpoint_uplift_from_custom_catalog(tmp_path, monkeypatch, use_litellm):
+    catalog = {
+        "schema_version": "1.0",
+        "models": {
+            "gemini-test": {
+                "pricing": {
+                    "input_per_million_tokens": 10.0,
+                    "output_per_million_tokens": 20.0,
+                    "cache_read_per_million_tokens": 1.0,
+                    "regional_endpoint_uplift_multiplier": 1.1,
+                }
+            }
+        },
+    }
+    (tmp_path / "vertex_ai.json").write_text(json.dumps(catalog))
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", tmp_path.as_uri())
+    _get_remote_cache().clear()
+    try:
+        with (
+            mock.patch("litellm.cost_per_token") as litellm_cost,
+            mock.patch.dict("sys.modules", {} if use_litellm else {"litellm": None}),
+        ):
+            result = calculate_cost_by_model_and_token_usage(
+                "gemini-test",
+                {"input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 200},
+                "vertex_ai",
+                "eu",
+            )
+            litellm_cost.assert_not_called()
+        assert result == pytest.approx({
+            "input_cost": (0.008 + 0.0002) * 1.1,
+            "output_cost": 0.01 * 1.1,
+            "total_cost": (0.008 + 0.0002 + 0.01) * 1.1,
+        })
+    finally:
+        _get_remote_cache().clear()
+
+
+def test_calculate_span_cost_forwards_model_region(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    span = mock.Mock(spec=LiveSpan)
+    attributes = {
+        SpanAttributeKey.MODEL: "gemini-3.5-flash",
+        SpanAttributeKey.MODEL_PROVIDER: "vertex_ai",
+        SpanAttributeKey.MODEL_REGION: "eu",
+        SpanAttributeKey.CHAT_USAGE: {"input_tokens": 1000},
+    }
+    span.get_attribute.side_effect = attributes.get
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        cost = calculate_span_cost(span)
+        expected = calculate_cost_by_model_and_token_usage(
+            "gemini-3.5-flash", {"input_tokens": 1000}, "vertex_ai", "eu"
+        )
+    assert cost == expected

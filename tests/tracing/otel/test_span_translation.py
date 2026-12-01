@@ -1265,3 +1265,27 @@ def test_claude_code_translator_skips_redacted_tool_output_event():
         events=[{"name": "tool.output", "attributes": {"output": "<REDACTED>"}}],
     )
     assert SpanAttributeKey.OUTPUTS not in attributes
+
+
+@pytest.mark.parametrize("location", ["global", "eu"])
+def test_translate_cost_with_regional_endpoint(location, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    span = mock.Mock(spec=Span)
+    span.to_dict.return_value = {
+        "attributes": {
+            SpanAttributeKey.SPAN_TYPE: json.dumps("LLM"),
+            SpanAttributeKey.MODEL: json.dumps("gemini-3.5-flash"),
+            SpanAttributeKey.MODEL_PROVIDER: json.dumps("vertex_ai"),
+            SpanAttributeKey.MODEL_REGION: json.dumps(location),
+            SpanAttributeKey.CHAT_USAGE: json.dumps({"input_tokens": 1000, "output_tokens": 500}),
+        }
+    }
+    with mock.patch.dict("sys.modules", {"litellm": None}):
+        result = translate_span_when_storing(span)
+        cost = json.loads(result["attributes"][SpanAttributeKey.LLM_COST])
+        span.to_dict.return_value["attributes"].pop(SpanAttributeKey.LLM_COST)
+        span.to_dict.return_value["attributes"].pop(SpanAttributeKey.MODEL_REGION)
+        base = translate_span_when_storing(span)
+    base_cost = json.loads(base["attributes"][SpanAttributeKey.LLM_COST])
+    multiplier = 1.1 if location == "eu" else 1.0
+    assert cost == pytest.approx({key: value * multiplier for key, value in base_cost.items()})

@@ -380,7 +380,9 @@ def calculate_span_cost(span: LiveSpan) -> dict[str, float] | None:
     model_name = span.get_attribute(SpanAttributeKey.MODEL)
     usage = span.get_attribute(SpanAttributeKey.CHAT_USAGE)
     model_provider = span.get_attribute(SpanAttributeKey.MODEL_PROVIDER)
-    return calculate_cost_by_model_and_token_usage(model_name, usage, model_provider)
+    return calculate_cost_by_model_and_token_usage(
+        model_name, usage, model_provider, span.get_attribute(SpanAttributeKey.MODEL_REGION)
+    )
 
 
 # Model URI prefixes that are internal routing identifiers (not real model names).
@@ -397,7 +399,10 @@ def _warn_model_catalog_error(uri: str) -> None:
 
 
 def calculate_cost_by_model_and_token_usage(
-    model_name: str | None, usage: dict[str, int] | None, model_provider: str | None = None
+    model_name: str | None,
+    usage: dict[str, int] | None,
+    model_provider: str | None = None,
+    model_region: str | None = None,
 ) -> dict[str, float] | None:
     if not model_name or not usage:
         return None
@@ -417,6 +422,8 @@ def calculate_cost_by_model_and_token_usage(
         return None
 
     cache_kwargs = {}
+    if model_region is not None:
+        cache_kwargs["vertex_location"] = model_region
     if (cached := usage.get(TokenUsageKey.CACHE_READ_INPUT_TOKENS)) is not None:
         cache_kwargs["cache_read_input_tokens"] = cached
     if (created := usage.get(TokenUsageKey.CACHE_CREATION_INPUT_TOKENS)) is not None:
@@ -502,6 +509,20 @@ def calculate_cost_by_model_and_token_usage(
     finally:
         if litellm is not None:
             litellm.suppress_debug_info = original_suppress
+
+    # Older LiteLLM versions do not accept vertex_location. Keep regional pricing working
+    # with the native catalog rather than retrying without the location and undercharging.
+    if result is None and litellm is not None and model_region is not None:
+        from mlflow.utils.providers import cost_per_token as builtin_cost_per_token
+
+        with suppress(Exception):
+            result = builtin_cost_per_token(
+                model=model_name,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                custom_llm_provider=model_provider.lower() if model_provider else None,
+                **builtin_cache_kwargs,
+            )
 
     if result is None:
         _logger.debug(f"Failed to calculate cost for model {model_name}")
