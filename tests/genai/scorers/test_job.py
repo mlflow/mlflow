@@ -428,14 +428,14 @@ def test_online_jobs_never_run_custom_scorer_code_in_their_own_process(
     ):
         job_fn(experiment_id="exp-1", online_scorers=[custom_scorer])
 
-    assert seen["may_run_scorer_code"] is False
     if backend:
+        assert seen["may_run_scorer_code"] is False
         assert isinstance(seen["container_scorer"], OnlineContainerScorer)
         assert seen["scorers"] == ["output_length"]
     else:
-        assert seen["container_scorer"] is None
-        # The job drops the custom scorer before its processor loads it.
-        assert seen["scorers"] == []
+        # The job drops the custom scorer before its processor loads it, and with no scorer
+        # left it does not run the processor, which would advance the checkpoint.
+        assert seen == {}
 
 
 def test_importing_the_scorer_jobs_first_registers_every_job_function():
@@ -577,3 +577,29 @@ def test_online_jobs_skip_judges_with_episodic_traces_from_other_experiments():
         mock.call(["own-trace"]),
         mock.call(["foreign-trace"]),
     ]
+
+
+def test_online_jobs_fail_on_store_errors_in_the_episodic_trace_lookup():
+    serialized = json.dumps({
+        "name": "judge",
+        "memory_augmented_judge_data": {
+            "base_judge": {"name": "judge"},
+            "episodic_trace_ids": ["trace"],
+        },
+    })
+    config = OnlineScoringConfig(
+        online_scoring_config_id="c",
+        scorer_id="s",
+        sample_rate=1.0,
+        experiment_id="1",
+        filter_string=None,
+    )
+    store = mock.MagicMock()
+    store.batch_get_trace_infos.side_effect = MlflowException("database is locked")
+
+    with pytest.raises(MlflowException, match="database is locked"):
+        _online_scorers_this_job_can_run(
+            [OnlineScorer(name="judge", serialized_scorer=serialized, online_config=config)],
+            "1",
+            store,
+        )

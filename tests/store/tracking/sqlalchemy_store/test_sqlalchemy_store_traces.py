@@ -6627,6 +6627,44 @@ def test_batch_get_trace_infos_basic(store: SqlAlchemyStore) -> None:
     assert ti2.trace_metadata.get(TraceMetadataKey.TRACE_SESSION) == session_id
 
 
+def test_batch_get_trace_infos_query_count_does_not_grow_with_trace_count(
+    store: SqlAlchemyStore,
+) -> None:
+    experiment_id = store.create_experiment("test_batch_get_trace_infos_query_count")
+    trace_ids = []
+    for _ in range(5):
+        trace_id = f"tr-{uuid.uuid4().hex}"
+        store.start_trace(
+            TraceInfo(
+                trace_id=trace_id,
+                trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+                request_time=get_current_time_millis(),
+                state=TraceState.OK,
+                trace_metadata={"key": "value"},
+                tags={"tag": "value"},
+            )
+        )
+        trace_ids.append(trace_id)
+
+    def count_selects(ids):
+        statements = []
+
+        def capture(conn, cursor, statement, *args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture)
+        try:
+            trace_infos = store.batch_get_trace_infos(ids)
+        finally:
+            sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture)
+        assert all(ti.trace_metadata["key"] == "value" for ti in trace_infos)
+        assert all(ti.tags["tag"] == "value" for ti in trace_infos)
+        return len(statements)
+
+    assert count_selects(trace_ids) == count_selects(trace_ids[:1])
+
+
 def test_batch_get_trace_infos_empty(store: SqlAlchemyStore) -> None:
     trace_id = f"tr-{uuid.uuid4().hex}"
     trace_infos = store.batch_get_trace_infos([trace_id])
