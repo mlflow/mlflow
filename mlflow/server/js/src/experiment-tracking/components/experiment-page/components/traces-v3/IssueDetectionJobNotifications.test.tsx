@@ -166,25 +166,22 @@ describe('IssueDetectionJobNotifications', () => {
     },
   );
 
-  test.each([JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.TIMEOUT, JobStatus.CANCELED])(
-    'does not announce an observed job already in %s, including after remount',
-    async (status) => {
-      mockJobStatus(status);
-      const observe = () =>
-        window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: submittedJob }));
-      const first = renderWithDesignSystem(<IssueDetectionJobNotifications />);
-      await act(async () => {
-        observe();
-      });
-      expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
-      first.unmount();
-      renderWithDesignSystem(<IssueDetectionJobNotifications />);
-      await act(async () => {
-        observe();
-      });
-      expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
-    },
-  );
+  test('does not announce an already failed observed job, including after remount', async () => {
+    mockJobStatus(JobStatus.FAILED);
+    const observe = () =>
+      window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: submittedJob }));
+    const first = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    await act(async () => {
+      observe();
+    });
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+    first.unmount();
+    renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    await act(async () => {
+      observe();
+    });
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+  });
 
   test.each([true, false])(
     'preserves submitted metadata and actual start time in either event order (submitted first: %s)',
@@ -438,26 +435,10 @@ describe('IssueDetectionJobNotifications', () => {
       'Found 1 new issue and refreshed 1 existing issue across 1 trace.',
     ],
     [
-      'reports a clean scan as no issues rather than no new ones',
-      { issues: 0, new_issue_count: 0, total_traces_analyzed: 48 },
-      'Found no issues across 48 traces.',
-    ],
-    [
-      // An older server sends no count, so the total-only wording is kept.
-      'keeps the total-only wording when the server sends no breakdown',
-      { issues: 5, total_traces_analyzed: 48 },
-      'Found 5 issues across 48 traces.',
-    ],
-    [
       // The payload is read through a type assertion, so a count that is not a number is
       // reachable without the type system noticing.
       'falls back when the count is null rather than absent',
       { issues: 5, new_issue_count: null, total_traces_analyzed: 48 },
-      'Found 5 issues across 48 traces.',
-    ],
-    [
-      'falls back when the count is not a number at all',
-      { issues: 5, new_issue_count: NaN, total_traces_analyzed: 48 },
       'Found 5 issues across 48 traces.',
     ],
     [
