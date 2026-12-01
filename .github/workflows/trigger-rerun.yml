@@ -28,7 +28,7 @@ jobs:
       github.event.review.state == 'approved' &&
       (
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association) ||
-        (github.event.review.user.type == 'Bot' && contains(fromJSON('["mlflow-app[bot]", "nailaopus[bot]"]'), github.event.review.user.login))
+        (github.event.review.user.type == 'Bot' && contains(fromJSON('["mlflow-app[bot]", "mlflow-review[bot]"]'), github.event.review.user.login))
       )
     steps:
       - run: |

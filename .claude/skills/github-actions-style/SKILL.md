@@ -1,6 +1,7 @@
 ---
 name: github-actions-style
 description: GitHub Actions workflow and composite action conventions for MLflow. Use when writing, modifying, or reviewing workflows in .github/workflows/ or actions in .github/actions/ in this repository.
+disable-model-invocation: false
 ---
 
 # GitHub Actions Workflow Guidelines
