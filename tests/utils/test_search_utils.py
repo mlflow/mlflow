@@ -466,11 +466,13 @@ def test_skill_trace_filter_parses_valid_expression(filter_string, expected):
     [
         "skill != 'code-review'",
         "skill.workspace LIKE 'shared'",
+        "skill.name != 'code-review'",
         "skill.organization = 'acme'",
         "skill = 'code_review'",
         "skill = 'code-review@production'",
         "skill = '@acme'",
         "skill = 'code-review/latest'",
+        "skill = 'code-review/²'",
     ],
 )
 def test_skill_trace_filter_rejects_invalid_expression(filter_string):

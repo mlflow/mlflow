@@ -1976,10 +1976,9 @@ class SearchTraceUtils(SearchUtils):
     @classmethod
     def parse_search_filter_for_search_traces(cls, filter_string):
         parsed = cls.parse_search_filter(filter_string)
-        parsed = [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
         for comparison in parsed:
             cls._validate_skill_filter(comparison)
-        return parsed
+        return [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
 
     @classmethod
     def _validate_skill_filter(cls, comparison):
@@ -2030,7 +2029,12 @@ class SearchTraceUtils(SearchUtils):
                 raise MlflowException.invalid_parameter_value(
                     "Skill filter versions must be positive integers."
                 )
-            version = int(version_text)
+            try:
+                version = int(version_text)
+            except ValueError as e:
+                raise MlflowException.invalid_parameter_value(
+                    "Skill filter versions must be positive integers."
+                ) from e
 
         _validate_organization_name(organization)
         _validate_skill_name(name)
