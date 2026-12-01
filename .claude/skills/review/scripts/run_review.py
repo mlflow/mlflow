@@ -7,7 +7,6 @@ import argparse
 import asyncio
 import json
 import os
-import shutil
 import signal
 from pathlib import Path
 from typing import Any
@@ -47,16 +46,13 @@ async def run(args: argparse.Namespace) -> None:
     out = args.tmp_dir / "out"
     (out / "media").mkdir(parents=True, exist_ok=True)
     (args.tmp_dir / "work").mkdir(exist_ok=True)
-    memory = args.tmp_dir / "claude-memory"
-    shutil.copytree(args.memory, memory)
-    settings = {"autoMemoryEnabled": True, "autoMemoryDirectory": str(memory)}
     env = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("DATABRICKS_", "MLFLOW_"))
     }
     env["CLAUDE_CONFIG_DIR"] = str(args.tmp_dir / "claude-home")
-    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "0"
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     inputs = " ".join(json.dumps(str(p)) for p in (args.trusted, args.checkout, args.tmp_dir))
     claude = [
         "claude",
@@ -72,8 +68,6 @@ async def run(args: argparse.Namespace) -> None:
         "auto",
         "--disallowed-tools",
         "WebSearch,WebFetch",
-        "--settings",
-        json.dumps(settings),
         "--print",
         "--verbose",
         "--output-format",
@@ -98,8 +92,8 @@ async def run(args: argparse.Namespace) -> None:
         args.tmp_dir / "in/pr.diff",
         "--out-dir",
         out,
-        "--memory",
-        args.memory,
+        "--model-catalog",
+        args.model_catalog,
     ]
     tasks = [
         asyncio.create_task(execute(claude, args.trusted, out / "claude-code-stream.jsonl", env)),
@@ -141,7 +135,7 @@ async def run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("trusted", "checkout", "tmp-dir", "memory"):
+    for name in ("trusted", "checkout", "tmp-dir", "model-catalog"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     asyncio.run(run(parser.parse_args()))
 

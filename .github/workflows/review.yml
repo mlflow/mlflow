@@ -219,8 +219,8 @@ jobs:
               path: pr
               persist-credentials: false
               fetch-depth: 2
-      - name: Get read access to frozen review memory
-        id: memory-token
+      - name: Get read access to Codex model configuration
+        id: model-config-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.NAILAOPUS_APP_CLIENT_ID }}
@@ -228,17 +228,16 @@ jobs:
           owner: mlflow
           repositories: internal
           permission-contents: read
-      - name: Checkout frozen review memory
+      - name: Checkout Codex model configuration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mlflow/internal
           ref: 7f6e6d460995d0be65fdad58aefbb8c1c3facaee
-          path: review-memory
+          path: reviewer-config
           sparse-checkout: |
-            /nailaopus/repo_knowledge/review_memory_2025/
             /nailaopus/repo_knowledge/codex-sol-model.json
           sparse-checkout-cone-mode: false
-          token: ${{ steps.memory-token.outputs.token }}
+          token: ${{ steps.model-config-token.outputs.token }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -410,7 +409,7 @@ jobs:
               --trusted "$GITHUB_WORKSPACE/trusted" \
               --checkout "$GITHUB_WORKSPACE/pr" \
               --tmp-dir "$VERIFY_TMP_DIR" \
-              --memory "$GITHUB_WORKSPACE/review-memory/nailaopus/repo_knowledge/review_memory_2025"
+              --model-catalog "$GITHUB_WORKSPACE/reviewer-config/nailaopus/repo_knowledge/codex-sol-model.json"
           '
       - name: Stop agent processes
         if: always()
