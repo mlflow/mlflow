@@ -3293,7 +3293,6 @@ def _resolve_output_text(
     return parse_outputs_to_str(outputs)
 
 
-@experimental(version="3.12.0")
 class RegexMatch(BuiltInScorer):
     """
     RegexMatch checks whether an output matches a regular expression pattern.
@@ -3402,7 +3401,6 @@ class RegexMatch(BuiltInScorer):
         )
 
 
-@experimental(version="3.12.0")
 class PIIDetection(BuiltInScorer):
     """
     PIIDetection checks whether the output contains personally identifiable information.
@@ -3511,7 +3509,6 @@ class PIIDetection(BuiltInScorer):
         )
 
 
-@experimental(version="3.12.0")
 class ResponseLength(BuiltInScorer):
     """
     ResponseLength checks whether an output's length is within a specified range.

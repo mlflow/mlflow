@@ -51,7 +51,6 @@ class _TestCaseList(pydantic.BaseModel):
     test_cases: list[_TestCase] = pydantic.Field(description="List of test cases to simulate")
 
 
-@experimental(version="3.13.0")
 @dataclass
 class AgentTestResult:
     """
@@ -324,7 +323,6 @@ def _load_traces(
     )
 
 
-@experimental(version="3.13.0")
 def test_agent(
     predict_fn: Callable[..., Any],
     *,
