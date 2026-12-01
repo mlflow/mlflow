@@ -29,7 +29,11 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 @pytest.mark.parametrize(
     "comment",
-    ["/review", "/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->"],
+    [
+        "/review",
+        "/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->",
+        "/review<!-- first -->\n<!-- second\nmarker -->",
+    ],
 )
 def test_collect_review_request(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, comment: str
@@ -49,6 +53,14 @@ def test_collect_review_request(
     )
     assert json.loads(args.out_path.read_text()) == context
     assert "allowed=true" in output.read_text().splitlines()
+
+
+def test_collect_ignores_request_with_visible_text(
+    cli: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = argparse.Namespace(comment="/review <!-- first --> extra <!-- second -->")
+    assert cli.collect(args) == 0
+    assert capsys.readouterr().out == "Not a /review command.\n"
 
 
 def publish(
