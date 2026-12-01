@@ -172,9 +172,11 @@ def resolve_schema() -> jsonschema.Draft202012Validator:
     )
 
 
+@pytest.mark.parametrize("bot", ["COPILOT", "MLFLOW_REVIEW"])
 def test_collect_includes_current_pr_metadata(
-    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bot: str
 ) -> None:
+    reviewer = getattr(cli, bot)
     pr = {
         "title": "Current title",
         "body": "Current **Markdown** body",
@@ -190,7 +192,7 @@ def test_collect_includes_current_pr_metadata(
     }
     review = {
         "state": "CHANGES_REQUESTED",
-        "user": {"login": cli.COPILOT, "type": "Bot"},
+        "user": {"login": reviewer, "type": "Bot"},
         "body": "",
     }
 
@@ -206,7 +208,7 @@ def test_collect_includes_current_pr_metadata(
     timeline = [
         {
             "id": 12,
-            "author": cli.COPILOT,
+            "author": reviewer,
             "body": "",
             "threads": [{"id": "PRRT_1", "comments": [{"review_id": 12}]}],
         }
