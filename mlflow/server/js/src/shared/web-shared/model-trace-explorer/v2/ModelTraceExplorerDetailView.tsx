@@ -147,6 +147,7 @@ export const ModelTraceExplorerDetailView = ({
     topLevelNodes,
     selectedNode: viewStateSelectedNode,
     setSelectedNode: setViewStateSelectedNode,
+    setSelectedNodeAndTab,
     comparisonNodeMap,
   } = useModelTraceExplorerViewState();
 
@@ -178,15 +179,16 @@ export const ModelTraceExplorerDetailView = ({
     topLevelNodes,
   });
 
-  // The shared useModelTraceSearch hook drives node selection and tab activation together via a
-  // single setSelectedNodeAndTab callback. v2's view state keeps these as separate setters, so
-  // bridge them here. The shared tab union carries a separate chat tab that v2 renders as content.
+  // The shared tab union carries a separate chat tab that v2 renders as content.
   const setSearchSelectedNodeAndTab = useCallback(
     (node: ModelTraceSpanNode, tab: SharedModelTraceExplorerTab) => {
-      setSelectedNode(node);
-      setActiveTab(tab === 'chat' ? 'content' : tab);
+      setSelectedNodeAndTab(node, tab === 'chat' ? 'content' : tab);
     },
-    [setSelectedNode, setActiveTab],
+    [setSelectedNodeAndTab],
+  );
+  const setSearchSelectedNode = useCallback(
+    (node: ModelTraceSpanNode) => setSelectedNodeAndTab(node, activeTab),
+    [setSelectedNodeAndTab, activeTab],
   );
 
   const onSizeRatioChange = useCallback(
@@ -308,7 +310,7 @@ export const ModelTraceExplorerDetailView = ({
   } = useModelTraceSearch({
     treeNodes: topLevelNodes,
     selectedNode,
-    setSelectedNode,
+    setSelectedNode: setSearchSelectedNode,
     setSelectedNodeAndTab: setSearchSelectedNodeAndTab,
     setExpandedKeys,
     modelTraceInfo,
