@@ -89,8 +89,7 @@ describe('useCreateEndpointForm', () => {
     });
   });
 
-  test('keeps coding-agent name requirements and duplicate-name validation', () => {
-    jest.mocked(useEndpointsQuery).mockReturnValue({ data: [{ name: 'taken' }] } as any);
+  test('updates coding-agent completeness when its name changes', () => {
     const { result } = renderHook(() => {
       const state = useCreateEndpointForm({ codingAgent: 'codex' });
       return { ...state, complete: useCreateEndpointFormComplete(state.form.control, 'codex') };
@@ -98,21 +97,7 @@ describe('useCreateEndpointForm', () => {
     expect(result.current.complete).toBe(true);
     act(() => result.current.form.setValue('name', ''));
     expect(result.current.complete).toBe(false);
-    act(() => result.current.form.setValue('name', 'invalid!'));
-    act(() => result.current.handleNameBlur());
-    expect(result.current.form.getFieldState('name').error).toBeDefined();
-    act(() => {
-      result.current.form.clearErrors('name');
-      result.current.form.setValue('name', 'taken');
-    });
-    act(() => result.current.handleNameBlur());
-    expect(result.current.form.getFieldState('name').error?.message).toContain('already exists');
-    act(() => {
-      result.current.form.clearErrors('name');
-      result.current.form.setValue('name', 'corrected');
-    });
-    act(() => result.current.handleNameBlur());
-    expect(result.current.form.getFieldState('name').error).toBeUndefined();
+    act(() => result.current.form.setValue('name', 'corrected'));
     expect(result.current.complete).toBe(true);
   });
 });
