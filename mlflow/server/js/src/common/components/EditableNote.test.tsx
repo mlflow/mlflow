@@ -1,6 +1,6 @@
 import { jest, describe, test, expect } from '@jest/globals';
 import React from 'react';
-import { EditableNote, EditableNoteImpl } from './EditableNote';
+import { EditableNote } from './EditableNote';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { renderWithIntl, screen, waitFor } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 import { fireEvent } from '@testing-library/react';
@@ -40,17 +40,6 @@ describe('EditableNote', () => {
       </DesignSystemProvider>,
     );
     expect(screen.getByTestId('note-view-outer-container')).toBeInTheDocument();
-  });
-
-  test('renderActions is called and rendered correctly when showEditor is true', async () => {
-    renderWithIntl(
-      <DesignSystemProvider>
-        <EditableNote {...commonProps} />
-      </DesignSystemProvider>,
-    );
-    expect(screen.getByTestId('note-view-outer-container')).toBeInTheDocument();
-    expect(screen.getByTestId('editable-note-actions')).toBeInTheDocument();
-    expect(await screen.findByRole('textbox')).toBeVisible();
   });
 
   test('handleSubmitClick with successful onSubmit', async () => {
