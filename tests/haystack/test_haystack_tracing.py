@@ -215,7 +215,7 @@ def add(a: int, b: int) -> int:
 def test_agent_spans_traced():
     from haystack.components.agents import Agent
     from haystack.dataclasses import ChatMessage, ToolCall
-    from haystack.tools import Tool
+    from haystack.tools import create_tool_from_function
 
     @component
     class ToolCallingChatGenerator:
@@ -234,16 +234,7 @@ def test_agent_spans_traced():
 
     mlflow.haystack.autolog()
 
-    tool = Tool(
-        name="add",
-        description="Add two integers",
-        parameters={
-            "type": "object",
-            "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
-        },
-        function=add,
-    )
-    agent = Agent(chat_generator=ToolCallingChatGenerator(), tools=[tool])
+    agent = Agent(chat_generator=ToolCallingChatGenerator(), tools=[create_tool_from_function(add)])
     agent.run(messages=[ChatMessage.from_user("What is 1 + 2?")])
 
     traces = get_traces()

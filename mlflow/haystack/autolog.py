@@ -38,20 +38,12 @@ from mlflow.tracing.utils import (
 
 _logger = logging.getLogger(__name__)
 
-# Spans the haystack Agent opens for a run and, since haystack 3.0, for each LLM and tool call.
-# Their content is set under these keys instead of the component and pipeline ones.
+# Spans the haystack Agent opens for a run and, since haystack 3.0, for each LLM and tool call,
+# mapped to their span type and the prefix of their `.input` and `.output` content keys.
 _AGENT_SPANS = {
-    "haystack.agent.run": (SpanType.AGENT, "haystack.agent.input", "haystack.agent.output"),
-    "haystack.agent.step.llm": (
-        SpanType.LLM,
-        "haystack.agent.step.llm.input",
-        "haystack.agent.step.llm.output",
-    ),
-    "haystack.agent.step.tool": (
-        SpanType.TOOL,
-        "haystack.agent.step.tool.input",
-        "haystack.agent.step.tool.output",
-    ),
+    "haystack.agent.run": (SpanType.AGENT, "haystack.agent"),
+    "haystack.agent.step.llm": (SpanType.LLM, "haystack.agent.step.llm"),
+    "haystack.agent.step.tool": (SpanType.TOOL, "haystack.agent.step.tool"),
 }
 
 
@@ -250,19 +242,19 @@ class HaystackSpanProcessor(SimpleSpanProcessor):
                 mlflow_span.set_outputs(outputs_agg)
 
     def set_agent_info(self, mlflow_span: LiveSpan, span: OTelReadableSpan) -> None:
-        span_type, input_key, output_key = _AGENT_SPANS[span.name]
+        span_type, content_key = _AGENT_SPANS[span.name]
         mlflow_span.set_span_type(span_type)
 
         if tool_name := span.attributes.get("haystack.tool.name"):
             mlflow_span._span._name = tool_name
             mlflow_span._original_name = tool_name
 
-        if (inputs := span.attributes.get(input_key)) is not None:
+        if (inputs := span.attributes.get(f"{content_key}.input")) is not None:
             try:
                 mlflow_span.set_inputs(json.loads(inputs))
             except Exception:
                 mlflow_span.set_inputs(inputs)
-        if (outputs := span.attributes.get(output_key)) is not None:
+        if (outputs := span.attributes.get(f"{content_key}.output")) is not None:
             try:
                 mlflow_span.set_outputs(json.loads(outputs))
             except Exception:
