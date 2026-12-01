@@ -29,8 +29,8 @@ base and the head. If a comment states how the code behaves, check that claim to
 
 ## 2. Launch
 
-Follow [Servers](../verify/references/servers.md), and for UI checks also
-[Browser checks and evidence](../verify/references/browser.md). Those references use these
+Follow [Servers](../review/references/servers.md), and for UI checks also
+[Browser checks and evidence](../review/references/browser.md). Those references use these
 variables. Set them for a local run:
 
 ```bash
@@ -48,7 +48,7 @@ For UI checks, use the agent-browser version CI installs. Compare `agent-browser
 Before the first check, and again after any surprising result, confirm the instance is worth
 driving:
 
-- It is alive and answers, using the readiness check in [Servers](../verify/references/servers.md).
+- It is alive and answers, using the readiness check in [Servers](../review/references/servers.md).
 - It runs the checkout under test. The listener can be a worker of the process you started, so
   check where it runs rather than its PID: for each PID from
   `lsof -nP -iTCP:5000 -sTCP:LISTEN -t`, `lsof -a -p "$pid" -d cwd` must show the checkout.
@@ -91,7 +91,7 @@ Follow the evidence rules in the map's README and in the browser reference. Save
 
 ## 6. Cleanup
 
-Stop the processes you started, as [Servers](../verify/references/servers.md) describes, and
+Stop the processes you started, as [Servers](../review/references/servers.md) describes, and
 remove any base worktree you added. Then confirm the evidence still exists.
 
 ## 7. Report

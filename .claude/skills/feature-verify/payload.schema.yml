@@ -146,7 +146,7 @@ $defs:
         minimum: 1
       body:
         description: |
-          Use this format, the same as /verify inline comments:
+          Use this format, the same as /review inline comments:
 
           ```markdown
           **🐛 Issue:** <Trigger and consequence. Give the observed result.>

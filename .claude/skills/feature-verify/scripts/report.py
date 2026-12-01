@@ -203,7 +203,7 @@ def main() -> int:
         if args.command == "validate":
             sys.stdout.write("Report payload is valid.\n")
         elif args.dry_run:
-            # Like /verify, look up the PR even in a dry run, so a wrong number or a moved head
+            # Like /review, look up the PR even in a dry run, so a wrong number or a moved head
             # shows up before the real post.
             if warning := stale_head(report, args.repo, args.pr):
                 sys.stderr.write(f"Warning: {warning}. Publishing would fail.\n")

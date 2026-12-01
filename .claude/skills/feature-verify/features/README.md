@@ -6,9 +6,9 @@ index before driving MLflow, then use the matching feature file as the recipe.
 ## Baseline preconditions
 
 - Start servers from the checkout under test as described in
-  [Servers](../../verify/references/servers.md), with a disposable data directory per run.
+  [Servers](../../review/references/servers.md), with a disposable data directory per run.
 - Drive the UI with `agent-browser` as described in
-  [Browser checks and evidence](../../verify/references/browser.md).
+  [Browser checks and evidence](../../review/references/browser.md).
 - Never drive a server or browser session that this run did not start.
 
 ## Driving conventions
