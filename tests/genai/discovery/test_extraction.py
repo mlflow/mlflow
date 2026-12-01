@@ -439,6 +439,56 @@ def test_extract_failing_traces_no_failures(make_trace):
     assert result.rationale_map == {}
 
 
+@pytest.mark.parametrize(
+    "value", ["no", "No", "false", "fail", {"passed": "false"}, {"passed": "no"}]
+)
+def test_extract_failing_traces_reads_a_no_word_as_a_failure(make_trace, value):
+    trace = make_trace()
+    _add_feedback(trace, "satisfaction", value, "goal not met")
+
+    result = extract_failing_traces(_refetch([trace]), "satisfaction")
+
+    assert [t.info.trace_id for t in result.failing_traces] == [trace.info.trace_id]
+    assert result.rationale_map[trace.info.trace_id] == "goal not met"
+
+
+@pytest.mark.parametrize("value", ["yes", "true", "pass", {"passed": "true"}, {"passed": "yes"}])
+def test_extract_failing_traces_reads_a_yes_word_as_a_pass(make_trace, value):
+    trace = make_trace()
+    _add_feedback(trace, "satisfaction", value, "goal met")
+
+    result = extract_failing_traces(_refetch([trace]), "satisfaction")
+
+    assert result.failing_traces == []
+    assert result.unclassified_trace_ids == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["unknown", "maybe", {"categories": "correctness"}, {"passed": ""}, {"passed": "partly"}],
+)
+def test_extract_failing_traces_leaves_an_unreadable_verdict_unclassified(make_trace, value):
+    trace = make_trace()
+    _add_feedback(trace, "satisfaction", value, "unclear")
+
+    result = extract_failing_traces(_refetch([trace]), "satisfaction")
+
+    assert result.failing_traces == []
+    assert result.unclassified_trace_ids == [trace.info.trace_id]
+
+
+def test_extract_failing_traces_unreadable_verdict_defers_to_another_scorer(make_trace):
+    trace = make_trace()
+    _add_feedback(trace, "satisfaction", {"categories": "correctness"}, "no verdict")
+    _add_feedback(trace, "quality", False, "poor quality")
+
+    result = extract_failing_traces(_refetch([trace]), ["satisfaction", "quality"])
+
+    assert [t.info.trace_id for t in result.failing_traces] == [trace.info.trace_id]
+    assert result.rationale_map[trace.info.trace_id] == "poor quality"
+    assert result.categories_map[trace.info.trace_id] == []
+
+
 # ---- extract_assessment_rationale ----
 
 

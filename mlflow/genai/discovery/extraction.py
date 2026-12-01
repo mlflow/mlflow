@@ -316,17 +316,41 @@ def extract_failure_labels(
     return labels, label_to_analysis
 
 
-def _parse_assessment_value(value) -> tuple[bool, list[str]]:
+_PASS_WORDS = frozenset({"true", "yes", "pass", "passed"})
+_FAIL_WORDS = frozenset({"false", "no", "fail", "failed"})
+
+
+def _read_passed(value) -> bool | None:
+    """Read a pass/fail verdict, or ``None`` when the value doesn't say which.
+
+    A string is read by its word, so ``"no"`` (as a ``CategoricalRating`` or a judge's text)
+    is a failure rather than a non-empty string.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in _PASS_WORDS:
+            return True
+        if word in _FAIL_WORDS:
+            return False
+    return None
+
+
+def _parse_assessment_value(value) -> tuple[bool | None, list[str]]:
     """Parse a feedback value into (passed, categories).
 
-    Handles both simple bool values and dict[str, str] structured output
-    with "passed" and "categories" keys.
+    Handles bool, number and yes/no or true/false string values, and dict[str, str]
+    structured output with "passed" and "categories" keys. ``passed`` is ``None`` when the
+    value has no readable verdict, such as a dict without "passed" or an unknown word.
     """
     if isinstance(value, dict):
-        passed = str(value.get("passed", "true")).lower() == "true"
-        cats = [c.strip() for c in value.get("categories", "").split(",") if c.strip()]
+        passed = _read_passed(value.get("passed"))
+        cats = [c.strip() for c in str(value.get("categories") or "").split(",") if c.strip()]
         return passed, cats
-    return bool(value), []
+    return _read_passed(value), []
 
 
 def _counts_for_run(assessment, run_id: str | None) -> bool:
@@ -357,13 +381,14 @@ def extract_failing_traces(
     assessments to find failures.
 
     ``scorer_names`` can be a single scorer name or a list. A trace is
-    considered failing if ANY scorer's most-recent Feedback has a falsy
-    value, and rationales from all failing scorers are combined.
+    considered failing if ANY scorer's most-recent Feedback reads as a
+    failure, and rationales from all failing scorers are combined.
 
     A scorer that errored says nothing about the trace: the judge failed, so the trace is
-    recorded as a scorer problem rather than classified. A scorer that returned no value
-    leaves the trace unclassified. Neither is a pass, and both are counted so a run cannot
-    report a clean scan over a sample it never judged.
+    recorded as a scorer problem rather than classified. A scorer that returned no value, or
+    a value with no readable verdict (a dict without "passed", or a word other than yes/no,
+    true/false or pass/fail), leaves the trace unclassified. Neither is a pass, and both are
+    counted so a run cannot report a clean scan over a sample it never judged.
 
     With ``run_id``, only the verdicts that run logged count, plus any a human gave. A trace
     keeps every earlier run's verdicts, so without it a trace this run didn't judge is read on a
@@ -415,8 +440,11 @@ def extract_failing_traces(
                 continue
             if assessment.value is None:
                 continue
-            judged = True
             passed, cats = _parse_assessment_value(assessment.value)
+            # A value with no readable verdict is treated like no value: not a pass.
+            if passed is None:
+                continue
+            judged = True
             row_categories.extend(cats)
             if not passed:
                 is_failing = True
