@@ -193,9 +193,5 @@ describe('SampleScorerOutputPanelContainer', () => {
 
       expect(getDisabledTooltip()).toMatch(/guidelines.*empty/i);
     });
-
-
-      expect(getDisabledTooltip()).toMatch(/not yet supported/i);
-    });
   });
 });
