@@ -479,7 +479,7 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          notice="Review did not complete. [See attempt $GITHUB_RUN_ATTEMPT]($run_url)."
+          notice="Review failed. [See attempt $GITHUB_RUN_ATTEMPT]($run_url)."
           echo "$notice" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$COMMENT_ID" ]]; then
             endpoint="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
