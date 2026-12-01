@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -120,3 +121,37 @@ def test_publish_posts_incomplete_notice_on_changed_head(
         "Run `/review` again to cover the latest changes.\n\n"
         "Verification did not complete. See the workflow run for details."
     )
+
+
+def test_publish_retries_without_anchors_when_post_fails_on_changed_head(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    post = Mock(
+        side_effect=[
+            subprocess.CalledProcessError(1, "gh"),
+            {"html_url": "https://example.com/review"},
+        ]
+    )
+    other = {"path": "mlflow/y.py", "line": 7, "side": "RIGHT", "body": "other"}
+    payload = {"event": "COMMENT", "body": "One finding.", "comments": [COMMENT, other]}
+    publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=payload, post=post)
+    assert post.call_count == 2
+    (retry,) = post.call_args.args
+    assert retry.keys() == {"event", "body"}
+    assert retry["event"] == "COMMENT"
+    assert retry["body"].endswith(
+        "One finding.\n\n<details><summary>Comments</summary>\n\n"
+        '```md\n---\npath: "mlflow/x.py"\nline: 3\nside: "RIGHT"\n---\nfinding\n```\n\n'
+        '```md\n---\npath: "mlflow/y.py"\nline: 7\nside: "RIGHT"\n---\nother\n```\n\n'
+        "</details>"
+    )
+
+
+def test_publish_does_not_retry_on_unchanged_head(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    post = Mock(side_effect=subprocess.CalledProcessError(1, "gh"))
+    payload = {"event": "COMMENT", "body": "One finding.", "comments": [COMMENT]}
+    with pytest.raises(subprocess.CalledProcessError, match="gh"):
+        publish(cli, monkeypatch, tmp_path, head=REVIEWED, payload=payload, post=post)
+    post.assert_called_once()
