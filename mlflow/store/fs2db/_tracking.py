@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from mlflow.entities import RunStatus
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.store.fs2db._utils import (
     MigrationStats,
@@ -81,6 +82,7 @@ from mlflow.tracing.constant import (
     TraceMetadataKey,
     TraceTagKey,
 )
+from mlflow.utils.proto_json_utils import proto_timestamp_to_milliseconds
 
 _logger = logging.getLogger(__name__)
 
@@ -597,7 +599,7 @@ def _migrate_one_assessment(
         error_json = json.dumps(error_data) if error_data else None
     elif expectation_data is not None:
         assessment_type = "expectation"
-        value = expectation_data.get("value")
+        value = ExpectationValue.from_dictionary(expectation_data).value
         value_json = json.dumps(value)
         error_json = None
     else:
@@ -607,8 +609,14 @@ def _migrate_one_assessment(
     source_type = source.get("source_type", "CODE")
     source_id = source.get("source_id")
 
-    create_time = meta.get("create_time_ms", 0)
-    last_update_time = meta.get("last_update_time_ms", create_time)
+    create_time = (
+        proto_timestamp_to_milliseconds(meta["create_time"]) if meta.get("create_time") else 0
+    )
+    last_update_time = (
+        proto_timestamp_to_milliseconds(meta["last_update_time"])
+        if meta.get("last_update_time")
+        else create_time
+    )
 
     assessment_metadata = meta.get("metadata")
     metadata_json = json.dumps(assessment_metadata) if assessment_metadata else None
