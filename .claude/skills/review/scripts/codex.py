@@ -138,8 +138,6 @@ name = "MLflow review gateway"
 base_url = {json.dumps(base)}
 wire_api = "responses"
 env_key = "REVIEW_MODEL_TOKEN"
-request_max_retries = 1
-stream_max_retries = 1
 ''')
 
 
