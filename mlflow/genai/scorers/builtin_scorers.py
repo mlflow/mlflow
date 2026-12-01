@@ -113,7 +113,6 @@ from mlflow.genai.utils.trace_utils import (
     validate_session,
 )
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
-from mlflow.utils.annotations import experimental
 from mlflow.utils.docstring_utils import format_docstring
 
 GENAI_CONFIG_NAME = "databricks-agent"

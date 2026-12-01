@@ -711,4 +711,5 @@ __all__ = [
     "Safety",
     "ToolTrajectory",
     "get_scorer",
+    "experimental",
 ]

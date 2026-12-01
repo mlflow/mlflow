@@ -9,7 +9,6 @@ import pydantic
 
 import mlflow
 from mlflow.genai.judges.utils.invocation_utils import get_chat_completions_with_structured_output
-from mlflow.utils.annotations import experimental
 
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
