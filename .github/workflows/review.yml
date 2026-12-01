@@ -269,6 +269,9 @@ jobs:
           fi
       - name: Install reviewers and browser tools
         run: |
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           trusted/.claude/scripts/install-claude.sh
           npm install --prefix trusted/.claude/skills/review --no-save --package-lock=false \
             --min-release-age=7 --ignore-scripts \
@@ -322,7 +325,7 @@ jobs:
       # to the <catalog>.<schema>.<table_prefix> of a UC-linked experiment to enable export.
       - id: telemetry
         name: Mint telemetry token
-        if: vars.VERIFY_MLFLOW_TRACE_LOCATION != ''
+        if: vars.REVIEW_MLFLOW_TRACE_LOCATION != ''
         uses: ./trusted/.github/actions/mint-telemetry-token
         with:
           host: ${{ secrets.DATABRICKS_HOST }}
@@ -334,7 +337,7 @@ jobs:
         env:
           TELEMETRY_TOKEN: ${{ steps.telemetry.outputs.token }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
+          TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
@@ -376,7 +379,7 @@ jobs:
           SESSION_ID: ${{ steps.session.outputs.id }}
           MLFLOW_ENABLE_TRACING: ${{ steps.telemetry.outcome == 'success' && 'true' || 'false' }}
           MLFLOW_TRACKING_URI: databricks
-          MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
+          MLFLOW_TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
@@ -469,7 +472,7 @@ jobs:
     # Keep absolute media references from the review payload valid on this runner.
     env:
       VERIFY_TMP_DIR: /tmp/verify
-      MLFLOW_ASSESSMENTS_ENABLED: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION != '' }}
+      MLFLOW_ASSESSMENTS_ENABLED: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION != '' }}
     steps:
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -540,7 +543,7 @@ jobs:
           (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         env:
           MLFLOW_TRACKING_URI: databricks
-          MLFLOW_TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
+          MLFLOW_TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
