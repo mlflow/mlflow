@@ -128,31 +128,89 @@ export function getLastTurnRecords(records: RolloutLine[]): RolloutLine[] {
   return records;
 }
 
-/**
- * Extract cumulative token usage from the last token_count event in a set of records.
- */
-export function getTokenUsage(records: RolloutLine[]): TokenUsage | null {
-  let usage: TokenUsage | null = null;
-  for (const record of records) {
-    if (record.type !== 'event_msg') {
-      continue;
+export interface RequestUsage {
+  record: RolloutLine;
+  usage: TokenUsage;
+  model: string;
+}
+
+/** Prefer request IDs; legacy cumulative counters distinguish new requests from repeated events. */
+export function getRequestUsage(records: RolloutLine[]): RequestUsage[] {
+  const turn = getLastTurnRecords(records);
+  const modern = turn.some((record) => record.type === 'token_usage_record');
+  const requests = new Map<string, RequestUsage>();
+  const legacy = turn.filter(
+    (record) =>
+      record.type === 'event_msg' && (record.payload as EventMsgPayload).type === 'token_count',
+  );
+  let model = getModel(records.slice(0, records.indexOf(turn[0])));
+  for (const record of turn) {
+    const payload = record.payload as Record<string, unknown>;
+    if (
+      (record.type === 'turn_context' || record.type === 'session_meta') &&
+      typeof payload.model === 'string'
+    ) {
+      model = payload.model;
     }
-    const payload = record.payload as EventMsgPayload;
-    if (payload.type !== 'token_count') {
-      continue;
+    let key: string | undefined;
+    let usage: TokenUsage | undefined;
+    if (modern && record.type === 'token_usage_record') {
+      key = payload.response_id as string | undefined;
+      usage = payload.usage as TokenUsage | undefined;
+    } else if (!modern && record.type === 'event_msg' && payload.type === 'token_count') {
+      const info = (record.payload as EventMsgPayload).info;
+      usage = info?.last_token_usage;
+      const cumulative = info?.total_token_usage?.total_tokens;
+      if (cumulative != null) {
+        key = String(cumulative);
+      } else if (legacy.length === 1) {
+        key = 'single';
+      }
     }
-    if (payload.info?.last_token_usage) {
-      usage = payload.info.last_token_usage;
+    if (key && usage && !requests.has(key)) {
+      requests.set(key, { record, usage, model });
     }
   }
-  return usage;
+  return [...requests.values()];
+}
+
+/** Aggregate this turn's requests once, excluding the legacy mirror of modern usage records. */
+export function getTokenUsage(records: RolloutLine[]): TokenUsage | null {
+  const requests = getRequestUsage(records);
+  if (!requests.length) {
+    for (const record of [...getLastTurnRecords(records)].reverse()) {
+      if (record.type === 'event_msg') {
+        const payload = record.payload as EventMsgPayload;
+        if (payload.type === 'token_count' && payload.info?.last_token_usage) {
+          return payload.info.last_token_usage;
+        }
+      }
+    }
+    return null;
+  }
+  const total: TokenUsage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+  for (const { usage } of requests) {
+    for (const key of [
+      'input_tokens',
+      'output_tokens',
+      'total_tokens',
+      'cached_input_tokens',
+      'cache_write_input_tokens',
+      'reasoning_output_tokens',
+    ] as const) {
+      if (usage[key] != null) {
+        total[key] = (total[key] ?? 0) + usage[key];
+      }
+    }
+  }
+  return total;
 }
 
 /**
  * Extract model name from session_meta or turn_context records.
  */
 export function getModel(records: RolloutLine[]): string {
-  for (const record of records) {
+  for (const record of [...records].reverse()) {
     if (record.type === 'session_meta' || record.type === 'turn_context') {
       const model = (record.payload as Record<string, unknown>).model;
       if (typeof model === 'string') {
