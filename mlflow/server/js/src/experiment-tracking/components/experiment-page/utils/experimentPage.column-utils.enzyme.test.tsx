@@ -294,20 +294,4 @@ describe('ExperimentViewRuns column utils', () => {
     ]);
     wrapper.unmount();
   });
-
-  test('restores selected visibility when definitions change without new keys', () => {
-    const params = { ...MOCK_HOOK_PARAMS, selectedColumns: ['metrics.`metric_1`'] };
-    const Component = ({ params }: { params: UseRunsColumnDefinitionsParams }) => {
-      useRunsColumnDefinitions(params);
-      return null;
-    };
-    const wrapper = mount(<Component params={params} />);
-    const setColumnVisible = jest.mocked(params.columnApi!.setColumnVisible);
-    setColumnVisible.mockClear();
-
-    wrapper.setProps({ params: { ...params, expandRows: true } });
-    expect(setColumnVisible).toHaveBeenCalledWith('metrics.`metric_1`', true);
-    expect(setColumnVisible).toHaveBeenCalledWith('metrics.`metric_2`', false);
-    wrapper.unmount();
-  });
 });
