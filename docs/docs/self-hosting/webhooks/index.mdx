@@ -302,6 +302,7 @@ To prevent replay attacks, it's recommended to verify that webhook timestamps ar
 - `MLFLOW_WEBHOOK_REQUEST_TIMEOUT`: Timeout in seconds for webhook HTTP requests (default: 30)
 - `MLFLOW_WEBHOOK_REQUEST_MAX_RETRIES`: Maximum number of retry attempts for failed webhook requests (default: 3)
 - `MLFLOW_WEBHOOK_DELIVERY_MAX_WORKERS`: Maximum number of worker threads for webhook delivery (default: 10)
+- `MLFLOW_WEBHOOK_INCLUDE_USER`: Include the authenticated username as a top-level `user` field in webhook payloads (default: `false`)
 - `MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS`: Allow webhook URLs that resolve to private/internal IP addresses (default: `false`). Only enable for local development.
 
 ## Webhook Payload Structure
@@ -314,6 +315,7 @@ MLflow webhooks send structured JSON payloads with the following format:
   "action": "created",
   "timestamp": "2025-07-31T08:27:32.080217+00:00",
   "workspace": "team-a",
+  "user": "alice",
   "data": {
     "name": "example_model",
     "version": "1",
@@ -331,6 +333,7 @@ MLflow webhooks send structured JSON payloads with the following format:
 - **`action`**: The action that was performed (e.g., `"created"`, `"updated"`, `"deleted"`, `"set"`)
 - **`timestamp`**: ISO 8601 timestamp indicating when the webhook was sent
 - **`workspace`**: The active workspace (only present when `MLFLOW_ENABLE_WORKSPACES` is enabled)
+- **`user`**: The authenticated username that triggered the event (only present when `MLFLOW_WEBHOOK_INCLUDE_USER` is enabled, MLflow authentication is active, and the event originates from an authenticated tracking or registry REST request such as model version or prompt changes; omitted for gateway events like `budget_policy.exceeded`)
 - **`data`**: The actual payload data containing entity-specific information (see payload schema links in the events table above)
 
 This structured format makes it easy to:
@@ -466,12 +469,14 @@ async def handle_webhook(
     action = webhook_data.get("action")
     timestamp = webhook_data.get("timestamp")
     workspace = webhook_data.get("workspace")
+    user = webhook_data.get("user")
     payload_data = webhook_data.get("data", {})
 
     # Print the payload for debugging
     print(f"Received webhook: {entity}.{action}")
     print(f"Timestamp: {timestamp}")
     print(f"Workspace: {workspace}")
+    print(f"User: {user}")
     print(f"Delivery ID: {x_mlflow_delivery_id}")
     print(f"Payload: {payload_data}")
 
