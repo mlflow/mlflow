@@ -67,11 +67,11 @@ const withAccuracy = (runUuid: string, value: number) =>
     data: { params: [], tags: [], metrics: [{ key: 'accuracy', value, step: 0, timestamp: 0 }] },
   } as Partial<RunEntityWithChildren>);
 
-const withDataset = (runUuid: string, name: string, sourceType: string, tags: { key: string; value: string }[] = []) =>
+const withDataset = (runUuid: string, name: string, sourceType: string) =>
   makeRun(runUuid, {
     inputs: {
       datasetInputs: [
-        { dataset: { digest: 'abc123def', name, profile: '', schema: '', source: '{}', sourceType }, tags },
+        { dataset: { digest: 'abc123def', name, profile: '', schema: '', source: '{}', sourceType }, tags: [] },
       ],
       modelInputs: [],
     },
