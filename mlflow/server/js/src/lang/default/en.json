@@ -259,10 +259,6 @@
     "defaultMessage": "Full screen",
     "description": "Accessible label and tooltip for expanding the trace drawer to full screen"
   },
-  "+tTcRr": {
-    "defaultMessage": "{count, plural, one {Hour} other {Hours}}",
-    "description": "Budget reset period unit"
-  },
   "+tURAJ": {
     "defaultMessage": "Cancel",
     "description": "Button text for canceling evaluation"
@@ -1258,6 +1254,10 @@
   "2Hf+yU": {
     "defaultMessage": "Time (wall)",
     "description": "Label for a radio button that configures the x-axis on a line chart. This option is for the absolute time that the metrics were logged."
+  },
+  "2I1BPi": {
+    "defaultMessage": "Alert",
+    "description": "Option of the budget policy \"On exceeded\" selector that sends a webhook alert"
   },
   "2I27Yy": {
     "defaultMessage": "(empty)",
@@ -4619,6 +4619,10 @@
     "defaultMessage": "Run judges",
     "description": "Button text for running multiple judges"
   },
+  "COgyHP": {
+    "defaultMessage": "Reject requests",
+    "description": "Option of the budget policy \"On exceeded\" selector that rejects requests"
+  },
   "CPO2ro": {
     "defaultMessage": "GenAI apps & agents",
     "description": "A short label for custom experiments automatically identified as being focused on generative AI app and agent development"
@@ -6827,6 +6831,10 @@
     "defaultMessage": "Sample rate:",
     "description": "Sample rate label for scorer"
   },
+  "JfK0db": {
+    "defaultMessage": "Daily",
+    "description": "Budget reset period of 1 day"
+  },
   "JfLrpE": {
     "defaultMessage": "Add tags",
     "description": "Label for the add tags button in the MCP servers table"
@@ -6866,6 +6874,10 @@
   "JnS8nS": {
     "defaultMessage": "Loading run details",
     "description": "Loading label for evaluation run sidebar"
+  },
+  "Jni6h2": {
+    "defaultMessage": "{count, plural, one {Day} other {Days}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Days\""
   },
   "JnidmZ": {
     "defaultMessage": "Add row",
@@ -6926,10 +6938,6 @@
   "Jzwn+C": {
     "defaultMessage": "MCP Server:",
     "description": "MCP registry endpoint modal server label"
-  },
-  "K+VauR": {
-    "defaultMessage": "{count, plural, one {Month} other {Months}}",
-    "description": "Budget reset period unit"
   },
   "K0BdF9": {
     "defaultMessage": "Save",
@@ -10751,6 +10759,10 @@
     "defaultMessage": "AI Registry",
     "description": "Sidebar label for the AI Registry section"
   },
+  "Vv6dy3": {
+    "defaultMessage": "Hourly",
+    "description": "Budget reset period of 1 hour"
+  },
   "VwxvII": {
     "defaultMessage": "forecasting",
     "description": "A short label for experiments focused on time series forecasting"
@@ -10998,10 +11010,6 @@
   "Wh+aKq": {
     "defaultMessage": "Details & Timeline",
     "description": "Label for the details & timeline view tab in the model trace explorer"
-  },
-  "WiHjR9": {
-    "defaultMessage": "{count, plural, one {Day} other {Days}}",
-    "description": "Budget reset period unit"
   },
   "WiML15": {
     "defaultMessage": "Create your first workspace",
@@ -11879,6 +11887,10 @@
     "defaultMessage": "Transition to",
     "description": "Text for activity description under confirmation modal for model\n             version stage transition"
   },
+  "ZYKZkE": {
+    "defaultMessage": "{count, plural, one {Minute} other {Minutes}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"15 Minutes\""
+  },
   "Za9+Cg": {
     "defaultMessage": "Pass",
     "description": "Evaluation results > overall assessment > pass value label. Displayed if evaluation result is overall considered as approved by LLM judge or human."
@@ -11994,6 +12006,10 @@
   "ZrE17j": {
     "defaultMessage": "Request: {value}",
     "description": "Experiment issues tab > Legacy evidence step > Trace's request preview"
+  },
+  "Zs0VVY": {
+    "defaultMessage": "{count, plural, one {Month} other {Months}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"3 Months\""
   },
   "ZstVNI": {
     "defaultMessage": "Outputs",
@@ -12114,6 +12130,10 @@
   "aJoAu+": {
     "defaultMessage": "Add record",
     "description": "Primary button text for adding a new dataset record from the empty state"
+  },
+  "aKLV4O": {
+    "defaultMessage": "{count} {unit}",
+    "description": "Budget reset period as a formatted length and a unit, for example \"15 Minutes\""
   },
   "aKW54p": {
     "defaultMessage": "See it in action",
@@ -12286,6 +12306,10 @@
   "arz711": {
     "defaultMessage": "This run reached the trace search limit. Statistics cover only the loaded traces and may not represent the full run.",
     "description": "Per-run warning about potentially truncated configuration statistics"
+  },
+  "at8byp": {
+    "defaultMessage": "Monthly",
+    "description": "Budget reset period of 1 month"
   },
   "atcZM5": {
     "defaultMessage": "Status",
@@ -12814,6 +12838,10 @@
   "cVnOIo": {
     "defaultMessage": "Save",
     "description": "Confirm button label on the name-custom-view modal"
+  },
+  "cWLGPc": {
+    "defaultMessage": "budget policy",
+    "description": "Item type in the delete budget policy dialog. The dialog puts it into two sentences: \"Are you sure you want to delete the {itemType} \"{itemName}\"?\" and \"Failed to delete {itemType}. Please try again.\""
   },
   "cWTq78": {
     "defaultMessage": "Transport Type:",
@@ -13894,6 +13922,10 @@
   "fsDPRX": {
     "defaultMessage": "View setup instructions",
     "description": "Link to publisher documentation for manual install"
+  },
+  "fsWJIK": {
+    "defaultMessage": "{count, plural, one {Hour} other {Hours}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"6 Hours\""
   },
   "fscXHt": {
     "defaultMessage": "Cancel",
@@ -15238,6 +15270,10 @@
   "jULSKd": {
     "defaultMessage": "Output",
     "description": "Label indicating that the logged model was the output of the experiment run Displayed in logged model list table on the run page."
+  },
+  "jUStcI": {
+    "defaultMessage": "Weekly",
+    "description": "Budget reset period of 1 week"
   },
   "jW3Cwp": {
     "defaultMessage": "User",
@@ -17791,6 +17827,10 @@
     "defaultMessage": "Absolute difference: {delta}. {directionNote}",
     "description": "Absolute difference tooltip for an evaluation comparison scorer"
   },
+  "rSPO+N": {
+    "defaultMessage": "Alert",
+    "description": "Budget policy action that sends a webhook alert"
+  },
   "rSSnZZ": {
     "defaultMessage": "No assessment values to chart for the selected runs.",
     "description": "Empty state inside the eval-runs chart when selected assessments have no values"
@@ -18351,6 +18391,10 @@
     "defaultMessage": "Roles",
     "description": "Users table roles header — roles render as multiple <workspace> → <role_name> lines per user"
   },
+  "tMtdVO": {
+    "defaultMessage": "Delete Budget Policy",
+    "description": "Title of the delete budget policy confirmation dialog"
+  },
   "tNL+F4": {
     "defaultMessage": "Full trace with an agent using the right part of the trace to use to judge",
     "description": "Description for trace variable"
@@ -18815,6 +18859,10 @@
     "defaultMessage": "Deleted {count, plural, one {# record} other {# records}}",
     "description": "Success toast after bulk-deleting V2 dataset records"
   },
+  "v5+ySd": {
+    "defaultMessage": "{amount} / {duration} — {action}",
+    "description": "One-line budget policy summary, for example \"$100 / Monthly — Reject\""
+  },
   "v5YEGx": {
     "defaultMessage": "Branch, tag or commit",
     "description": "Label for an optional skill git ref"
@@ -18846,6 +18894,10 @@
   "vCZkhL": {
     "defaultMessage": "The directory holding SKILL.md. Leave blank if it is at the root.",
     "description": "Hint for the skill source subpath field"
+  },
+  "vCaiK+": {
+    "defaultMessage": "Reject",
+    "description": "Budget policy action that rejects requests"
   },
   "vDAb7C": {
     "defaultMessage": "Auto-create experiment",
@@ -19206,6 +19258,10 @@
   "wKXJ6U": {
     "defaultMessage": "Toggle visibility of evaluation runs",
     "description": "Evaluation runs table > toggle visibility of runs > accessible label"
+  },
+  "wLIX6n": {
+    "defaultMessage": "{count, plural, one {Week} other {Weeks}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Weeks\""
   },
   "wLnYMR": {
     "defaultMessage": "Monitor: {range}",
@@ -20163,10 +20219,6 @@
     "defaultMessage": "Workspace: {workspace}",
     "description": "Subtitle on the admin page identifying the active workspace when the URL is per-workspace scoped"
   },
-  "zJjeKZ": {
-    "defaultMessage": "{count, plural, one {Week} other {Weeks}}",
-    "description": "Budget reset period unit"
-  },
   "zK6IRq": {
     "defaultMessage": "Delete dataset",
     "description": "Title for the V2 evaluation dataset delete confirmation modal"
@@ -20230,10 +20282,6 @@
   "zWGmon": {
     "defaultMessage": "Positive infinity ({metricKey})",
     "description": "Label indicating positive infinity used as a hover text in a plot UI element"
-  },
-  "zXSYqh": {
-    "defaultMessage": "{count, plural, one {Minute} other {Minutes}}",
-    "description": "Budget reset period unit"
   },
   "zYpqJP": {
     "defaultMessage": "Tool error: <highlight>invalid argument</highlight>",
