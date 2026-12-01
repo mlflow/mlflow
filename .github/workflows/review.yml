@@ -471,7 +471,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - name: Report failed review attempt
+      - name: Report review failure
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMMENT_ID: ${{ github.event.comment.id }}
@@ -479,7 +479,11 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          notice=$(printf '> [!CAUTION]\n> Review failed. [See attempt %s](%s).' "$GITHUB_RUN_ATTEMPT" "$run_url")
+          retry='post `/review` again'
+          if [[ -z "$COMMENT_ID" ]]; then
+            retry='re-run the workflow with the same inputs'
+          fi
+          notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
           echo "$notice" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$COMMENT_ID" ]]; then
             endpoint="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
