@@ -1,0 +1,53 @@
+name: Verification feedback
+
+# Records reviewers' 👍/👎 votes on feature-verify report comments in MLflow. GitHub has no
+# reaction event, so this polls once a day.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+cache-mode: none
+
+jobs:
+  record:
+    if: github.repository == 'mlflow/mlflow'
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-python
+            .claude/skills/feature-verify/scripts/feedback.py
+            .python-version
+            pyproject.toml
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-python
+      - name: Record votes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          # Unset repository variables and secrets resolve to empty strings, so the job only
+          # prints the votes until these are set.
+          MLFLOW_TRACKING_URI: ${{ vars.VERIFICATION_FEEDBACK_MLFLOW_TRACKING_URI }}
+          MLFLOW_EXPERIMENT_ID: ${{ secrets.VERIFICATION_FEEDBACK_MLFLOW_EXPERIMENT_ID }}
+          DATABRICKS_HOST: ${{ secrets.VERIFICATION_FEEDBACK_DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.VERIFICATION_FEEDBACK_DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.VERIFICATION_FEEDBACK_DATABRICKS_CLIENT_SECRET }}
+        run: |
+          uv run .claude/skills/feature-verify/scripts/feedback.py --repo "$REPO"
