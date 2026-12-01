@@ -162,7 +162,7 @@ def publish(args: argparse.Namespace) -> int:
     if pr["head"]["sha"] != args.head_sha:
         write_step_summary("PR head changed during verification; run /review again.")
         return 0
-    notice = f"> [Verification run]({args.run_url})."
+    notice = f"> [Review run]({args.run_url})."
     # Without a payload, verification did not produce a publishable review.
     if args.payload_path is not None:
         payload = json.loads(args.payload_path.read_text())
