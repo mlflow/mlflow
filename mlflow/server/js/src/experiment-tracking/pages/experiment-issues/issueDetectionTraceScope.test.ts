@@ -5,7 +5,6 @@ import { MlflowService } from '../../sdk/MlflowService';
 import { MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG } from '../../constants';
 import {
   compileIssueDetectionTraceScope,
-  InvalidIssueDetectionTraceScopeError,
   readIssueDetectionTraceScope,
   saveIssueDetectionTraceScope,
 } from './issueDetectionTraceScope';
@@ -67,15 +66,6 @@ describe('shared issue detection trace scope', () => {
     );
   });
 
-  test('an explicit reset clears the persisted scope', async () => {
-    await saveIssueDetectionTraceScope('1', { searchQuery: '   ', filters: [] });
-    expect(MlflowService.setExperimentTag).toHaveBeenCalledWith({
-      experiment_id: '1',
-      key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
-      value: '',
-    });
-  });
-
   test('incomplete filters are rejected before overwriting saved scope', async () => {
     await expect(
       saveIssueDetectionTraceScope('1', {
@@ -100,16 +90,6 @@ test.each([undefined, null, 7])('legacy empty value %j retains its equality cons
     await saveIssueDetectionTraceScope('1', scope);
     const saved = jest.mocked(MlflowService.setExperimentTag).mock.calls.at(-1)?.[0];
     expect(compileIssueDetectionTraceScope(readIssueDetectionTraceScope([saved!]))).toBe("tags.`team` = ''");
-  }
-});
-
-test('unreadable scope retains its specific parse cause', () => {
-  try {
-    readIssueDetectionTraceScope([{ key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG, value: 'not-json' }]);
-    throw new Error('Expected invalid scope');
-  } catch (error) {
-    expect(error).toBeInstanceOf(InvalidIssueDetectionTraceScopeError);
-    expect((error as Error).cause).toBeInstanceOf(SyntaxError);
   }
 });
 

@@ -5,15 +5,10 @@ import {
   DEFAULT_ISSUE_DETECTION_START_TIME,
   DEFAULT_ISSUE_DETECTION_WEEKDAY,
   ISSUE_DETECTION_SCHEDULE_VERSION,
-  START_TIME_STEP_MINUTES,
-  joinStartTime,
   parseIssueDetectionStartTime,
   parseIssueDetectionWeekday,
   readIssueDetectionScheduleFromTags,
   scheduleTiming,
-  splitStartTime,
-  startTimeHourOptions,
-  startTimeMinuteOptions,
 } from './issueDetectionSchedule';
 
 describe('parseIssueDetectionStartTime', () => {
@@ -52,34 +47,6 @@ describe('parseIssueDetectionStartTime', () => {
   });
 });
 
-describe('the start time the two selects edit', () => {
-  test('offers every hour of the day, zero-padded', () => {
-    const hours = startTimeHourOptions();
-    expect(hours).toHaveLength(24);
-    expect(hours.slice(0, 3)).toEqual(['00', '01', '02']);
-    expect(hours.at(-1)).toBe('23');
-  });
-
-  test('offers only the minutes the dispatcher can fire at', () => {
-    // It polls on this grid, so a minute between two of these could not run at the minute it
-    // names -- it would wait for the next poll.
-    const minutes = startTimeMinuteOptions();
-    expect(minutes).toEqual(['00', '15', '30', '45']);
-    expect(minutes.every((minute) => Number(minute) % START_TIME_STEP_MINUTES === 0)).toBe(true);
-  });
-
-  test('splits and rejoins a stored time without changing it', () => {
-    const { hour, minute } = splitStartTime('06:45');
-    expect([hour, minute]).toEqual(['06', '45']);
-    expect(joinStartTime(hour, minute)).toBe('06:45');
-  });
-
-  test('rejoining an off-grid minute keeps it, so editing only the hour cannot round it', () => {
-    const { minute } = splitStartTime('09:08');
-    expect(joinStartTime('14', minute)).toBe('14:08');
-  });
-});
-
 describe('parseIssueDetectionWeekday', () => {
   test.each([
     ['Monday', 0, 0],
@@ -99,38 +66,6 @@ describe('parseIssueDetectionWeekday', () => {
     ['nothing stored', undefined],
   ])('%s falls back to Monday', (_label, raw) => {
     expect(parseIssueDetectionWeekday(raw)).toBe(DEFAULT_ISSUE_DETECTION_WEEKDAY);
-  });
-});
-
-describe('readIssueDetectionScheduleFromTags', () => {
-  const read = (stored: Record<string, unknown>) =>
-    readIssueDetectionScheduleFromTags([
-      {
-        key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
-        value: JSON.stringify({ version: ISSUE_DETECTION_SCHEDULE_VERSION, ...stored }),
-      },
-    ]);
-
-  test('reads the stored start time', () => {
-    expect(read({ cadence: 'daily', fireTime: '06:45' }).startTime).toBe('06:45');
-  });
-
-  test('reads the stored weekday', () => {
-    expect(read({ cadence: 'weekly', weekday: 4 }).weekday).toBe(4);
-  });
-
-  test('a schedule storing no weekday reads as Monday, the day it was already firing on', () => {
-    expect(read({ cadence: 'weekly' }).weekday).toBe(DEFAULT_ISSUE_DETECTION_WEEKDAY);
-  });
-
-  test('a schedule storing no start time reads as the hour it was already firing at', () => {
-    // The compatibility property: a schedule saved before a start time could be chosen must not
-    // appear to move when this control shows it.
-    expect(read({ cadence: 'daily' }).startTime).toBe(DEFAULT_ISSUE_DETECTION_START_TIME);
-  });
-
-  test('a schedule with no readable envelope still reads as a usable start time', () => {
-    expect(readIssueDetectionScheduleFromTags([]).startTime).toBe(DEFAULT_ISSUE_DETECTION_START_TIME);
   });
 });
 

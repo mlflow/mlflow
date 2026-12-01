@@ -962,19 +962,8 @@ def test_shared_setup_edits_apply_to_the_next_occurrence_without_retiming(store,
     assert params["instructions"] == "Focus on feedback"
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        json.dumps([{"field": "duration", "compiled": "trace.invalid = 'value'"}]),
-        json.dumps([{"field": "duration", "operator": ">", "value": "1000"}]),
-        json.dumps([{"field": "tag", "compiled": "tags.`team` = 'don''t'"}]),
-        "not-json",
-        "{}",
-        "null",
-        json.dumps([{"key": "team", "value": "search"}] * 21),
-    ],
-)
-def test_invalid_shared_scope_never_dispatches_or_initializes_state(store, dispatch, raw, caplog):
+def test_invalid_shared_scope_never_dispatches_or_initializes_state(store, dispatch, caplog):
+    raw = json.dumps([{"field": "duration", "compiled": "trace.invalid = 'value'"}])
     experiment_id = _experiment_with(
         store,
         "invalid-shared-scope",

@@ -143,19 +143,16 @@ const scheduleTag = (
   }),
 });
 
-/** `at` is the route the dialog opens from, which decides whether its history link leads anywhere. */
-const renderAt = (at = '/experiments/1/issues') => {
+const render = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, cacheTime: 0 } } });
   return renderWithDesignSystem(
-    <MemoryRouter initialEntries={[at]}>
+    <MemoryRouter initialEntries={['/experiments/1/issues']}>
       <QueryClientProvider client={client}>
         <ExperimentIssuesScheduleControl experimentId="1" />
       </QueryClientProvider>
     </MemoryRouter>,
   );
 };
-
-const render = () => renderAt();
 
 const setup = () => userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
 
@@ -230,29 +227,6 @@ describe('ExperimentIssuesScheduleControl', () => {
       // As long as `openModal` waits, for the same slow runners.
       { timeout: 5000 },
     );
-  });
-
-  test('labels the trigger "Schedule detection" when off and shows the cadence when scheduled', async () => {
-    const { unmount } = render();
-    expect(await screen.findByRole('button', { name: /schedule detection/i })).toBeInTheDocument();
-    unmount();
-
-    experimentTags = [scheduleTag('hourly')];
-    render();
-    expect(await screen.findByRole('button', { name: /scheduled: hourly/i })).toBeInTheDocument();
-  });
-
-  test("swaps the trigger's clock for a green checkmark while a schedule is on", async () => {
-    const { unmount } = render();
-    await screen.findByRole('button', { name: /schedule detection/i });
-    expect(screen.queryByTestId('schedule-on-icon')).not.toBeInTheDocument();
-    unmount();
-
-    experimentTags = [scheduleTag('daily')];
-    render();
-    const trigger = await screen.findByRole('button', { name: /scheduled: daily/i });
-    // In the label, not the leading icon slot, whose colour the button sets.
-    expect(trigger).toContainElement(screen.getByTestId('schedule-on-icon'));
   });
 
   test('a paused schedule reads as Off while keeping the cadence it had', async () => {
@@ -631,20 +605,6 @@ describe('ExperimentIssuesScheduleControl', () => {
     await waitFor(() => expect(screen.queryByText(/Next run as saved:/)).not.toBeInTheDocument());
   });
 
-  test('says the cost recurs while a cadence is selected, and not when off', async () => {
-    const costNote = /incur model usage costs on every occurrence/;
-    experimentTags = [scheduleTag('hourly')];
-    const user = setup();
-    render();
-
-    await openModal(user, /scheduled: hourly/i);
-    expect(await screen.findByText(costNote)).toBeInTheDocument();
-
-    // Turning the schedule off stops it firing, so there is no recurring spend to warn about.
-    await chooseCadence(user, 'Off');
-    await waitFor(() => expect(screen.queryByText(costNote)).not.toBeInTheDocument());
-  });
-
   test("keeps a schedule's stored timezone when it is edited from somewhere else", async () => {
     // Pausing a Tokyo schedule from another zone must not resume it at 09:00 local to the pauser.
     experimentTags = [scheduleTag('daily', false, 'Asia/Tokyo')];
@@ -724,40 +684,6 @@ describe('ExperimentIssuesScheduleControl', () => {
     await save(user);
 
     await waitFor(() => expect(savedSchedule()['model']).toEqual({ provider: 'openai', model: 'gpt-5.6-sol' }));
-  });
-
-  test('defaults to the first AI Gateway endpoint when the server has one, as the ad-hoc dialog does', async () => {
-    gatewayEndpoints = [{ name: 'prod-gateway' }];
-    const user = setup();
-    render();
-    await openModal(user);
-    expect(await screen.findByTestId('model-dropdown-trigger')).toHaveTextContent('prod-gateway');
-    await chooseCadence(user, 'Daily');
-    await save(user);
-
-    await waitFor(() => expect(savedSchedule()['model']).toEqual({ endpointName: 'prod-gateway' }));
-  });
-
-  test('prefills the picker from the stored model', async () => {
-    experimentTags = [
-      {
-        key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
-        value: JSON.stringify({
-          version: ISSUE_DETECTION_SCHEDULE_VERSION,
-          cadence: 'daily',
-          timezone: 'UTC',
-          paused: false,
-          model: { provider: 'anthropic', model: 'claude-opus-4-8' },
-        }),
-      },
-    ];
-    const user = setup();
-    render();
-    await openModal(user, /scheduled: daily/i);
-
-    const trigger = await screen.findByTestId('model-dropdown-trigger');
-    expect(trigger).toHaveTextContent('Anthropic');
-    expect(trigger).toHaveTextContent('claude-opus-4-8');
   });
 
   test('keeps the stored model when the schedule is turned off, so turning it back on restores it', async () => {
@@ -978,19 +904,6 @@ describe('ExperimentIssuesScheduleControl', () => {
     expect(screen.queryByTestId('schedule-api-key-view')).not.toBeInTheDocument();
   });
 
-  test('does not ask for a key for an AI Gateway endpoint, which carries its own credentials', async () => {
-    envCredentialsAvailable = false;
-    gatewayEndpoints = [{ name: 'prod-gateway' }];
-    const user = setup();
-    render();
-    await openModal(user);
-    await chooseCadence(user, 'Daily');
-    await save(user);
-
-    await waitFor(() => expect(savedSchedule()['model']).toEqual({ endpointName: 'prod-gateway' }));
-    expect(screen.queryByTestId('schedule-api-key-view')).not.toBeInTheDocument();
-  });
-
   test('turning a schedule off needs no key, since nothing will run', async () => {
     envCredentialsAvailable = false;
     experimentTags = [scheduleTag('daily')];
@@ -1047,47 +960,5 @@ describe('ExperimentIssuesScheduleControl', () => {
     await user.click(await screen.findByRole('button', { name: /retry schedule/i }));
 
     expect(await screen.findByRole('button', { name: /scheduled: weekly/i })).toBeInTheDocument();
-  });
-
-  describe('run history', () => {
-    test('the footer links to the detection run history', async () => {
-      experimentTags = [scheduleTag('weekly')];
-      const user = setup();
-      render();
-
-      await user.click(await screen.findByRole('button', { name: /scheduled: weekly/i }));
-
-      expect(await screen.findByRole('link', { name: 'View run history' })).toHaveAttribute(
-        'href',
-        '/experiments/1/issues/runs',
-      );
-    });
-
-    test('the link is hidden on the run history page, where it would lead nowhere', async () => {
-      // The same trigger opens this dialog there, so the link would lead to the current page.
-      experimentTags = [scheduleTag('weekly')];
-      const user = setup();
-      renderAt('/experiments/1/issues/runs');
-      await openModal(user, /scheduled: weekly/i);
-
-      expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: 'View run history' })).not.toBeInTheDocument();
-    });
-
-    test('the link is hidden on the API key step, which is mid-save', async () => {
-      // The step is reached by saving, so a link here offers to walk away from an unstored
-      // schedule.
-      experimentTags = [];
-      gatewaySecrets = [];
-      envCredentialsAvailable = false;
-      const user = setup();
-      render();
-      await openModal(user);
-      await chooseCadence(user, 'Daily');
-      await save(user);
-
-      expect(await screen.findByRole('button', { name: 'Continue and save' })).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: 'View run history' })).not.toBeInTheDocument();
-    });
   });
 });

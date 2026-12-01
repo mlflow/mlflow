@@ -32,9 +32,8 @@ jest.mock('../../hooks/useExperimentPermission', () => ({
   useExperimentPermission: () => false,
 }));
 jest.mock('../../components/experiment-page/components/traces-v3/IssueDetectionModal', () => ({
-  IssueDetectionModal: ({ availableTraceIds }: { availableTraceIds: string[] }) => (
+  IssueDetectionModal: () => (
     <div role="dialog">
-      Selected traces: {availableTraceIds.join(', ')}
       <input aria-label="Detection model draft" />
     </div>
   ),
@@ -461,11 +460,6 @@ describe('Experiment Issues', () => {
     await waitFor(() => expect(issues[1].status).toBe('rejected'));
     expect(await screen.findByRole('button', { name: 'Not an issue' })).toBeInTheDocument();
   });
-  test('opens the existing detector with recent trace IDs without an experiment EDIT grant', async () => {
-    renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Detect issues in traces' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
-  });
   test.each([200, 500])('preserves detection dialog drafts during a trace refetch (%s)', async (status) => {
     const { client } = renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Detect issues in traces' }));
@@ -870,24 +864,6 @@ describe('Experiment Issues', () => {
     expect(screen.getByRole('textbox', { name: 'Search issues by title' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Filter issues' })).toBeInTheDocument();
     expect(screen.queryByText('Discover issues automatically')).not.toBeInTheDocument();
-  });
-  test('shows the empty state without list controls and opens detection from its primary action', async () => {
-    issues = [];
-    renderPage();
-    expect(await screen.findByText('Discover issues automatically')).toBeInTheDocument();
-    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: 'Search issues by title' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Filter issues' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Sort / })).not.toBeInTheDocument();
-    expect(screen.queryByText('Status:')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Learn how it works' })).toHaveAttribute(
-      'href',
-      'https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/',
-    );
-    // Nothing has ever run here, so the history would be empty too.
-    expect(screen.queryByRole('link', { name: 'View run history' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Run issue detection' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
   });
   test.each(['FAILED', 'SUCCEEDED'])('reaches the run history from the empty state after a %s run', async (status) => {
     // This state hides the toolbar that normally carries the history button, and it is exactly

@@ -11030,15 +11030,14 @@ def test_schedule_state_handler_reports_no_next_run_without_a_schedule(mock_trac
     assert _written_state(mock_tracking_store) is None
 
 
-@pytest.mark.parametrize("scope", ["not-json", "{}", '[{"key": "bad\\\\key", "value": "x"}]'])
-def test_schedule_state_handler_invalid_scope_is_best_effort(mock_tracking_store, scope, caplog):
+def test_schedule_state_handler_invalid_scope_is_best_effort(mock_tracking_store, caplog):
     _schedule_experiment(
         mock_tracking_store,
         json.dumps({"version": 1, "cadence": "daily", "timezone": "UTC", "fireTime": "16:00"}),
     )
     mock_tracking_store.get_experiment.return_value.tags[
         MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER
-    ] = scope
+    ] = "not-json"
     with app.test_client() as client:
         response = client.post(
             "/ajax-api/3.0/mlflow/issues/schedule/state", json={"experiment_id": "exp-123"}

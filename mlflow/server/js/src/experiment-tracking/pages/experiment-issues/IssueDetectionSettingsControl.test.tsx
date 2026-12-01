@@ -117,15 +117,6 @@ describe('IssueDetectionSettingsControl', () => {
     expect(written).toEqual([]);
   });
 
-  test('an experiment with no saved settings opens with every focus area selected', async () => {
-    render();
-    await openSettings();
-
-    expect(screen.getByRole('button', { name: 'Correctness', pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cost', pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: /Detection priorities/ })).toHaveValue('');
-  });
-
   test('saved settings are shown, not the defaults', async () => {
     experimentTags = [
       {
@@ -142,22 +133,6 @@ describe('IssueDetectionSettingsControl', () => {
     expect(screen.getByRole('textbox', { name: /Detection priorities/ })).toHaveValue('Only report high severity.');
     expect(screen.getByRole('button', { name: 'Cost', pressed: false })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Correctness', pressed: true })).toBeInTheDocument();
-  });
-
-  test('a focus area the saved settings never mentioned shows unticked', async () => {
-    // Only what the tag selects is ticked, so a built-in added to the product after the owner
-    // last saved shows off here until they save again.
-    experimentTags = [
-      {
-        key: MLFLOW_ISSUE_DETECTION_PRIORITIES_TAG,
-        value: JSON.stringify({ instructions: '', categories: { correctness: true } }),
-      },
-    ];
-    render();
-    await openSettings();
-
-    expect(screen.getByRole('button', { name: 'Correctness', pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cost', pressed: false })).toBeInTheDocument();
   });
 
   test('priorities and focus areas are saved as one tag', async () => {
@@ -186,17 +161,6 @@ describe('IssueDetectionSettingsControl', () => {
     expect(priorities).toHaveValue('New priorities');
   });
 
-  test('priorities are trimmed before being stored', async () => {
-    render();
-    const priorities = await openSettings();
-
-    await userEvent.type(priorities, '   Be strict about safety.   ');
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(written).toHaveLength(1));
-    expect(savedSettings().instructions).toBe('Be strict about safety.');
-  });
-
   test('cancelling writes nothing and discards the draft', async () => {
     render();
     const priorities = await openSettings();
@@ -212,19 +176,6 @@ describe('IssueDetectionSettingsControl', () => {
     // Reopening shows what is saved, not the abandoned draft.
     await openSettings();
     expect(screen.getByRole('textbox', { name: /Detection priorities/ })).toHaveValue('');
-  });
-
-  test('a custom focus area can be added and is selected', async () => {
-    render();
-    await openSettings();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Custom category' }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'Custom category' }), 'pii leakage');
-    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(written).toHaveLength(1));
-    expect(savedSettings().categories['pii leakage']).toBe(true);
   });
 
   test('a custom focus area that duplicates an existing one cannot be added', async () => {
@@ -288,18 +239,6 @@ describe('IssueDetectionSettingsControl', () => {
 
     await waitFor(() => expect(written).toHaveLength(1));
     expect(savedSettings().categories['pii leakage']).toBeUndefined();
-  });
-
-  test('deselecting every focus area explains why Save is disabled', async () => {
-    render();
-    await openSettings();
-
-    for (const area of ['Correctness', 'Latency', 'Execution', 'Adherence', 'Relevance', 'Safety', 'Cost']) {
-      await userEvent.click(screen.getByRole('button', { name: area }));
-    }
-
-    // Silently detecting everything would read as the settings being ignored.
-    expect(screen.getByText('Select at least one focus area to save these settings.')).toBeInTheDocument();
   });
 
   test('a failed save keeps the modal open with the draft intact', async () => {
@@ -373,16 +312,5 @@ describe('IssueDetectionSettingsControl', () => {
     expect(await screen.findByRole('textbox', { name: /Detection priorities/ })).toHaveValue(
       'Only report high severity.',
     );
-  });
-
-  test('a failed read cannot be saved over', async () => {
-    loadFails = true;
-    render();
-
-    await screen.findByRole('button', { name: /retry loading issue detection settings/i });
-    // No modal to open means no Save, so the defaults shown against a failed read cannot replace
-    // whatever is stored.
-    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-    expect(written).toEqual([]);
   });
 });

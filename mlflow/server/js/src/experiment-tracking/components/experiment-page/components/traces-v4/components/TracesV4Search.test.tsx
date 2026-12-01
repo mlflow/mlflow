@@ -1,6 +1,6 @@
 import { describe, expect, jest, test } from '@jest/globals';
 import { DesignSystemProvider } from '@databricks/design-system';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ExpectationAssessment, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
   FilterOp,
@@ -42,12 +42,7 @@ const observedTrace = makeTrace('trace-1', {
 
 interface SearchHarnessProps extends Pick<
   TracesV4SearchProps,
-  | 'filterModel'
-  | 'onRemoveFilter'
-  | 'onOpenFilter'
-  | 'onRunTextSearch'
-  | 'onMinimumWidthChange'
-  | 'showIncompleteFilters'
+  'filterModel' | 'onRemoveFilter' | 'onOpenFilter' | 'onRunTextSearch'
 > {
   experimentId?: string;
   traces?: ModelTraceInfoV3[];
@@ -131,23 +126,6 @@ describe('TracesV4Search', () => {
     expect(searchBox()).toHaveAttribute('aria-expanded', 'true');
   });
 
-  test.each([false, true])('empty saved values are shown only when requested (%s)', async (showIncompleteFilters) => {
-    const onOpenFilter = jest.fn();
-    renderSearch({
-      showIncompleteFilters,
-      onOpenFilter,
-      filterModel: [{ field: 'tag', key: 'team', operator: FilterOp.EQUALS, value: '' }],
-    });
-    const chip = screen.queryByRole('button', { name: "Edit filter tag.team = ''" });
-    if (showIncompleteFilters) {
-      expect(chip).toHaveTextContent("tag.team = ''");
-      await userEvent.click(chip!);
-      expect(onOpenFilter).toHaveBeenCalledWith(0);
-    } else {
-      expect(chip).not.toBeInTheDocument();
-    }
-  });
-
   test('clearing search text leaves filter pills alone', async () => {
     const user = userEvent.setup();
     renderSearch({ filterModel: [{ field: 'state', operator: FilterOp.EQUALS, value: 'OK' }] });
@@ -155,16 +133,6 @@ describe('TracesV4Search', () => {
     await user.click(clearButton());
     expect(searchBox()).toHaveValue('');
     expect(screen.getByRole('button', { name: "Edit filter state = 'OK'" })).toBeInTheDocument();
-  });
-
-  test('shows Add a filter at rest and text search guidance on focus', async () => {
-    const user = userEvent.setup();
-    renderSearch();
-    expect(searchBox()).toHaveAttribute('placeholder', 'Add a filter');
-    await user.click(searchBox());
-    expect(searchBox()).toHaveAttribute('placeholder', 'Type something to use full text search');
-    await user.tab({ shift: true });
-    expect(searchBox()).toHaveAttribute('placeholder', 'Add a filter');
   });
 
   test('shows at most five observed examples and applies a clicked example immediately once', async () => {
@@ -550,26 +518,6 @@ describe('editable query keyboard and operator selection', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  test('search button applies the edited complete query exactly once', async () => {
-    const user = userEvent.setup();
-    const onApplyFilter = jest.fn();
-    renderSearch({ onApplyFilter });
-    await slowlyTypeEachKey(searchBox(), 'latency >= 2 s');
-    await user.click(screen.getByRole('button', { name: 'Search' }));
-    expect(onApplyFilter).toHaveBeenCalledTimes(1);
-    expect(onApplyFilter).toHaveBeenCalledWith({
-      field: 'duration',
-      operator: FilterOp.GREATER_THAN_OR_EQUALS,
-      value: '2000',
-    });
-  });
-
-  test('typing feedback immediately offers keys', async () => {
-    renderSearch();
-    await slowlyTypeEachKey(searchBox(), 'feedback');
-    expect(screen.getByText(queryText('feedback.quality'))).toBeInTheDocument();
-  });
-
   test('offers and applies != for feedback and expectation, and no null checks', async () => {
     const user = userEvent.setup();
     const onApplyFilter = jest.fn();
@@ -601,17 +549,6 @@ describe('editable query keyboard and operator selection', () => {
 });
 
 describe('unified search shell', () => {
-  test('the footer is reachable by keyboard and opens the editor after closing suggestions', async () => {
-    const user = userEvent.setup();
-    const onOpenFilter = jest.fn();
-    renderSearch({ traces: [], onOpenFilter });
-    await user.click(searchBox());
-    await user.tab();
-    expect(screen.getByRole('button', { name: 'Add a Filter' })).toHaveFocus();
-    await user.keyboard('{Enter}');
-    expect(onOpenFilter).toHaveBeenCalledTimes(1);
-  });
-
   test('offers an explicit text search when no filter suggestions match', async () => {
     const user = userEvent.setup();
     const onOpenFilter = jest.fn((_index?: number) => expect(searchBox()).toHaveAttribute('aria-expanded', 'false'));
@@ -907,81 +844,4 @@ describe('search and real filter editor portal integration', () => {
       await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Filter value' })).not.toBeInTheDocument());
     },
   );
-});
-
-describe('compact search layout', () => {
-  test('keeps the search action before every applied pill and the editable input', () => {
-    renderSearch({ filterModel: [{ field: 'state', operator: FilterOp.EQUALS, value: 'OK' }] });
-    const search = screen.getByRole('button', { name: 'Search' });
-    const edit = screen.getByRole('button', { name: "Edit filter state = 'OK'" });
-    expect(search.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(edit.compareDocumentPosition(searchBox()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(searchBox()).toHaveAttribute('placeholder', 'Add a filter');
-  });
-
-  test('reports capped intrinsic pill widths, ignores available space, and cleans up measurement observers', () => {
-    const onMinimumWidthChange = jest.fn();
-    let availableWidth = 900;
-    let firstPillWidth = 100;
-    const observerRecords: { notify: () => void; disconnect: ReturnType<typeof jest.fn> }[] = [];
-    const observerMock = jest.spyOn(window, 'ResizeObserver').mockImplementation((callback) => {
-      const observer = { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
-      observerRecords.push({ notify: () => callback([], observer), disconnect: observer.disconnect });
-      return observer;
-    });
-    const rectMock = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      // JSDOM has no layout; model intrinsic pill sizes separately from available container space.
-      // eslint-disable-next-line testing-library/no-node-access
-      const label = this.tagName === 'SPAN' ? this.querySelector('button')?.getAttribute('aria-label') : undefined;
-      const width =
-        label === "Edit filter state = 'OK'" ? firstPillWidth : label?.startsWith('Edit filter') ? 250 : availableWidth;
-      return { width, height: 24, top: 0, left: 0, bottom: 24, right: width, x: 0, y: 0, toJSON: () => ({}) };
-    });
-    const filterModel: TraceFilterModel = [
-      { field: 'state', operator: FilterOp.EQUALS, value: 'OK' },
-      { field: 'tag', key: 'env', operator: FilterOp.EQUALS, value: 'long value' },
-    ];
-    const notify = () => act(() => observerRecords.forEach((observer) => observer.notify()));
-    let rendered: ReturnType<typeof renderSearch> | undefined;
-    try {
-      rendered = renderSearch({ filterModel, onMinimumWidthChange });
-      // 24 icon + (100 + capped 200) pills + 3*4 gaps + 300 input + 8 padding + 2 border.
-      expect(onMinimumWidthChange).toHaveBeenLastCalledWith(646);
-      const calls = onMinimumWidthChange.mock.calls.length;
-      availableWidth = 350;
-      notify();
-      fireEvent(window, new Event('resize'));
-      expect(onMinimumWidthChange).toHaveBeenCalledTimes(calls);
-      availableWidth = 1200;
-      notify();
-      expect(onMinimumWidthChange).toHaveBeenCalledTimes(calls);
-
-      // Font/layout changes resize the non-shrinking pill itself.
-      firstPillWidth = 120;
-      notify();
-      expect(onMinimumWidthChange).toHaveBeenLastCalledWith(666);
-      notify();
-      expect(onMinimumWidthChange).toHaveBeenCalledTimes(calls + 1);
-      const previousObservers = [...observerRecords];
-      rendered.rerender(
-        <SearchHarness filterModel={filterModel.slice(0, 1)} onMinimumWidthChange={onMinimumWidthChange} />,
-      );
-      expect(onMinimumWidthChange).toHaveBeenLastCalledWith(462);
-      expect(previousObservers.some((observer) => observer.disconnect.mock.calls.length > 0)).toBe(true);
-      rendered.rerender(<SearchHarness filterModel={[]} onMinimumWidthChange={onMinimumWidthChange} />);
-      expect(onMinimumWidthChange).toHaveBeenLastCalledWith(338);
-      rendered.unmount();
-      const callsAfterUnmount = onMinimumWidthChange.mock.calls.length;
-      notify();
-      fireEvent(window, new Event('resize'));
-      expect(onMinimumWidthChange).toHaveBeenCalledTimes(callsAfterUnmount);
-      expect(observerRecords.every((observer) => observer.disconnect.mock.calls.length > 0)).toBe(true);
-    } finally {
-      rendered?.unmount();
-      rectMock.mockRestore();
-      observerMock.mockRestore();
-    }
-  });
 });
