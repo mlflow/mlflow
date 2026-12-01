@@ -239,6 +239,9 @@ class ReviewQueueItem:
     Exactly one address is populated, depending on ``kind``: ``trace_id`` for
     ``V4_TRACE`` items, or ``dataset_id`` + ``dataset_record_id`` for
     ``DATASET_RECORD`` items.
+
+    ``assignees`` are the queue members assigned to review the item. Empty means a pool
+    item that any member of the queue can review.
     """
 
     item_id: str
@@ -254,6 +257,7 @@ class ReviewQueueItem:
     added_by: str | None = None
     create_time_ms: int | None = None
     update_time_ms: int | None = None
+    assignees: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ReviewQueueItem":
@@ -276,6 +280,7 @@ class ReviewQueueItem:
             added_by=d.get("added_by"),
             create_time_ms=_parse_time_ms(d.get("create_time")),
             update_time_ms=_parse_time_ms(d.get("update_time")),
+            assignees=list(d.get("assignees", [])),
         )
 
 

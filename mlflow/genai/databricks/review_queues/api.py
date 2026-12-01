@@ -12,6 +12,7 @@ The member functions also accept a :py:class:`mlflow.genai.LabelingSession` in p
 
 import json
 import sys
+import time
 from typing import TYPE_CHECKING, Any, Iterable, Literal, overload
 from urllib.parse import quote
 
@@ -33,7 +34,12 @@ from mlflow.genai.databricks.review_queues.entities import (
 )
 from mlflow.genai.labeling import stores as labeling_stores
 from mlflow.genai.labeling.labeling import LabelingSession
-from mlflow.protos.databricks_pb2 import INVALID_STATE, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    ABORTED,
+    INVALID_STATE,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.tracing.utils import parse_trace_id_v4
 from mlflow.utils.annotations import experimental
@@ -387,10 +393,10 @@ def _require(value: Any, name: str) -> Any:
     return value
 
 
-def _unique_users(users: list[str]) -> list[str]:
+def _unique_users(users: list[str], name: str = "users") -> list[str]:
     if isinstance(users, str):
         raise MlflowException.invalid_parameter_value(
-            f"`users` must be a list of users, not a string: {users!r}."
+            f"`{name}` must be a list of users, not a string: {users!r}."
         )
     return list(dict.fromkeys(users))
 
@@ -609,7 +615,9 @@ def remove_review_queue_member(
     """
     Unassign a reviewer from a queue or a labeling session.
 
-    Unassigning a reviewer who isn't assigned changes nothing.
+    Unassigning a reviewer who isn't assigned changes nothing. For a queue, this also removes
+    the reviewer from the assignees of every item in the queue; items left with no assignees
+    go back to the pool.
 
     To unassign a reviewer from a :py:class:`mlflow.genai.LabelingSession`, pass the session
     in place of ``experiment_id`` and ``queue_id``, and pass ``user`` by keyword. The reviewer
@@ -969,15 +977,18 @@ def add_review_queue_items(
     dataset_record_ids: list[str] | None = None,
     traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None" = None,
     dataset: str | None = None,
+    assignees: list[str] | None = None,
 ) -> list[ReviewQueueItem]:
     """
     Attach traces and/or dataset records to a queue.
 
-    Idempotent per item: re-attaching an item keeps its existing status.
+    Idempotent per item: re-attaching an item keeps its existing status, and adds
+    ``assignees`` to the ones it already has.
 
-    Items are sent in batches of 100, the most the server accepts at once. If a later batch
-    fails, the earlier ones stay attached and the error says how many were; attaching the
-    same items again is safe. The server caps how many items a queue holds.
+    Items are sent in batches of 100, the most the server accepts at once. The server attaches
+    them one at a time and stops at the first it can't attach, so after an error some items
+    may already be attached; attaching the same items again is safe. The server caps how many
+    items a queue holds.
 
     .. code-block:: python
 
@@ -1003,6 +1014,10 @@ def add_review_queue_items(
         dataset: The name of a dataset, i.e. its Unity Catalog table, in place of
             ``dataset_id``. Without ``dataset_record_ids``, every record in it is attached,
             as :py:meth:`mlflow.genai.LabelingSession.add_dataset` does.
+        assignees: Queue members to assign every attached item to, e.g.
+            ``["alice@example.com"]``. Each must already be a member of the queue, and an
+            item can have at most 5 assignees. Only ``CUSTOM`` queues take assignees.
+            Without them, new items are pool items that any member can review.
 
     Returns:
         The resulting list of :py:class:`ReviewQueueItem`.
@@ -1038,6 +1053,9 @@ def add_review_queue_items(
         raise MlflowException.invalid_parameter_value(
             "Specify `trace_ids` and/or `dataset_record_ids`, or `traces` or `dataset`."
         )
+    if assignees:
+        unique_assignees = _unique_users(assignees, "assignees")
+        items = [{**i, "assignees": unique_assignees} for i in items]
     parent = _queue(experiment_id, queue_id)
     added: list[ReviewQueueItem] = []
     for start in range(0, len(items), _MAX_ITEMS_PER_REQUEST):
@@ -1049,11 +1067,13 @@ def add_review_queue_items(
                 json={"requests": [{"parent": parent, "review_queue_item": i} for i in batch]},
             )
         except MlflowException as e:
-            if start == 0:
+            if len(items) == 1:
                 raise
+            # Each item is attached on its own, so a failure can come after some of this
+            # batch's items, as well as every earlier batch's, are attached.
             raise MlflowException(
-                f"Attached {start} of {len(items)} items to review queue {queue_id!r} before "
-                f"the server refused the rest. Attaching the same items again is safe. "
+                f"Couldn't attach all {len(items)} items to review queue {queue_id!r}; some "
+                f"may already be attached. Attaching the same items again is safe. "
                 f"Error: {e.message}",
                 error_code=ErrorCode.Value(e.error_code),
             ) from e
@@ -1087,25 +1107,52 @@ def list_review_queue_items(
     status: ReviewStatus | Literal["PENDING", "COMPLETE", "DECLINED"] | None = None,
     max_results: int | None = None,
     page_token: str | None = None,
+    assignee: str | None = None,
+    unassigned: bool | None = None,
 ) -> PagedList[ReviewQueueItem]:
     """
     List a queue's items.
+
+    ``status``, ``assignee`` and ``unassigned`` are separate filters; pass at most one.
 
     Args:
         experiment_id: The experiment that owns the queue.
         queue_id: The queue to list.
         status: Optional status filter.
         max_results: Page size.
-        page_token: Continuation token from a previous call. Reuse the same ``status``.
+        page_token: Continuation token from a previous call. Reuse the same filter.
+        assignee: List only the items assigned to this user, e.g. ``"alice@example.com"``.
+        unassigned: If ``True``, list only pool items, which have no assignees.
 
     Returns:
         A :py:class:`PagedList` of :py:class:`ReviewQueueItem`.
     """
+    if unassigned is False:
+        raise MlflowException.invalid_parameter_value(
+            "`unassigned=False` isn't supported. Pass `unassigned=True` to list pool items, or "
+            "`assignee` to list one user's items."
+        )
+    filters = []
+    if status is not None:
+        filters.append(f"status={ReviewStatus(status).value}")
+    if assignee is not None:
+        if '"' in assignee:
+            raise MlflowException.invalid_parameter_value(
+                f"`assignee` can't contain a double quote: {assignee!r}."
+            )
+        filters.append(f'assignee="{assignee}"')
+    if unassigned:
+        filters.append("unassigned=true")
+    if len(filters) > 1:
+        raise MlflowException.invalid_parameter_value(
+            "Pass at most one of `status`, `assignee` and `unassigned`: the server takes one "
+            "filter at a time. To combine them, filter the results, e.g. by `item.status`."
+        )
     resp = _client.call(
         "GET",
         f"{_queue(experiment_id, queue_id)}/items",
         params={
-            "filter": f"status={ReviewStatus(status).value}" if status is not None else None,
+            "filter": filters[0] if filters else None,
             "page_size": max_results,
             "page_token": page_token,
         },
@@ -1129,6 +1176,10 @@ def set_review_queue_item_status(
     ``completed_by`` is recorded by the server from the caller when moving to
     ``COMPLETE`` or ``DECLINED``, and cleared when moving back to ``PENDING``.
 
+    If the item has assignees, only they and users with ``CAN_EDIT`` on the experiment can
+    set its status; anyone else gets ``PERMISSION_DENIED``. Any member can set the status of
+    a pool item, which has no assignees.
+
     Args:
         experiment_id: The experiment that owns the queue.
         queue_id: The queue that contains the item.
@@ -1146,6 +1197,185 @@ def set_review_queue_item_status(
         params={"update_mask": "status"},
     )
     return ReviewQueueItem.from_dict(resp)
+
+
+# ---- Item assignees ----
+
+# The server rejects a batch-modify call whose distinct item names plus distinct added
+# assignees exceed this; removing assignees counts only the item names.
+_MAX_ASSIGNEE_BATCH_ENTRIES = 100
+# The server gives up on a transaction that conflicts with a concurrent write, such as a
+# reviewer setting an item's status, with ABORTED, which the REST client doesn't retry. Every
+# assignee call can be repeated safely, so retry it a few times.
+_ABORTED_RETRIES = 3
+_ABORTED_BACKOFF_SECONDS = 1.0
+
+
+def _call_retrying_aborted(method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    for attempt in range(_ABORTED_RETRIES + 1):
+        try:
+            return _client.call(method, path, **kwargs)
+        except MlflowException as e:
+            if e.error_code != ErrorCode.Name(ABORTED) or attempt == _ABORTED_RETRIES:
+                raise
+            time.sleep(_ABORTED_BACKOFF_SECONDS * 2**attempt)
+
+
+def _unique_item_ids(item_ids: list[str]) -> list[str]:
+    if isinstance(item_ids, str):
+        raise MlflowException.invalid_parameter_value(
+            f"`item_ids` must be a list of item IDs, not a string: {item_ids!r}."
+        )
+    return list(dict.fromkeys(item_ids))
+
+
+def _modify_item_assignees(
+    experiment_id: str,
+    queue_id: str,
+    item_ids: list[str],
+    assignees: list[str],
+    *,
+    add: bool,
+) -> list[ReviewQueueItem]:
+    item_ids = _unique_item_ids(item_ids)
+    assignees = _unique_users(assignees, "assignees")
+    if not assignees:
+        raise MlflowException.invalid_parameter_value("`assignees` must not be empty.")
+    if not item_ids:
+        return []
+    if add:
+        if len(assignees) >= _MAX_ASSIGNEE_BATCH_ENTRIES:
+            raise MlflowException.invalid_parameter_value(
+                f"Can't add {len(assignees)} assignees at once: an item can have at most 5, "
+                f"and a call can add fewer than {_MAX_ASSIGNEE_BATCH_ENTRIES}."
+            )
+        batch_size = _MAX_ASSIGNEE_BATCH_ENTRIES - len(assignees)
+    else:
+        batch_size = _MAX_ASSIGNEE_BATCH_ENTRIES
+    parent = _queue(experiment_id, queue_id)
+    field = "add_assignees" if add else "remove_assignees"
+    updated: list[ReviewQueueItem] = []
+    for start in range(0, len(item_ids), batch_size):
+        batch = item_ids[start : start + batch_size]
+        try:
+            resp = _call_retrying_aborted(
+                "POST",
+                f"{parent}/items:batchModifyAssignees",
+                json={"names": [f"{parent}/items/{i}" for i in batch], field: assignees},
+            )
+        except MlflowException as e:
+            if start == 0:
+                raise
+            # Each call is all or nothing, so exactly the earlier batches were applied.
+            verb = "Added assignees to" if add else "Removed assignees from"
+            raise MlflowException(
+                f"{verb} {start} of {len(item_ids)} items in review queue {queue_id!r} before "
+                f"the server refused the rest; the other items weren't changed. Repeating the "
+                f"call is safe. Error: {e.message}",
+                error_code=ErrorCode.Value(e.error_code),
+            ) from e
+        updated += [ReviewQueueItem.from_dict(i) for i in resp.get("review_queue_items", [])]
+    return updated
+
+
+@experimental(version="3.19.0")
+def set_review_queue_item_assignees(
+    experiment_id: str, queue_id: str, item_id: str, assignees: list[str]
+) -> ReviewQueueItem:
+    """
+    Replace the assignees of one item in a ``CUSTOM`` queue.
+
+    An empty list returns the item to the pool, where any member of the queue can review it.
+    Requires ``CAN_EDIT`` on the experiment.
+
+    Setting the same assignees again changes nothing, so repeating the call is safe. If
+    someone else changes the item's assignees at the same time, the last change wins; use
+    :py:func:`add_review_queue_item_assignees` and
+    :py:func:`remove_review_queue_item_assignees` to change them without replacing them.
+
+    Args:
+        experiment_id: The experiment that owns the queue.
+        queue_id: The queue that contains the item.
+        item_id: The item to update.
+        assignees: The item's new assignees, e.g. ``["alice@example.com"]``. Each must be a
+            member of the queue, and an item can have at most 5.
+
+    Returns:
+        The updated :py:class:`ReviewQueueItem`.
+    """
+    name = f"{_queue(experiment_id, queue_id)}/items/{item_id}"
+    resp = _call_retrying_aborted(
+        "PATCH",
+        name,
+        json={"name": name, "assignees": _unique_users(assignees, "assignees")},
+        params={"update_mask": "assignees"},
+    )
+    return ReviewQueueItem.from_dict(resp)
+
+
+@experimental(version="3.19.0")
+def add_review_queue_item_assignees(
+    experiment_id: str, queue_id: str, item_ids: list[str], assignees: list[str]
+) -> list[ReviewQueueItem]:
+    """
+    Assign items in a ``CUSTOM`` queue to more reviewers, keeping their other assignees.
+
+    Assigning an item to someone it's already assigned to changes nothing, so repeating the
+    call is safe. Requires ``CAN_EDIT`` on the experiment.
+
+    Each call to the server updates up to 100 items and assignees together, all or nothing,
+    so items are sent in batches of 100 minus the number of assignees. If a later batch fails,
+    the error says how many items were updated.
+
+    .. code-block:: python
+
+        from mlflow.genai.databricks.review_queues import (
+            add_review_queue_item_assignees,
+            list_review_queue_items,
+        )
+
+        pool = list_review_queue_items("123", "rq-1", unassigned=True)
+        add_review_queue_item_assignees(
+            "123", "rq-1", [i.item_id for i in pool], ["alice@example.com"]
+        )
+
+    Args:
+        experiment_id: The experiment that owns the queue.
+        queue_id: The queue that contains the items.
+        item_ids: The items (``ReviewQueueItem.item_id``) to assign.
+        assignees: The reviewers to assign them to. Each must be a member of the queue, and
+            an item can have at most 5 assignees.
+
+    Returns:
+        The updated list of :py:class:`ReviewQueueItem`.
+    """
+    return _modify_item_assignees(experiment_id, queue_id, item_ids, assignees, add=True)
+
+
+@experimental(version="3.19.0")
+def remove_review_queue_item_assignees(
+    experiment_id: str, queue_id: str, item_ids: list[str], assignees: list[str]
+) -> list[ReviewQueueItem]:
+    """
+    Unassign reviewers from items in a ``CUSTOM`` queue, keeping the items' other assignees.
+
+    Items left with no assignees go back to the pool, where any member of the queue can
+    review them. Removing an assignee an item doesn't have changes nothing, so repeating the
+    call is safe. Requires ``CAN_EDIT`` on the experiment.
+
+    Items are sent in batches of 100, each updated all or nothing. If a later batch fails,
+    the error says how many items were updated.
+
+    Args:
+        experiment_id: The experiment that owns the queue.
+        queue_id: The queue that contains the items.
+        item_ids: The items (``ReviewQueueItem.item_id``) to unassign.
+        assignees: The reviewers to unassign from them.
+
+    Returns:
+        The updated list of :py:class:`ReviewQueueItem`.
+    """
+    return _modify_item_assignees(experiment_id, queue_id, item_ids, assignees, add=False)
 
 
 @experimental(version="3.17.1")
