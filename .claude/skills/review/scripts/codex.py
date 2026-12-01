@@ -112,7 +112,6 @@ def prepare(args: argparse.Namespace, tree: Path, home: Path) -> None:
 model = "{MODEL}"
 model_reasoning_effort = "high"
 model_provider = "mlflow_review_gateway"
-model_catalog_json = {json.dumps(str(args.model_catalog.resolve()))}
 developer_instructions = "Use static inspection. Do not execute repository code or modify files."
 service_tier = "default"
 web_search = "disabled"
@@ -255,7 +254,7 @@ def run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("checkout", "context", "diff", "out-dir", "model-catalog"):
+    for name in ("checkout", "context", "diff", "out-dir"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     run(parser.parse_args())
 

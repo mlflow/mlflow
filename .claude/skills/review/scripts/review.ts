@@ -7,9 +7,9 @@ import { ensureInitialized, processNotify } from "@mlflow/codex";
 import { flushTraces, SpanStatusCode, SpanType, updateCurrentTrace, withSpan } from "@mlflow/core";
 import { context, propagation } from "@opentelemetry/api";
 
-const [trusted, checkout, tmpDir, modelCatalog] = process.argv.slice(2);
-if (!trusted || !checkout || !tmpDir || !modelCatalog) {
-  throw new Error("Usage: review.ts <trusted> <checkout> <tmp-dir> <model-catalog>");
+const [trusted, checkout, tmpDir] = process.argv.slice(2);
+if (!trusted || !checkout || !tmpDir) {
+  throw new Error("Usage: review.ts <trusted> <checkout> <tmp-dir>");
 }
 const out = join(tmpDir, "out");
 mkdirSync(join(out, "media"), { recursive: true });
@@ -109,8 +109,6 @@ async function review(env: NodeJS.ProcessEnv) {
         join(tmpDir, "in/pr.diff"),
         "--out-dir",
         out,
-        "--model-catalog",
-        modelCatalog,
       ],
       env,
     ),
