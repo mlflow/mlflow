@@ -1135,6 +1135,7 @@
         },
         "modality": {
           "image": {
+            "cache_read_per_million_tokens": 0.18753,
             "input_per_million_tokens": 1.87502,
             "output_per_million_tokens": 37.49998
           }
@@ -1147,7 +1148,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-20"
+      "last_updated_at": "2026-12-01"
     },
     "databricks-gemma-3-12b": {
       "mode": "chat",
