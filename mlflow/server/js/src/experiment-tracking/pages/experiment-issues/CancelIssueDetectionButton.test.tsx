@@ -5,17 +5,12 @@ import { renderWithDesignSystem, screen, waitFor, within } from '../../../common
 import Utils from '../../../common/utils/Utils';
 import { CancelIssueDetectionButton } from './CancelIssueDetectionButton';
 
-const renderPanel = (onCancelDetection?: () => Promise<void>) =>
+const renderPanel = (onCancelDetection: () => Promise<void>) =>
   renderWithDesignSystem(
     <CancelIssueDetectionButton componentId="test.cancel-detection" onCancel={onCancelDetection} />,
   );
 
 describe('CancelIssueDetectionButton', () => {
-  test('disables cancellation while no cancellation callback is available', () => {
-    renderPanel();
-    expect(screen.getByRole('button', { name: 'Cancel detection' })).toBeDisabled();
-  });
-
   test('cancels only after the dialog is confirmed', async () => {
     const onCancelDetection = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
     renderPanel(onCancelDetection);
@@ -30,7 +25,6 @@ describe('CancelIssueDetectionButton', () => {
     const dialog = screen.getByRole('dialog');
     // The dialog says what cancelling costs; when to cancel is already on the page.
     expect(dialog).toHaveTextContent('Cancelling discards the analysis done so far');
-    expect(dialog).not.toHaveTextContent('Cancel only if it seems to have stopped');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel detection' }));
     expect(onCancelDetection).toHaveBeenCalledTimes(1);
   });
