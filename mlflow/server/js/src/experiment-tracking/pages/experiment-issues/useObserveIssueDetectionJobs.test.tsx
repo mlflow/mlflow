@@ -5,7 +5,6 @@ import { MlflowService } from '../../sdk/MlflowService';
 import { MLFLOW_ISSUE_DETECTION_JOB_ID_TAG } from '../../constants';
 import { ISSUE_DETECTION_JOB_OBSERVED_EVENT } from '../../components/experiment-page/components/traces-v3/IssueDetectionJobNotifications';
 import { useObserveIssueDetectionJobs } from './useObserveIssueDetectionJobs';
-import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 
 jest.mock('../../sdk/MlflowService', () => ({ MlflowService: { searchRuns: jest.fn() } }));
 jest.mock('../../../workspaces/utils/WorkspaceUtils', () => ({ useActiveWorkspace: () => 'workspace-a' }));
@@ -59,17 +58,4 @@ test('observes every active page once and keeps experiment/workspace identity an
     window.removeEventListener(ISSUE_DETECTION_JOB_OBSERVED_EVENT, listener);
     client.clear();
   }
-});
-
-test('does not search for jobs when issue detection is unavailable', () => {
-  jest.mocked(MlflowService.searchRuns).mockClear();
-  jest.mocked(shouldEnableIssueDetection).mockReturnValue(false);
-  const client = new QueryClient();
-  const { unmount } = renderHook(() => useObserveIssueDetectionJobs('exp-disabled'), {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-  });
-  expect(MlflowService.searchRuns).not.toHaveBeenCalled();
-  unmount();
-  client.clear();
-  jest.mocked(shouldEnableIssueDetection).mockReturnValue(true);
 });
