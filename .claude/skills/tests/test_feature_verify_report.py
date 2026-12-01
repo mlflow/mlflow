@@ -14,7 +14,8 @@ HEAD = "a" * 40
 
 REPORT: dict[str, Any] = {
     "head_sha": HEAD,
-    "summary": "The run list filter works through the UI. Dark theme is unverified.",
+    "verdict": "fail",
+    "summary": "The runs search endpoint fails. The run list filter works through the UI.",
     "checks": [
         {
             "feature": "search-runs",
@@ -34,6 +35,13 @@ REPORT: dict[str, Any] = {
             "observed": "500 Internal Server Error",
             "status": "fail",
         },
+    ],
+    "findings": [
+        {
+            "path": "mlflow/server/handlers.py",
+            "line": 12,
+            "body": "**🐛 Issue:** Searching returns 500.\n\n**🔧 Fix:** Restore the filter.",
+        }
     ],
     "gaps": [{"behavior": "Dark theme", "attempt": "The browser crashed twice on reload."}],
     "learnings": [{"kind": "unmapped", "feature": None, "note": "Map the runs search endpoint."}],
@@ -103,6 +111,8 @@ def test_valid_report_passes(report: ModuleType, features_dir: Path) -> None:
         ),
         (("checks", 1, "sub_feature"), "search-filter", "checks/1: sub_feature needs a feature"),
         (("learnings", 0, "feature"), "missing", "learnings/0: unknown feature 'missing'"),
+        (("verdict",), "pass", "verdict: a check failed, so the verdict must be fail, not pass"),
+        (("verdict",), "incomplete", "verdict: a check failed"),
     ],
 )
 def test_invalid_report_is_reported(
@@ -116,42 +126,86 @@ def test_invalid_report_is_reported(
     assert any(error.startswith(expected) for error in report.validate(data, features_dir))
 
 
+def _passing() -> dict[str, Any]:
+    data = copy.deepcopy(REPORT)
+    data["checks"] = [REPORT["checks"][0]]
+    data["findings"] = []
+    data["gaps"] = []
+    data["verdict"] = "pass"
+    return data
+
+
+def test_passing_report_is_valid(report: ModuleType, features_dir: Path) -> None:
+    assert report.validate(_passing(), features_dir) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            {"gaps": REPORT["gaps"]},
+            "verdict: pass needs every check passed and no findings or gaps",
+        ),
+        (
+            {"findings": REPORT["findings"]},
+            "verdict: pass needs every check passed and no findings or gaps",
+        ),
+        ({"verdict": "fail"}, "verdict: fail needs a failed check or a finding"),
+        ({"verdict": "incomplete"}, "verdict: incomplete needs an inconclusive check or a gap"),
+    ],
+)
+def test_contradicting_verdict_is_reported(
+    report: ModuleType, features_dir: Path, change: dict[str, Any], expected: str
+) -> None:
+    assert report.validate({**_passing(), **change}, features_dir) == [expected]
+
+
+def test_incomplete_with_a_gap_is_valid(report: ModuleType, features_dir: Path) -> None:
+    data = {**_passing(), "verdict": "incomplete", "gaps": REPORT["gaps"]}
+    assert report.validate(data, features_dir) == []
+
+
 def test_render_includes_checks_gaps_learnings_and_marker(report: ModuleType) -> None:
-    body = report.render(REPORT)
-    assert body.startswith("### Feature verification · `aaaaaaa`\n")
+    body = report.render(REPORT, "mlflow/mlflow")
+    assert body.startswith("### Feature verification · `aaaaaaa` · ❌ Fail\n")
     assert "- ✅ `search-runs` · `search-filter`: Experiment page search box" in body
     assert "- ❌ `unmapped`: GET /ajax-api/2.0/mlflow/runs/search" in body
     assert "- Dark theme" in body
+    repo = "mlflow/mlflow"
+    url = f"https://github.com/{repo}/blob/{HEAD}/mlflow/server/handlers.py#L12"
+    assert (
+        f"[`mlflow/server/handlers.py:12`]({url})\n\n**🐛 Issue:** Searching returns 500." in body
+    )
     assert "- `unmapped`: Map the runs search endpoint." in body
     assert "/verification good\n/verification bad <what's wrong or missing>\n" in body
-    marker = json.dumps({"head": HEAD, "features": ["search-runs"]})
+    marker = json.dumps({"head": HEAD, "verdict": "fail", "features": ["search-runs"]})
     assert body.endswith(f"<!-- feature-verify-report:v1 {marker} -->\n")
 
 
 def test_render_neutralizes_mentions(report: ModuleType) -> None:
     data = copy.deepcopy(REPORT)
     data["summary"] = "Ask @someone."
-    assert "@​someone" in report.render(data)
+    assert "@​someone" in report.render(data, "mlflow/mlflow")
 
 
 def test_render_rejects_oversized_reports(report: ModuleType) -> None:
     data = copy.deepcopy(REPORT)
     data["checks"] = [{**REPORT["checks"][0], "observed": "x" * 1000}] * 70
     with pytest.raises(ValueError, match="shorten it below 60000"):
-        report.render(data)
+        report.render(data, "mlflow/mlflow")
 
 
-def test_post_refuses_a_stale_head(report: ModuleType) -> None:
+def test_publish_refuses_a_stale_head(report: ModuleType) -> None:
     with mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": "b" * 40})) as gh:
         with pytest.raises(ValueError, match="PR head is b+, but the report verified a+"):
-            report.post(REPORT, "body", "mlflow/mlflow", 1)
+            report.publish(REPORT, "body", "mlflow/mlflow", 1)
     gh.assert_called_once_with("pr", "view", "1", "--repo", "mlflow/mlflow", "--json", "headRefOid")
 
 
-def test_post_comments_on_the_pr(report: ModuleType) -> None:
+def test_publish_comments_on_the_pr(report: ModuleType) -> None:
     url = "https://github.com/mlflow/mlflow/pull/1#issuecomment-1"
     with mock.patch.object(report, "gh", side_effect=[json.dumps({"headRefOid": HEAD}), url]) as gh:
-        assert report.post(REPORT, "body", "mlflow/mlflow", 1) == url
+        assert report.publish(REPORT, "body", "mlflow/mlflow", 1) == url
     gh.assert_called_with(
         "pr", "comment", "1", "--repo", "mlflow/mlflow", "--body-file", "-", input="body"
     )

@@ -2,12 +2,13 @@
 # requires-python = ">=3.11"
 # dependencies = ["jsonschema", "pyyaml"]
 # ///
-"""Validate, render, and post a feature verification report as one PR comment.
+"""Validate and publish a feature verification report as one PR comment.
 
 Usage:
-    uv run .claude/skills/feature-verify/scripts/report.py validate --report report.json
-    uv run .claude/skills/feature-verify/scripts/report.py render --report report.json
-    uv run .claude/skills/feature-verify/scripts/report.py post --report report.json --pr 123
+    uv run .claude/skills/feature-verify/scripts/report.py validate --payload payload.json
+    uv run .claude/skills/feature-verify/scripts/report.py publish --payload payload.json --pr 123
+    uv run .claude/skills/feature-verify/scripts/report.py publish --payload payload.json --pr 123 \
+      --no-dry-run
 """
 
 import argparse
@@ -24,12 +25,13 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import feature_map
 
-SCHEMA = Path(__file__).resolve().parents[1] / "report.schema.yml"
+SCHEMA = Path(__file__).resolve().parents[1] / "payload.schema.yml"
 # The feedback job finds reports by this marker, so keep it stable across report versions.
 MARKER = "feature-verify-report:v1"
 # Reviewers reply with this command to record a verdict on the report.
 VERDICT_COMMAND = "/verification"
 STATUS_ICONS = {"pass": "✅", "fail": "❌", "inconclusive": "⚠️"}
+VERDICT_LABELS = {"pass": "✅ Pass", "fail": "❌ Fail", "incomplete": "⚠️ Incomplete"}
 # GitHub rejects comments longer than 65,536 characters.
 MAX_COMMENT_LENGTH = 60_000
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
@@ -63,8 +65,22 @@ def map_errors(report: dict[str, Any], features_dir: Path) -> list[str]:
     return errors
 
 
+def verdict_errors(report: dict[str, Any]) -> list[str]:
+    statuses = {check["status"] for check in report["checks"]}
+    verdict = report["verdict"]
+    if "fail" in statuses and verdict != "fail":
+        return [f"verdict: a check failed, so the verdict must be fail, not {verdict}"]
+    if verdict == "pass" and ("inconclusive" in statuses or report["findings"] or report["gaps"]):
+        return ["verdict: pass needs every check passed and no findings or gaps"]
+    if verdict == "fail" and "fail" not in statuses and not report["findings"]:
+        return ["verdict: fail needs a failed check or a finding"]
+    if verdict == "incomplete" and "inconclusive" not in statuses and not report["gaps"]:
+        return ["verdict: incomplete needs an inconclusive check or a gap"]
+    return []
+
+
 def validate(report: Any, features_dir: Path) -> list[str]:
-    return schema_errors(report) or map_errors(report, features_dir)
+    return schema_errors(report) or map_errors(report, features_dir) + verdict_errors(report)
 
 
 def fenced(text: str) -> str:
@@ -78,14 +94,29 @@ def check_label(check: dict[str, Any]) -> str:
     return " · ".join(f"`{part}`" for part in parts if part)
 
 
-def render(report: dict[str, Any]) -> str:
+def render(report: dict[str, Any], repo: str) -> str:
     head = report["head_sha"]
+    verdict = report["verdict"]
     features = sorted({c["feature"] for c in report["checks"] if c["feature"]})
-    lines = [f"### Feature verification · `{head[:7]}`", "", report["summary"], ""]
+    lines = [
+        f"### Feature verification · `{head[:7]}` · {VERDICT_LABELS[verdict]}",
+        "",
+        report["summary"],
+        "",
+    ]
     lines += [
         f"- {STATUS_ICONS[c['status']]} {check_label(c)}: {c['entry_point']}"
         for c in report["checks"]
     ]
+    if report["findings"]:
+        lines += ["", "**Findings**", ""]
+        for finding in report["findings"]:
+            path = finding["path"]
+            line = finding["line"]
+            anchor = f"#L{line}" if line else ""
+            location = f"{path}:{line}" if line else path
+            url = f"https://github.com/{repo}/blob/{head}/{path}{anchor}"
+            lines += [f"[`{location}`]({url})", "", finding["body"], ""]
     if report["gaps"]:
         lines += ["", "**Not verified**", ""]
         lines += [f"- {gap['behavior']}" for gap in report["gaps"]]
@@ -124,7 +155,7 @@ def render(report: dict[str, Any]) -> str:
         f"{VERDICT_COMMAND} bad <what's wrong or missing>",
         "```",
         "",
-        f"<!-- {MARKER} {json.dumps({'head': head, 'features': features})} -->",
+        f"<!-- {MARKER} {json.dumps({'head': head, 'verdict': verdict, 'features': features})} -->",
     ]
     body = MENTION.sub("@​", "\n".join(lines))
     if len(body) > MAX_COMMENT_LENGTH:
@@ -136,7 +167,7 @@ def gh(*args: str, input: str | None = None) -> str:
     return subprocess.check_output(["gh", *args], input=input, text=True)
 
 
-def post(report: dict[str, Any], body: str, repo: str, pr: int) -> str:
+def publish(report: dict[str, Any], body: str, repo: str, pr: int) -> str:
     head = json.loads(gh("pr", "view", str(pr), "--repo", repo, "--json", "headRefOid"))[
         "headRefOid"
     ]
@@ -150,30 +181,29 @@ def main() -> int:
     parser.add_argument("--features-dir", type=Path, default=feature_map.FEATURES_DIR)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help in [
-        ("validate", "Check a report against the schema and the feature map"),
-        ("render", "Print the comment a report would post"),
-        ("post", "Post a report as a comment on its PR"),
+        ("validate", "Check a payload against the schema and the feature map"),
+        ("publish", "Print the comment, or post it on its PR with --no-dry-run"),
     ]:
         command = commands.add_parser(name, help=help)
-        command.add_argument("--report", type=Path, required=True)
-        if name == "post":
+        command.add_argument("--payload", dest="payload_path", type=Path, required=True)
+        command.add_argument("--repo", default="mlflow/mlflow")
+        if name == "publish":
             command.add_argument("--pr", type=int, required=True)
-            command.add_argument("--repo", default="mlflow/mlflow")
+            command.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
 
-    report = json.loads(args.report.read_text())
+    report = json.loads(args.payload_path.read_text())
     if errors := validate(report, args.features_dir):
         sys.stderr.writelines(f"{error}\n" for error in errors)
         return 1
     try:
-        body = render(report)
-        match args.command:
-            case "validate":
-                sys.stdout.write("Report is valid.\n")
-            case "render":
-                sys.stdout.write(body)
-            case "post":
-                sys.stdout.write(post(report, body, args.repo, args.pr) + "\n")
+        body = render(report, args.repo)
+        if args.command == "validate":
+            sys.stdout.write("Report payload is valid.\n")
+        elif args.dry_run:
+            sys.stdout.write(body)
+        else:
+            sys.stdout.write(publish(report, body, args.repo, args.pr) + "\n")
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.stderr.write(f"{error}\n")
         return 1

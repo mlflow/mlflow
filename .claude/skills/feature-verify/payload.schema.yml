@@ -1,29 +1,51 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: Feature verification report
 description: |
-  Write the report as a JSON object matching this schema. report.py renders it as one PR
+  Write the report payload as a JSON object matching this schema. report.py publishes it as one PR
   comment, which reviewers answer with a /verification good or bad verdict. Report only what you
   observed while driving MLflow. Avoid @-mentions.
+
+  Save screenshots or recordings in the supplied temporary directory's out/media folder, and
+  cite their absolute paths in the observed result or the finding they support.
+
+  Anything you saw fail, including a test you ran, belongs in a failing check or a finding.
+  Gaps are only for behavior you could not run.
 type: object
 additionalProperties: false
 required:
   - head_sha
+  - verdict
   - summary
   - checks
+  - findings
   - gaps
   - learnings
 properties:
   head_sha:
-    description: Commit you verified. report.py refuses to post when it is not the PR head.
+    description: Commit you verified. report.py refuses to publish when it is not the PR head.
     type: string
     pattern: ^[0-9a-f]{40}$
+  verdict:
+    description: >-
+      Choose pass when you drove every matched sub-feature and every planned check, all of them
+      passed, and no finding remains. Choose fail when any check failed or a finding shows the
+      change breaks behavior. Choose incomplete when nothing failed but behavior the change
+      affects stayed unchecked or inconclusive. report.py rejects a verdict that its checks and
+      findings contradict.
+    type: string
+    enum:
+      - pass
+      - fail
+      - incomplete
   summary:
     description: >-
-      One or two sentences that open with the verdict and the entry points it covers. Mention
-      failures and gaps, not your method.
+      At most three short sentences and 80 words. Don't join clauses with semicolons or colons
+      to fit more in. Open with the verdict and the entry points it covers, not with what you
+      ran. Then report only what needs attention: failures, findings, and gaps. Cover behavior
+      that matched expectations in one clause. Leave out your method and test pass counts.
     type: string
     minLength: 1
-    maxLength: 400
+    maxLength: 600
   checks:
     description: One entry per check you ran, in the order you ran them.
     type: array
@@ -31,8 +53,17 @@ properties:
     maxItems: 30
     items:
       $ref: "#/$defs/check"
+  findings:
+    description: >-
+      Problems you observed outside the checks, such as failing tests, broken callers, or a
+      wrong claim in the change. Prioritize by impact. Use [] when there is none.
+    type: array
+    maxItems: 10
+    items:
+      $ref: "#/$defs/finding"
   gaps:
-    description: Behavior the change affects that you could not verify. Use [] when there is none.
+    description: >-
+      Behavior the change affects that you could not run. Use [] when there is none.
     type: array
     maxItems: 10
     items:
@@ -90,6 +121,41 @@ $defs:
           - pass
           - fail
           - inconclusive
+  finding:
+    type: object
+    additionalProperties: false
+    required:
+      - path
+      - line
+      - body
+    properties:
+      path:
+        description: Repository-relative path of the change responsible.
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: \S
+      line:
+        description: Line in the PR head that the finding points at, or null for the whole file.
+        type:
+          - integer
+          - "null"
+        minimum: 1
+      body:
+        description: |
+          Use this format, the same as /verify inline comments:
+
+          ```markdown
+          **🐛 Issue:** <Trigger and consequence. Give the observed result.>
+
+          **🔧 Fix:** <Recommended change.>
+          ```
+
+          Say whether you observed the result at runtime or inferred it from the source.
+        type: string
+        minLength: 1
+        maxLength: 3000
+        pattern: \S
   gap:
     type: object
     additionalProperties: false

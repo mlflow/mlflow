@@ -35,19 +35,18 @@ tmp_dir=$(mktemp -d)
 mkdir -p "$tmp_dir/out/media" "$tmp_dir/work"
 ```
 
-To compare against the base, add a worktree at the merge base under `$tmp_dir/checkouts/base`
-and give it its own data and log paths, as the references describe.
+For UI checks, use the agent-browser version CI installs. Compare `agent-browser --version` with
+`VERSION` in `.claude/scripts/install-agent-browser.sh`, and install that release if they differ.
 
 ## 3. Doctor
 
 Before the first check, and again after any surprising result, confirm the instance is worth
 driving:
 
-- The process you started is alive: `kill -0 "$(cat "$tmp_dir/work/pr/backend.pid")"`.
-- It answers: `curl -fsS --max-time 2 http://localhost:5000/health`.
-- It owns the port and runs from the checkout under test: compare
-  `lsof -nP -iTCP:5000 -sTCP:LISTEN -t` with your PID, then check its directory with
-  `lsof -a -p <pid> -d cwd`.
+- It is alive and answers, using the readiness check in [Servers](../verify/references/servers.md).
+- It runs the checkout under test. The listener can be a worker of the process you started, so
+  check where it runs rather than its PID: for each PID from
+  `lsof -nP -iTCP:5000 -sTCP:LISTEN -t`, `lsof -a -p "$pid" -d cwd` must show the checkout.
 
 If any check fails, stop and restart from Launch. Never drive an instance that fails these checks.
 
@@ -55,13 +54,30 @@ If any check fails, stop and restart from Launch. Never drive an instance that f
 
 Run every driving bullet of each matched feature, including every incident check, plus the
 checks you planned for the change. Record the exact input, the expected result, and the observed
-result of each. For a bug fix, reproduce the failure on the base before verifying the fix.
+result of each.
 
 - If a step fails as written but the product works another way, finish the check the working
   way and record a `recipe_failed` learning with the fix.
 - If you hit a trap the feature file doesn't mention, record a `new_gotcha` learning.
 - Never weaken a check to make it pass. If a check stays inconclusive after a retry, record a
   gap with the command, the error, and what you tried.
+- Anything you see fail, including a test you ran, is a failing check or a finding, never
+  only a gap. Gaps are for behavior you could not run.
+
+### Compare against the base
+
+Run identical steps on both builds. For a bug fix, reproduce the failure on the base and verify
+the fix on the PR. When a check fails, run it on the base before you report it: a failure is a
+regression only if the base behaves differently. Check out the merge base in a separate worktree:
+
+```bash
+git -C "$pr_checkout" worktree add --detach "$tmp_dir/checkouts/base" \
+  "$(git -C "$pr_checkout" merge-base HEAD origin/master)"
+```
+
+Install dependencies separately in each checkout, including `node_modules`. Give each checkout
+its own data and log paths, and never clear a checkout to reset data. Confirm which source,
+module, or build path each process actually loaded.
 
 ## 5. Evidence
 
@@ -75,19 +91,17 @@ remove any base worktree you added. Then confirm the evidence still exists.
 
 ## 7. Report
 
-Write `$tmp_dir/out/report.json` following the [report schema](report.schema.yml), then
-validate and preview it:
+Write `$tmp_dir/out/payload.json` following the [payload schema](payload.schema.yml), including
+its rules for the verdict and summary, then validate it and preview the comment:
 
 ```bash
-uv run .claude/skills/feature-verify/scripts/report.py render --report "$tmp_dir/out/report.json"
+uv run .claude/skills/feature-verify/scripts/report.py validate --payload "$tmp_dir/out/payload.json"
+uv run .claude/skills/feature-verify/scripts/report.py publish --payload "$tmp_dir/out/payload.json" \
+  --pr <number>
 ```
 
-Show the user the preview. Post it only after the user agrees:
-
-```bash
-uv run .claude/skills/feature-verify/scripts/report.py post \
-  --report "$tmp_dir/out/report.json" --pr <number>
-```
+`publish` is a dry run by default. Show the user the preview, and post it only after the user
+agrees, by adding `--no-dry-run`.
 
 The comment asks reviewers for a verdict, `/verification good` or `/verification bad <reason>`,
 and maintenance reads its learnings and bad verdicts, so report only what you observed.
