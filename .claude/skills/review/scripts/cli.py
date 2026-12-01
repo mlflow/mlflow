@@ -139,8 +139,7 @@ def embed(args: argparse.Namespace) -> int:
             *media_command(args.media_dir),
             "--repository-id",
             os.environ["REPOSITORY_ID"],
-            # A failed upload must fail this step so the publisher posts the
-            # incomplete-verification notice instead of a review missing its evidence.
+            # A failed upload must stop publication of a review missing its evidence.
             "--strict",
             input=text,
         )
@@ -158,36 +157,26 @@ def publish(args: argparse.Namespace) -> int:
     if pr["state"] != "open":
         write_step_summary("PR closed; no review will be posted.")
         return 0
-    # Without a payload, verification did not produce a publishable review.
-    payload = None if args.payload_path is None else json.loads(args.payload_path.read_text())
+    payload = json.loads(args.payload_path.read_text())
     notice = f"> [Review run]({args.run_url})."
     # Verification can run long enough for a new push to land.
     if pr["head"]["sha"] != args.head_sha:
         # Findings likely still apply, so they are worth posting. An approval is not: it is not
         # dismissed on push, so it would count toward commits that were never reviewed.
-        if payload is None or payload["event"] == "APPROVE":
+        if payload["event"] == "APPROVE":
             write_step_summary("PR head changed during verification; run /review again.")
             return 0
         notice += (
             f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
             " started. Run `/review` again to cover the latest changes."
         )
-    if payload is not None:
-        review = {
-            "commit_id": args.head_sha,
-            "event": payload["event"],
-            "body": f"{notice}\n\n{payload['body']}",
-            "comments": payload["comments"],
-        }
-    else:
-        review = {
-            "commit_id": args.head_sha,
-            "event": "COMMENT",
-            "body": f"{notice}\n\nVerification did not complete. See the workflow run for details.",
-        }
-    fields = review.copy()
-    comments = fields.pop("comments", [])
-    sections = ["## Review", summary_block(**fields), "## Comments"]
+    review = {
+        "commit_id": args.head_sha,
+        "event": payload["event"],
+        "body": f"{notice}\n\n{payload['body']}",
+    }
+    comments = payload["comments"]
+    sections = ["## Review", summary_block(**review), "## Comments"]
     sections.extend([summary_block(**comment) for comment in comments] or ["No inline comments."])
     write_step_summary("\n\n".join(sections) + "\n")
     if args.dry_run:
@@ -195,7 +184,8 @@ def publish(args: argparse.Namespace) -> int:
             "Dry run: no review or media was published. Local media paths are not GitHub links."
         )
     else:
-        sys.stdout.write(api(f"{endpoint}/reviews", data=review)["html_url"] + "\n")
+        posted = api(f"{endpoint}/reviews", data={**review, "comments": comments})
+        sys.stdout.write(posted["html_url"] + "\n")
     return 0
 
 
@@ -222,7 +212,7 @@ def main() -> int:
     publication.add_argument("--pr-number", required=True)
     publication.add_argument("--head-sha", required=True)
     publication.add_argument("--run-url", required=True)
-    publication.add_argument("--payload", dest="payload_path", type=Path)
+    publication.add_argument("--payload", dest="payload_path", type=Path, required=True)
     publication.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     publication.set_defaults(func=publish)
     args = parser.parse_args()

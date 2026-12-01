@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -69,13 +70,11 @@ def publish(
     tmp_path: Path,
     *,
     head: str,
-    payload: dict[str, Any] | None,
+    payload: dict[str, Any],
     post: Mock,
 ) -> None:
-    payload_path = None
-    if payload is not None:
-        payload_path = tmp_path / "payload.json"
-        payload_path.write_text(json.dumps(payload))
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(json.dumps(payload))
 
     def api(endpoint: str, data: dict[str, Any] | None = None) -> Any:
         if data is None:
@@ -126,13 +125,32 @@ def test_publish_posts_findings_on_changed_head(
     })
 
 
-@pytest.mark.parametrize("payload", [{"event": "APPROVE", "body": "ok", "comments": []}, None])
-def test_publish_posts_nothing_without_findings_on_changed_head(
-    cli: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    payload: dict[str, Any] | None,
+def test_publish_skips_approval_on_changed_head(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     post = Mock()
+    payload = {"event": "APPROVE", "body": "ok", "comments": []}
     publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=payload, post=post)
     post.assert_not_called()
+
+
+def test_publish_requires_review_payload() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            REVIEW_CLI,
+            "publish",
+            "--repo",
+            "mlflow/mlflow",
+            "--pr-number",
+            "1",
+            "--head-sha",
+            REVIEWED,
+            "--run-url",
+            "https://example.com/run",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "required: --payload" in result.stderr
