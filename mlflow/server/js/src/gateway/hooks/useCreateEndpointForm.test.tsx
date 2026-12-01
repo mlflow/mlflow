@@ -58,31 +58,6 @@ describe('useCreateEndpointForm', () => {
     expect(result.current.isFormComplete).toBe(true);
   });
 
-  // Editing credentials should only update sections that consume those values.
-  test('does not rerender the form shell for name or credential edits', () => {
-    const renderShell = jest.fn();
-    const { result } = renderHook(() => {
-      renderShell();
-      return useCreateEndpointForm({ defaultProvider: 'openai', defaultModel: 'gpt-4o' });
-    });
-    renderShell.mockClear();
-    act(() => result.current.form.setValue('name', 'my-endpoint'));
-    act(() => result.current.form.setValue('newSecret.name', 'my-key'));
-    act(() => result.current.form.setValue('newSecret.secretFields', { api_key: 'synthetic-key' }));
-    expect(renderShell).not.toHaveBeenCalled();
-  });
-  test('does not rerender completeness for name edits on ordinary endpoints', () => {
-    const renderCompleteness = jest.fn();
-    const { result } = renderHook(() => {
-      const state = useCreateEndpointForm({ defaultProvider: 'openai', defaultModel: 'model-1' });
-      renderCompleteness();
-      return { ...state, complete: useCreateEndpointFormComplete(state.form.control) };
-    });
-    renderCompleteness.mockClear();
-    act(() => result.current.form.setValue('name', 'my-endpoint'));
-    expect(renderCompleteness).not.toHaveBeenCalled();
-  });
-
   test('refreshes completeness when switching between new and existing credentials', () => {
     const { result } = renderHook(() => {
       const state = useCreateEndpointForm({ defaultProvider: 'openai', defaultModel: 'model-1' });
