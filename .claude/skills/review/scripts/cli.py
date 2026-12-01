@@ -157,15 +157,21 @@ def publish(args: argparse.Namespace) -> int:
     if pr["state"] != "open":
         write_step_summary("PR closed; no review will be posted.")
         return 0
-    # Verification can run long enough for a new push to land, and a stale approval is
-    # not dismissed on push.
-    if pr["head"]["sha"] != args.head_sha:
-        write_step_summary("PR head changed during verification; run /review again.")
-        return 0
-    notice = f"> [Review run]({args.run_url})."
     # Without a payload, verification did not produce a publishable review.
-    if args.payload_path is not None:
-        payload = json.loads(args.payload_path.read_text())
+    payload = None if args.payload_path is None else json.loads(args.payload_path.read_text())
+    notice = f"> [Review run]({args.run_url})."
+    # Verification can run long enough for a new push to land.
+    if pr["head"]["sha"] != args.head_sha:
+        # Findings likely still apply, so they are worth posting. An approval is not: it is not
+        # dismissed on push, so it would count toward commits that were never reviewed.
+        if payload is None or payload["event"] == "APPROVE":
+            write_step_summary("PR head changed during verification; run /review again.")
+            return 0
+        notice += (
+            f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
+            " started. Run `/review` again to cover the latest changes."
+        )
+    if payload is not None:
         review = {
             "commit_id": args.head_sha,
             "event": payload["event"],
