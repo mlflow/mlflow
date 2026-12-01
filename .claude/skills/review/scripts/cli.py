@@ -74,8 +74,10 @@ def write_step_outputs(**values: str) -> None:
 
 
 def collect(args: argparse.Namespace) -> int:
-    if not re.fullmatch(r"/verify\s*", args.comment, re.ASCII):
-        sys.stdout.write("Not a /verify command.\n")
+    if re.match(r"/review\s+--", args.comment, re.ASCII):
+        raise ValueError("Options are no longer supported; use plain /review.")
+    if not re.fullmatch(r"/review\s*", args.comment, re.ASCII):
+        sys.stdout.write("Not a /review command.\n")
         return 0
     context = json.loads(
         command(sys.executable, PR_CONTEXT, "--repo", args.repo, "--pr-number", args.pr_number)
@@ -158,7 +160,7 @@ def publish(args: argparse.Namespace) -> int:
     # Verification can run long enough for a new push to land, and a stale approval is
     # not dismissed on push.
     if pr["head"]["sha"] != args.head_sha:
-        write_step_summary("PR head changed during verification; run /verify again.")
+        write_step_summary("PR head changed during verification; run /review again.")
         return 0
     notice = f"> [Verification run]({args.run_url})."
     # Without a payload, verification did not produce a publishable review.
