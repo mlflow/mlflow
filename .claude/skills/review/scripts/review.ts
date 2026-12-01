@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,40 +7,160 @@ import { ensureInitialized, processNotify } from "@mlflow/codex";
 import { flushTraces, SpanStatusCode, SpanType, updateCurrentTrace, withSpan } from "@mlflow/core";
 import { context, propagation } from "@opentelemetry/api";
 
-const args = process.argv.slice(2);
-const tmpDir = args[args.indexOf("--tmp-dir") + 1];
-if (!args.includes("--tmp-dir") || !tmpDir) {
-  throw new Error("--tmp-dir is required");
+const [trusted, checkout, tmpDir, modelCatalog] = process.argv.slice(2);
+if (!trusted || !checkout || !tmpDir || !modelCatalog) {
+  throw new Error("Usage: review.ts <trusted> <checkout> <tmp-dir> <model-catalog>");
 }
 const out = join(tmpDir, "out");
-mkdirSync(out, { recursive: true });
+mkdirSync(join(out, "media"), { recursive: true });
+mkdirSync(join(tmpDir, "work"), { recursive: true });
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+const writeJson = (path: string, value: unknown) =>
+  writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+const children = new Set<ChildProcess>();
+
+function stop() {
+  for (const child of children) {
+    if (!child.pid) continue;
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+  }
+}
+process.once("SIGTERM", stop);
+
+async function execute(command: string[], env: NodeJS.ProcessEnv) {
+  const child = spawn(command[0], command.slice(1), {
+    cwd: trusted,
+    env,
+    stdio: "inherit",
+    detached: true,
+  });
+  children.add(child);
+  try {
+    const [status] = await once(child, "close");
+    if (status !== 0) throw new Error(`${command[0]} exited with status ${status}`);
+  } finally {
+    children.delete(child);
+  }
+}
 
 async function review(env: NodeJS.ProcessEnv) {
-  const child = spawn(
-    "uv",
-    [
-      "run",
-      "--no-project",
-      "--exclude-newer",
-      "P7D",
-      "--python",
-      "3.12",
-      "--script",
-      fileURLToPath(new URL("run_review.py", import.meta.url)),
-      ...args,
-    ],
-    { stdio: "inherit", env },
+  const claudeEnv = Object.fromEntries(
+    Object.entries(env).filter(
+      ([key]) => !key.startsWith("DATABRICKS_") && !key.startsWith("MLFLOW_"),
+    ),
   );
-  const terminate = () => child.kill("SIGTERM");
-  process.once("SIGTERM", terminate);
+  Object.assign(claudeEnv, {
+    CLAUDE_CONFIG_DIR: join(tmpDir, "claude-home"),
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    REVIEW_STREAM_SCRIPT: join(trusted, ".claude/scripts/stream.sh"),
+    REVIEW_STREAM_FILE: join(out, "claude-code-stream.jsonl"),
+  });
+  const inputs = [trusted, checkout, tmpDir].map((path) => JSON.stringify(path)).join(" ");
+  const tasks = [
+    execute(
+      [
+        "bash",
+        "-o",
+        "pipefail",
+        "-c",
+        '"$@" | "$REVIEW_STREAM_SCRIPT" "$REVIEW_STREAM_FILE"',
+        "review",
+        "claude",
+        "--model",
+        env.MODEL ?? "databricks-claude-sonnet-5-5",
+        "--effort",
+        env.EFFORT ?? "high",
+        "--session-id",
+        env.SESSION_ID!,
+        "--max-budget-usd",
+        "5",
+        "--permission-mode",
+        "auto",
+        "--disallowed-tools",
+        "WebSearch,WebFetch",
+        "--print",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        `/review ${inputs}`,
+      ],
+      claudeEnv,
+    ),
+    execute(
+      [
+        "uv",
+        "run",
+        "--no-project",
+        "--exclude-newer",
+        "P7D",
+        "--python",
+        "3.11",
+        "--script",
+        fileURLToPath(new URL("codex.py", import.meta.url)),
+        "--checkout",
+        checkout,
+        "--context",
+        join(tmpDir, "in/pr_context.json"),
+        "--diff",
+        join(tmpDir, "in/pr.diff"),
+        "--out-dir",
+        out,
+        "--model-catalog",
+        modelCatalog,
+      ],
+      env,
+    ),
+  ];
   try {
-    const [status] = await once(child, "exit");
-    if (status !== 0) throw new Error(`Reviewers exited with status ${status}`);
-    return readJson(join(out, "payload.json"));
+    await Promise.all(tasks);
   } finally {
-    process.removeListener("SIGTERM", terminate);
+    stop();
+    await Promise.allSettled(tasks);
   }
+  let claudeCost = null;
+  for (const line of readFileSync(join(out, "claude-code-stream.jsonl"), "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const event = JSON.parse(line);
+    if (event.type === "result") {
+      if (event.is_error) throw new Error("Claude did not finish its review");
+      claudeCost = event.total_cost_usd;
+    }
+  }
+  const claude = readJson(join(out, "payload.json"));
+  writeJson(join(out, "claude.json"), claude);
+  const codex = readJson(join(out, "codex.json"));
+  const comments = new Map<string, unknown>();
+  for (const payload of [claude, codex]) {
+    for (const comment of payload.comments) {
+      const key = JSON.stringify([comment.path, comment.line, comment.side, comment.body]);
+      if (!comments.has(key)) comments.set(key, comment);
+    }
+  }
+  const payload = {
+    event: [claude, codex].every((p) => p.event === "APPROVE") ? "APPROVE" : "COMMENT",
+    body: `**Claude Code**\n\n${claude.body}\n\n**Codex**\n\n${codex.body}`,
+    comments: [...comments.values()],
+  };
+  const usage = readJson(join(out, "codex-usage.json"));
+  usage.codex_cost_usd = usage.estimated_cost_usd;
+  usage.claude_cost_usd = claudeCost;
+  usage.cost_complete =
+    usage.cost_complete &&
+    typeof claudeCost === "number" &&
+    typeof usage.codex_cost_usd === "number";
+  if (usage.cost_complete) {
+    usage.estimated_cost_usd = usage.claude_cost_usd + usage.codex_cost_usd;
+    payload.body += `\n\nEstimated reviewer cost: $${usage.estimated_cost_usd.toFixed(4)} (list-price estimate).`;
+  } else {
+    payload.body += "\n\nReviewer cost is incomplete; see the saved usage artifact.";
+  }
+  writeJson(join(out, "usage.json"), usage);
+  writeJson(join(out, "payload.json"), payload);
+  return payload;
 }
 
 if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
@@ -73,7 +193,7 @@ if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
           updateCurrentTrace({ sessionId: process.env.SESSION_ID });
           const usagePath = join(out, "usage.json");
           const usage = existsSync(usagePath) ? readJson(usagePath) : {};
-          writeFileSync(usagePath, JSON.stringify({ ...usage, trace_id: root.traceId }) + "\n");
+          writeJson(usagePath, { ...usage, trace_id: root.traceId });
           root.setAttribute("review.estimated_cost_usd", usage.estimated_cost_usd ?? null);
         }
       },

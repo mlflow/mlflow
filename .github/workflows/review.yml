@@ -18,13 +18,15 @@ on:
         type: choice
         default: databricks-claude-sonnet-5-5
         options:
+          - databricks-claude-opus-5-5
           - databricks-claude-sonnet-5-5
+          - databricks-claude-haiku-5-5
       effort:
         description: "Reasoning effort"
         required: false
         type: choice
         default: high
-        options: [high]
+        options: [low, medium, high, xhigh, max]
       dry_run:
         description: "Preview without posting a review or uploading media"
         required: false
@@ -244,8 +246,6 @@ jobs:
           name: verify-in-${{ github.run_id }}
           path: ${{ env.VERIFY_TMP_DIR }}/in
       - uses: ./trusted/.github/actions/setup-python
-        with:
-          python-version: "3.12"
       - uses: ./trusted/.github/actions/setup-node
       - uses: ./trusted/.github/actions/setup-java
       - name: Prepare PR diff
@@ -269,7 +269,12 @@ jobs:
           fi
       - name: Install reviewers and browser tools
         run: |
-          bash trusted/.claude/skills/review/install_reviewers.sh
+          trusted/.claude/scripts/install-claude.sh
+          npm install --prefix trusted/.claude/skills/review --no-save --package-lock=false \
+            --min-release-age=7 --ignore-scripts \
+            '@openai/codex@>=0.171.0 <1' '@mlflow/codex@>=0.4.0 <1' \
+            '@mlflow/core@>=0.4.0 <1' '@opentelemetry/api@>=1.9.0 <2'
+          echo "$GITHUB_WORKSPACE/trusted/.claude/skills/review/node_modules/.bin" >> "$GITHUB_PATH"
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg
@@ -366,8 +371,6 @@ jobs:
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
           ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
-          OPENAI_BASE_URL: http://localhost:8080/codex
-          OPENAI_API_KEY: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           MODEL: ${{ inputs.model || 'databricks-claude-sonnet-5-5' }}
           EFFORT: ${{ inputs.effort || 'high' }}
           SESSION_ID: ${{ steps.session.outputs.id }}
@@ -405,10 +408,10 @@ jobs:
           timeout --kill-after=10s 60m setsid bash -o pipefail -c '
             echo "$$" > "$RUNNER_TEMP/verify-agent.pgid"
             node "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/review.ts" \
-              --trusted "$GITHUB_WORKSPACE/trusted" \
-              --checkout "$GITHUB_WORKSPACE/pr" \
-              --tmp-dir "$VERIFY_TMP_DIR" \
-              --model-catalog "$GITHUB_WORKSPACE/reviewer-config/nailaopus/repo_knowledge/codex-sol-model.json"
+              "$GITHUB_WORKSPACE/trusted" \
+              "$GITHUB_WORKSPACE/pr" \
+              "$VERIFY_TMP_DIR" \
+              "$GITHUB_WORKSPACE/reviewer-config/nailaopus/repo_knowledge/codex-sol-model.json"
           '
       - name: Stop agent processes
         if: always()
@@ -475,8 +478,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-python
         if: needs.verify.result == 'success'
-        with:
-          python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.verify.result == 'success'
         with:
@@ -544,6 +545,6 @@ jobs:
           DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
         run: |
-          uv run --no-project --exclude-newer P7D --python 3.12 --script .claude/skills/review/scripts/assessments.py \
+          uv run --no-project --exclude-newer P7D --python 3.11 --script .claude/skills/review/scripts/assessments.py \
             --usage "$VERIFY_TMP_DIR/out/usage.json" \
             --posting-result "$VERIFY_TMP_DIR/out/posting.json"

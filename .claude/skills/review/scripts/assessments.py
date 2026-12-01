@@ -1,6 +1,6 @@
 # /// script
-# requires-python = ">=3.12"
-# dependencies = ["mlflow-tracing>=3.18", "opentelemetry-sdk<1.43", "opentelemetry-api<1.43"]
+# requires-python = ">=3.11"
+# dependencies = ["mlflow-tracing>=3.18"]
 # ///
 """Attach the publisher's actual outcome to the completed review trace."""
 

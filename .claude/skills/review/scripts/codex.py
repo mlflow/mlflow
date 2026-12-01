@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.12"
+# requires-python = ">=3.11.8"
 # dependencies = ["pyyaml"]
 # ///
 """Review an isolated PR head with Codex and preserve its native rollout."""
@@ -183,7 +183,7 @@ def run(args: argparse.Namespace) -> None:
             REVIEW_MODEL_TOKEN=os.environ["ANTHROPIC_AUTH_TOKEN"],
         )
         command = [
-            os.environ.get("REVIEW_CODEX_BIN", "codex"),
+            "codex",
             "--no-daemon",
             "exec",
             "--skip-git-repo-check",
