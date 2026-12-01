@@ -45,11 +45,7 @@ interface TestWrapperProps {
   isSessionLevelScorer?: boolean;
 }
 
-function TestWrapper({
-  defaultValues,
-  selectedItemIds = [],
-  isSessionLevelScorer,
-}: TestWrapperProps) {
+function TestWrapper({ defaultValues, selectedItemIds = [], isSessionLevelScorer }: TestWrapperProps) {
   const form = useForm<ScorerFormData>({
     defaultValues: {
       name: 'Test Scorer',
@@ -70,6 +66,7 @@ function TestWrapper({
           control={form.control}
           experimentId={experimentId}
           selectedItemIds={selectedItemIds}
+          onSelectedItemIdsChange={jest.fn()}
           isSessionLevelScorer={isSessionLevelScorer}
         />
       </FormProvider>
