@@ -217,7 +217,7 @@ If a scorer fails, for example because the judge call timed out, MLflow also log
 
 If `predict_fn` raises for a row (after any retries), MLflow keeps the row's trace and error but does not run the row's scorers, and logs `predict_error_count`: the number of rows where `predict_fn` raised. It is not logged when every prediction succeeds. A run with prediction errors does not pass `result.passed`.
 
-If a row's assessments are computed but cannot be logged to its trace, for example because the trace could not be read back, MLflow logs `assessment_logging_error_count`: the number of such rows. It is not logged when every row's assessments are logged. The run metrics still include those rows' scores, and `result.passed` is not affected.
+If a row's scores are computed but cannot be logged to its trace, for example because the trace could not be read back, MLflow logs `assessment_logging_error_count`: the number of such rows, or sessions for session-level scorers. It is not logged when every row's scores are logged. The run metrics still include those scores, but `result.passed` does not check them.
 
 To get metrics for an existing evaluation run, you can use <APILink fn="mlflow.get_run" /> API:
 
