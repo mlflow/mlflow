@@ -80,20 +80,34 @@ def validate_allowed_tools(skill: Skill) -> list[str]:
     return []
 
 
-def validate_invocation_policy(skill: Skill) -> list[str]:
-    if skill.frontmatter.get("disable-model-invocation") is not True:
-        return []
+def validate_disable_model_invocation(skill: Skill) -> list[str]:
+    if not isinstance(skill.frontmatter.get("disable-model-invocation"), bool):
+        return ["`disable-model-invocation` must be explicitly set to `true` or `false`"]
+    return []
+
+
+def validate_allow_implicit_invocation(skill: Skill) -> list[str]:
     policy_path = skill.path.parent / "agents" / "openai.yaml"
     if not policy_path.is_file():
-        return ["missing `agents/openai.yaml` for disabled model invocation"]
+        return ["missing `agents/openai.yaml`"]
     try:
         policy = yaml.safe_load(policy_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as e:
         return [f"malformed `agents/openai.yaml`: {e}"]
-    if not isinstance(policy, dict) or not isinstance(policy.get("policy"), dict):
-        return ["`agents/openai.yaml` must contain `policy.allow_implicit_invocation: false`"]
-    if policy["policy"].get("allow_implicit_invocation") is not False:
-        return ["`agents/openai.yaml` must set `policy.allow_implicit_invocation` to boolean false"]
+    match policy:
+        case {"policy": {"allow_implicit_invocation": bool(allowed)}}:
+            pass
+        case _:
+            return [
+                "`agents/openai.yaml` must explicitly set `policy.allow_implicit_invocation` "
+                "to `true` or `false`"
+            ]
+    disabled = skill.frontmatter.get("disable-model-invocation")
+    if isinstance(disabled, bool) and allowed == disabled:
+        return [
+            f"`policy.allow_implicit_invocation: {str(allowed).lower()}` in `agents/openai.yaml` "
+            f"contradicts `disable-model-invocation: {str(disabled).lower()}`"
+        ]
     return []
 
 
@@ -105,7 +119,11 @@ COMMON_VALIDATORS: list[Validator] = [
     validate_allowed_tools,
 ]
 # Skills under `.claude/skills`, used to develop this repository.
-PROJECT_VALIDATORS: list[Validator] = [*COMMON_VALIDATORS, validate_invocation_policy]
+PROJECT_VALIDATORS: list[Validator] = [
+    *COMMON_VALIDATORS,
+    validate_disable_model_invocation,
+    validate_allow_implicit_invocation,
+]
 # Skills anywhere else, shipped to users as part of a package.
 PACKAGE_VALIDATORS: list[Validator] = [*COMMON_VALIDATORS]
 
