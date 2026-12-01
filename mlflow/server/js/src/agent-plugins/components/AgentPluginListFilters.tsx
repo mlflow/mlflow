@@ -123,6 +123,10 @@ export const AgentPluginListFilters = ({
   organizations,
   sourceType,
   onSourceTypeChange,
+  tagKey,
+  onTagKeyChange,
+  tagValue,
+  onTagValueChange,
 }: {
   searchFilter: string;
   onSearchFilterChange: (value: string) => void;
@@ -133,6 +137,10 @@ export const AgentPluginListFilters = ({
   organizations: string[];
   sourceType: AgentPluginSourceType | undefined;
   onSourceTypeChange: (value: AgentPluginSourceType | undefined) => void;
+  tagKey: string;
+  onTagKeyChange: (value: string) => void;
+  tagValue: string;
+  onTagValueChange: (value: string) => void;
 }) => {
   const intl = useIntl();
   const sourceTypeLabel = intl.formatMessage({
@@ -142,6 +150,14 @@ export const AgentPluginListFilters = ({
   const statusLabel = intl.formatMessage({
     defaultMessage: 'Status',
     description: 'Aria label for Agent Plugin Registry status filter',
+  });
+  const tagKeyLabel = intl.formatMessage({
+    defaultMessage: 'Tag key',
+    description: 'Label for the agent plugin tag-key filter',
+  });
+  const tagValueLabel = intl.formatMessage({
+    defaultMessage: 'Tag value',
+    description: 'Label for the agent plugin tag-value filter',
   });
 
   return (
@@ -207,6 +223,22 @@ export const AgentPluginListFilters = ({
           </SimpleSelectOption>
         ))}
       </SimpleSelect>
+      <TableFilterInput
+        componentId="mlflow.agent_plugin_registry.filter.tag_key"
+        aria-label={tagKeyLabel}
+        placeholder={tagKeyLabel}
+        value={tagKey}
+        onChange={(event) => onTagKeyChange(event.target.value)}
+        {...compactFilterInputProps(160)}
+      />
+      <TableFilterInput
+        componentId="mlflow.agent_plugin_registry.filter.tag_value"
+        aria-label={tagValueLabel}
+        placeholder={tagValueLabel}
+        value={tagValue}
+        onChange={(event) => onTagValueChange(event.target.value)}
+        {...compactFilterInputProps(160)}
+      />
     </TableFilterLayout>
   );
 };

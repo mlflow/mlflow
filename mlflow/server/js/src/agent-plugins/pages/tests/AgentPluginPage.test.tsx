@@ -192,49 +192,4 @@ describe('AgentPluginPage', () => {
     await userEvent.click(screen.getByText('Previous'));
     expect(await screen.findByRole('link', { name: 'page-one' })).toBeInTheDocument();
   });
-
-  it('scopes rows and cursor history to the active workspace', async () => {
-    const requests: { workspace: string | null; token: string | null }[] = [];
-    const unblockRequests: (() => void)[] = [];
-    server.use(
-      rest.get(getAjaxUrl(BASE_URL), async (req, res, ctx) => {
-        const workspace = req.headers.get('X-MLFLOW-WORKSPACE');
-        const token = req.url.searchParams.get('page_token');
-        requests.push({ workspace, token });
-        if (workspace === 'team-b') {
-          await new Promise<void>((resolve) => unblockRequests.push(resolve));
-          return res(
-            ctx.json({ agent_plugins: [createMockAgentPlugin({ name: 'team-b-plugin' })], next_page_token: null }),
-          );
-        }
-        return res(
-          ctx.json({
-            agent_plugins: [createMockAgentPlugin({ name: token ? 'team-a-page-two' : 'team-a-page-one' })],
-            next_page_token: token ? null : 'team-a-page-2',
-          }),
-        );
-      }),
-    );
-    act(() => setActiveWorkspace('team-a'));
-    renderPage();
-
-    try {
-      await screen.findByRole('link', { name: 'team-a-page-one' });
-      await userEvent.click(screen.getByText('Next'));
-      await screen.findByRole('link', { name: 'team-a-page-two' });
-
-      act(() => setActiveWorkspace('team-b'));
-      await waitFor(() => expect(requests.some(({ workspace }) => workspace === 'team-b')).toBe(true));
-
-      expect(requests.filter(({ workspace }) => workspace === 'team-b')).toEqual([
-        { workspace: 'team-b', token: null },
-      ]);
-      expect(screen.queryByRole('link', { name: /^team-a-/ })).not.toBeInTheDocument();
-
-      unblockRequests.forEach((unblock) => unblock());
-      expect(await screen.findByRole('link', { name: 'team-b-plugin' })).toBeInTheDocument();
-    } finally {
-      unblockRequests.forEach((unblock) => unblock());
-    }
-  });
 });

@@ -46,6 +46,8 @@ const AgentPluginPage = () => {
   const seenOrganizations = useRef(new Set<string>());
   const [organizations, setOrganizations] = useState<string[]>([]);
 
+  const hasTagFilter = Boolean(tagKey.trim() && tagValue.trim());
+
   const catalogFilters: AgentPluginCatalogFilters = {
     searchText: debouncedSearchFilter,
     status,
@@ -54,7 +56,8 @@ const AgentPluginPage = () => {
     memberName: memberName.trim() || undefined,
     mcpMemberName: mcpMemberName.trim() || undefined,
     mcpServerName: mcpServerName.trim() || undefined,
-    // tag key and value are added via UI
+    tagKey: hasTagFilter ? tagKey.trim() : undefined,
+    tagValue: hasTagFilter ? tagValue.trim() : undefined,
   };
 
   const {
@@ -146,6 +149,10 @@ const AgentPluginPage = () => {
             organizations={organizations}
             sourceType={sourceType}
             onSourceTypeChange={setSourceType}
+            tagKey={tagKey}
+            onTagKeyChange={setTagKey}
+            tagValue={tagValue}
+            onTagValueChange={setTagValue}
           />
         </div>
         {isPermissionDenied ? (

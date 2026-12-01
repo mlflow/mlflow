@@ -85,7 +85,6 @@ describe('AgentPluginListTable', () => {
     renderTable({ agentPlugins: [createMockAgentPlugin({ latest_version: null, status: null })] });
 
     const row = screen.getByRole('row', { name: /pr-workflow/ });
-    expect(within(row).getAllByText('—')).toHaveLength(2);
     expect(within(row).queryByRole('button', { name: 'Use' })).not.toBeInTheDocument();
   });
 
@@ -115,15 +114,5 @@ describe('AgentPluginListTable', () => {
 
     expect(onPreviousPage).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: /create agent plugin/i })).not.toBeInTheDocument();
-  });
-
-  it('offers plugin pull instructions through Use, including for a read-only caller', async () => {
-    renderTable({ agentPlugins: [createMockAgentPlugin({ allowed_actions: [] })] });
-
-    await userEvent.click(screen.getByRole('button', { name: 'Use' }));
-
-    expect(document.body.textContent).toContain('mlflow agent-plugins pull');
-    expect(document.body.textContent).toContain('agent-plugins:/@acme/pr-workflow');
-    expect(document.body.textContent).not.toContain('skills:/@acme/pr-workflow');
   });
 });

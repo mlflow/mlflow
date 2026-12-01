@@ -19,16 +19,18 @@ import { FormattedMessage, useIntl } from 'react-intl';
 import {
   formatAgentPluginIdentity,
   formatAgentPluginOrganization,
+  formatAgentPluginSourceLabel,
   isAgentPluginDimmed,
   STATUS_TAG_COLOR,
 } from '../utils';
 import { Link } from '../../common/utils/RoutingUtils';
 import Utils from '../../common/utils/Utils';
 import { AgentPluginStatus, type AgentPlugin } from '../types';
-import { SkillsEmptyState as AgentPluginsEmptyState } from '../../skill-registry/components/SkillRegistryEmptyState';
 import AgentPluginRegistryRoutes from '../routes';
 import { flexRowStyles, textEllipsisStyles, noShrinkStyles } from '../../common/styles/registry-styles';
 import { AgentPluginIcon } from './AgentPluginIcon';
+import { AgentPluginsEmptyState } from './AgentPluginsEmptyState';
+import { AgentPluginTags } from './AgentPluginTags';
 
 const coreRowModel = getCoreRowModel<AgentPlugin>();
 const getRowId = (row: AgentPlugin) => formatAgentPluginIdentity(row.name, row.organization);
@@ -163,6 +165,14 @@ const useAgentPluginTableColumns = () => {
       },
       {
         header: intl.formatMessage({
+          defaultMessage: 'Tags',
+          description: 'Header for the last modified column in the Agent Plugin Registry table',
+        }),
+        id: 'tags',
+        cell: ({ row }) => <AgentPluginTags tags={row.original.tags} />,
+      },
+      {
+        header: intl.formatMessage({
           defaultMessage: 'Use',
           description: 'Header for the use-agent-plugin action column in the Agent Plugin Registry table',
         }),
@@ -219,7 +229,7 @@ export const AgentPluginListTable = ({
   // The table drops its pagination while it shows an empty state, so an empty later page keeps it here instead.
   const emptyState = isEmptyList ? (
     <>
-      <AgentPluginsEmptyState isFiltered={isFiltered} onCreateSkill={onCreateAgentPlugin} />
+      <AgentPluginsEmptyState isFiltered={isFiltered} onCreatePlugin={onCreateAgentPlugin} />
       {(hasNextPage || hasPreviousPage) && (
         <div css={{ display: 'flex', justifyContent: 'flex-end', paddingBlock: theme.spacing.sm }}>{pagination}</div>
       )}

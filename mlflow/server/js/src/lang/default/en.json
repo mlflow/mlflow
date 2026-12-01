@@ -2903,6 +2903,10 @@
     "defaultMessage": "Fail",
     "description": "The label for a failing asseessment above a bar-chart in the summary stats."
   },
+  "7Dokcr": {
+    "defaultMessage": "No agent plugins found",
+    "description": "Empty state when agent plugin search returns no results"
+  },
   "7Ejz9L": {
     "defaultMessage": "Confidence",
     "description": "Label for the confidence reported by a decision answer"
@@ -7543,6 +7547,10 @@
     "defaultMessage": "Incorrect",
     "description": "Evaluation results > correctness assessment > negative value label. Displayed if evaluation result is considered as incorrect."
   },
+  "Li+/Pb": {
+    "defaultMessage": "Tag key",
+    "description": "Label for the agent plugin tag-key filter"
+  },
   "Li72QU": {
     "defaultMessage": "Add",
     "description": "Key-value tag table cell > 'add' button label"
@@ -7598,6 +7606,10 @@
   "Lwk6Dz": {
     "defaultMessage": "— what the human is asking. This is the typical input.",
     "description": "Description of the user role in the playground role-selector help popover"
+  },
+  "Lx72/m": {
+    "defaultMessage": "Create agent plugin",
+    "description": "Agent Plugin Registry empty state call to action"
   },
   "LxHBMo": {
     "defaultMessage": "About icons",
@@ -11634,6 +11646,10 @@
   "Y9ZFyN": {
     "defaultMessage": "Download artifact",
     "description": "Link to download the artifact of the experiment"
+  },
+  "YBj3g0": {
+    "defaultMessage": "Tag value",
+    "description": "Label for the agent plugin tag-value filter"
   },
   "YECxws": {
     "defaultMessage": "Compare",
@@ -16147,6 +16163,10 @@
     "defaultMessage": "Insufficient",
     "description": "Evaluation results > retrieval sufficiency assessment > negative value label. Displayed if retrieved context is insufficient to generate the expected response."
   },
+  "lieRPw": {
+    "defaultMessage": "No agent plugins yet",
+    "description": "Empty state title for a Agent Plugin Registry page"
+  },
   "ljOsC9": {
     "defaultMessage": "Cost Over Time",
     "description": "Title for the cost over time by model chart"
@@ -16646,6 +16666,10 @@
   "n7MxV7": {
     "defaultMessage": "Use multiple models for load balancing by splitting traffic with weights",
     "description": "Gateway > Endpoint details > Description for adding more primary models"
+  },
+  "n949VP": {
+    "defaultMessage": "Tags",
+    "description": "Header for the last modified column in the Agent Plugin Registry table"
   },
   "nAJlQl": {
     "defaultMessage": "Deprecated",
@@ -18295,6 +18319,10 @@
     "defaultMessage": "The dataset is an array. To see a preview of the dataset, view the dataset in the training notebook.",
     "description": "Notification when the dataset is an array data source in the experiment run dataset schema"
   },
+  "sE8jcH": {
+    "defaultMessage": "Register and catalog agent plugins for your organization.",
+    "description": "Empty state description for an empty Agent Plugin Registry"
+  },
   "sEVVSd": {
     "defaultMessage": "Tags",
     "description": "Section header for the tags in a 'group by' selector"
@@ -18651,6 +18679,10 @@
     "defaultMessage": "Full trace with an agent using the right part of the trace to use to judge",
     "description": "Description for trace variable"
   },
+  "tObaFC": {
+    "defaultMessage": "Try clearing your filters or searching for a different term.",
+    "description": "Empty-search description for the Agent Plugin Registry catalog"
+  },
   "tOxLeG": {
     "defaultMessage": "Edit",
     "description": "Label for the button that edits a trace's tags"
@@ -18906,6 +18938,10 @@
   "uJhxyU": {
     "defaultMessage": "Tags",
     "description": "Header for the traces table tags column"
+  },
+  "uLXHTs": {
+    "defaultMessage": "Agent Plugins you can read will appear here once they are registered.",
+    "description": "Empty state description for a Agent Plugin Registry page without plugins"
   },
   "uNSwbc": {
     "defaultMessage": "Error",
@@ -20326,6 +20362,10 @@
   "yjerKR": {
     "defaultMessage": "<link>Version {versionNumber}</link>",
     "description": "Link to model version in the model version table"
+  },
+  "yk91zI": {
+    "defaultMessage": "Create agent plugin",
+    "description": "Empty state title for the "
   },
   "ykqsKn": {
     "defaultMessage": "Retiring this version rather than withdrawing it? Deprecate it instead — a deprecated version still resolves for anything that pins it, so consumers keep working.",
