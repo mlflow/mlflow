@@ -272,6 +272,7 @@ def test_log_assessment_with_partial_source(runner, command, options, source_typ
         )
 
     assert result.exit_code == 0
+    log_assessment.assert_called_once()
     source = log_assessment.call_args.kwargs["source"]
     assert source.source_type == source_type
     assert source.source_id == source_id
