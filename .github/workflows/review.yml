@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: "Pull request number to verify"
+        description: "Pull request number to review"
         required: true
         type: number
       model:
@@ -34,12 +34,12 @@ on:
         default: true
 
 concurrency:
-  # Queue verification per PR; give unrelated events unique groups so they don't delay it.
+  # Queue reviews per PR; give unrelated events unique groups so they don't delay them.
   # Examples:
-  # - verify-12345: workflow dispatch or /review on PR #12345
-  # - verify-ignored-123456789: unrelated event with run ID 123456789
+  # - review-12345: workflow dispatch or /review on PR #12345
+  # - review-ignored-123456789: unrelated event with run ID 123456789
   group: >-
-    ${{ format('verify-{0}',
+    ${{ format('review-{0}',
       github.event_name == 'workflow_dispatch' && inputs.pr_number ||
       github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
@@ -58,7 +58,7 @@ cache-mode: none
 jobs:
   gate:
     if: >-
-      github.repository == 'mlflow/mlflow' && vars.VERIFY_DISABLED != 'true' &&
+      github.repository == 'mlflow/mlflow' && vars.REVIEW_DISABLED != 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
@@ -134,7 +134,7 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}?pr=${{ github.event.issue.number }}
         run: |
-          marker="<!-- verify-run:$GITHUB_RUN_ID -->"
+          marker="<!-- review-run:$GITHUB_RUN_ID -->"
           body=$(gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq .body)
           if [[ "$body" != *"$marker"* ]]; then
             body=$(printf '%s\n\n---\n\n[Review run](%s) %s' "$body" "$RUN_URL" "$marker")
@@ -143,19 +143,19 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.pr.outputs.allowed == 'true'
         with:
-          name: verify-in-${{ github.run_id }}
+          name: review-in-${{ github.run_id }}
           path: ${{ runner.temp }}/pr_context.json
           overwrite: true
           if-no-files-found: error
           retention-days: 1
 
-  verify:
+  review:
     needs: gate
     if: needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
-      VERIFY_TMP_DIR: /tmp/verify
+      REVIEW_TMP_DIR: /tmp/review
     permissions:
       actions: read
       contents: read
@@ -180,8 +180,8 @@ jobs:
               fetch-depth: 2
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: verify-in-${{ github.run_id }}
-          path: ${{ env.VERIFY_TMP_DIR }}/in
+          name: review-in-${{ github.run_id }}
+          path: ${{ env.REVIEW_TMP_DIR }}/in
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
       - uses: ./trusted/.github/actions/setup-java
@@ -198,7 +198,7 @@ jobs:
             exit 1
           fi
           gh pr diff "$PR_NUMBER" --repo "$REPO" \
-            | "$GITHUB_WORKSPACE/trusted/.claude/scripts/mask-diff.sh" > "$VERIFY_TMP_DIR/in/pr.diff"
+            | "$GITHUB_WORKSPACE/trusted/.claude/scripts/mask-diff.sh" > "$REVIEW_TMP_DIR/in/pr.diff"
           pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
           if ! jq -e --arg head "$HEAD_SHA" '.head.sha == $head' <<< "$pr" > /dev/null; then
             echo '::error::PR head changed while fetching the diff; run /review again.'
@@ -217,7 +217,7 @@ jobs:
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
-          task: pr-verify
+          task: pr-review
           host: ${{ secrets.DATABRICKS_HOST }}
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
@@ -232,10 +232,10 @@ jobs:
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
             GATEWAY_URL="$GATEWAY_URL" node trusted/.claude/sandbox/gateway-proxy.mjs \
-            > "$RUNNER_TEMP/verify-gateway-proxy.log" 2>&1 &
+            > "$RUNNER_TEMP/review-gateway-proxy.log" 2>&1 &
           proxy_pid=$!
           unset GATEWAY_TOKEN placeholder_token
-          echo "$proxy_pid" > "$RUNNER_TEMP/verify-gateway-proxy.pid"
+          echo "$proxy_pid" > "$RUNNER_TEMP/review-gateway-proxy.pid"
           for _ in $(seq 1 30); do
             if ! kill -0 "$proxy_pid" 2>/dev/null; then
               break
@@ -245,14 +245,14 @@ jobs:
             fi
             sleep 2
           done
-          cat "$RUNNER_TEMP/verify-gateway-proxy.log"
+          cat "$RUNNER_TEMP/review-gateway-proxy.log"
           echo '::error::Gateway proxy did not become ready.'
           exit 1
       # The proxy holds the telemetry token and forwards only OTLP requests. Set the variable
       # to the <catalog>.<schema>.<table_prefix> of a UC-linked experiment to enable export.
       - id: telemetry
         name: Mint telemetry token
-        if: vars.VERIFY_MLFLOW_TRACE_LOCATION != ''
+        if: vars.REVIEW_MLFLOW_TRACE_LOCATION != ''
         uses: ./trusted/.github/actions/mint-telemetry-token
         with:
           host: ${{ secrets.DATABRICKS_HOST }}
@@ -264,7 +264,7 @@ jobs:
         env:
           TELEMETRY_TOKEN: ${{ steps.telemetry.outputs.token }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
+          TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
@@ -272,10 +272,10 @@ jobs:
           printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
             DATABRICKS_HOST="$DATABRICKS_HOST" TRACE_LOCATION="$TRACE_LOCATION" \
             node trusted/.claude/sandbox/otel-proxy.mjs \
-            > "$RUNNER_TEMP/verify-telemetry-proxy.log" 2>&1 &
+            > "$RUNNER_TEMP/review-telemetry-proxy.log" 2>&1 &
           proxy_pid=$!
           unset TELEMETRY_TOKEN placeholder_token
-          echo "$proxy_pid" > "$RUNNER_TEMP/verify-telemetry-proxy.pid"
+          echo "$proxy_pid" > "$RUNNER_TEMP/review-telemetry-proxy.pid"
           for _ in $(seq 1 30); do
             if ! kill -0 "$proxy_pid" 2>/dev/null; then
               break
@@ -285,7 +285,7 @@ jobs:
             fi
             sleep 2
           done
-          cat "$RUNNER_TEMP/verify-telemetry-proxy.log"
+          cat "$RUNNER_TEMP/review-telemetry-proxy.log"
           echo '::error::Telemetry proxy did not become ready.'
           exit 1
       - id: session
@@ -320,20 +320,20 @@ jobs:
           OTEL_LOG_TOOL_CONTENT: "1"
           OTEL_RESOURCE_ATTRIBUTES: github.pr_number=${{ github.event.issue.number || inputs.pr_number }},github.pr_url=${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.issue.number || inputs.pr_number }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AGENT_BROWSER_ARGS: --no-sandbox
-          AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.VERIFY_TMP_DIR }}/out/media
+          AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.REVIEW_TMP_DIR }}/out/media
         run: |
-          mkdir -p "$VERIFY_TMP_DIR/out/media" "$VERIFY_TMP_DIR/work"
+          mkdir -p "$REVIEW_TMP_DIR/out/media" "$REVIEW_TMP_DIR/work"
           if [ "$CLAUDE_CODE_ENABLE_TELEMETRY" = 1 ]; then
             echo "MLflow telemetry session: \`$SESSION_ID\`" >> "$GITHUB_STEP_SUMMARY"
           fi
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
           timeout --kill-after=10s 60m setsid bash -o pipefail -c '
-            echo "$$" > "$RUNNER_TEMP/verify-agent.pgid"
+            echo "$$" > "$RUNNER_TEMP/review-agent.pgid"
             printf -v skill_inputs "\"%s\" \"%s\" \"%s\"" \
               "$GITHUB_WORKSPACE/trusted" \
               "$GITHUB_WORKSPACE/pr" \
-              "$VERIFY_TMP_DIR"
+              "$REVIEW_TMP_DIR"
             claude \
               --model "$MODEL" \
               --effort "$EFFORT" \
@@ -350,8 +350,8 @@ jobs:
       - name: Stop agent processes
         if: always()
         run: |
-          if [ -s "$RUNNER_TEMP/verify-agent.pgid" ]; then
-            pgid=$(cat "$RUNNER_TEMP/verify-agent.pgid")
+          if [ -s "$RUNNER_TEMP/review-agent.pgid" ]; then
+            pgid=$(cat "$RUNNER_TEMP/review-agent.pgid")
             if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
               kill -KILL -- "-$pgid" 2>/dev/null || true
             fi
@@ -360,7 +360,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verify-stream-${{ github.run_id }}
+          name: review-stream-${{ github.run_id }}
           path: ${{ runner.temp }}/stream.jsonl
           if-no-files-found: ignore
           overwrite: true
@@ -379,12 +379,12 @@ jobs:
       - name: Validate review
         run: |
           uv run --no-project python "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/cli.py" validate \
-            --payload "$VERIFY_TMP_DIR/out/payload.json" --media-dir "$VERIFY_TMP_DIR/out/media" \
-            --diff "$VERIFY_TMP_DIR/in/pr.diff"
+            --payload "$REVIEW_TMP_DIR/out/payload.json" --media-dir "$REVIEW_TMP_DIR/out/media" \
+            --diff "$REVIEW_TMP_DIR/in/pr.diff"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verify-out-${{ github.run_id }}
-          path: ${{ env.VERIFY_TMP_DIR }}/out/
+          name: review-out-${{ github.run_id }}
+          path: ${{ env.REVIEW_TMP_DIR }}/out/
           overwrite: true
           if-no-files-found: error
           retention-days: 1
@@ -392,25 +392,25 @@ jobs:
         if: always()
         run: |
           for proxy in gateway telemetry; do
-            if [ -s "$RUNNER_TEMP/verify-$proxy-proxy.log" ]; then
-              cat "$RUNNER_TEMP/verify-$proxy-proxy.log"
+            if [ -s "$RUNNER_TEMP/review-$proxy-proxy.log" ]; then
+              cat "$RUNNER_TEMP/review-$proxy-proxy.log"
             fi
-            if [ -f "$RUNNER_TEMP/verify-$proxy-proxy.pid" ]; then
-              kill "$(cat "$RUNNER_TEMP/verify-$proxy-proxy.pid")" 2>/dev/null || true
+            if [ -f "$RUNNER_TEMP/review-$proxy-proxy.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/review-$proxy-proxy.pid")" 2>/dev/null || true
             fi
           done
 
   publish:
-    needs: [gate, verify]
+    needs: [gate, review]
     if: always() && needs.gate.result == 'success' && needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
-    # Keep absolute media references from the verification payload valid on this runner.
+    # Keep absolute media references from the review payload valid on this runner.
     env:
-      VERIFY_TMP_DIR: /tmp/verify
+      REVIEW_TMP_DIR: /tmp/review
     steps:
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -418,27 +418,27 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-python
-        if: needs.verify.result == 'success'
+        if: needs.review.result == 'success'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.verify.result == 'success'
+        if: needs.review.result == 'success'
         with:
-          name: verify-out-${{ github.run_id }}
-          path: ${{ env.VERIFY_TMP_DIR }}/out
+          name: review-out-${{ github.run_id }}
+          path: ${{ env.REVIEW_TMP_DIR }}/out
       - name: Validate review
         id: validate
-        if: needs.verify.result == 'success'
+        if: needs.review.result == 'success'
         run: |
           uv run --no-project python .claude/skills/review/scripts/cli.py validate \
-            --payload "$VERIFY_TMP_DIR/out/payload.json" --media-dir "$VERIFY_TMP_DIR/out/media"
+            --payload "$REVIEW_TMP_DIR/out/payload.json" --media-dir "$REVIEW_TMP_DIR/out/media"
       - name: Embed review media
         id: embed
-        if: needs.verify.result == 'success' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+        if: needs.review.result == 'success' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         env:
           GH_TOKEN: ${{ secrets.UPLOAD_MEDIA_TOKEN }}
           REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           uv run --no-project python .claude/skills/review/scripts/cli.py embed \
-            --payload "$VERIFY_TMP_DIR/out/payload.json" --media-dir "$VERIFY_TMP_DIR/out/media"
+            --payload "$REVIEW_TMP_DIR/out/payload.json" --media-dir "$REVIEW_TMP_DIR/out/media"
       # The review app posts reviews. A preview uses the read-only GITHUB_TOKEN.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
@@ -449,7 +449,7 @@ jobs:
           owner: mlflow
           repositories: mlflow
           permission-pull-requests: write
-      # Runs even when verification failed, so it relies on the runner's Python rather than uv.
+      # Runs even when the review failed, so it relies on the runner's Python rather than uv.
       - name: Publish or preview review
         if: always()
         env:
@@ -458,12 +458,12 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           HEAD_SHA: ${{ needs.gate.outputs.head }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          REVIEW_READY: ${{ needs.verify.result == 'success' && steps.validate.outcome == 'success' && (github.event_name == 'workflow_dispatch' && inputs.dry_run || steps.embed.outcome == 'success') }}
+          REVIEW_READY: ${{ needs.review.result == 'success' && steps.validate.outcome == 'success' && (github.event_name == 'workflow_dispatch' && inputs.dry_run || steps.embed.outcome == 'success') }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$RUN_URL")
           if [ "$REVIEW_READY" = true ]; then
-            args+=(--payload "$VERIFY_TMP_DIR/out/payload.json")
+            args+=(--payload "$REVIEW_TMP_DIR/out/payload.json")
           fi
           if [ "$DRY_RUN" != true ]; then
             args+=(--no-dry-run)
