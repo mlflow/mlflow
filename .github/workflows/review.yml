@@ -465,7 +465,9 @@ jobs:
 
   report-failure:
     needs: [gate, review, publish]
-    if: failure() && needs.gate.outputs.allowed == 'true'
+    if: >-
+      always() && needs.gate.outputs.allowed == 'true' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
