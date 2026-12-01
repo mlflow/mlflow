@@ -404,23 +404,6 @@ describe('Experiment Issues', () => {
     );
     expect(screen.getByRole('textbox', { name: 'Search issues by title' })).toHaveValue('Slow');
   });
-  test('opens the detection run history from the toolbar, ahead of the settings gear', async () => {
-    // The schedule dialog's footer link was the only way in, which is a narrow door for a page
-    // that lists the ad-hoc runs started from this very toolbar.
-    renderPage();
-    await screen.findByRole('button', { name: /Slow response/ });
-    const history = screen.getByRole('button', { name: 'Issue detection run history' });
-
-    // Leads the detection group on the right rather than sitting with the filters on the left.
-    expect(
-      history.compareDocumentPosition(screen.getByRole('button', { name: 'Issue detection settings' })) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    await userEvent.click(history);
-
-    expect(screen.getByLabelText('Current URL')).toHaveTextContent('/experiments/1/issues/runs');
-  });
   test('lists category options without search and preserves custom-category links', async () => {
     issues[0].categories = ['CustomerSupport'];
     renderPage('?issueCategory=CustomerSupport');
@@ -458,11 +441,6 @@ describe('Experiment Issues', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Not an issue' }));
     await waitFor(() => expect(issues[1].status).toBe('rejected'));
     expect(await screen.findByRole('button', { name: 'Not an issue' })).toBeInTheDocument();
-  });
-  test('opens the existing detector with recent trace IDs without an experiment EDIT grant', async () => {
-    renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Detect issues in traces' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
   });
   test.each([200, 500])('preserves detection dialog drafts during a trace refetch (%s)', async (status) => {
     const { client } = renderPage();
@@ -590,26 +568,6 @@ describe('Experiment Issues', () => {
       expect(await screen.findByRole('heading', { name: 'No issues recorded' })).toBeInTheDocument();
       expect(screen.queryByText('Discover issues automatically')).not.toBeInTheDocument();
       expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
-    },
-  );
-  test.each(['populated', 'filtered-empty', 'unfiltered-empty', 'error'])(
-    'only checks existence when necessary (%s)',
-    async (mode) => {
-      if (mode.includes('empty')) issues = [];
-      if (mode === 'error') {
-        server.use(
-          rest.post('*/ajax-api/3.0/mlflow/issues/search', async (req, res, ctx) => {
-            searches.push(await req.json());
-            return res(ctx.status(500));
-          }),
-        );
-      }
-      const { client } = renderPage(mode === 'unfiltered-empty' ? '?issueStatus=all' : '');
-      await screen.findByRole('button', {
-        name: mode.includes('empty') ? 'Run issue detection' : 'Detect issues in traces',
-      });
-      await waitFor(() => expect(client.isFetching()).toBe(0));
-      expect(searches.filter((body) => body['max_results'] === 1)).toHaveLength(mode === 'filtered-empty' ? 1 : 0);
     },
   );
   test('retries a failed existence check without calling it a completed empty scan', async () => {

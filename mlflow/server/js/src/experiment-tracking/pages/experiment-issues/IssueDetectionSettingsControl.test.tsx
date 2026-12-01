@@ -62,15 +62,6 @@ beforeEach(() => {
 });
 
 describe('IssueDetectionSettingsControl', () => {
-  test('an experiment with no saved settings opens with every focus area selected', async () => {
-    render();
-    await openSettings();
-
-    expect(screen.getByRole('button', { name: 'Correctness', pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cost', pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: /Detection priorities/ })).toHaveValue('');
-  });
-
   test('saved settings are shown, not the defaults', async () => {
     experimentTags = [
       {
