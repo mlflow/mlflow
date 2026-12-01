@@ -1,0 +1,25 @@
+{
+  "name": "mlflow-pr-reviewers",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "allowScripts": {
+    "@anthropic-ai/claude-code": true,
+    "protobufjs": true
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-code": ">=2.1.309 <3",
+    "@openai/codex": ">=0.171.0 <1",
+    "@mlflow/claude-code": "0.5.0",
+    "@mlflow/core": "0.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
