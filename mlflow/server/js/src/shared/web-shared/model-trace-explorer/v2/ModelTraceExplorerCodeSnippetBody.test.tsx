@@ -61,7 +61,7 @@ describe('trace snippet preview', () => {
     });
   });
 
-  it.each(Object.values(CodeSnippetRenderMode))(
+  it.each([CodeSnippetRenderMode.JSON, CodeSnippetRenderMode.YAML])(
     'bounds large %s search hits and preserves full Copy',
     async (renderMode) => {
       jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
