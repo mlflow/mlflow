@@ -40,12 +40,15 @@ def test_list_run_returns_every_page():
         with mlflow.start_run(run_name=name):
             pass
     runs = mlflow.search_runs(["0"], output_format="list")
-    pages = [PagedList(runs[:1], "token"), PagedList(runs[1:], None)]
+    store = mock.Mock(**{
+        "search_runs.side_effect": [PagedList(runs[:1], "token"), PagedList(runs[1:], None)]
+    })
 
-    with mock.patch("mlflow.runs._get_store") as get_store:
-        get_store.return_value.search_runs.side_effect = pages
+    with mock.patch("mlflow.runs._get_store", return_value=store) as mock_get_store:
         result = CliRunner().invoke(list_run, ["--experiment-id", "0"])
 
+    mock_get_store.assert_called_once_with()
+    assert [c.kwargs["page_token"] for c in store.search_runs.call_args_list] == [None, "token"]
     assert "apple" in result.output
     assert "banana" in result.output
 
