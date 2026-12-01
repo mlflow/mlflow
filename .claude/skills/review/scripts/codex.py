@@ -67,7 +67,6 @@ def review_schema() -> dict[str, Any]:
         "required": list(fields),
         "properties": {k: source["properties"][k] for k in fields},
         "$defs": {
-            "side": source["$defs"]["side"],
             "comment": {
                 "type": "object",
                 "additionalProperties": False,
@@ -76,6 +75,7 @@ def review_schema() -> dict[str, Any]:
             },
         },
     }
+    schema["$defs"]["comment"]["properties"]["side"] = source["$defs"]["side"]
     schema["properties"]["event"]["description"] = (
         "Choose APPROVE only when static review found no defects. Choose COMMENT for any "
         "concern, including concerns already covered by a thread or summarized in the body. "
