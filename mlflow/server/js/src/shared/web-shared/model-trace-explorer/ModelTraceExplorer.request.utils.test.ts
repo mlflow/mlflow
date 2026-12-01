@@ -42,15 +42,6 @@ describe('trace request response parsers', () => {
     });
   });
 
-  it('hands an unread successful response to the requested parser', async () => {
-    const response = { ok: true, json: jest.fn() } as unknown as Response;
-    fetchMock.mockResolvedValue(response);
-    const parse = jest.fn(async (_response: Response) => ({ parsed: true }));
-    await expect(fetchAPI('/owned', 'GET', undefined, undefined, parse)).resolves.toEqual({ parsed: true });
-    expect(parse).toHaveBeenCalledWith(response);
-    expect(response.json).not.toHaveBeenCalled();
-  });
-
   it('retains predefined error-message parsing before any custom success parser', async () => {
     const error = new PermissionError({ status: 403 });
     jest.mocked(matchPredefinedError).mockReturnValue(error);

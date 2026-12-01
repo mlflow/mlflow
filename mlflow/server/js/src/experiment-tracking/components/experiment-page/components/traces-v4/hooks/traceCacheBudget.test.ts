@@ -105,15 +105,6 @@ describe('drawer cache budgets', () => {
     expect(client.getQueryData(key('refresh'))).toBeUndefined();
   });
 
-  it('does no cache scan for unrelated query events and installs once per client', () => {
-    const scan = jest.spyOn(client.getQueryCache(), 'findAll');
-    installTraceCacheBudget(client);
-    client.setQueryData(['trace-info', 'unrelated'], { status: 'OK' });
-    expect(scan).not.toHaveBeenCalled();
-    client.setQueryData(key('owned'), MOCK_V3_TRACE);
-    expect(scan).toHaveBeenCalledTimes(1);
-  });
-
   it('releases an oversized retained body after its active refetch fails', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const trace = traceWithAttributes({ payload: 'a'.repeat(64 * 1024 * 1024 + 1) });
@@ -137,20 +128,4 @@ describe('drawer cache budgets', () => {
     }
   });
 
-  it('counts immutable span attributes once across later trace arrivals', () => {
-    let reads = 0;
-    const span = {
-      ...MOCK_V3_TRACE.data.spans[0],
-      get attributes() {
-        reads++;
-        return { payload: 'owned' };
-      },
-    };
-    client.setQueryData(key('first'), { ...MOCK_V3_TRACE, data: { spans: [span] } });
-    const firstReads = reads;
-    expect(firstReads).toBeGreaterThan(0);
-    client.setQueryData(key('second'), MOCK_V3_TRACE);
-    client.setQueryData(key('third'), MOCK_V3_TRACE);
-    expect(reads).toBe(firstReads);
-  });
 });

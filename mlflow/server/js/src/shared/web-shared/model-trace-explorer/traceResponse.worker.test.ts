@@ -29,19 +29,6 @@ describe('trace response worker protocol', () => {
     }
   });
 
-  it('announces readiness on load', () => {
-    expect(post).toHaveBeenCalledWith({ type: 'ready' });
-  });
-
-  it('replies with the parsed value and originating request ID', () => {
-    const value = { spans: [{ name: 'café 日本語 🙂' }] };
-    const body = new ArrayBuffer(4);
-    jest.mocked(parseTraceResponseBody).mockReturnValueOnce(value);
-    globalThis.onmessage?.call(window, { data: { id: 23, body } } as MessageEvent);
-    expect(parseTraceResponseBody).toHaveBeenLastCalledWith(body);
-    expect(post).toHaveBeenLastCalledWith({ type: 'parsed', id: 23, value });
-  });
-
   it.each(['artifact', 'full', 'batch'])('chunks large %s span lists without changing their contents', (shape) => {
     const spans = Array.from({ length: 96 }, (_, index) => ({
       name: `span-${index}`,

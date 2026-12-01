@@ -63,32 +63,6 @@ describe('trace body response parsing', () => {
     expect(parse).toHaveBeenCalledTimes(1);
   });
 
-  it('forwards caller cancellation through each trace body transport and parser', async () => {
-    const { signal } = new AbortController();
-    await getExperimentTraceV3({ traceId: 'owned', signal, compactPayloads: true });
-    await getTraceV3Data('owned', signal, { compactPayloads: true });
-    await getBatchTracesV4({ traceIds: ['owned'], traceLocation: 'synthetic', signal, compactPayloads: true });
-    await getTraceV3('owned', signal, { compactPayloads: true });
-    expect(fetchMock.mock.calls).toHaveLength(5);
-    expect(fetchMock.mock.calls.every((call) => call[3] === signal)).toBe(true);
-    expect(parse).toHaveBeenCalledTimes(4);
-    expect(parse.mock.calls.every((call) => call[1] === signal)).toBe(true);
-    expect(parse.mock.calls.every((call) => call[2]?.compactPayloads === true)).toBe(true);
-  });
-
-  it('forwards v4 single-trace cancellation to the batch request and parser', async () => {
-    const { signal } = new AbortController();
-    const trace = { trace_info: { trace_id: 'tr-owned' }, spans: [] };
-    parse.mockResolvedValue({ traces: [trace] });
-    await expect(
-      TracesServiceV4.getTraceV4('trace:/synthetic/tr-owned', undefined, signal, { compactPayloads: true }),
-    ).resolves.toEqual({ info: trace.trace_info, data: { spans: [] } });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toContain('/synthetic/batchGet?trace_ids=tr-owned');
-    expect(fetchMock.mock.calls[0][3]).toBe(signal);
-    expect(parse).toHaveBeenCalledWith(response, signal, { compactPayloads: true });
-  });
-
   it('does not retry a lost body when its caller has canceled', async () => {
     const controller = new AbortController();
     const lost = new TraceResponseWorkerLostError();

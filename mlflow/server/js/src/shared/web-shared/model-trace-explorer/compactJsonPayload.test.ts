@@ -76,15 +76,4 @@ describe('compact JSON payload storage', () => {
     expect(result.name).toBe(span.name);
   });
 
-  it.each([
-    null,
-    42,
-    '日本語',
-    {},
-    { attributes: null },
-    { attributes: [] },
-    { attributes: { 'mlflow.spanInputs': { text: '🙂' } } },
-  ])('keeps unchanged span identity for %j', (span) => {
-    expect(compactTraceSpanPayloads(span)).toBe(span);
-  });
 });

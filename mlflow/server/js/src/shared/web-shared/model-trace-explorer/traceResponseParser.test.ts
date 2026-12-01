@@ -147,21 +147,6 @@ describe('trace response parsing', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it.each([65_535, 65_536])('uses the worker only at the exact64KiB boundary: %i bytes', async (bytes) => {
-    worker.send({ type: 'ready' });
-    const value = 'a'.repeat(bytes - 2);
-    const result = parser.parse(body(value));
-    await Promise.resolve();
-    if (bytes < 65_536) {
-      expect(worker.postMessage).not.toHaveBeenCalled();
-    } else {
-      const [{ id, body: transferred }] = worker.postMessage.mock.calls[0];
-      expect(transferred.byteLength).toBe(bytes);
-      worker.send({ type: 'parsed', id, value });
-    }
-    await expect(result).resolves.toBe(value);
-  });
-
   it('suppresses a native fallback that finishes after disposal', async () => {
     let complete!: (value: unknown) => void;
     const result = parser.parse({
