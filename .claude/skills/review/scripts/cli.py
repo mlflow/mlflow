@@ -159,19 +159,22 @@ def publish(args: argparse.Namespace) -> int:
         return 0
     # Without a payload, verification did not produce a publishable review.
     payload = None if args.payload_path is None else json.loads(args.payload_path.read_text())
-    # Verification can run long enough for a new push to land. An approval posted after a push
-    # is not dismissed, so it would count toward commits that were never reviewed.
-    stale = pr["head"]["sha"] != args.head_sha
-    downgrade = stale and payload is not None and payload["event"] == "APPROVE"
     notice = f"> [Review run]({args.run_url})."
-    if stale:
-        reason = f"The PR head has changed from {args.head_sha} since this review started"
-        reason += ", so it was downgraded from an approval." if downgrade else "."
-        notice += f"\n\n> [!WARNING]\n> {reason} Run `/review` again to cover the latest changes."
+    # Verification can run long enough for a new push to land.
+    if pr["head"]["sha"] != args.head_sha:
+        # Findings likely still apply, so they are worth posting. An approval is not: it is not
+        # dismissed on push, so it would count toward commits that were never reviewed.
+        if payload is None or payload["event"] == "APPROVE":
+            write_step_summary("PR head changed during verification; run /review again.")
+            return 0
+        notice += (
+            f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
+            " started. Run `/review` again to cover the latest changes."
+        )
     if payload is not None:
         review = {
             "commit_id": args.head_sha,
-            "event": "COMMENT" if downgrade else payload["event"],
+            "event": payload["event"],
             "body": f"{notice}\n\n{payload['body']}",
             "comments": payload["comments"],
         }

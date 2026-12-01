@@ -71,26 +71,7 @@ def test_publish_posts_approval_on_unchanged_head(
     })
 
 
-def test_publish_downgrades_approval_on_changed_head(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    post = Mock(return_value={"html_url": "https://example.com/review"})
-    payload = {"event": "APPROVE", "body": "Looks good.", "comments": []}
-    publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=payload, post=post)
-    post.assert_called_once_with({
-        "commit_id": REVIEWED,
-        "event": "COMMENT",
-        "body": (
-            "> [Review run](https://example.com/run).\n\n> [!WARNING]\n"
-            f"> The PR head has changed from {REVIEWED} since this review started, "
-            "so it was downgraded from an approval. "
-            "Run `/review` again to cover the latest changes.\n\nLooks good."
-        ),
-        "comments": [],
-    })
-
-
-def test_publish_keeps_inline_comments_on_changed_head(
+def test_publish_posts_findings_on_changed_head(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     post = Mock(return_value={"html_url": "https://example.com/review"})
@@ -108,15 +89,13 @@ def test_publish_keeps_inline_comments_on_changed_head(
     })
 
 
-def test_publish_posts_incomplete_notice_on_changed_head(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("payload", [{"event": "APPROVE", "body": "ok", "comments": []}, None])
+def test_publish_posts_nothing_without_findings_on_changed_head(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    payload: dict[str, Any] | None,
 ) -> None:
-    post = Mock(return_value={"html_url": "https://example.com/review"})
-    publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=None, post=post)
-    (review,) = post.call_args.args
-    assert review["event"] == "COMMENT"
-    assert "downgraded" not in review["body"]
-    assert review["body"].endswith(
-        "Run `/review` again to cover the latest changes.\n\n"
-        "Verification did not complete. See the workflow run for details."
-    )
+    post = Mock()
+    publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=payload, post=post)
+    post.assert_not_called()
