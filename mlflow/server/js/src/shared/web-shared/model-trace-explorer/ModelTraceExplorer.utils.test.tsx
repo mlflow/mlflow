@@ -512,6 +512,8 @@ describe('getMatchesFromSpan', () => {
       inputs: undefined,
       outputs: undefined,
       attributes: undefined,
+      events: [{ name: 'event', time_unix_nano: 0, attributes: { value: undefined } }],
+      links: [{ trace_id: 'other', span_id: 'linked', attributes: { value: undefined } }],
       start: 0,
       end: 1,
       type: ModelSpanType.UNKNOWN,

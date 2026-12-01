@@ -15,7 +15,7 @@ export function collectModelTraceSearchMatches(
   const collectBatch = () => {
     if (cancelled) return;
     const deadline = performance.now() + 8;
-    // shortcut: yield between spans; slice within a span if individual payloads still block input.
+    // Yield between spans so large traces do not block input.
     while (pending.length > 0) {
       const span = pending.pop();
       if (span && !matches.has(span)) {

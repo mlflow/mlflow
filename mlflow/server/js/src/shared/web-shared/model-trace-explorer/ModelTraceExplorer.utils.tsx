@@ -252,7 +252,7 @@ const getSectionMatchCounts = (
               : getLinkFieldKey(index, key),
           isKeyMatch: key.toLowerCase().includes(filter),
           count: countOccurrences(
-            JSON.stringify(value, null, section === 'links' ? 2 : undefined).toLowerCase(),
+            (JSON.stringify(value, null, section === 'links' ? 2 : undefined) ?? '').toLowerCase(),
             filter,
           ),
         });
