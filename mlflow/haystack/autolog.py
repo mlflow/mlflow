@@ -38,6 +38,22 @@ from mlflow.tracing.utils import (
 
 _logger = logging.getLogger(__name__)
 
+# Spans the haystack Agent opens for a run and, since haystack 3.0, for each LLM and tool call.
+# Their content is set under these keys instead of the component and pipeline ones.
+_AGENT_SPANS = {
+    "haystack.agent.run": (SpanType.AGENT, "haystack.agent.input", "haystack.agent.output"),
+    "haystack.agent.step.llm": (
+        SpanType.LLM,
+        "haystack.agent.step.llm.input",
+        "haystack.agent.step.llm.output",
+    ),
+    "haystack.agent.step.tool": (
+        SpanType.TOOL,
+        "haystack.agent.step.tool.input",
+        "haystack.agent.step.tool.output",
+    ),
+}
+
 
 def _get_opentelemetry_tracer_class():
     try:
@@ -159,6 +175,8 @@ class HaystackSpanProcessor(SimpleSpanProcessor):
                     self.set_pipeline_info(mlflow_span, span)
                 elif span.name in ("haystack.component.run"):
                     self.set_component_info(mlflow_span, span)
+                elif span.name in _AGENT_SPANS:
+                    self.set_agent_info(mlflow_span, span)
 
             tracer, should_forward = _get_tracer_for_span_end(self, __name__)
             if should_forward:
@@ -230,6 +248,28 @@ class HaystackSpanProcessor(SimpleSpanProcessor):
                 mlflow_span.set_inputs(inputs_agg)
             if mlflow_span.outputs is None and outputs_agg:
                 mlflow_span.set_outputs(outputs_agg)
+
+    def set_agent_info(self, mlflow_span: LiveSpan, span: OTelReadableSpan) -> None:
+        span_type, input_key, output_key = _AGENT_SPANS[span.name]
+        mlflow_span.set_span_type(span_type)
+
+        if tool_name := span.attributes.get("haystack.tool.name"):
+            mlflow_span._span._name = tool_name
+            mlflow_span._original_name = tool_name
+
+        if (inputs := span.attributes.get(input_key)) is not None:
+            try:
+                mlflow_span.set_inputs(json.loads(inputs))
+            except Exception:
+                mlflow_span.set_inputs(inputs)
+        if (outputs := span.attributes.get(output_key)) is not None:
+            try:
+                mlflow_span.set_outputs(json.loads(outputs))
+            except Exception:
+                mlflow_span.set_outputs(outputs)
+
+        if span_type == SpanType.LLM and (usage := _parse_token_usage(mlflow_span.outputs)):
+            mlflow_span.set_attribute(SpanAttributeKey.CHAT_USAGE, usage)
 
 
 def _parse_token_usage(outputs: Any) -> dict[str, int] | None:

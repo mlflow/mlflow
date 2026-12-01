@@ -6,9 +6,11 @@ from haystack import Document, Pipeline, component
 from haystack.components.rankers import LostInTheMiddleRanker
 from haystack.components.retrievers import InMemoryBM25Retriever
 from haystack.document_stores.in_memory import InMemoryDocumentStore
+from haystack.version import __version__ as haystack_version
 from opentelemetry import trace as otel_trace
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from packaging.version import Version
 
 import mlflow
 from mlflow.entities import SpanType
@@ -200,6 +202,73 @@ def test_multiple_components_in_pipeline_reranker():
     mlflow.haystack.autolog(disable=True)
     pipe.run({"retriever": {"query": "foo"}})
     assert len(get_traces()) == 1
+
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+
+@pytest.mark.skipif(
+    Version(haystack_version).major < 3,
+    reason="The agent step, LLM and tool spans were added in haystack 3.0",
+)
+def test_agent_spans_traced():
+    from haystack.components.agents import Agent
+    from haystack.dataclasses import ChatMessage, ToolCall
+    from haystack.tools import Tool
+
+    @component
+    class ToolCallingChatGenerator:
+        def __init__(self):
+            tool_call = ToolCall(tool_name="add", arguments={"a": 1, "b": 2})
+            first_usage = {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
+            final_usage = {"prompt_tokens": 9, "completion_tokens": 1, "total_tokens": 10}
+            self.replies = [
+                ChatMessage.from_assistant(tool_calls=[tool_call], meta={"usage": first_usage}),
+                ChatMessage.from_assistant("3", meta={"usage": final_usage}),
+            ]
+
+        @component.output_types(replies=list[ChatMessage])
+        def run(self, messages: list[ChatMessage], tools=None):
+            return {"replies": [self.replies.pop(0)]}
+
+    mlflow.haystack.autolog()
+
+    tool = Tool(
+        name="add",
+        description="Add two integers",
+        parameters={
+            "type": "object",
+            "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+        },
+        function=add,
+    )
+    agent = Agent(chat_generator=ToolCallingChatGenerator(), tools=[tool])
+    agent.run(messages=[ChatMessage.from_user("What is 1 + 2?")])
+
+    traces = get_traces()
+    assert len(traces) == 1
+    # Sibling spans can share a start timestamp, so look them up by name instead of position
+    spans = traces[0].data.spans
+    (agent_span,) = [s for s in spans if s.name == "haystack.agent.run"]
+    llm_spans = [s for s in spans if s.name == "haystack.agent.step.llm"]
+    (tool_span,) = [s for s in spans if s.span_type == SpanType.TOOL]
+
+    assert agent_span.span_type == SpanType.AGENT
+    assert agent_span.inputs["messages"][0]["content"] == [{"text": "What is 1 + 2?"}]
+    assert agent_span.outputs["last_message"]["content"] == [{"text": "3"}]
+
+    assert [s.span_type for s in llm_spans] == [SpanType.LLM, SpanType.LLM]
+    assert {s.attributes[SpanAttributeKey.CHAT_USAGE]["input_tokens"] for s in llm_spans} == {5, 9}
+
+    assert tool_span.name == "add"
+    assert tool_span.inputs == {"a": 1, "b": 2}
+    assert tool_span.outputs == 3
+    assert traces[0].info.token_usage == {
+        "input_tokens": 14,
+        "output_tokens": 4,
+        "total_tokens": 18,
+    }
 
 
 def test_haystack_autolog_shared_provider_no_recursion(monkeypatch):
