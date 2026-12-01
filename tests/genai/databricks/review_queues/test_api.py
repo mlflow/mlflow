@@ -1,3 +1,4 @@
+import inspect
 from unittest import mock
 
 import pandas as pd
@@ -46,9 +47,15 @@ from mlflow.genai.databricks.review_queues import (
     update_review_question,
     update_review_queue,
 )
+from mlflow.genai.databricks.review_queues.api import _fetch_trace
 from mlflow.genai.labeling import LabelingSession
 from mlflow.genai.labeling.stores import DatabricksLabelingStore
-from mlflow.protos.databricks_pb2 import INVALID_STATE
+from mlflow.protos.databricks_pb2 import (
+    INVALID_STATE,
+    NOT_FOUND,
+    PERMISSION_DENIED,
+    RESOURCE_DOES_NOT_EXIST,
+)
 
 _CALL = "mlflow.genai.databricks.review_queues._client.call"
 
@@ -978,6 +985,152 @@ def test_add_review_queue_items_first_batch_failure_is_unchanged():
     with mock.patch(_CALL, side_effect=cap):
         with pytest.raises(MlflowException, match="^Queue rq1 has 150 of at most 150 items.$"):
             add_review_queue_items("1", "rq1", trace_ids=["tr-1"])
+
+
+_FETCH_TRACE = "mlflow.genai.databricks.review_queues.api._fetch_trace"
+_TRACING_CLIENT = "mlflow.genai.databricks.review_queues.api.TracingClient"
+
+
+@pytest.mark.parametrize(
+    "traces",
+    [
+        # A trace from another experiment too: the labeling SDK copies it in, as it does today.
+        [_v3_trace("tr-1", "2"), _v3_trace("tr-2").to_json()],
+        pd.DataFrame({"trace": [_v3_trace("tr-1", "2"), _v3_trace("tr-2")]}),
+    ],
+)
+def test_add_review_queue_items_session_traces(labeling_store, traces):
+    session = _session([])
+    with mock.patch(_CALL) as mock_call:
+        items = add_review_queue_items(session, traces=traces)
+    assert items is None
+    mock_call.assert_not_called()
+    [call] = labeling_store.add_traces_to_session.call_args_list
+    assert call.args[0] is session
+    assert [t.info.trace_id for t in call.args[1]] == ["tr-1", "tr-2"]
+
+
+def test_add_review_queue_items_session_fetches_trace_ids(labeling_store):
+    fetched = {"tr-1": _v3_trace("tr-1"), "tr-2": _v3_trace("tr-2")}
+    with (
+        mock.patch(_FETCH_TRACE, side_effect=fetched.get),
+        mock.patch(_CALL_API) as mock_call_api,
+    ):
+        add_review_queue_items(_session([]), trace_ids=["tr-1", "tr-2"])
+    [call] = labeling_store.add_traces_to_session.call_args_list
+    assert call.args[1] == [fetched["tr-1"], fetched["tr-2"]]
+    # `tr-` IDs need no lookup of where the experiment stores its traces.
+    mock_call_api.assert_not_called()
+
+
+def test_add_review_queue_items_session_finds_plain_ids_in_the_sessions_experiment(
+    labeling_store,
+):
+    # Not in the active experiment's location, which `mlflow.get_trace` would use.
+    with (
+        mock.patch(_FETCH_TRACE, side_effect=lambda trace_id: _v3_trace(trace_id)) as mock_fetch,
+        mock.patch(_CALL_API, return_value=_experiment_at("main.traces.pfx")) as mock_call_api,
+    ):
+        add_review_queue_items(_session([]), trace_ids=["tr-1", "a1", "trace:/main.other.pfx/b1"])
+    mock_call_api.assert_called_once_with(
+        "GET", "/api/2.0/mlflow/experiments/get", params={"experiment_id": "1"}
+    )
+    assert [c.args[0] for c in mock_fetch.call_args_list] == [
+        "tr-1",
+        "trace:/main.traces.pfx/a1",
+        "trace:/main.other.pfx/b1",
+    ]
+
+
+@pytest.mark.parametrize("error_code", [NOT_FOUND, RESOURCE_DOES_NOT_EXIST])
+def test_fetch_trace_returns_none_for_a_missing_trace(error_code):
+    with mock.patch(_TRACING_CLIENT) as mock_client:
+        mock_client.return_value.get_trace.side_effect = MlflowException(
+            "missing", error_code=error_code
+        )
+        assert _fetch_trace("tr-1") is None
+    mock_client.return_value.get_trace.assert_called_once_with("tr-1")
+
+
+def test_fetch_trace_raises_other_errors():
+    with mock.patch(_TRACING_CLIENT) as mock_client:
+        mock_client.return_value.get_trace.side_effect = MlflowException(
+            "denied", error_code=PERMISSION_DENIED
+        )
+        with pytest.raises(MlflowException, match="denied"):
+            _fetch_trace("tr-1")
+
+
+def test_add_review_queue_items_session_missing_trace_adds_nothing(labeling_store):
+    with mock.patch(_FETCH_TRACE, side_effect=[_v3_trace("tr-1"), None]):
+        with pytest.raises(MlflowException, match="Trace 'tr-9' was not found") as e:
+            add_review_queue_items(_session([]), trace_ids=["tr-1", "tr-9"])
+    assert e.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    labeling_store.add_traces_to_session.assert_not_called()
+
+
+@pytest.mark.parametrize("record_ids", [None, ["r1"]])
+def test_add_review_queue_items_session_dataset(labeling_store, record_ids):
+    session = _session([])
+    with mock.patch(_CALL) as mock_call:
+        add_review_queue_items(session, dataset="main.evals.set_a", dataset_record_ids=record_ids)
+    mock_call.assert_not_called()
+    labeling_store.add_dataset_to_session.assert_called_once_with(
+        session, "main.evals.set_a", record_ids
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "match"),
+    [
+        (("rq1",), {"dataset": "main.evals.set_a"}, "takes no `queue_id`"),
+        ((), {"dataset_id": "ds1", "dataset_record_ids": ["r1"]}, "instead of `dataset_id`"),
+        ((), {"dataset_record_ids": ["r1"]}, "`dataset` is required"),
+        ((), {}, "Specify `trace_ids`, `traces` or `dataset`"),
+    ],
+)
+def test_add_review_queue_items_session_validation(labeling_store, args, kwargs, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match):
+            add_review_queue_items(_session([]), *args, **kwargs)
+    mock_call.assert_not_called()
+    labeling_store.add_traces_to_session.assert_not_called()
+    labeling_store.add_dataset_to_session.assert_not_called()
+
+
+def test_add_review_queue_items_requires_queue_id():
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match="`queue_id` is required"):
+            add_review_queue_items("1", trace_ids=["tr-1"])
+    mock_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("function", "args", "kwargs"),
+    [
+        (remove_review_queue_items, (), {"item_ids": ["i1"]}),
+        (remove_review_queue_items, (["i1"],), {}),
+        (list_review_queue_items, (), {}),
+        (set_review_queue_item_status, (), {"item_id": "i1", "status": "COMPLETE"}),
+        (set_review_queue_item_status, ("i1", "COMPLETE"), {}),
+    ],
+)
+def test_queue_only_item_functions_reject_sessions(function, args, kwargs):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match="works on review queues only") as e:
+            function(_session([]), *args, **kwargs)
+        with pytest.raises(MlflowException, match="works on review queues only"):
+            function(experiment_id=_session([]), **kwargs)
+    assert f"`{function.__name__}`" in e.value.message
+    assert "`migrate_labeling_session`" in e.value.message
+    mock_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "function", [remove_review_queue_items, list_review_queue_items, set_review_queue_item_status]
+)
+def test_queue_only_item_functions_keep_their_signatures(function):
+    assert inspect.signature(function).parameters["queue_id"].default is inspect.Parameter.empty
 
 
 def test_remove_review_queue_items():

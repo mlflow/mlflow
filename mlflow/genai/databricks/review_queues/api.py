@@ -6,13 +6,15 @@ review queue REST API: questions, queues, members, and items are separate resour
 nested under an experiment, and every function takes the ``experiment_id`` explicitly.
 They require a Databricks tracking URI.
 
-The member functions also accept a :py:class:`mlflow.genai.LabelingSession` in place of
-``experiment_id`` and ``queue_id``, so code written for labeling sessions can use them too.
+The member functions and :py:func:`add_review_queue_items` also accept a
+:py:class:`mlflow.genai.LabelingSession` in place of ``experiment_id`` and ``queue_id``, so
+code written for labeling sessions can use them too.
 """
 
+import functools
 import json
 import sys
-from typing import TYPE_CHECKING, Any, Iterable, Literal, overload
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, ParamSpec, TypeVar, overload
 from urllib.parse import quote
 
 from mlflow.entities import Trace
@@ -33,9 +35,15 @@ from mlflow.genai.databricks.review_queues.entities import (
 )
 from mlflow.genai.labeling import stores as labeling_stores
 from mlflow.genai.labeling.labeling import LabelingSession
-from mlflow.protos.databricks_pb2 import INVALID_STATE, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    INVALID_STATE,
+    NOT_FOUND,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.tracing.utils import parse_trace_id_v4
+from mlflow.tracing.client import TracingClient
+from mlflow.tracing.utils import construct_trace_id_v4, parse_trace_id_v4
 from mlflow.utils.annotations import experimental
 from mlflow.utils.mlflow_tags import MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH
 
@@ -395,7 +403,9 @@ def _unique_users(users: list[str]) -> list[str]:
     return list(dict.fromkeys(users))
 
 
-def _reject_queue_id_for_session(function: str, queue_id: Any, keyword: str | None) -> None:
+def _reject_queue_id_for_labeling_session(
+    function: str, queue_id: Any, keyword: str | None
+) -> None:
     # A session has no `queue_id`, so a second positional argument is a misplaced keyword,
     # e.g. `add_review_queue_member(session, "alice@example.com")`.
     if queue_id is not None:
@@ -422,13 +432,34 @@ def _current_labeling_session(session: LabelingSession) -> LabelingSession:
     )
 
 
-def _add_session_members(session: LabelingSession, users: list[str]) -> None:
+def _add_labeling_session_members(session: LabelingSession, users: list[str]) -> None:
     current = _current_labeling_session(session)
     if new_users := [u for u in users if u not in current.assigned_users]:
         current.set_assigned_users(current.assigned_users + new_users)
 
 
-def _reject_grant_access_for_session(function: str, grant_access: bool) -> None:
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _queues_only(function: Callable[_P, _R]) -> Callable[_P, _R]:
+    # Checks the first argument before Python binds the rest, so a session gets this error
+    # rather than one about a missing `queue_id`, and the signature stays as it is.
+    @functools.wraps(function)
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        target = args[0] if args else kwargs.get("experiment_id")
+        if isinstance(target, LabelingSession):
+            raise MlflowException.invalid_parameter_value(
+                f"`{function.__name__}` works on review queues only: labeling sessions have no "
+                "equivalent. Migrate the session to a review queue with "
+                "`migrate_labeling_session`, then pass the queue's `experiment_id` and `queue_id`."
+            )
+        return function(*args, **kwargs)
+
+    return wrapper
+
+
+def _reject_grant_access_for_labeling_session(function: str, grant_access: bool) -> None:
     if not grant_access:
         raise MlflowException.invalid_parameter_value(
             f"`{function}` can't take `grant_access=False` with a `LabelingSession`: the labeling "
@@ -579,10 +610,10 @@ def add_review_queue_member(
         The added :py:class:`ReviewQueueMember`. For a labeling session, only ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("add_review_queue_member", queue_id, "user")
-        _reject_grant_access_for_session("add_review_queue_member", grant_access)
+        _reject_queue_id_for_labeling_session("add_review_queue_member", queue_id, "user")
+        _reject_grant_access_for_labeling_session("add_review_queue_member", grant_access)
         user = _require(user, "user")
-        _add_session_members(experiment_id, [user])
+        _add_labeling_session_members(experiment_id, [user])
         return ReviewQueueMember(user=user)
     queue_id = _require(queue_id, "queue_id")
     user = _require(user, "user")
@@ -624,7 +655,7 @@ def remove_review_queue_member(
         user: The reviewer to unassign.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("remove_review_queue_member", queue_id, "user")
+        _reject_queue_id_for_labeling_session("remove_review_queue_member", queue_id, "user")
         user = _require(user, "user")
         current = _current_labeling_session(experiment_id)
         if user in current.assigned_users:
@@ -675,7 +706,7 @@ def list_review_queue_members(
         ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("list_review_queue_members", queue_id, None)
+        _reject_queue_id_for_labeling_session("list_review_queue_members", queue_id, None)
         if max_results is not None or page_token is not None:
             raise MlflowException.invalid_parameter_value(
                 "`max_results` and `page_token` apply only to review queues. A labeling "
@@ -748,10 +779,10 @@ def add_review_queue_members(
         only ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("add_review_queue_members", queue_id, "users")
-        _reject_grant_access_for_session("add_review_queue_members", grant_access)
+        _reject_queue_id_for_labeling_session("add_review_queue_members", queue_id, "users")
+        _reject_grant_access_for_labeling_session("add_review_queue_members", grant_access)
         unique_users = _unique_users(_require(users, "users"))
-        _add_session_members(experiment_id, unique_users)
+        _add_labeling_session_members(experiment_id, unique_users)
         return [ReviewQueueMember(user=u) for u in unique_users]
     return _add_queue_members(
         experiment_id,
@@ -820,8 +851,8 @@ def set_review_queue_members(
         session, only ``user`` is set.
     """
     if isinstance(experiment_id, LabelingSession):
-        _reject_queue_id_for_session("set_review_queue_members", queue_id, "users")
-        _reject_grant_access_for_session("set_review_queue_members", grant_access)
+        _reject_queue_id_for_labeling_session("set_review_queue_members", queue_id, "users")
+        _reject_grant_access_for_labeling_session("set_review_queue_members", grant_access)
         updated = experiment_id.set_assigned_users(_unique_users(_require(users, "users")))
         return [ReviewQueueMember(user=u) for u in updated.assigned_users]
 
@@ -920,11 +951,7 @@ def _check_trace_experiments(experiment_id: str, traces: list[Trace]) -> None:
                 )
     if not in_uc:
         return
-    experiment = _client.call_api(
-        "GET", "/api/2.0/mlflow/experiments/get", params={"experiment_id": experiment_id}
-    ).get("experiment", {})
-    tags = {tag.get("key"): tag.get("value") for tag in experiment.get("tags", [])}
-    experiment_location = tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH)
+    experiment_location = _experiment_trace_location(experiment_id)
     for trace in in_uc:
         location, _ = parse_trace_id_v4(trace.info.trace_id)
         if location != experiment_location:
@@ -937,6 +964,26 @@ def _check_trace_experiments(experiment_id: str, traces: list[Trace]) -> None:
                 f"Trace {trace.info.trace_id!r} is stored in {location!r}, but a review queue "
                 f"can only hold traces from its own experiment, {experiment_id!r}, {stores}."
             )
+
+
+def _experiment_trace_location(experiment_id: str) -> str | None:
+    """Where the experiment stores its traces in Unity Catalog, if it does."""
+    experiment = _client.call_api(
+        "GET", "/api/2.0/mlflow/experiments/get", params={"experiment_id": experiment_id}
+    ).get("experiment", {})
+    tags = {tag.get("key"): tag.get("value") for tag in experiment.get("tags", [])}
+    return tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH)
+
+
+def _fetch_trace(trace_id: str) -> Trace | None:
+    # Fetch by the ID as given: `mlflow.get_trace` would give a plain ID the Unity Catalog
+    # location of the active experiment, which needn't be the experiment the trace is in.
+    try:
+        return TracingClient().get_trace(trace_id)
+    except MlflowException as e:
+        if e.error_code in (ErrorCode.Name(NOT_FOUND), ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)):
+            return None
+        raise
 
 
 def _dataset_id_from_name(name: str) -> str:
@@ -959,7 +1006,39 @@ def _dataset_record_ids(dataset_id: str) -> list[str]:
             return record_ids
 
 
-@experimental(version="3.17.1")
+def _add_labeling_session_items(
+    session: LabelingSession,
+    trace_ids: list[str] | None,
+    traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None",
+    dataset: str | None,
+    dataset_record_ids: list[str] | None,
+) -> None:
+    if trace_ids:
+        # The labeling SDK takes traces, not IDs, so fetch them all before adding any. A plain
+        # ID of a trace stored in Unity Catalog is looked up where the session's experiment
+        # stores its traces, as a queue's server does.
+        plain = {t for t in trace_ids if not t.startswith("tr-") and not parse_trace_id_v4(t)[0]}
+        location = _experiment_trace_location(session.experiment_id) if plain else None
+        fetched = []
+        for trace_id in trace_ids:
+            full_id = (
+                construct_trace_id_v4(location, trace_id)
+                if location and trace_id in plain
+                else trace_id
+            )
+            if (trace := _fetch_trace(full_id)) is None:
+                raise MlflowException(
+                    f"Trace {trace_id!r} was not found.", error_code=RESOURCE_DOES_NOT_EXIST
+                )
+            fetched.append(trace)
+        session.add_traces(fetched)
+    if traces is not None:
+        session.add_traces(traces)
+    if dataset is not None:
+        session.add_dataset(dataset, record_ids=dataset_record_ids)
+
+
+@overload
 def add_review_queue_items(
     experiment_id: str,
     queue_id: str,
@@ -969,15 +1048,50 @@ def add_review_queue_items(
     dataset_record_ids: list[str] | None = None,
     traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None" = None,
     dataset: str | None = None,
-) -> list[ReviewQueueItem]:
+) -> list[ReviewQueueItem]: ...
+
+
+@overload
+def add_review_queue_items(
+    labeling_session: LabelingSession,
+    /,
+    *,
+    trace_ids: list[str] | None = None,
+    traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None" = None,
+    dataset: str | None = None,
+    dataset_record_ids: list[str] | None = None,
+) -> None: ...
+
+
+@experimental(version="3.17.1")
+def add_review_queue_items(
+    experiment_id: str | LabelingSession,
+    queue_id: str | None = None,
+    *,
+    trace_ids: list[str] | None = None,
+    dataset_id: str | None = None,
+    dataset_record_ids: list[str] | None = None,
+    traces: "Iterable[Trace] | Iterable[str] | pd.DataFrame | None" = None,
+    dataset: str | None = None,
+) -> list[ReviewQueueItem] | None:
     """
-    Attach traces and/or dataset records to a queue.
+    Attach traces and/or dataset records to a queue or a labeling session.
 
     Idempotent per item: re-attaching an item keeps its existing status.
 
     Items are sent in batches of 100, the most the server accepts at once. If a later batch
     fails, the earlier ones stay attached and the error says how many were; attaching the
     same items again is safe. The server caps how many items a queue holds.
+
+    To add items to a :py:class:`mlflow.genai.LabelingSession`, pass the session in place of
+    ``experiment_id`` and ``queue_id``, with the other arguments by keyword. They're added
+    with the session's own methods, as they are today:
+    :py:meth:`mlflow.genai.LabelingSession.add_traces` for ``traces``, which also copies
+    traces from other experiments into the session's experiment, and for ``trace_ids``, whose
+    traces are fetched first; and :py:meth:`mlflow.genai.LabelingSession.add_dataset` for
+    ``dataset``, which also grants the session's assigned users ``SELECT`` on it. A session
+    takes datasets by name only, not ``dataset_id``. The labeling backend doesn't return the
+    items it adds, so for a session this returns ``None``.
 
     .. code-block:: python
 
@@ -987,26 +1101,54 @@ def add_review_queue_items(
         add_review_queue_items("123", "rq-1", traces=mlflow.search_traces(max_results=10))
         add_review_queue_items("123", "rq-1", dataset="catalog.schema.eval_set")
 
+        session = mlflow.genai.get_labeling_session(run_id="<run-id>")
+        add_review_queue_items(session, dataset="catalog.schema.eval_set")
+
     Args:
-        experiment_id: The experiment that owns the queue.
-        queue_id: The queue to attach to.
+        experiment_id: The experiment that owns the queue, or a labeling session.
+        queue_id: The queue to attach to. Omit it for a labeling session.
         trace_ids: Trace IDs to attach, either ``tr-<id>`` or, for traces stored in
-            Unity Catalog, ``trace:/<location>/<id>``.
+            Unity Catalog, ``trace:/<location>/<id>``. Combines with ``traces`` and with
+            dataset records.
         dataset_id: Unity Catalog table ID of the dataset that owns ``dataset_record_ids``.
+            It only says which dataset the records are in: without ``dataset_record_ids`` it
+            attaches nothing. To attach every record in a dataset, pass its name with
+            ``dataset`` instead. Can't be combined with ``dataset``, and a labeling session
+            doesn't take it.
         dataset_record_ids: Dataset record IDs to attach. Requires ``dataset_id`` or
             ``dataset``.
         traces: Traces to attach, as :py:class:`mlflow.entities.Trace` objects, their JSON,
             or a pandas DataFrame with a ``trace`` column such as the result of
             :py:func:`mlflow.search_traces`. The same inputs as
             :py:meth:`mlflow.genai.LabelingSession.add_traces`. Each must be from the queue's
-            experiment.
+            experiment. Combines with ``trace_ids`` and with dataset records.
         dataset: The name of a dataset, i.e. its Unity Catalog table, in place of
             ``dataset_id``. Without ``dataset_record_ids``, every record in it is attached,
-            as :py:meth:`mlflow.genai.LabelingSession.add_dataset` does.
+            as :py:meth:`mlflow.genai.LabelingSession.add_dataset` does. Can't be combined
+            with ``dataset_id``.
 
     Returns:
-        The resulting list of :py:class:`ReviewQueueItem`.
+        The resulting list of :py:class:`ReviewQueueItem`, or ``None`` for a labeling
+        session.
     """
+    if isinstance(experiment_id, LabelingSession):
+        _reject_queue_id_for_labeling_session("add_review_queue_items", queue_id, None)
+        if dataset_id is not None:
+            raise MlflowException.invalid_parameter_value(
+                "A `LabelingSession` takes datasets by name: pass `dataset` instead of "
+                "`dataset_id`."
+            )
+        if dataset_record_ids and dataset is None:
+            raise MlflowException.invalid_parameter_value(
+                "`dataset` is required when `dataset_record_ids` is set."
+            )
+        if not trace_ids and traces is None and dataset is None:
+            raise MlflowException.invalid_parameter_value(
+                "Specify `trace_ids`, `traces` or `dataset`."
+            )
+        _add_labeling_session_items(experiment_id, trace_ids, traces, dataset, dataset_record_ids)
+        return None
+    queue_id = _require(queue_id, "queue_id")
     if dataset is not None and dataset_id is not None:
         raise MlflowException.invalid_parameter_value(
             "Pass the dataset by `dataset_id` or by name with `dataset`, not both."
@@ -1062,9 +1204,14 @@ def add_review_queue_items(
 
 
 @experimental(version="3.17.1")
+@_queues_only
 def remove_review_queue_items(experiment_id: str, queue_id: str, item_ids: list[str]) -> None:
     """
     Detach items from a queue. Items that are not attached are ignored.
+
+    Labeling sessions have no equivalent, so passing a
+    :py:class:`mlflow.genai.LabelingSession` raises an error. Migrate it to a review queue
+    with :py:func:`migrate_labeling_session` first.
 
     Args:
         experiment_id: The experiment that owns the queue.
@@ -1080,6 +1227,7 @@ def remove_review_queue_items(experiment_id: str, queue_id: str, item_ids: list[
 
 
 @experimental(version="3.17.1")
+@_queues_only
 def list_review_queue_items(
     experiment_id: str,
     queue_id: str,
@@ -1090,6 +1238,10 @@ def list_review_queue_items(
 ) -> PagedList[ReviewQueueItem]:
     """
     List a queue's items.
+
+    Labeling sessions have no equivalent, so passing a
+    :py:class:`mlflow.genai.LabelingSession` raises an error. Migrate it to a review queue
+    with :py:func:`migrate_labeling_session` first.
 
     Args:
         experiment_id: The experiment that owns the queue.
@@ -1117,6 +1269,7 @@ def list_review_queue_items(
 
 
 @experimental(version="3.17.1")
+@_queues_only
 def set_review_queue_item_status(
     experiment_id: str,
     queue_id: str,
@@ -1125,6 +1278,10 @@ def set_review_queue_item_status(
 ) -> ReviewQueueItem:
     """
     Set an item's review status.
+
+    Labeling sessions have no equivalent, so passing a
+    :py:class:`mlflow.genai.LabelingSession` raises an error. Migrate it to a review queue
+    with :py:func:`migrate_labeling_session` first.
 
     ``completed_by`` is recorded by the server from the caller when moving to
     ``COMPLETE`` or ``DECLINED``, and cleared when moving back to ``PENDING``.
