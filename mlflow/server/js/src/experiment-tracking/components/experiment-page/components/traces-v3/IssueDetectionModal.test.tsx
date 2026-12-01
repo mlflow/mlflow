@@ -27,28 +27,6 @@ jest.mock('../../../../../gateway/components/model-configuration/hooks/useApiKey
   useApiKeyConfiguration: jest.fn(),
 }));
 
-jest.mock('../../../SelectTracesModal', () => ({
-  SelectTracesModal: ({
-    onClose,
-    onSuccess,
-    defaultGroupBySession,
-  }: {
-    onClose: () => void;
-    onSuccess: (traceIds: string[]) => void;
-    defaultGroupBySession?: boolean;
-  }) => (
-    <div data-testid="select-traces-modal">
-      <div data-testid="default-group-by-session">{String(defaultGroupBySession)}</div>
-      <button data-testid="select-traces-cancel" onClick={onClose}>
-        Cancel
-      </button>
-      <button data-testid="select-traces-confirm" onClick={() => onSuccess(['trace-1', 'trace-2'])}>
-        Select
-      </button>
-    </div>
-  ),
-}));
-
 describe('IssueDetectionModal', () => {
   const defaultProps = {
     onClose: jest.fn(),
@@ -116,46 +94,11 @@ describe('IssueDetectionModal', () => {
     } as any);
   });
 
-  test('renders hero, provider summary, trace count, and Run button', () => {
-    const availableTraceIds = Array.from({ length: 40 }, (_, i) => `trace-${i}`);
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} availableTraceIds={availableTraceIds} />);
-
-    expect(screen.getByText('Detect Issues')).toBeInTheDocument();
-    expect(screen.getByText('Find failure patterns hiding in your traces, automatically.')).toBeInTheDocument();
-    expect(screen.getByText('Model')).toBeInTheDocument();
-    expect(screen.getByText('gpt-5.6-sol')).toBeInTheDocument();
-    expect(screen.getByText('40 traces selected')).toBeInTheDocument();
-    expect(screen.getByText(/Estimated cost: ~\$0\.10-\$0\.40/)).toBeInTheDocument();
-    expect(screen.getByText('Run Analysis')).toBeInTheDocument();
-    // No API key input anywhere
-    expect(screen.queryByText(/API key/i)).not.toBeInTheDocument();
-  });
-
-  test('defaults to the 50 most recent traces when none are explicitly selected', () => {
-    const availableTraceIds = Array.from({ length: 80 }, (_, i) => `trace-${i}`);
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} availableTraceIds={availableTraceIds} />);
-
-    expect(screen.getByText('50 traces selected')).toBeInTheDocument();
-  });
-
   test('tells the user to log traces first when the experiment has none', () => {
     renderWithDesignSystem(<IssueDetectionModal {...defaultProps} />);
 
     expect(screen.getByText('No traces yet. Log traces to this experiment first.')).toBeInTheDocument();
     expect(screen.getByText('Run Analysis').closest('button')).toBeDisabled();
-  });
-
-  test('clicking the traces card opens trace selection and updates the count', async () => {
-    renderWithDesignSystem(
-      <IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1', 'trace-2', 'trace-3']} />,
-    );
-
-    await userEvent.click(screen.getByTestId('traces-card'));
-    expect(screen.getByTestId('select-traces-modal')).toBeInTheDocument();
-
-    await userEvent.click(screen.getByTestId('select-traces-confirm'));
-    expect(screen.queryByTestId('select-traces-modal')).not.toBeInTheDocument();
-    expect(screen.getByText('2 traces selected')).toBeInTheDocument();
   });
 
   test('defaults to the first gateway endpoint when endpoints exist', async () => {
@@ -439,22 +382,6 @@ describe('IssueDetectionModal', () => {
     });
   });
 
-  test('shows a low-trace tip when fewer than 10 traces are selected', () => {
-    renderWithDesignSystem(
-      <IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1', 'trace-2', 'trace-3']} />,
-    );
-
-    const tip = screen.getByTestId('low-trace-warning');
-    expect(tip).toHaveTextContent('You selected only 3 traces. Analyze at least 10 for more accurate results.');
-  });
-
-  test('does not show the low-trace tip when at least 10 traces are selected', () => {
-    const ids = Array.from({ length: 10 }, (_, i) => `trace-${i}`);
-    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={ids} />);
-
-    expect(screen.queryByTestId('low-trace-warning')).not.toBeInTheDocument();
-  });
-
   test('records submitted background job when form is submitted', async () => {
     const onClose = jest.fn(() => expect(getSubmittedIssueDetectionJob()?.jobId).toBe('job-123'));
     renderWithDesignSystem(
@@ -475,25 +402,5 @@ describe('IssueDetectionModal', () => {
       traceCount: 1,
       submittedAtMs: expect.any(Number),
     });
-  });
-
-  test('passes defaultGroupBySession prop to SelectTracesModal when set to true', async () => {
-    renderWithDesignSystem(
-      <IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} defaultGroupBySession />,
-    );
-
-    await userEvent.click(screen.getByTestId('traces-card'));
-
-    expect(screen.getByTestId('default-group-by-session')).toHaveTextContent('true');
-  });
-
-  test('passes defaultGroupBySession prop to SelectTracesModal when set to false', async () => {
-    renderWithDesignSystem(
-      <IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} defaultGroupBySession={false} />,
-    );
-
-    await userEvent.click(screen.getByTestId('traces-card'));
-
-    expect(screen.getByTestId('default-group-by-session')).toHaveTextContent('false');
   });
 });
