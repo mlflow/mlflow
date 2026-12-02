@@ -106,7 +106,7 @@ def _load_eval_rows(run_id: str) -> list[_EvalRow]:
                 isinstance(assessment, Feedback)
                 and assessment.valid is not False
                 # A trace can be evaluated by several runs. Exclude feedback from other runs.
-                and assessment.run_id in (None, run_id)
+                and _feedback_run_id(assessment) in (None, run_id)
             ):
                 if assessment.error is None:
                     feedbacks[assessment.name].append(assessment)
@@ -129,6 +129,15 @@ def _load_eval_rows(run_id: str) -> list[_EvalRow]:
             )
         )
     return rows
+
+
+def _feedback_run_id(feedback: Feedback) -> str | None:
+    """
+    ID of the run that logged ``feedback``. ``mlflow.genai.evaluate`` records the run only in
+    the ``SOURCE_RUN_ID`` metadata of feedback it logs to existing traces, so the ``run_id`` of
+    that feedback is ``None`` when read back from a SQL store.
+    """
+    return feedback.run_id or (feedback.metadata or {}).get(AssessmentMetadataKey.SOURCE_RUN_ID)
 
 
 def _scorer_identities(feedback: Feedback) -> list[tuple[str, str]]:

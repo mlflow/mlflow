@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 import sqlalchemy
 from opentelemetry import trace as trace_api
+from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from sqlalchemy.dialects import mssql, mysql, postgresql
@@ -4397,6 +4398,49 @@ async def test_log_spans(store: SqlAlchemyStore, is_async: bool):
         assert content_dict["attributes"]["mlflow.spanType"] == json.dumps(
             expected_type, cls=TraceJSONEncoder
         )
+
+
+@pytest.mark.parametrize(
+    ("operation", "original_type", "expected_type"),
+    [
+        ("execute_tool", None, SpanType.TOOL),
+        ("generate_content", None, SpanType.LLM),
+        ("chat", None, SpanType.CHAT_MODEL),
+        ("execute_tool", SpanType.UNKNOWN, SpanType.TOOL),
+        ("execute_tool", SpanType.CHAIN, SpanType.CHAIN),
+        (None, SpanType.TOOL, SpanType.TOOL),
+        (None, None, SpanType.UNKNOWN),
+        (None, "", SpanType.UNKNOWN),
+    ],
+)
+def test_log_spans_persists_translated_otel_span_type(
+    store: SqlAlchemyStore, operation, original_type, expected_type
+):
+    experiment_id = store.create_experiment("translated_otel_span_type")
+    proto_span = OTelProtoSpan(
+        trace_id=bytes.fromhex("0123456789abcdef0123456789abcdef"),
+        span_id=bytes.fromhex("0123456789abcdef"),
+        name="otel_operation",
+        start_time_unix_nano=1_000_000_000,
+        end_time_unix_nano=2_000_000_000,
+    )
+    if operation is not None:
+        proto_span.attributes.add(key="gen_ai.operation.name").value.string_value = operation
+    if original_type is not None:
+        proto_span.attributes.add(key=SpanAttributeKey.SPAN_TYPE).value.string_value = original_type
+    span = Span.from_otel_proto(proto_span)
+    assert span.span_type == original_type
+
+    store.log_spans(experiment_id, [span])
+
+    with store.ManagedSessionMaker() as session:
+        saved_span = session.query(SqlSpan).filter_by(trace_id=span.trace_id).one()
+        assert saved_span.type == expected_type
+        if operation is not None:
+            attributes = json.loads(saved_span.content)["attributes"]
+            assert json.loads(attributes[SpanAttributeKey.SPAN_TYPE]) == expected_type
+            assert json.loads(attributes["gen_ai.operation.name"]) == operation
+    assert span.span_type == original_type
 
 
 @pytest.mark.parametrize("output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]"])

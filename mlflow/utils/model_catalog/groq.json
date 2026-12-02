@@ -180,6 +180,36 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "meta-models/muse-spark-open": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 131072,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-01"
+    },
+    "minimaxai/minimax-m2.7": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 196608,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-01"
+    },
     "moonshotai/kimi-k2-instruct-0905": {
       "mode": "chat",
       "context_window": {

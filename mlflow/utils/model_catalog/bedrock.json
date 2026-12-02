@@ -13371,8 +13371,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 200000,
-        "max_output": 64000,
-        "max_tokens": 64000
+        "max_output": 64000
       },
       "pricing": {
         "input_per_million_tokens": 1.1,
@@ -13394,8 +13393,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2026-10-15",
-      "last_updated_at": "2026-09-18"
+      "last_updated_at": "2026-12-01"
     },
     "eu.anthropic.claude-haiku-5-5": {
       "mode": "chat",
@@ -14045,6 +14043,27 @@
       },
       "deprecation_date": "2027-03-22",
       "last_updated_at": "2026-10-20"
+    },
+    "global.amazon.ergo-1.0": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 868928,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 3.0,
+        "cache_read_per_million_tokens": 0.03,
+        "cache_write_per_million_tokens": 1.25
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-02"
     },
     "global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -14907,6 +14926,36 @@
       },
       "last_updated_at": "2026-10-28"
     },
+    "global.openai.gpt-6-cyber": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 20.0,
+        "output_per_million_tokens": 100.0,
+        "cache_read_per_million_tokens": 2.0,
+        "cache_write_per_million_tokens": 25.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 50.0,
+            "cache_read_per_million_tokens": 4.0,
+            "input_per_million_tokens": 40.0,
+            "output_per_million_tokens": 150.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
     "global.openai.gpt-6-luna": {
       "mode": "chat",
       "context_window": {
@@ -15116,6 +15165,66 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-16"
+    },
+    "global.openai.gpt-daybreak-blue-6-luna": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.1,
+        "output_per_million_tokens": 0.5,
+        "cache_read_per_million_tokens": 0.01,
+        "cache_write_per_million_tokens": 0.125,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 0.2,
+            "cache_write_per_million_tokens": 0.25,
+            "cache_read_per_million_tokens": 0.02,
+            "output_per_million_tokens": 0.75
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
+    "global.openai.gpt-daybreak-blue-6-sol": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 4.0,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.4,
+            "output_per_million_tokens": 15.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
     },
     "global.twelvelabs.pegasus-1-2-v1:0": {
       "mode": "chat",
@@ -21493,7 +21602,7 @@
     "us-gov-west-1/meta.llama3-70b-instruct-v1:0": {
       "mode": "chat",
       "context_window": {
-        "max_input": 8000,
+        "max_input": 8192,
         "max_output": 8192
       },
       "pricing": {
@@ -21508,12 +21617,12 @@
         "response_schema": false
       },
       "deprecation_date": "2027-05-09",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-02"
     },
     "us-gov-west-1/meta.llama3-8b-instruct-v1:0": {
       "mode": "chat",
       "context_window": {
-        "max_input": 8000,
+        "max_input": 8192,
         "max_output": 8192
       },
       "pricing": {
@@ -21528,7 +21637,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-05-09",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-02"
     },
     "us-gov-west-1/moonshotai.kimi-k3": {
       "mode": "chat",
@@ -22120,9 +22229,9 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 3.3,
-        "output_per_million_tokens": 19.8,
-        "cache_read_per_million_tokens": 0.33
+        "input_per_million_tokens": 3.375,
+        "output_per_million_tokens": 20.25,
+        "cache_read_per_million_tokens": 0.3375
       },
       "capabilities": {
         "function_calling": true,
@@ -22131,7 +22240,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-5.6-cyber": {
       "mode": "chat",
@@ -22161,17 +22270,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 0.264,
-        "output_per_million_tokens": 1.584,
-        "cache_read_per_million_tokens": 0.0264,
-        "cache_write_per_million_tokens": 0.33,
+        "input_per_million_tokens": 0.27,
+        "output_per_million_tokens": 1.62,
+        "cache_read_per_million_tokens": 0.027,
+        "cache_write_per_million_tokens": 0.3375,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 0.528,
-            "cache_write_per_million_tokens": 0.66,
-            "cache_read_per_million_tokens": 0.0528,
-            "output_per_million_tokens": 2.376
+            "input_per_million_tokens": 0.54,
+            "cache_write_per_million_tokens": 0.675,
+            "cache_read_per_million_tokens": 0.054,
+            "output_per_million_tokens": 2.43
           }
         ]
       },
@@ -22182,7 +22291,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-5.6-terra": {
       "mode": "chat",
@@ -22191,17 +22300,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 2.64,
-        "output_per_million_tokens": 15.84,
-        "cache_read_per_million_tokens": 0.264,
-        "cache_write_per_million_tokens": 3.3,
+        "input_per_million_tokens": 2.7,
+        "output_per_million_tokens": 16.2,
+        "cache_read_per_million_tokens": 0.27,
+        "cache_write_per_million_tokens": 3.375,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 5.28,
-            "cache_write_per_million_tokens": 6.6,
-            "cache_read_per_million_tokens": 0.528,
-            "output_per_million_tokens": 23.76
+            "input_per_million_tokens": 5.4,
+            "cache_write_per_million_tokens": 6.75,
+            "cache_read_per_million_tokens": 0.54,
+            "output_per_million_tokens": 24.3
           }
         ]
       },
@@ -22212,7 +22321,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-oss-120b-1:0": {
       "mode": "chat",
@@ -23055,6 +23164,27 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-30"
+    },
+    "us.amazon.ergo-1.0": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 868928,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1,
+        "output_per_million_tokens": 3.3,
+        "cache_read_per_million_tokens": 0.033,
+        "cache_write_per_million_tokens": 1.375
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-02"
     },
     "us.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -24640,6 +24770,36 @@
       },
       "last_updated_at": "2026-10-28"
     },
+    "us.openai.gpt-6-cyber": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 22.0,
+        "output_per_million_tokens": 110.0,
+        "cache_read_per_million_tokens": 2.2,
+        "cache_write_per_million_tokens": 27.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 55.0,
+            "cache_read_per_million_tokens": 4.4,
+            "input_per_million_tokens": 44.0,
+            "output_per_million_tokens": 165.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
     "us.openai.gpt-6-luna": {
       "mode": "chat",
       "context_window": {
@@ -24849,6 +25009,66 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-16"
+    },
+    "us.openai.gpt-daybreak-blue-6-luna": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.11,
+        "output_per_million_tokens": 0.55,
+        "cache_read_per_million_tokens": 0.011,
+        "cache_write_per_million_tokens": 0.1375,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 0.22,
+            "cache_write_per_million_tokens": 0.275,
+            "cache_read_per_million_tokens": 0.022,
+            "output_per_million_tokens": 0.825
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
+    "us.openai.gpt-daybreak-blue-6-sol": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.2,
+        "output_per_million_tokens": 11.0,
+        "cache_read_per_million_tokens": 0.22,
+        "cache_write_per_million_tokens": 2.75,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 4.4,
+            "cache_write_per_million_tokens": 5.5,
+            "cache_read_per_million_tokens": 0.44,
+            "output_per_million_tokens": 16.5
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
     },
     "us.twelvelabs.marengo-embed-2-7-v1:0": {
       "mode": "embedding",

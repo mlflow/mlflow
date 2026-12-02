@@ -123,7 +123,7 @@ export function initializeSDK(): void {
               'daemon could not be resolved; falling back to synchronous trace export.',
           );
         }
-        processor = new MlflowSpanProcessor(new MlflowSpanExporter(client));
+        processor = new MlflowSpanProcessor(new MlflowSpanExporter(client, config.trackingUri));
       }
     }
 
