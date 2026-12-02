@@ -112,8 +112,12 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     const downloaded = await client.downloadTraceData(traceInfo);
     expect(downloaded).toBeInstanceOf(TraceData);
     expect(downloaded.spans).toHaveLength(0);
-    // The AWS SDK resolves credentials and region through its default provider chain.
-    expect(fake.clientConfigs).toEqual([{}]);
+    // No region is configured, so the client signs with us-east-1 as boto3 does.
+    expect(fake.clientConfigs).toEqual([
+      { followRegionRedirects: true },
+      { followRegionRedirects: true, region: 'us-east-1' },
+    ]);
+    expect(fake.destroyed).toHaveLength(1);
   });
 
   it('rejects the download when traces.json does not exist', async () => {
@@ -139,8 +143,13 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
 
     // No region is configured, so the client signs with us-east-1 as boto3 does.
     expect(fake.clientConfigs).toEqual([
-      { endpoint: 'http://localhost:4566', forcePathStyle: true },
-      { endpoint: 'http://localhost:4566', forcePathStyle: true, region: 'us-east-1' },
+      { followRegionRedirects: true, endpoint: 'http://localhost:4566', forcePathStyle: true },
+      {
+        followRegionRedirects: true,
+        endpoint: 'http://localhost:4566',
+        forcePathStyle: true,
+        region: 'us-east-1',
+      },
     ]);
     expect(fake.destroyed).toHaveLength(1);
   });
@@ -157,7 +166,12 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     );
 
     expect(fake.clientConfigs).toEqual([
-      { endpoint: 'http://localhost:4566', forcePathStyle: true, region: 'eu-west-1' },
+      {
+        followRegionRedirects: true,
+        endpoint: 'http://localhost:4566',
+        forcePathStyle: true,
+        region: 'eu-west-1',
+      },
     ]);
   });
 
@@ -171,7 +185,7 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
       '{}',
     );
 
-    expect(fake.clientConfigs).toEqual([{ region: 'ap-south-1' }]);
+    expect(fake.clientConfigs).toEqual([{ followRegionRedirects: true, region: 'ap-south-1' }]);
   });
 
   it('explains how to install @aws-sdk/client-s3 when it is missing', async () => {
@@ -254,6 +268,65 @@ describe('S3ArtifactStore with the AWS SDK', () => {
     },
   );
 
+  it('falls back to us-east-1 without a region and follows redirects to the bucket region', async () => {
+    delete process.env.MLFLOW_S3_ENDPOINT_URL;
+    delete process.env.AWS_REGION;
+    delete process.env.AWS_DEFAULT_REGION;
+    Object.assign(process.env, {
+      AWS_ACCESS_KEY_ID: 'test',
+      AWS_SECRET_ACCESS_KEY: 'test',
+      AWS_CONFIG_FILE: '/nonexistent/aws-config',
+      AWS_SHARED_CREDENTIALS_FILE: '/nonexistent/aws-credentials',
+      AWS_EC2_METADATA_DISABLED: 'true',
+    });
+    const requests: string[] = [];
+    const objects = new Map<string, string>();
+    const signingRegion = (request: Request) =>
+      /Credential=test\/\d+\/([^/]+)\/s3\//.exec(request.headers.get('authorization') ?? '')?.[1];
+    // The bucket lives in eu-west-1, so S3 in us-east-1 answers with a 301 redirect.
+    const redirect = () =>
+      new HttpResponse(
+        '<?xml version="1.0" encoding="UTF-8"?><Error><Code>PermanentRedirect</Code>' +
+          '<Message>Use the bucket region.</Message></Error>',
+        { status: 301, headers: { 'x-amz-bucket-region': 'eu-west-1' } },
+      );
+    server.use(
+      http.put('https://:host/*', async ({ request }) => {
+        const url = new URL(request.url);
+        requests.push(`PUT ${url.host} ${signingRegion(request)}`);
+        if (!url.host.includes('eu-west-1')) {
+          return redirect();
+        }
+        objects.set(url.pathname, await request.text());
+        return new HttpResponse(null, { status: 200 });
+      }),
+      http.get('https://:host/*', ({ request }) => {
+        const url = new URL(request.url);
+        requests.push(`GET ${url.host} ${signingRegion(request)}`);
+        if (!url.host.includes('eu-west-1')) {
+          return redirect();
+        }
+        const body = objects.get(url.pathname);
+        return body === undefined
+          ? new HttpResponse(null, { status: 404 })
+          : new HttpResponse(body, { status: 200 });
+      }),
+    );
+    const store = new S3ArtifactStore(() =>
+      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
+    );
+
+    await store.putText(s3Location, 'traces.json', '{"spans":[]}');
+    await expect(store.getText(s3Location, 'traces.json')).resolves.toBe('{"spans":[]}');
+
+    expect(requests).toEqual([
+      'PUT my-bucket.s3.us-east-1.amazonaws.com us-east-1',
+      'PUT my-bucket.s3.eu-west-1.amazonaws.com eu-west-1',
+      'GET my-bucket.s3.us-east-1.amazonaws.com us-east-1',
+      'GET my-bucket.s3.eu-west-1.amazonaws.com eu-west-1',
+    ]);
+  });
+
   it('applies MLFLOW_S3_EXPECTED_BUCKET_OWNER and MLFLOW_S3_UPLOAD_EXTRA_ARGS like Python', async () => {
     delete process.env.AWS_DEFAULT_REGION;
     Object.assign(process.env, {
@@ -313,6 +386,7 @@ describe('S3ArtifactStore with the AWS SDK', () => {
   });
 
   it('rejects MLFLOW_S3_UPLOAD_EXTRA_ARGS that is not a JSON object', async () => {
+    process.env.AWS_REGION = 'us-east-1';
     process.env.MLFLOW_S3_UPLOAD_EXTRA_ARGS = '["AES256"]';
     const store = new S3ArtifactStore(() =>
       Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),

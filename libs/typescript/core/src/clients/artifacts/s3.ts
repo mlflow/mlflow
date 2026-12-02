@@ -128,22 +128,25 @@ function getDownloadExtraArgs(): Record<string, unknown> {
 async function createClient(s3: S3Module, endpoint: string | undefined): Promise<S3Client> {
   // Like boto3 with a custom `endpoint_url`, address buckets by path so that
   // S3-compatible stores (MinIO, LocalStack, ...) work without wildcard DNS.
-  const config: S3ClientConfig = endpoint ? { endpoint, forcePathStyle: true } : {};
+  const config: S3ClientConfig = {
+    // Like boto3, retry against the bucket's region when S3 answers with a 301 redirect.
+    followRegionRedirects: true,
+    ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+  };
   // The AWS SDK for JavaScript reads `AWS_REGION` but, unlike boto3, not `AWS_DEFAULT_REGION`.
   const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
   if (region) {
     return new s3.S3Client({ ...config, region });
   }
   const client = new s3.S3Client(config);
-  if (endpoint) {
-    try {
-      await client.config.region();
-    } catch {
-      // S3-compatible stores usually ignore the signing region, and boto3 signs requests to a
-      // custom endpoint with `us-east-1` when no region is configured.
-      client.destroy();
-      return new s3.S3Client({ ...config, region: 'us-east-1' });
-    }
+  try {
+    await client.config.region();
+  } catch {
+    // Like boto3, fall back to `us-east-1` when no region is configured. On AWS, region
+    // redirects then reach buckets in other regions; S3-compatible stores usually ignore
+    // the signing region.
+    client.destroy();
+    return new s3.S3Client({ ...config, region: 'us-east-1' });
   }
   return client;
 }
