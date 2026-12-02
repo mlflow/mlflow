@@ -303,7 +303,7 @@ def test_render_formats_a_float_line_as_an_integer(report: ModuleType) -> None:
 
 def _run_main(report: ModuleType, argv: list[str]) -> int:
     with mock.patch.object(sys, "argv", ["report.py", *argv]):
-        return report.main()
+        return int(report.main())
 
 
 def test_dry_run_previews_when_the_pr_lookup_fails(
@@ -442,3 +442,13 @@ def test_render_turns_carriage_returns_into_newlines(report: ModuleType) -> None
     data = copy.deepcopy(REPORT)
     data["summary"] = "One.\rTwo."
     assert "One.\nTwo." in report.render(data, "mlflow/mlflow")
+
+
+def test_a_broken_feature_map_is_reported(report: ModuleType, features_dir: Path) -> None:
+    feature = features_dir / "search-runs.md"
+    feature.write_text(feature.read_text().replace("## Gotchas", "## Notes"))
+    errors = report.validate(_passing(), features_dir)
+    assert errors == [
+        "feature map: search-runs.md: H2 sections must be exactly, in order: Sub-features, "
+        "How to get to it (user POV), Driving it with <harness>, Gotchas"
+    ]

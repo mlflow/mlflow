@@ -18,8 +18,8 @@ not yet committed, and match them to features. Record the matched feature ids fo
 ```bash
 trusted_checkout=$(git rev-parse --show-toplevel)
 base=$(git merge-base HEAD origin/master)
-{ git -c core.quotepath=false diff --name-only --no-renames "$base"
-  git -c core.quotepath=false ls-files --others --exclude-standard; } |
+{ git -C "$trusted_checkout" -c core.quotepath=false diff --name-only --no-renames "$base"
+  git -C "$trusted_checkout" -c core.quotepath=false ls-files --others --exclude-standard; } |
   uv run "$trusted_checkout/.claude/skills/feature-verify/scripts/feature_map.py" match
 ```
 

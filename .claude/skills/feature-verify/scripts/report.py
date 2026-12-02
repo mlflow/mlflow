@@ -67,7 +67,10 @@ def schema_errors(report: Any) -> list[str]:
 
 
 def map_errors(report: dict[str, Any], features_dir: Path) -> list[str]:
-    features, _ = feature_map.load(features_dir, check_commits=False)
+    features, load_errors = feature_map.load(features_dir, check_commits=False)
+    # A broken entry loads without its sub-features, which would let the pass rule skip it.
+    if load_errors:
+        return [f"feature map: {error}" for error in load_errors]
     sub_features = {feature.id: set(feature.sub_features) for feature in features}
     errors: list[str] = []
     for index, check in enumerate(report["checks"]):
