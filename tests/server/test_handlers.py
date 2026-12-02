@@ -346,7 +346,11 @@ from mlflow.utils.server_info import (
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
-from mlflow.utils.validation import MAX_BATCH_LOG_REQUEST_SIZE, MAX_CUSTOM_VIEWS_PER_EXPERIMENT
+from mlflow.utils.validation import (
+    MAX_BATCH_LOG_REQUEST_SIZE,
+    MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
+    MAX_DATASET_RECORDS_PER_UPSERT,
+)
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -3658,6 +3662,48 @@ def test_upsert_dataset_records(mock_tracking_store):
     response_data = json.loads(resp.get_data())
     assert response_data["inserted_count"] == 2
     assert response_data["updated_count"] == 0
+
+
+def test_upsert_dataset_records_accepts_max_records(mock_tracking_store):
+    mock_tracking_store.upsert_dataset_records.return_value = {"inserted": 0, "updated": 0}
+    records = [{"inputs": {"q": str(i)}} for i in range(MAX_DATASET_RECORDS_PER_UPSERT)]
+
+    with app.test_request_context(method="POST", json={"records": json.dumps(records)}):
+        resp = _upsert_dataset_records_handler("d-123")
+
+    assert resp.status_code == 200
+    mock_tracking_store.upsert_dataset_records.assert_called_once_with(
+        dataset_id="d-123", records=records
+    )
+
+
+@pytest.mark.parametrize(
+    ("records_json", "match"),
+    [
+        pytest.param(
+            json.dumps([
+                {"inputs": {"q": str(i)}} for i in range(MAX_DATASET_RECORDS_PER_UPSERT + 1)
+            ]),
+            f"at most {MAX_DATASET_RECORDS_PER_UPSERT} records",
+            id="too-many-records",
+        ),
+        (json.dumps({"inputs": {"q": "test"}}), "must be a JSON list"),
+        (json.dumps("not a list"), "must be a JSON list"),
+        ("[1, null]", "must be a JSON list"),
+        ("[{", "must be valid JSON"),
+        pytest.param("[" + "1" * 5000 + "]", "must be valid JSON", id="integer-too-long"),
+        pytest.param("[" * 100_000 + "]" * 100_000, "must be valid JSON", id="too-deeply-nested"),
+    ],
+)
+def test_upsert_dataset_records_rejects_invalid_records(mock_tracking_store, records_json, match):
+    with app.test_request_context(method="POST", json={"records": records_json}):
+        resp = _upsert_dataset_records_handler("d-123")
+
+    assert resp.status_code == 400
+    response_data = json.loads(resp.get_data())
+    assert response_data["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert match in response_data["message"]
+    mock_tracking_store.upsert_dataset_records.assert_not_called()
 
 
 def test_get_dataset_experiment_ids(mock_tracking_store):
@@ -9932,6 +9978,49 @@ def test_budget_policy_accepts_minute_and_hour_durations(unit, value, action):
     store_method = getattr(store, f"{action}_budget_policy")
     assert store_method.call_args.kwargs["duration"] == duration
     assert response.json["budget_policy"]["duration"] == {"unit": unit.value, "value": value}
+
+
+@pytest.mark.parametrize(
+    ("unit", "value"),
+    [
+        (BudgetDurationUnit.MONTHS, 100_000),
+        (BudgetDurationUnit.WEEKS, 500_000),
+        (BudgetDurationUnit.DAYS, 3_000_000),
+        (BudgetDurationUnit.HOURS, 80_000_000),
+    ],
+)
+@pytest.mark.parametrize("action", ["create", "update"])
+def test_budget_policy_rejects_duration_whose_window_cannot_be_computed(unit, value, action):
+    store = mock.MagicMock()
+    body = {"duration": {"unit": unit.value, "value": value}}
+    if action == "create":
+        body |= {
+            "budget_unit": "USD",
+            "budget_amount": 10.0,
+            "target_scope": "GLOBAL",
+            "budget_action": "REJECT",
+        }
+    else:
+        body["budget_policy_id"] = "bp-1"
+
+    with (
+        app.test_client() as c,
+        mock.patch(
+            "mlflow.server.handlers._get_tracking_store", return_value=store
+        ) as get_tracking_store,
+        mock.patch("mlflow.server.handlers.get_budget_tracker") as get_budget_tracker,
+        mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies") as refresh_policies,
+    ):
+        response = c.post(f"/ajax-api/3.0/mlflow/gateway/budgets/{action}", json=body)
+
+    assert response.status_code == 400
+    assert "would end after the year 9999" in response.json["message"]
+    # Rejected before anything is read or written.
+    get_tracking_store.assert_not_called()
+    get_budget_tracker.assert_not_called()
+    refresh_policies.assert_not_called()
+    store.assert_not_called()
+    assert store.method_calls == []
 
 
 def test_create_budget_policy_endpoint_scope_missing_target_value_returns_400():

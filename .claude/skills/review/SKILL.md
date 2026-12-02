@@ -1,5 +1,5 @@
 ---
-name: verify
+name: review
 description: Review a pull request's code, verify the affected behavior at runtime, and prepare one evidence-backed review.
 disable-model-invocation: true
 argument-hint: "<trusted_checkout> <pr_checkout> <tmp_dir>"
@@ -62,26 +62,27 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ### Review angles
 
-- **Changed behavior.** Read each hunk in its enclosing function to find inputs, states, or
-  timing that produce a wrong result.
-- **Removed guarantees.** Identify cases handled by deleted or replaced code and check whether
-  the new implementation still covers them.
-- **Callers and contracts.** Trace assumptions about inputs, results, errors, and ordering
-  through callers and callees, including wrapper forwarding and the instance receiving the call.
-- **Reuse.** Name an existing implementation that handles the same cases and explain what
-  duplication it would remove.
-- **Simplification.** Show how to remove redundant state, repeated branches, or dead code
-  while preserving behavior.
-- **Efficiency.** Identify avoidable computation, I/O, sequential waits, or time spent holding
-  a resource, and explain how to reduce the cost.
+- **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
+  give a wrong result, and cases the old code handled that the new code misses.
+- **Callers and compatibility.** Trace assumptions about inputs, results, errors, and ordering
+  through callers, callees, and wrappers. Check that public APIs, REST payloads, persisted
+  data, and older clients still work.
+- **Missing changes.** Find code the PR should have changed but didn't: sibling implementations
+  (another store, flavor, or client) and docs or tests describing the old behavior. Cite the
+  changed line each should mirror.
+- **Code quality.** Find code an existing implementation already covers, redundant state,
+  repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
+  Say how to remove each.
 - **Repository style.** Check the changed files against the applicable style skills in
-  `$trusted_checkout/.claude/skills/`, such as `python-style` or `github-actions-style`.
-  Cite the rule and suggest a fix for each violation. If no style skill applies, say so.
+  `$trusted_checkout/.claude/skills/`, such as `python-style` for Python files. Those skills
+  are the only rules for this angle. Leave lint and formatter rules to CI. Cite the rule and
+  a fix for each violation.
 
 ### Launch the finders
 
 For each listed review angle, make a separate `Agent` tool call and assign that finder exactly
-one angle. Launch the finders in parallel.
+one angle. Launch the finders in parallel. Skip the repository-style finder when no style
+skill covers any changed file.
 Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
 `isolation` to use the prepared checkouts.
 
@@ -174,7 +175,7 @@ Label the diff with the following command, then use its labels for each inline c
 Validate the payload and fix any errors it reports.
 
 ```bash
-uv run --no-project python "$trusted_checkout/.claude/skills/verify/scripts/cli.py" validate \
+uv run --no-project python "$trusted_checkout/.claude/skills/review/scripts/cli.py" validate \
   --payload "$tmp_dir/out/payload.json" --media-dir "$tmp_dir/out/media" \
   --diff "$tmp_dir/in/pr.diff"
 ```

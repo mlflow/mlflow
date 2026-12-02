@@ -3571,6 +3571,53 @@ def test_create_prompt_optimization_job_allows_a_source_prompt_with_no_denial(
 
 
 @pytest.mark.parametrize(
+    ("dataset_experiment_ids", "exp_2_permission", "allowed"),
+    [
+        (["exp-1"], DENY.name, True),
+        (["exp-2"], READ.name, True),
+        (["exp-2"], DENY.name, False),
+        (["exp-1", "exp-2"], DENY.name, False),
+        (None, READ.name, False),
+    ],
+    ids=["own-experiment", "readable", "denied", "denied-on-one-of-two", "missing"],
+)
+def test_create_prompt_optimization_job_requires_read_on_the_dataset(
+    workspace_permission_setup, monkeypatch, dataset_experiment_ids, exp_2_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    tracking_store = auth_module._get_tracking_store()
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    _grant(
+        store,
+        username,
+        "team-a",
+        [("experiment", "exp-1", EDIT.name), ("experiment", "exp-2", exp_2_permission)],
+    )
+
+    def get_dataset_experiment_ids(dataset_id):
+        assert dataset_id == "d-1"
+        if dataset_experiment_ids is None:
+            raise MlflowException("missing", error_code=RESOURCE_DOES_NOT_EXIST)
+        return dataset_experiment_ids
+
+    monkeypatch.setattr(
+        tracking_store, "get_dataset_experiment_ids", get_dataset_experiment_ids, raising=False
+    )
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/prompt-optimization/jobs",
+        method="POST",
+        json={
+            "experiment_id": "exp-1",
+            "source_prompt_uri": "prompts:/p/1",
+            "config": {"dataset_id": "d-1"},
+        },
+    ):
+        assert auth_module.validate_can_create_prompt_optimization_job() is allowed
+
+
+@pytest.mark.parametrize(
     ("filter_string", "run_denied_blocks"),
     [
         ("", False),
@@ -3815,11 +3862,19 @@ def test_alternate_run_creation_paths_carry_the_run_veto(
         assert getattr(auth_module, validator)() is not run_denied
 
 
+@pytest.mark.parametrize(
+    ("path", "validator", "extra_body"),
+    [
+        ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
+        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
+        (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
+    ],
+)
 @pytest.mark.parametrize("trace_denied", [True, False])
-def test_detect_issues_carries_the_trace_veto(
-    workspace_permission_setup, monkeypatch, trace_denied
+def test_trace_reading_jobs_carry_the_trace_veto(
+    workspace_permission_setup, monkeypatch, path, validator, extra_body, trace_denied
 ):
-    # Detection's job reads the experiment's traces from the store, so a trace DENY refuses it.
+    # These jobs read the experiment's traces from the store, so a trace DENY refuses them.
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
@@ -3828,11 +3883,9 @@ def test_detect_issues_carries_the_trace_veto(
     if trace_denied:
         rows.append(("trace", "*", DENY.name))
     _grant(store, username, "team-a", rows)
-    body = {"experiment_id": "exp-2", "model": "gateway:/e"}
-    with auth_module.app.test_request_context(
-        "/api/3.0/mlflow/issues/detect", method="POST", json=body
-    ):
-        assert auth_module.validate_can_detect_issues() is not trace_denied
+    body = {"experiment_id": "exp-2", **extra_body}
+    with auth_module.app.test_request_context(path, method="POST", json=body):
+        assert getattr(auth_module, validator)() is not trace_denied
 
 
 @pytest.mark.parametrize(

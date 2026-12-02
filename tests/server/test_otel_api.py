@@ -17,7 +17,10 @@ from prometheus_client import REGISTRY
 
 from mlflow.entities import Workspace
 from mlflow.entities.span import create_mlflow_span
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_OTLP_MAX_SPANS_PER_REQUEST,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.server.fastapi_app import (
@@ -374,6 +377,56 @@ def test_otlp_empty_resource_spans(monkeypatch):
     )
     assert response.status_code == 400
     assert "no spans found" in response.json()["detail"]
+
+
+def _post_spans_with_limit(monkeypatch, num_spans, max_spans):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name, str(max_spans))
+    mock_store = mock.Mock(spec=_DummyTrackingStore)
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: mock_store)
+
+    request = ExportTraceServiceRequest()
+    # Split the spans across scope spans to check that all of them are counted.
+    resource_span = request.resource_spans.add()
+    for i in range(num_spans):
+        span = resource_span.scope_spans.add().spans.add()
+        span.trace_id = b"\x00" * 16
+        span.span_id = (i + 1).to_bytes(8, "big")
+        span.name = f"span-{i}"
+
+    with mock.patch("mlflow.server.otel_api._logger.warning") as mock_warning:
+        response = _make_test_client().post(
+            OTLP_TRACES_PATH,
+            content=request.SerializeToString(),
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-MLflow-Experiment-Id": "42",
+            },
+        )
+    return response, mock_store, mock_warning
+
+
+def test_otlp_rejects_request_over_span_limit(monkeypatch):
+    response, mock_store, mock_warning = _post_spans_with_limit(
+        monkeypatch, num_spans=4, max_spans=3
+    )
+
+    assert response.status_code == 413
+    assert MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name in response.json()["detail"]
+    mock_store.log_spans_async.assert_not_called()
+    mock_warning.assert_called_once()
+    assert mock_warning.call_args.args[2:] == (4, 3, MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name)
+
+
+def test_otlp_accepts_request_at_span_limit(monkeypatch):
+    response, mock_store, mock_warning = _post_spans_with_limit(
+        monkeypatch, num_spans=3, max_spans=3
+    )
+
+    assert response.status_code == 200
+    mock_warning.assert_not_called()
+    mock_store.log_spans_async.assert_awaited_once()
+    assert len(mock_store.log_spans_async.call_args.args[1]) == 3
 
 
 def test_otlp_conversion_error(monkeypatch):

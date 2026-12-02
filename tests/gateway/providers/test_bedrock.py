@@ -1183,6 +1183,42 @@ async def test_bedrock_embeddings():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model", ["cohere.embed-english-v3", "cohere.embed-v4:0", "us.cohere.embed-v4:0"]
+)
+async def test_bedrock_embeddings_cohere(model):
+    config = {
+        "name": "embeddings",
+        "endpoint_type": "llm/v1/embeddings",
+        "model": {
+            "provider": "bedrock",
+            "name": model,
+            "config": {"aws_config": {"aws_region": "us-east-1"}},
+        },
+    }
+    provider = AmazonBedrockProvider(EndpointConfig(**config))
+    mock_client = mock.Mock()
+    # With embedding_types=["float"], Embed v3 and v4 both respond with "embeddings_by_type".
+    mock_client.invoke_model.side_effect = lambda **_: {
+        "body": io.BytesIO(b'{"embeddings": {"float": [[0.1, 0.2], [0.3, 0.4]]}}')
+    }
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = embeddings.RequestPayload(input=["hello", "world"])
+        response = await provider.embeddings(payload)
+
+    mock_client.invoke_model.assert_called_once()
+    assert json.loads(mock_client.invoke_model.call_args.kwargs["body"]) == {
+        "texts": ["hello", "world"],
+        "input_type": "search_document",
+        "embedding_types": ["float"],
+    }
+    result = jsonable_encoder(response)
+    assert [d["embedding"] for d in result["data"]] == [[0.1, 0.2], [0.3, 0.4]]
+    assert result["model"] == model
+
+
+@pytest.mark.asyncio
 async def test_bedrock_converse_with_system_message():
 
     provider = _make_converse_provider()

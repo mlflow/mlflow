@@ -23,7 +23,7 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import Any, Awaitable, Callable, Literal
@@ -1777,7 +1777,14 @@ def validate_can_create_prompt_optimization_job():
     ]
     if endpoint_requirement is not None:
         requirements.append(endpoint_requirement)
-    return authorize(authenticate_request().username, experiment, requirements)
+    username = authenticate_request().username
+    if not authorize(username, experiment, requirements):
+        return False
+    # The handler logs the dataset as an input of the new run and the worker reads its records,
+    # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
+    if dataset_id := message.config.dataset_id:
+        return _can_read_dataset(dataset_id, username)
+    return True
 
 
 def validate_can_invoke_scorer():
@@ -4129,9 +4136,14 @@ def validate_can_invoke_issue_detection():
     Issue detection creates a run in the request's experiment and, when ``secret_id`` is
     given, decrypts that gateway secret into the job environment. Require UPDATE on the
     experiment and USE on the secret, mirroring model-definition creation. The run it
-    creates puts this on the same create shape as ``validate_can_create_run``.
+    creates puts this on the same create shape as ``validate_can_create_run``. Its job reads the
+    requested traces straight from the store, so a trace DENY refuses the request, as it does
+    for invoking a scorer.
     """
-    if not _authorize_create_in_experiment(_get_request_param("experiment_id"), RESOURCE_TYPE_RUN):
+    trace = Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)
+    if not _authorize_create_in_experiment(
+        _get_request_param("experiment_id"), RESOURCE_TYPE_RUN, [trace]
+    ):
         return False
     body = request.get_json(silent=True)
     secret_id = body.get("secret_id") if isinstance(body, dict) else None
@@ -4181,8 +4193,9 @@ def validate_can_invoke_genai_evaluate():
     # The job runs every registered scorer the request names, so a DENY on one vetoes the
     # request, as for invoking a registered scorer. Unlike invoke, inline scorers get no
     # scorer-version check here: the UI sends only inline scorers, and adding that veto would
-    # newly deny those requests.
-    extra = []
+    # newly deny those requests. The job reads the requested traces straight from the store, so a
+    # trace DENY vetoes the request too.
+    extra = [Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)]
     for name in dict.fromkeys(names):
         scorer = (RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name))
         extra.append(Requirement(*scorer, ACTION_NOT_DENIED))
@@ -5782,20 +5795,32 @@ WEBHOOK_BEFORE_REQUEST_VALIDATORS = {
 # Evaluation datasets are experiment-scoped: derive permissions from the associated
 # experiment(s), like runs and traces.
 def _dataset_experiment_permissions():
-    dataset_id = _get_request_param("dataset_id")
-    username = authenticate_request().username
+    return _experiment_permissions_for_dataset(
+        _get_request_param("dataset_id"), authenticate_request().username
+    )
+
+
+def _experiment_permissions_for_dataset(
+    dataset_id: str, username: str
+) -> tuple[list[str], Iterator[Permission]]:
     try:
         experiment_ids = _get_tracking_store().get_dataset_experiment_ids(dataset_id)
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return [], []
+            return [], iter(())
         raise
-    return experiment_ids, [_get_experiment_permission(eid, username) for eid in experiment_ids]
+    # A generator, so `all(...)` stops looking up grants at the first experiment that denies.
+    return experiment_ids, (_get_experiment_permission(eid, username) for eid in experiment_ids)
+
+
+def _can_read_dataset(dataset_id: str, username: str) -> bool:
+    # Read on every linked experiment is required; a missing or unlinked dataset is denied.
+    experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
+    return bool(experiment_ids) and all(p.can_read for p in permissions)
 
 
 def validate_can_read_dataset():
-    experiment_ids, permissions = _dataset_experiment_permissions()
-    return bool(experiment_ids) and all(p.can_read for p in permissions)
+    return _can_read_dataset(_get_request_param("dataset_id"), authenticate_request().username)
 
 
 def validate_can_update_dataset():
