@@ -656,8 +656,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2027-01-31",
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-02-03",
+      "last_updated_at": "2026-12-01"
     },
     "Llama-4-Maverick-17B-128E-Instruct-FP8": {
       "mode": "chat",
@@ -676,8 +676,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-11-19",
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-02-03",
+      "last_updated_at": "2026-12-01"
     },
     "Llama-4-Scout-17B-16E-Instruct": {
       "mode": "chat",
@@ -696,8 +696,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2027-01-31",
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-02-03",
+      "last_updated_at": "2026-12-01"
     },
     "MAI-Code-1.1-Flash": {
       "mode": "chat",
@@ -719,6 +719,22 @@
       },
       "deprecation_date": "2026-12-09",
       "last_updated_at": "2026-10-27"
+    },
+    "MAI-Code-2-Flash": {
+      "mode": "chat",
+      "pricing": {
+        "input_per_million_tokens": 0.05,
+        "output_per_million_tokens": 0.25,
+        "cache_read_per_million_tokens": 0.005
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-01"
     },
     "MAI-Cyber-1-Flash": {
       "mode": "chat",
@@ -879,6 +895,46 @@
       },
       "deprecation_date": "2027-05-01",
       "last_updated_at": "2026-11-22"
+    },
+    "MAI-Image-2.7": {
+      "mode": "image_generation",
+      "pricing": {
+        "input_per_million_tokens": 5.0,
+        "modality": {
+          "image": {
+            "input_per_million_tokens": 8.0,
+            "output_per_million_tokens": 34.0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-01"
+    },
+    "MAI-Image-2.7-Flash": {
+      "mode": "image_generation",
+      "pricing": {
+        "input_per_million_tokens": 1.75,
+        "modality": {
+          "image": {
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 10.0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-01"
     },
     "MAI-Image-2e": {
       "mode": "image_generation",
@@ -3083,6 +3139,66 @@
       "deprecation_date": "2027-10-26",
       "last_updated_at": "2026-11-22"
     },
+    "gpt-6.2-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-01"
+    },
+    "gpt-6.2-sol": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 2.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2,
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 15.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-01"
+    },
     "gpt-chat-latest": {
       "mode": "chat",
       "context_window": {
@@ -3101,8 +3217,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2027-05-18",
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-02-02",
+      "last_updated_at": "2026-11-27"
     },
     "gpt-image-2": {
       "mode": "image_generation",
@@ -3126,6 +3242,52 @@
       },
       "deprecation_date": "2027-10-21",
       "last_updated_at": "2026-09-24"
+    },
+    "gpt-image-2.5-flare": {
+      "mode": "image_generation",
+      "pricing": {
+        "input_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 1.25,
+        "modality": {
+          "image": {
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 8.0,
+            "output_per_million_tokens": 30.0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "deprecation_date": "2027-09-09",
+      "last_updated_at": "2026-12-01"
+    },
+    "gpt-image-2.5-sunburst": {
+      "mode": "image_generation",
+      "pricing": {
+        "input_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 1.25,
+        "modality": {
+          "image": {
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 8.0,
+            "output_per_million_tokens": 30.0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "deprecation_date": "2027-09-09",
+      "last_updated_at": "2026-12-01"
     },
     "gpt-oss-120b": {
       "mode": "chat",
@@ -3647,7 +3809,8 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.7,
-        "output_per_million_tokens": 2.1
+        "output_per_million_tokens": 2.1,
+        "cache_read_per_million_tokens": 0.07
       },
       "capabilities": {
         "function_calling": true,
@@ -3657,7 +3820,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-10-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-01"
     },
     "mistral-large-latest": {
       "mode": "chat",

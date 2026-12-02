@@ -902,6 +902,42 @@ async def test_bedrock_embeddings():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model", ["cohere.embed-english-v3", "cohere.embed-v4:0", "us.cohere.embed-v4:0"]
+)
+async def test_bedrock_embeddings_cohere(model):
+    config = {
+        "name": "embeddings",
+        "endpoint_type": "llm/v1/embeddings",
+        "model": {
+            "provider": "bedrock",
+            "name": model,
+            "config": {"aws_config": {"aws_region": "us-east-1"}},
+        },
+    }
+    provider = AmazonBedrockProvider(EndpointConfig(**config))
+    mock_client = mock.Mock()
+    # With embedding_types=["float"], Embed v3 and v4 both respond with "embeddings_by_type".
+    mock_client.invoke_model.side_effect = lambda **_: {
+        "body": io.BytesIO(b'{"embeddings": {"float": [[0.1, 0.2], [0.3, 0.4]]}}')
+    }
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = embeddings.RequestPayload(input=["hello", "world"])
+        response = await provider.embeddings(payload)
+
+    mock_client.invoke_model.assert_called_once()
+    assert json.loads(mock_client.invoke_model.call_args.kwargs["body"]) == {
+        "texts": ["hello", "world"],
+        "input_type": "search_document",
+        "embedding_types": ["float"],
+    }
+    result = jsonable_encoder(response)
+    assert [d["embedding"] for d in result["data"]] == [[0.1, 0.2], [0.3, 0.4]]
+    assert result["model"] == model
+
+
+@pytest.mark.asyncio
 async def test_bedrock_converse_with_system_message():
 
     provider = _make_converse_provider()
@@ -936,6 +972,57 @@ async def test_bedrock_converse_chat_with_tool_call():
     result = jsonable_encoder(response)
     tool_calls = result["choices"][0]["message"]["tool_calls"]
     assert tool_calls[0]["function"]["name"] == "add"
+
+
+_TOOL_PARAMS = {"type": "object", "properties": {"city": {"type": "string"}}}
+
+
+@pytest.mark.parametrize(
+    ("function", "expected_tool_spec"),
+    [
+        (
+            {"name": "get_weather", "parameters": _TOOL_PARAMS},
+            {"name": "get_weather", "inputSchema": {"json": _TOOL_PARAMS}},
+        ),
+        (
+            {"name": "get_time", "description": "Get the time"},
+            {
+                "name": "get_time",
+                "description": "Get the time",
+                "inputSchema": {"json": {"type": "object", "properties": {}}},
+            },
+        ),
+        (
+            {"name": "get_time"},
+            {"name": "get_time", "inputSchema": {"json": {"type": "object", "properties": {}}}},
+        ),
+        (
+            {"name": "get_weather", "description": "Get weather", "parameters": _TOOL_PARAMS},
+            {
+                "name": "get_weather",
+                "description": "Get weather",
+                "inputSchema": {"json": _TOOL_PARAMS},
+            },
+        ),
+    ],
+    ids=["no-description", "no-parameters", "name-only", "all-fields"],
+)
+@pytest.mark.asyncio
+async def test_bedrock_converse_tool_optional_fields(function, expected_tool_spec):
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = chat.RequestPayload(
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[{"type": "function", "function": function}],
+        )
+        await provider.chat(payload)
+
+    mock_client.converse.assert_called_once()
+    call_kwargs = mock_client.converse.call_args.kwargs
+    assert call_kwargs["toolConfig"] == {"tools": [{"toolSpec": expected_tool_spec}]}
 
 
 @pytest.mark.asyncio

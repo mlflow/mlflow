@@ -183,6 +183,10 @@
     "defaultMessage": "{numUniqueValues} values",
     "description": "Text for number of unique values for categorical assessment"
   },
+  "+ee/pP": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Button text for adding a trace to a dataset"
+  },
   "+erxn2": {
     "defaultMessage": "Optimize prompts",
     "description": "Home page news card title two"
@@ -258,10 +262,6 @@
   "+r9fAi": {
     "defaultMessage": "Full screen",
     "description": "Accessible label and tooltip for expanding the trace drawer to full screen"
-  },
-  "+tTcRr": {
-    "defaultMessage": "{count, plural, one {Hour} other {Hours}}",
-    "description": "Budget reset period unit"
   },
   "+tURAJ": {
     "defaultMessage": "Cancel",
@@ -879,6 +879,10 @@
     "defaultMessage": "Add tags",
     "description": "Add new prompt version tags button"
   },
+  "0yLpN3": {
+    "defaultMessage": "Add at least one non-empty message before adding this prompt to a dataset.",
+    "description": "Warning shown in the playground add-to-dataset modal when there is no input message to store"
+  },
   "0yvVF0": {
     "defaultMessage": "Refresh traces",
     "description": "Aria label for the refresh traces button in the traces table toolbar"
@@ -1258,6 +1262,10 @@
   "2Hf+yU": {
     "defaultMessage": "Time (wall)",
     "description": "Label for a radio button that configures the x-axis on a line chart. This option is for the absolute time that the metrics were logged."
+  },
+  "2I1BPi": {
+    "defaultMessage": "Alert",
+    "description": "Option of the budget policy \"On exceeded\" selector that sends a webhook alert"
   },
   "2I27Yy": {
     "defaultMessage": "(empty)",
@@ -2079,6 +2087,10 @@
     "defaultMessage": "Runs per request (including children)",
     "description": "Label for the experiment Runs page size selector"
   },
+  "4iMYW6": {
+    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
+    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
+  },
   "4iVjvu": {
     "defaultMessage": "Create a user to get started.",
     "description": "Empty state description for users table"
@@ -2395,6 +2407,10 @@
     "defaultMessage": "Delete",
     "description": "Delete button text"
   },
+  "5spJ/4": {
+    "defaultMessage": "Save the current prompt as a record in an evaluation dataset. The messages become the record's inputs, and you can optionally store an expected response so you can score it with judges later.",
+    "description": "Intro paragraph at the top of the playground add-to-evaluation-dataset modal"
+  },
   "5sy3VL": {
     "defaultMessage": "e.g. 40",
     "description": "Placeholder for the top-k input on the playground parameters panel"
@@ -2538,10 +2554,6 @@
   "6HjFD0": {
     "defaultMessage": "Key name",
     "description": "API key name column header"
-  },
-  "6Hpgz8": {
-    "defaultMessage": "Failed to export traces to datasets.",
-    "description": "Error toast when exporting traces to evaluation datasets fails"
   },
   "6I8pKa": {
     "defaultMessage": "Auth Type:",
@@ -3843,6 +3855,10 @@
     "defaultMessage": "Clear baseline",
     "description": "Label for clearing the selected baseline run"
   },
+  "A3A88W": {
+    "defaultMessage": "The reference answer to score responses against",
+    "description": "Placeholder for the expected-response editor on the playground add-to-dataset modal"
+  },
   "A3bM/D": {
     "defaultMessage": "Assistant",
     "description": "Tooltip for assistant button"
@@ -4130,10 +4146,6 @@
   "Ay8rPx": {
     "defaultMessage": "Save",
     "description": "Save judge button text"
-  },
-  "AyGE3g": {
-    "defaultMessage": "Add to evaluation dataset",
-    "description": "Bulk action that adds the selected traces to an evaluation dataset"
   },
   "AyceYA": {
     "defaultMessage": "Served LLM model",
@@ -4619,6 +4631,10 @@
     "defaultMessage": "Run judges",
     "description": "Button text for running multiple judges"
   },
+  "COgyHP": {
+    "defaultMessage": "Reject requests",
+    "description": "Option of the budget policy \"On exceeded\" selector that rejects requests"
+  },
   "CPO2ro": {
     "defaultMessage": "GenAI apps & agents",
     "description": "A short label for custom experiments automatically identified as being focused on generative AI app and agent development"
@@ -4630,6 +4646,10 @@
   "CRr6Tx": {
     "defaultMessage": "Create and manage judges",
     "description": "Title for the empty state of the judges page"
+  },
+  "CSjnsL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the playground success toast's dataset list whose existing record with the same inputs was updated"
   },
   "CSrxJY": {
     "defaultMessage": "Aliases allow you to assign a mutable, named reference to a particular MCP server version.",
@@ -5323,6 +5343,10 @@
     "defaultMessage": "Couldn't open the selected trace",
     "description": "Title of the error shown when an evaluation run cannot validate a selected trace"
   },
+  "F2TgRO": {
+    "defaultMessage": "Updated the existing record in {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground when every selected dataset already had a record with the same inputs, so those records were updated"
+  },
   "F2cMi+": {
     "defaultMessage": "API providers",
     "description": "Provider picker section label for assistant providers backed by external hosted APIs"
@@ -5523,10 +5547,6 @@
     "defaultMessage": "Key:",
     "description": "Label for tag key in modal"
   },
-  "FhnIR9": {
-    "defaultMessage": "Exporting to multi-turn datasets is not yet supported.",
-    "description": "Error message when trying to export traces to a multiturn dataset"
-  },
   "FiKsFK": {
     "defaultMessage": "Last modified",
     "description": "Header for the last modified column in the registered prompts table"
@@ -5550,6 +5570,10 @@
   "Fk7Mme": {
     "defaultMessage": "{count, plural, one {# user queue} other {# user queues}}",
     "description": "Manage review questions: count of user queues affected by deleting the question"
+  },
+  "Fm3kcN": {
+    "defaultMessage": "Failed to add traces to datasets.",
+    "description": "Error toast when adding traces to evaluation datasets fails"
   },
   "FmKAee": {
     "defaultMessage": "Observability",
@@ -6691,6 +6715,10 @@
     "defaultMessage": "Add",
     "description": "Model registry > model version table > metadata column > 'add' button label"
   },
+  "JIHfM/": {
+    "defaultMessage": "The prompt changed after the last run, so its reply is not pre-filled. Run the prompt again to pre-fill it.",
+    "description": "Hint on the playground add-to-dataset modal when the latest reply was generated from different inputs than the current prompt"
+  },
   "JJ43Fa": {
     "defaultMessage": "Error",
     "description": "Title for error fallback component in Trace Explorer UI"
@@ -6827,6 +6855,10 @@
     "defaultMessage": "Sample rate:",
     "description": "Sample rate label for scorer"
   },
+  "JfK0db": {
+    "defaultMessage": "Daily",
+    "description": "Budget reset period of 1 day"
+  },
   "JfLrpE": {
     "defaultMessage": "Add tags",
     "description": "Label for the add tags button in the MCP servers table"
@@ -6866,6 +6898,10 @@
   "JnS8nS": {
     "defaultMessage": "Loading run details",
     "description": "Loading label for evaluation run sidebar"
+  },
+  "Jni6h2": {
+    "defaultMessage": "{count, plural, one {Day} other {Days}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Days\""
   },
   "JnidmZ": {
     "defaultMessage": "Add row",
@@ -6926,10 +6962,6 @@
   "Jzwn+C": {
     "defaultMessage": "MCP Server:",
     "description": "MCP registry endpoint modal server label"
-  },
-  "K+VauR": {
-    "defaultMessage": "{count, plural, one {Month} other {Months}}",
-    "description": "Budget reset period unit"
   },
   "K0BdF9": {
     "defaultMessage": "Save",
@@ -7603,6 +7635,10 @@
     "defaultMessage": "Source",
     "description": "Trace filter field: source name"
   },
+  "MFHrh9": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Button text for adding a trace to an evaluation dataset"
+  },
   "MFrVJW": {
     "defaultMessage": "Create skill version",
     "description": "Title for adding a skill version"
@@ -7995,6 +8031,10 @@
     "defaultMessage": "From server.json: {url}",
     "description": "Tooltip for server.json icon"
   },
+  "NMyCyV": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Bulk action that adds the selected traces to evaluation datasets"
+  },
   "NN/30s": {
     "defaultMessage": "Create",
     "description": "Submit button for skill registration"
@@ -8090,10 +8130,6 @@
   "Ncu7Xt": {
     "defaultMessage": "One last step to run issue detection",
     "description": "Headline of the API key step in the issue detection modal"
-  },
-  "NekUba": {
-    "defaultMessage": "Add to dataset",
-    "description": "Button text for adding a trace to an evaluation dataset"
   },
   "NfKgNa": {
     "defaultMessage": "Win",
@@ -8394,6 +8430,10 @@
   "OWlBCs": {
     "defaultMessage": "{agentFunction} (source digest: {digest})",
     "description": "Eval run detail: tooltip on the evaluated agent function with the digest of its source code"
+  },
+  "OX5CBk": {
+    "defaultMessage": "Add to datasets",
+    "description": "Label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
   },
   "OXcY79": {
     "defaultMessage": "Profile",
@@ -9054,10 +9094,6 @@
   "Qb78hE": {
     "defaultMessage": "Messages",
     "description": "Subsection header listing messages of the selected prompt version on the playground prompt-registry picker modal"
-  },
-  "QcEYpD": {
-    "defaultMessage": "Add to evaluation dataset",
-    "description": "Add traces to evaluation dataset action"
   },
   "Qdc7KV": {
     "defaultMessage": "Sort issues",
@@ -9939,6 +9975,10 @@
     "defaultMessage": "Git branch",
     "description": "Usage overview > metrics filter > git branch column option label"
   },
+  "TYxoXz": {
+    "defaultMessage": "Tool call: {names}",
+    "description": "Preview of an assistant turn in the playground add-to-dataset modal that only calls tools; lists the called tool names"
+  },
   "TZ2shB": {
     "defaultMessage": "Turn {turnNumber}",
     "description": "Turn number within one run session, not a cross-run match"
@@ -10751,6 +10791,10 @@
     "defaultMessage": "AI Registry",
     "description": "Sidebar label for the AI Registry section"
   },
+  "Vv6dy3": {
+    "defaultMessage": "Hourly",
+    "description": "Budget reset period of 1 hour"
+  },
   "VwxvII": {
     "defaultMessage": "forecasting",
     "description": "A short label for experiments focused on time series forecasting"
@@ -10998,10 +11042,6 @@
   "Wh+aKq": {
     "defaultMessage": "Details & Timeline",
     "description": "Label for the details & timeline view tab in the model trace explorer"
-  },
-  "WiHjR9": {
-    "defaultMessage": "{count, plural, one {Day} other {Days}}",
-    "description": "Budget reset period unit"
   },
   "WiML15": {
     "defaultMessage": "Create your first workspace",
@@ -11254,6 +11294,10 @@
   "XK+0na": {
     "defaultMessage": "Reset period",
     "description": "Budget reset period column header"
+  },
+  "XLIJ6w": {
+    "defaultMessage": "Add expected response",
+    "description": "Label of the checkbox that opts into storing an expected response on the playground add-to-dataset modal"
   },
   "XLSmZx": {
     "defaultMessage": "Create prompt version",
@@ -11611,6 +11655,10 @@
     "defaultMessage": "No matching users",
     "description": "Add to review queue: no users match the search"
   },
+  "YZB/ur": {
+    "defaultMessage": "Adding to multi-turn datasets is not yet supported.",
+    "description": "Error message when a multi-turn evaluation dataset is selected in the dataset picker"
+  },
   "YZDyOo": {
     "defaultMessage": "Path:",
     "description": "Label to display the full path of where the artifact of the experiment runs is located"
@@ -11775,10 +11823,6 @@
     "defaultMessage": "Date created",
     "description": "Creation date row in evaluation run configuration comparison"
   },
-  "ZBRK9J": {
-    "defaultMessage": "Export traces to datasets",
-    "description": "Export traces to dataset modal title"
-  },
   "ZBZBrn": {
     "defaultMessage": "Input /1M",
     "description": "Table header for input cost"
@@ -11878,6 +11922,10 @@
   "ZYBoeF": {
     "defaultMessage": "Transition to",
     "description": "Text for activity description under confirmation modal for model\n             version stage transition"
+  },
+  "ZYKZkE": {
+    "defaultMessage": "{count, plural, one {Minute} other {Minutes}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"15 Minutes\""
   },
   "Za9+Cg": {
     "defaultMessage": "Pass",
@@ -11995,6 +12043,10 @@
     "defaultMessage": "Request: {value}",
     "description": "Experiment issues tab > Legacy evidence step > Trace's request preview"
   },
+  "Zs0VVY": {
+    "defaultMessage": "{count, plural, one {Month} other {Months}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"3 Months\""
+  },
   "ZstVNI": {
     "defaultMessage": "Outputs",
     "description": "Model trace explorer > selected span > outputs header"
@@ -12026,10 +12078,6 @@
   "a0NgR8": {
     "defaultMessage": "Type",
     "description": "Header for \"type\" column in the UC table schema"
-  },
-  "a1liZ7": {
-    "defaultMessage": "Export",
-    "description": "Export traces to dataset modal action button"
   },
   "a2yLR1": {
     "defaultMessage": "Filters",
@@ -12114,6 +12162,10 @@
   "aJoAu+": {
     "defaultMessage": "Add record",
     "description": "Primary button text for adding a new dataset record from the empty state"
+  },
+  "aKLV4O": {
+    "defaultMessage": "{count} {unit}",
+    "description": "Budget reset period as a formatted length and a unit, for example \"15 Minutes\""
   },
   "aKW54p": {
     "defaultMessage": "See it in action",
@@ -12287,6 +12339,10 @@
     "defaultMessage": "This run reached the trace search limit. Statistics cover only the loaded traces and may not represent the full run.",
     "description": "Per-run warning about potentially truncated configuration statistics"
   },
+  "at8byp": {
+    "defaultMessage": "Monthly",
+    "description": "Budget reset period of 1 month"
+  },
   "atcZM5": {
     "defaultMessage": "Status",
     "description": "Header title for the status column in the logged model list table"
@@ -12394,6 +12450,10 @@
   "bDtS96": {
     "defaultMessage": "Created:",
     "description": "Endpoint expanded created label"
+  },
+  "bFkH7V": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel-button label on the playground add-to-evaluation-dataset modal"
   },
   "bGHzui": {
     "defaultMessage": "Custom judge",
@@ -12814,6 +12874,10 @@
   "cVnOIo": {
     "defaultMessage": "Save",
     "description": "Confirm button label on the name-custom-view modal"
+  },
+  "cWLGPc": {
+    "defaultMessage": "budget policy",
+    "description": "Item type in the delete budget policy dialog. The dialog puts it into two sentences: \"Are you sure you want to delete the {itemType} \"{itemName}\"?\" and \"Failed to delete {itemType}. Please try again.\""
   },
   "cWTq78": {
     "defaultMessage": "Transport Type:",
@@ -13267,6 +13331,10 @@
     "defaultMessage": "Reject pending request",
     "description": "Title for a model version stage transition modal when rejecting a pending request"
   },
+  "e+XAgx": {
+    "defaultMessage": "Added or updated records in {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground when adding the prompt created a record in some datasets and updated a record with the same inputs in others"
+  },
   "e/mGnD": {
     "defaultMessage": "Variables",
     "description": "Title of the playground variables drawer"
@@ -13534,6 +13602,10 @@
   "ejy0iU": {
     "defaultMessage": "You can change this model in advanced settings",
     "description": "Tooltip suggesting users can change the default model in advanced settings"
+  },
+  "ek6trX": {
+    "defaultMessage": "Added to {name}",
+    "description": "Success toast on the playground after adding the current prompt to one evaluation dataset"
   },
   "ekqDlR": {
     "defaultMessage": "Model version alias created",
@@ -13894,6 +13966,10 @@
   "fsDPRX": {
     "defaultMessage": "View setup instructions",
     "description": "Link to publisher documentation for manual install"
+  },
+  "fsWJIK": {
+    "defaultMessage": "{count, plural, one {Hour} other {Hours}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"6 Hours\""
   },
   "fscXHt": {
     "defaultMessage": "Cancel",
@@ -15239,6 +15315,10 @@
     "defaultMessage": "Output",
     "description": "Label indicating that the logged model was the output of the experiment run Displayed in logged model list table on the run page."
   },
+  "jUStcI": {
+    "defaultMessage": "Weekly",
+    "description": "Budget reset period of 1 week"
+  },
   "jW3Cwp": {
     "defaultMessage": "User",
     "description": "Trace filter field: user"
@@ -15367,6 +15447,10 @@
     "defaultMessage": "You can also <link>register it to the model registry</link> to version control",
     "description": "Sub text to tell the users where one can go to register the model artifact"
   },
+  "jtgFGq": {
+    "defaultMessage": "Added to {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground after adding the current prompt to several evaluation datasets"
+  },
   "ju+BFQ": {
     "defaultMessage": "Trace statistics unavailable for one or more runs.",
     "description": "Failure loading traces for configuration comparison"
@@ -15382,6 +15466,10 @@
   "jwALGI": {
     "defaultMessage": "Cancel",
     "description": "Experiment page > artifact compare view > \"add new row\" modal cancel button label"
+  },
+  "jx+4tv": {
+    "defaultMessage": "Updated the existing record in {name}",
+    "description": "Success toast on the playground when the dataset already had a record with the same inputs, so adding the prompt updated that record"
   },
   "jyD5wg": {
     "defaultMessage": "Is the answer correct?",
@@ -15562,6 +15650,14 @@
   "kNTkr+": {
     "defaultMessage": "Discard",
     "description": "Experiment page > artifact compare view > prompt lab artifact synchronization > submit button label"
+  },
+  "kNUE3r": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Add traces to evaluation dataset action"
+  },
+  "kPXtWR": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Title of the add-to-evaluation-datasets modal"
   },
   "kQ9rmr": {
     "defaultMessage": "Operator",
@@ -16791,10 +16887,6 @@
     "defaultMessage": "Manage questions",
     "description": "Review queue sidebar: manage-questions button"
   },
-  "oLHs0C": {
-    "defaultMessage": "Add to dataset",
-    "description": "Button text for adding a trace to a dataset"
-  },
   "oLcvO7": {
     "defaultMessage": "Create skill",
     "description": "Skill Registry empty state call to action"
@@ -17499,6 +17591,10 @@
     "defaultMessage": "Edit access endpoint",
     "description": "Aria label for edit access endpoint button"
   },
+  "qgLMU0": {
+    "defaultMessage": "Search by dataset name",
+    "description": "Placeholder for the dataset search input in the evaluation dataset picker"
+  },
   "qgQuGQ": {
     "defaultMessage": "AI Assistant",
     "description": "AI assistant tracing setup tab"
@@ -17791,6 +17887,10 @@
     "defaultMessage": "Absolute difference: {delta}. {directionNote}",
     "description": "Absolute difference tooltip for an evaluation comparison scorer"
   },
+  "rSPO+N": {
+    "defaultMessage": "Alert",
+    "description": "Budget policy action that sends a webhook alert"
+  },
   "rSSnZZ": {
     "defaultMessage": "No assessment values to chart for the selected runs.",
     "description": "Empty state inside the eval-runs chart when selected assessments have no values"
@@ -17891,6 +17991,10 @@
     "defaultMessage": "Output",
     "description": "Traces table output column name"
   },
+  "rv0xwU": {
+    "defaultMessage": "Stored as expectations.expected_response — the reference answer that judges such as Correctness compare against.",
+    "description": "Hint under the expected-response editor on the playground add-to-dataset modal"
+  },
   "rvGJHj": {
     "defaultMessage": "Estimated LLM cost",
     "description": "Session turn metric option"
@@ -17922,6 +18026,10 @@
   "s08zyd": {
     "defaultMessage": "View in evaluation runs tab",
     "description": "Button navigating to the evaluation runs page filtered to the current dataset"
+  },
+  "s0zYyl": {
+    "defaultMessage": "A record with the same inputs was already in this dataset, so it was updated instead of duplicated.",
+    "description": "Explains on the playground success toast why adding the prompt updated an existing dataset record"
   },
   "s29iQg": {
     "defaultMessage": "Session",
@@ -18350,6 +18458,10 @@
   "tMlCTg": {
     "defaultMessage": "Roles",
     "description": "Users table roles header — roles render as multiple <workspace> → <role_name> lines per user"
+  },
+  "tMtdVO": {
+    "defaultMessage": "Delete Budget Policy",
+    "description": "Title of the delete budget policy confirmation dialog"
   },
   "tNL+F4": {
     "defaultMessage": "Full trace with an agent using the right part of the trace to use to judge",
@@ -18815,6 +18927,10 @@
     "defaultMessage": "Deleted {count, plural, one {# record} other {# records}}",
     "description": "Success toast after bulk-deleting V2 dataset records"
   },
+  "v5+ySd": {
+    "defaultMessage": "{amount} / {duration} — {action}",
+    "description": "One-line budget policy summary, for example \"$100 / Monthly — Reject\""
+  },
   "v5YEGx": {
     "defaultMessage": "Branch, tag or commit",
     "description": "Label for an optional skill git ref"
@@ -18847,6 +18963,10 @@
     "defaultMessage": "The directory holding SKILL.md. Leave blank if it is at the root.",
     "description": "Hint for the skill source subpath field"
   },
+  "vCaiK+": {
+    "defaultMessage": "Reject",
+    "description": "Budget policy action that rejects requests"
+  },
   "vDAb7C": {
     "defaultMessage": "Auto-create experiment",
     "description": "Placeholder for experiment selector when no experiment is selected"
@@ -18874,6 +18994,10 @@
   "vHgCMH": {
     "defaultMessage": "No evidence details were recorded for this trace.",
     "description": "Experiment issues tab > Legacy evidence step > Trace has no displayable details"
+  },
+  "vJL9Xs": {
+    "defaultMessage": "Add to datasets",
+    "description": "Aria label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
   },
   "vJSV78": {
     "defaultMessage": "Issue detection run history",
@@ -18955,6 +19079,10 @@
     "defaultMessage": "Source type",
     "description": "Label for the skill source type override"
   },
+  "vY4UFz": {
+    "defaultMessage": "Inputs",
+    "description": "Header of the input-messages preview in the playground add-to-dataset modal"
+  },
   "vZJncW": {
     "defaultMessage": "This evaluation run did not produce any trace results.",
     "description": "Description for an evaluation run whose trace results are empty"
@@ -18978,6 +19106,10 @@
   "vbYxpI": {
     "defaultMessage": "Updated by:",
     "description": "MCP compare metadata updated by label"
+  },
+  "vbnygP": {
+    "defaultMessage": "Provide a value for {count, plural, one {the variable} other {the variables}} {names} before adding this prompt to a dataset.",
+    "description": "Warning shown in the playground add-to-dataset modal when a prompt variable has no value, which blocks adding the prompt"
   },
   "vcK5wo": {
     "defaultMessage": "To search by tags or by names and tags, use a simplified version{newline}of the SQL {whereBold} clause.",
@@ -19206,6 +19338,10 @@
   "wKXJ6U": {
     "defaultMessage": "Toggle visibility of evaluation runs",
     "description": "Evaluation runs table > toggle visibility of runs > accessible label"
+  },
+  "wLIX6n": {
+    "defaultMessage": "{count, plural, one {Week} other {Weeks}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Weeks\""
   },
   "wLnYMR": {
     "defaultMessage": "Monitor: {range}",
@@ -19779,6 +19915,10 @@
     "defaultMessage": "Prompt Caching",
     "description": "Filter option for prompt caching support"
   },
+  "xzUBOm": {
+    "defaultMessage": "Failed to add the record to the dataset",
+    "description": "Fallback error shown when adding a playground prompt to an evaluation dataset fails"
+  },
   "xzaUeL": {
     "defaultMessage": "Errors",
     "description": "Trace execution errors row in evaluation run configuration comparison"
@@ -20163,10 +20303,6 @@
     "defaultMessage": "Workspace: {workspace}",
     "description": "Subtitle on the admin page identifying the active workspace when the URL is per-workspace scoped"
   },
-  "zJjeKZ": {
-    "defaultMessage": "{count, plural, one {Week} other {Weeks}}",
-    "description": "Budget reset period unit"
-  },
   "zK6IRq": {
     "defaultMessage": "Delete dataset",
     "description": "Title for the V2 evaluation dataset delete confirmation modal"
@@ -20230,10 +20366,6 @@
   "zWGmon": {
     "defaultMessage": "Positive infinity ({metricKey})",
     "description": "Label indicating positive infinity used as a hover text in a plot UI element"
-  },
-  "zXSYqh": {
-    "defaultMessage": "{count, plural, one {Minute} other {Minutes}}",
-    "description": "Budget reset period unit"
   },
   "zYpqJP": {
     "defaultMessage": "Tool error: <highlight>invalid argument</highlight>",

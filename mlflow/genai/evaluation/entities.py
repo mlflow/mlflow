@@ -111,6 +111,9 @@ class EvalItem:
     """Whether ``predict_fn`` raised for this item. Scorers are skipped for such items."""
     predict_failed: bool = False
 
+    """Whether scores computed for this item could not be logged to its trace."""
+    assessment_logging_failed: bool = False
+
     @classmethod
     def from_trace(cls, trace: Trace) -> "EvalItem":
         """
@@ -306,7 +309,9 @@ class EvaluationResult:
         and feedback logged on the traces outside this run stay in ``result_df`` but
         don't affect ``passed``. A run does not pass when ``predict_fn`` raised for any
         row (counted in the ``predict_error_count`` metric), when its per-row results are
-        unavailable, or when no scorer produced a value for any row.
+        unavailable, or when no scorer produced a value for any row. Scores are read from
+        the rows' traces, so scores that could not be logged to a trace (counted in the
+        ``assessment_logging_error_count`` metric) are not checked.
 
         Usage::
 

@@ -745,7 +745,18 @@ def test_conversation_simulator_uses_default_persona(mock_predict_fn):
         assert TraceMetadataKey.TRACE_SESSION in metadata
 
 
-def test_conversation_simulator_logs_expectations_to_first_trace(mock_predict_fn):
+@pytest.mark.parametrize("async_logging", [True, False])
+@pytest.mark.parametrize("traced_predict_fn", [True, False])
+def test_conversation_simulator_logs_expectations_to_first_trace(
+    mock_predict_fn, monkeypatch, async_logging, traced_predict_fn
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", str(async_logging))
+    # Keep spans queued until an explicit flush to reproduce the expectation-write race.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "60000")
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE", "512")
+    if traced_predict_fn:
+        mock_predict_fn = mlflow.trace(mock_predict_fn)
+
     expectations = {"expected_topic": "MLflow", "expected_sentiment": "positive"}
 
     with patch("mlflow.genai.simulators.simulator.invoke_model_without_tracing") as mock_invoke:

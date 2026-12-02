@@ -25,8 +25,10 @@ from mlflow.gateway.budget_tracker import (
     BudgetWindow,
     _compute_window_end,
     _compute_window_start,
+    _current_window,
     _policy_applies,
     _trackable_policies,
+    _window_as_of,
     is_trackable_duration,
 )
 
@@ -491,11 +493,27 @@ class RedisBudgetTracker(BudgetTracker):
         return newly_exceeded
 
     def get_all_windows(self) -> list[BudgetWindow]:
-        return [
-            window
-            for pid in self._client.smembers(_policy_set_key())
-            if (window := self._get_window_info(pid))
-        ]
+        now = datetime.now(timezone.utc)
+        windows: list[BudgetWindow] = []
+        for pid in self._client.smembers(_policy_set_key()):
+            # Read the window before the policy: a refresh deletes both at once, so finding the
+            # policy afterwards means a missing window was not removed along with it.
+            stored = self._client.hgetall(_window_key(pid))
+            if not (policy_data := self._client.hget(_policy_key(pid), "data")):
+                continue
+            policy = _deserialize_policy(policy_data)
+            # Stored back by a process without the trackability check: its current window
+            # can't be computed, and a stored one is left over from its previous duration.
+            if not is_trackable_duration(policy.duration, now):
+                continue
+            if stored:
+                windows.append(_window_as_of(self._build_window(policy, stored), now))
+            else:
+                # The window hash expires an hour after its window ends, while the policy stays
+                # until a refresh drops it. Recording a cost recreates the hash, so without one
+                # the tracker has no spend for the current window.
+                windows.append(_current_window(policy, now))
+        return windows
 
     def _build_window(self, policy: GatewayBudgetPolicy, stored: dict[str, str]) -> BudgetWindow:
         return BudgetWindow(
