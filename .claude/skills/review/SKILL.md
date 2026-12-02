@@ -102,6 +102,53 @@ prompt: |
   the trigger and consequence. If you find no candidates, say so.
 ```
 
+### Launch the Codex finder
+
+Alongside the finders above, run one Codex finder that covers the whole diff. It also starts
+with fresh context. Write its prompt to `$tmp_dir/work/codex/prompt.md` using absolute paths.
+
+```text
+<Copy the trust boundary from this skill.>
+Find issue candidates in this PR. Follow the changed code into its callers and consumers.
+PR checkout: <pr_checkout>
+Input directory: <tmp_dir>/in
+
+Inspect the source without running PR code. For each candidate, cite the changed file and
+line and explain the source evidence. For a failure or cost, describe the trigger and
+consequence. If you find no candidates, say so.
+```
+
+Launch it in a `Bash` call with `run_in_background: true`. Codex loads `AGENTS.md` from its
+working directory, so root it in the trusted checkout.
+
+```bash
+codex exec --cd "$trusted_checkout" --ephemeral --json \
+  --output-last-message "$tmp_dir/work/codex/report.md" < "$tmp_dir/work/codex/prompt.md" \
+  > "$tmp_dir/work/codex/events.jsonl" 2> "$tmp_dir/work/codex/stderr.log"
+```
+
+Codex appends an event to `events.jsonl` after each step and writes its candidates to
+`report.md` when it finishes. To check on it while it runs, print its latest steps.
+
+```bash
+jq -r 'select(.type == "item.completed").item | .command // .text' \
+  "$tmp_dir/work/codex/events.jsonl" | tail -n 5
+```
+
+Wait for its report before writing the review, but pass its candidates through without
+verifying them. Plan no checks for them, and the reporting rules in step 5 do not apply to
+them. Number its candidates and handle each in one of these ways:
+
+- Merge it into another finding that describes the same defect.
+- Report it as an inline comment anchored to the diff line it cites, saying that Codex
+  inferred it from the source and nothing verified it. Mention it in the body when it has no
+  diff line.
+- Leave it out only when a check you ran for another candidate refutes it, and quote that
+  result.
+
+In your final message, say where each candidate went. If Codex exits nonzero, its last
+events give the error. Rerun it once, then continue without it.
+
 ## 3. Plan the checks
 
 After all finders report, inspect the code they cite. Merge candidates with a common cause,

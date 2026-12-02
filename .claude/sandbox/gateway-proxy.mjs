@@ -49,14 +49,18 @@ function forwardedHeaders(headers) {
   return result;
 }
 
-let tokens = 10;
+// Sustained requests per second. A burst may run ten seconds ahead of it.
+const rate = Number(process.env.GATEWAY_RATE_LIMIT ?? 1);
+if (!(rate > 0)) throw new Error("Invalid gateway rate limit");
+const burst = 10 * rate;
+let tokens = burst;
 let lastRefill = performance.now();
 
 function retryAfterSeconds() {
   const now = performance.now();
-  tokens = Math.min(10, tokens + (now - lastRefill) / 1000);
+  tokens = Math.min(burst, tokens + ((now - lastRefill) / 1000) * rate);
   lastRefill = now;
-  if (tokens < 1) return Math.ceil(1 - tokens);
+  if (tokens < 1) return Math.ceil((1 - tokens) / rate);
   tokens -= 1;
   return 0;
 }

@@ -213,6 +213,61 @@ jobs:
           trusted/.claude/scripts/install-claude.sh
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Needs setup-node. The review skill runs a Codex finder next to the Claude finders.
+      - name: Install Codex
+        run: |
+          # Codex sandboxes its commands with its bundled bubblewrap, which needs user
+          # namespaces.
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
+          npm install -g @openai/codex@0.172.0
+          codex --version
+          # The sandbox must read Codex's own install to run its bundled tools.
+          codex_install=$(dirname "$(dirname "$(dirname "$(readlink -f "$(command -v codex)")")")")
+          # Codex reaches the model through the gateway proxy, which accepts the same
+          # placeholder bearer as Claude Code. Its commands get a read-only view of the
+          # checkouts and review inputs, no network, and none of this job's environment.
+          mkdir -p ~/.codex
+          cat > ~/.codex/config.toml <<EOF
+          model = "system.ai.gpt-6-2-sol"
+          model_reasoning_effort = "high"
+          model_provider = "gateway"
+          web_search = "disabled"
+          default_permissions = "review"
+
+          [permissions.review.filesystem]
+          ":minimal" = "read"
+          ":workspace_roots" = "read"
+          "$codex_install" = "read"
+          "$GITHUB_WORKSPACE/pr" = "read"
+          "$REVIEW_TMP_DIR/in" = "read"
+
+          [permissions.review.network]
+          enabled = false
+
+          [shell_environment_policy]
+          inherit = "none"
+
+          [shell_environment_policy.set]
+          PATH = "/usr/bin:/bin:/usr/local/bin"
+
+          [features]
+          memories = false
+          apps = false
+          plugins = false
+
+          [model_providers.gateway]
+          name = "Databricks AI Gateway"
+          base_url = "http://localhost:8080/codex/v1"
+          env_key = "ANTHROPIC_AUTH_TOKEN"
+          wire_api = "responses"
+          # Codex shares the proxy's rate limit with Claude Code and its finders, and its
+          # default retries run out while they are all active.
+          request_max_retries = 10
+          stream_max_retries = 20
+          EOF
       - name: Install FFmpeg
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -230,6 +285,11 @@ jobs:
         env:
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+          # The Codex finder calls the Codex surface and does not tag its own requests.
+          GATEWAY_PROVIDERS: anthropic,codex
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          # Claude Code, its five finders, and Codex all call the model at once.
+          GATEWAY_RATE_LIMIT: 5
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
@@ -342,7 +402,6 @@ jobs:
               --model "$MODEL" \
               --effort "$EFFORT" \
               --session-id "$SESSION_ID" \
-              --max-budget-usd 5 \
               --permission-mode auto \
               --disallowed-tools "WebSearch,WebFetch" \
               --print \
@@ -366,6 +425,28 @@ jobs:
         with:
           name: review-stream-${{ github.run_id }}
           path: ${{ runner.temp }}/stream.jsonl
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+      # Claude Code's cost excludes the Codex finder, so report its token usage here.
+      - name: Summarize Codex finder
+        if: always()
+        run: |
+          events="$REVIEW_TMP_DIR/work/codex/events.jsonl"
+          if [ -s "$events" ]; then
+            jq -rs '
+              map(select(.type == "turn.completed").usage)
+              | "Codex finder: \(map(.input_tokens) | add // 0) input tokens"
+                + " (\(map(.cached_input_tokens) | add // 0) cached),"
+                + " \(map(.output_tokens) | add // 0) output tokens"
+            ' "$events" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          fi
+      - name: Upload Codex finder events
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-codex-${{ github.run_id }}
+          path: ${{ env.REVIEW_TMP_DIR }}/work/codex/
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
