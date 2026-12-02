@@ -730,6 +730,64 @@ If an `Exception` is raised during processing of a trace-instrumented operation,
 The below documentation applies only to the MLflow Python SDK.
 :::
 
+## Marking a Span as Failed Without Recording the Exception
+
+When an exception propagates out of a span, MLflow records its message and stack trace as a span event. Exception messages from upstream services can contain request data such as the user's query or credentials. To keep them out of the trace, catch the exception inside the span, record only the details you want, and set the span status to `ERROR` with `span.set_status()`. Raise your own exception after the span closes.
+
+The following example traces a retriever that falls back to another search provider when one fails. Each attempt is recorded as a provider name and a normalized outcome, so a call that was served by a fallback provider looks different from one that was served on the first attempt, even when both return the same documents.
+
+```python
+import mlflow
+from mlflow.entities import SpanStatusCode, SpanType
+
+
+class RateLimitError(Exception):
+    pass
+
+
+class RetrievalError(Exception):
+    pass
+
+
+def search_primary(query):
+    raise RateLimitError("HTTP 429")
+
+
+def search_backup(query):
+    return [{"page_content": "...", "metadata": {"doc_uri": "https://docs.python.org/3/"}}]
+
+
+PROVIDERS = {"primary": search_primary, "backup": search_backup}
+
+
+def retrieve(query):
+    with mlflow.start_span(name="retrieve", span_type=SpanType.RETRIEVER) as span:
+        # The query and the raw errors are not recorded on the span.
+        attempts = []
+        for provider, search in PROVIDERS.items():
+            try:
+                documents = search(query)
+            except RateLimitError:
+                attempts.append({"provider": provider, "outcome": "rate_limited"})
+            except Exception:
+                attempts.append({"provider": provider, "outcome": "error"})
+            else:
+                attempts.append({"provider": provider, "outcome": "served"})
+                span.set_attributes({
+                    "retrieval.attempts": attempts,
+                    "retrieval.result_count": len(documents),
+                })
+                return documents
+
+        span.set_attributes({"retrieval.attempts": attempts, "retrieval.result_count": 0})
+        span.set_status(SpanStatusCode.ERROR)
+
+    # Raised after the span has ended, so it is not recorded as a span event.
+    raise RetrievalError("All search providers failed")
+```
+
+In this example, the span records `retrieval.attempts` as `[{"provider": "primary", "outcome": "rate_limited"}, {"provider": "backup", "outcome": "served"}]`. If every provider fails, the span and the trace have the `ERROR` status, and the span has no inputs, outputs, or exception events.
+
 ## Using `@mlflow.trace` with Other Decorators
 
 When applying multiple decorators to a single function, decorator order matters. For **custom decorators** (e.g., timing, logging), place `@mlflow.trace` as the **outermost** decorator (the one at the very top). This ensures that MLflow can capture the entire execution of the function, including the behavior of any inner decorators.
