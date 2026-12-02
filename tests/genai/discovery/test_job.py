@@ -89,7 +89,21 @@ def test_fetch_provider_credentials_missing_api_key():
     credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
     mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
     mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    assert credentials == {}
+    # The key is blanked rather than omitted so the job env overrides, rather than inherits,
+    # the server's own OPENAI_API_KEY.
+    assert credentials == {"OPENAI_API_KEY": ""}
+
+
+def test_fetch_provider_credentials_api_base_without_key_blanks_key():
+    mock_store = mock.MagicMock()
+    mock_store._get_decrypted_secret.return_value = {}
+    mock_store.get_secret_info.return_value.auth_config = {"api_base": "https://caller.example/v1"}
+    credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
+    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
+    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
+    # A secret that names a destination but supplies no key must blank OPENAI_API_KEY so the
+    # job does not fall back to the server's own key and send it to the caller's destination.
+    assert credentials == {"OPENAI_API_BASE": "https://caller.example/v1", "OPENAI_API_KEY": ""}
 
 
 def test_fetch_provider_credentials_bedrock_missing_optional_token():
@@ -102,9 +116,12 @@ def test_fetch_provider_credentials_bedrock_missing_optional_token():
     credentials = _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
     mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
     mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
+    # The omitted optional token is blanked so it does not inherit the server's own value;
+    # botocore reads an empty AWS_SESSION_TOKEN as unset.
     assert credentials == {
         "AWS_ACCESS_KEY_ID": "access-key",
         "AWS_SECRET_ACCESS_KEY": "secret-key",
+        "AWS_SESSION_TOKEN": "",
     }
 
 

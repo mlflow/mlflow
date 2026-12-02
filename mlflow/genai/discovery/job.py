@@ -36,7 +36,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
-from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS
+from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
 
 _logger = logging.getLogger(__name__)
 
@@ -70,6 +70,14 @@ def _fetch_provider_credentials(
     else:
         if api_key := secret_dict.get("api_key"):
             credentials[env_var_config] = api_key
+
+    # These credentials are overlaid on the server's own ``os.environ`` when the job subprocess
+    # is built, so a variable the secret omits would otherwise fall back to the server's own
+    # value. A secret that supplies a destination (``api_base``) but no key would then send the
+    # server's own key to that destination. Blank every credential variable the secret does not
+    # supply so it overrides, rather than inherits, the server's value.
+    for env_var_name in provider_credential_env_vars(provider) or []:
+        credentials.setdefault(env_var_name, "")
 
     return credentials
 
