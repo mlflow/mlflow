@@ -9,12 +9,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
 from mlflow.server.jobs.lock_manager import JobLockManager, SchedulerLease
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 
 _logger = logging.getLogger(__name__)
 
-_SCHEDULER_LEASE_KEY = "periodic-tasks-scheduler"
 _SCHEDULER_LEASE_TTL_SECONDS = 30
 _SCHEDULER_LEASE_RENEW_INTERVAL_SECONDS = 10.0
 _SCHEDULER_FOLLOWER_RETRY_SECONDS = 5.0
@@ -36,7 +36,7 @@ class _SchedulerLeadershipCoordinator:
     def __init__(
         self,
         lock_manager: JobLockManager,
-        start_consumer: Callable[[], subprocess.Popen],
+        start_consumer: Callable[[SchedulerLease], subprocess.Popen],
         stop_event: threading.Event | None = None,
         lease_ttl_seconds: int = _SCHEDULER_LEASE_TTL_SECONDS,
         renew_interval_seconds: float = _SCHEDULER_LEASE_RENEW_INTERVAL_SECONDS,
@@ -80,7 +80,7 @@ class _SchedulerLeadershipCoordinator:
         started_at = time.monotonic()
         try:
             lease = self._lock_manager.acquire_scheduler_lease(
-                _SCHEDULER_LEASE_KEY,
+                PERIODIC_TASKS_LEASE_KEY,
                 ttl_seconds=self._lease_ttl_seconds,
             )
         except Exception:
@@ -117,7 +117,7 @@ class _SchedulerLeadershipCoordinator:
             )
         )
 
-    def _start_or_restart_consumer(self) -> None:
+    def _start_or_restart_consumer(self, lease: SchedulerLease) -> None:
         if self._consumer is not None and self._consumer.poll() is None:
             return
         if self._consumer is not None:
@@ -126,7 +126,7 @@ class _SchedulerLeadershipCoordinator:
                 self._consumer.returncode,
             )
         try:
-            self._consumer = self._start_consumer()
+            self._consumer = self._start_consumer(lease)
         except Exception:
             self._consumer = None
             _logger.exception("Failed to start the periodic-tasks consumer; will retry")
@@ -181,7 +181,7 @@ class _SchedulerLeadershipCoordinator:
                         daemon=True,
                     ).start()
 
-                self._start_or_restart_consumer()
+                self._start_or_restart_consumer(lease)
                 wake_at = lease_deadline if renewal_result is not None else next_renewal
                 wait_seconds = min(self._child_poll_interval_seconds, max(0.0, wake_at - now))
                 if self._stop_event.wait(wait_seconds):
@@ -206,7 +206,7 @@ class _SchedulerLeadershipCoordinator:
 
 
 def _run_periodic_tasks_consumer_with_leadership(
-    start_consumer: Callable[[], subprocess.Popen],
+    start_consumer: Callable[[SchedulerLease], subprocess.Popen],
     stop_event: threading.Event | None = None,
 ) -> None:
     from mlflow.server.handlers import _get_job_store

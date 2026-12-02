@@ -6,8 +6,11 @@ It is launched by the job runner and runs in a separate process from job executi
 """
 
 import logging
+import os
 import threading
 
+from mlflow.exceptions import MlflowException
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY, PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR
 from mlflow.server.jobs.executor_registry import warm_executor_registry_in_background
 from mlflow.server.jobs.logging_utils import configure_logging_for_jobs
 from mlflow.server.jobs.utils import (
@@ -16,8 +19,12 @@ from mlflow.server.jobs.utils import (
     _get_or_init_huey_instance,
     register_periodic_tasks,
 )
+from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
 
 _logger = logging.getLogger(__name__)
+
+if not (lease_token := os.environ.pop(PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR, None)):
+    raise MlflowException("Cannot start the periodic-tasks consumer without a lease token.")
 
 # Configure Python logging to suppress noisy job logs
 configure_logging_for_jobs()
@@ -33,7 +40,9 @@ threading.Thread(
 huey_instance = _get_or_init_huey_instance(HUEY_PERIODIC_TASKS_INSTANCE_KEY).instance
 
 # Register periodic tasks with this dedicated instance
-register_periodic_tasks(huey_instance)
+register_periodic_tasks(
+    huey_instance, scheduler_owner=SchedulerLeaseOwner(PERIODIC_TASKS_LEASE_KEY, lease_token)
+)
 
 # The online scoring scheduler submits jobs from this process.
 try:

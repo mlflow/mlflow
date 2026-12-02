@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +37,12 @@ from mlflow.environment_variables import (
     MLFLOW_WORKSPACE,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.server.constants import HUEY_STORAGE_PATH_ENV_VAR, MLFLOW_SERVER_UP_TIME
+from mlflow.server.constants import (
+    HUEY_STORAGE_PATH_ENV_VAR,
+    MLFLOW_SERVER_UP_TIME,
+    PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR,
+)
+from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
 from mlflow.tracing.trace_archival_service import (
     _get_trace_archival_scheduler_settings,
     _run_trace_archival_scheduler,
@@ -53,6 +59,7 @@ if TYPE_CHECKING:
     from huey import Huey
 
     from mlflow.entities._job import Job
+    from mlflow.server.jobs.lock_manager import SchedulerLease
     from mlflow.store.jobs.abstract_store import AbstractJobStore
 
 _logger = logging.getLogger(__name__)
@@ -78,7 +85,14 @@ MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR = "_MLFLOW_ORIGINAL_PARENT_PID"
 PERIODIC_TASKS_WORKER_COUNT = 5
 
 
-def _prevent_concurrent_periodic_task(fn: Callable[_P, _R]) -> Callable[_P, _R | None]:
+_periodic_scheduler_owner: ContextVar[SchedulerLeaseOwner | None] = ContextVar(
+    "periodic_scheduler_owner", default=None
+)
+
+
+def _prevent_concurrent_periodic_task(
+    fn: Callable[_P, _R], *, scheduler_owner: SchedulerLeaseOwner | None = None
+) -> Callable[_P, _R | None]:
     lock = threading.Lock()
 
     @functools.wraps(fn)
@@ -88,9 +102,11 @@ def _prevent_concurrent_periodic_task(fn: Callable[_P, _R]) -> Callable[_P, _R |
                 "Skipping periodic task %s because its previous pass is still running", fn.__name__
             )
             return None
+        token = _periodic_scheduler_owner.set(scheduler_owner)
         try:
             return fn(*args, **kwargs)
         finally:
+            _periodic_scheduler_owner.reset(token)
             lock.release()
 
     return wrapper
@@ -776,7 +792,9 @@ def _launch_periodic_tasks_consumer_if_enabled() -> None:
         _launch_periodic_tasks_consumer()
 
 
-def _start_periodic_tasks_consumer_proc():
+def _start_periodic_tasks_consumer_proc(lease: "SchedulerLease") -> subprocess.Popen:
+    if not lease.owner_token:
+        raise MlflowException("Cannot start the periodic-tasks consumer without a lease token.")
     cmd = [
         sys.executable,
         "-m",
@@ -801,7 +819,10 @@ def _start_periodic_tasks_consumer_proc():
         cmd,
         capture_output=False,
         synchronous=False,
-        extra_env={MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR: str(os.getpid())},
+        extra_env={
+            MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR: str(os.getpid()),
+            PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR: lease.owner_token,
+        },
     )
 
 
@@ -1087,17 +1108,23 @@ def initialize_periodic_tasks_tracking_store():
     return tracking_store
 
 
-def register_periodic_tasks(huey_instance) -> None:
+def register_periodic_tasks(
+    huey_instance, *, scheduler_owner: SchedulerLeaseOwner | None = None
+) -> None:
     """
     Register all periodic tasks with the given huey instance.
 
     Args:
         huey_instance: The huey instance to register tasks with.
+        scheduler_owner: Lease owner used to fence jobs submitted by periodic tasks.
     """
     from huey import crontab
 
     from mlflow.genai.discovery.schedule import POLL_INTERVAL_MINUTES
 
+    guard_periodic_task = functools.partial(
+        _prevent_concurrent_periodic_task, scheduler_owner=scheduler_owner
+    )
     cached_tracking_store = None
 
     def get_tracking_store():
@@ -1117,7 +1144,7 @@ def register_periodic_tasks(huey_instance) -> None:
 
     @huey_instance.periodic_task(crontab(minute="*/1"))
     # Prevent concurrent execution if scheduler takes longer than 1 minute.
-    @_prevent_concurrent_periodic_task
+    @guard_periodic_task
     def online_scoring_scheduler():
         """Runs every minute to fetch active scorer configs and submit scoring jobs."""
         from mlflow.genai.scorers.job import run_online_scoring_scheduler
@@ -1146,7 +1173,7 @@ def register_periodic_tasks(huey_instance) -> None:
 
     @huey_instance.periodic_task(crontab(minute="*/1"))
     # Prevent concurrent execution if scheduler takes longer than 1 minute.
-    @_prevent_concurrent_periodic_task
+    @guard_periodic_task
     def trace_archival_scheduler():
         """Runs every minute and delegates scheduling cadence to the archival service."""
         try:
@@ -1184,7 +1211,7 @@ def register_periodic_tasks(huey_instance) -> None:
     # something else would quietly make it wrong.
     @huey_instance.periodic_task(crontab(minute=f"*/{POLL_INTERVAL_MINUTES}"))
     # Prevent concurrent execution if a pass takes longer than the interval.
-    @_prevent_concurrent_periodic_task
+    @guard_periodic_task
     def issue_detection_scheduler():
         """Runs every 15 minutes, submitting detection for each schedule whose fire time came."""
         from mlflow.genai.discovery.scheduler import run_issue_detection_scheduler
@@ -1243,7 +1270,7 @@ def register_periodic_tasks(huey_instance) -> None:
     )
 
     @huey_instance.periodic_task(rollup_crontab)
-    @_prevent_concurrent_periodic_task
+    @guard_periodic_task
     def sql_trace_rollup_scheduler():
         """Run SQL trace rollup maintenance on the configured UTC cron schedule."""
         try:

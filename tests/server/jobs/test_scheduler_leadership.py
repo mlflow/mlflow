@@ -20,14 +20,15 @@ def _coordinator(lock_manager, start_consumer, stop_event, **kwargs):
 
 
 def test_leader_starts_periodic_consumer():
-    lease = SchedulerLease("periodic-tasks-scheduler", 1, 30)
+    lease = SchedulerLease("periodic-tasks-scheduler", 1, 30, "owner")
     lock_manager = mock.Mock()
     lock_manager.acquire_scheduler_lease.return_value = lease
     stop_event = threading.Event()
     consumer = mock.Mock()
     consumer.poll.return_value = None
 
-    def start_consumer():
+    def start_consumer(owner_lease):
+        assert owner_lease == lease
         stop_event.set()
         return consumer
 
@@ -48,7 +49,7 @@ def test_follower_does_not_start_periodic_consumer_and_retries():
     consumer = mock.Mock()
     consumer.poll.return_value = None
 
-    def start_consumer():
+    def start_consumer(owner_lease):
         stop_event.set()
         return consumer
 
@@ -56,7 +57,7 @@ def test_follower_does_not_start_periodic_consumer_and_retries():
     _coordinator(lock_manager, start_consumer, stop_event).run()
 
     assert lock_manager.acquire_scheduler_lease.call_count == 2
-    start_consumer.assert_called_once()
+    start_consumer.assert_called_once_with(lease)
 
 
 def test_leader_renews_lease():
@@ -72,7 +73,9 @@ def test_leader_renews_lease():
         return renewed_lease
 
     lock_manager.renew_scheduler_lease.side_effect = renew
-    coordinator = _coordinator(lock_manager, lambda: consumer, stop_event, renew_interval_seconds=0)
+    coordinator = _coordinator(
+        lock_manager, lambda _: consumer, stop_event, renew_interval_seconds=0
+    )
     coordinator._consumer = consumer
 
     coordinator._run_as_leader(lease)
@@ -88,7 +91,9 @@ def test_renewal_refusal_stops_periodic_consumer():
     stop_event = threading.Event()
     consumer = mock.Mock()
     consumer.poll.return_value = None
-    coordinator = _coordinator(lock_manager, lambda: consumer, stop_event, renew_interval_seconds=0)
+    coordinator = _coordinator(
+        lock_manager, lambda _: consumer, stop_event, renew_interval_seconds=0
+    )
     coordinator._consumer = consumer
 
     coordinator._run_as_leader(lease)
@@ -104,7 +109,9 @@ def test_renewal_error_stops_periodic_consumer():
     stop_event = threading.Event()
     consumer = mock.Mock()
     consumer.poll.return_value = None
-    coordinator = _coordinator(lock_manager, lambda: consumer, stop_event, renew_interval_seconds=0)
+    coordinator = _coordinator(
+        lock_manager, lambda _: consumer, stop_event, renew_interval_seconds=0
+    )
     coordinator._consumer = consumer
 
     coordinator._run_as_leader(lease)
@@ -199,7 +206,7 @@ def test_acquisition_error_is_retried_as_follower():
     consumer = mock.Mock()
     consumer.poll.return_value = None
 
-    def start_consumer():
+    def start_consumer(owner_lease):
         stop_event.set()
         return consumer
 
@@ -207,7 +214,7 @@ def test_acquisition_error_is_retried_as_follower():
     _coordinator(lock_manager, start_consumer, stop_event).run()
 
     assert lock_manager.acquire_scheduler_lease.call_count == 2
-    start_consumer.assert_called_once()
+    start_consumer.assert_called_once_with(lease)
 
 
 def test_consumer_start_error_is_retried_while_leadership_is_held():
@@ -217,7 +224,7 @@ def test_consumer_start_error_is_retried_while_leadership_is_held():
     consumer = mock.Mock()
     consumer.poll.return_value = None
 
-    def start_consumer():
+    def start_consumer(owner_lease):
         if start_consumer.call_count == 1:
             raise RuntimeError("could not start consumer")
         stop_event.set()
@@ -233,7 +240,7 @@ def test_consumer_start_error_is_retried_while_leadership_is_held():
 
     coordinator._run_as_leader(lease)
 
-    assert start_consumer.call_count == 2
+    assert start_consumer.call_args_list == [mock.call(lease)] * 2
     consumer.kill.assert_called_once()
 
 
@@ -246,7 +253,7 @@ def test_exited_periodic_consumer_restarts_while_leadership_is_held():
     running_consumer = mock.Mock()
     running_consumer.poll.return_value = None
 
-    def start_consumer():
+    def start_consumer(owner_lease):
         if start_consumer.call_count == 2:
             stop_event.set()
         return [exited_consumer, running_consumer][start_consumer.call_count - 1]
@@ -261,7 +268,7 @@ def test_exited_periodic_consumer_restarts_while_leadership_is_held():
 
     coordinator._run_as_leader(lease)
 
-    assert start_consumer.call_count == 2
+    assert start_consumer.call_args_list == [mock.call(lease)] * 2
     exited_consumer.kill.assert_not_called()
     running_consumer.kill.assert_called_once()
 
@@ -285,7 +292,7 @@ def test_only_one_coordinator_starts_periodic_consumer(db_uri):
 
         lock_manager.acquire_scheduler_lease.side_effect = acquire
 
-        def start_consumer(_replica=replica):
+        def start_consumer(lease, _replica=replica):
             started_by.append(_replica)
             consumer_started.set()
             consumer = mock.Mock()
@@ -319,15 +326,17 @@ def test_follower_takes_over_expired_lease_and_stale_leader_stops(db_uri):
     leader_lock_manager = JobLockManager(SqlAlchemyJobStore(db_uri))
     follower_lock_manager = JobLockManager(SqlAlchemyJobStore(db_uri))
 
-    with mock.patch(patch_time, return_value=0):
+    with mock.patch(patch_time, return_value=0) as acquisition_time:
         leader_lease = leader_lock_manager.acquire_scheduler_lease(
             "periodic-tasks-scheduler", ttl_seconds=30
         )
-    with mock.patch(patch_time, return_value=31_000):
+    acquisition_time.assert_called_once()
+    with mock.patch(patch_time, return_value=31_000) as takeover_time:
         follower_lease = follower_lock_manager.acquire_scheduler_lease(
             "periodic-tasks-scheduler", ttl_seconds=30
         )
 
+    takeover_time.assert_called_once()
     assert leader_lease is not None
     assert follower_lease is not None
 
@@ -335,7 +344,7 @@ def test_follower_takes_over_expired_lease_and_stale_leader_stops(db_uri):
     leader_consumer.poll.return_value = None
     stale_leader = _coordinator(
         leader_lock_manager,
-        lambda: leader_consumer,
+        lambda _: leader_consumer,
         threading.Event(),
         renew_interval_seconds=0,
     )
@@ -348,7 +357,8 @@ def test_follower_takes_over_expired_lease_and_stale_leader_stops(db_uri):
     follower_consumer = mock.Mock()
     follower_consumer.poll.return_value = None
 
-    def start_follower_consumer():
+    def start_follower_consumer(owner_lease):
+        assert owner_lease == follower_lease
         follower_stop.set()
         return follower_consumer
 

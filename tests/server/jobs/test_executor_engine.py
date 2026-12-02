@@ -17,6 +17,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
 from mlflow.server.jobs import _ALLOWED_JOB_NAME_LIST, _SUPPORTED_JOB_FUNCTION_LIST, job, submit_job
 from mlflow.server.jobs import _executor_runner as runner
 from mlflow.server.jobs.executor import (
@@ -30,15 +31,19 @@ from mlflow.server.jobs.executor_registry import (
     shutdown_executor_registry,
 )
 from mlflow.server.jobs.local_executor import LocalJobExecutor
+from mlflow.server.jobs.lock_manager import JobLockManager
 from mlflow.server.jobs.utils import (
     _build_job_name_to_fn_fullname_map,
     _exec_job,
     _job_name_to_fn_fullname_map,
+    register_periodic_tasks,
 )
-from mlflow.store.jobs.abstract_store import JobUpdateStatus
+from mlflow.store.jobs.abstract_store import JobUpdateStatus, SchedulerLeaseOwner
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
+
+from tests.server.jobs.helpers import RecordingHuey
 
 pytestmark = [
     pytest.mark.skipif(os.name == "nt", reason="MLflow job execution is not supported on Windows"),
@@ -1221,8 +1226,90 @@ def test_submit_job_executor_engine_skips_huey(monkeypatch, registered_jobs, eng
         None,
         creator=None,
         executor_backend="local",
+        scheduler_owner=None,
     )
     get_huey.assert_not_called()
+
+
+@pytest.mark.parametrize("engine", [None, "executor"], ids=["huey", "executor"])
+def test_periodic_submission_is_fenced_after_lease_expiry_and_takeover(
+    db_uri, monkeypatch, registered_jobs, engine
+):
+    _submit_job_env(monkeypatch, engine=engine)
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    store = WorkspaceAwareSqlAlchemyJobStore(db_uri)
+    leader = JobLockManager(store)
+    follower = JobLockManager(WorkspaceAwareSqlAlchemyJobStore(db_uri))
+    now = 0
+    for module in ("mlflow.server.jobs.lock_manager", "mlflow.store.jobs.sqlalchemy_store"):
+        monkeypatch.setattr(f"{module}.get_current_time_millis_expression", lambda *a, **kw: now)
+
+    def periodic_task(lease):
+        assert lease.owner_token is not None
+        huey = RecordingHuey()
+        owner = SchedulerLeaseOwner(lease.lease_key, lease.owner_token)
+        register_periodic_tasks(huey, scheduler_owner=owner)
+        return huey.tasks["online_scoring_scheduler"][1]
+
+    params = {"x": 1, "y": 2}
+    submitted = []
+
+    def dispatch():
+        submitted.append(submit_job(executor_engine_add, params))
+
+    original = leader.acquire_scheduler_lease(PERIODIC_TASKS_LEASE_KEY, ttl_seconds=10)
+    assert original is not None
+    old_task = periodic_task(original)
+    now = 5_000
+    renewed = leader.renew_scheduler_lease(original, ttl_seconds=10)
+    assert renewed is not None
+    assert renewed.owner_token == original.owner_token
+
+    with (
+        WorkspaceContext("workspace-b"),
+        mock.patch("mlflow.server.jobs._get_job_store", return_value=store) as get_store,
+        mock.patch("mlflow.server.jobs.utils._check_requirements") as check_requirements,
+        mock.patch("mlflow.server.jobs.utils._get_or_init_huey_instance") as get_huey,
+        mock.patch(
+            "mlflow.genai.scorers.job.run_online_scoring_scheduler", side_effect=dispatch
+        ) as scheduler,
+    ):
+        now = 10_000  # The original deadline has passed, but renewal kept the old task valid.
+        old_task()
+        assert len(submitted) == 1
+        now = 15_000
+        old_task()
+        assert len(submitted) == 1
+        replacement = follower.acquire_scheduler_lease(PERIODIC_TASKS_LEASE_KEY, ttl_seconds=10)
+        assert replacement is not None
+        assert replacement.owner_token != original.owner_token
+        old_task()
+        assert len(submitted) == 1
+        periodic_task(replacement)()
+        assert len(submitted) == 2
+        assert all(
+            j.workspace == "workspace-b" and j.status == JobStatus.PENDING for j in submitted
+        )
+        assert {j.job_id for j in store.list_jobs()} == {j.job_id for j in submitted}
+
+        # A regular submission is not subject to the scheduler lease, even after it expires.
+        now = 25_000
+        manual = submit_job(executor_engine_add, params)
+        assert store.get_job(manual.job_id).status == JobStatus.PENDING
+
+    with WorkspaceContext("workspace-a"):
+        assert list(store.list_jobs()) == []
+
+    assert scheduler.call_count == 4
+    assert get_store.call_count == check_requirements.call_count == 5
+    if engine is None:
+        assert get_huey.call_count == 3
+        assert get_huey.return_value.submit_task.call_args_list == [
+            mock.call(j.job_id, "workspace-b", "executor_engine_add", params, None, False, None)
+            for j in [*submitted, manual]
+        ]
+    else:
+        get_huey.assert_not_called()
 
 
 def test_submit_job_executor_engine_rejects_extra_envs(monkeypatch, registered_jobs):

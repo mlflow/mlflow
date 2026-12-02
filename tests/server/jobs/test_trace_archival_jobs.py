@@ -22,6 +22,8 @@ from mlflow.environment_variables import (
     MLFLOW_WORKSPACE,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY, PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR
+from mlflow.server.jobs.lock_manager import SchedulerLease
 from mlflow.server.jobs.utils import (
     MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR,
     _start_periodic_tasks_consumer_proc,
@@ -709,27 +711,35 @@ def test_register_periodic_tasks_includes_trace_archival_when_configured(monkeyp
 
 
 def test_periodic_tasks_consumer_enables_flush_locks():
+    lease = SchedulerLease(PERIODIC_TASKS_LEASE_KEY, 0, 30, "owner")
     with (
-        patch("mlflow.server.jobs.utils.os.getpid", return_value=987),
+        patch("mlflow.server.jobs.utils.os.getpid", return_value=987) as get_pid,
         patch("mlflow.server.jobs.utils._exec_cmd") as mock_exec_cmd,
     ):
-        _start_periodic_tasks_consumer_proc()
+        _start_periodic_tasks_consumer_proc(lease)
 
-    assert mock_exec_cmd.call_count == 1
+    get_pid.assert_called_once()
+    mock_exec_cmd.assert_called_once()
     cmd = mock_exec_cmd.call_args.args[0]
     assert "-f" in cmd
-    assert mock_exec_cmd.call_args.kwargs["extra_env"][MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR] == "987"
+    extra_env = mock_exec_cmd.call_args.kwargs["extra_env"]
+    assert extra_env[MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR] == "987"
+    assert extra_env[PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR] == lease.owner_token
 
 
 def test_periodic_tasks_consumer_does_not_flush_shared_redis_locks(monkeypatch):
     monkeypatch.setenv(MLFLOW_SERVER_JOB_HUEY_REDIS_URL.name, "redis://localhost:6379/0")
     monkeypatch.delenv(MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP.name, raising=False)
     with (
-        patch("mlflow.server.jobs.utils.os.getpid", return_value=987),
+        patch("mlflow.server.jobs.utils.os.getpid", return_value=987) as get_pid,
         patch("mlflow.server.jobs.utils._exec_cmd") as mock_exec_cmd,
     ):
-        _start_periodic_tasks_consumer_proc()
+        _start_periodic_tasks_consumer_proc(
+            SchedulerLease(PERIODIC_TASKS_LEASE_KEY, 0, 30, "owner")
+        )
 
+    get_pid.assert_called_once()
+    mock_exec_cmd.assert_called_once()
     cmd = mock_exec_cmd.call_args.args[0]
     assert "-f" not in cmd
 
@@ -740,10 +750,14 @@ def test_periodic_tasks_consumer_can_flush_shared_redis_locks_when_explicitly_en
     monkeypatch.setenv(MLFLOW_SERVER_JOB_HUEY_REDIS_URL.name, "redis://localhost:6379/0")
     monkeypatch.setenv(MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP.name, "true")
     with (
-        patch("mlflow.server.jobs.utils.os.getpid", return_value=987),
+        patch("mlflow.server.jobs.utils.os.getpid", return_value=987) as get_pid,
         patch("mlflow.server.jobs.utils._exec_cmd") as mock_exec_cmd,
     ):
-        _start_periodic_tasks_consumer_proc()
+        _start_periodic_tasks_consumer_proc(
+            SchedulerLease(PERIODIC_TASKS_LEASE_KEY, 0, 30, "owner")
+        )
 
+    get_pid.assert_called_once()
+    mock_exec_cmd.assert_called_once()
     cmd = mock_exec_cmd.call_args.args[0]
     assert "-f" in cmd
