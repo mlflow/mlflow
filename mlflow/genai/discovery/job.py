@@ -49,8 +49,17 @@ _INHERITED_CREDENTIAL_ENV_VARS = {
     # SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``.
     "azure": ["AZURE_OPENAI_API_KEY", "AZURE_AD_TOKEN", "AZURE_OPENAI_AD_TOKEN"],
     # botocore reads ``AWS_SECURITY_TOKEN`` ahead of ``AWS_SESSION_TOKEN``, and LiteLLM prefers
-    # ``AWS_BEARER_TOKEN_BEDROCK`` over SigV4 keys.
-    "bedrock": ["AWS_SECURITY_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"],
+    # ``AWS_BEARER_TOKEN_BEDROCK`` over SigV4 keys. LiteLLM also tries web identity, role
+    # assumption and a named profile ahead of explicit access keys.
+    "bedrock": [
+        "AWS_SECURITY_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "AWS_PROFILE_NAME",
+        "AWS_ROLE_NAME",
+        "AWS_WEB_IDENTITY_TOKEN",
+        "AWS_SESSION_NAME",
+        "AWS_EXTERNAL_ID",
+    ],
     # LiteLLM's Gemini route reads ``GOOGLE_API_KEY`` ahead of ``GEMINI_API_KEY``.
     "gemini": ["GOOGLE_API_KEY"],
     # The organization and project LiteLLM and the OpenAI SDK send with the key.
@@ -59,6 +68,24 @@ _INHERITED_CREDENTIAL_ENV_VARS = {
 
 # Credential variables a secret may leave out, such as the session token of long-lived AWS keys.
 _OPTIONAL_CREDENTIAL_ENV_VARS = {"AWS_SESSION_TOKEN"}
+
+# Bedrock auth modes in which the secret names no credential of its own: the job runs on the
+# server's AWS identity, optionally assuming a role from it, as the gateway does.
+_BEDROCK_AMBIENT_AUTH_MODES = {"iam_role", "default_chain"}
+_BEDROCK_AMBIENT_ENV_VARS = {
+    "aws_role_name": "AWS_ROLE_NAME",
+    "aws_session_name": "AWS_SESSION_NAME",
+}
+
+
+def _bedrock_auth_mode(secret_dict: dict[str, Any]) -> str:
+    if auth_mode := secret_dict.get("auth_mode"):
+        return auth_mode
+    # Secrets saved without an ``auth_mode`` default to the bearer token, as in the gateway,
+    # unless they hold access keys.
+    if secret_dict.keys() & {"aws_access_key_id", "aws_secret_access_key"}:
+        return "access_keys"
+    return "api_key"
 
 
 def _fetch_provider_credentials(
@@ -96,6 +123,22 @@ def _fetch_provider_credentials(
 
     provider_name = provider.lower()
     credential_env_vars = provider_credential_env_vars(provider_name) or []
+    required_env_vars = credential_env_vars
+    if provider_name == "bedrock":
+        auth_mode = _bedrock_auth_mode(secret_dict)
+        if auth_mode in _BEDROCK_AMBIENT_AUTH_MODES:
+            # The user chose the server's own AWS identity, so it is left in place.
+            return {
+                env_var_name: value
+                for secret_key, env_var_name in _BEDROCK_AMBIENT_ENV_VARS.items()
+                if (value := secret_dict.get(secret_key))
+            }
+        if auth_mode == "api_key":
+            credentials = {}
+            if api_key := secret_dict.get("api_key"):
+                credentials["AWS_BEARER_TOKEN_BEDROCK"] = api_key
+            # The server's access keys are still removed below, with the other AWS variables.
+            required_env_vars = ["AWS_BEARER_TOKEN_BEDROCK"]
     # Refused here rather than in the job so the request, or the scheduled occurrence, fails
     # instead of starting a run that can only fail. Checking at use also covers secrets saved
     # before this check existed. Without its key, a client could also fall back to the server's
@@ -103,7 +146,7 @@ def _fetch_provider_credentials(
     # and the like, and botocore to ``AWS_PROFILE`` or instance metadata.
     if missing := [
         env_var_name
-        for env_var_name in credential_env_vars
+        for env_var_name in required_env_vars
         if env_var_name not in _OPTIONAL_CREDENTIAL_ENV_VARS and not credentials.get(env_var_name)
     ]:
         raise MlflowException.invalid_parameter_value(

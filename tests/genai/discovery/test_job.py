@@ -23,7 +23,15 @@ _AZURE_REMOVED = {
     "AZURE_AD_TOKEN": None,
     "AZURE_OPENAI_AD_TOKEN": None,
 }
-_BEDROCK_REMOVED = {"AWS_SECURITY_TOKEN": None, "AWS_BEARER_TOKEN_BEDROCK": None}
+_BEDROCK_IDENTITY_REMOVED = {
+    "AWS_SECURITY_TOKEN": None,
+    "AWS_PROFILE_NAME": None,
+    "AWS_ROLE_NAME": None,
+    "AWS_WEB_IDENTITY_TOKEN": None,
+    "AWS_SESSION_NAME": None,
+    "AWS_EXTERNAL_ID": None,
+}
+_BEDROCK_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, **_BEDROCK_IDENTITY_REMOVED}
 
 
 def _mock_store(secret_value, auth_config):
@@ -88,6 +96,64 @@ def _mock_store(secret_value, auth_config):
                 **_BEDROCK_REMOVED,
             },
         ),
+        (
+            "bedrock",
+            {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"},
+            {"auth_mode": "access_keys", "aws_region_name": "us-east-1"},
+            {
+                "AWS_ACCESS_KEY_ID": "access-key",
+                "AWS_SECRET_ACCESS_KEY": "secret-key",
+                "AWS_SESSION_TOKEN": None,
+                **_BEDROCK_REMOVED,
+            },
+        ),
+        (
+            "bedrock",
+            {"api_key": "bearer-token"},
+            {"auth_mode": "api_key", "aws_region_name": "us-east-1"},
+            {
+                "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
+                "AWS_ACCESS_KEY_ID": None,
+                "AWS_SECRET_ACCESS_KEY": None,
+                "AWS_SESSION_TOKEN": None,
+                **_BEDROCK_IDENTITY_REMOVED,
+            },
+        ),
+        # A secret saved without an auth_mode defaults to the bearer token, as in the gateway.
+        (
+            "bedrock",
+            {"api_key": "bearer-token"},
+            {},
+            {
+                "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
+                "AWS_ACCESS_KEY_ID": None,
+                "AWS_SECRET_ACCESS_KEY": None,
+                "AWS_SESSION_TOKEN": None,
+                **_BEDROCK_IDENTITY_REMOVED,
+            },
+        ),
+        # These modes run on the server's own AWS identity, which is left in place.
+        ("bedrock", {}, {"auth_mode": "default_chain"}, {}),
+        (
+            "bedrock",
+            {},
+            {
+                "auth_mode": "default_chain",
+                "aws_role_name": "arn:aws:iam::123456789012:role/cross-account",
+                "aws_session_name": "detection",
+            },
+            {
+                "AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/cross-account",
+                "AWS_SESSION_NAME": "detection",
+            },
+        ),
+        # Access keys left over from an earlier auth mode are not used.
+        (
+            "bedrock",
+            {"aws_access_key_id": "stale-key", "aws_secret_access_key": "stale-secret"},
+            {"auth_mode": "iam_role", "aws_role_name": "arn:aws:iam::123456789012:role/r"},
+            {"AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/r"},
+        ),
     ],
 )
 def test_fetch_provider_credentials_success(
@@ -136,6 +202,7 @@ def test_fetch_provider_credentials_case_insensitive():
             {},
             "AWS_ACCESS_KEY_ID",
         ),
+        ("bedrock", {}, {"auth_mode": "api_key"}, "AWS_BEARER_TOKEN_BEDROCK"),
     ],
 )
 def test_fetch_provider_credentials_rejects_secret_without_credential(
