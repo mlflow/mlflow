@@ -109,4 +109,4 @@ uv run .claude/skills/feature-verify/scripts/report.py publish --payload "$tmp_d
 agrees, by adding `--no-dry-run`.
 
 The comment asks reviewers to react 👍 or 👎, and to explain a 👎 with a `/verification <reason>`
-reply. Maintenance reads its learnings and the 👎 reasons, so report only what you observed.
+reply. The votes measure how often reports convince reviewers, so report only what you observed.
