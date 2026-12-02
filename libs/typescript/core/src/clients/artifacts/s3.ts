@@ -1,4 +1,4 @@
-import type { S3Client } from '@aws-sdk/client-s3';
+import type { S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
 
 type S3Module = typeof import('@aws-sdk/client-s3');
 
@@ -6,8 +6,8 @@ type S3Module = typeof import('@aws-sdk/client-s3');
  * Reads and writes files under `s3://` artifact locations with the AWS SDK for JavaScript.
  *
  * Equivalent to Python's `S3ArtifactRepository`: credentials and region come from the AWS SDK
- * default provider chain, and `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible
- * storage. `@aws-sdk/client-s3` is an optional peer dependency that is loaded on first use.
+ * default provider chain (plus `AWS_DEFAULT_REGION`, which boto3 reads), and
+ * `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible storage. `@aws-sdk/client-s3` is an optional peer dependency that is loaded on first use.
  */
 export class S3ArtifactStore {
   private readonly loadModule: () => Promise<S3Module>;
@@ -47,9 +47,7 @@ export class S3ArtifactStore {
     const cacheKey = endpoint ?? '';
     let client = this.clients.get(cacheKey);
     if (!client) {
-      // Like boto3 with a custom `endpoint_url`, address buckets by path so that
-      // S3-compatible stores (MinIO, LocalStack, ...) work without wildcard DNS.
-      client = new s3.S3Client(endpoint ? { endpoint, forcePathStyle: true } : {});
+      client = await createClient(s3, endpoint);
       this.clients.set(cacheKey, client);
     }
     return { s3, client };
@@ -66,6 +64,29 @@ export class S3ArtifactStore {
     });
     return this.modulePromise;
   }
+}
+
+async function createClient(s3: S3Module, endpoint: string | undefined): Promise<S3Client> {
+  // Like boto3 with a custom `endpoint_url`, address buckets by path so that
+  // S3-compatible stores (MinIO, LocalStack, ...) work without wildcard DNS.
+  const config: S3ClientConfig = endpoint ? { endpoint, forcePathStyle: true } : {};
+  // The AWS SDK for JavaScript reads `AWS_REGION` but, unlike boto3, not `AWS_DEFAULT_REGION`.
+  const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
+  if (region) {
+    return new s3.S3Client({ ...config, region });
+  }
+  const client = new s3.S3Client(config);
+  if (endpoint) {
+    try {
+      await client.config.region();
+    } catch {
+      // S3-compatible stores usually ignore the signing region, and boto3 signs requests to a
+      // custom endpoint with `us-east-1` when no region is configured.
+      client.destroy();
+      return new s3.S3Client({ ...config, region: 'us-east-1' });
+    }
+  }
+  return client;
 }
 
 /**

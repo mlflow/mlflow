@@ -77,8 +77,9 @@ optional peer dependency:
 npm install @aws-sdk/client-s3
 ```
 
-Credentials and region come from the AWS SDK default credential provider chain. Set
-`MLFLOW_S3_ENDPOINT_URL` to use S3-compatible storage such as MinIO.
+Credentials and region come from the AWS SDK default provider chain, which reads `AWS_REGION`; the SDK
+also reads `AWS_DEFAULT_REGION`, as boto3 does. Set `MLFLOW_S3_ENDPOINT_URL` to use S3-compatible
+storage such as MinIO; without a configured region, requests to that endpoint are signed for `us-east-1`.
 
 ## Documentation 📘
 

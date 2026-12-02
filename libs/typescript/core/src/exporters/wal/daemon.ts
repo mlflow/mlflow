@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   formatNoSpanDataMessage,
+  formatTraceDataUploadFailureMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
 } from '../../clients/artifacts';
@@ -354,6 +355,12 @@ function isAuthRefreshableError(err: unknown): boolean {
 const spanIngestionUnsupportedUris = new Set<string>();
 
 /**
+ * Tracking URIs for which a failed `traces.json` upload to an `s3://` location, with the
+ * spans stored by the tracking server instead, has been logged.
+ */
+const traceDataUploadFailureLoggedUris = new Set<string>();
+
+/**
  * Perform the create-trace + upload-trace-data sequence, then send
  * the captured OTLP spans to the tracking-store DB.
  *
@@ -386,6 +393,12 @@ async function performUpload(client: MlflowClient, record: WalRecord): Promise<v
         s3Location,
         String(uploadErr),
       );
+      if (!traceDataUploadFailureLoggedUris.has(record.trackingUri)) {
+        traceDataUploadFailureLoggedUris.add(record.trackingUri);
+        log(
+          formatTraceDataUploadFailureMessage(resolvedInfo.traceId, s3Location, String(uploadErr)),
+        );
+      }
       return;
     }
     await sendOtlpSpans(client, record);

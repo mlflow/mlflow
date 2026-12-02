@@ -27,6 +27,7 @@ function traceInfoWithLocation(location: string): TraceInfo {
 function makeFakeS3Module() {
   const objects = new Map<string, string>();
   const clientConfigs: unknown[] = [];
+  const destroyed: unknown[] = [];
 
   class PutObjectCommand {
     constructor(readonly input: { Bucket: string; Key: string; Body: string }) {}
@@ -35,8 +36,18 @@ function makeFakeS3Module() {
     constructor(readonly input: { Bucket: string; Key: string }) {}
   }
   class S3Client {
-    constructor(config: unknown) {
-      clientConfigs.push(config);
+    readonly config: { region: () => Promise<string> };
+    constructor(readonly input: { region?: string }) {
+      clientConfigs.push(input);
+      // Stands in for the AWS SDK's region resolution, here from AWS_REGION only.
+      const region = input.region ?? process.env.AWS_REGION;
+      this.config = {
+        region: () =>
+          region ? Promise.resolve(region) : Promise.reject(new Error('Region is missing')),
+      };
+    }
+    destroy() {
+      destroyed.push(this.input);
     }
     send(command: PutObjectCommand | GetObjectCommand) {
       const path = `${command.input.Bucket}/${command.input.Key}`;
@@ -55,7 +66,7 @@ function makeFakeS3Module() {
   }
 
   const module = { S3Client, PutObjectCommand, GetObjectCommand } as unknown as S3Module;
-  return { module, objects, clientConfigs };
+  return { module, objects, clientConfigs, destroyed };
 }
 
 describe('parseS3Uri', () => {
@@ -74,18 +85,19 @@ describe('parseS3Uri', () => {
 });
 
 describe('MlflowArtifactsClient with s3:// artifact locations', () => {
-  const originalEndpoint = process.env.MLFLOW_S3_ENDPOINT_URL;
+  const savedEnv = { ...process.env };
+
+  beforeEach(() => {
+    delete process.env.MLFLOW_S3_ENDPOINT_URL;
+    delete process.env.AWS_REGION;
+    delete process.env.AWS_DEFAULT_REGION;
+  });
 
   afterEach(() => {
-    if (originalEndpoint === undefined) {
-      delete process.env.MLFLOW_S3_ENDPOINT_URL;
-    } else {
-      process.env.MLFLOW_S3_ENDPOINT_URL = originalEndpoint;
-    }
+    process.env = { ...savedEnv };
   });
 
   it('writes traces.json under the artifact location and reads it back', async () => {
-    delete process.env.MLFLOW_S3_ENDPOINT_URL;
     const fake = makeFakeS3Module();
     const client = new MlflowArtifactsClient({
       host: 'http://localhost:5000',
@@ -125,9 +137,41 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     await store.putText(s3Location, 'traces.json', '{}');
     await store.putText(s3Location, 'traces.json', '{}');
 
+    // No region is configured, so the client signs with us-east-1 as boto3 does.
     expect(fake.clientConfigs).toEqual([
       { endpoint: 'http://localhost:4566', forcePathStyle: true },
+      { endpoint: 'http://localhost:4566', forcePathStyle: true, region: 'us-east-1' },
     ]);
+    expect(fake.destroyed).toHaveLength(1);
+  });
+
+  it('keeps the region that the AWS SDK resolves for a custom endpoint', async () => {
+    process.env.MLFLOW_S3_ENDPOINT_URL = 'http://localhost:4566';
+    process.env.AWS_REGION = 'eu-west-1';
+    const fake = makeFakeS3Module();
+
+    await new S3ArtifactStore(() => Promise.resolve(fake.module)).putText(
+      s3Location,
+      'traces.json',
+      '{}',
+    );
+
+    expect(fake.clientConfigs).toEqual([
+      { endpoint: 'http://localhost:4566', forcePathStyle: true, region: 'eu-west-1' },
+    ]);
+  });
+
+  it('reads the region from AWS_DEFAULT_REGION like boto3', async () => {
+    process.env.AWS_DEFAULT_REGION = 'ap-south-1';
+    const fake = makeFakeS3Module();
+
+    await new S3ArtifactStore(() => Promise.resolve(fake.module)).putText(
+      s3Location,
+      'traces.json',
+      '{}',
+    );
+
+    expect(fake.clientConfigs).toEqual([{ region: 'ap-south-1' }]);
   });
 
   it('explains how to install @aws-sdk/client-s3 when it is missing', async () => {
@@ -163,35 +207,50 @@ describe('S3ArtifactStore with the AWS SDK', () => {
   });
   afterAll(() => server.close());
 
-  it('sends PutObject and GetObject requests to the configured endpoint', async () => {
-    Object.assign(process.env, {
-      MLFLOW_S3_ENDPOINT_URL: 'http://s3.test:4566',
-      AWS_ACCESS_KEY_ID: 'test',
-      AWS_SECRET_ACCESS_KEY: 'test',
-      AWS_REGION: 'us-east-1',
-    });
-    const objects = new Map<string, string>();
-    server.use(
-      http.put('http://s3.test:4566/my-bucket/*', async ({ request }) => {
-        expect(request.headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 /);
-        objects.set(new URL(request.url).pathname, await request.text());
-        return new HttpResponse(null, { status: 200 });
-      }),
-      http.get('http://s3.test:4566/my-bucket/*', ({ request }) => {
-        const body = objects.get(new URL(request.url).pathname);
-        return body === undefined
-          ? new HttpResponse(null, { status: 404 })
-          : new HttpResponse(body, { status: 200 });
-      }),
-    );
-    // Jest runs tests as CommonJS without native dynamic import support.
-    const store = new S3ArtifactStore(() =>
-      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
-    );
+  it.each([
+    ['AWS_REGION', { AWS_REGION: 'us-east-1' }],
+    ['AWS_DEFAULT_REGION', { AWS_DEFAULT_REGION: 'us-east-1' }],
+    ['no region', {}],
+  ])(
+    'sends PutObject and GetObject requests to the configured endpoint with %s',
+    async (_, region) => {
+      delete process.env.AWS_REGION;
+      delete process.env.AWS_DEFAULT_REGION;
+      Object.assign(process.env, {
+        MLFLOW_S3_ENDPOINT_URL: 'http://s3.test:4566',
+        AWS_ACCESS_KEY_ID: 'test',
+        AWS_SECRET_ACCESS_KEY: 'test',
+        // Keep a developer's shared AWS config and EC2 instance metadata from supplying a region.
+        AWS_CONFIG_FILE: '/nonexistent/aws-config',
+        AWS_SHARED_CREDENTIALS_FILE: '/nonexistent/aws-credentials',
+        AWS_EC2_METADATA_DISABLED: 'true',
+        ...region,
+      });
+      const objects = new Map<string, string>();
+      server.use(
+        http.put('http://s3.test:4566/my-bucket/*', async ({ request }) => {
+          expect(request.headers.get('authorization')).toMatch(
+            /^AWS4-HMAC-SHA256 Credential=test\/\d+\/us-east-1\/s3\//,
+          );
+          objects.set(new URL(request.url).pathname, await request.text());
+          return new HttpResponse(null, { status: 200 });
+        }),
+        http.get('http://s3.test:4566/my-bucket/*', ({ request }) => {
+          const body = objects.get(new URL(request.url).pathname);
+          return body === undefined
+            ? new HttpResponse(null, { status: 404 })
+            : new HttpResponse(body, { status: 200 });
+        }),
+      );
+      // Jest runs tests as CommonJS without native dynamic import support.
+      const store = new S3ArtifactStore(() =>
+        Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
+      );
 
-    await store.putText(s3Location, 'traces.json', '{"spans":[]}');
+      await store.putText(s3Location, 'traces.json', '{"spans":[]}');
 
-    expect([...objects.keys()]).toEqual([`/my-bucket/${traceDataKey}`]);
-    await expect(store.getText(s3Location, 'traces.json')).resolves.toBe('{"spans":[]}');
-  });
+      expect([...objects.keys()]).toEqual([`/my-bucket/${traceDataKey}`]);
+      await expect(store.getText(s3Location, 'traces.json')).resolves.toBe('{"spans":[]}');
+    },
+  );
 });

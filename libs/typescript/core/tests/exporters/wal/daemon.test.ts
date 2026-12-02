@@ -535,20 +535,22 @@ describe('wal/daemon', () => {
         expect(await readPending()).toHaveLength(0);
       });
 
-      it('tombstones the record without logging the upload error when the spans are ingested', async () => {
+      it('tombstones the record and logs the upload error once when the spans are ingested', async () => {
         const uploadTraceData = jest.fn().mockRejectedValue(new Error('AccessDenied'));
         const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
         const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+        // A tracking URI of its own, since the daemon logs the failure once per tracking URI.
+        const trackingUri = 'http://s3-upload-failure.test:5000';
 
-        await uploadOne(
-          makeRecord({ id: 'row-s3-ingested', otlpSpans }),
-          client,
-          new BatchingWriter(),
-        );
+        for (const id of ['row-s3-ingested-1', 'row-s3-ingested-2']) {
+          await uploadOne(makeRecord({ id, trackingUri, otlpSpans }), client, new BatchingWriter());
+        }
 
-        expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(exportOtlpSpans).toHaveBeenCalledTimes(2);
         expect(await readPending()).toHaveLength(0);
-        expect(readFileSync(getDaemonLogPath(), 'utf8')).not.toContain('AccessDenied');
+        const logContents = readFileSync(getDaemonLogPath(), 'utf8');
+        expect(logContents.split(`"${s3Location}" failed (Error: AccessDenied)`)).toHaveLength(2);
+        expect(logContents).toContain('getTrace and searchTraces cannot return the spans');
       });
 
       it('tombstones the record with the best-effort log when only the upload succeeds', async () => {

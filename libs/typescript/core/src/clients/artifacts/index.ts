@@ -119,4 +119,22 @@ export function formatNoSpanDataMessage(
   return `Trace ${traceId} has no span data: ${artifactFailure}, and ${reason}.`;
 }
 
+/**
+ * Describe a `traces.json` upload failure for a trace whose spans the tracking server stored.
+ * The TypeScript SDK reads spans only from the artifact location, so the failure is reported
+ * once rather than dropped.
+ */
+export function formatTraceDataUploadFailureMessage(
+  traceId: string,
+  artifactLocation: string,
+  uploadError: string,
+): string {
+  return (
+    `Writing trace data for trace ${traceId} to the artifact location "${artifactLocation}" ` +
+    `failed (${uploadError}). The tracking server stored the spans, but the TypeScript SDK ` +
+    'reads spans from the artifact location, so getTrace and searchTraces cannot return the ' +
+    'spans of traces whose upload failed. Further upload failures are not reported.'
+  );
+}
+
 export { ArtifactsClient };
