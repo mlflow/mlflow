@@ -173,7 +173,15 @@ class TracingSession:
             # Chat instances store model in _model attribute
             if model := (self.inputs.get("model") or getattr(self.instance, "_model", None)):
                 self.span.set_attribute(SpanAttributeKey.MODEL, model)
-                self.span.set_attribute(SpanAttributeKey.MODEL_PROVIDER, "gemini")
+                api_client = getattr(self.instance, "_api_client", None)
+                if api_client is None and (modules := getattr(self.instance, "_modules", None)):
+                    api_client = getattr(modules, "_api_client", None)
+                is_vertex = api_client is not None and api_client.vertexai
+                self.span.set_attribute(
+                    SpanAttributeKey.MODEL_PROVIDER, "vertex_ai" if is_vertex else "gemini"
+                )
+                if is_vertex and api_client.location:
+                    self.span.set_attribute(SpanAttributeKey.MODEL_REGION, api_client.location)
         except Exception as e:
             _logger.debug(f"Failed to extract model for span {self.span.name}: {e}", exc_info=True)
 
