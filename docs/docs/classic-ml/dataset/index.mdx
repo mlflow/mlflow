@@ -243,9 +243,9 @@ Dataset source: <DatasetSource object>
 The `profile` and `schema` properties are implementation-specific and may vary depending on the dataset type (PandasDataset, SparkDataset, etc.). Some dataset types may return `None` for these properties.
 :::
 
-### Record audit results for each dataset input
+### Add tags to dataset inputs
 
-Use `mlflow.log_input(..., tags=...)` to record an audit result for a specific dataset split. For example, the training split might pass while the validation split needs review. The results below are illustrative; this example records them without running an audit.
+Use `mlflow.log_input(..., tags=...)` to attach tags to a specific dataset input, such as where the data came from or the result of a quality check. The example below records an audit status for each split: the training split passes, while the validation split needs review.
 
 ```python
 import mlflow
