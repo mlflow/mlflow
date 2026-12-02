@@ -451,7 +451,7 @@ def calculate_cost_by_model_and_token_usage(
     # The 1-hour cache-creation breakdown is only understood by MLflow's builtin cost_per_token;
     # litellm's signature does not accept it, so only pass it to the builtin.
     builtin_cache_kwargs = dict(cache_kwargs)
-    is_regional = bool(model_region and model_region.lower() != "global")
+    is_regional = isinstance(model_region, str) and model_region.lower() not in ("", "global")
     if is_regional:
         builtin_cache_kwargs["vertex_location"] = model_region
     if (above_1hr := usage.get(TokenUsageKey.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR)) is not None:

@@ -398,7 +398,8 @@ def cost_per_token(
         vertex_location: Vertex AI endpoint location. None, an empty string, and ``global``
             (case-insensitive) retain the base price. Every other non-empty string applies
             the model's regional endpoint uplift to all token costs, including multi-region
-            endpoints such as ``eu``. Location names are not validated.
+            endpoints such as ``eu``. Location names are not validated. Non-string values
+            are treated as missing locations.
 
     Returns:
         A tuple of (input_cost, output_cost) in USD, or None if the model is not found.
@@ -491,7 +492,7 @@ def _cost_from_model_info(
 
     multiplier = (
         info.get("regional_endpoint_uplift_multiplier", 1.0)
-        if vertex_location and vertex_location.lower() != "global"
+        if isinstance(vertex_location, str) and vertex_location.lower() not in ("", "global")
         else 1.0
     )
     return input_cost * multiplier, output_cost * multiplier

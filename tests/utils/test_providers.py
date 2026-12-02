@@ -753,7 +753,23 @@ def test_fetch_remote_provider_supports_file_url(tmp_path, monkeypatch):
     assert "test-model" in result
 
 
-@pytest.mark.parametrize("location", [None, "", "global", "GLOBAL", "eu", "europe-west4", "bogus"])
+@pytest.mark.parametrize(
+    "location",
+    [
+        None,
+        "",
+        "global",
+        "GLOBAL",
+        "eu",
+        "europe-west4",
+        "bogus",
+        123,
+        True,
+        1.5,
+        ["eu"],
+        {"region": "eu"},
+    ],
+)
 @pytest.mark.parametrize("multiplier", [None, 1.1])
 def test_cost_per_token_regional_uplift(location, multiplier):
     pricing = {

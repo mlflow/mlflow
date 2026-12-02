@@ -1428,15 +1428,33 @@ def test_trace_decorator_records_numpy_inputs_and_outputs():
     assert span.outputs == {"vector": [0, 1, 2], "score": 0.5}
 
 
-@pytest.mark.parametrize("location", [None, "", "global", "GLOBAL", "eu", "europe-west4", "bogus"])
-def test_builtin_cost_regional_endpoint_uplift(location, monkeypatch):
+@pytest.mark.parametrize(
+    "location",
+    [
+        None,
+        "",
+        "global",
+        "GLOBAL",
+        "eu",
+        "europe-west4",
+        "bogus",
+        123,
+        True,
+        1.5,
+        ["eu"],
+        {"region": "eu"},
+    ],
+)
+@pytest.mark.parametrize("use_litellm", [False, True])
+def test_cost_regional_endpoint_uplift(location, monkeypatch, use_litellm):
     monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
     usage = {"input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 200}
-    with mock.patch.dict("sys.modules", {"litellm": None}):
+    with mock.patch.dict("sys.modules", {} if use_litellm else {"litellm": None}):
         base = calculate_cost_by_model_and_token_usage("gemini-3.5-flash", usage, "vertex_ai")
         result = calculate_cost_by_model_and_token_usage(
             "gemini-3.5-flash", usage, "vertex_ai", model_region=location
         )
+    assert base is not None
     multiplier = 1.1 if location in ("eu", "europe-west4", "bogus") else 1.0
     assert result == pytest.approx({key: value * multiplier for key, value in base.items()})
 

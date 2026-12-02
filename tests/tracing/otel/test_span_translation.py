@@ -1267,8 +1267,9 @@ def test_claude_code_translator_skips_redacted_tool_output_event():
     assert SpanAttributeKey.OUTPUTS not in attributes
 
 
-@pytest.mark.parametrize("location", ["global", "eu"])
-def test_translate_cost_with_regional_endpoint(location, monkeypatch):
+@pytest.mark.parametrize("location", ["global", "eu", 123, True, 1.5, ["eu"], {"region": "eu"}])
+@pytest.mark.parametrize("use_litellm", [False, True])
+def test_translate_cost_with_regional_endpoint(location, monkeypatch, use_litellm):
     monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
     span = mock.Mock(spec=Span)
     span.to_dict.return_value = {
@@ -1280,7 +1281,7 @@ def test_translate_cost_with_regional_endpoint(location, monkeypatch):
             SpanAttributeKey.CHAT_USAGE: json.dumps({"input_tokens": 1000, "output_tokens": 500}),
         }
     }
-    with mock.patch.dict("sys.modules", {"litellm": None}):
+    with mock.patch.dict("sys.modules", {} if use_litellm else {"litellm": None}):
         result = translate_span_when_storing(span)
         cost = json.loads(result["attributes"][SpanAttributeKey.LLM_COST])
         span.to_dict.return_value["attributes"].pop(SpanAttributeKey.LLM_COST)
