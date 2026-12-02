@@ -1,3 +1,4 @@
+import dataclasses
 from unittest.mock import MagicMock, patch
 
 import fastapi
@@ -642,6 +643,27 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     assert root_span.status.status_code == SpanStatusCode.ERROR
     assert len(root_span.events) == 1
     assert root_span.events[0].name == "exception"
+
+
+def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
+    policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
+    store = _make_store(policies=[policy])
+    endpoint_config = dataclasses.replace(_make_endpoint_config(), exclude_content=True)
+
+    tracker = get_budget_tracker()
+    tracker.refresh_policies([policy])
+    tracker.record_cost(20.0)
+
+    with pytest.raises(fastapi.HTTPException, match="Request rejected"):
+        check_budget_limit(store, endpoint_config)
+
+    # Every trace of a content-excluded endpoint carries the flag, rejections included
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    [root_span] = trace.data.spans
+    assert root_span.status.status_code == SpanStatusCode.ERROR
+    [event] = root_span.events
+    assert event.attributes["exception.type"] == "HTTPException"
 
 
 def test_check_budget_limit_no_trace_without_experiment_id():
