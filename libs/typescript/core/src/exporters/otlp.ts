@@ -13,9 +13,11 @@ import { withoutRemoteParent } from '../core/utils';
  * primitive such as `setOutputs(2)` would otherwise read back as `"2"`. Quoted
  * strings are decoded for every attribute, but numbers, booleans, and null only
  * for attributes that MLflow JSON-encoded, so raw OTel string attributes such as
- * `'12345'` keep their type. Objects and arrays stay JSON strings, integers
- * outside the safe integer range stay strings so they are not wrapped as int64,
- * and values that are not valid JSON are sent as-is.
+ * `'12345'` keep their type. Objects and arrays stay JSON strings, as do strings
+ * whose content is itself a JSON string, object, or array (the server would strip
+ * a second layer from those, so `setOutputs('{"a":1}')` would read back as an
+ * object). Integers outside the safe integer range stay strings so they are not
+ * wrapped as int64, and values that are not valid JSON are sent as-is.
  */
 function decodeMlflowSpanAttributes(span: OTelReadableSpan): Record<string, unknown> {
   const decoded: Record<string, unknown> = {};
@@ -38,12 +40,25 @@ function decodePrimitive(value: string): unknown {
   } catch {
     return value;
   }
+  if (typeof parsed === 'string') {
+    return holdsJsonStringObjectOrArray(parsed) ? value : parsed;
+  }
   // OTLP encodes integers as int64, so integers beyond the safe range would be
   // silently wrapped. Keep them as strings instead.
   if (typeof parsed === 'number' && Number.isInteger(parsed) && !Number.isSafeInteger(parsed)) {
     return value;
   }
   return parsed == null || typeof parsed !== 'object' ? parsed : value;
+}
+
+// Mirrors the check in the server's `strip_otlp_double_encoding`.
+function holdsJsonStringObjectOrArray(value: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'string' || (parsed != null && typeof parsed === 'object');
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -125,6 +125,25 @@ describe('exporters/otlp', () => {
       expect(Buffer.from(bytes as Uint8Array).includes(Buffer.from('otlp-test-span'))).toBe(true);
     });
 
+    it.each([
+      ['a JSON object', '{"answer":42}'],
+      ['a JSON array', '[1,2]'],
+      ['a JSON string', '"quoted"'],
+    ])('keeps a string output holding %s JSON-encoded', (_name, output) => {
+      const serializeSpy = jest.spyOn(ProtobufTraceSerializer, 'serializeRequest');
+      const span = new BasicTracerProvider().getTracer('otlp-test').startSpan('otlp-test-span');
+      const mlflowSpan = createMlflowSpan(span, 'tr-otlp', SpanType.LLM) as LiveSpan;
+      mlflowSpan.setOutputs(output);
+      mlflowSpan.setInputs('42');
+      span.end();
+
+      serializeSpansToOtlpBytes([span as unknown as OTelReadableSpan], 'http://localhost:5000');
+
+      const [serialized] = serializeSpy.mock.calls[0][0];
+      expect(serialized.attributes['mlflow.spanOutputs']).toBe(JSON.stringify(output));
+      expect(serialized.attributes['mlflow.spanInputs']).toBe('42');
+    });
+
     it('does not serialize spans for Databricks tracking URIs', () => {
       const serializeSpy = jest.spyOn(ProtobufTraceSerializer, 'serializeRequest');
 
