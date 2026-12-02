@@ -44,8 +44,10 @@ _logger = logging.getLogger(__name__)
 # ``_CORE_PROVIDER_ENV_VARS``. LiteLLM's Azure route reads ``AZURE_OPENAI_API_KEY`` ahead of
 # ``AZURE_API_KEY``, and falls back to ``AZURE_AD_TOKEN`` when no key is set. When LiteLLM
 # passes no credential at all, the OpenAI SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``.
+# LiteLLM's Gemini route reads ``GOOGLE_API_KEY`` ahead of ``GEMINI_API_KEY``.
 _LITELLM_CREDENTIAL_ALIAS_ENV_VARS = {
     "azure": ["AZURE_OPENAI_API_KEY", "AZURE_AD_TOKEN", "AZURE_OPENAI_AD_TOKEN"],
+    "gemini": ["GOOGLE_API_KEY"],
 }
 
 

@@ -27,7 +27,14 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
             },
         ),
         ("anthropic", {"api_key": "test-key"}, {}, {"ANTHROPIC_API_KEY": "test-key"}),
-        ("gemini", {"api_key": "test-key"}, {}, {"GEMINI_API_KEY": "test-key"}),
+        (
+            "gemini",
+            {"api_key": "test-key"},
+            {},
+            # LiteLLM reads GOOGLE_API_KEY ahead of GEMINI_API_KEY, so it is blanked to keep the
+            # server's own GOOGLE_API_KEY from overriding the secret's key.
+            {"GEMINI_API_KEY": "test-key", "GOOGLE_API_KEY": ""},
+        ),
         (
             "azure",
             {"api_key": "test-key"},
