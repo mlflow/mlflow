@@ -1487,9 +1487,18 @@ def _queue_trace_ids(experiment_id: str, queue_id: str) -> tuple[list[str], int]
 
 
 def _trace_inputs(trace: Trace) -> Any:
-    inputs = json.loads(trace.data.request or "{}")
-    # A trace stored in Unity Catalog comes back with its inputs JSON-encoded twice.
-    if isinstance(inputs, str):
+    request = trace.data.request or "{}"
+    try:
+        inputs = json.loads(request)
+    except ValueError:
+        # Keep the raw request rather than fail the whole sync over one trace.
+        return request
+    # A trace stored in Unity Catalog comes back with its inputs JSON-encoded twice. Elsewhere,
+    # a string is the trace's real input, even when it looks like JSON.
+    if isinstance(inputs, str) and trace.info.trace_location.type in (
+        TraceLocationType.UC_SCHEMA,
+        TraceLocationType.UC_TABLE_PREFIX,
+    ):
         try:
             inputs = json.loads(inputs)
         except ValueError:

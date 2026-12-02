@@ -1456,11 +1456,14 @@ def test_migrate_labeling_session_surfaces_server_error_codes(status_code, error
 _GET_DATASET = "mlflow.genai.databricks.review_queues.api.get_dataset"
 
 
-def _synced_trace(request, *, tags=None, metadata=None, assessments=()):
+def _synced_trace(request, *, location=None, tags=None, metadata=None, assessments=()):
     return mock.Mock(
         data=mock.Mock(request=request),
         info=mock.Mock(
-            trace_metadata=metadata or {}, tags=tags or {}, assessments=list(assessments)
+            trace_location=location or TraceLocation.from_experiment_id("1"),
+            trace_metadata=metadata or {},
+            tags=tags or {},
+            assessments=list(assessments),
         ),
     )
 
@@ -1555,17 +1558,26 @@ def test_sync_review_queue_to_dataset_skips_traces_it_cant_find(caplog):
     assert "Trace 'tr-1' in review queue 'rq1' wasn't found." in caplog.text
 
 
+_UC_LOCATION = TraceLocation.from_databricks_uc_table_prefix("main", "traces", "pfx")
+
+
 @pytest.mark.parametrize(
-    ("request_json", "inputs"),
+    ("request_json", "location", "inputs"),
     [
-        ('{"question": "hi"}', {"question": "hi"}),
+        ('{"question": "hi"}', None, {"question": "hi"}),
         # How a trace stored in Unity Catalog comes back.
-        ('"{\\"question\\": \\"hi\\"}"', {"question": "hi"}),
-        ('"just text"', "just text"),
+        ('"{\\"question\\": \\"hi\\"}"', _UC_LOCATION, {"question": "hi"}),
+        ('"just text"', _UC_LOCATION, "just text"),
+        # Outside Unity Catalog, a string input stays a string even when it looks like JSON.
+        ('"{\\"question\\": \\"hi\\"}"', None, '{"question": "hi"}'),
+        ('"just text"', None, "just text"),
+        # A request that isn't JSON is kept as it is, rather than failing the sync.
+        ("not json", None, "not json"),
+        ("not json", _UC_LOCATION, "not json"),
     ],
 )
-def test_sync_review_queue_to_dataset_decodes_inputs(request_json, inputs):
-    trace = _synced_trace(request_json)
+def test_sync_review_queue_to_dataset_decodes_inputs(request_json, location, inputs):
+    trace = _synced_trace(request_json, location=location)
     with (
         mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
         mock.patch(_FETCH_TRACE, return_value=trace),
