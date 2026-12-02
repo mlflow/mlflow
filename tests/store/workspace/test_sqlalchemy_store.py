@@ -799,7 +799,7 @@ def _workspace_association_ids(suffix):
     return [
         f"{entity_type}-{side}-{suffix}"
         for entity_type in _WORKSPACE_ASSOCIATION_TYPES
-        for side in ("source", "destination")
+        for side in ("src", "dst")
     ]
 
 
@@ -910,14 +910,14 @@ def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
     for entity_type, entity_id in entity_ids.items():
         session.add_all([
             SqlEntityAssociation(
-                association_id=f"{entity_type}-source-{suffix}",
+                association_id=f"{entity_type}-src-{suffix}",
                 source_type=entity_type,
                 source_id=entity_id,
                 destination_type=EntityAssociationType.PROMPT_VERSION,
                 destination_id="linked-prompt/1",
             ),
             SqlEntityAssociation(
-                association_id=f"{entity_type}-destination-{suffix}",
+                association_id=f"{entity_type}-dst-{suffix}",
                 source_type=EntityAssociationType.PROMPT_VERSION,
                 source_id="linked-prompt/1",
                 destination_type=entity_type,

@@ -322,7 +322,10 @@ class SqlAlchemyStore(AbstractStore):
             SqlEvaluationDataset.workspace == workspace_name
         )
 
-        input_filter = sa.or_(
+        # Each arm is deleted in its own statement. OR-ing them into one DELETE prevents MySQL
+        # from using an index, so it scans the whole table and, under REPEATABLE READ, locks
+        # every row and gap (blocking other workspaces' writes) until the transaction commits.
+        input_filters = [
             sa.and_(SqlInput.source_type == "DATASET", SqlInput.source_id.in_(dataset_ids)),
             sa.and_(
                 SqlInput.source_type.in_(["RUN_INPUT", "RUN_OUTPUT"]),
@@ -333,11 +336,12 @@ class SqlAlchemyStore(AbstractStore):
                 SqlInput.destination_type.in_(["MODEL_INPUT", "MODEL_OUTPUT"]),
                 SqlInput.destination_id.in_(model_ids),
             ),
-        )
-        session.query(SqlInputTag).filter(
-            SqlInputTag.input_uuid.in_(sa.select(SqlInput.input_uuid).where(input_filter))
-        ).delete(synchronize_session=False)
-        session.query(SqlInput).filter(input_filter).delete(synchronize_session=False)
+        ]
+        for input_filter in input_filters:
+            session.query(SqlInputTag).filter(
+                SqlInputTag.input_uuid.in_(sa.select(SqlInput.input_uuid).where(input_filter))
+            ).delete(synchronize_session=False)
+            session.query(SqlInput).filter(input_filter).delete(synchronize_session=False)
 
         # entity_associations stores experiment ids as strings.
         experiment_id_strings = sa.select(
@@ -350,21 +354,14 @@ class SqlAlchemyStore(AbstractStore):
             EntityAssociationType.TRACE: trace_ids,
             EntityAssociationType.EVALUATION_DATASET: evaluation_dataset_ids,
         }
-        session.query(SqlEntityAssociation).filter(
-            sa.or_(
-                *(
-                    sa.and_(entity_type_col == entity_type, entity_id_col.in_(ids))
-                    for entity_type, ids in entity_ids.items()
-                    for entity_type_col, entity_id_col in (
-                        (SqlEntityAssociation.source_type, SqlEntityAssociation.source_id),
-                        (
-                            SqlEntityAssociation.destination_type,
-                            SqlEntityAssociation.destination_id,
-                        ),
-                    )
-                )
-            )
-        ).delete(synchronize_session=False)
+        for entity_type, ids in entity_ids.items():
+            for entity_type_col, entity_id_col in (
+                (SqlEntityAssociation.source_type, SqlEntityAssociation.source_id),
+                (SqlEntityAssociation.destination_type, SqlEntityAssociation.destination_id),
+            ):
+                session.query(SqlEntityAssociation).filter(
+                    entity_type_col == entity_type, entity_id_col.in_(ids)
+                ).delete(synchronize_session=False)
 
     @staticmethod
     def _delete_workspace_rollups(session, workspace_name: str) -> None:
