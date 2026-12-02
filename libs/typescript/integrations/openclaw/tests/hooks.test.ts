@@ -32,6 +32,7 @@ type Handler = (event: unknown, ctx: unknown) => void;
 const PARENT = 'agent:main:main';
 const CHILD = 'agent:main:subagent:1f0e';
 const OTHER_CHILD = 'agent:main:subagent:2a9c';
+const GRANDCHILD = 'agent:main:subagent:3b7d';
 
 function createService(): {
   handlers: Map<string, Handler>;
@@ -104,10 +105,14 @@ describe('subagent hooks', () => {
     );
   }
 
-  function end(event: Record<string, unknown>, childSessionKey = CHILD): void {
+  function end(
+    event: Record<string, unknown>,
+    childSessionKey = CHILD,
+    requesterSessionKey = PARENT,
+  ): void {
     handlers.get('subagent_ended')!(
       { targetSessionKey: childSessionKey, targetKind: 'subagent', ...event },
-      { runId: 'run-1', childSessionKey, requesterSessionKey: PARENT },
+      { runId: 'run-1', childSessionKey, requesterSessionKey },
     );
   }
 
@@ -238,8 +243,8 @@ describe('subagent hooks', () => {
     expect(subagentSpans()[0].span.end).not.toHaveBeenCalled();
   });
 
-  function endTurn(): void {
-    handlers.get('agent_end')!({ success: true, messages: [] }, { sessionKey: PARENT });
+  function endTurn(sessionKey = PARENT): void {
+    handlers.get('agent_end')!({ success: true, messages: [] }, { sessionKey });
   }
 
   // Only a started service runs the sweep that would close a waiting trace.
@@ -440,6 +445,37 @@ describe('subagent hooks', () => {
         childActivity();
       }
       await settle();
+      expect(root.end).not.toHaveBeenCalled();
+
+      end(ok);
+      await settle();
+      expect(subagentSpans()[0].span.setOutputs).toHaveBeenCalledWith(ok);
+      expect(root.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the parent trace open while a nested subagent is still active', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      // The subagent spawns its own subagent and yields.
+      childActivity();
+      spawn(GRANDCHILD, CHILD);
+      endTurn(CHILD);
+      await settle();
+
+      const [root, childRoot] = rootSpans();
+      for (let minute = 1; minute <= 7; minute++) {
+        jest.advanceTimersByTime(60 * 1000);
+        handlers.get('llm_input')!({ prompt: 'work' }, { sessionKey: GRANDCHILD });
+      }
+      await settle();
+      expect(childRoot.end).not.toHaveBeenCalled();
+      expect(root.end).not.toHaveBeenCalled();
+
+      end(ok, GRANDCHILD, CHILD);
+      await settle();
+      expect(childRoot.end).toHaveBeenCalledTimes(1);
       expect(root.end).not.toHaveBeenCalled();
 
       end(ok);

@@ -432,14 +432,24 @@ export function createMLflowService(
   }
 
   // A subagent's own turn runs under its child session key. While that turn is
-  // active the parent keeps waiting. The sweep force-closes an idle child turn,
-  // so the parent stops waiting at about the same time.
+  // active, or waits on subagents of its own, the parent keeps waiting. The
+  // sweep force-closes an idle child turn, so the parent stops waiting at about
+  // the same time.
   function lastWaitingActivityMs(trace: ActiveTrace): number {
     let latest = trace.lastActivityMs;
     for (const [childSessionKey, pending] of trace.pendingSubagents) {
-      const child = pending.mode === 'run' ? activeTraces.get(childSessionKey) : undefined;
-      if (child && child.lastActivityMs > latest) {
-        latest = child.lastActivityMs;
+      if (pending.mode !== 'run') {
+        continue;
+      }
+      const active = activeTraces.get(childSessionKey);
+      if (active) {
+        latest = Math.max(latest, active.lastActivityMs);
+      }
+      // The child may itself be waiting on its own subagents.
+      for (const [waiting, sessionKey] of waitingTraces) {
+        if (sessionKey === childSessionKey) {
+          latest = Math.max(latest, lastWaitingActivityMs(waiting));
+        }
       }
     }
     return latest;
