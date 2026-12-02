@@ -198,6 +198,7 @@ def retrieval_trace():
 def test_non_llm_context_scorers_use_expected_retrieved_context(
     retrieval_trace, scorer_name, expected_context, expected_value, expected_score
 ):
+    pytest.importorskip("rapidfuzz")
     result = get_scorer(scorer_name)(
         trace=retrieval_trace,
         expectations={"expected_retrieved_context": [{"content": expected_context}]},
@@ -212,6 +213,7 @@ def test_non_llm_context_scorers_use_expected_retrieved_context(
     "scorer_name", ["NonLLMContextRecall", "NonLLMContextPrecisionWithReference"]
 )
 def test_non_llm_context_scorers_require_expected_retrieved_context(retrieval_trace, scorer_name):
+    pytest.importorskip("rapidfuzz")
     result = get_scorer(scorer_name)(trace=retrieval_trace)
 
     assert result.value is None
