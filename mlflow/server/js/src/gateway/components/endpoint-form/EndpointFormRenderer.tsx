@@ -224,13 +224,9 @@ export const EndpointFormRenderer = ({
             >
               <Controller
                 control={form.control}
-                name="usageTracking"
+                name="tracingMode"
                 render={({ field }) => (
-                  <UsageTrackingConfigurator
-                    value={field.value}
-                    onChange={field.onChange}
-                    componentId="mlflow.gateway.create-endpoint.usage-tracking"
-                  />
+                  <UsageTrackingConfigurator mode={field.value} onChange={field.onChange} disabled={isSubmitting} />
                 )}
               />
             </LongFormSection>

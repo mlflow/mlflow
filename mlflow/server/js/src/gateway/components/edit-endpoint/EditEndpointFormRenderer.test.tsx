@@ -6,6 +6,8 @@ import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.
 import { EditEndpointFormRenderer } from './EditEndpointFormRenderer';
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import type { Endpoint } from '../../types';
+import type { UsageTrackingMode } from '../../utils/gatewayUtils';
+import userEvent from '@testing-library/user-event';
 
 jest.mock('./TrafficSplitConfigurator', () => ({ TrafficSplitConfigurator: () => null }));
 jest.mock('./FallbackModelsConfigurator', () => ({ FallbackModelsConfigurator: () => null }));
@@ -43,19 +45,24 @@ const TestHarness = ({
   trafficSplitModels = [],
   fallbackModels = [],
   hasChanges = false,
+  tracingMode = 'off',
+  tracingModeErrorMessage = null,
+  onTracingModeUpdate = jest.fn(async () => {}),
 }: {
   experimentId: string;
   initialEntry: string;
   trafficSplitModels?: EditEndpointFormData['trafficSplitModels'];
   fallbackModels?: EditEndpointFormData['fallbackModels'];
   hasChanges?: boolean;
+  tracingMode?: UsageTrackingMode;
+  tracingModeErrorMessage?: string | null;
+  onTracingModeUpdate?: (mode: UsageTrackingMode) => Promise<void>;
 }) => {
   const form = useForm<EditEndpointFormData>({
     defaultValues: {
       name: endpoint.name,
       trafficSplitModels,
       fallbackModels,
-      usageTracking: Boolean(experimentId),
       experimentId,
     },
   });
@@ -76,7 +83,9 @@ const TestHarness = ({
         onSubmit={jest.fn(async () => {})}
         onCancel={jest.fn()}
         onNameUpdate={jest.fn(async () => {})}
-        onUsageTrackingUpdate={jest.fn(async () => {})}
+        tracingMode={tracingMode}
+        tracingModeErrorMessage={tracingModeErrorMessage}
+        onTracingModeUpdate={onTracingModeUpdate}
       />
     </MemoryRouter>
   );
@@ -111,6 +120,32 @@ describe('EditEndpointFormRenderer', () => {
   test('disables Guardrails tab when experiment id is missing', () => {
     renderWithDesignSystem(<TestHarness experimentId="" initialEntry="/?tab=overview" />);
     expect(screen.getByRole('tab', { name: 'Guardrails' })).toBeDisabled();
+  });
+
+  test('sidebar shows the given tracing mode and reports a newly selected one', async () => {
+    const onTracingModeUpdate = jest.fn(async (_mode: UsageTrackingMode) => {});
+    renderWithDesignSystem(
+      <TestHarness
+        experimentId="1"
+        initialEntry="/?tab=overview"
+        tracingMode="metadata_only"
+        onTracingModeUpdate={onTracingModeUpdate}
+      />,
+    );
+
+    const select = screen.getByRole('combobox', { name: /Usage tracking/ });
+    expect(select).toHaveTextContent('Redact message content');
+
+    await userEvent.click(select);
+    await userEvent.click(await screen.findByRole('option', { name: 'Full' }));
+    expect(onTracingModeUpdate).toHaveBeenCalledWith('full');
+  });
+
+  test('sidebar shows a failed tracing mode change next to the control', () => {
+    renderWithDesignSystem(
+      <TestHarness experimentId="1" initialEntry="/?tab=overview" tracingModeErrorMessage="Update failed" />,
+    );
+    expect(screen.getByText('Update failed')).toBeInTheDocument();
   });
 
   test('keeps Guardrails tab enabled when requested directly in URL', () => {

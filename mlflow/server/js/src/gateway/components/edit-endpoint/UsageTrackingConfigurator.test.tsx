@@ -2,40 +2,68 @@ import { describe, test, expect, jest } from '@jest/globals';
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { renderWithDesignSystem, screen } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
-import { UsageTrackingConfigurator } from './UsageTrackingConfigurator';
+import { UsageTrackingConfigurator, UsageTrackingModeSelect } from './UsageTrackingConfigurator';
 
 describe('UsageTrackingConfigurator', () => {
-  test('renders toggle in off state by default', () => {
-    const onChange = jest.fn();
+  test('labels the radio group for assistive technology', () => {
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="full" onChange={jest.fn()} />);
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value={false} onChange={onChange} />);
-
-    expect(screen.getByText('Enable usage tracking')).toBeInTheDocument();
-    expect(screen.getByRole('switch')).not.toBeChecked();
+    expect(screen.getByRole('radiogroup', { name: 'Usage tracking' })).toBeInTheDocument();
   });
 
-  test('renders toggle in on state when value is true', () => {
+  test('renders all three mode options with descriptions', () => {
     const onChange = jest.fn();
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value onChange={onChange} />);
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="off" onChange={onChange} />);
 
-    expect(screen.getByRole('switch')).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Off/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Redact message content/ })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Full/ })).not.toBeChecked();
+    expect(screen.getByText(/prompts, messages, and model responses are redacted/i)).toBeInTheDocument();
+    expect(screen.getByText(/complete request and response content/i)).toBeInTheDocument();
   });
 
-  test('calls onChange when toggle is clicked', async () => {
+  test('reflects the selected mode', () => {
     const onChange = jest.fn();
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value={false} onChange={onChange} />);
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="metadata_only" onChange={onChange} />);
 
-    await userEvent.click(screen.getByRole('switch'));
-    expect(onChange).toHaveBeenCalledWith(true);
+    expect(screen.getByRole('radio', { name: /^Redact message content/ })).toBeChecked();
   });
 
-  test('displays description text', () => {
+  test('calls onChange with the selected mode', async () => {
     const onChange = jest.fn();
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value={false} onChange={onChange} />);
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="off" onChange={onChange} />);
 
-    expect(screen.getByText(/all requests to this endpoint will be logged as traces/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: /^Redact message content/ }));
+    expect(onChange).toHaveBeenCalledWith('metadata_only');
+
+    await userEvent.click(screen.getByRole('radio', { name: /^Full/ }));
+    expect(onChange).toHaveBeenCalledWith('full');
+  });
+
+  test('selects an option when its description is clicked', async () => {
+    const onChange = jest.fn();
+
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="full" onChange={onChange} />);
+
+    await userEvent.click(screen.getByText(/prompts, messages, and model responses are redacted/i));
+    expect(onChange).toHaveBeenCalledWith('metadata_only');
+  });
+
+  test('the select variant reports only the chosen mode', async () => {
+    const onChange = jest.fn();
+
+    renderWithDesignSystem(<UsageTrackingModeSelect mode="full" onChange={onChange} />);
+
+    const select = screen.getByRole('combobox', { name: /Usage tracking/ });
+    expect(select).toHaveTextContent('Full');
+    expect(screen.queryByText(/complete request and response content/i)).not.toBeInTheDocument();
+
+    await userEvent.click(select);
+    await userEvent.click(await screen.findByRole('option', { name: 'Redact message content' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('metadata_only');
   });
 });

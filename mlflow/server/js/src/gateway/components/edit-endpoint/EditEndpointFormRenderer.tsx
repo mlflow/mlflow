@@ -2,10 +2,10 @@ import { Link, useSearchParams } from '../../../common/utils/RoutingUtils';
 import {
   Alert,
   Breadcrumb,
+  FormUI,
   Button,
   InfoTooltip,
   Spinner,
-  Switch,
   Tabs,
   Tooltip,
   Typography,
@@ -28,9 +28,10 @@ import { CodingAgentStarterCard, StarterCodeCard } from './StarterCodeCard';
 import { CODING_AGENT_TAG_KEY, VALID_CODING_AGENTS } from '../../hooks/useCreateEndpointForm';
 import type { CodingAgentType } from '../../types';
 import { EditableEndpointName } from './EditableEndpointName';
+import { UsageTrackingModeSelect } from './UsageTrackingConfigurator';
 import { GatewayUsageSection } from './GatewayUsageSection';
 import type { Endpoint, EndpointModelMapping } from '../../types';
-import { hasMixedTypeSafeProviders } from '../../utils/gatewayUtils';
+import { hasMixedTypeSafeProviders, type UsageTrackingMode } from '../../utils/gatewayUtils';
 import { getGatewayFeatureFilterOption } from '../../utils/gatewayFeatures';
 import { GuardrailsTabContent } from '../guardrails/GuardrailsTabContent';
 import { TracesV3Logs } from '../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs';
@@ -112,7 +113,9 @@ export interface EditEndpointFormRendererProps {
   onSubmit: (values: EditEndpointFormData) => Promise<void>;
   onCancel: () => void;
   onNameUpdate: (newName: string) => Promise<void>;
-  onUsageTrackingUpdate: (enabled: boolean) => Promise<void>;
+  tracingMode: UsageTrackingMode;
+  tracingModeErrorMessage?: string | null;
+  onTracingModeUpdate: (mode: UsageTrackingMode) => Promise<void>;
 }
 
 export const EditEndpointFormRenderer = ({
@@ -129,7 +132,9 @@ export const EditEndpointFormRenderer = ({
   onSubmit,
   onCancel,
   onNameUpdate,
-  onUsageTrackingUpdate,
+  tracingMode,
+  tracingModeErrorMessage,
+  onTracingModeUpdate,
 }: EditEndpointFormRendererProps) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -559,40 +564,24 @@ export const EditEndpointFormRenderer = ({
                       <Typography.Text bold color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
                         <FormattedMessage
                           defaultMessage="Usage tracking"
-                          description="Label for usage tracking toggle in sidebar"
+                          description="Label for usage tracking control in sidebar"
                         />
                       </Typography.Text>
                       <InfoTooltip
                         componentId="mlflow.gateway.edit-endpoint.usage-tracking-info"
                         content={intl.formatMessage({
                           defaultMessage:
-                            'When enabled, all requests to this endpoint will be logged as traces. This allows you to monitor usage, debug issues, and analyze performance.',
-                          description: 'Tooltip explaining what usage tracking does',
+                            'Controls whether requests to this endpoint are logged as traces, and whether those traces include prompts, messages, and model responses or only usage metadata such as token consumption, latency, and status. Changes apply to requests made afterwards; existing traces are not modified.',
+                          description: 'Tooltip explaining the usage tracking modes',
                         })}
                       />
                     </div>
-                    <Controller
-                      control={form.control}
-                      name="usageTracking"
-                      render={({ field }) => (
-                        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
-                          <Switch
-                            componentId="mlflow.gateway.edit-endpoint.usage-tracking.toggle"
-                            checked={field.value}
-                            onChange={(checked) => void onUsageTrackingUpdate(checked)}
-                            disabled={isSubmitting}
-                            aria-label="Enable usage tracking"
-                          />
-                          <Typography.Text css={{ fontSize: theme.typography.fontSizeSm }}>
-                            {field.value ? (
-                              <FormattedMessage defaultMessage="On" description="Usage tracking enabled state" />
-                            ) : (
-                              <FormattedMessage defaultMessage="Off" description="Usage tracking disabled state" />
-                            )}
-                          </Typography.Text>
-                        </div>
-                      )}
+                    <UsageTrackingModeSelect
+                      mode={tracingMode}
+                      onChange={(mode) => void onTracingModeUpdate(mode)}
+                      disabled={isSubmitting}
                     />
+                    {tracingModeErrorMessage && <FormUI.Message type="error" message={tracingModeErrorMessage} />}
                   </div>
                 </div>
               </LongFormSummary>

@@ -5,15 +5,21 @@ import { FormProvider } from 'react-hook-form';
 import { useEditEndpointForm, getReadableErrorMessage } from '../hooks/useEditEndpointForm';
 import { EditEndpointFormRenderer } from '../components/edit-endpoint/EditEndpointFormRenderer';
 
+// Remounted per endpoint, so per-endpoint state (e.g. a pending tracing-mode change or its
+// error) never carries over to another endpoint.
 const EndpointPage = () => {
   const { endpointId } = useParams<{ endpointId: string }>();
+  return <EndpointPageContent key={endpointId} endpointId={endpointId ?? ''} />;
+};
 
+const EndpointPageContent = ({ endpointId }: { endpointId: string }) => {
   const {
     form,
     isLoadingEndpoint,
     isSubmitting,
     loadError,
     mutationError,
+    tracingModeError,
     endpoint,
     existingEndpoints,
     isFormComplete,
@@ -21,8 +27,9 @@ const EndpointPage = () => {
     handleSubmit,
     handleCancel,
     handleNameUpdate,
-    handleUsageTrackingUpdate,
-  } = useEditEndpointForm(endpointId ?? '');
+    tracingMode,
+    handleTracingModeUpdate,
+  } = useEditEndpointForm(endpointId);
 
   return (
     <FormProvider {...form}>
@@ -40,7 +47,12 @@ const EndpointPage = () => {
         onSubmit={handleSubmit}
         onCancel={handleCancel}
         onNameUpdate={handleNameUpdate}
-        onUsageTrackingUpdate={handleUsageTrackingUpdate}
+        tracingMode={tracingMode}
+        tracingModeErrorMessage={getReadableErrorMessage(tracingModeError, {
+          entityType: 'endpoint',
+          action: 'updating',
+        })}
+        onTracingModeUpdate={handleTracingModeUpdate}
       />
     </FormProvider>
   );

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { GatewayApi } from '../api';
+import { GatewayQueryKeys } from './queryKeys';
 import type { SetEndpointTagRequest } from '../types';
 
 export const useSetEndpointTagMutation = () => {
@@ -8,7 +9,7 @@ export const useSetEndpointTagMutation = () => {
   return useMutation({
     mutationFn: (request: SetEndpointTagRequest) => GatewayApi.setEndpointTag(request),
     onSuccess: () => {
-      queryClient.invalidateQueries(['gateway_endpoints']);
+      queryClient.invalidateQueries(GatewayQueryKeys.endpoints);
     },
   });
 };

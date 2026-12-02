@@ -74,3 +74,32 @@ export const generateCopyName = (originalName: string, existingNames: string[]):
   }
   return candidate;
 };
+
+/**
+ * The three valid tracing states for an endpoint, combining the `usage_tracking`
+ * and `exclude_content` flags ("exclude content without tracking" is meaningless):
+ * - 'off': no traces are logged
+ * - 'metadata_only': traces are logged without request/response content
+ * - 'full': traces are logged with complete request/response content
+ */
+export const USAGE_TRACKING_MODES = ['off', 'metadata_only', 'full'] as const;
+export type UsageTrackingMode = (typeof USAGE_TRACKING_MODES)[number];
+
+/** Inverse of {@link getEndpointUsageTrackingMode}: the endpoint flags to persist for a mode. */
+export const getUsageTrackingFlags = (
+  mode: UsageTrackingMode,
+): { usageTracking: boolean; excludeContent: boolean } => ({
+  usageTracking: mode !== 'off',
+  excludeContent: mode === 'metadata_only',
+});
+
+/** The tracing mode an endpoint is stored with (missing flags read as off, as elsewhere in the UI). */
+export const getEndpointUsageTrackingMode = ({
+  usage_tracking,
+  exclude_content,
+}: Pick<Endpoint, 'usage_tracking' | 'exclude_content'>): UsageTrackingMode => {
+  if (!usage_tracking) {
+    return 'off';
+  }
+  return exclude_content ? 'metadata_only' : 'full';
+};

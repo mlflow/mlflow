@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react';
 import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { GatewayApi } from '../api';
+import { GatewayQueryKeys } from './queryKeys';
 import type { Endpoint, GatewayEndpointModelConfig, ListEndpointsResponse } from '../types';
-import { generateCopyName } from '../utils/gatewayUtils';
+import { generateCopyName, getEndpointUsageTrackingMode, getUsageTrackingFlags } from '../utils/gatewayUtils';
 
 interface DuplicateResult {
   sourceEndpointId: string;
@@ -34,11 +35,16 @@ export const useDuplicateEndpoints = () => {
               fallback_order: m.fallback_order,
             }));
 
+            const tracingFlags = getUsageTrackingFlags(getEndpointUsageTrackingMode(endpoint));
             const response = await GatewayApi.createEndpoint({
               name: copyName,
               model_configs: modelConfigs,
               routing_strategy: endpoint.routing_strategy,
               fallback_config: endpoint.fallback_config,
+              // Copy the tracing mode (off, redacting, or full), so e.g. a copy of a redacting
+              // endpoint doesn't log full content; each copy still gets its own experiment.
+              usage_tracking: tracingFlags.usageTracking,
+              ...(tracingFlags.excludeContent && { exclude_content: true }),
             });
 
             return {
@@ -49,7 +55,7 @@ export const useDuplicateEndpoints = () => {
         );
 
         // Optimistically insert each copy right after its original in the cache
-        queryClient.setQueriesData<ListEndpointsResponse>(['gateway_endpoints'], (old) => {
+        queryClient.setQueriesData<ListEndpointsResponse>(GatewayQueryKeys.endpoints, (old) => {
           if (!old) return old;
           const newEndpoints: Endpoint[] = [];
           for (const ep of old.endpoints) {
@@ -64,7 +70,7 @@ export const useDuplicateEndpoints = () => {
       } catch (err) {
         setError(err as Error);
         // Still refetch on error so partial successes are visible
-        queryClient.invalidateQueries(['gateway_endpoints']);
+        queryClient.invalidateQueries(GatewayQueryKeys.endpoints);
         throw err;
       } finally {
         setIsLoading(false);
