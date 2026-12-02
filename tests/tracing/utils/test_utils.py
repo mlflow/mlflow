@@ -1734,3 +1734,78 @@ def test_missing_litellm_price_does_not_scan_unrelated_catalogs(provider, monkey
         assert load_provider.call_args_list == [mock.call("vertex_ai"), mock.call("gemini")]
     else:
         load_provider.assert_not_called()
+
+
+@pytest.mark.parametrize("use_litellm", [False, True])
+@pytest.mark.parametrize("location", ["global", "eu"])
+@pytest.mark.parametrize("gemini_multiplier", [None, 1.1])
+@pytest.mark.parametrize("vertex_entry", ["missing", "model_missing", "unpriced", "priced", "free"])
+def test_custom_gemini_catalog_prices_vertex_calls(
+    tmp_path, monkeypatch, use_litellm, location, gemini_multiplier, vertex_entry
+):
+    model = "gemini-2.5-flash"
+    gemini_pricing = {"input_per_million_tokens": 100.0, "output_per_million_tokens": 100.0}
+    if gemini_multiplier is not None:
+        gemini_pricing["regional_endpoint_uplift_multiplier"] = gemini_multiplier
+    (tmp_path / "gemini.json").write_text(
+        json.dumps({"schema_version": "1.0", "models": {model: {"pricing": gemini_pricing}}})
+    )
+    if vertex_entry != "missing":
+        vertex_pricing = {
+            "input_per_million_tokens": 0.0 if vertex_entry == "free" else 300.0,
+            "output_per_million_tokens": 0.0 if vertex_entry == "free" else 400.0,
+            "regional_endpoint_uplift_multiplier": 1.2,
+        }
+        entry = {"mode": "chat"} if vertex_entry == "unpriced" else {"pricing": vertex_pricing}
+        (tmp_path / "vertex_ai.json").write_text(
+            json.dumps({
+                "schema_version": "1.0",
+                "models": {"other-model" if vertex_entry == "model_missing" else model: entry},
+            })
+        )
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", tmp_path.as_uri())
+    _get_remote_cache().clear()
+    try:
+        with (
+            mock.patch("litellm.cost_per_token") as litellm_cost,
+            mock.patch("mlflow.tracing.utils.builtin_cost_per_token") as builtin_cost,
+            mock.patch("mlflow.tracing.utils._load_bundled_provider") as bundled_catalog,
+            mock.patch.dict("sys.modules", {} if use_litellm else {"litellm": None}),
+        ):
+            result = calculate_cost_by_model_and_token_usage(
+                model,
+                {"input_tokens": 1_000_000, "output_tokens": 1_000_000},
+                "vertex_ai",
+                model_region=location,
+            )
+        litellm_cost.assert_not_called()
+        builtin_cost.assert_not_called()
+        bundled_catalog.assert_not_called()
+        if vertex_entry in ("priced", "free"):
+            input_cost = 0.0 if vertex_entry == "free" else 300.0
+            output_cost = 0.0 if vertex_entry == "free" else 400.0
+            multiplier = 1.2
+        else:
+            input_cost = output_cost = 100.0
+            multiplier = gemini_multiplier or 1.0
+        uplift = multiplier if location == "eu" else 1.0
+        assert result == pytest.approx({
+            "input_cost": input_cost * uplift,
+            "output_cost": output_cost * uplift,
+            "total_cost": (input_cost + output_cost) * uplift,
+        })
+    finally:
+        _get_remote_cache().clear()
+
+
+@pytest.mark.parametrize("use_litellm", [False, True])
+def test_custom_catalog_provider_selection_preserves_invalid_provider_fallback(
+    monkeypatch, use_litellm
+):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    usage = {"input_tokens": 1000, "output_tokens": 500}
+    with mock.patch.dict("sys.modules", {} if use_litellm else {"litellm": None}):
+        expected = calculate_cost_by_model_and_token_usage("gpt-4o", usage)
+        result = calculate_cost_by_model_and_token_usage("gpt-4o", usage, 123)
+    assert expected is not None
+    assert result == pytest.approx(expected)

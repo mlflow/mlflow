@@ -468,18 +468,31 @@ def calculate_cost_by_model_and_token_usage(
     result = None
     # litellm doesn't read MLFLOW_MODEL_CATALOG_URI and would otherwise shadow a catalog the user
     # configured (e.g. by reporting unknown ollama models as free), so prices that catalog lists
-    # take precedence. Without litellm, the builtin lookup below already reads it.
-    if litellm is not None and model_provider:
-        try:
-            result = _cost_per_token_from_custom_catalog(
-                model=model_name,
-                provider=model_provider.lower(),
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                **builtin_cache_kwargs,
-            )
-        except Exception:
-            _warn_model_catalog_error(MLFLOW_MODEL_CATALOG_URI.get())
+    # take precedence. Vertex calls also check the historical Gemini catalog before any
+    # other pricing source, even without litellm. Other builtin lookups already read the URI.
+    if (
+        isinstance(model_provider, str)
+        and model_provider
+        and (litellm is not None or model_provider.lower() == "vertex_ai")
+    ):
+        providers = (
+            ("vertex_ai", "gemini")
+            if model_provider.lower() == "vertex_ai"
+            else (model_provider.lower(),)
+        )
+        for provider in providers:
+            try:
+                result = _cost_per_token_from_custom_catalog(
+                    model=model_name,
+                    provider=provider,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    **builtin_cache_kwargs,
+                )
+            except Exception:
+                _warn_model_catalog_error(MLFLOW_MODEL_CATALOG_URI.get())
+            if result is not None:
+                break
 
     priced_by_litellm = litellm is not None and result is None
     if litellm is not None:
