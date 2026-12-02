@@ -18,6 +18,7 @@ REPORT: dict[str, Any] = {
     "head_sha": HEAD,
     "verdict": "fail",
     "summary": "The runs search endpoint fails. The run list filter works through the UI.",
+    "matched_features": ["search-runs"],
     "checks": [
         {
             "feature": "search-runs",
@@ -332,3 +333,19 @@ def test_invalid_payload_json_is_reported(
     argv = ["validate", "--payload", str(payload), "--media-dir", str(tmp_path)]
     assert _run_main(report, argv) == 1
     assert "invalid JSON" in capsys.readouterr().err
+
+
+def test_pass_needs_a_check_for_every_matched_feature(
+    report: ModuleType, features_dir: Path
+) -> None:
+    data = _passing()
+    data["checks"][0] = {**data["checks"][0], "feature": None, "sub_feature": None}
+    assert report.validate(data, features_dir) == [
+        "verdict: pass needs a check for every sub-feature of search-runs, "
+        "but search-filter has none. Check it, or report a gap."
+    ]
+
+
+def test_unknown_matched_feature_is_reported(report: ModuleType, features_dir: Path) -> None:
+    data = {**_passing(), "matched_features": ["missing"]}
+    assert report.validate(data, features_dir) == ["matched_features: unknown feature 'missing'"]

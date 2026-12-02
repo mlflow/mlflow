@@ -18,6 +18,7 @@ required:
   - head_sha
   - verdict
   - summary
+  - matched_features
   - checks
   - findings
   - gaps
@@ -50,6 +51,14 @@ properties:
     type: string
     minLength: 1
     maxLength: 600
+  matched_features:
+    description: >-
+      Ids of the features that feature_map.py match listed, which are its feature file names
+      without .md. A pass report needs a check for every sub-feature of each one.
+    type: array
+    uniqueItems: true
+    items:
+      type: string
   checks:
     description: One entry per check you ran, in the order you ran them.
     type: array

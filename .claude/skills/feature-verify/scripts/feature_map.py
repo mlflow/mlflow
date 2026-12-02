@@ -7,7 +7,8 @@
 Usage:
     uv run .claude/skills/feature-verify/scripts/feature_map.py validate
     base=$(git merge-base HEAD origin/master)
-    git -c core.quotepath=false diff --name-only --no-renames "$base" |
+    { git -c core.quotepath=false diff --name-only --no-renames "$base"
+      git -c core.quotepath=false ls-files --others --exclude-standard; } |
       uv run .claude/skills/feature-verify/scripts/feature_map.py match
 """
 

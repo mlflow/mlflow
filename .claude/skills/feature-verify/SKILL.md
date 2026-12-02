@@ -12,11 +12,13 @@ observed, including what you couldn't verify.
 
 ## 1. Find the affected features
 
-From the checkout under test, list the changed files, including both sides of a move, and match
-them to features:
+From the checkout under test, list the changed files, including both sides of a move and files
+not yet committed, and match them to features. Record the matched feature ids for the report:
 
 ```bash
-git -c core.quotepath=false diff --name-only --no-renames "$(git merge-base HEAD origin/master)" |
+base=$(git merge-base HEAD origin/master)
+{ git -c core.quotepath=false diff --name-only --no-renames "$base"
+  git -c core.quotepath=false ls-files --others --exclude-standard; } |
   uv run .claude/skills/feature-verify/scripts/feature_map.py match
 ```
 

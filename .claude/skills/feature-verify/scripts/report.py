@@ -65,8 +65,16 @@ def map_errors(report: dict[str, Any], features_dir: Path) -> list[str]:
             errors.append(f"checks/{index}: unknown feature {feature!r}")
         elif sub_feature is not None and sub_feature not in sub_features[feature]:
             errors.append(f"checks/{index}: {feature} has no sub-feature {sub_feature!r}")
+    errors.extend(
+        f"matched_features: unknown feature {feature!r}"
+        for feature in report["matched_features"]
+        if feature not in sub_features
+    )
     if report["verdict"] == "pass":
-        driven: dict[str, set[str]] = {}
+        # A matched feature with no check at all must fail this too.
+        driven: dict[str, set[str]] = {
+            feature: set() for feature in report["matched_features"] if feature in sub_features
+        }
         for check in report["checks"]:
             if check["feature"] in sub_features:
                 driven.setdefault(check["feature"], set()).add(check["sub_feature"])
