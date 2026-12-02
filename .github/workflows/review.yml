@@ -228,6 +228,7 @@ jobs:
       - name: Start gateway proxy
         id: gateway-proxy
         env:
+          GATEWAY_BURST_SIZE: "30"
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
         run: |
