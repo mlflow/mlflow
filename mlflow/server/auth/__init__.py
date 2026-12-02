@@ -302,6 +302,7 @@ from mlflow.server._request_keys import (
     SCOPED_SCORER_LIST,
     SCORER_LIST_SCOPE_REQUIRED,
 )
+from mlflow.server.agent_plugin_api import get_agent_plugin_api_route_prefixes
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
 from mlflow.server.auth.entities import GetUserPermissionResult, Role, User
@@ -10048,6 +10049,11 @@ def _get_fastapi_proxy_artifact_validator(
     return validator
 
 
+async def _deny_agent_plugin_import(username: str, request: StarletteRequest) -> bool:
+    # RHAI-57320 owns the plugin/member/endpoint permissions and initial grants.
+    return False
+
+
 def _find_fastapi_validator(
     path: str, method: str
 ) -> Callable[[str, StarletteRequest], Awaitable[bool]] | None:
@@ -10098,6 +10104,11 @@ def _find_fastapi_validator(
 
     if is_skill_registry_api_path(path):
         return _get_skill_registry_validator(path)
+
+    if method == "POST" and any(
+        path == f"{prefix}/import" for prefix in get_agent_plugin_api_route_prefixes()
+    ):
+        return _deny_agent_plugin_import
 
     return None
 
@@ -10422,12 +10433,14 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         if after_handler is not None and not is_skill_registry_api_path(path):
             request.state.raw_body = await request.body()
 
-        # Admins have full access: skip validators only. Flask's ``_before_request``
+        # Admins normally skip validators only. Flask's ``_before_request``
         # similarly returns early for admins while ``_after_request`` still runs;
         # mirror that here so delete cleanup (``_mcp_server_after_delete``) cannot
         # be bypassed — otherwise recreating the same server name would restore
         # previously authorized users' grants (CWE-862).
-        if not user.is_admin:
+        # Import is disabled until its authorization and grant workflow is implemented;
+        # administrator bypass must not make that unsupported operation available.
+        if not user.is_admin or validator is _deny_agent_plugin_import:
             try:
                 if not await validator(user.username, request):
                     return PlainTextResponse(

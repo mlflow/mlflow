@@ -79,7 +79,7 @@ For registry-owned uploads, `source` must identify exactly `mlflow-artifacts:/ag
 
 ## Authorization availability
 
-Agent Plugin authorization and creator grants are pending [RHAI-57320](https://redhat.atlassian.net/browse/RHAI-57320). With basic auth enabled and the default `MLFLOW_BASIC_AUTH_FAIL_CLOSED=true`, import returns HTTP 403, including for administrators. Setting that flag to `false` bypasses authentication for this route; it does not enable permission-aware import. Keep fail-closed enabled on authenticated deployments until Agent Plugin authorization is available.
+Agent Plugin authorization and creator grants are pending [RHAI-57320](https://redhat.atlassian.net/browse/RHAI-57320). With basic auth enabled, import is explicitly disabled: unauthenticated requests receive HTTP 401, and authenticated requests receive HTTP 403, including for administrators. This applies to both JSON and multipart imports and both API prefixes, regardless of `MLFLOW_BASIC_AUTH_FAIL_CLOSED`. Permission-aware import will become available when the full authorization and grant workflow is implemented.
 
 ## Status and failures
 
