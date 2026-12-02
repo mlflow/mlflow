@@ -288,6 +288,8 @@ jobs:
           # The Codex finder calls the Codex surface and does not tag its own requests.
           GATEWAY_PROVIDERS: anthropic,codex
           GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          # Claude Code, its five finders, and Codex all call the model at once.
+          GATEWAY_RATE_LIMIT: 5
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
