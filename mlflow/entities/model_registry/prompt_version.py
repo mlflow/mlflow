@@ -384,7 +384,7 @@ class PromptVersion(_ModelRegistryEntity):
 
         if self.is_text_prompt:
             return to_single_brace(self.template)
-        return [_format_content(message, to_single_brace) for message in self.template]
+        return _format_chat_messages(self.template, to_single_brace)
 
     @staticmethod
     def convert_response_format_to_dict(

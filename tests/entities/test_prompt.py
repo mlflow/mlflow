@@ -89,6 +89,28 @@ def test_chat_prompt_to_single_brace_format_escapes_literal_braces():
     ]
 
 
+def test_chat_prompt_to_single_brace_format_keeps_tool_calls():
+    tool_calls = [
+        {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "get_weather", "arguments": '{"city": "SF"}'},
+        }
+    ]
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template=[
+            {"role": "assistant", "content": "", "tool_calls": tool_calls},
+            {"role": "user", "content": "{{ q }}"},
+        ],
+    )
+    assert prompt.to_single_brace_format() == [
+        {"role": "assistant", "content": "", "tool_calls": tool_calls},
+        {"role": "user", "content": "{q}"},
+    ]
+
+
 def test_prompt_format():
     prompt = PromptVersion(name="test", version=1, template="Hello, {{title}} {{name}}!")
     result = prompt.format(title="Ms.", name="Alice")
