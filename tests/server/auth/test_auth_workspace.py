@@ -3781,6 +3781,31 @@ def test_alternate_run_creation_paths_carry_the_run_veto(
 
 
 @pytest.mark.parametrize(
+    ("path", "validator", "extra_body"),
+    [
+        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
+        (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
+    ],
+)
+@pytest.mark.parametrize("trace_denied", [True, False])
+def test_trace_reading_jobs_carry_the_trace_veto(
+    workspace_permission_setup, monkeypatch, path, validator, extra_body, trace_denied
+):
+    # These jobs read the experiment's traces from the store, so a trace DENY refuses them.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    rows = [("experiment", "*", EDIT.name)]
+    if trace_denied:
+        rows.append(("trace", "*", DENY.name))
+    _grant(store, username, "team-a", rows)
+    body = {"experiment_id": "exp-2", **extra_body}
+    with auth_module.app.test_request_context(path, method="POST", json=body):
+        assert getattr(auth_module, validator)() is not trace_denied
+
+
+@pytest.mark.parametrize(
     ("grant", "created", "allowed"),
     [
         (("registered_model", "m-1", DENY.name), "m-1", False),
