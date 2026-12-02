@@ -343,7 +343,7 @@ def test_restricted_bash_on_host_denies_python_without_project():
         mock.patch(
             "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
             return_value=False,
-        ),
+        ) as sandbox_enabled,
         mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
         mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
     ):
@@ -354,6 +354,7 @@ def test_restricted_bash_on_host_denies_python_without_project():
         )
 
     assert result == ("Permission denied: python3 requires a configured project directory", True)
+    sandbox_enabled.assert_called()
     run_sandbox.assert_not_called()
     run.assert_not_called()
 
