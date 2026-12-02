@@ -10,7 +10,7 @@ import { useProviderConfigQuery } from './useProviderConfigQuery';
 import { useSecretsQuery } from './useSecretsQuery';
 import type { ProviderModel, Endpoint, CodingAgentType } from '../types';
 import type { SecretMode } from '../components/model-configuration/types';
-import { isValidEndpointName } from '../utils/gatewayUtils';
+import { getUsageTrackingFlags, isValidEndpointName, type UsageTrackingMode } from '../utils/gatewayUtils';
 import { hasNonAsciiApiKey } from '../utils/secretUtils';
 import { telemetryClient } from '../../telemetry/TelemetryClient';
 
@@ -46,7 +46,7 @@ export interface CreateEndpointFormData {
     secretFields: Record<string, string>;
     configFields: Record<string, string>;
   };
-  usageTracking: boolean;
+  tracingMode: UsageTrackingMode;
   experimentId: string;
 }
 
@@ -102,7 +102,7 @@ export function useCreateEndpointForm({
         secretFields: {},
         configFields: {},
       },
-      usageTracking: true,
+      tracingMode: 'full',
       experimentId: '',
     },
   });
@@ -186,6 +186,7 @@ export function useCreateEndpointForm({
 
       const modelDefinitionId = modelDefinitionResponse.model_definition.model_definition_id;
 
+      const { usageTracking, excludeContent } = getUsageTrackingFlags(values.tracingMode);
       const endpointResponse = await createEndpoint({
         name: values.name || undefined,
         model_configs: [
@@ -195,7 +196,10 @@ export function useCreateEndpointForm({
             weight: 1.0,
           },
         ],
-        usage_tracking: values.usageTracking,
+        usage_tracking: usageTracking,
+        // Only when redacting, so the other modes keep working against tracking stores
+        // without the parameter.
+        ...(excludeContent && { exclude_content: true }),
       });
 
       if (codingAgent) {
@@ -219,7 +223,8 @@ export function useCreateEndpointForm({
           secretMode: values.secretMode,
           provider: values.provider,
           model: values.modelName,
-          usageTracking: String(values.usageTracking),
+          usageTracking: String(usageTracking),
+          excludeContent: String(excludeContent),
           ...(codingAgent ? { codingAgent } : {}),
         },
       );

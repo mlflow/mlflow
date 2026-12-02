@@ -164,6 +164,7 @@ from mlflow.protos.service_pb2 import (
     StartTraceV3,
     TraceLocation,
     TraceTag,
+    UpdateGatewayEndpoint,
     UpdateGatewaySecret,
 )
 from mlflow.protos.service_pb2 import (
@@ -197,6 +198,7 @@ from mlflow.server.handlers import (
     _create_artifact_file_response,
     _create_dataset_handler,
     _create_experiment,
+    _create_gateway_endpoint,
     _create_gateway_secret,
     _create_issue,
     _create_model_version,
@@ -276,6 +278,7 @@ from mlflow.server.handlers import (
     _set_trace_tag_v3,
     _start_trace_v3,
     _transition_stage,
+    _update_gateway_endpoint,
     _update_gateway_secret,
     _update_issue,
     _update_model_version,
@@ -6260,6 +6263,45 @@ def test_create_gateway_endpoint_accepts_specified_linkage_type(
 
     assert response.status_code == 200
     mock_tracking_store.create_gateway_endpoint.assert_called_once()
+
+
+@pytest.mark.parametrize("exclude_content", [None, True, False])
+def test_gateway_endpoint_handlers_pass_exclude_content_only_when_set(
+    mock_get_request_message, mock_tracking_store, exclude_content
+):
+    # Stores whose create/update methods predate the parameter (e.g. plugins) keep working
+    # for requests that don't use it. Update still forwards an explicit False, which turns
+    # redaction off.
+    mock_endpoint = mock.MagicMock()
+    mock_endpoint.to_proto.return_value = GatewayEndpoint(endpoint_id="ep-123")
+    mock_tracking_store.create_gateway_endpoint.return_value = mock_endpoint
+    mock_tracking_store.update_gateway_endpoint.return_value = mock_endpoint
+
+    create_msg = CreateGatewayEndpoint(name="valid-name")
+    config = create_msg.model_configs.add()
+    config.model_definition_id = "d-123"
+    config.linkage_type = ProtoGatewayModelLinkageType.PRIMARY
+    update_msg = UpdateGatewayEndpoint(endpoint_id="ep-123")
+    if exclude_content is not None:
+        create_msg.exclude_content = exclude_content
+        update_msg.exclude_content = exclude_content
+
+    mock_get_request_message.return_value = create_msg
+    assert _create_gateway_endpoint().status_code == 200
+    mock_get_request_message.return_value = update_msg
+    assert _update_gateway_endpoint().status_code == 200
+
+    create_kwargs = mock_tracking_store.create_gateway_endpoint.call_args.kwargs
+    if exclude_content:
+        assert create_kwargs["exclude_content"] is True
+    else:
+        assert "exclude_content" not in create_kwargs
+
+    update_kwargs = mock_tracking_store.update_gateway_endpoint.call_args.kwargs
+    if exclude_content is None:
+        assert "exclude_content" not in update_kwargs
+    else:
+        assert update_kwargs["exclude_content"] is exclude_content
 
 
 def test_update_gateway_endpoint_rejects_unspecified_linkage_type(

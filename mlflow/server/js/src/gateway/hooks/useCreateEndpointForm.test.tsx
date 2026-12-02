@@ -9,6 +9,7 @@ import { useModelsQuery } from './useModelsQuery';
 import { useEndpointsQuery } from './useEndpointsQuery';
 import { useProviderConfigQuery } from './useProviderConfigQuery';
 import { useSecretsQuery } from './useSecretsQuery';
+import { telemetryClient } from '../../telemetry/TelemetryClient';
 
 jest.mock('./useCreateEndpointMutation');
 jest.mock('./useCreateSecret');
@@ -18,6 +19,9 @@ jest.mock('./useModelsQuery');
 jest.mock('./useEndpointsQuery');
 jest.mock('./useProviderConfigQuery');
 jest.mock('./useSecretsQuery');
+jest.mock('../../telemetry/TelemetryClient', () => ({
+  telemetryClient: { logEventWithMetadata_I_CONFIRM_THERE_IS_NO_PII: jest.fn() },
+}));
 
 const mockMutation = () => ({ mutateAsync: jest.fn(), error: null, isLoading: false, reset: jest.fn() }) as any;
 
@@ -55,4 +59,49 @@ describe('useCreateEndpointForm', () => {
     });
     expect(result.current.isFormComplete).toBe(true);
   });
+
+  test('defaults to full tracing', () => {
+    const { result } = renderHook(() => useCreateEndpointForm({}));
+    expect(result.current.form.getValues('tracingMode')).toBe('full');
+  });
+
+  test.each([
+    ['off', false, false],
+    ['metadata_only', true, true],
+    ['full', true, false],
+  ] as const)(
+    'creates the endpoint with the flags for tracing mode %s',
+    async (tracingMode, usageTracking, excludeContent) => {
+      const createSecret = mockMutation();
+      createSecret.mutateAsync.mockResolvedValue({ secret: { secret_id: 's-1' } });
+      const createModelDefinition = mockMutation();
+      createModelDefinition.mutateAsync.mockResolvedValue({ model_definition: { model_definition_id: 'md-1' } });
+      const createEndpoint = mockMutation();
+      createEndpoint.mutateAsync.mockResolvedValue({ endpoint: { endpoint_id: 'ep-1' } });
+      jest.mocked(useCreateSecret).mockReturnValue(createSecret);
+      jest.mocked(useCreateModelDefinitionMutation).mockReturnValue(createModelDefinition);
+      jest.mocked(useCreateEndpointMutation).mockReturnValue(createEndpoint);
+      const { result } = renderHook(() =>
+        useCreateEndpointForm({ defaultProvider: 'openai', defaultModel: 'gpt-4o', defaultSecretName: 'my-key' }),
+      );
+
+      await act(() =>
+        result.current.handleSubmit({ ...result.current.form.getValues(), name: 'my-endpoint', tracingMode }),
+      );
+
+      const payload = createEndpoint.mutateAsync.mock.calls[0][0];
+      expect(payload.usage_tracking).toBe(usageTracking);
+      // Only sent when redacting, so other modes work against stores without the parameter
+      if (excludeContent) {
+        expect(payload.exclude_content).toBe(true);
+      } else {
+        expect(payload).not.toHaveProperty('exclude_content');
+      }
+      expect(telemetryClient.logEventWithMetadata_I_CONFIRM_THERE_IS_NO_PII).toHaveBeenCalledWith(
+        'mlflow.gateway.endpoint.create',
+        'onSubmitSuccess',
+        expect.objectContaining({ usageTracking: String(usageTracking), excludeContent: String(excludeContent) }),
+      );
+    },
+  );
 });
