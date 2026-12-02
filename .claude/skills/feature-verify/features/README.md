@@ -54,20 +54,22 @@ these four H2 sections in this order:
 Keep implementation details out of the map. Name only user paths, stable handles, required
 state, commands, and observable proof.
 
-## How to add or change an entry
+## Changing the map
 
-Prove every new or changed check live on master, set `last_proven` to that commit, and run
-`uv run .claude/skills/feature-verify/scripts/feature_map.py validate`. `last_proven` vouches for
-every check in the file, so leave out any sub-feature you couldn't prove, and add it once it's
+Only two skills change this directory: `create-verification` seeds the map once, and the weekly
+maintenance pass keeps it correct and adds the features it lacks. Don't edit the map by hand or as
+part of another change. When an entry is wrong or missing, say so in your verification report's
+learnings.
+
+Each change proves every new or changed check live on master, sets `last_proven` to that commit,
+and passes `uv run .claude/skills/feature-verify/scripts/feature_map.py validate`. `last_proven`
+vouches for every check in the file, so an entry leaves out any sub-feature that couldn't be
 proven.
 
-- **New feature.** Add `<feature-id>.md` following the contract and list it under Features.
-- **New check.** Add a sub-feature bullet and a matching driving bullet.
-- **Gotcha.** Add a bullet under the feature's `Gotchas`.
-- **Incident.** Tag the sub-feature with its issue,
-  `` - `sub-feature-id` (incident: https://github.com/mlflow/mlflow/issues/<number>) description ``,
-  and add a driving bullet that walks the path that failed. Incident checks are re-proven on
-  every maintenance pass and are never removed without a maintainer's approval.
+An incident check tags its sub-feature with the issue,
+`` - `sub-feature-id` (incident: https://github.com/mlflow/mlflow/issues/<number>) description ``,
+and has a driving bullet that walks the path that failed. Incident checks are re-proven on every
+maintenance pass and are never removed without a maintainer's approval.
 
 ## Features
 

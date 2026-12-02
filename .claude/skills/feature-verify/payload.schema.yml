@@ -75,8 +75,8 @@ properties:
       $ref: "#/$defs/gap"
   learnings:
     description: >-
-      What the feature map lacked or got wrong during this run, so the author and reviewers can
-      fix the map. Use [] when the map was complete and correct.
+      What the feature map lacked or got wrong during this run, so reviewers know where the map
+      fell short. Use [] when the map was complete and correct.
     type: array
     maxItems: 10
     items:

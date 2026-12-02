@@ -1,8 +1,5 @@
 # Feature map
 
-Before adding or changing anything in this directory, follow "How to add or change an entry" in
-[README.md](README.md):
-
-- Follow the feature entry contract for every file.
-- Prove every new or changed check live on master before committing it.
-- Run `uv run .claude/skills/feature-verify/scripts/feature_map.py validate` and fix every error.
+Don't edit this directory by hand or as part of another change. Only the `create-verification`
+skill and the maintenance pass change it, following "Changing the map" in [README.md](README.md).
+When an entry is wrong or missing, record a learning in your verification report instead.
