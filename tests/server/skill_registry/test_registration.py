@@ -4,6 +4,7 @@ import re
 import tarfile
 import threading
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
@@ -45,6 +46,33 @@ pytestmark = pytest.mark.notrackingurimock
 
 _DIGEST = "ab" * 32
 _UPLOAD = SkillVersionRegistration(name="reviewer", organization="acme")
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize("operation", ["register", "bulk_register", "upload"])
+@pytest.mark.parametrize("marker", ["-", "https://" + "a" * 16, ",/" + "a" * 16])
+def test_registration_rejects_long_malformed_paths_promptly(operation, marker, artifact_root):
+    path = marker * (256 * 1024 // len(marker))
+    registration = replace(
+        _UPLOAD, source="https://example.com/skills.git", subpath=path, digest=_DIGEST
+    )
+    if operation == "upload":
+        content = skill_archive(files={}, extra_members=[tarfile.TarInfo(path)])
+        register = partial(register_skill_version, _UPLOAD, content=content, multipart=True)
+    elif operation == "bulk_register":
+        register = partial(bulk_register_skill_versions, [registration])
+    else:
+        register = partial(register_skill_version, registration)
+    # Rejection must finish before artifact writes or database access, including when
+    # redacting an error that contains the entire invalid path.
+    with (
+        mock.patch.object(handlers, "_get_tracking_store") as get_store,
+        pytest.raises(MlflowException, match="longer than|nested deeper") as exc,
+    ):
+        register()
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    get_store.assert_not_called()
+    assert stored_files(artifact_root) == []
 
 
 def _special_member(name, member_type, linkname=""):
