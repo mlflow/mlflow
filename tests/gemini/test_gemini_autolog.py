@@ -1438,4 +1438,6 @@ def test_vertex_endpoint_region(location, use_chat, model, is_async, monkeypatch
         for span in trace.data.spans:
             assert span.get_attribute(SpanAttributeKey.MODEL_PROVIDER) == "vertex_ai"
             assert span.get_attribute(SpanAttributeKey.MODEL_REGION) == location
-            assert calculate_span_cost(span) is not None
+            # The minimal tracing wheel has no bundled catalog or LiteLLM dependency.
+            if not IS_TRACING_SDK_ONLY:
+                assert calculate_span_cost(span) is not None
