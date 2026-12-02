@@ -734,6 +734,8 @@ The below documentation applies only to the MLflow Python SDK.
 
 When an exception propagates out of a span, MLflow records its message and stack trace as a span event. Exception messages from upstream services can contain request data such as the user's query or credentials. To keep them out of the trace, catch the exception inside the span, record only the details you want, and set the span status to `ERROR` with `span.set_status()`. Raise your own exception after the span closes.
 
+To redact inputs, outputs, and attributes across every span, use a span processor as described in [Redacting Sensitive Data from Traces](/genai/tracing/observe-with-traces/masking). The pattern in this section complements that by keeping exception messages from being recorded as span events in the first place.
+
 The following example traces a retriever that falls back to another search provider when one fails. Each attempt is recorded as a provider name and a normalized outcome, so a call that was served by a fallback provider looks different from one that was served on the first attempt, even when both return the same documents.
 
 ```python
@@ -773,6 +775,7 @@ def retrieve(query):
                 attempts.append({"provider": provider, "outcome": "error"})
             else:
                 attempts.append({"provider": provider, "outcome": "served"})
+                span.set_outputs(documents)
                 span.set_attributes({
                     "retrieval.attempts": attempts,
                     "retrieval.result_count": len(documents),
@@ -782,11 +785,15 @@ def retrieve(query):
         span.set_attributes({"retrieval.attempts": attempts, "retrieval.result_count": 0})
         span.set_status(SpanStatusCode.ERROR)
 
-    # Raised after the span has ended, so it is not recorded as a span event.
+    # Raised after the span has ended, so it is not recorded on the `retrieve` span.
+    # Any enclosing span it propagates through (for example, an `@mlflow.trace` caller)
+    # still records it as an exception event, so keep its message free of sensitive data.
     raise RetrievalError("All search providers failed")
 ```
 
-In this example, the span records `retrieval.attempts` as `[{"provider": "primary", "outcome": "rate_limited"}, {"provider": "backup", "outcome": "served"}]`. If every provider fails, the span and the trace have the `ERROR` status, and the span has no inputs, outputs, or exception events.
+In this example, the span records `retrieval.attempts` as `[{"provider": "primary", "outcome": "rate_limited"}, {"provider": "backup", "outcome": "served"}]` and records the returned documents as its outputs, so retrieval scorers and the trace UI can read them. The query is never recorded on the span. If every provider fails, the span and the trace have the `ERROR` status, and the span has no inputs, outputs, or exception events.
+
+The `retrieve` span only controls what is recorded on itself. If `retrieve()` is called from a function decorated with `@mlflow.trace`, that parent span records its own inputs, which may include the query, and records `RetrievalError` as an exception event when the error propagates through it. Keep the message of the exception you raise generic, and use a [span processor](/genai/tracing/observe-with-traces/masking) to redact the parent span's inputs.
 
 ## Using `@mlflow.trace` with Other Decorators
 
