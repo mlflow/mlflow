@@ -12,7 +12,8 @@ import {
   serializeSpansToOtlpBytes,
   supportsOtlpSpanIngestion,
 } from '../../src/exporters/otlp';
-import { MAX_OTLP_REQUEST_BYTES } from '../../src/core/constants';
+import { MAX_OTLP_REQUEST_BYTES, SpanType } from '../../src/core/constants';
+import { createMlflowSpan, LiveSpan } from '../../src/core/entities/span';
 
 function makeSerializableSpan(): OTelReadableSpan {
   return {
@@ -76,19 +77,22 @@ describe('exporters/otlp', () => {
       const span = new BasicTracerProvider()
         .getTracer('otlp-test')
         .startSpan('otlp-test-span', {}, otelTrace.setSpanContext(ROOT_CONTEXT, remoteParent));
-      span.setAttribute('mlflow.spanType', JSON.stringify('LLM'));
-      span.setAttribute('mlflow.spanOutputs', JSON.stringify(2));
-      span.setAttribute('mlflow.spanInputs', JSON.stringify({ query: 'hi' }));
-      span.setAttribute('mlflow.spanLogLevel', JSON.stringify(20));
-      span.setAttribute('flag', JSON.stringify(true));
-      span.setAttribute('empty', JSON.stringify(null));
+      const mlflowSpan = createMlflowSpan(span, 'tr-otlp', SpanType.LLM) as LiveSpan;
+      mlflowSpan.setOutputs(2);
+      mlflowSpan.setInputs({ query: 'hi' });
+      mlflowSpan.setAttribute('flag', true);
+      mlflowSpan.setAttribute('empty', null);
+      mlflowSpan.setAttribute('big.int', 2 ** 64);
+      mlflowSpan.setAttribute('huge.float', 1e21);
+      mlflowSpan.setAttribute('fraction', 1.5);
+      // Raw attributes from plain OTel instrumentation keep their type.
       span.setAttribute('not.json', '"unterminated');
       span.setAttribute('plain', 'text');
       span.setAttribute('count', 3);
-      span.setAttribute('big.int', JSON.stringify(2 ** 64));
-      span.setAttribute('huge.float', JSON.stringify(1e21));
+      span.setAttribute('raw.int', '12345');
+      span.setAttribute('raw.bool', 'true');
+      span.setAttribute('raw.float', '1.0');
       span.setAttribute('raw.big.int', '12345678901234567890');
-      span.setAttribute('fraction', JSON.stringify(1.5));
       span.end();
       const readable = span as unknown as OTelReadableSpan;
 
@@ -96,19 +100,22 @@ describe('exporters/otlp', () => {
 
       const [serialized] = serializeSpy.mock.calls[0][0];
       expect(serialized.attributes).toEqual({
+        'mlflow.traceRequestId': 'tr-otlp',
         'mlflow.spanType': 'LLM',
         'mlflow.spanOutputs': 2,
         'mlflow.spanInputs': '{"query":"hi"}',
-        'mlflow.spanLogLevel': 20,
         flag: true,
         empty: null,
+        'big.int': '18446744073709552000',
+        'huge.float': '1e+21',
+        fraction: 1.5,
         'not.json': '"unterminated',
         plain: 'text',
         count: 3,
-        'big.int': '18446744073709552000',
-        'huge.float': '1e+21',
+        'raw.int': '12345',
+        'raw.bool': 'true',
+        'raw.float': '1.0',
         'raw.big.int': '12345678901234567890',
-        fraction: 1.5,
       });
       expect(serialized.parentSpanContext).toBeUndefined();
       expect(serialized.links).toEqual([{ context: remoteParent }]);
