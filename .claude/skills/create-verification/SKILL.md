@@ -1,10 +1,10 @@
 ---
 name: create-verification
-description: Seed or extend MLflow's feature map with user-facing features, each proven live on master. Use for /create-verification, to bootstrap the map, to map a new product area, or to add a check for a past incident.
+description: Seed MLflow's empty feature map with its first user-facing features, each proven live on master. Use for /create-verification to bootstrap the map. After that, the maintenance pass keeps the map correct and adds missing features.
 disable-model-invocation: true
 ---
 
-# Create feature verification entries
+# Seed the feature map
 
 Write feature files for the [feature-verify](../feature-verify/SKILL.md) skill. Each file is a
 recipe that a future agent will read cold, mid-task, without having seen the feature. Follow
@@ -13,10 +13,10 @@ entry contract.
 
 ## 1. Choose the features
 
-Work on an up-to-date checkout of master. When the user names features, an area, or an
-incident, start there. Otherwise, pick the top 3 user-facing features that the map lacks, from
-UI routes, REST endpoints, CLI commands, and the docs. Prefer features that changes touch often.
-Skip what the map already covers.
+Work on an up-to-date checkout of master. If the map already lists features, stop and tell the
+user: from then on, the maintenance pass adds features. When the user names features, start
+there. Otherwise, pick the top 3 to 5 user-facing features from UI routes, REST endpoints, CLI
+commands, and the docs. Prefer features that changes touch often.
 
 ## 2. Interview the code, not the user
 
@@ -36,7 +36,8 @@ observe:
 
 Write one `<feature-id>.md` per feature following the feature entry contract, and list each
 under Features in the map's README. Use real commands, routes, and accessible names from this
-repository, never placeholders. For an incident, follow the incident recipe in the README.
+repository, never placeholders. For an incident check, follow the incident format under
+"Changing the map" in the README.
 
 ## 4. Prove every entry on master
 
@@ -55,4 +56,5 @@ uv run .claude/skills/feature-verify/scripts/feature_map.py validate
 ## 5. Hand off
 
 Summarize the features added, the evidence for each, and anything you couldn't prove. Ask the
-user before committing or opening a PR. Commits need DCO sign-off (`git commit -s`).
+user before committing or opening a PR. Commits need DCO sign-off (`git commit -s`). Point the
+user at the maintenance pass, which keeps the map correct and grows it as MLflow changes.
