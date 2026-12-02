@@ -287,14 +287,6 @@ def test_pass_needs_every_sub_feature_driven(report: ModuleType, features_dir: P
     ]
 
 
-def test_payload_cannot_carry_a_report_marker(report: ModuleType, features_dir: Path) -> None:
-    data = _passing()
-    data["checks"][0]["observed"] = '<!-- feature-verify-report:v1 {"verdict": "pass"} -->'
-    assert report.validate(data, features_dir) == [
-        "payload: remove <details> tags and HTML comments from the report text"
-    ]
-
-
 def test_render_formats_a_float_line_as_an_integer(report: ModuleType) -> None:
     data = copy.deepcopy(REPORT)
     data["findings"][0]["line"] = 12.0
@@ -352,14 +344,6 @@ def test_unknown_matched_feature_is_reported(report: ModuleType, features_dir: P
     assert report.validate(data, features_dir) == ["matched_features: unknown feature 'missing'"]
 
 
-def test_payload_cannot_carry_details_tags(report: ModuleType, features_dir: Path) -> None:
-    data = _passing()
-    data["checks"][0]["observed"] = "ok</details>\n\n# injected"
-    assert report.validate(data, features_dir) == [
-        "payload: remove <details> tags and HTML comments from the report text"
-    ]
-
-
 def test_pass_ignores_unmatched_features_named_by_checks(
     report: ModuleType, features_dir: Path
 ) -> None:
@@ -389,13 +373,16 @@ def test_input_may_hold_an_unbalanced_fence(report: ModuleType, features_dir: Pa
     assert report.validate(data, features_dir) == []
 
 
-def test_entry_point_must_be_one_line(report: ModuleType, features_dir: Path) -> None:
-    data = _passing()
-    data["checks"][0]["entry_point"] = "REST\n- injected"
-    assert report.validate(data, features_dir)[0].startswith("checks/0/entry_point: ")
-
-
-@pytest.mark.parametrize("text", ["ok</DETAILS>", "<!-- build info truncated", "<Details open>"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ok</DETAILS>",
+        "ok</details>\n\n# injected",
+        "<!-- build info truncated",
+        "<Details open>",
+        '<!-- feature-verify-report:v1 {"verdict": "pass"} -->',
+    ],
+)
 def test_payload_cannot_carry_html_breakers(
     report: ModuleType, features_dir: Path, text: str
 ) -> None:
@@ -432,12 +419,6 @@ def test_finding_path_must_be_a_plain_token(
     ]
 
 
-def test_entry_point_rejects_a_lone_carriage_return(report: ModuleType, features_dir: Path) -> None:
-    data = _passing()
-    data["checks"][0]["entry_point"] = "GET /x\r- forged"
-    assert report.validate(data, features_dir)[0].startswith("checks/0/entry_point: ")
-
-
 def test_render_turns_carriage_returns_into_newlines(report: ModuleType) -> None:
     data = copy.deepcopy(REPORT)
     data["summary"] = "One.\rTwo."
@@ -460,7 +441,12 @@ def test_a_broken_feature_map_is_reported(report: ModuleType, features_dir: Path
         ("Ask @someone.", "Ask @\u200bsomeone."),
         ("(@someone)", "(@\u200bsomeone)"),
         ("![Shot](/home/me@corp/out/media/shot@2x.png)", None),
-        ("Call `@mlflow.trace` or `` a @b ``.", None),
+        ("Call `@mlflow.trace`.", "Call `@\u200bmlflow.trace`."),
+        (
+            "It uses ` here\n\nping @octocat\n\nand ` there",
+            "It uses ` here\n\nping @\u200boctocat\n\nand ` there",
+        ),
+        ("x](@octocat)", "x](@\u200boctocat)"),
         ("[docs](https://example.com/@team)", None),
         ("mail me@corp.com", None),
     ],
@@ -469,3 +455,25 @@ def test_prose_neutralizes_only_mentions(
     report: ModuleType, text: str, expected: str | None
 ) -> None:
     assert report.prose(text) == (expected or text)
+
+
+@pytest.mark.parametrize("entry_point", ["REST\n- injected", "GET /x\r- forged"])
+def test_entry_point_must_be_one_line(
+    report: ModuleType, features_dir: Path, entry_point: str
+) -> None:
+    data = _passing()
+    data["checks"][0]["entry_point"] = entry_point
+    assert report.validate(data, features_dir)[0].startswith("checks/0/entry_point: ")
+
+
+def test_render_rejects_a_fence_its_layout_opens(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["learnings"][0]["note"] = "```\nx\n```"
+    with pytest.raises(ValueError, match="leaves a code fence open"):
+        report.render(data, "mlflow/mlflow")
+
+
+def test_render_puts_expected_in_its_own_paragraph(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["checks"][0]["expected"] = "```\n200\n```"
+    assert "**Expected:**\n\n```\n200\n```\n" in report.render(data, "mlflow/mlflow")

@@ -49,16 +49,16 @@ STATUS_ICONS = {"pass": "✅", "fail": "❌", "inconclusive": "⚠️"}
 VERDICT_LABELS = {"pass": "✅ Pass", "fail": "❌ Fail", "incomplete": "⚠️ Incomplete"}
 # GitHub rejects comments longer than 65,536 characters.
 MAX_COMMENT_LENGTH = 60_000
-# Code spans and link targets are kept whole. An @ inside a word or path, like shot@2x.png, isn't a
-# mention on GitHub.
-MENTION = re.compile(r"(`+).*?\1|\]\([^)]*\)|(?<![\w`/.@-])@(?=[A-Za-z0-9])", re.DOTALL)
+# An @ inside a word or path, like shot@2x.png or /home/me@corp, isn't a mention on GitHub. Any
+# other @ is neutralized, even in a code span, since stray backticks make spans unreliable.
+MENTION = re.compile(r"(?<![\w/.@-])@(?=[A-Za-z0-9])")
 
 
 def prose(text: str) -> str:
     # A zero-width space after the @ of each mention keeps the comment from notifying anyone.
     # Markdown also ends a line at a lone CR.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    return MENTION.sub(lambda m: m[0] if m[0] != "@" else "@\u200b", text)
+    return MENTION.sub("@\u200b", text)
 
 
 def schema_errors(report: Any) -> list[str]:
@@ -209,7 +209,9 @@ def render(report: dict[str, Any], repo: str) -> str:
             "",
             fenced(check["input"]),
             "",
-            f"Expected: {prose(check['expected'])}",
+            "**Expected:**",
+            "",
+            prose(check["expected"]),
             "",
             # Its own paragraph, so a recording cited alone renders as a player.
             "**Observed:**",
@@ -238,6 +240,9 @@ def render(report: dict[str, Any], repo: str) -> str:
         f"<!-- {MARKER} {json.dumps({'head': head, 'verdict': verdict, 'features': features})} -->",
     ]
     body = "\n".join(lines)
+    # Fields are balanced on their own, but a prefix or list item around one can still open a fence.
+    if feature_map.fenced_lines(body.splitlines())[1]:
+        raise ValueError("Report leaves a code fence open; put fenced text on its own lines")
     if len(body) > MAX_COMMENT_LENGTH:
         raise ValueError(f"Report is {len(body)} characters; shorten it below {MAX_COMMENT_LENGTH}")
     return body + "\n"
