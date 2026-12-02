@@ -803,6 +803,22 @@ def _workspace_association_ids(suffix):
     ]
 
 
+# One input per deletion arm, with the other end on an id that belongs to no workspace,
+# so each arm is exercised on its own.
+_WORKSPACE_INPUT_ARMS = [
+    ("DATASET", "dataset", "RUN", None),
+    ("RUN_INPUT", "run", "MODEL_INPUT", None),
+    ("RUN_OUTPUT", "run", "MODEL_OUTPUT", None),
+    ("DATASET", None, "RUN", "run"),
+    ("RUN_INPUT", None, "MODEL_INPUT", "model"),
+    ("RUN_OUTPUT", None, "MODEL_OUTPUT", "model"),
+]
+
+
+def _workspace_input_ids(suffix):
+    return [f"arm-{i}-{suffix}" for i in range(len(_WORKSPACE_INPUT_ARMS))]
+
+
 def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
     session.execute(
         sa.text(
@@ -924,6 +940,18 @@ def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
                 destination_id=entity_id,
             ),
         ])
+    for input_uuid, (source_type, source, destination_type, destination) in zip(
+        _workspace_input_ids(suffix), _WORKSPACE_INPUT_ARMS
+    ):
+        session.add(
+            SqlInput(
+                input_uuid=input_uuid,
+                source_type=source_type,
+                source_id=f"{source}-{suffix}" if source else "external",
+                destination_type=destination_type,
+                destination_id=f"{destination}-{suffix}" if destination else "external",
+            )
+        )
     session.flush()
     session.add(SqlInputTag(input_uuid=f"input-{suffix}", name="mlflow.data.context", value="x"))
 
@@ -939,11 +967,12 @@ def test_delete_workspace_cascade_removes_inputs_and_entity_associations(workspa
     workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
 
     with workspace_store.ManagedSessionMaker() as session:
-        assert sorted(r.input_uuid for r in session.query(SqlInput)) == [
+        assert sorted(r.input_uuid for r in session.query(SqlInput)) == sorted([
             "input-default",
             "model-input-default",
             "model-output-default",
-        ]
+            *_workspace_input_ids("default"),
+        ])
         assert [r.input_uuid for r in session.query(SqlInputTag)] == ["input-default"]
         assert sorted(r.association_id for r in session.query(SqlEntityAssociation)) == sorted([
             "assoc-default",

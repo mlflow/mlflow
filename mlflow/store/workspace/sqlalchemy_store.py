@@ -322,18 +322,21 @@ class SqlAlchemyStore(AbstractStore):
             SqlEvaluationDataset.workspace == workspace_name
         )
 
-        # Each arm is deleted in its own statement. OR-ing them into one DELETE prevents MySQL
-        # from using an index, so it scans the whole table and, under REPEATABLE READ, locks
-        # every row and gap (blocking other workspaces' writes) until the transaction commits.
+        # Each arm is deleted in its own statement and matches its type with equality. OR-ing
+        # the arms into one DELETE, or matching types with IN (...), keeps MySQL from doing an
+        # index lookup, so it scans the table and, under REPEATABLE READ, locks every row and
+        # gap (blocking other workspaces' writes) until the transaction commits.
         input_filters = [
             sa.and_(SqlInput.source_type == "DATASET", SqlInput.source_id.in_(dataset_ids)),
-            sa.and_(
-                SqlInput.source_type.in_(["RUN_INPUT", "RUN_OUTPUT"]),
-                SqlInput.source_id.in_(run_ids),
-            ),
+            sa.and_(SqlInput.source_type == "RUN_INPUT", SqlInput.source_id.in_(run_ids)),
+            sa.and_(SqlInput.source_type == "RUN_OUTPUT", SqlInput.source_id.in_(run_ids)),
             sa.and_(SqlInput.destination_type == "RUN", SqlInput.destination_id.in_(run_ids)),
             sa.and_(
-                SqlInput.destination_type.in_(["MODEL_INPUT", "MODEL_OUTPUT"]),
+                SqlInput.destination_type == "MODEL_INPUT",
+                SqlInput.destination_id.in_(model_ids),
+            ),
+            sa.and_(
+                SqlInput.destination_type == "MODEL_OUTPUT",
                 SqlInput.destination_id.in_(model_ids),
             ),
         ]
