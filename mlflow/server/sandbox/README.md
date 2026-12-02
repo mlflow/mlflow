@@ -21,8 +21,9 @@ startup if a previous run left them behind.
 
 In restricted mode, the `Bash` tool can run `python` and `python3` in the sandbox even when the
 chat has no configured project directory. In that case nothing is mounted into the container, so
-that code cannot read files on the host. It does receive the tracking URI and the caller's
-short-lived delegation credential (so it can call the MLflow server as that user), and it has the
+that code cannot read files on the host. It does receive the tracking URI and, when the server
+has authentication enabled, the caller's short-lived delegation credential (so it can call the
+MLflow server as that user); without authentication, those calls are anonymous. It also has the
 network reach described under [Egress](#egress). With the sandbox off, `python` and `python3`
 still require a configured project directory, and `Read`, `Write` and `Edit` require one in
 either case.
