@@ -40,6 +40,13 @@ from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_
 
 _logger = logging.getLogger(__name__)
 
+# Credential variables LiteLLM reads for a provider beyond the ones in
+# ``_CORE_PROVIDER_ENV_VARS``. LiteLLM's Azure route reads ``AZURE_OPENAI_API_KEY`` ahead of
+# ``AZURE_API_KEY``, and falls back to ``AZURE_AD_TOKEN`` when no key is set.
+_LITELLM_CREDENTIAL_ALIAS_ENV_VARS = {
+    "azure": ["AZURE_OPENAI_API_KEY", "AZURE_AD_TOKEN"],
+}
+
 
 def _fetch_provider_credentials(
     store: SqlAlchemyStore, provider: str, secret_id: str
@@ -76,7 +83,10 @@ def _fetch_provider_credentials(
     # value. A secret that supplies a destination (``api_base``) but no key would then send the
     # server's own key to that destination. Blank every credential variable the secret does not
     # supply so it overrides, rather than inherits, the server's value.
-    for env_var_name in provider_credential_env_vars(provider) or []:
+    for env_var_name in [
+        *(provider_credential_env_vars(provider) or []),
+        *_LITELLM_CREDENTIAL_ALIAS_ENV_VARS.get(provider.lower(), []),
+    ]:
         credentials.setdefault(env_var_name, "")
 
     return credentials

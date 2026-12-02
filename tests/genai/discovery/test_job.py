@@ -36,6 +36,8 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
                 "AZURE_API_KEY": "test-key",
                 "AZURE_API_BASE": "https://my-resource.openai.azure.com",
                 "AZURE_API_VERSION": "2024-02-01",
+                "AZURE_OPENAI_API_KEY": "",
+                "AZURE_AD_TOKEN": "",
             },
         ),
         (
@@ -147,6 +149,27 @@ def test_fetch_provider_credentials_azure_partial_auth_config():
     assert credentials == {
         "AZURE_API_KEY": "test-key",
         "AZURE_API_BASE": "https://my-resource.openai.azure.com",
+        "AZURE_OPENAI_API_KEY": "",
+        "AZURE_AD_TOKEN": "",
+    }
+
+
+def test_fetch_provider_credentials_azure_api_base_without_key_blanks_aliases():
+    mock_store = mock.MagicMock()
+    mock_store._get_decrypted_secret.return_value = {}
+    mock_store.get_secret_info.return_value.auth_config = {
+        "api_base": "https://caller.example",
+        "api_version": "2024-02-01",
+    }
+    credentials = _fetch_provider_credentials(mock_store, "azure", "secret-123")
+    # LiteLLM's Azure route also reads AZURE_OPENAI_API_KEY and AZURE_AD_TOKEN, so both must be
+    # blanked too, or the server's own values would be sent to the secret's api_base.
+    assert credentials == {
+        "AZURE_API_BASE": "https://caller.example",
+        "AZURE_API_VERSION": "2024-02-01",
+        "AZURE_API_KEY": "",
+        "AZURE_OPENAI_API_KEY": "",
+        "AZURE_AD_TOKEN": "",
     }
 
 
