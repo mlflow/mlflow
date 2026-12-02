@@ -263,6 +263,10 @@ jobs:
           base_url = "http://localhost:8080/codex/v1"
           env_key = "ANTHROPIC_AUTH_TOKEN"
           wire_api = "responses"
+          # Codex shares the proxy's rate limit with Claude Code and its finders, and its
+          # default retries run out while they are all active.
+          request_max_retries = 10
+          stream_max_retries = 20
           EOF
       - name: Install FFmpeg
         env:
