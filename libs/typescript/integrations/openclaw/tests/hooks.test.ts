@@ -465,6 +465,16 @@ describe('subagent hooks', () => {
       expect(root.end).toHaveBeenCalledTimes(1);
     });
 
+    it('ends the parent trace with the turn after the service stops', async () => {
+      await service.stop?.();
+      handlers.get('llm_input')!({ prompt: 'next' }, { sessionKey: PARENT });
+      spawn();
+      endTurn();
+      await settle();
+
+      expect(rootSpans()[1].end).toHaveBeenCalledTimes(1);
+    });
+
     it('ends a waiting parent trace on shutdown', async () => {
       spawn();
       endTurn();

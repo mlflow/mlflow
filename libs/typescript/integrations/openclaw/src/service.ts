@@ -328,6 +328,8 @@ export function createMLflowService(
   let lastActiveSessionKey: string | undefined;
   let warnedMissingAfterToolSessionKey = false;
   let cleanup: (() => void) | null = null;
+  // Only a started service runs the sweep that closes waiting traces.
+  let started = false;
   let hooksRegistered = false;
   let initError: unknown = null;
   let resolvedTrackingUri: string | undefined;
@@ -882,9 +884,7 @@ export function createMLflowService(
             if (t) {
               activeTraces.delete(sessionKey);
               forgetSession(sessionKey);
-              // Only a started service runs the sweep, so without one a
-              // waiting trace might never close.
-              if (cleanup && hasPendingRunSubagents(t)) {
+              if (started && hasPendingRunSubagents(t)) {
                 waitForSubagents(sessionKey, t);
               } else {
                 await finalizeTrace(sessionKey, t, userId, () => flushWithRetry('agent-end'));
@@ -989,9 +989,11 @@ export function createMLflowService(
         unsubDiagnostics();
         clearInterval(sweepInterval);
       };
+      started = true;
     },
 
     async stop() {
+      started = false;
       cleanup?.();
       cleanup = null;
 
