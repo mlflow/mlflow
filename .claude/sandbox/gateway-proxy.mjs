@@ -49,12 +49,16 @@ function forwardedHeaders(headers) {
   return result;
 }
 
-let tokens = 10;
+const burstSize = Number(process.env.GATEWAY_BURST_SIZE ?? 10);
+if (!Number.isSafeInteger(burstSize) || burstSize < 1) {
+  throw new Error("GATEWAY_BURST_SIZE must be a positive integer");
+}
+let tokens = burstSize;
 let lastRefill = performance.now();
 
 function retryAfterSeconds() {
   const now = performance.now();
-  tokens = Math.min(10, tokens + (now - lastRefill) / 1000);
+  tokens = Math.min(burstSize, tokens + (now - lastRefill) / 1000);
   lastRefill = now;
   if (tokens < 1) return Math.ceil(1 - tokens);
   tokens -= 1;
