@@ -5,10 +5,10 @@
 """Validate and publish a feature verification report as one PR comment.
 
 Usage:
-    uv run .claude/skills/feature-verify/scripts/report.py validate --payload payload.json
-    uv run .claude/skills/feature-verify/scripts/report.py publish --payload payload.json --pr 123
-    uv run .claude/skills/feature-verify/scripts/report.py publish --payload payload.json --pr 123 \
-      --no-dry-run
+    uv run .claude/skills/feature-verify/scripts/report.py validate --payload payload.json \
+      --media-dir media
+    uv run .claude/skills/feature-verify/scripts/report.py publish --payload payload.json \
+      --media-dir media --pr 123 [--no-dry-run]
 """
 
 import argparse
@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import feature_map
 
 SCHEMA = Path(__file__).resolve().parents[1] / "payload.schema.yml"
+SKILLS_DIR = Path(__file__).resolve().parents[2]
 # The feedback job finds reports by this marker, so keep it stable across report versions.
 MARKER = "feature-verify-report:v1"
 # Reviewers vote with 👍 or 👎 on the report, and may explain a 👎 in a reply starting with this.
@@ -163,6 +164,13 @@ def gh(*args: str, input: str | None = None) -> str:
     return subprocess.check_output(["gh", *args], input=input, text=True)
 
 
+def embed_media(body: str, media_dir: Path, *args: str) -> str:
+    # The same uploader /review uses: it swaps cited local paths for attachment URLs.
+    command = ["uv", "run", "--quiet", "--directory", str(SKILLS_DIR), "--package", "skills"]
+    command += ["skills", "embed-media", "--dir", str(media_dir), *args]
+    return subprocess.check_output(command, input=body, text=True)
+
+
 def stale_head(report: dict[str, Any], repo: str, pr: int) -> str | None:
     head = json.loads(gh("pr", "view", str(pr), "--repo", repo, "--json", "headRefOid"))[
         "headRefOid"
@@ -172,9 +180,11 @@ def stale_head(report: dict[str, Any], repo: str, pr: int) -> str | None:
     return f"PR head is {head}, but the report verified {report['head_sha']}"
 
 
-def publish(report: dict[str, Any], body: str, repo: str, pr: int) -> str:
+def publish(report: dict[str, Any], body: str, repo: str, pr: int, media_dir: Path) -> str:
     if error := stale_head(report, repo, pr):
         raise ValueError(error)
+    repository_id = gh("api", f"repos/{repo}", "--jq", ".id").strip()
+    body = embed_media(body, media_dir, "--repository-id", repository_id, "--strict")
     return gh("pr", "comment", str(pr), "--repo", repo, "--body-file", "-", input=body).strip()
 
 
@@ -188,6 +198,7 @@ def main() -> int:
     ]:
         command = commands.add_parser(name, help=help)
         command.add_argument("--payload", dest="payload_path", type=Path, required=True)
+        command.add_argument("--media-dir", type=Path, required=True)
         command.add_argument("--repo", default="mlflow/mlflow")
         if name == "publish":
             command.add_argument("--pr", type=int, required=True)
@@ -200,6 +211,7 @@ def main() -> int:
         return 1
     try:
         body = render(report, args.repo)
+        embed_media(body, args.media_dir, "--check")
         if args.command == "validate":
             sys.stdout.write("Report payload is valid.\n")
         elif args.dry_run:
@@ -209,7 +221,7 @@ def main() -> int:
                 sys.stderr.write(f"Warning: {warning}. Publishing would fail.\n")
             sys.stdout.write(body)
         else:
-            sys.stdout.write(publish(report, body, args.repo, args.pr) + "\n")
+            sys.stdout.write(publish(report, body, args.repo, args.pr, args.media_dir) + "\n")
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.stderr.write(f"{error}\n")
         return 1

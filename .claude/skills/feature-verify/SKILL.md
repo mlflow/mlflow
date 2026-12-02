@@ -100,13 +100,17 @@ Write `$tmp_dir/out/payload.json` following the [payload schema](payload.schema.
 its rules for the verdict and summary, then validate it and preview the comment:
 
 ```bash
-uv run .claude/skills/feature-verify/scripts/report.py validate --payload "$tmp_dir/out/payload.json"
+uv run .claude/skills/feature-verify/scripts/report.py validate --payload "$tmp_dir/out/payload.json" \
+  --media-dir "$tmp_dir/out/media"
 uv run .claude/skills/feature-verify/scripts/report.py publish --payload "$tmp_dir/out/payload.json" \
-  --pr <number>
+  --media-dir "$tmp_dir/out/media" --pr <number>
 ```
 
+Both commands check that every cited screenshot or recording exists and can be uploaded.
 `publish` is a dry run by default. Show the user the preview, and post it only after the user
-agrees, by adding `--no-dry-run`.
+agrees, by adding `--no-dry-run`. Posting uploads the cited media to GitHub, like `/review`, and
+replaces each local path with its URL. Uploads are public, so cite only captures of the local
+app with test data.
 
 The comment asks reviewers to react 👍 or 👎, and to explain a 👎 with a `/verification <reason>`
 reply. The votes measure how often reports convince reviewers, so report only what you observed.

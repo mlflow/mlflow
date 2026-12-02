@@ -196,20 +196,37 @@ def test_render_rejects_oversized_reports(report: ModuleType) -> None:
         report.render(data, "mlflow/mlflow")
 
 
-def test_publish_refuses_a_stale_head(report: ModuleType) -> None:
-    with mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": "b" * 40})) as gh:
+def test_publish_refuses_a_stale_head(report: ModuleType, tmp_path: Path) -> None:
+    with (
+        mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": "b" * 40})) as gh,
+        mock.patch.object(report, "embed_media") as embed,
+    ):
         with pytest.raises(ValueError, match="PR head is b+, but the report verified a+"):
-            report.publish(REPORT, "body", "mlflow/mlflow", 1)
+            report.publish(REPORT, "body", "mlflow/mlflow", 1, tmp_path)
     gh.assert_called_once_with("pr", "view", "1", "--repo", "mlflow/mlflow", "--json", "headRefOid")
+    embed.assert_not_called()
 
 
-def test_publish_comments_on_the_pr(report: ModuleType) -> None:
+def test_publish_uploads_media_then_comments(report: ModuleType, tmp_path: Path) -> None:
     url = "https://github.com/mlflow/mlflow/pull/1#issuecomment-1"
-    with mock.patch.object(report, "gh", side_effect=[json.dumps({"headRefOid": HEAD}), url]) as gh:
-        assert report.publish(REPORT, "body", "mlflow/mlflow", 1) == url
+    responses = [json.dumps({"headRefOid": HEAD}), "123\n", url]
+    with (
+        mock.patch.object(report, "gh", side_effect=responses) as gh,
+        mock.patch.object(report, "embed_media", return_value="embedded") as embed,
+    ):
+        assert report.publish(REPORT, "body", "mlflow/mlflow", 1, tmp_path) == url
+    embed.assert_called_once_with("body", tmp_path, "--repository-id", "123", "--strict")
     gh.assert_called_with(
-        "pr", "comment", "1", "--repo", "mlflow/mlflow", "--body-file", "-", input="body"
+        "pr", "comment", "1", "--repo", "mlflow/mlflow", "--body-file", "-", input="embedded"
     )
+
+
+def test_embed_media_runs_the_shared_uploader(report: ModuleType, tmp_path: Path) -> None:
+    with mock.patch.object(report.subprocess, "check_output", return_value="out") as run:
+        assert report.embed_media("body", tmp_path, "--check") == "out"
+    command = run.call_args.args[0]
+    assert command[-5:] == ["skills", "embed-media", "--dir", str(tmp_path), "--check"]
+    assert run.call_args.kwargs == {"input": "body", "text": True}
 
 
 @pytest.mark.parametrize(

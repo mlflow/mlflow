@@ -5,8 +5,10 @@ description: |
   comment, which reviewers vote on with 👍 or 👎. Report only what you
   observed while driving MLflow. Avoid @-mentions.
 
-  Save screenshots or recordings in the supplied temporary directory's out/media folder, and
-  cite their absolute paths in the observed result or the finding they support.
+  Save screenshots or recordings in the supplied temporary directory's out/media folder. Cite
+  each one by its absolute path in the observed result or the finding it supports, for example:
+  ![Breadcrumb after the rename](/absolute/path/to/out/media/rename.png)
+  Put recording citations on their own lines. Do not upload media yourself.
 
   Anything you saw fail, including a test you ran, belongs in a failing check or a finding.
   Gaps are only for behavior you could not run.
