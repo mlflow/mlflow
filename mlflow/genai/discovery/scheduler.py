@@ -99,7 +99,9 @@ def _scheduled_experiments(store: AbstractStore) -> list[Experiment]:
     return experiments
 
 
-def _provider_credentials(store: AbstractStore, model: ScheduleModel | None) -> dict[str, str]:
+def _provider_credentials(
+    store: AbstractStore, model: ScheduleModel | None
+) -> dict[str, str | None]:
     """
     The credential environment a scheduled run needs for its chosen model.
 

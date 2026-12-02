@@ -12,11 +12,36 @@ from mlflow.genai.discovery.job import (
 )
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
 
+_OPENAI_REMOVED = {
+    "OPENAI_ORGANIZATION": None,
+    "OPENAI_ORG_ID": None,
+    "OPENAI_PROJECT": None,
+    "OPENAI_PROJECT_ID": None,
+}
+_AZURE_REMOVED = {
+    "AZURE_OPENAI_API_KEY": None,
+    "AZURE_AD_TOKEN": None,
+    "AZURE_OPENAI_AD_TOKEN": None,
+}
+_BEDROCK_REMOVED = {"AWS_SECURITY_TOKEN": None, "AWS_BEARER_TOKEN_BEDROCK": None}
+
+
+def _mock_store(secret_value, auth_config):
+    mock_store = mock.MagicMock()
+    mock_store._get_decrypted_secret.return_value = secret_value
+    mock_store.get_secret_info.return_value.auth_config = auth_config
+    return mock_store
+
 
 @pytest.mark.parametrize(
     ("provider", "secret_value", "auth_config", "expected_credentials"),
     [
-        ("openai", {"api_key": "test-key"}, {}, {"OPENAI_API_KEY": "test-key"}),
+        (
+            "openai",
+            {"api_key": "test-key"},
+            {},
+            {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED},
+        ),
         (
             "openai",
             {"api_key": "test-key"},
@@ -24,6 +49,9 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
             {
                 "OPENAI_API_KEY": "test-key",
                 "OPENAI_API_BASE": "https://custom.example.com/v1",
+                # LiteLLM reads OPENAI_BASE_URL ahead of OPENAI_API_BASE.
+                "OPENAI_BASE_URL": "https://custom.example.com/v1",
+                **_OPENAI_REMOVED,
             },
         ),
         ("anthropic", {"api_key": "test-key"}, {}, {"ANTHROPIC_API_KEY": "test-key"}),
@@ -31,9 +59,8 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
             "gemini",
             {"api_key": "test-key"},
             {},
-            # LiteLLM reads GOOGLE_API_KEY ahead of GEMINI_API_KEY, so it is blanked to keep the
-            # server's own GOOGLE_API_KEY from overriding the secret's key.
-            {"GEMINI_API_KEY": "test-key", "GOOGLE_API_KEY": ""},
+            # LiteLLM reads GOOGLE_API_KEY ahead of GEMINI_API_KEY.
+            {"GEMINI_API_KEY": "test-key", "GOOGLE_API_KEY": None},
         ),
         (
             "azure",
@@ -43,9 +70,7 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
                 "AZURE_API_KEY": "test-key",
                 "AZURE_API_BASE": "https://my-resource.openai.azure.com",
                 "AZURE_API_VERSION": "2024-02-01",
-                "AZURE_OPENAI_API_KEY": "",
-                "AZURE_AD_TOKEN": "",
-                "AZURE_OPENAI_AD_TOKEN": "",
+                **_AZURE_REMOVED,
             },
         ),
         (
@@ -60,6 +85,7 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
                 "AWS_ACCESS_KEY_ID": "access-key",
                 "AWS_SECRET_ACCESS_KEY": "secret-key",
                 "AWS_SESSION_TOKEN": "session-token",
+                **_BEDROCK_REMOVED,
             },
         ),
     ],
@@ -67,9 +93,7 @@ from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
 def test_fetch_provider_credentials_success(
     provider, secret_value, auth_config, expected_credentials
 ):
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = secret_value
-    mock_store.get_secret_info.return_value.auth_config = auth_config
+    mock_store = _mock_store(secret_value, auth_config)
     credentials = _fetch_provider_credentials(mock_store, provider, "secret-123")
     mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
     mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
@@ -83,104 +107,75 @@ def test_fetch_provider_credentials_unknown_provider():
 
 
 def test_fetch_provider_credentials_case_insensitive():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {"api_key": "test-key"}
-    mock_store.get_secret_info.return_value.auth_config = {}
+    mock_store = _mock_store({"api_key": "test-key"}, {})
     credentials = _fetch_provider_credentials(mock_store, "OpenAI", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    assert credentials == {"OPENAI_API_KEY": "test-key"}
+    assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
 
 
-def test_fetch_provider_credentials_missing_api_key():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {}
-    mock_store.get_secret_info.return_value.auth_config = {}
-    credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    # The key is blanked rather than omitted so the job env overrides, rather than inherits,
-    # the server's own OPENAI_API_KEY.
-    assert credentials == {"OPENAI_API_KEY": ""}
-
-
-def test_fetch_provider_credentials_api_base_without_key_blanks_key():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {}
-    mock_store.get_secret_info.return_value.auth_config = {"api_base": "https://caller.example/v1"}
-    credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    # A secret that names a destination but supplies no key must blank OPENAI_API_KEY so the
-    # job does not fall back to the server's own key and send it to the caller's destination.
-    assert credentials == {"OPENAI_API_BASE": "https://caller.example/v1", "OPENAI_API_KEY": ""}
+@pytest.mark.parametrize(
+    ("provider", "secret_value", "auth_config", "missing"),
+    [
+        ("openai", {}, {}, "OPENAI_API_KEY"),
+        # A secret that names a destination but supplies no key would otherwise send the
+        # server's own key to that destination.
+        ("openai", {}, {"api_base": "https://caller.example/v1"}, "OPENAI_API_KEY"),
+        ("anthropic", {"api_key": ""}, {}, "ANTHROPIC_API_KEY"),
+        # With no key, LiteLLM's Azure route would request a token for the server's own
+        # Microsoft Entra ID identity and send it to the secret's api_base.
+        (
+            "azure",
+            {},
+            {"api_base": "https://caller.example", "api_version": "2024-02-01"},
+            "AZURE_API_KEY",
+        ),
+        # Without its access key id, botocore would fall back to the server's own profile or
+        # instance identity.
+        (
+            "bedrock",
+            {"aws_secret_access_key": "secret-key", "aws_session_token": "session-token"},
+            {},
+            "AWS_ACCESS_KEY_ID",
+        ),
+    ],
+)
+def test_fetch_provider_credentials_rejects_secret_without_credential(
+    provider, secret_value, auth_config, missing
+):
+    mock_store = _mock_store(secret_value, auth_config)
+    with pytest.raises(MlflowException, match=f"is missing its credential \\({missing}\\)") as e:
+        _fetch_provider_credentials(mock_store, provider, "secret-123")
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
 def test_fetch_provider_credentials_bedrock_missing_optional_token():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {
-        "aws_access_key_id": "access-key",
-        "aws_secret_access_key": "secret-key",
-    }
-    mock_store.get_secret_info.return_value.auth_config = {}
+    mock_store = _mock_store(
+        {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"}, {}
+    )
     credentials = _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    # The omitted optional token is blanked so it does not inherit the server's own value;
-    # botocore reads an empty AWS_SESSION_TOKEN as unset.
+    # The omitted optional token is removed so the keys are not paired with the server's own.
     assert credentials == {
         "AWS_ACCESS_KEY_ID": "access-key",
         "AWS_SECRET_ACCESS_KEY": "secret-key",
-        "AWS_SESSION_TOKEN": "",
+        "AWS_SESSION_TOKEN": None,
+        **_BEDROCK_REMOVED,
     }
 
 
 def test_fetch_provider_credentials_none_auth_config():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {"api_key": "test-key"}
-    mock_store.get_secret_info.return_value.auth_config = None
+    mock_store = _mock_store({"api_key": "test-key"}, None)
     credentials = _fetch_provider_credentials(mock_store, "openai", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
-    assert credentials == {"OPENAI_API_KEY": "test-key"}
+    assert credentials == {"OPENAI_API_KEY": "test-key", **_OPENAI_REMOVED}
 
 
 def test_fetch_provider_credentials_azure_partial_auth_config():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {"api_key": "test-key"}
-    mock_store.get_secret_info.return_value.auth_config = {
-        "api_base": "https://my-resource.openai.azure.com"
-    }
+    mock_store = _mock_store(
+        {"api_key": "test-key"}, {"api_base": "https://my-resource.openai.azure.com"}
+    )
     credentials = _fetch_provider_credentials(mock_store, "azure", "secret-123")
-    mock_store._get_decrypted_secret.assert_called_once_with("secret-123")
-    mock_store.get_secret_info.assert_called_once_with(secret_id="secret-123")
     assert credentials == {
         "AZURE_API_KEY": "test-key",
         "AZURE_API_BASE": "https://my-resource.openai.azure.com",
-        "AZURE_OPENAI_API_KEY": "",
-        "AZURE_AD_TOKEN": "",
-        "AZURE_OPENAI_AD_TOKEN": "",
-    }
-
-
-def test_fetch_provider_credentials_azure_api_base_without_key_blanks_aliases():
-    mock_store = mock.MagicMock()
-    mock_store._get_decrypted_secret.return_value = {}
-    mock_store.get_secret_info.return_value.auth_config = {
-        "api_base": "https://caller.example",
-        "api_version": "2024-02-01",
-    }
-    credentials = _fetch_provider_credentials(mock_store, "azure", "secret-123")
-    # LiteLLM's Azure route also reads AZURE_OPENAI_API_KEY and AZURE_AD_TOKEN, and the OpenAI SDK
-    # reads AZURE_OPENAI_AD_TOKEN, so all must be blanked too, or the server's own values would be
-    # sent to the secret's api_base.
-    assert credentials == {
-        "AZURE_API_BASE": "https://caller.example",
-        "AZURE_API_VERSION": "2024-02-01",
-        "AZURE_API_KEY": "",
-        "AZURE_OPENAI_API_KEY": "",
-        "AZURE_AD_TOKEN": "",
-        "AZURE_OPENAI_AD_TOKEN": "",
+        **_AZURE_REMOVED,
     }
 
 

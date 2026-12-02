@@ -40,22 +40,35 @@ from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_
 
 _logger = logging.getLogger(__name__)
 
-# Credential variables LiteLLM reads for a provider beyond the ones in
-# ``_CORE_PROVIDER_ENV_VARS``. LiteLLM's Azure route reads ``AZURE_OPENAI_API_KEY`` ahead of
-# ``AZURE_API_KEY``, and falls back to ``AZURE_AD_TOKEN`` when no key is set. When LiteLLM
-# passes no credential at all, the OpenAI SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``.
-# LiteLLM's Gemini route reads ``GOOGLE_API_KEY`` ahead of ``GEMINI_API_KEY``.
-_LITELLM_CREDENTIAL_ALIAS_ENV_VARS = {
+# Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
+# provider's credential or account from. A job that runs on a stored secret has these removed, so
+# the server's own values can't be used in place of, or alongside, the secret's.
+_INHERITED_CREDENTIAL_ENV_VARS = {
+    # LiteLLM reads ``AZURE_OPENAI_API_KEY`` ahead of ``AZURE_API_KEY``, and falls back to
+    # ``AZURE_AD_TOKEN`` when no key is set. When LiteLLM passes no credential at all, the OpenAI
+    # SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``.
     "azure": ["AZURE_OPENAI_API_KEY", "AZURE_AD_TOKEN", "AZURE_OPENAI_AD_TOKEN"],
+    # botocore reads ``AWS_SECURITY_TOKEN`` ahead of ``AWS_SESSION_TOKEN``, and LiteLLM prefers
+    # ``AWS_BEARER_TOKEN_BEDROCK`` over SigV4 keys.
+    "bedrock": ["AWS_SECURITY_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"],
+    # LiteLLM's Gemini route reads ``GOOGLE_API_KEY`` ahead of ``GEMINI_API_KEY``.
     "gemini": ["GOOGLE_API_KEY"],
+    # The organization and project LiteLLM and the OpenAI SDK send with the key.
+    "openai": ["OPENAI_ORGANIZATION", "OPENAI_ORG_ID", "OPENAI_PROJECT", "OPENAI_PROJECT_ID"],
 }
+
+# Credential variables a secret may leave out, such as the session token of long-lived AWS keys.
+_OPTIONAL_CREDENTIAL_ENV_VARS = {"AWS_SESSION_TOKEN"}
 
 
 def _fetch_provider_credentials(
     store: SqlAlchemyStore, provider: str, secret_id: str
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     """
     Retrieve and extract provider credentials from secret.
+
+    The result is the job's ``extra_envs``: a ``None`` value removes that variable from the job's
+    environment.
 
     Args:
         provider: The provider name (e.g., "openai", "anthropic").
@@ -72,7 +85,7 @@ def _fetch_provider_credentials(
     secret_value = store._get_decrypted_secret(secret_id)
     auth_config = store.get_secret_info(secret_id=secret_id).auth_config or {}
     secret_dict = secret_value | auth_config
-    credentials = {}
+    credentials: dict[str, str | None] = {}
     if isinstance(env_var_config, dict):
         for secret_key, env_var_name in env_var_config.items():
             if value := secret_dict.get(secret_key):
@@ -81,16 +94,40 @@ def _fetch_provider_credentials(
         if api_key := secret_dict.get("api_key"):
             credentials[env_var_config] = api_key
 
-    # These credentials are overlaid on the server's own ``os.environ`` when the job subprocess
-    # is built, so a variable the secret omits would otherwise fall back to the server's own
-    # value. A secret that supplies a destination (``api_base``) but no key would then send the
-    # server's own key to that destination. Blank every credential variable the secret does not
-    # supply so it overrides, rather than inherits, the server's value.
-    for env_var_name in [
-        *(provider_credential_env_vars(provider) or []),
-        *_LITELLM_CREDENTIAL_ALIAS_ENV_VARS.get(provider.lower(), []),
+    provider_name = provider.lower()
+    credential_env_vars = provider_credential_env_vars(provider_name) or []
+    # Refused here rather than in the job so the request, or the scheduled occurrence, fails
+    # instead of starting a run that can only fail. Checking at use also covers secrets saved
+    # before this check existed. Without its key, a client could also fall back to the server's
+    # own identity: LiteLLM's Azure route to the Microsoft Entra ID identity in ``AZURE_TENANT_ID``
+    # and the like, and botocore to ``AWS_PROFILE`` or instance metadata.
+    if missing := [
+        env_var_name
+        for env_var_name in credential_env_vars
+        if env_var_name not in _OPTIONAL_CREDENTIAL_ENV_VARS and not credentials.get(env_var_name)
     ]:
-        credentials.setdefault(env_var_name, "")
+        raise MlflowException.invalid_parameter_value(
+            f"The stored secret for provider '{provider}' is missing its credential "
+            f"({', '.join(missing)}). Save the credential in the secret, or run without a secret "
+            "to use the MLflow server's own credential."
+        )
+
+    # LiteLLM reads ``OPENAI_BASE_URL`` ahead of ``OPENAI_API_BASE``, so a server that sets it
+    # would otherwise override the secret's destination.
+    if provider_name == "openai" and (api_base := credentials.get("OPENAI_API_BASE")):
+        credentials["OPENAI_BASE_URL"] = api_base
+
+    # The job's environment starts from the server's own ``os.environ``, so a credential variable
+    # the secret omits would otherwise be inherited from the server. A secret that supplies a
+    # destination (``api_base``) but only part of its credential would then send the server's
+    # own credential there. Remove every such variable rather than blanking it: some clients
+    # prefer an empty value to a key the secret does supply, for example the OpenAI SDK sends an
+    # empty ``AZURE_OPENAI_AD_TOKEN`` as a bearer token instead of the ``api-key`` header.
+    for env_var_name in [
+        *credential_env_vars,
+        *_INHERITED_CREDENTIAL_ENV_VARS.get(provider_name, []),
+    ]:
+        credentials.setdefault(env_var_name, None)
 
     return credentials
 
