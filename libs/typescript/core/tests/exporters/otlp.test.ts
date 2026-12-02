@@ -85,6 +85,10 @@ describe('exporters/otlp', () => {
       span.setAttribute('not.json', '"unterminated');
       span.setAttribute('plain', 'text');
       span.setAttribute('count', 3);
+      span.setAttribute('big.int', JSON.stringify(2 ** 64));
+      span.setAttribute('huge.float', JSON.stringify(1e21));
+      span.setAttribute('raw.big.int', '12345678901234567890');
+      span.setAttribute('fraction', JSON.stringify(1.5));
       span.end();
       const readable = span as unknown as OTelReadableSpan;
 
@@ -101,6 +105,10 @@ describe('exporters/otlp', () => {
         'not.json': '"unterminated',
         plain: 'text',
         count: 3,
+        'big.int': '18446744073709552000',
+        'huge.float': '1e+21',
+        'raw.big.int': '12345678901234567890',
+        fraction: 1.5,
       });
       expect(serialized.parentSpanContext).toBeUndefined();
       expect(serialized.links).toEqual([{ context: remoteParent }]);

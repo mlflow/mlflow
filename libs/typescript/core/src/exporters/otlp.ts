@@ -10,8 +10,9 @@ import { withoutRemoteParent } from '../core/utils';
  * boolean, or null). The server JSON-encodes every OTLP attribute value once and
  * strips that layer again only for strings, objects, and arrays, so an encoded
  * primitive such as `setOutputs(2)` would otherwise read back as `"2"`. Objects
- * and arrays stay JSON strings, and values that are not valid JSON are sent
- * as-is.
+ * and arrays stay JSON strings, integers outside the safe integer range stay
+ * strings so they are not wrapped as int64, and values that are not valid JSON
+ * are sent as-is.
  */
 function decodeMlflowSpanAttributes(
   attributes: OTelReadableSpan['attributes'],
@@ -24,10 +25,18 @@ function decodeMlflowSpanAttributes(
 }
 
 function decodePrimitive(value: string): unknown {
+  if (value.startsWith('{') || value.startsWith('[')) {
+    return value;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
   } catch {
+    return value;
+  }
+  // OTLP encodes integers as int64, so integers beyond the safe range would be
+  // silently wrapped. Keep them as strings instead.
+  if (typeof parsed === 'number' && Number.isInteger(parsed) && !Number.isSafeInteger(parsed)) {
     return value;
   }
   return parsed == null || typeof parsed !== 'object' ? parsed : value;
