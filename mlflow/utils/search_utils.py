@@ -407,7 +407,9 @@ class SearchUtils:
         Values of type strings are expected to have quotes.
         Keys containing special characters are also expected to be enclose in quotes.
         """
-        if cls._is_quoted(value, "'") or cls._is_quoted(value, '"'):
+        if cls._is_quoted(value, "'"):
+            return cls._trim_ends(value).replace("''", "'")
+        if cls._is_quoted(value, '"'):
             return cls._trim_ends(value)
         elif expect_quoted_value:
             raise MlflowException(
