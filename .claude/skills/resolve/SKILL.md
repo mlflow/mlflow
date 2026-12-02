@@ -1,6 +1,6 @@
 ---
 name: resolve
-description: Address a submitted pull request review and prepare a patch, replies, and supporting media.
+description: Address a submitted pull request review and prepare a patch, PR edits, replies, and supporting media.
 argument-hint: "<pr_checkout> <review_context> <out_dir>"
 arguments: [pr_checkout, review_context, out_dir]
 disable-model-invocation: true
@@ -26,8 +26,8 @@ $GITHUB_WORKSPACE/
 $review_context                 # review_context; head_sha and the review
 
 $out_dir/
-├── payload.json                # Replies to produce
-├── fix.patch                   # Patch to produce when an item is resolved
+├── payload.json                # Replies and optional PR edits
+├── fix.patch                   # Patch to produce when a resolution changes code
 └── media/                      # Screenshots and recordings
 ```
 
@@ -44,6 +44,7 @@ context.
   "head_sha": "<sha>",
   "head_ref": "<branch>",
   "review_id": 123,
+  "pr": { "title": "<current title>", "body": "<current Markdown description>" },
   "timeline": [
     {
       "type": "review",
@@ -106,14 +107,34 @@ Read the relevant code and diff before acting on each item. Check whether sugges
 apply to the current head. Make the smallest change that addresses valid feedback and run
 targeted tests and checks for the resulting patch. Describe checks you actually ran.
 
+Only change files under the paths listed in `.claude/skills/patch-paths.txt` in the trusted
+checkout; the workflow rejects a patch that touches anything else. When an item needs a change
+elsewhere, such as dependencies, build configuration, or CI, mark it `blocked` and name the
+file so a maintainer can make the change.
+
 Write `$out_dir/payload.json` using the [payload schema](payload.schema.yml). Key `responses` by
 thread ID, with one entry per thread. Add a `review` entry when the review's body has feedback
-that needs a response.
+that needs a response. If the current PR already addresses the requested change, mark it
+`resolved` and cite the existing fix in the reply. Use `answered` for a question that only
+needs an explanation.
 
-Write `$out_dir/fix.patch` only when at least one item is `resolved`. Keep the patch limited
-to the resolved items and their tests. Use `git add -N` for new files before generating the patch against `head_sha` with `git diff HEAD`.
+When submitting `fix.patch`, you can write `{{commit}}` or `{{ commit }}` in a reply, for example
+`Handled the empty-input case in {{commit}}.` The publisher inserts the full SHA, which
+GitHub displays as a short commit link. For an earlier fix, cite its SHA directly.
 
-Save supporting screenshots and recordings in `$out_dir/media`.
+If feedback calls for a change to the PR title or description, add a top-level
+`pr_update` object with the complete replacement for each field you are changing (`title`
+or `body`). Use the smallest edits that address the review. Preserve relevant links,
+media, template sections, and unrelated text. The publisher applies PR edits before reporting
+them as resolved.
+
+Write `$out_dir/fix.patch` when you change code. Keep the patch limited to the review
+feedback and its tests. A patch can address part of a request while the thread stays open.
+Use `git add -N` for new files before generating the patch against `head_sha` with
+`git diff HEAD`.
+
+Save supporting screenshots and recordings in `$out_dir/media`. Cite them in a reply
+or proposed PR description using their absolute paths in Markdown image links.
 
 Validate the payload from the trusted checkout before finishing.
 
@@ -124,7 +145,7 @@ jq -e --slurpfile context "$review_context" \
   '(.responses | keys - ["review"]) == ([$context[0] | .review_id as $id
     | .timeline[].threads[]? | select(any(.comments[]; .review_id == $id)) | .id] | sort)' \
   "$out_dir/payload.json"
-jq -r '.responses[].body' "$out_dir/payload.json" |
+jq -r '.responses[].body, (.pr_update.body // empty)' "$out_dir/payload.json" |
   uv run --directory .claude/skills --package skills skills embed-media \
     --check --dir "$out_dir/media"
 ```

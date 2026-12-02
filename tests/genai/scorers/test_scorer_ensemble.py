@@ -52,6 +52,51 @@ _NUMERIC_BUILTINS = [mean, minimum, maximum]
         pytest.param(majority_vote, ["x", "x", "y"], "x", id="majority_vote-categorical_majority"),
         pytest.param(majority_vote, [True], True, id="majority_vote-single"),
         pytest.param(majority_vote, ["only"], "only", id="majority_vote-single_categorical"),
+        pytest.param(majority_vote, ["yes", True, False], True, id="majority_vote-mixed_pass"),
+        pytest.param(
+            majority_vote, ["no", "no", True, True, False], "no", id="majority_vote-mixed_fail"
+        ),
+        pytest.param(
+            majority_vote,
+            [True, "yes", "yes", "no", "no"],
+            "yes",
+            id="majority_vote-mixed_most_common_on_winning_side",
+        ),
+        pytest.param(
+            majority_vote, ["yes", True, "no", False], False, id="majority_vote-mixed_tie"
+        ),
+        pytest.param(majority_vote, ["yes", "no"], "no", id="majority_vote-yes_no_tie"),
+        pytest.param(
+            majority_vote, ["yes", "maybe", "maybe"], "maybe", id="majority_vote-no_reading"
+        ),
+        pytest.param(
+            majority_vote, [True, "maybe", "maybe"], "maybe", id="majority_vote-bool_no_reading"
+        ),
+        pytest.param(
+            majority_vote,
+            ["YES", "YES", " yes ", False, False],
+            "YES",
+            id="majority_vote-case_and_space",
+        ),
+        pytest.param(
+            majority_vote,
+            ["yes ", "yes ", True, False, False],
+            "yes",
+            id="majority_vote-padded_winner_trimmed",
+        ),
+        pytest.param(majority_vote, ["YES", "no"], "no", id="majority_vote-case_insensitive_tie"),
+        pytest.param(
+            majority_vote,
+            [CategoricalRating.NO, CategoricalRating.NO, True, False],
+            CategoricalRating.NO,
+            id="majority_vote-rating_enum",
+        ),
+        pytest.param(
+            majority_vote,
+            ["great", "good", "bad"],
+            "bad",
+            id="majority_vote-ordinal_labels_keep_raw_vote",
+        ),
         # mean
         pytest.param(mean, [1.0, 2.0, 3.0], 2.0, id="mean-basic"),
         pytest.param(mean, [2], 2, id="mean-single"),
@@ -228,6 +273,33 @@ def test_ensemble_majority_vote_end_to_end():
     fb = agg(outputs="hello")
     assert fb.value is True
     assert fb.name == "vote"
+
+
+def test_ensemble_majority_vote_mixes_yes_no_and_bool():
+    @scorer
+    def _judge_yes(outputs) -> str:
+        return "yes"
+
+    agg = make_scorer_ensemble(
+        name="vote",
+        scorers=[_judge_yes, _always_true, _always_false],
+        ensemble_fn="majority_vote",
+    )
+    assert agg(outputs="hello").value is True
+
+
+def test_majority_vote_rationale_reports_yes_no_counts():
+    result = majority_vote(["no", "no", True, True, False])
+    assert result.value == "no"
+    assert result.rationale == (
+        "Majority vote over 5 scorers: {'no': 2, True: 2, False: 1}, "
+        "counted as yes/no: {'yes': 2, 'no': 3}"
+    )
+
+
+def test_majority_vote_rationale_without_yes_no_reading():
+    result = majority_vote(["x", "x", "y"])
+    assert result.rationale == "Majority vote over 3 scorers: {'x': 2, 'y': 1}"
 
 
 def test_ensemble_dispatches_mixed_signatures():
@@ -479,6 +551,21 @@ def test_ensemble_in_evaluate(is_in_databricks):
     result = mlflow.genai.evaluate(data=data, scorers=[agg])
     # agg_any is order-independent, so the ensemble feedback is logged for every row
     assert "ensemble/mean" in result.metrics
+
+
+def test_ensemble_majority_vote_padded_label_in_evaluate(is_in_databricks):
+    @scorer
+    def _padded_yes(outputs) -> str:
+        return "yes "
+
+    data = pd.DataFrame({"inputs": [{"q": "a"}], "outputs": ["a"]})
+    agg = make_scorer_ensemble(
+        name="vote",
+        scorers=[_padded_yes, _padded_yes, _always_true, _always_false, _always_false],
+        ensemble_fn="majority_vote",
+    )
+    result = mlflow.genai.evaluate(data=data, scorers=[agg])
+    assert result.metrics["vote/mean"] == 1.0
 
 
 @pytest.mark.parametrize(
