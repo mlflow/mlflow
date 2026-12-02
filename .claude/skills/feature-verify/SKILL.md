@@ -1,6 +1,7 @@
 ---
 name: feature-verify
 description: Prove a change to MLflow works by driving the affected features the way a user does, using the maintained feature map, then post the evidence on the PR for reviewers to judge. Use before saying a user-facing change is done, or when asked to verify a PR or branch in the running app.
+disable-model-invocation: false
 ---
 
 # Verify a change through the feature map

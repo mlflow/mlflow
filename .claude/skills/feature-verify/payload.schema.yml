@@ -27,13 +27,15 @@ properties:
     description: Commit you verified. report.py refuses to publish when it is not the PR head.
     type: string
     pattern: ^[0-9a-f]{40}$
+    # jsonschema's $ also matches before a trailing newline.
+    maxLength: 40
   verdict:
     description: >-
       Choose pass when you drove every matched sub-feature and every planned check, all of them
-      passed, and no finding remains. Choose fail when any check failed or a finding shows the
-      change breaks behavior. Choose incomplete when nothing failed but behavior the change
-      affects stayed unchecked or inconclusive. report.py rejects a verdict that its checks and
-      findings contradict.
+      passed, and no finding remains. Choose fail when any check failed or any finding remains,
+      since findings are problems the change causes. Choose incomplete when nothing failed but
+      behavior the change affects stayed unchecked or inconclusive. report.py rejects a verdict
+      that its checks and findings contradict.
     type: string
     enum:
       - pass

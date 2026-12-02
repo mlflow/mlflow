@@ -38,6 +38,11 @@ MAX_COMMENT_LENGTH = 60_000
 MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 
 
+def prose(text: str) -> str:
+    # Commands and URLs stay exact, so only free text gets a zero-width space after each @.
+    return MENTION.sub("@\u200b", text)
+
+
 def schema_errors(report: Any) -> list[str]:
     validator = jsonschema.Draft202012Validator(yaml.safe_load(SCHEMA.read_text()))
     return [
@@ -69,8 +74,8 @@ def map_errors(report: dict[str, Any], features_dir: Path) -> list[str]:
 def verdict_errors(report: dict[str, Any]) -> list[str]:
     statuses = {check["status"] for check in report["checks"]}
     verdict = report["verdict"]
-    if "fail" in statuses and verdict != "fail":
-        return [f"verdict: a check failed, so the verdict must be fail, not {verdict}"]
+    if ("fail" in statuses or report["findings"]) and verdict != "fail":
+        return [f"verdict: a failed check or a finding needs a fail verdict, not {verdict}"]
     if verdict == "pass" and ("inconclusive" in statuses or report["findings"] or report["gaps"]):
         return ["verdict: pass needs every check passed and no findings or gaps"]
     if verdict == "fail" and "fail" not in statuses and not report["findings"]:
@@ -102,11 +107,11 @@ def render(report: dict[str, Any], repo: str) -> str:
     lines = [
         f"### Feature verification · `{head[:7]}` · {VERDICT_LABELS[verdict]}",
         "",
-        report["summary"],
+        prose(report["summary"]),
         "",
     ]
     lines += [
-        f"- {STATUS_ICONS[c['status']]} {check_label(c)}: {c['entry_point']}"
+        f"- {STATUS_ICONS[c['status']]} {check_label(c)}: {prose(c['entry_point'])}"
         for c in report["checks"]
     ]
     if report["findings"]:
@@ -117,10 +122,10 @@ def render(report: dict[str, Any], repo: str) -> str:
             anchor = f"#L{line}" if line else ""
             location = f"{path}:{line}" if line else path
             url = f"https://github.com/{repo}/blob/{head}/{path}{anchor}"
-            lines += [f"[`{location}`]({url})", "", finding["body"], ""]
+            lines += [f"[`{location}`]({url})", "", prose(finding["body"]), ""]
     if report["gaps"]:
         lines += ["", "**Not verified**", ""]
-        lines += [f"- {gap['behavior']}" for gap in report["gaps"]]
+        lines += [f"- {prose(gap['behavior'])}" for gap in report["gaps"]]
 
     lines += ["", "<details><summary>Evidence</summary>", ""]
     for check in report["checks"]:
@@ -129,13 +134,13 @@ def render(report: dict[str, Any], repo: str) -> str:
             "",
             fenced(check["input"]),
             "",
-            f"Expected: {check['expected']}",
+            f"Expected: {prose(check['expected'])}",
             "",
-            f"Observed: {check['observed']}",
+            f"Observed: {prose(check['observed'])}",
             "",
         ]
     for gap in report["gaps"]:
-        lines += [f"**Not verified:** {gap['behavior']}", "", gap["attempt"], ""]
+        lines += [f"**Not verified:** {prose(gap['behavior'])}", "", prose(gap["attempt"]), ""]
     lines += ["</details>", ""]
 
     if report["learnings"]:
@@ -143,7 +148,7 @@ def render(report: dict[str, Any], repo: str) -> str:
         lines += [
             f"- `{learning['kind']}`"
             + (f" · `{learning['feature']}`" if learning["feature"] else "")
-            + f": {learning['note']}"
+            + f": {prose(learning['note'])}"
             for learning in report["learnings"]
         ]
         lines += ["", "</details>", ""]
@@ -154,7 +159,7 @@ def render(report: dict[str, Any], repo: str) -> str:
         "",
         f"<!-- {MARKER} {json.dumps({'head': head, 'verdict': verdict, 'features': features})} -->",
     ]
-    body = MENTION.sub("@​", "\n".join(lines))
+    body = "\n".join(lines)
     if len(body) > MAX_COMMENT_LENGTH:
         raise ValueError(f"Report is {len(body)} characters; shorten it below {MAX_COMMENT_LENGTH}")
     return body + "\n"

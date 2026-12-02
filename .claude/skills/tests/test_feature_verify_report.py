@@ -111,8 +111,9 @@ def test_valid_report_passes(report: ModuleType, features_dir: Path) -> None:
         ),
         (("checks", 1, "sub_feature"), "search-filter", "checks/1: sub_feature needs a feature"),
         (("learnings", 0, "feature"), "missing", "learnings/0: unknown feature 'missing'"),
-        (("verdict",), "pass", "verdict: a check failed, so the verdict must be fail, not pass"),
-        (("verdict",), "incomplete", "verdict: a check failed"),
+        (("head_sha",), HEAD + "\n", "head_sha: "),
+        (("verdict",), "pass", "verdict: a failed check or a finding needs a fail verdict"),
+        (("verdict",), "incomplete", "verdict: a failed check or a finding"),
     ],
 )
 def test_invalid_report_is_reported(
@@ -148,7 +149,11 @@ def test_passing_report_is_valid(report: ModuleType, features_dir: Path) -> None
         ),
         (
             {"findings": REPORT["findings"]},
-            "verdict: pass needs every check passed and no findings or gaps",
+            "verdict: a failed check or a finding needs a fail verdict, not pass",
+        ),
+        (
+            {"verdict": "incomplete", "gaps": REPORT["gaps"], "findings": REPORT["findings"]},
+            "verdict: a failed check or a finding needs a fail verdict, not incomplete",
         ),
         ({"verdict": "fail"}, "verdict: fail needs a failed check or a finding"),
         ({"verdict": "incomplete"}, "verdict: incomplete needs an inconclusive check or a gap"),
@@ -186,7 +191,10 @@ def test_render_includes_checks_gaps_learnings_and_marker(report: ModuleType) ->
 def test_render_neutralizes_mentions(report: ModuleType) -> None:
     data = copy.deepcopy(REPORT)
     data["summary"] = "Ask @someone."
-    assert "@​someone" in report.render(data, "mlflow/mlflow")
+    data["checks"][0]["input"] = "npx @playwright/test --version"
+    body = report.render(data, "mlflow/mlflow")
+    assert "Ask @\u200bsomeone." in body
+    assert "npx @playwright/test --version" in body
 
 
 def test_render_rejects_oversized_reports(report: ModuleType) -> None:

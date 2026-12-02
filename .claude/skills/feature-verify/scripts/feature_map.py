@@ -12,6 +12,7 @@ Usage:
 
 import argparse
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -98,6 +99,12 @@ def check_feature(file: Path, check_commits: bool) -> tuple[Feature | None, list
         feature.paths = paths
         errors.extend(
             f"{name}: path {p} does not exist" for p in paths if not (REPO_ROOT / p).exists()
+        )
+        # `match` compares paths as strings, so other spellings of a path would never match.
+        errors.extend(
+            f"{name}: path {p} must be a normalized repository-relative path"
+            for p in paths
+            if p.startswith("/") or posixpath.normpath(p) != p.rstrip("/")
         )
 
     if not next((line for line in body.splitlines() if line.strip()), "").startswith("# "):
