@@ -452,3 +452,20 @@ def test_a_broken_feature_map_is_reported(report: ModuleType, features_dir: Path
         "feature map: search-runs.md: H2 sections must be exactly, in order: Sub-features, "
         "How to get to it (user POV), Driving it with <harness>, Gotchas"
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Ask @someone.", "Ask @\u200bsomeone."),
+        ("(@someone)", "(@\u200bsomeone)"),
+        ("![Shot](/home/me@corp/out/media/shot@2x.png)", None),
+        ("Call `@mlflow.trace` or `` a @b ``.", None),
+        ("[docs](https://example.com/@team)", None),
+        ("mail me@corp.com", None),
+    ],
+)
+def test_prose_neutralizes_only_mentions(
+    report: ModuleType, text: str, expected: str | None
+) -> None:
+    assert report.prose(text) == (expected or text)

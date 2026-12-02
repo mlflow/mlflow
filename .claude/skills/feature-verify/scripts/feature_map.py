@@ -59,6 +59,37 @@ def split_front_matter(text: str) -> tuple[object, str] | None:
         return None
 
 
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+
+
+def fenced_lines(lines: list[str]) -> tuple[list[bool], bool]:
+    """Mark the lines inside code fences, and say whether a fence is left open.
+
+    As in CommonMark, a fence closes only on the same character, at least as long, alone on its
+    line.
+    """
+    mask: list[bool] = []
+    opening = None
+    for line in lines:
+        match = FENCE.match(line)
+        mask.append(opening is not None or match is not None)
+        if match is None:
+            continue
+        run = match[1]
+        if opening is None:
+            opening = run
+        elif run[0] == opening[0] and len(run) >= len(opening) and not line[match.end() :].strip():
+            opening = None
+    return mask, opening is not None
+
+
+def strip_fences(text: str) -> str:
+    # Headings and bullets inside a code block are examples, not structure.
+    lines = text.splitlines()
+    mask, _ = fenced_lines(lines)
+    return "\n".join("" if inside else line for line, inside in zip(lines, mask))
+
+
 def split_sections(body: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
     current: list[str] | None = None
@@ -85,7 +116,8 @@ def check_feature(file: Path, check_commits: bool) -> tuple[Feature | None, list
     parsed = split_front_matter(file.read_text())
     if parsed is None:
         return None, [f"{name}: missing or invalid YAML front matter"]
-    meta, body = parsed
+    meta, raw_body = parsed
+    body = strip_fences(raw_body)
     if not isinstance(meta, dict):
         return None, [f"{name}: front matter must be a mapping"]
 
@@ -173,7 +205,7 @@ def load(features_dir: Path, check_commits: bool) -> tuple[list[Feature], list[s
 
 
 def check_index(features_dir: Path, features: list[Feature]) -> list[str]:
-    sections = split_sections((features_dir / "README.md").read_text())
+    sections = split_sections(strip_fences((features_dir / "README.md").read_text()))
     if "Features" not in sections:
         return ["README.md: missing the Features section"]
     listed = INDEX_LINK.findall("\n".join(sections["Features"]))

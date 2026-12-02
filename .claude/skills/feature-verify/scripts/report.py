@@ -49,13 +49,16 @@ STATUS_ICONS = {"pass": "✅", "fail": "❌", "inconclusive": "⚠️"}
 VERDICT_LABELS = {"pass": "✅ Pass", "fail": "❌ Fail", "incomplete": "⚠️ Incomplete"}
 # GitHub rejects comments longer than 65,536 characters.
 MAX_COMMENT_LENGTH = 60_000
-MENTION = re.compile(r"@(?=[A-Za-z0-9])")
+# Code spans and link targets are kept whole. An @ inside a word or path, like shot@2x.png, isn't a
+# mention on GitHub.
+MENTION = re.compile(r"(`+).*?\1|\]\([^)]*\)|(?<![\w`/.@-])@(?=[A-Za-z0-9])", re.DOTALL)
 
 
 def prose(text: str) -> str:
-    # Commands and URLs stay exact, so only free text gets a zero-width space after each @.
+    # A zero-width space after the @ of each mention keeps the comment from notifying anyone.
     # Markdown also ends a line at a lone CR.
-    return MENTION.sub("@\u200b", text.replace("\r\n", "\n").replace("\r", "\n"))
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return MENTION.sub(lambda m: m[0] if m[0] != "@" else "@\u200b", text)
 
 
 def schema_errors(report: Any) -> list[str]:
@@ -135,22 +138,10 @@ def strings(value: Any, skip: str = "") -> list[str]:
 # HTML tag names are case-insensitive. An HTML comment can hide the rest of the report or forge
 # the marker the feedback job reads.
 HTML_BREAKERS = re.compile(r"(?i)</?details\b|<!--")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 
 
 def unbalanced_fence(text: str) -> bool:
-    # As in CommonMark, a fence closes only on the same character, at least as long, alone on its
-    # line.
-    opening = None
-    for line in text.splitlines():
-        if not (match := FENCE.match(line)):
-            continue
-        run = match[1]
-        if opening is None:
-            opening = run
-        elif run[0] == opening[0] and len(run) >= len(opening) and not line[match.end() :].strip():
-            opening = None
-    return opening is not None
+    return feature_map.fenced_lines(text.splitlines())[1]
 
 
 def validate(report: Any, features_dir: Path) -> list[str]:

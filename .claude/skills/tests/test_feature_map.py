@@ -254,3 +254,10 @@ def test_index_accepts_links_without_a_dot_slash(
     readme = features_dir / "README.md"
     readme.write_text(readme.read_text().replace("](./search-runs.md)", "](search-runs.md)"))
     assert feature_map.validate(features_dir, check_commits=False) == []
+
+
+def test_fenced_lines_are_not_structure(feature_map: ModuleType, features_dir: Path) -> None:
+    feature = features_dir / "search-runs.md"
+    fenced = "- Results update after a debounce.\n\n```markdown\n## Not a heading\n- `x`\n```\n"
+    feature.write_text(feature.read_text().replace("- Results update after a debounce.\n", fenced))
+    assert feature_map.validate(features_dir, check_commits=False) == []
