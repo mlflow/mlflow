@@ -66,6 +66,7 @@ function retryAfterSeconds() {
 }
 
 const server = http.createServer((request, response) => {
+  const receivedAt = new Date().toISOString();
   let bodyBytes = 0;
   let hasSafeguards = null;
   let logged = false;
@@ -74,6 +75,7 @@ const server = http.createServer((request, response) => {
     logged = true;
     process.stdout.write(
       `${JSON.stringify({
+        received_at: receivedAt,
         method: request.method,
         path: request.url,
         status: response.writableFinished ? response.statusCode : 499,
