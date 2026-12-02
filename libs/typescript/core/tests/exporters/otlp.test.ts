@@ -65,7 +65,7 @@ describe('exporters/otlp', () => {
       jest.restoreAllMocks();
     });
 
-    it('decodes JSON-encoded attributes and turns a remote parent into a link', () => {
+    it('decodes JSON-encoded primitive attributes and turns a remote parent into a link', () => {
       const serializeSpy = jest.spyOn(ProtobufTraceSerializer, 'serializeRequest');
       const remoteParent = {
         traceId: '0af7651916cd43dd8448eb211c80319c',
@@ -77,6 +77,11 @@ describe('exporters/otlp', () => {
         .getTracer('otlp-test')
         .startSpan('otlp-test-span', {}, otelTrace.setSpanContext(ROOT_CONTEXT, remoteParent));
       span.setAttribute('mlflow.spanType', JSON.stringify('LLM'));
+      span.setAttribute('mlflow.spanOutputs', JSON.stringify(2));
+      span.setAttribute('mlflow.spanInputs', JSON.stringify({ query: 'hi' }));
+      span.setAttribute('mlflow.spanLogLevel', JSON.stringify(20));
+      span.setAttribute('flag', JSON.stringify(true));
+      span.setAttribute('empty', JSON.stringify(null));
       span.setAttribute('not.json', '"unterminated');
       span.setAttribute('plain', 'text');
       span.setAttribute('count', 3);
@@ -88,6 +93,11 @@ describe('exporters/otlp', () => {
       const [serialized] = serializeSpy.mock.calls[0][0];
       expect(serialized.attributes).toEqual({
         'mlflow.spanType': 'LLM',
+        'mlflow.spanOutputs': 2,
+        'mlflow.spanInputs': '{"query":"hi"}',
+        'mlflow.spanLogLevel': 20,
+        flag: true,
+        empty: null,
         'not.json': '"unterminated',
         plain: 'text',
         count: 3,

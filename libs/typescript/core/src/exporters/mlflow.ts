@@ -186,10 +186,17 @@ export class MlflowSpanProcessor implements SpanProcessor {
 export class MlflowSpanExporter implements SpanExporter {
   private _client: MlflowClient;
   private _pendingExports: Record<string, Promise<void>> = {}; // traceId -> export promise
+  private _trackingUri: string;
   private _spanIngestionUnsupported = false;
 
-  constructor(client: MlflowClient) {
+  /**
+   * @param trackingUri The tracking URI `client` was built for. Bound here so a
+   * later `init()` that changes the global config cannot change how traces sent
+   * through this client are exported.
+   */
+  constructor(client: MlflowClient, trackingUri: string) {
     this._client = client;
+    this._trackingUri = trackingUri;
   }
 
   export(spans: OTelReadableSpan[], _resultCallback: (result: ExportResult) => void): void {
@@ -233,10 +240,7 @@ export class MlflowSpanExporter implements SpanExporter {
     try {
       // Step 1: Create trace metadata in backend
       const traceInfo = await this._client.createTrace(trace.info);
-      const unwritableLocation = getUnwritableTraceArtifactLocation(
-        getConfig().trackingUri,
-        traceInfo,
-      );
+      const unwritableLocation = getUnwritableTraceArtifactLocation(this._trackingUri, traceInfo);
       if (unwritableLocation !== undefined) {
         await this.exportSpansWithoutArtifact(traceInfo, trace, unwritableLocation);
         return;
@@ -329,13 +333,12 @@ export class MlflowSpanExporter implements SpanExporter {
       return false;
     }
 
-    const trackingUri = getConfig().trackingUri;
     const otlpBytes = serializeSpansToOtlpBytes(
       trace.data.spans.map((s) => s._span),
-      trackingUri,
+      this._trackingUri,
     );
     return await sendOtlpSpansIfSupported(
-      trackingUri,
+      this._trackingUri,
       experimentId,
       otlpBytes,
       (id, bytes) => this._client.exportOtlpSpans(id, bytes),

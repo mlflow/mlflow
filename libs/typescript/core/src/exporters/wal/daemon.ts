@@ -377,6 +377,10 @@ async function performUpload(client: MlflowClient, record: WalRecord): Promise<v
         ? 'the tracking server does not support span ingestion'
         : 'the spans were not sent to the tracking server';
     } catch (err) {
+      // Let uploadOne refresh the credentials and retry.
+      if (isAuthRefreshableError(err)) {
+        throw err;
+      }
       if (isSpanIngestionUnsupportedError(err)) {
         spanIngestionUnsupportedUris.add(record.trackingUri);
       }

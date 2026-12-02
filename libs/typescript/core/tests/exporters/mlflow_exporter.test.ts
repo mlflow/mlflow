@@ -71,7 +71,7 @@ describe('MlflowSpanExporter', () => {
       uploadTraceData: jest.fn().mockResolvedValue(undefined),
       exportOtlpSpans: jest.fn().mockResolvedValue(undefined),
     };
-    exporter = new MlflowSpanExporter(client as any);
+    exporter = new MlflowSpanExporter(client as any, 'http://localhost:5000');
   });
 
   it('sends OTLP spans to the tracking store without waiting for the artifact upload', async () => {
@@ -139,10 +139,7 @@ describe('MlflowSpanExporter', () => {
   });
 
   it('skips OTLP span ingestion for Databricks tracking URIs', async () => {
-    mockedGetConfig.mockReturnValue({
-      experimentId: 'exp-1',
-      trackingUri: 'databricks',
-    } as ReturnType<typeof getConfig>);
+    exporter = new MlflowSpanExporter(client as any, 'databricks');
     mockedSerialize.mockReturnValue(new Uint8Array([1]));
 
     exporter.export([makeRootSpan()], () => {});
@@ -360,15 +357,28 @@ describe('MlflowSpanExporter', () => {
     });
 
     it('still uploads the artifact for Databricks tracking URIs', async () => {
-      mockedGetConfig.mockReturnValue({
-        experimentId: 'exp-1',
-        trackingUri: 'databricks',
-      } as ReturnType<typeof getConfig>);
+      exporter = new MlflowSpanExporter(client as any, 'databricks');
 
       exporter.export([makeRootSpan()], () => {});
       await exporter.forceFlush();
 
       expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the tracking URI it was built with, not the current config', async () => {
+      exporter = new MlflowSpanExporter(client as any, 'databricks');
+      mockedGetConfig.mockReturnValue({
+        experimentId: 'exp-1',
+        trackingUri: 'http://localhost:5000',
+      } as ReturnType<typeof getConfig>);
+      mockedSerialize.mockReturnValue(new Uint8Array([1]));
+
+      exporter.export([makeRootSpan()], () => {});
+      await exporter.forceFlush();
+
+      expect(mockedSerialize).toHaveBeenCalledWith(expect.anything(), 'databricks');
+      expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+      expect(client.exportOtlpSpans).not.toHaveBeenCalled();
     });
   });
 

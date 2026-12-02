@@ -5,22 +5,32 @@ import { MlflowHttpError } from '../clients/utils';
 import { MAX_OTLP_REQUEST_BYTES } from '../core/constants';
 import { withoutRemoteParent } from '../core/utils';
 
+/**
+ * Decode JSON-encoded attribute values that hold a primitive (string, number,
+ * boolean, or null). The server JSON-encodes every OTLP attribute value once and
+ * strips that layer again only for strings, objects, and arrays, so an encoded
+ * primitive such as `setOutputs(2)` would otherwise read back as `"2"`. Objects
+ * and arrays stay JSON strings, and values that are not valid JSON are sent
+ * as-is.
+ */
 function decodeMlflowSpanAttributes(
   attributes: OTelReadableSpan['attributes'],
 ): Record<string, unknown> {
   const decoded: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(attributes)) {
-    if (typeof value === 'string' && value.startsWith('"')) {
-      try {
-        decoded[key] = JSON.parse(value);
-      } catch {
-        decoded[key] = value;
-      }
-    } else {
-      decoded[key] = value;
-    }
+    decoded[key] = typeof value === 'string' ? decodePrimitive(value) : value;
   }
   return decoded;
+}
+
+function decodePrimitive(value: string): unknown {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return value;
+  }
+  return parsed == null || typeof parsed !== 'object' ? parsed : value;
 }
 
 /**

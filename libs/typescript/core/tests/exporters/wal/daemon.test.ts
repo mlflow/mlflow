@@ -473,6 +473,32 @@ describe('wal/daemon', () => {
         expect(logContents).toContain('the tracking server did not accept the spans');
       });
 
+      it('refreshes credentials when span ingestion returns an auth error', async () => {
+        const staleExportOtlpSpans = jest
+          .fn()
+          .mockRejectedValue(new MlflowHttpError(401, 'Unauthorized', ''));
+        const freshExportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const stale = makeClient({
+          createTrace: createTrace(),
+          exportOtlpSpans: staleExportOtlpSpans,
+        });
+        const fresh = makeClient({
+          createTrace: createTrace(),
+          exportOtlpSpans: freshExportOtlpSpans,
+        });
+        const factory = jest.fn(() => fresh);
+
+        const record = makeRecord({
+          id: 'row-s3-auth',
+          otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
+        });
+        await uploadOne(record, stale, new BatchingWriter(), factory);
+
+        expect(factory).toHaveBeenCalledWith(record.trackingUri);
+        expect(freshExportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
+      });
+
       it('schedules a retry when the record has no spans to send', async () => {
         const uploadTraceData = jest.fn();
         const client = makeClient({ createTrace: createTrace(), uploadTraceData });
