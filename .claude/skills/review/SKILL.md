@@ -135,17 +135,19 @@ jq -r 'select(.type == "item.completed").item | .command // .text' \
   "$tmp_dir/work/codex/events.jsonl" | tail -n 5
 ```
 
-Its report is a finder report, so wait for it before planning the checks, and plan a check
-for each of its exercisable candidates. Number its candidates, and in your final message give
-each one's outcome with its evidence:
+Wait for its report before writing the review, but pass its candidates through without
+verifying them. Plan no checks for them, and the reporting rules in step 5 do not apply to
+them. Number its candidates and handle each in one of these ways:
 
-- Reported, or merged into another finding.
-- Ruled out: quote the check result that did not reproduce it, or the source line that
-  contradicts it.
-- Not exercised: say what kept you from running its check.
+- Merge it into another finding that describes the same defect.
+- Report it as an inline comment anchored to the diff line it cites, saying that Codex
+  inferred it from the source and nothing verified it. Mention it in the body when it has no
+  diff line.
+- Leave it out only when a check you ran for another candidate refutes it, and quote that
+  result.
 
-A judgment such as "speculative" or "contrived" is not an outcome. If Codex exits nonzero,
-its last events give the error. Rerun it once, then continue without it.
+In your final message, say where each candidate went. If Codex exits nonzero, its last
+events give the error. Rerun it once, then continue without it.
 
 ## 3. Plan the checks
 
