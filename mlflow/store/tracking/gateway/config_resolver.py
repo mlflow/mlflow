@@ -8,6 +8,7 @@ called server-side and never exposed to clients via MlflowClient.
 
 import json
 import logging
+from typing import Any
 
 from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
 from mlflow.exceptions import MlflowException
@@ -149,6 +150,53 @@ def get_resource_endpoint_configs(
         return endpoint_configs
 
 
+def _tracing_settings(
+    *, name: str, usage_tracking: bool, exclude_content: bool, experiment_id: int | None
+) -> dict[str, Any]:
+    """The tracing-related fields of an endpoint's GatewayEndpointConfig."""
+    experiment_id = str(experiment_id) if experiment_id is not None else None
+    return {
+        "endpoint_name": name,
+        "experiment_id": experiment_id,
+        "usage_tracking": bool(usage_tracking and experiment_id is not None),
+        "exclude_content": bool(exclude_content),
+    }
+
+
+def _has_current_tracing_settings(store: SqlAlchemyStore, cached: dict[str, Any]) -> bool:
+    """Whether a cached endpoint config still has the endpoint's current tracing settings.
+
+    The cache is per process and only cleared by mutations made in that process, so on a server
+    with several workers a config cached before another worker changed the endpoint would
+    otherwise keep being served until it expires. The tracing settings decide whether request
+    and response content is recorded (``exclude_content``), so they are checked on every
+    request with one primary-key lookup, against the primary for the same reason as the full
+    read. Other endpoint changes take effect when the cache expires, as before.
+    """
+    with store.ManagedSessionMaker(read_only=False) as session:
+        row = (
+            store
+            ._get_query(session, SqlGatewayEndpoint)
+            .filter(SqlGatewayEndpoint.endpoint_id == cached.get("endpoint_id"))
+            .with_entities(
+                SqlGatewayEndpoint.name,
+                SqlGatewayEndpoint.usage_tracking,
+                SqlGatewayEndpoint.exclude_content,
+                SqlGatewayEndpoint.experiment_id,
+            )
+            .one_or_none()
+        )
+    if row is None:
+        return False
+    current = _tracing_settings(
+        name=row.name,
+        usage_tracking=row.usage_tracking,
+        exclude_content=row.exclude_content,
+        experiment_id=row.experiment_id,
+    )
+    return all(cached.get(key) == value for key, value in current.items())
+
+
 def get_endpoint_config(
     endpoint_name: str,
     store: SqlAlchemyStore | None = None,
@@ -187,10 +235,14 @@ def get_endpoint_config(
 
     workspace = get_request_workspace() or ""
     cache_key = f"endpoint_config:{workspace}:{endpoint_name}"
-    if cached := store.secret_cache.get(cache_key):
+    if (cached := store.secret_cache.get(cache_key)) and _has_current_tracing_settings(
+        store, cached
+    ):
         return GatewayEndpointConfig.from_dict(cached)
 
-    with store.ManagedSessionMaker() as session:
+    # From the primary rather than a read replica, which could still return the endpoint as it
+    # was before an update that was just committed.
+    with store.ManagedSessionMaker(read_only=False) as session:
         sql_endpoint = store._get_entity_or_raise(
             session,
             SqlGatewayEndpoint,
@@ -272,13 +324,15 @@ def get_endpoint_config(
 
         result = GatewayEndpointConfig(
             endpoint_id=sql_endpoint.endpoint_id,
-            endpoint_name=sql_endpoint.name,
             models=model_configs,
             routing_strategy=endpoint_entity.routing_strategy,
             fallback_config=endpoint_entity.fallback_config,
-            experiment_id=endpoint_entity.experiment_id,
-            usage_tracking=endpoint_entity.usage_tracking
-            and endpoint_entity.experiment_id is not None,
+            **_tracing_settings(
+                name=sql_endpoint.name,
+                usage_tracking=sql_endpoint.usage_tracking,
+                exclude_content=sql_endpoint.exclude_content,
+                experiment_id=sql_endpoint.experiment_id,
+            ),
         )
 
     store.secret_cache.set(cache_key, result.to_dict())
