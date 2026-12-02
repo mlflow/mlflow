@@ -215,6 +215,15 @@ function hasPendingRunSubagents(trace: ActiveTrace): boolean {
   return false;
 }
 
+// A subagent span closed without its end event would otherwise look like one
+// that ended normally with no outputs.
+function markUnendedSubagents(trace: ActiveTrace, reason: string): void {
+  for (const pending of trace.pendingSubagents.values()) {
+    pending.span.setOutputs({ outcome: 'unknown', reason });
+    pending.span.setLogLevel('WARNING');
+  }
+}
+
 function closeTurnSpans(trace: ActiveTrace): void {
   if (trace.pendingLlm) {
     trace.pendingLlm.span.end();
@@ -968,6 +977,7 @@ export function createMLflowService(
           if (now - lastWaitingActivityMs(trace) > DEFAULT_STALE_TRACE_TIMEOUT_MS) {
             log.warn(`mlflow: closing trace sessionKey=${key} still waiting on subagents`);
             waitingTraces.delete(trace);
+            markUnendedSubagents(trace, 'no subagent_ended before timeout');
             finalizeTrace(key, trace, undefined, () => flushWithRetry('stale-sweep')).catch(
               () => undefined,
             );
@@ -987,10 +997,11 @@ export function createMLflowService(
 
       // Clear first so a hook that fires while a flush is pending cannot end
       // the same trace again.
-      const remaining = [
-        ...activeTraces,
-        ...Array.from(waitingTraces, ([trace, key]) => [key, trace] as const),
-      ];
+      const waiting = Array.from(waitingTraces, ([trace, key]) => [key, trace] as const);
+      for (const [, trace] of waiting) {
+        markUnendedSubagents(trace, 'no subagent_ended before shutdown');
+      }
+      const remaining = [...activeTraces, ...waiting];
       activeTraces.clear();
       waitingTraces.clear();
       for (const [sessionKey, trace] of remaining) {

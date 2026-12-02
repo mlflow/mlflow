@@ -411,12 +411,17 @@ describe('subagent hooks', () => {
 
       jest.advanceTimersByTime(2 * 60 * 1000);
       await settle();
+      expect(sub.span.setOutputs).toHaveBeenCalledWith({
+        outcome: 'unknown',
+        reason: 'no subagent_ended before timeout',
+      });
+      expect(sub.span.setLogLevel).toHaveBeenCalledWith('WARNING');
       expect(sub.span.end).toHaveBeenCalledTimes(1);
       expect(root.end).toHaveBeenCalledTimes(1);
       expect(root.setStatus).not.toHaveBeenCalled();
 
       end(ok);
-      expect(sub.span.setOutputs).not.toHaveBeenCalled();
+      expect(sub.span.setOutputs).toHaveBeenCalledTimes(1);
     });
 
     // The subagent's own turn runs under its child session key.
@@ -466,6 +471,12 @@ describe('subagent hooks', () => {
       await settle();
 
       await service.stop?.();
+      const [sub] = subagentSpans();
+      expect(sub.span.setOutputs).toHaveBeenCalledWith({
+        outcome: 'unknown',
+        reason: 'no subagent_ended before shutdown',
+      });
+      expect(sub.span.end).toHaveBeenCalledTimes(1);
       expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
     });
   });
