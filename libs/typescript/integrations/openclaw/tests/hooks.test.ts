@@ -210,12 +210,31 @@ describe('subagent hooks', () => {
     expect(second.span.end).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores an end event without a requester session', () => {
-    spawn();
+  // A session reset revokes the run's own end event and sends one without a requester.
+  function reset(): void {
     handlers.get('subagent_ended')!(
-      { targetSessionKey: CHILD, targetKind: 'subagent', reason: 'session-reset' },
+      {
+        targetSessionKey: CHILD,
+        targetKind: 'subagent',
+        reason: 'session-reset',
+        outcome: 'reset',
+      },
       { childSessionKey: CHILD },
     );
+  }
+
+  it('records a reset without a requester during the parent turn', () => {
+    spawn();
+    reset();
+
+    const [sub] = subagentSpans();
+    expect(sub.span.setOutputs).toHaveBeenCalledWith({ outcome: 'reset', reason: 'session-reset' });
+    expect(sub.span.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an end event for an unknown subagent', () => {
+    spawn();
+    end({ reason: 'subagent-complete', outcome: 'ok' }, OTHER_CHILD);
     expect(subagentSpans()[0].span.end).not.toHaveBeenCalled();
   });
 
@@ -353,21 +372,21 @@ describe('subagent hooks', () => {
       expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
     });
 
-    // A session reset revokes the run's own end event and sends one without a requester.
+    it('ends the parent trace with the turn after a reset during the turn', async () => {
+      spawn();
+      reset();
+      endTurn();
+      await settle();
+
+      expect(rootSpans()[0].end).toHaveBeenCalledTimes(1);
+    });
+
     it('records a reset of a subagent the parent waits for', async () => {
       spawn();
       endTurn();
       await settle();
 
-      handlers.get('subagent_ended')!(
-        {
-          targetSessionKey: CHILD,
-          targetKind: 'subagent',
-          reason: 'session-reset',
-          outcome: 'reset',
-        },
-        { childSessionKey: CHILD },
-      );
+      reset();
       await settle();
 
       const [sub] = subagentSpans();

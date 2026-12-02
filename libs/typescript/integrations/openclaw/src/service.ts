@@ -399,11 +399,12 @@ export function createMLflowService(
     requesterSessionKey: string | undefined,
     childSessionKey: string,
   ): ActiveTrace | undefined {
-    const active = requesterSessionKey ? activeTraces.get(requesterSessionKey) : undefined;
-    if (active?.pendingSubagents.has(childSessionKey)) {
-      return active;
+    const requester = requesterSessionKey ? activeTraces.get(requesterSessionKey) : undefined;
+    if (requester?.pendingSubagents.has(childSessionKey)) {
+      return requester;
     }
-    for (const trace of waitingTraces.keys()) {
+    // Child session keys are unique, so the child alone identifies the trace.
+    for (const trace of [...activeTraces.values(), ...waitingTraces.keys()]) {
       if (trace.pendingSubagents.has(childSessionKey)) {
         return trace;
       }
@@ -800,9 +801,7 @@ export function createMLflowService(
         return;
       }
 
-      // Reset and delete events can omit the requester. A waiting trace is found
-      // by the child alone. In an active turn, closePendingSpans closes the span
-      // with the rest of the turn.
+      // Reset and delete events can omit the requester.
       const trace = findSubagentTrace(sessionKey, childSessionKey);
       const pending = trace?.pendingSubagents.get(childSessionKey);
       if (!trace || !pending) {
