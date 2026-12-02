@@ -66,6 +66,7 @@ function retryAfterSeconds() {
 }
 
 const server = http.createServer((request, response) => {
+  const receivedAt = new Date().toISOString();
   let bodyBytes = 0;
   let hasSafeguards = null;
   let logged = false;
@@ -79,6 +80,7 @@ const server = http.createServer((request, response) => {
         status: response.writableFinished ? response.statusCode : 499,
         bytes: bodyBytes,
         has_safeguards: hasSafeguards,
+        received_at: receivedAt,
       })}\n`,
     );
   };
