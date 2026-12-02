@@ -8,6 +8,7 @@ type S3Module = typeof import('@aws-sdk/client-s3');
  * Equivalent to Python's `S3ArtifactRepository`: credentials and region come from the AWS SDK
  * default provider chain (plus `AWS_DEFAULT_REGION`, which boto3 reads),
  * `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible storage, and
+ * `MLFLOW_S3_IGNORE_TLS` disables certificate verification, and
  * `MLFLOW_S3_EXPECTED_BUCKET_OWNER` and `MLFLOW_S3_UPLOAD_EXTRA_ARGS` apply to requests.
  * `@aws-sdk/client-s3` is an optional peer dependency that is loaded on first use.
  */
@@ -25,12 +26,13 @@ export class S3ArtifactStore {
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
     await client.send(
       new s3.PutObjectCommand({
-        Bucket: bucket,
-        Key: key,
-        Body: body,
         ContentType: 'application/json',
         ...getBucketOwnerParams(),
         ...getUploadExtraArgs(),
+        // After the extra arguments so that they cannot redirect the upload.
+        Bucket: bucket,
+        Key: key,
+        Body: body,
       }),
     );
   }
@@ -55,10 +57,13 @@ export class S3ArtifactStore {
   private async getClient(): Promise<{ s3: S3Module; client: S3Client }> {
     const s3 = await this.getModule();
     const endpoint = process.env.MLFLOW_S3_ENDPOINT_URL || undefined;
-    const cacheKey = endpoint ?? '';
+    const ignoreTls = ['true', '1'].includes(
+      process.env.MLFLOW_S3_IGNORE_TLS?.trim().toLowerCase() ?? '',
+    );
+    const cacheKey = `${ignoreTls}:${endpoint ?? ''}`;
     let client = this.clients.get(cacheKey);
     if (!client) {
-      client = await createClient(s3, endpoint);
+      client = await createClient(s3, endpoint, ignoreTls);
       this.clients.set(cacheKey, client);
     }
     return { s3, client };
@@ -125,13 +130,19 @@ function getDownloadExtraArgs(): Record<string, unknown> {
   );
 }
 
-async function createClient(s3: S3Module, endpoint: string | undefined): Promise<S3Client> {
+async function createClient(
+  s3: S3Module,
+  endpoint: string | undefined,
+  ignoreTls: boolean,
+): Promise<S3Client> {
   // Like boto3 with a custom `endpoint_url`, address buckets by path so that
   // S3-compatible stores (MinIO, LocalStack, ...) work without wildcard DNS.
   const config: S3ClientConfig = {
     // Like boto3, retry against the bucket's region when S3 answers with a 301 redirect.
     followRegionRedirects: true,
     ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+    // Like Python's `verify=False`, skip certificate verification, e.g. for self-signed MinIO.
+    ...(ignoreTls ? { requestHandler: { httpsAgent: { rejectUnauthorized: false } } } : {}),
   };
   // The AWS SDK for JavaScript reads `AWS_REGION` but, unlike boto3, not `AWS_DEFAULT_REGION`.
   const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
