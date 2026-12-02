@@ -515,6 +515,37 @@ describe('subagent hooks', () => {
       expect(root.end).toHaveBeenCalledTimes(1);
     });
 
+    // OpenClaw sends subagent_ended only after the requester turn that receives
+    // the result has ended.
+    it('keeps the parent trace open while the requester handles the result', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      const [root] = rootSpans();
+      for (let minute = 1; minute <= 6; minute++) {
+        jest.advanceTimersByTime(60 * 1000);
+        childActivity();
+      }
+      endTurn(CHILD);
+      await settle();
+
+      // The follow-up turn starts after the next sweep and runs for five minutes.
+      jest.advanceTimersByTime(90 * 1000);
+      for (let minute = 1; minute <= 5; minute++) {
+        handlers.get('llm_input')!({ prompt: 'result' }, { sessionKey: PARENT });
+        jest.advanceTimersByTime(60 * 1000);
+      }
+      await settle();
+      expect(root.end).not.toHaveBeenCalled();
+
+      endTurn();
+      end(ok);
+      await settle();
+      expect(subagentSpans()[0].span.setOutputs).toHaveBeenCalledWith(ok);
+      expect(root.end).toHaveBeenCalledTimes(1);
+    });
+
     it('closes the parent trace once the subagent has been idle for the timeout', async () => {
       spawn();
       endTurn();

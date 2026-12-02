@@ -441,6 +441,13 @@ export function createMLflowService(
   // the same time.
   function lastWaitingActivityMs(trace: ActiveTrace): number {
     let latest = trace.lastActivityMs;
+    // OpenClaw sends subagent_ended only after the requester turn that receives
+    // the result has ended, so that turn counts as activity too.
+    const requesterKey = waitingTraces.get(trace);
+    const requesterTurn = requesterKey ? activeTraces.get(requesterKey) : undefined;
+    if (requesterTurn) {
+      latest = Math.max(latest, requesterTurn.lastActivityMs);
+    }
     for (const [childSessionKey, pending] of trace.pendingSubagents) {
       if (pending.mode !== 'run') {
         continue;
@@ -457,6 +464,15 @@ export function createMLflowService(
       }
     }
     return latest;
+  }
+
+  // A subagent turn that just ended is activity for the trace waiting on it.
+  function touchWaitingParents(childSessionKey: string): void {
+    for (const waiting of waitingTraces.keys()) {
+      if (waiting.pendingSubagents.get(childSessionKey)?.mode === 'run') {
+        waiting.lastActivityMs = Date.now();
+      }
+    }
   }
 
   function getOrCreateTrace(sessionKey: string, prompt: string): ActiveTrace {
@@ -853,6 +869,7 @@ export function createMLflowService(
       const waitingKey = waitingTraces.get(trace);
       if (waitingKey !== undefined && !hasPendingRunSubagents(trace)) {
         waitingTraces.delete(trace);
+        touchWaitingParents(waitingKey);
         finalizeTrace(waitingKey, trace, undefined, () => flushWithRetry('subagent-end')).catch(
           () => undefined,
         );
@@ -898,6 +915,7 @@ export function createMLflowService(
             if (t) {
               activeTraces.delete(sessionKey);
               forgetSession(sessionKey);
+              touchWaitingParents(sessionKey);
               if (started && hasPendingRunSubagents(t)) {
                 waitForSubagents(sessionKey, t);
               } else {
