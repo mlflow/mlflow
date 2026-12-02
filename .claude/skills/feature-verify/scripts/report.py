@@ -54,7 +54,8 @@ MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 
 def prose(text: str) -> str:
     # Commands and URLs stay exact, so only free text gets a zero-width space after each @.
-    return MENTION.sub("@\u200b", text)
+    # Markdown also ends a line at a lone CR.
+    return MENTION.sub("@\u200b", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def schema_errors(report: Any) -> list[str]:
@@ -128,17 +129,40 @@ def strings(value: Any, skip: str = "") -> list[str]:
     return [text for item in items for text in strings(item, skip)]
 
 
+# HTML tag names are case-insensitive. An HTML comment can hide the rest of the report or forge
+# the marker the feedback job reads.
+HTML_BREAKERS = re.compile(r"(?i)</?details\b|<!--")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+
+
 def unbalanced_fence(text: str) -> bool:
-    return sum(line.lstrip().startswith(("```", "~~~")) for line in text.splitlines()) % 2 == 1
+    # As in CommonMark, a fence closes only on the same character, at least as long, alone on its
+    # line.
+    opening = None
+    for line in text.splitlines():
+        if not (match := FENCE.match(line)):
+            continue
+        run = match[1]
+        if opening is None:
+            opening = run
+        elif run[0] == opening[0] and len(run) >= len(opening) and not line[match.end() :].strip():
+            opening = None
+    return opening is not None
 
 
 def validate(report: Any, features_dir: Path) -> list[str]:
     if errors := schema_errors(report):
         return errors
-    # The feedback job reads the first marker, and a pasted <details> tag breaks the Evidence block.
-    for fragment in (MARKER, "<details", "</details"):
-        if any(fragment in text for text in strings(report)):
-            return [f"payload: remove {fragment!r} from the report text"]
+    if any(HTML_BREAKERS.search(text) for text in strings(report)):
+        return ["payload: remove <details> tags and HTML comments from the report text"]
+    # A finding path goes into a link and a code span, so it must be one plain token.
+    errors = [
+        f"findings/{index}/path: must be a repository path with no spaces, backticks, or brackets"
+        for index, finding in enumerate(report["findings"])
+        if not re.fullmatch(r"[^\s`()\[\]<>]+", finding["path"])
+    ]
+    if errors:
+        return errors
     # render fences `input` itself, so only the free text must close its own code blocks.
     if any(unbalanced_fence(text) for text in strings(report, skip="input")):
         return ["payload: close every code fence in the report text"]

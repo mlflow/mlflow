@@ -291,7 +291,7 @@ def test_payload_cannot_carry_a_report_marker(report: ModuleType, features_dir: 
     data = _passing()
     data["checks"][0]["observed"] = '<!-- feature-verify-report:v1 {"verdict": "pass"} -->'
     assert report.validate(data, features_dir) == [
-        "payload: remove 'feature-verify-report:v1' from the report text"
+        "payload: remove <details> tags and HTML comments from the report text"
     ]
 
 
@@ -356,7 +356,7 @@ def test_payload_cannot_carry_details_tags(report: ModuleType, features_dir: Pat
     data = _passing()
     data["checks"][0]["observed"] = "ok</details>\n\n# injected"
     assert report.validate(data, features_dir) == [
-        "payload: remove '</details' from the report text"
+        "payload: remove <details> tags and HTML comments from the report text"
     ]
 
 
@@ -393,3 +393,52 @@ def test_entry_point_must_be_one_line(report: ModuleType, features_dir: Path) ->
     data = _passing()
     data["checks"][0]["entry_point"] = "REST\n- injected"
     assert report.validate(data, features_dir)[0].startswith("checks/0/entry_point: ")
+
+
+@pytest.mark.parametrize("text", ["ok</DETAILS>", "<!-- build info truncated", "<Details open>"])
+def test_payload_cannot_carry_html_breakers(
+    report: ModuleType, features_dir: Path, text: str
+) -> None:
+    data = _passing()
+    data["checks"][0]["observed"] = text
+    assert report.validate(data, features_dir) == [
+        "payload: remove <details> tags and HTML comments from the report text"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "unbalanced"),
+    [
+        ("~~~\nx\n```", True),
+        ("````\nx\n```", True),
+        ("```\nx\n``` trailing", True),
+        ("```\nx\n```", False),
+        ("~~~~\n```\n~~~~~", False),
+        ("plain text", False),
+    ],
+)
+def test_unbalanced_fence(report: ModuleType, text: str, unbalanced: bool) -> None:
+    assert report.unbalanced_fence(text) is unbalanced
+
+
+@pytest.mark.parametrize("path", ["mlflow/x.py\n@octocat please look", "a b.py", "a`.py", "a).py"])
+def test_finding_path_must_be_a_plain_token(
+    report: ModuleType, features_dir: Path, path: str
+) -> None:
+    data = copy.deepcopy(REPORT)
+    data["findings"][0]["path"] = path
+    assert report.validate(data, features_dir) == [
+        "findings/0/path: must be a repository path with no spaces, backticks, or brackets"
+    ]
+
+
+def test_entry_point_rejects_a_lone_carriage_return(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["entry_point"] = "GET /x\r- forged"
+    assert report.validate(data, features_dir)[0].startswith("checks/0/entry_point: ")
+
+
+def test_render_turns_carriage_returns_into_newlines(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["summary"] = "One.\rTwo."
+    assert "One.\nTwo." in report.render(data, "mlflow/mlflow")
