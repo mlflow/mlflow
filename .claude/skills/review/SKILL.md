@@ -60,15 +60,6 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ## 2. Find candidates
 
-Start all five finder tasks below before calling `mcp__codex__find_candidates` once.
-The Codex tool supplements the five finders; complete all five even if Codex is slow or fails.
-It runs Codex Sol on the same PR snapshot and returns candidates with source evidence and
-inspection gaps. Treat its output as candidates to assess, together with the other finders'
-results. Include every Codex candidate in the check plan. Retain distinct source-supported
-findings even when runtime reproduction is unavailable. If the tool fails, disclose the gap
-and continue the review.
-Claude owns runtime checks, merging duplicates, and the single final review payload.
-
 ### Review angles
 
 - **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
@@ -88,7 +79,7 @@ Claude owns runtime checks, merging duplicates, and the single final review payl
 
 ### Launch the finders
 
-For each listed review angle, make a separate `Task` tool call and assign that finder exactly
+For each listed review angle, make a separate `Agent` tool call and assign that finder exactly
 one angle. Launch the finders in parallel.
 Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
 `isolation` to use the prepared checkouts.
@@ -109,7 +100,6 @@ prompt: |
   Inspect the source without running PR code or delegating. For each candidate, cite the
   changed file and line and explain the source evidence. For a failure or cost, describe
   the trigger and consequence. If you find no candidates, say so.
-  Do not call the Codex tool; the parent reviewer calls it once.
 ```
 
 ## 3. Plan the checks

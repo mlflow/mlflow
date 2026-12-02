@@ -67,35 +67,9 @@ async function review(env: NodeJS.ProcessEnv) {
     REVIEW_STREAM_SCRIPT: join(trusted, ".claude/scripts/stream.sh"),
     REVIEW_STREAM_FILE: join(out, "claude-code-stream.jsonl"),
   });
-  const mcpConfig = join(tmpDir, "codex-mcp.json");
-  writeJson(mcpConfig, {
-    mcpServers: {
-      codex: {
-        command: "uv",
-        args: [
-          "run",
-          "--no-project",
-          "--exclude-newer",
-          "P7D",
-          "--python",
-          "3.11",
-          "--script",
-          fileURLToPath(new URL("codex.py", import.meta.url)),
-          "--checkout",
-          checkout,
-          "--context",
-          join(tmpDir, "in/pr_context.json"),
-          "--diff",
-          join(tmpDir, "in/pr.diff"),
-          "--out-dir",
-          out,
-        ],
-      },
-    },
-  });
   const inputs = [trusted, checkout, tmpDir].map((path) => JSON.stringify(path)).join(" ");
-  try {
-    await execute(
+  const tasks = [
+    execute(
       [
         "bash",
         "-o",
@@ -116,11 +90,6 @@ async function review(env: NodeJS.ProcessEnv) {
         "auto",
         "--disallowed-tools",
         "WebSearch,WebFetch",
-        "--strict-mcp-config",
-        "--mcp-config",
-        mcpConfig,
-        "--allowedTools",
-        "mcp__codex__find_candidates",
         "--print",
         "--verbose",
         "--output-format",
@@ -128,9 +97,35 @@ async function review(env: NodeJS.ProcessEnv) {
         `/review ${inputs}`,
       ],
       claudeEnv,
-    );
+    ),
+    execute(
+      [
+        "uv",
+        "run",
+        "--no-project",
+        "--exclude-newer",
+        "P7D",
+        "--python",
+        "3.11",
+        "--script",
+        fileURLToPath(new URL("codex.py", import.meta.url)),
+        "--checkout",
+        checkout,
+        "--context",
+        join(tmpDir, "in/pr_context.json"),
+        "--diff",
+        join(tmpDir, "in/pr.diff"),
+        "--out-dir",
+        out,
+      ],
+      agentEnv,
+    ),
+  ];
+  try {
+    await Promise.all(tasks);
   } finally {
     stop();
+    await Promise.allSettled(tasks);
   }
   let claudeCost = null;
   for (const line of readFileSync(join(out, "claude-code-stream.jsonl"), "utf8").split("\n")) {
@@ -141,10 +136,22 @@ async function review(env: NodeJS.ProcessEnv) {
       claudeCost = event.total_cost_usd;
     }
   }
-  const payload = readJson(join(out, "payload.json"));
-  const usage = existsSync(join(out, "codex-usage.json"))
-    ? readJson(join(out, "codex-usage.json"))
-    : { cost_complete: false };
+  const claude = readJson(join(out, "payload.json"));
+  writeJson(join(out, "claude.json"), claude);
+  const codex = readJson(join(out, "codex.json"));
+  const comments = new Map<string, unknown>();
+  for (const payload of [claude, codex]) {
+    for (const comment of payload.comments) {
+      const key = JSON.stringify([comment.path, comment.line, comment.side, comment.body]);
+      if (!comments.has(key)) comments.set(key, comment);
+    }
+  }
+  const payload = {
+    event: [claude, codex].every((p) => p.event === "APPROVE") ? "APPROVE" : "COMMENT",
+    body: `**Claude Code**\n\n${claude.body}\n\n**Codex**\n\n${codex.body}`,
+    comments: [...comments.values()],
+  };
+  const usage = readJson(join(out, "codex-usage.json"));
   usage.codex_cost_usd = usage.estimated_cost_usd;
   usage.claude_cost_usd = claudeCost;
   usage.cost_complete =
@@ -187,8 +194,6 @@ if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
           process.env.CODEX_HOME = join(out, "codex-session");
           try {
             await processNotify(readJson(join(out, "codex-notify.json")));
-            const codexError = readJson(join(out, "codex-usage.json")).execution_error;
-            if (codexError) root.setStatus(SpanStatusCode.ERROR, codexError);
           } catch (error) {
             root.setAttribute("review.codex_trace_error", String(error));
             root.setStatus(SpanStatusCode.ERROR, String(error));
