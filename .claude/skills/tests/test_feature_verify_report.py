@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -233,7 +234,7 @@ def test_embed_media_runs_the_shared_uploader(report: ModuleType, tmp_path: Path
     with mock.patch.object(report.subprocess, "check_output", return_value="out") as run:
         assert report.embed_media("body", tmp_path, "--check") == "out"
     command = run.call_args.args[0]
-    assert command[-5:] == ["skills", "embed-media", "--dir", str(tmp_path), "--check"]
+    assert command[-5:] == ["skills", "embed-media", "--dir", tmp_path, "--check"]
     assert run.call_args.kwargs == {"input": "body", "text": True}
 
 
@@ -247,5 +248,22 @@ def test_embed_media_runs_the_shared_uploader(report: ModuleType, tmp_path: Path
 def test_stale_head_compares_the_pr_head(
     report: ModuleType, pr_head: str, expected: str | None
 ) -> None:
-    with mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": pr_head})):
+    with mock.patch.object(report, "gh", return_value=json.dumps({"headRefOid": pr_head})) as gh:
         assert report.stale_head(REPORT, "mlflow/mlflow", 1) == expected
+    gh.assert_called_once_with("pr", "view", "1", "--repo", "mlflow/mlflow", "--json", "headRefOid")
+
+
+def test_validate_makes_a_relative_media_dir_absolute(
+    report: ModuleType, features_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = tmp_path / "payload.json"
+    payload.write_text(json.dumps(_passing()))
+    monkeypatch.chdir(tmp_path)
+    argv = ["report.py", "--features-dir", str(features_dir), "validate"]
+    argv += ["--payload", str(payload), "--media-dir", "media"]
+    with (
+        mock.patch.object(sys, "argv", argv),
+        mock.patch.object(report, "embed_media", return_value="") as embed,
+    ):
+        assert report.main() == 0
+    embed.assert_called_once_with(mock.ANY, tmp_path / "media", "--check")

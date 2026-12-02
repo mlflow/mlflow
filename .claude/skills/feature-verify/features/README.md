@@ -64,6 +64,9 @@ learnings.
 The maintenance pass is planned and not built yet. Until it lands, a maintainer changes the map in
 a dedicated PR that follows the rules below.
 
+One exception: a change that moves or deletes a mapped path updates that entry's `paths` in the
+same PR, because `validate` fails until it does.
+
 Each change proves every new or changed check live on master, sets `last_proven` to that commit,
 and passes `uv run .claude/skills/feature-verify/scripts/feature_map.py validate`. `last_proven`
 vouches for every check in the file, so an entry leaves out any sub-feature that couldn't be

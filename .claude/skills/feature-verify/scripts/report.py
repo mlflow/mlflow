@@ -6,9 +6,9 @@
 
 Usage:
     uv run .claude/skills/feature-verify/scripts/report.py validate --payload payload.json \
-      --media-dir media
+      --media-dir "$tmp_dir/out/media"
     uv run .claude/skills/feature-verify/scripts/report.py publish --payload payload.json \
-      --media-dir media --pr 123 [--no-dry-run]
+      --media-dir "$tmp_dir/out/media" --pr 123 [--no-dry-run]
 """
 
 import argparse
@@ -171,8 +171,9 @@ def gh(*args: str, input: str | None = None) -> str:
 
 def embed_media(body: str, media_dir: Path, *args: str) -> str:
     # The same uploader /review uses: it swaps cited local paths for attachment URLs.
-    command = ["uv", "run", "--quiet", "--directory", str(SKILLS_DIR), "--package", "skills"]
-    command += ["skills", "embed-media", "--dir", str(media_dir), *args]
+    command: list[str | Path] = ["uv", "run", "--quiet", "--directory", SKILLS_DIR]
+    command += ["--package", "skills"]
+    command += ["skills", "embed-media", "--dir", media_dir, *args]
     return subprocess.check_output(command, input=body, text=True)
 
 
@@ -203,7 +204,8 @@ def main() -> int:
     ]:
         command = commands.add_parser(name, help=help)
         command.add_argument("--payload", dest="payload_path", type=Path, required=True)
-        command.add_argument("--media-dir", type=Path, required=True)
+        # The uploader runs from the skills directory and matches citations as literal paths.
+        command.add_argument("--media-dir", type=lambda p: Path(p).absolute(), required=True)
         command.add_argument("--repo", default="mlflow/mlflow")
         if name == "publish":
             command.add_argument("--pr", type=int, required=True)

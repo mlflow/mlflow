@@ -29,7 +29,7 @@ DRIVING = "Driving it with"
 SECTIONS = ["Sub-features", "How to get to it (user POV)", f"{DRIVING} <harness>", "Gotchas"]
 FEATURE_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SUB_FEATURE = re.compile(
-    rf"- `(?P<id>{FEATURE_ID.pattern})`(?: \(incident: (?P<incident>[^)\s]+)\))? \S"
+    rf"- `(?P<id>{FEATURE_ID.pattern})`(?: \(incident: (?P<incident>[^)\s]+)\))? (?!\(incident:)\S"
 )
 INCIDENT_URL = re.compile(r"https://github\.com/mlflow/mlflow/issues/\d+")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -50,7 +50,10 @@ def split_front_matter(text: str) -> tuple[object, str] | None:
     end = text.find("\n---\n", 4)
     if end == -1:
         return None
-    return yaml.safe_load(text[4:end]), text[end + 5 :]
+    try:
+        return yaml.safe_load(text[4:end]), text[end + 5 :]
+    except yaml.YAMLError:
+        return None
 
 
 def split_sections(body: str) -> dict[str, list[str]]:
@@ -78,7 +81,7 @@ def check_feature(file: Path, check_commits: bool) -> tuple[Feature | None, list
         return None, [f"{name}: file name must be a lowercase, hyphenated feature id"]
     parsed = split_front_matter(file.read_text())
     if parsed is None:
-        return None, [f"{name}: missing YAML front matter"]
+        return None, [f"{name}: missing or invalid YAML front matter"]
     meta, body = parsed
     if not isinstance(meta, dict):
         return None, [f"{name}: front matter must be a mapping"]
@@ -104,14 +107,17 @@ def check_feature(file: Path, check_commits: bool) -> tuple[Feature | None, list
         errors.extend(
             f"{name}: path {p} must be a normalized repository-relative path"
             for p in paths
-            if p.startswith("/") or posixpath.normpath(p) != p.rstrip("/")
+            if p.startswith("/")
+            or p.split("/")[0] in {".", ".."}
+            or posixpath.normpath(p) != p.rstrip("/")
         )
 
     if not next((line for line in body.splitlines() if line.strip()), "").startswith("# "):
         errors.append(f"{name}: the first line after the front matter must be an H1 title")
 
     sections = split_sections(body)
-    headings = list(sections)
+    # split_sections merges repeated headings, so check the H2 lines themselves.
+    headings = [line[3:].strip() for line in body.splitlines() if line.startswith("## ")]
     if not (
         len(headings) == 4
         and headings[:2] == SECTIONS[:2]
@@ -140,13 +146,12 @@ def check_feature(file: Path, check_commits: bool) -> tuple[Feature | None, list
     feature.sub_features = sub_features
 
     driving_lines = sections[headings[2]]
-    driving = "\n".join(driving_lines)
     if next((line for line in driving_lines if line.strip()), "") != "Preconditions:":
         errors.append(f"{name}: {headings[2]} must start with Preconditions:")
     errors.extend(
         f"{name}: sub-feature `{sub_id}` has no driving bullet"
         for sub_id in sub_features
-        if f"`{sub_id}`" not in driving
+        if not any(line.startswith("- ") and f"`{sub_id}`" in line for line in driving_lines)
     )
     return feature, errors
 

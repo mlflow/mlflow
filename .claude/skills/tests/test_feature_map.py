@@ -129,6 +129,38 @@ def test_unknown_commit_is_reported(feature_map: ModuleType, features_dir: Path)
             "search-runs.md: duplicate sub-feature `search-filter`",
         ),
         (
+            "mlflow/server/js/src\n",
+            ".\n",
+            "search-runs.md: path . must be a normalized repository-relative path",
+        ),
+        (
+            "mlflow/server/js/src\n",
+            "../mlflow/mlflow\n",
+            "search-runs.md: path ../mlflow/mlflow must be a normalized repository-relative path",
+        ),
+        (
+            "(incident: https://github.com/mlflow/mlflow/issues/1)",
+            "(incident: https://github.com/mlflow/mlflow/pull/1 )",
+            "search-runs.md: sub-feature must look like - `id` description: - `search-empty` "
+            "(incident: https://github.com/mlflow/mlflow/pull/1 ) Shows an empty state.",
+        ),
+        (
+            "- **Empty (`search-empty`).**",
+            "The `search-empty` case:",
+            "search-runs.md: sub-feature `search-empty` has no driving bullet",
+        ),
+        (
+            "- Results update after a debounce.\n",
+            "- Results update after a debounce.\n\n## Sub-features\n",
+            "search-runs.md: H2 sections must be exactly, in order: Sub-features, "
+            "How to get to it (user POV), Driving it with <harness>, Gotchas",
+        ),
+        (
+            "  - mlflow/server/js/src\n",
+            "  - [unclosed\n",
+            "search-runs.md: missing or invalid YAML front matter",
+        ),
+        (
             "\n# Search runs\n",
             "\nSearch runs\n",
             "search-runs.md: the first line after the front matter must be an H1 title",
@@ -148,7 +180,11 @@ def test_contract_violations_are_reported(
     ("name", "text", "expected"),
     [
         ("Search.md", FEATURE, "Search.md: file name must be a lowercase, hyphenated feature id"),
-        ("search-runs.md", "# Search runs\n", "search-runs.md: missing YAML front matter"),
+        (
+            "search-runs.md",
+            "# Search runs\n",
+            "search-runs.md: missing or invalid YAML front matter",
+        ),
         ("search-runs.md", "---\n- a\n---\n", "search-runs.md: front matter must be a mapping"),
     ],
 )
