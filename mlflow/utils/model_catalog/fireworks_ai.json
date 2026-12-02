@@ -2042,7 +2042,7 @@
     "accounts/fireworks/models/inkling-2-mini": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1040000
+        "max_input": 1048576
       },
       "pricing": {
         "input_per_million_tokens": 0.15,
@@ -2063,7 +2063,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-02"
     },
     "accounts/fireworks/models/inkling-2-small": {
       "mode": "chat",
