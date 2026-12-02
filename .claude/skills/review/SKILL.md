@@ -79,28 +79,43 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ### Launch the finders
 
-For each listed review angle, make a separate `Agent` tool call and assign that finder exactly
-one angle. Launch the finders in parallel.
-Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
-`isolation` to use the prepared checkouts.
+Run a separate Codex finder for each listed review angle and assign it exactly one angle.
+Each finder starts with fresh context. Write its prompt to
+`$tmp_dir/work/finders/<angle>.prompt.md` with the `Write` tool, using absolute paths. Keep
+PR text out of shell heredocs, where a crafted line can end the heredoc and run as a command.
 
-```yaml
-description: Review <angle>
-subagent_type: general-purpose
-model: sonnet
-effort: high
-run_in_background: true
-prompt: |
-  <Copy the trust boundary from this skill.>
-  Review only the <angle> angle. <Copy the instructions for that angle.>
-  PR checkout: <pr_checkout>
-  Input directory: <tmp_dir>/in
-  <Include relevant files or review threads.>
+```text
+<Copy the trust boundary from this skill.>
+Review only the <angle> angle. <Copy the instructions for that angle.>
+PR checkout: <pr_checkout>
+Input directory: <tmp_dir>/in
+<Include relevant files or review threads.>
 
-  Inspect the source without running PR code or delegating. For each candidate, cite the
-  changed file and line and explain the source evidence. For a failure or cost, describe
-  the trigger and consequence. If you find no candidates, say so.
+Inspect the source without running PR code or delegating. For each candidate, cite the
+changed file and line and explain the source evidence. For a failure or cost, describe
+the trigger and consequence. If you find no candidates, say so.
 ```
+
+Launch the finders in parallel, each in its own `Bash` call with `run_in_background: true`.
+Codex loads `AGENTS.md` from its working directory, so root it in the trusted checkout.
+
+```bash
+finders="$tmp_dir/work/finders"
+codex exec --cd "$trusted_checkout" --ephemeral --json -c model_reasoning_effort=high \
+  --output-last-message "$finders/<angle>.md" \
+  < "$finders/<angle>.prompt.md" > "$finders/<angle>.jsonl" 2> "$finders/<angle>.err"
+```
+
+A finder appends an event to `<angle>.jsonl` after each step and writes its report to
+`<angle>.md` when it finishes. To check on a running finder, print its latest steps.
+
+```bash
+jq -r 'select(.type == "item.completed").item | .command // .text' \
+  "$tmp_dir/work/finders/<angle>.jsonl" | tail -n 5
+```
+
+If a finder exits nonzero, its last events give the error. Rerun it once, then review that
+angle yourself.
 
 ## 3. Plan the checks
 

@@ -213,6 +213,31 @@ jobs:
           trusted/.claude/scripts/install-claude.sh
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Needs setup-node. The review skill runs its finders through Codex.
+      - name: Install Codex
+        run: |
+          # Codex sandboxes the finders' commands with its bundled bubblewrap, which needs
+          # user namespaces.
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
+          npm install -g @openai/codex@0.172.0
+          codex --version
+          # Send Codex through the gateway proxy, which accepts the same placeholder bearer
+          # as Claude Code.
+          mkdir -p ~/.codex
+          cat > ~/.codex/config.toml <<'EOF'
+          model = "system.ai.gpt-6-2-sol"
+          model_provider = "gateway"
+          web_search = "disabled"
+
+          [model_providers.gateway]
+          name = "Databricks AI Gateway"
+          base_url = "http://localhost:8080/codex/v1"
+          env_key = "ANTHROPIC_AUTH_TOKEN"
+          wire_api = "responses"
+          EOF
       - name: Install FFmpeg
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -230,6 +255,9 @@ jobs:
         env:
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+          # The Codex finders call the Codex surface and do not tag their own requests.
+          GATEWAY_PROVIDERS: anthropic,codex
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
@@ -366,6 +394,28 @@ jobs:
         with:
           name: review-stream-${{ github.run_id }}
           path: ${{ runner.temp }}/stream.jsonl
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+      # Claude Code's cost excludes the Codex finders, so report their token usage here.
+      - name: Summarize Codex finders
+        if: always()
+        run: |
+          shopt -s nullglob
+          for events in "$REVIEW_TMP_DIR"/work/finders/*.jsonl; do
+            jq -rs --arg finder "$(basename "$events" .jsonl)" '
+              map(select(.type == "turn.completed").usage)
+              | "Codex finder `\($finder)`: \(map(.input_tokens) | add // 0) input tokens"
+                + " (\(map(.cached_input_tokens) | add // 0) cached),"
+                + " \(map(.output_tokens) | add // 0) output tokens"
+            ' "$events" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          done
+      - name: Upload Codex finder events
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-finders-${{ github.run_id }}
+          path: ${{ env.REVIEW_TMP_DIR }}/work/finders/
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
