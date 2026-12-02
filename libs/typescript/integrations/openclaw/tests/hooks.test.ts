@@ -429,6 +429,37 @@ describe('subagent hooks', () => {
       expect(sub.span.setOutputs).toHaveBeenCalledTimes(1);
     });
 
+    // OpenClaw sends no end event for a `session` subagent, so its span closes
+    // the same way as when the parent ends normally.
+    it('does not mark a session subagent when the parent trace times out', async () => {
+      spawn(CHILD);
+      spawn(OTHER_CHILD, PARENT, 'session');
+      endTurn();
+      await settle();
+
+      jest.advanceTimersByTime(6 * 60 * 1000);
+      await settle();
+      const [run, session] = subagentSpans();
+      expect(run.span.setOutputs).toHaveBeenCalledTimes(1);
+      expect(session.span.setOutputs).not.toHaveBeenCalled();
+      expect(session.span.setLogLevel).not.toHaveBeenCalled();
+      expect(session.span.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not mark a session subagent when the service stops', async () => {
+      spawn(CHILD);
+      spawn(OTHER_CHILD, PARENT, 'session');
+      endTurn();
+      await settle();
+
+      await service.stop?.();
+      const [run, session] = subagentSpans();
+      expect(run.span.setOutputs).toHaveBeenCalledTimes(1);
+      expect(session.span.setOutputs).not.toHaveBeenCalled();
+      expect(session.span.setLogLevel).not.toHaveBeenCalled();
+      expect(session.span.end).toHaveBeenCalledTimes(1);
+    });
+
     // The subagent's own turn runs under its child session key.
     function childActivity(): void {
       handlers.get('llm_input')!({ prompt: 'work' }, { sessionKey: CHILD });

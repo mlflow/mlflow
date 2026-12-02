@@ -215,10 +215,14 @@ function hasPendingRunSubagents(trace: ActiveTrace): boolean {
   return false;
 }
 
-// A subagent span closed without its end event would otherwise look like one
-// that ended normally with no outputs.
+// A `run` subagent span closed without its end event would otherwise look like
+// one that ended normally with no outputs. A `session` subagent never sends
+// one, so its span closes as it does when the parent ends normally.
 function markUnendedSubagents(trace: ActiveTrace, reason: string): void {
   for (const pending of trace.pendingSubagents.values()) {
+    if (pending.mode !== 'run') {
+      continue;
+    }
     pending.span.setOutputs({ outcome: 'unknown', reason });
     pending.span.setLogLevel('WARNING');
   }
