@@ -28,6 +28,7 @@ from mlflow.server.constants import (
     ARTIFACT_ROOT_ENV_VAR,
     ARTIFACTS_DESTINATION_ENV_VAR,
     BACKEND_STORE_URI_ENV_VAR,
+    PERIODIC_TASKS_LEASE_KEY,
     SERVE_ARTIFACTS_ENV_VAR,
 )
 from mlflow.server.handlers import _get_job_store
@@ -67,7 +68,7 @@ from mlflow.store.artifact.mlflow_artifacts_repo import MlflowArtifactsRepositor
 from mlflow.store.jobs.abstract_store import JobTerminalStateUpdateException, JobUpdateStatus
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
-from mlflow.store.tracking.dbmodels.models import SqlJob, SqlJobLock
+from mlflow.store.tracking.dbmodels.models import SqlJob, SqlJobLock, SqlSchedulerLease
 from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -125,12 +126,15 @@ def test_job_runner_periodic_tasks_are_enabled_by_default(monkeypatch):
     launch_consumer.assert_called_once()
 
 
-def test_basic_job(monkeypatch, tmp_path):
+@pytest.mark.parametrize("periodic_enabled", [True, False], ids=["periodic-on", "periodic-off"])
+def test_basic_job(monkeypatch, tmp_path, db_uri, periodic_enabled):
+    monkeypatch.setenv(MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS.name, str(periodic_enabled).lower())
     with _setup_job_runner(
         monkeypatch,
         tmp_path,
         supported_job_functions=["tests.server.jobs.test_jobs.basic_job_fun"],
         allowed_job_names=["basic_job_fun"],
+        backend_store_uri=db_uri,
     ):
         submitted_job = submit_job(basic_job_fun, {"x": 3, "y": 4})
         wait_job_finalize(submitted_job.job_id)
@@ -143,6 +147,9 @@ def test_basic_job(monkeypatch, tmp_path):
         assert job.parsed_result == 7
         assert job.status == JobStatus.SUCCEEDED
         assert job.retry_count == 0
+        if not periodic_enabled:
+            with _get_job_store().ManagedSessionMaker() as session:
+                assert session.get(SqlSchedulerLease, PERIODIC_TASKS_LEASE_KEY) is None
 
 
 @job(name="json_in_out_fun", max_workers=1)
