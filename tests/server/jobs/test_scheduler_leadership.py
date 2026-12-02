@@ -1,9 +1,86 @@
 import threading
 from unittest import mock
 
-from mlflow.server.jobs._scheduler_leadership import _SchedulerLeadershipCoordinator
+import pytest
+from sqlalchemy.exc import OperationalError
+
+from mlflow.exceptions import MlflowException
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
+from mlflow.server.jobs._scheduler_leadership import (
+    _run_periodic_tasks_consumer_with_leadership,
+    _SchedulerLeadershipCoordinator,
+)
 from mlflow.server.jobs.lock_manager import JobLockManager, SchedulerLease
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+
+
+def test_job_store_startup_retries_and_acquires_leadership(db_uri):
+    store = SqlAlchemyJobStore(db_uri)
+    stop_event = threading.Event()
+    consumer = mock.Mock()
+    consumer.poll.return_value = None
+
+    def start_consumer(lease):
+        stop_event.set()
+        return consumer
+
+    start = mock.Mock(side_effect=start_consumer)
+    with (
+        mock.patch(
+            "mlflow.server.handlers._get_job_store",
+            side_effect=[OperationalError(None, None, OSError("database unavailable")), store],
+        ) as get_store,
+        mock.patch.object(stop_event, "wait", side_effect=[False, True]) as wait,
+    ):
+        _run_periodic_tasks_consumer_with_leadership(start, stop_event)
+
+    assert get_store.call_args_list == [mock.call(), mock.call()]
+    assert 5 <= wait.call_args_list[0].args[0] <= 6
+    start.assert_called_once()
+    assert start.call_args.args[0].lease_key == PERIODIC_TASKS_LEASE_KEY
+    consumer.kill.assert_called_once()
+    consumer.wait.assert_called_once_with(timeout=5.0)
+
+
+def test_job_store_startup_can_stop_during_retry_wait():
+    stop_event = threading.Event()
+    start = mock.Mock()
+    wait_for_stop = stop_event.wait
+
+    def request_stop(delay):
+        stop_event.set()
+        return wait_for_stop(delay)
+
+    with (
+        mock.patch(
+            "mlflow.server.handlers._get_job_store",
+            side_effect=OperationalError(None, None, OSError("database unavailable")),
+        ) as get_store,
+        mock.patch.object(stop_event, "wait", side_effect=request_stop) as wait,
+    ):
+        _run_periodic_tasks_consumer_with_leadership(start, stop_event)
+
+    get_store.assert_called_once_with()
+    wait.assert_called_once()
+    start.assert_not_called()
+
+
+def test_job_store_startup_does_not_retry_invalid_configuration():
+    stop_event = threading.Event()
+    start = mock.Mock()
+    with (
+        mock.patch(
+            "mlflow.server.handlers._get_job_store",
+            side_effect=MlflowException.invalid_parameter_value("Job store requires a backend URI"),
+        ) as get_store,
+        mock.patch.object(stop_event, "wait") as wait,
+        pytest.raises(MlflowException, match="Job store requires a backend URI"),
+    ):
+        _run_periodic_tasks_consumer_with_leadership(start, stop_event)
+
+    get_store.assert_called_once_with()
+    wait.assert_not_called()
+    start.assert_not_called()
 
 
 def _coordinator(lock_manager, start_consumer, stop_event, **kwargs):

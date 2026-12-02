@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
+from sqlalchemy import exc as sqlalchemy_exc
+
 from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
 from mlflow.server.jobs.lock_manager import JobLockManager, SchedulerLease
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
@@ -21,6 +23,14 @@ _SCHEDULER_FOLLOWER_RETRY_SECONDS = 5.0
 _SCHEDULER_FOLLOWER_RETRY_JITTER_SECONDS = 1.0
 _SCHEDULER_CHILD_POLL_INTERVAL_SECONDS = 1.0
 _SCHEDULER_CHILD_STOP_TIMEOUT_SECONDS = 5.0
+
+
+def _wait_for_scheduler_retry(
+    stop_event: threading.Event,
+    retry_seconds: float = _SCHEDULER_FOLLOWER_RETRY_SECONDS,
+    jitter_seconds: float = _SCHEDULER_FOLLOWER_RETRY_JITTER_SECONDS,
+) -> bool:
+    return stop_event.wait(retry_seconds + random.uniform(0, jitter_seconds))
 
 
 @dataclass(frozen=True)
@@ -71,10 +81,9 @@ class _SchedulerLeadershipCoordinator:
             _logger.exception("Failed to stop the periodic-tasks consumer")
 
     def _wait_as_follower(self) -> None:
-        delay = self._follower_retry_seconds + random.uniform(
-            0, self._follower_retry_jitter_seconds
+        _wait_for_scheduler_retry(
+            self._stop_event, self._follower_retry_seconds, self._follower_retry_jitter_seconds
         )
-        self._stop_event.wait(delay)
 
     def _try_acquire(self) -> tuple[SchedulerLease, float] | None:
         started_at = time.monotonic()
@@ -211,7 +220,23 @@ def _run_periodic_tasks_consumer_with_leadership(
 ) -> None:
     from mlflow.server.handlers import _get_job_store
 
-    job_store = cast(SqlAlchemyJobStore, _get_job_store())
+    stop_event = stop_event or threading.Event()
+    while not stop_event.is_set():
+        try:
+            job_store = cast(SqlAlchemyJobStore, _get_job_store())
+        except (
+            sqlalchemy_exc.OperationalError,
+            sqlalchemy_exc.InterfaceError,
+            sqlalchemy_exc.TimeoutError,
+        ):
+            _logger.exception("Failed to open the periodic-task scheduler job store; will retry")
+            if _wait_for_scheduler_retry(stop_event):
+                return
+        else:
+            break
+    else:
+        return
+
     coordinator = _SchedulerLeadershipCoordinator(
         JobLockManager(job_store),
         start_consumer,
