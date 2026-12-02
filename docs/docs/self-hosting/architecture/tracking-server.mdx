@@ -354,6 +354,20 @@ For this reason, the client needs direct access to the artifact store. For instr
 see [Artifact Stores documentation](/self-hosting/architecture/artifact-store#artifacts-stores-manage-access).
 :::
 
+:::note[TypeScript SDK]
+The TypeScript SDK (`@mlflow/core`) writes trace data directly to `s3://` artifact locations, such as those
+of SageMaker managed MLflow. Install the optional `@aws-sdk/client-s3` package next to `@mlflow/core`:
+
+```bash
+npm install @mlflow/core @aws-sdk/client-s3
+```
+
+Credentials and region come from the AWS SDK default credential provider chain, and `MLFLOW_S3_ENDPOINT_URL`
+points the SDK at S3-compatible storage. Spans are also sent to the tracking server, so a trace keeps its span
+data if either the S3 upload or the server's span ingestion succeeds. The SDK cannot write other remote
+locations (such as `gs://` or `wasbs://`) and relies on span ingestion for them.
+:::
+
 :::note
 When an experiment is created, the artifact storage location from the configuration of the tracking server is logged in the experiment's metadata.
 When enabling proxied artifact storage, any existing experiments that were created while operating a tracking server in

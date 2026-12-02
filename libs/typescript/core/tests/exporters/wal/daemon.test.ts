@@ -422,12 +422,12 @@ describe('wal/daemon', () => {
     });
 
     describe('when the SDK cannot write to the artifact location', () => {
-      const s3Location = 's3://bucket/mlflow/0/traces/tr-1/artifacts';
+      const gcsLocation = 'gs://bucket/mlflow/0/traces/tr-1/artifacts';
       const createTrace = () =>
         jest
           .fn()
           .mockImplementation((info: TraceInfo) =>
-            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': s3Location } }),
+            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': gcsLocation } }),
           );
 
       it('skips the upload and tombstones the record once the spans are ingested', async () => {
@@ -437,7 +437,7 @@ describe('wal/daemon', () => {
 
         await uploadOne(
           makeRecord({
-            id: 'row-s3-ok',
+            id: 'row-gcs-ok',
             otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
           }),
           client,
@@ -456,7 +456,7 @@ describe('wal/daemon', () => {
 
         await uploadOne(
           makeRecord({
-            id: 'row-s3-fail',
+            id: 'row-gcs-fail',
             otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
           }),
           client,
@@ -469,7 +469,7 @@ describe('wal/daemon', () => {
         expect(pending[0].attempts).toBe(1);
         const logContents = readFileSync(getDaemonLogPath(), 'utf8');
         expect(logContents).toContain('has no span data');
-        expect(logContents).toContain(`"${s3Location}"`);
+        expect(logContents).toContain(`"${gcsLocation}"`);
         expect(logContents).toContain('the tracking server did not accept the spans');
       });
 
@@ -489,7 +489,7 @@ describe('wal/daemon', () => {
         const factory = jest.fn(() => fresh);
 
         const record = makeRecord({
-          id: 'row-s3-auth',
+          id: 'row-gcs-auth',
           otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
         });
         await uploadOne(record, stale, new BatchingWriter(), factory);
@@ -503,13 +503,112 @@ describe('wal/daemon', () => {
         const uploadTraceData = jest.fn();
         const client = makeClient({ createTrace: createTrace(), uploadTraceData });
 
-        await uploadOne(makeRecord({ id: 'row-s3-no-spans' }), client, new BatchingWriter());
+        await uploadOne(makeRecord({ id: 'row-gcs-no-spans' }), client, new BatchingWriter());
 
         expect(uploadTraceData).not.toHaveBeenCalled();
         expect(await readPending()).toHaveLength(1);
         expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(
           'the spans were not sent to the tracking server',
         );
+      });
+    });
+
+    describe('when the artifact location is an s3:// URI', () => {
+      const s3Location = 's3://bucket/mlflow/0/traces/tr-1/artifacts';
+      const createTrace = () =>
+        jest
+          .fn()
+          .mockImplementation((info: TraceInfo) =>
+            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': s3Location } }),
+          );
+      const otlpSpans = Buffer.from([0x0a, 0x01]).toString('base64');
+
+      it('tombstones the record when both the upload and the ingestion succeed', async () => {
+        const uploadTraceData = jest.fn().mockResolvedValue(undefined);
+        const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+
+        await uploadOne(makeRecord({ id: 'row-s3-ok', otlpSpans }), client, new BatchingWriter());
+
+        expect(uploadTraceData).toHaveBeenCalledTimes(1);
+        expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
+      });
+
+      it('tombstones the record without logging the upload error when the spans are ingested', async () => {
+        const uploadTraceData = jest.fn().mockRejectedValue(new Error('AccessDenied'));
+        const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+
+        await uploadOne(
+          makeRecord({ id: 'row-s3-ingested', otlpSpans }),
+          client,
+          new BatchingWriter(),
+        );
+
+        expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
+        expect(readFileSync(getDaemonLogPath(), 'utf8')).not.toContain('AccessDenied');
+      });
+
+      it('tombstones the record with the best-effort log when only the upload succeeds', async () => {
+        const uploadTraceData = jest.fn().mockResolvedValue(undefined);
+        const exportOtlpSpans = jest
+          .fn()
+          .mockRejectedValue(new MlflowHttpError(403, 'Forbidden', ''));
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+
+        await uploadOne(
+          makeRecord({ id: 'row-s3-uploaded', otlpSpans }),
+          client,
+          new BatchingWriter(),
+        );
+
+        expect(await readPending()).toHaveLength(0);
+        expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(
+          'spans remain in the JSON artifact only',
+        );
+      });
+
+      it('schedules a retry naming both causes when both fail', async () => {
+        const uploadTraceData = jest.fn().mockRejectedValue(new Error('AccessDenied'));
+        const exportOtlpSpans = jest.fn().mockRejectedValue(new Error('connection reset'));
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+
+        await uploadOne(makeRecord({ id: 'row-s3-fail', otlpSpans }), client, new BatchingWriter());
+
+        const pending = await readPending();
+        expect(pending).toHaveLength(1);
+        expect(pending[0].attempts).toBe(1);
+        const logContents = readFileSync(getDaemonLogPath(), 'utf8');
+        expect(logContents).toContain('has no span data');
+        expect(logContents).toContain(`"${s3Location}" failed (Error: AccessDenied)`);
+        expect(logContents).toContain('the tracking server did not accept the spans');
+      });
+
+      it('refreshes credentials when the upload fails and span ingestion returns an auth error', async () => {
+        const uploadTraceData = jest.fn().mockRejectedValue(new Error('AccessDenied'));
+        const stale = makeClient({
+          createTrace: createTrace(),
+          uploadTraceData,
+          exportOtlpSpans: jest
+            .fn()
+            .mockRejectedValue(new MlflowHttpError(401, 'Unauthorized', '')),
+        });
+        const freshExportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const fresh = makeClient({
+          createTrace: createTrace(),
+          uploadTraceData,
+          exportOtlpSpans: freshExportOtlpSpans,
+        });
+        const factory = jest.fn(() => fresh);
+
+        const record = makeRecord({ id: 'row-s3-auth', otlpSpans });
+        await uploadOne(record, stale, new BatchingWriter(), factory);
+
+        expect(factory).toHaveBeenCalledWith(record.trackingUri);
+        expect(freshExportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
       });
     });
 

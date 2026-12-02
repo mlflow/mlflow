@@ -22,7 +22,11 @@ import {
 import { convertHrTimeToMs, aggregateUsageFromSpans, isRootSpan } from '../core/utils';
 import { getConfig } from '../core/config';
 import { MlflowClient } from '../clients';
-import { formatNoSpanDataMessage, getUnwritableTraceArtifactLocation } from '../clients/artifacts';
+import {
+  formatNoSpanDataMessage,
+  getS3TraceArtifactLocation,
+  getUnwritableTraceArtifactLocation,
+} from '../clients/artifacts';
 import { executeOnSpanEndHooks, executeOnSpanStartHooks } from './span_processor_hooks';
 import { resolveEnvironmentMetadata } from '../core/utils/environment';
 import {
@@ -234,7 +238,8 @@ export class MlflowSpanExporter implements SpanExporter {
    *
    * Steps 2 and 3 depend only on step 1, so they run concurrently. Only the
    * artifact upload decides whether the export succeeded, unless the SDK cannot
-   * write to the trace's artifact location (see {@link exportSpansWithoutArtifact}).
+   * write to the trace's artifact location (see {@link exportSpansWithoutArtifact})
+   * or the location is an `s3:` URI (see {@link exportWithS3Artifact}).
    */
   private async exportTraceToBackend(trace: Trace): Promise<void> {
     try {
@@ -243,6 +248,11 @@ export class MlflowSpanExporter implements SpanExporter {
       const unwritableLocation = getUnwritableTraceArtifactLocation(this._trackingUri, traceInfo);
       if (unwritableLocation !== undefined) {
         await this.exportSpansWithoutArtifact(traceInfo, trace, unwritableLocation);
+        return;
+      }
+      const s3Location = getS3TraceArtifactLocation(this._trackingUri, traceInfo);
+      if (s3Location !== undefined) {
+        await this.exportWithS3Artifact(traceInfo, trace, s3Location);
         return;
       }
       const [upload] = await Promise.allSettled([
@@ -262,7 +272,7 @@ export class MlflowSpanExporter implements SpanExporter {
 
   /**
    * Export spans for a trace whose artifact location the SDK cannot write (e.g.
-   * `s3://` on a server started with `--no-serve-artifacts`). The tracking store
+   * `gs://` on a server started with `--no-serve-artifacts`). The tracking store
    * then holds the only copy of the spans, so the export succeeds only if the
    * server accepts them.
    */
@@ -277,16 +287,65 @@ export class MlflowSpanExporter implements SpanExporter {
       if (await this.sendSpansToTrackingStore(traceInfo, trace, () => {})) {
         return;
       }
-      reason = this._spanIngestionUnsupported
-        ? 'the tracking server does not support span ingestion'
-        : 'the spans were not sent to the tracking server';
+      reason = this.spansNotSentReason();
     } catch (err) {
-      if (isSpanIngestionUnsupportedError(err)) {
-        this._spanIngestionUnsupported = true;
-      }
-      reason = `the tracking server did not accept the spans: ${String(err)}`;
+      reason = this.spanIngestionFailureReason(err);
     }
     throw new Error(formatNoSpanDataMessage(trace.info.traceId, artifactLocation, reason));
+  }
+
+  /**
+   * Export a trace whose artifact location is an `s3:` URI (e.g. SageMaker managed
+   * MLflow or a server started with `--no-serve-artifacts`). The client may lack S3
+   * access and the server may reject span ingestion, so the export succeeds if
+   * either the `traces.json` upload or the span ingestion stores the spans.
+   */
+  private async exportWithS3Artifact(
+    traceInfo: TraceInfo,
+    trace: Trace,
+    artifactLocation: string,
+  ): Promise<void> {
+    // Hold back ingestion warnings until the upload result says whether they apply.
+    const warnings: string[] = [];
+    const [upload, ingestion] = await Promise.allSettled([
+      this._client.uploadTraceData(traceInfo, trace.data),
+      this.sendSpansToTrackingStore(traceInfo, trace, (message) => warnings.push(message)),
+    ]);
+    if (upload.status === 'fulfilled') {
+      if (ingestion.status === 'rejected') {
+        this.warnSpanIngestionFailure(trace.info.traceId, ingestion.reason);
+      } else {
+        warnings.forEach((message) => console.warn(message));
+      }
+      return;
+    }
+    if (ingestion.status === 'fulfilled' && ingestion.value) {
+      return;
+    }
+    const reason =
+      ingestion.status === 'rejected'
+        ? this.spanIngestionFailureReason(ingestion.reason)
+        : this.spansNotSentReason();
+    throw new Error(
+      formatNoSpanDataMessage(trace.info.traceId, artifactLocation, reason, String(upload.reason)),
+    );
+  }
+
+  private spansNotSentReason(): string {
+    return this._spanIngestionUnsupported
+      ? 'the tracking server does not support span ingestion'
+      : 'the spans were not sent to the tracking server';
+  }
+
+  /**
+   * Describe a span-ingestion failure for an error message, latching servers that
+   * do not support span ingestion.
+   */
+  private spanIngestionFailureReason(err: unknown): string {
+    if (isSpanIngestionUnsupportedError(err)) {
+      this._spanIngestionUnsupported = true;
+    }
+    return `the tracking server did not accept the spans: ${String(err)}`;
   }
 
   /**
@@ -299,21 +358,30 @@ export class MlflowSpanExporter implements SpanExporter {
     try {
       await this.sendSpansToTrackingStore(traceInfo, trace);
     } catch (err) {
-      if (isSpanIngestionUnsupportedError(err)) {
-        if (!this._spanIngestionUnsupported) {
-          this._spanIngestionUnsupported = true;
-          console.warn(
-            `[mlflow] Span ingestion is not supported by the tracking server ` +
-              `(HTTP ${err.status}); skipping OTLP span export for the rest of this process. ` +
-              'Spans remain in the trace artifact only.',
-          );
-        }
-      } else {
+      this.warnSpanIngestionFailure(trace.info.traceId, err);
+    }
+  }
+
+  /**
+   * Warn about a span-ingestion failure for a trace whose spans are in the trace
+   * artifact. Servers that do not support span ingestion are latched and warned
+   * about once.
+   */
+  private warnSpanIngestionFailure(traceId: string, err: unknown): void {
+    if (isSpanIngestionUnsupportedError(err)) {
+      if (!this._spanIngestionUnsupported) {
+        this._spanIngestionUnsupported = true;
         console.warn(
-          `Failed to send OTLP spans for trace ${trace.info.traceId} to the tracking store; ` +
-            `spans remain in the trace artifact only: ${String(err)}`,
+          `[mlflow] Span ingestion is not supported by the tracking server ` +
+            `(HTTP ${err.status}); skipping OTLP span export for the rest of this process. ` +
+            'Spans remain in the trace artifact only.',
         );
       }
+    } else {
+      console.warn(
+        `Failed to send OTLP spans for trace ${traceId} to the tracking store; ` +
+          `spans remain in the trace artifact only: ${String(err)}`,
+      );
     }
   }
 

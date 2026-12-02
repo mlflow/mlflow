@@ -67,6 +67,19 @@ const span = mlflow.startSpan({ name: 'my-span' });
 span.end();
 ```
 
+### Trace data in S3
+
+When the tracking server is started with `--no-serve-artifacts` and an `s3://` artifact root (for example,
+SageMaker managed MLflow), the SDK writes `traces.json` to S3 directly with the AWS SDK. Install the
+optional peer dependency:
+
+```bash
+npm install @aws-sdk/client-s3
+```
+
+Credentials and region come from the AWS SDK default credential provider chain. Set
+`MLFLOW_S3_ENDPOINT_URL` to use S3-compatible storage such as MinIO.
+
 ## Documentation 📘
 
 Official documentation for MLflow Typescript SDK can be found [here](https://mlflow.org/docs/latest/genai/tracing/quickstart).

@@ -7,7 +7,9 @@ await build({
   platform: 'node',
   format: 'esm',
   outfile: 'bundle/cli.js',
-  external: ['node:*'],
+  // Keep the S3 client out of the hook bundle: the WAL daemon bundles it, and
+  // synchronous exports load it from node_modules when it is installed.
+  external: ['node:*', '@aws-sdk/client-s3'],
   banner: {
     js: [
       '#!/usr/bin/env node',
