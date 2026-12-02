@@ -153,6 +153,8 @@ AGENT (openclaw_agent)              ← root span
 └── ...
 ```
 
+A turn that spawns `run`-mode sub-agents is exported when its last sub-agent ends, not when the turn ends. Its trace appears later, and the root span duration includes the sub-agent runs. The `agent_duration_ms` attribute still holds the turn's own duration. The plugin stops waiting once the turn and its sub-agents have been idle for 5 minutes. If the gateway is killed during the wait, the finished turn's trace is lost.
+
 ## Development
 
 ```bash
