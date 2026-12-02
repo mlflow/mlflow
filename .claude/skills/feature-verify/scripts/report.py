@@ -12,6 +12,7 @@ Usage:
 """
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -25,8 +26,21 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import feature_map
 
+
+def load_review_cli() -> Any:
+    # /review's cli.py builds the embed-media command, so both skills call the uploader alike.
+    path = Path(__file__).resolve().parents[2] / "review" / "scripts" / "cli.py"
+    spec = importlib.util.spec_from_file_location("review_cli", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+review_cli = load_review_cli()
+
 SCHEMA = Path(__file__).resolve().parents[1] / "payload.schema.yml"
-SKILLS_DIR = Path(__file__).resolve().parents[2]
 # The feedback job finds reports by this marker, so keep it stable across report versions.
 MARKER = "feature-verify-report:v1"
 # Reviewers vote with 👍 or 👎 on the report, and may explain a 👎 in a reply starting with this.
@@ -104,11 +118,18 @@ def verdict_errors(report: dict[str, Any]) -> list[str]:
     return []
 
 
-def strings(value: Any) -> list[str]:
+def strings(value: Any, skip: str = "") -> list[str]:
     if isinstance(value, str):
         return [value]
-    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
-    return [text for item in items for text in strings(item)]
+    if isinstance(value, dict):
+        items = [item for key, item in value.items() if key != skip]
+    else:
+        items = value if isinstance(value, list) else []
+    return [text for item in items for text in strings(item, skip)]
+
+
+def unbalanced_fence(text: str) -> bool:
+    return sum(line.lstrip().startswith(("```", "~~~")) for line in text.splitlines()) % 2 == 1
 
 
 def validate(report: Any, features_dir: Path) -> list[str]:
@@ -118,6 +139,9 @@ def validate(report: Any, features_dir: Path) -> list[str]:
     for fragment in (MARKER, "<details", "</details"):
         if any(fragment in text for text in strings(report)):
             return [f"payload: remove {fragment!r} from the report text"]
+    # render fences `input` itself, so only the free text must close its own code blocks.
+    if any(unbalanced_fence(text) for text in strings(report, skip="input")):
+        return ["payload: close every code fence in the report text"]
     return map_errors(report, features_dir) + verdict_errors(report)
 
 
@@ -135,7 +159,7 @@ def check_label(check: dict[str, Any]) -> str:
 def render(report: dict[str, Any], repo: str) -> str:
     head = report["head_sha"]
     verdict = report["verdict"]
-    features = sorted({c["feature"] for c in report["checks"] if c["feature"]})
+    features = sorted(report["matched_features"])
     lines = [
         f"### Feature verification · `{head[:7]}` · {VERDICT_LABELS[verdict]}",
         "",
@@ -207,9 +231,7 @@ def gh(*args: str, input: str | None = None) -> str:
 
 def embed_media(body: str, media_dir: Path, *args: str) -> str:
     # The same uploader /review uses: it swaps cited local paths for attachment URLs.
-    command: list[str | Path] = ["uv", "run", "--quiet", "--directory", SKILLS_DIR]
-    command += ["--package", "skills"]
-    command += ["skills", "embed-media", "--dir", media_dir, *args]
+    command = [*review_cli.media_command(media_dir), *args]
     return subprocess.check_output(command, input=body, text=True)
 
 

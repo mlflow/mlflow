@@ -16,10 +16,11 @@ From the checkout under test, list the changed files, including both sides of a 
 not yet committed, and match them to features. Record the matched feature ids for the report:
 
 ```bash
+trusted_checkout=$(git rev-parse --show-toplevel)
 base=$(git merge-base HEAD origin/master)
 { git -c core.quotepath=false diff --name-only --no-renames "$base"
   git -c core.quotepath=false ls-files --others --exclude-standard; } |
-  uv run .claude/skills/feature-verify/scripts/feature_map.py match
+  uv run "$trusted_checkout/.claude/skills/feature-verify/scripts/feature_map.py" match
 ```
 
 `match` prints feature ids. Read the map's README and each matched feature's
@@ -35,11 +36,10 @@ base and the head. If a comment states how the code behaves, check that claim to
 ## 2. Launch
 
 Follow [Servers](../review/references/servers.md), and for UI checks also
-[Browser checks and evidence](../review/references/browser.md). Those references use these
-variables. Set them for a local run:
+[Browser checks and evidence](../review/references/browser.md). Those references use
+`trusted_checkout`, set in step 1, and these variables. Set them for a local run:
 
 ```bash
-trusted_checkout=$(git rev-parse --show-toplevel)
 pr_checkout=$trusted_checkout
 tmp_dir=$(mktemp -d)
 mkdir -p "$tmp_dir/out/media" "$tmp_dir/work"
@@ -107,10 +107,10 @@ its rules for the verdict and summary. Set `head_sha` to the PR's head commit
 preview the comment:
 
 ```bash
-uv run .claude/skills/feature-verify/scripts/report.py validate --payload "$tmp_dir/out/payload.json" \
-  --media-dir "$tmp_dir/out/media"
-uv run .claude/skills/feature-verify/scripts/report.py publish --payload "$tmp_dir/out/payload.json" \
-  --media-dir "$tmp_dir/out/media" --pr <number>
+report="$trusted_checkout/.claude/skills/feature-verify/scripts/report.py"
+uv run "$report" validate --payload "$tmp_dir/out/payload.json" --media-dir "$tmp_dir/out/media"
+uv run "$report" publish --payload "$tmp_dir/out/payload.json" --media-dir "$tmp_dir/out/media" \
+  --pr <number>
 ```
 
 Both commands check that every cited screenshot or recording exists and can be uploaded.

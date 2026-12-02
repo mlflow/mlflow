@@ -236,7 +236,8 @@ def test_embed_media_runs_the_shared_uploader(report: ModuleType, tmp_path: Path
     with mock.patch.object(report.subprocess, "check_output", return_value="out") as run:
         assert report.embed_media("body", tmp_path, "--check") == "out"
     command = run.call_args.args[0]
-    assert command[-5:] == ["skills", "embed-media", "--dir", tmp_path, "--check"]
+    assert command == [*report.review_cli.media_command(tmp_path), "--check"]
+    assert command[-4:] == ["embed-media", "--dir", tmp_path, "--check"]
     assert run.call_args.kwargs == {"input": "body", "text": True}
 
 
@@ -366,3 +367,29 @@ def test_pass_ignores_unmatched_features_named_by_checks(
     data["matched_features"] = []
     data["checks"][0] = {**data["checks"][0], "sub_feature": None}
     assert report.validate(data, features_dir) == []
+
+
+def test_marker_records_the_matched_features(report: ModuleType) -> None:
+    data = {**copy.deepcopy(REPORT), "matched_features": ["search-runs", "run-tags"]}
+    marker = json.dumps({"head": HEAD, "verdict": "fail", "features": ["run-tags", "search-runs"]})
+    assert report.render(data, "mlflow/mlflow").endswith(f"{marker} -->\n")
+
+
+def test_payload_must_close_its_code_fences(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["observed"] = '```\n{"ok": true}'
+    assert report.validate(data, features_dir) == [
+        "payload: close every code fence in the report text"
+    ]
+
+
+def test_input_may_hold_an_unbalanced_fence(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["input"] = "```"
+    assert report.validate(data, features_dir) == []
+
+
+def test_entry_point_must_be_one_line(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["entry_point"] = "REST\n- injected"
+    assert report.validate(data, features_dir)[0].startswith("checks/0/entry_point: ")

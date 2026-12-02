@@ -98,6 +98,12 @@ $defs:
     minLength: 1
     maxLength: 1000
     pattern: \S
+  line:
+    description: One line, so it can't add lines to the check or gap lists.
+    type: string
+    minLength: 1
+    maxLength: 1000
+    pattern: ^[^\n]*\S[^\n]*$
   check:
     type: object
     additionalProperties: false
@@ -122,7 +128,7 @@ $defs:
           - "null"
       entry_point:
         description: The UI route, REST endpoint, CLI command, or SDK call you drove.
-        $ref: "#/$defs/text"
+        $ref: "#/$defs/line"
       input:
         description: The exact command or user action.
         $ref: "#/$defs/text"
@@ -180,7 +186,7 @@ $defs:
       - attempt
     properties:
       behavior:
-        $ref: "#/$defs/text"
+        $ref: "#/$defs/line"
       attempt:
         description: The command you ran, the error, and the recovery you tried.
         $ref: "#/$defs/text"
