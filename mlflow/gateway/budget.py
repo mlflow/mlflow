@@ -146,7 +146,11 @@ def _compute_cost_from_child_spans(trace_id: str) -> float:
             if not usage:
                 continue
             model_provider = info.attributes.get(SpanAttributeKey.MODEL_PROVIDER)
-            if cost := calculate_cost_by_model_and_token_usage(model_name, usage, model_provider):
+            region = info.attributes.get(SpanAttributeKey.MODEL_REGION)
+            region_kwargs = {"model_region": region} if region else {}
+            if cost := calculate_cost_by_model_and_token_usage(
+                model_name, usage, model_provider, **region_kwargs
+            ):
                 total += cost.get(CostKey.TOTAL_COST, 0.0)
     return total
 

@@ -16,6 +16,7 @@ from mlflow.entities.gateway_budget_policy import (
 )
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.gateway.budget import (
+    _compute_cost_from_child_spans,
     calculate_existing_cost_for_windows,
     check_budget_limit,
     fire_budget_exceeded_webhooks,
@@ -23,7 +24,7 @@ from mlflow.gateway.budget import (
     maybe_refresh_budget_policies,
 )
 from mlflow.gateway.budget_tracker import get_budget_tracker
-from mlflow.gateway.tracing_utils import maybe_traced_gateway_call
+from mlflow.gateway.tracing_utils import _ModelSpanInfo, maybe_traced_gateway_call
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
 from mlflow.tracking._tracking_service import utils as tracking_utils
@@ -1070,3 +1071,44 @@ def test_check_budget_limit_rejected_request_trace_records_the_request():
     assert metadata[TraceMetadataKey.GATEWAY_CALLER] == "judge"
     assert metadata[TraceMetadataKey.GATEWAY_ENDPOINT_ID] == "ep-test"
     assert metadata[TraceMetadataKey.AUTH_USERNAME] == "alice"
+
+
+def test_budget_fallback_forwards_model_region():
+    usage = {"input_tokens": 1000}
+    info = _ModelSpanInfo(
+        name="provider/vertex_ai/gemini-test",
+        attributes={
+            SpanAttributeKey.MODEL: "gemini-test",
+            SpanAttributeKey.MODEL_PROVIDER: "vertex_ai",
+            SpanAttributeKey.MODEL_REGION: "eu",
+            SpanAttributeKey.CHAT_USAGE: usage,
+        },
+    )
+    with (
+        patch(
+            "mlflow.gateway.budget._get_model_span_info", return_value=[info]
+        ) as get_model_span_info,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.1},
+        ) as calculate_cost,
+    ):
+        assert _compute_cost_from_child_spans("trace-id") == 1.1
+    get_model_span_info.assert_called_once_with("trace-id")
+    calculate_cost.assert_called_once_with("gemini-test", usage, "vertex_ai", model_region="eu")
+
+
+@pytest.mark.parametrize(("model", "expected"), [("gpt-4o", 0.0075), ("no-such-model-xyz", 0.0)])
+def test_budget_fallback_handles_malformed_provider_and_region(model, expected, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    info = _ModelSpanInfo(
+        name="provider/model",
+        attributes={
+            SpanAttributeKey.MODEL: model,
+            SpanAttributeKey.MODEL_PROVIDER: 123,
+            SpanAttributeKey.MODEL_REGION: 123,
+            SpanAttributeKey.CHAT_USAGE: {"input_tokens": 1000, "output_tokens": 500},
+        },
+    )
+    with patch("mlflow.gateway.budget._get_model_span_info", return_value=[info]):
+        assert _compute_cost_from_child_spans("trace-id") == pytest.approx(expected)

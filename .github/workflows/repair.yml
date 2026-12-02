@@ -371,7 +371,7 @@ jobs:
           ref: ${{ matrix.pr.head_sha }}
           path: pr
           persist-credentials: false
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: steps.validate.outputs.action_type != '' && env.DRY_RUN != 'true'
         id: app-token
         with:
@@ -396,7 +396,7 @@ jobs:
             --payload "$OUT_DIR/payload.json" \
             --context "$CONTEXT_PATH" \
             "$DRY_RUN_FLAG"
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: always() && (steps.execute.outcome == 'success' || steps.validate.outputs.action_type == 'fix') && env.DRY_RUN != 'true'
         id: history-token
         with:

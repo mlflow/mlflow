@@ -1,5 +1,5 @@
 ---
-name: verify
+name: review
 description: Review a pull request's code, verify the affected behavior at runtime, and prepare one evidence-backed review.
 disable-model-invocation: true
 argument-hint: "<trusted_checkout> <pr_checkout> <tmp_dir>"
@@ -173,7 +173,7 @@ Label the diff with the following command, then use its labels for each inline c
 Validate the payload and fix any errors it reports.
 
 ```bash
-uv run --no-project python "$trusted_checkout/.claude/skills/verify/scripts/cli.py" validate \
+uv run --no-project python "$trusted_checkout/.claude/skills/review/scripts/cli.py" validate \
   --payload "$tmp_dir/out/payload.json" --media-dir "$tmp_dir/out/media" \
   --diff "$tmp_dir/in/pr.diff"
 ```
