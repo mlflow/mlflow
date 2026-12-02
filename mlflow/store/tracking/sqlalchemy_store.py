@@ -11225,13 +11225,8 @@ def _build_trace_infos_from_rows(session, trace_rows):
     metadata_by_trace = defaultdict(dict)
     assessments_by_trace = defaultdict(list)
     linked_skills_by_trace = {}
-    # Older schemas can serve traces even before the skill-link migration is applied.
-    has_skill_links = sqlalchemy.inspect(session.connection()).has_table(
-        SqlSpanSkillLink.__tablename__
-    )
     for trace_id_batch in chunk_list(trace_ids, _TRACE_CHILD_QUERY_BATCH_SIZE):
-        if has_skill_links:
-            linked_skills_by_trace.update(_get_linked_skills_by_trace(session, trace_id_batch))
+        linked_skills_by_trace.update(_get_linked_skills_by_trace(session, trace_id_batch))
         for trace_id, key, value in session.execute(
             select(SqlTraceTag.request_id, SqlTraceTag.key, SqlTraceTag.value).where(
                 SqlTraceTag.request_id.in_(trace_id_batch)

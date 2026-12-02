@@ -190,29 +190,34 @@ def test_trace_deletion_removes_skill_links(store, trace_info, orm_delete):
 
 def test_span_skill_links_migration_preserves_traces(store, trace_info):
     config = _get_alembic_config(MLFLOW_TRACKING_URI.get())
-    before = store.get_trace_info(trace_info.trace_id).to_dict()
+    trace_id = trace_info.trace_id
+    before = store.get_trace_info(trace_id).to_dict()
+
+    def assert_trace_preserved():
+        with Session(store.engine) as session:
+            row = session.get(SqlTraceInfo, trace_id)
+            assert row is not None
+            assert row.to_mlflow_entity().to_dict() == before
+
     try:
         command.downgrade(config, MIGRATION.down_revision)
         assert "span_skill_links" not in sa.inspect(store.engine).get_table_names()
-        legacy_trace = _start_trace(store, trace_info.experiment_id)
-        legacy_before = store.get_trace_info(legacy_trace.trace_id).to_dict()
+        assert_trace_preserved()
         command.upgrade(config, MIGRATION.revision)
-        assert store.get_trace_info(trace_info.trace_id).to_dict() == before
-        assert store.get_trace_info(legacy_trace.trace_id).to_dict() == legacy_before
+        assert store.get_trace_info(trace_id).to_dict() == before
 
         new_trace = _start_trace(store, trace_info.experiment_id)
         assert store.get_trace_info(new_trace.trace_id).trace_id == new_trace.trace_id
         with Session(store.engine) as session, session.begin():
-            session.add(SqlSpanSkillLink(**_link(trace_info.trace_id)))
+            session.add(SqlSpanSkillLink(**_link(trace_id)))
 
         # A downgrade drops link data; re-upgrading restores the schema, not that data.
         command.downgrade(config, MIGRATION.down_revision)
-        assert store.get_trace_info(trace_info.trace_id).to_dict() == before
+        assert_trace_preserved()
         command.upgrade(config, MIGRATION.revision)
+        assert store.get_trace_info(trace_id).to_dict() == before
         with Session(store.engine) as session:
-            assert (
-                session.query(SqlSpanSkillLink).filter_by(trace_id=trace_info.trace_id).count() == 0
-            )
+            assert session.query(SqlSpanSkillLink).filter_by(trace_id=trace_id).count() == 0
         assert store.get_trace_info(new_trace.trace_id).trace_id == new_trace.trace_id
     finally:
         command.upgrade(config, "head")
