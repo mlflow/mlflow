@@ -612,6 +612,33 @@ describe('wal/daemon', () => {
         expect(freshExportOtlpSpans).toHaveBeenCalledTimes(1);
         expect(await readPending()).toHaveLength(0);
       });
+
+      it('reports the upload error when span ingestion still returns an auth error after refresh', async () => {
+        const uploadTraceData = jest.fn().mockRejectedValue(new Error('AccessDenied'));
+        const exportOtlpSpans = jest
+          .fn()
+          .mockRejectedValue(new MlflowHttpError(401, 'Unauthorized', ''));
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+        const factory = jest.fn(() =>
+          makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans }),
+        );
+
+        await uploadOne(
+          makeRecord({ id: 'row-s3-auth-twice', otlpSpans }),
+          client,
+          new BatchingWriter(),
+          factory,
+        );
+
+        expect(factory).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(1);
+        const retryLog = readFileSync(getDaemonLogPath(), 'utf8')
+          .split('\n')
+          .find((line) => line.includes('Retry record row-s3-auth-twice'));
+        expect(retryLog).toContain(`"${s3Location}" failed (Error: AccessDenied)`);
+        expect(retryLog).toContain('the tracking server did not accept the spans: ');
+        expect(retryLog).toContain('HTTP 401');
+      });
     });
 
     it('re-appends a fresh row with bumped attempts on transient failure', async () => {

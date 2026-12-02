@@ -6,8 +6,10 @@ type S3Module = typeof import('@aws-sdk/client-s3');
  * Reads and writes files under `s3://` artifact locations with the AWS SDK for JavaScript.
  *
  * Equivalent to Python's `S3ArtifactRepository`: credentials and region come from the AWS SDK
- * default provider chain (plus `AWS_DEFAULT_REGION`, which boto3 reads), and
- * `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible storage. `@aws-sdk/client-s3` is an optional peer dependency that is loaded on first use.
+ * default provider chain (plus `AWS_DEFAULT_REGION`, which boto3 reads),
+ * `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible storage, and
+ * `MLFLOW_S3_EXPECTED_BUCKET_OWNER` and `MLFLOW_S3_UPLOAD_EXTRA_ARGS` apply to requests.
+ * `@aws-sdk/client-s3` is an optional peer dependency that is loaded on first use.
  */
 export class S3ArtifactStore {
   private readonly loadModule: () => Promise<S3Module>;
@@ -27,6 +29,8 @@ export class S3ArtifactStore {
         Key: key,
         Body: body,
         ContentType: 'application/json',
+        ...getBucketOwnerParams(),
+        ...getUploadExtraArgs(),
       }),
     );
   }
@@ -34,7 +38,14 @@ export class S3ArtifactStore {
   async getText(artifactUri: string, fileName: string): Promise<string> {
     const { s3, client } = await this.getClient();
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
-    const response = await client.send(new s3.GetObjectCommand({ Bucket: bucket, Key: key }));
+    const response = await client.send(
+      new s3.GetObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        ...getDownloadExtraArgs(),
+        ...getBucketOwnerParams(),
+      }),
+    );
     if (!response.Body) {
       throw new Error(`S3 object s3://${bucket}/${key} has no body`);
     }
@@ -64,6 +75,54 @@ export class S3ArtifactStore {
     });
     return this.modulePromise;
   }
+}
+
+function getBucketOwnerParams(): { ExpectedBucketOwner?: string } {
+  const owner = process.env.MLFLOW_S3_EXPECTED_BUCKET_OWNER;
+  return owner ? { ExpectedBucketOwner: owner } : {};
+}
+
+/**
+ * Parse `MLFLOW_S3_UPLOAD_EXTRA_ARGS`, a JSON object of PutObject parameters such as
+ * `{"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "..."}`, as Python's
+ * `S3ArtifactRepository` does. boto3's `ExtraArgs` and the AWS SDK for JavaScript share the
+ * PutObject parameter names.
+ */
+function getUploadExtraArgs(): Record<string, unknown> {
+  const raw = process.env.MLFLOW_S3_UPLOAD_EXTRA_ARGS;
+  if (!raw) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      `MLFLOW_S3_UPLOAD_EXTRA_ARGS must be a JSON object: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MLFLOW_S3_UPLOAD_EXTRA_ARGS must be a JSON object');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+// The upload arguments that GetObject also needs, matching Python's `S3ArtifactRepository`.
+const DOWNLOAD_EXTRA_ARG_NAMES = [
+  'SSECustomerAlgorithm',
+  'SSECustomerKey',
+  'SSECustomerKeyMD5',
+  'RequestPayer',
+];
+
+function getDownloadExtraArgs(): Record<string, unknown> {
+  const uploadArgs = getUploadExtraArgs();
+  return Object.fromEntries(
+    DOWNLOAD_EXTRA_ARG_NAMES.filter((name) => name in uploadArgs).map((name) => [
+      name,
+      uploadArgs[name],
+    ]),
+  );
 }
 
 async function createClient(s3: S3Module, endpoint: string | undefined): Promise<S3Client> {

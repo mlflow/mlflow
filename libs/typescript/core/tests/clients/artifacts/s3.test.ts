@@ -253,4 +253,73 @@ describe('S3ArtifactStore with the AWS SDK', () => {
       await expect(store.getText(s3Location, 'traces.json')).resolves.toBe('{"spans":[]}');
     },
   );
+
+  it('applies MLFLOW_S3_EXPECTED_BUCKET_OWNER and MLFLOW_S3_UPLOAD_EXTRA_ARGS like Python', async () => {
+    delete process.env.AWS_DEFAULT_REGION;
+    Object.assign(process.env, {
+      MLFLOW_S3_ENDPOINT_URL: 'http://s3.test:4566',
+      AWS_REGION: 'us-east-1',
+      AWS_ACCESS_KEY_ID: 'test',
+      AWS_SECRET_ACCESS_KEY: 'test',
+      MLFLOW_S3_EXPECTED_BUCKET_OWNER: '123456789012',
+      MLFLOW_S3_UPLOAD_EXTRA_ARGS: JSON.stringify({
+        ServerSideEncryption: 'aws:kms',
+        SSEKMSKeyId: 'my-key',
+        RequestPayer: 'requester',
+      }),
+    });
+    const headers: Record<string, Record<string, string | null>> = {};
+    const pick = (request: Request) =>
+      Object.fromEntries(
+        [
+          'x-amz-expected-bucket-owner',
+          'x-amz-server-side-encryption',
+          'x-amz-server-side-encryption-aws-kms-key-id',
+          'x-amz-request-payer',
+        ].map((name) => [name, request.headers.get(name)]),
+      );
+    server.use(
+      http.put('http://s3.test:4566/my-bucket/*', ({ request }) => {
+        headers.put = pick(request);
+        return new HttpResponse(null, { status: 200 });
+      }),
+      http.get('http://s3.test:4566/my-bucket/*', ({ request }) => {
+        headers.get = pick(request);
+        return new HttpResponse('{"spans":[]}', { status: 200 });
+      }),
+    );
+    const store = new S3ArtifactStore(() =>
+      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
+    );
+
+    await store.putText(s3Location, 'traces.json', '{"spans":[]}');
+    await store.getText(s3Location, 'traces.json');
+
+    expect(headers).toEqual({
+      put: {
+        'x-amz-expected-bucket-owner': '123456789012',
+        'x-amz-server-side-encryption': 'aws:kms',
+        'x-amz-server-side-encryption-aws-kms-key-id': 'my-key',
+        'x-amz-request-payer': 'requester',
+      },
+      // Only the encryption-key and requester-pays arguments apply to downloads.
+      get: {
+        'x-amz-expected-bucket-owner': '123456789012',
+        'x-amz-server-side-encryption': null,
+        'x-amz-server-side-encryption-aws-kms-key-id': null,
+        'x-amz-request-payer': 'requester',
+      },
+    });
+  });
+
+  it('rejects MLFLOW_S3_UPLOAD_EXTRA_ARGS that is not a JSON object', async () => {
+    process.env.MLFLOW_S3_UPLOAD_EXTRA_ARGS = '["AES256"]';
+    const store = new S3ArtifactStore(() =>
+      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
+    );
+
+    await expect(store.putText(s3Location, 'traces.json', '{}')).rejects.toThrow(
+      'MLFLOW_S3_UPLOAD_EXTRA_ARGS must be a JSON object',
+    );
+  });
 });

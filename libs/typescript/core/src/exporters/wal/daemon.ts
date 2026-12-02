@@ -430,14 +430,17 @@ async function sendSpansWithoutArtifact(
       ? 'the tracking server does not support span ingestion'
       : 'the spans were not sent to the tracking server';
   } catch (err) {
-    // Let uploadOne refresh the credentials and retry.
-    if (isAuthRefreshableError(err)) {
-      throw err;
+    reason = `the tracking server did not accept the spans: ${formatError(err)}`;
+    // Let uploadOne refresh the credentials and retry. Keep the HTTP status it checks, and
+    // name both failures so that a retry that fails again still reports the upload error.
+    if (err instanceof MlflowHttpError && isAuthRefreshableError(err)) {
+      const authError = new MlflowHttpError(err.status, err.statusText, err.body);
+      authError.message = formatNoSpanDataMessage(traceId, artifactLocation, reason, uploadError);
+      throw authError;
     }
     if (isSpanIngestionUnsupportedError(err)) {
       spanIngestionUnsupportedUris.add(record.trackingUri);
     }
-    reason = `the tracking server did not accept the spans: ${formatError(err)}`;
   }
   throw new Error(formatNoSpanDataMessage(traceId, artifactLocation, reason, uploadError));
 }
