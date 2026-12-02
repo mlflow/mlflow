@@ -19,6 +19,12 @@ CPU / PID limits, and it runs as the server's own user so files it writes into a
 workspace are not left owned by root. Containers are labeled and cleaned up on server
 startup if a previous run left them behind.
 
+In restricted mode, the `Bash` tool can run `python` and `python3` in the sandbox even when the
+chat has no configured project directory. In that case nothing is mounted into the container, so
+that code cannot read files on the host, but it has the network reach described under
+[Egress](#egress). With the sandbox off, `python` and `python3` still require a configured
+project directory, and `Read`, `Write` and `Edit` require one in either case.
+
 ## Enabling it
 
 The sandbox turns on automatically when the assistant is put into remote/multi-user mode and a

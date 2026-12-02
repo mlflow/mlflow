@@ -153,7 +153,7 @@ def static_permission_error(
             return "Permission denied: malformed command"
         command = command.strip()
         if assistant_sandbox_enabled():
-            return _sandbox_shell_permission_error(command, perms, cwd)
+            return _sandbox_shell_permission_error(command, perms)
         try:
             argv = shlex.split(command)
         except ValueError:
@@ -193,24 +193,25 @@ def static_permission_error(
 
 
 def _command_permission_error(command_name: str, cwd: Path | None) -> str | None:
-    # python/python3 can run arbitrary code, including reading any file the process can access, so
-    # require the same configured project directory Read/Write/Edit do. Without this,
-    # GHSA-27c7-qx3r-x4f8's impact (arbitrary file read when cwd is None) is reachable via
-    # Bash("python3 -c \"print(open(path).read())\"") even though Read itself is denied.
+    # Applies to host execution. On the host, python/python3 can run arbitrary code, including
+    # reading any file the server process can access, so require the same configured project
+    # directory Read/Write/Edit do. Without this, GHSA-27c7-qx3r-x4f8's impact (arbitrary file read
+    # when cwd is None) is reachable via Bash("python3 -c \"print(open(path).read())\"") even
+    # though Read itself is denied. The sandbox does not need it: a container started without a
+    # project directory mounts nothing from the host.
     if command_name in {"python", "python3"} and cwd is None:
         return f"Permission denied: {command_name} requires a configured project directory"
     return None
 
 
-def _sandbox_shell_permission_error(
-    command: str, perms: PermissionsConfig, cwd: Path | None
-) -> str | None:
+def _sandbox_shell_permission_error(command: str, perms: PermissionsConfig) -> str | None:
     """Check a restricted command that runs through a shell in the sandbox.
 
     Splits the command into the commands chained by pipes and ``&&``/``||``/``;`` and checks each
     one, so a shell cannot run anything the restricted allowlist would refuse. Rejects shell syntax
     that would run commands these checks never see, and output redirects when file edits are not
-    allowed.
+    allowed. Unlike on the host, ``python`` and ``python3`` do not need a project directory: without
+    one, the container has no host mount, so they cannot read host files.
     """
     allowed = sorted(_ALLOWED_BASH_COMMANDS | _SANDBOX_TEXT_COMMANDS)
     if _UNCHECKED_SHELL_SYNTAX.search(command):
@@ -265,8 +266,6 @@ def _sandbox_shell_permission_error(
         name = words[0]
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
-        if error := _command_permission_error(name, cwd):
-            return error
     return None
 
 
@@ -382,6 +381,11 @@ async def _execute_bash_on_host(
                 run_args = shlex.split(command)
             except ValueError:
                 return "Permission denied: malformed command", True
+            # Checked here as well as in static_permission_error, so the sandbox's relaxed rule for
+            # python/python3 can never let a restricted command run on the host without a project
+            # directory.
+            if run_args and (error := _command_permission_error(run_args[0], cwd)):
+                return error, True
 
         proc = await asyncio.to_thread(
             subprocess.run,

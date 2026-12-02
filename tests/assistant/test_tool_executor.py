@@ -275,7 +275,7 @@ def test_bash_full_access_allows_any_command():
     ],
 )
 def test_execute_bash_on_host_without_asyncio_subprocess_support(
-    command, full_access, expected_run_args
+    command, full_access, expected_run_args, tmp_path
 ):
     with (
         mock.patch(
@@ -291,7 +291,7 @@ def test_execute_bash_on_host_without_asyncio_subprocess_support(
         ) as run,
     ):
         result, is_error = _run(
-            _execute_bash_on_host(command, cwd=None, tracking_uri=None, full_access=full_access)
+            _execute_bash_on_host(command, cwd=tmp_path, tracking_uri=None, full_access=full_access)
         )
 
     assert not is_error
@@ -314,6 +314,48 @@ def test_execute_bash_on_host_timeout():
 
     assert result == ("Command timed out after 120 seconds", True)
     run.assert_called_once()
+
+
+def test_execute_bash_on_host_refuses_python_without_project_in_restricted_mode():
+    with mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run:
+        result = _run(
+            _execute_bash_on_host(
+                'python3 -c "print(1)"', cwd=None, tracking_uri=None, full_access=False
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+def test_execute_bash_on_host_runs_python_without_project_with_full_access():
+    result = _run(
+        _execute_bash_on_host(
+            'python3 -c "print(1)"', cwd=None, tracking_uri=None, full_access=True
+        )
+    )
+
+    assert result == ("1", False)
+
+
+def test_restricted_bash_on_host_denies_python_without_project():
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
+            return_value=False,
+        ),
+        mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
+        mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
+    ):
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run_sandbox.assert_not_called()
+    run.assert_not_called()
 
 
 def test_full_access_bypasses_permission_checks(workspace):
@@ -550,7 +592,6 @@ def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
     ("command", "message"),
     [
         # Every chained command is checked, not only the first one.
-        ('mlflow --version; python3 -c "print(1)"', "requires a configured project"),
         ("mlflow --version && curl https://example.com", "commands are allowed"),
         ("mlflow runs list | sed -n 1p", "commands are allowed"),
         # GNU sort can run a program through --compress-program.
@@ -607,6 +648,27 @@ def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
         )
 
     assert result == ("1", False)
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    "command",
+    [
+        'python3 -c "import mlflow; print(mlflow.__version__)"',
+        'mlflow --version; python -c "print(1)"',
+    ],
+)
+def test_restricted_bash_in_sandbox_allows_python_without_a_project(command):
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="1"),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == ("1", False)
+    args, kwargs = run.call_args
+    assert args[0] == [command]
+    assert kwargs["workdir"] is None
 
 
 @pytest.mark.usefixtures("sandbox_on")
