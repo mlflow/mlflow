@@ -135,10 +135,17 @@ jq -r 'select(.type == "item.completed").item | .command // .text' \
   "$tmp_dir/work/codex/events.jsonl" | tail -n 5
 ```
 
-Its report is a finder report, so wait for it before planning the checks. Number its
-candidates, and in your final message give each one's outcome: reported, merged into another
-finding, or ruled out, with the check or source line that rules it out. If Codex exits
-nonzero, its last events give the error. Rerun it once, then continue without it.
+Its report is a finder report, so wait for it before planning the checks, and plan a check
+for each of its exercisable candidates. Number its candidates, and in your final message give
+each one's outcome with its evidence:
+
+- Reported, or merged into another finding.
+- Ruled out: quote the check result that did not reproduce it, or the source line that
+  contradicts it.
+- Not exercised: say what kept you from running its check.
+
+A judgment such as "speculative" or "contrived" is not an outcome. If Codex exits nonzero,
+its last events give the error. Rerun it once, then continue without it.
 
 ## 3. Plan the checks
 
