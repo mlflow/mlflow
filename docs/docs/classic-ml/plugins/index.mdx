@@ -696,6 +696,39 @@ export ARTIFACTORY_ARTIFACTS_DELETE_SKIP=true
 ```
 
   </TabItem>
+  <TabItem value="prompt-management" label="Prompt Management">
+
+#### **PromptLedger**
+
+[PromptLedger](https://github.com/Ertugrulmutlu/promptledger) provides local-first prompt version control with bidirectional interoperability with the MLflow Prompt Registry.
+
+```bash
+pip install promptledger-mlflow
+```
+
+**Example workflow:**
+
+With a running MLflow tracking server and an existing registered prompt named `greeting`:
+
+```bash
+export MLFLOW_TRACKING_URI="http://127.0.0.1:5050"
+
+promptledger init
+
+# Import a registered MLflow prompt version
+promptledger integrations mlflow-import --id greeting --uri prompts:/greeting/1 --confirm
+
+# Publish a local prompt version to MLflow
+promptledger integrations mlflow-publish --id greeting --ref 1 --name promptledger-greeting --confirm
+```
+
+The integration is independently maintained and uses MLflow's public Prompt Registry API rather than native MLflow plugin entry points.
+
+Tested with PromptLedger 0.8.0, promptledger-mlflow 0.1.0, and MLflow 3.18.0.
+
+**Resources:** [Source code and documentation](https://github.com/Ertugrulmutlu/promptledger/tree/main/plugins/mlflow) | [PyPI package](https://pypi.org/project/promptledger-mlflow/)
+
+  </TabItem>
 </Tabs>
 
 ## Testing Your Plugin
