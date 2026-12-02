@@ -28,6 +28,7 @@ from mlflow.tracing.utils import (
     get_experiment_id_for_trace,
     maybe_get_request_id,
 )
+from mlflow.utils._spark_utils import _is_in_spark_python_worker
 from mlflow.utils.databricks_utils import is_in_databricks_notebook
 from mlflow.utils.uri import get_db_info_from_uri, is_databricks_uri
 from mlflow.utils.workspace_context import ServerWorkspaceContext
@@ -443,17 +444,20 @@ class MlflowV3SpanExporter(SpanExporter):
                 _logger.warning(f"Failed to link prompts to trace: {e}")
 
     def _should_enable_async_logging(self) -> bool:
+        if MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.is_set():
+            return MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.get()
+
+        # NB: We don't turn on async logging in Databricks notebook by default
+        # until we are confident that the async logging is working on the
+        # offline workload on Databricks, to derisk the inclusion to the
+        # standard image.
         if is_in_databricks_notebook():
-            # NB: We don't turn on async logging in Databricks notebook by default
-            # until we are confident that the async logging is working on the
-            # offline workload on Databricks, to derisk the inclusion to the
-            # standard image. When it is enabled explicitly via the env var, we
-            # will respect that.
-            return (
-                MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.get()
-                if MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.is_set()
-                else False
-            )
+            return False
+
+        # PySpark ends Python workers with os._exit() or SIGKILL, which skips the atexit
+        # flush and silently drops traces still in the async queue.
+        if _is_in_spark_python_worker():
+            return False
 
         return MLFLOW_ENABLE_ASYNC_TRACE_LOGGING.get()
 
