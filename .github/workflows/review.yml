@@ -402,7 +402,6 @@ jobs:
               --model "$MODEL" \
               --effort "$EFFORT" \
               --session-id "$SESSION_ID" \
-              --max-budget-usd 5 \
               --permission-mode auto \
               --disallowed-tools "WebSearch,WebFetch" \
               --print \
