@@ -221,3 +221,11 @@ def test_match_splits_mapped_and_unmapped_paths(
         "features": [str(features_dir / "search-runs.md")],
         "unmapped": ["mlflow/server/js/srcx/b.tsx", "mlflow/tracking/c.py"],
     }
+
+
+def test_match_warns_about_files_it_cannot_load(
+    feature_map: ModuleType, features_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (features_dir / "broken.md").write_text("---\npaths: [unclosed\n---\n")
+    feature_map.match(features_dir, ["mlflow/tracking/c.py"])
+    assert "Warning: broken.md: missing or invalid YAML front matter" in capsys.readouterr().err

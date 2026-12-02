@@ -267,3 +267,9 @@ def test_validate_makes_a_relative_media_dir_absolute(
     ):
         assert report.main() == 0
     embed.assert_called_once_with(mock.ANY, tmp_path / "media", "--check")
+
+
+def test_render_puts_observed_in_its_own_paragraph(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["checks"][0]["observed"] = "![Recording](/tmp/out/media/rec.mp4)"
+    assert "**Observed:**\n\n![Recording](/tmp/out/media/rec.mp4)\n" in report.render(data, "x/y")

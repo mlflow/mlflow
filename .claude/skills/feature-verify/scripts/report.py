@@ -136,7 +136,10 @@ def render(report: dict[str, Any], repo: str) -> str:
             "",
             f"Expected: {prose(check['expected'])}",
             "",
-            f"Observed: {prose(check['observed'])}",
+            # Its own paragraph, so a recording cited alone renders as a player.
+            "**Observed:**",
+            "",
+            prose(check["observed"]),
             "",
         ]
     for gap in report["gaps"]:

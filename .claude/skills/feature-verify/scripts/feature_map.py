@@ -197,7 +197,9 @@ def display_path(file: Path) -> str:
 
 
 def match(features_dir: Path, changed: list[str]) -> dict[str, list[str]]:
-    features, _ = load(features_dir, check_commits=False)
+    features, errors = load(features_dir, check_commits=False)
+    # A file that fails to load is skipped, so say so instead of reporting its paths as unmapped.
+    sys.stderr.writelines(f"Warning: {error}\n" for error in errors)
     matched = [f for f in features if any(covers(p, c) for p in f.paths for c in changed)]
     unmapped = [c for c in changed if not any(covers(p, c) for f in features for p in f.paths)]
     return {"features": [display_path(f.file) for f in matched], "unmapped": unmapped}
