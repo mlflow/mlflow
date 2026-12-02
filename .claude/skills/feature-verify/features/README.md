@@ -61,6 +61,9 @@ maintenance pass keeps it correct and adds the features it lacks. Don't edit the
 part of another change. When an entry is wrong or missing, say so in your verification report's
 learnings.
 
+The maintenance pass is planned and not built yet. Until it lands, a maintainer changes the map in
+a dedicated PR that follows the rules below.
+
 Each change proves every new or changed check live on master, sets `last_proven` to that commit,
 and passes `uv run .claude/skills/feature-verify/scripts/feature_map.py validate`. `last_proven`
 vouches for every check in the file, so an entry leaves out any sub-feature that couldn't be
