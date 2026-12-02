@@ -11,7 +11,7 @@ from mlflow.bedrock import FLAVOR_NAME
 from mlflow.bedrock.chat import convert_tool_to_mlflow_chat_tool
 from mlflow.bedrock.stream import ConverseStreamWrapper, InvokeModelStreamWrapper
 from mlflow.bedrock.utils import parse_complete_token_usage_from_response, skip_if_trace_disabled
-from mlflow.entities import LiveSpan, SpanType
+from mlflow.entities import LiveSpan, SpanEvent, SpanStatusCode, SpanType
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.tracing.utils import set_span_chat_tools
@@ -124,7 +124,11 @@ def _patched_invoke_model_with_response_stream(original, self, *args, **kwargs):
 
     _extract_and_set_model_name(span, kwargs)
 
-    result = original(self, *args, **kwargs)
+    try:
+        result = original(self, *args, **kwargs)
+    except Exception as e:
+        _end_span_on_exception(span, e)
+        raise
 
     # To avoid consuming the stream during serialization, set dummy outputs for the span.
     span.set_outputs({**result, "body": "EventStream"})
@@ -208,7 +212,11 @@ def _patched_converse_stream(original, self, *args, **kwargs):
     )
     _set_tool_attributes(span, kwargs)
 
-    result = original(self, *args, **kwargs)
+    try:
+        result = original(self, *args, **kwargs)
+    except Exception as e:
+        _end_span_on_exception(span, e)
+        raise
 
     if span:
         result["stream"] = ConverseStreamWrapper(
@@ -218,6 +226,14 @@ def _patched_converse_stream(original, self, *args, **kwargs):
         )
 
     return result
+
+
+def _end_span_on_exception(span: LiveSpan, e: Exception):
+    try:
+        span.add_event(SpanEvent.from_exception(e))
+        span.end(status=SpanStatusCode.ERROR)
+    except Exception:
+        _logger.debug("Failed to end span on exception", exc_info=True)
 
 
 def _set_tool_attributes(span, kwargs):

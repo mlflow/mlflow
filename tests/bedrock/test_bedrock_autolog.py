@@ -367,6 +367,41 @@ def test_bedrock_autolog_invoke_model_capture_exception():
     assert span.events[0].attributes["exception.message"].startswith("Unable to locate credentials")
 
 
+def test_bedrock_autolog_invoke_model_stream_capture_exception():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+
+    request_body = json.dumps({
+        "messages": [{"role": "user", "content": "Hi"}],
+        "max_tokens": 300,
+        "anthropic_version": "bedrock-2023-05-31",
+    })
+
+    with pytest.raises(NoCredentialsError, match="Unable to locate credentials"):
+        client.invoke_model_with_response_stream(
+            body=request_body,
+            modelId="anthropic.claude-3-5-sonnet-20241022-v2:0",
+        )
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+
+    assert len(traces[0].data.spans) == 1
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.invoke_model_with_response_stream"
+    assert span.status.status_code == "ERROR"
+    assert span.inputs == {
+        "body": request_body,
+        "modelId": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    }
+    assert span.outputs is None
+    assert len(span.events) == 1
+    assert span.events[0].name == "exception"
+    assert span.events[0].attributes["exception.message"].startswith("Unable to locate credentials")
+
+
 def test_bedrock_autolog_invoke_model_stream():
     mlflow.bedrock.autolog()
 
@@ -972,6 +1007,29 @@ def test_bedrock_autolog_converse_error():
     assert span.outputs is None
     assert span.model_name == _CONVERSE_REQUEST["modelId"]
     assert len(span.events) == 1
+
+
+@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
+def test_bedrock_autolog_converse_stream_error():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+
+    with pytest.raises(NoCredentialsError, match="Unable to locate credentials"):
+        client.converse_stream(**_CONVERSE_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.converse_stream"
+    assert span.status.status_code == "ERROR"
+    assert span.inputs == _CONVERSE_REQUEST
+    assert span.outputs is None
+    assert span.model_name == _CONVERSE_REQUEST["modelId"]
+    assert len(span.events) == 1
+    assert span.events[0].name == "exception"
 
 
 @pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
