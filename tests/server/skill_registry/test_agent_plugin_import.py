@@ -462,6 +462,31 @@ def test_invalid_existing_artifact_source(client, store, artifact_root, source):
     _assert_empty(store)
 
 
+@pytest.mark.parametrize("namespace", ["skills", "SKILLS", "Skills"])
+def test_standalone_upload_namespace_is_rejected_case_insensitively(
+    client, store, artifact_root, namespace
+):
+    path = f"{namespace}/container/{'a' * 32}"
+    root = artifact_root / path
+    for relative, content in FILES.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    response = client.post(
+        f"{PREFIX}/import",
+        json=METADATA
+        | {
+            "source": f"mlflow-artifacts:/{path}",
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["message"] == (
+        "A standalone Skill upload cannot be imported as a plugin package."
+    )
+    assert stored_files(root) == sorted(FILES)
+    _assert_empty(store)
+
+
 @pytest.mark.parametrize("upload", [False, True])
 def test_mlflow_import_requires_artifact_serving(client, store, no_artifact_serving, upload):
     response = (

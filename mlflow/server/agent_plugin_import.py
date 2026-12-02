@@ -34,6 +34,7 @@ from mlflow.store.tracking.agent_plugin_validation import (
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
     artifact_path_from_uri,
+    is_skill_upload_namespace,
     new_agent_plugin_upload_path,
     to_artifact_uri,
 )
@@ -115,7 +116,7 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
                 "Existing package source must be a canonical workspace-relative artifact URI."
             )
         # Skill-owned uploads have their own cleanup lifecycle; they are not plugin packages.
-        if path.split("/", 1)[0] == "skills":
+        if is_skill_upload_namespace(path):
             raise MlflowException.invalid_parameter_value(
                 "A standalone Skill upload cannot be imported as a plugin package."
             )
