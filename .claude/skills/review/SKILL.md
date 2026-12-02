@@ -74,13 +74,15 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
   repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
   Say how to remove each.
 - **Repository style.** Check the changed files against the applicable style skills in
-  `$trusted_checkout/.claude/skills/`, such as `python-style`. Cite the rule and a fix for each
-  violation, or say that no style skill applies.
+  `$trusted_checkout/.claude/skills/`, such as `python-style` for Python files. Those skills
+  are the only rules for this angle. Leave lint and formatter rules to CI. Cite the rule and
+  a fix for each violation.
 
 ### Launch the finders
 
 For each listed review angle, make a separate `Agent` tool call and assign that finder exactly
-one angle. Launch the finders in parallel.
+one angle. Launch the finders in parallel. Skip the repository-style finder when no style
+skill covers any changed file.
 Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
 `isolation` to use the prepared checkouts.
 
