@@ -400,6 +400,47 @@ describe('subagent hooks', () => {
       expect(sub.span.setOutputs).not.toHaveBeenCalled();
     });
 
+    // The subagent's own turn runs under its child session key.
+    function childActivity(): void {
+      handlers.get('llm_input')!({ prompt: 'work' }, { sessionKey: CHILD });
+    }
+
+    it('keeps the parent trace open while the subagent is still active', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      const [root] = rootSpans();
+      for (let minute = 1; minute <= 7; minute++) {
+        jest.advanceTimersByTime(60 * 1000);
+        childActivity();
+      }
+      await settle();
+      expect(root.end).not.toHaveBeenCalled();
+
+      end(ok);
+      await settle();
+      expect(subagentSpans()[0].span.setOutputs).toHaveBeenCalledWith(ok);
+      expect(root.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the parent trace once the subagent has been idle for the timeout', async () => {
+      spawn();
+      endTurn();
+      await settle();
+
+      const [root] = rootSpans();
+      jest.advanceTimersByTime(60 * 1000);
+      childActivity();
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      await settle();
+      expect(root.end).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(60 * 1000);
+      await settle();
+      expect(root.end).toHaveBeenCalledTimes(1);
+    });
+
     it('ends a waiting parent trace on shutdown', async () => {
       spawn();
       endTurn();

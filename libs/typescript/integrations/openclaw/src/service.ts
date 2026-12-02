@@ -419,6 +419,20 @@ export function createMLflowService(
     waitingTraces.set(trace, sessionKey);
   }
 
+  // A subagent's own turn runs under its child session key. While that turn is
+  // active the parent keeps waiting. The sweep force-closes an idle child turn,
+  // so the parent stops waiting at about the same time.
+  function lastWaitingActivityMs(trace: ActiveTrace): number {
+    let latest = trace.lastActivityMs;
+    for (const [childSessionKey, pending] of trace.pendingSubagents) {
+      const child = pending.mode === 'run' ? activeTraces.get(childSessionKey) : undefined;
+      if (child && child.lastActivityMs > latest) {
+        latest = child.lastActivityMs;
+      }
+    }
+    return latest;
+  }
+
   function getOrCreateTrace(sessionKey: string, prompt: string): ActiveTrace {
     const existing = activeTraces.get(sessionKey);
     if (existing) {
@@ -952,7 +966,7 @@ export function createMLflowService(
         // agent_end already ran for these, so the timeout says nothing about the
         // turn. The root keeps the status agent_end gave it.
         for (const [trace, key] of waitingTraces) {
-          if (now - trace.lastActivityMs > DEFAULT_STALE_TRACE_TIMEOUT_MS) {
+          if (now - lastWaitingActivityMs(trace) > DEFAULT_STALE_TRACE_TIMEOUT_MS) {
             log.warn(`mlflow: closing trace sessionKey=${key} still waiting on subagents`);
             waitingTraces.delete(trace);
             finalizeTrace(key, trace, undefined, () => flushWithRetry('stale-sweep')).catch(
