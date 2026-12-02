@@ -168,13 +168,8 @@ def owned_skill_upload_path(
     return path
 
 
-def validate_referenced_mlflow_source(source: str | None, subpath: str | None) -> tuple[str, str]:
-    """
-    Validate a Skill reference into an MLflow-stored agent plugin package tree.
-
-    The returned source and subpath are canonical values for persistence. The package tree is
-    owned by the plugin version and is therefore never returned by ``owned_skill_upload_path``.
-    """
+def validate_agent_plugin_upload_source(source: str | None) -> str:
+    """Keep references to a registry-owned package on its upload root for retention checks."""
     if (path := artifact_path_from_uri(source)) is None:
         raise MlflowException.invalid_parameter_value(
             f"A referenced MLflow source must be an '{MLFLOW_ARTIFACTS_URI_PREFIX}' URI, "
@@ -201,16 +196,27 @@ def validate_referenced_mlflow_source(source: str | None, subpath: str | None) -
             raise MlflowException.invalid_parameter_value(
                 f"Referenced MLflow source {source!r} must have the form "
                 f"'{MLFLOW_ARTIFACTS_URI_PREFIX}{AGENT_PLUGIN_UPLOAD_ROOT}/"
-                "[@<organization>/]<name>/<token>'."
+                "[@<organization>/]<name>/<token>'. Select inner directories with 'subpath'."
             )
     _validate_agent_plugin_name(name)
     if _TOKEN_PATTERN.fullmatch(token) is None:
         raise MlflowException.invalid_parameter_value(
             f"Referenced MLflow source {source!r} does not end in a valid upload token."
         )
+    return to_artifact_uri(path)
+
+
+def validate_referenced_mlflow_source(source: str | None, subpath: str | None) -> tuple[str, str]:
+    """
+    Validate a Skill reference into an MLflow-stored agent plugin package tree.
+
+    The returned source and subpath are canonical values for persistence. The package tree is
+    owned by the plugin version and is therefore never returned by ``owned_skill_upload_path``.
+    """
+    canonical_source = validate_agent_plugin_upload_source(source)
     if (normalized_subpath := normalize_subpath(subpath)) is None:
         raise MlflowException.invalid_parameter_value(
             "A referenced MLflow source requires a 'subpath' locating the Skill inside the "
             "package tree."
         )
-    return to_artifact_uri(path), normalized_subpath
+    return canonical_source, normalized_subpath

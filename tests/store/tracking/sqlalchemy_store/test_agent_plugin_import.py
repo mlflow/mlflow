@@ -3,7 +3,7 @@ from threading import Barrier
 from unittest import mock
 
 import pytest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.exceptions import MlflowException
@@ -58,6 +58,43 @@ def _counts(store):
                 SqlAgentPluginVersionMCPMember,
             )
         }
+
+
+@pytest.mark.parametrize(
+    ("error_type", "code"),
+    [(DataError, "BAD_REQUEST"), (OperationalError, "TEMPORARILY_UNAVAILABLE")],
+)
+def test_database_errors_are_redacted_after_rollback(store, error_type, code):
+    error = error_type("INSERT ...", {"secret": "fake-credential"}, RuntimeError("Failed"))
+    with mock.patch.object(store, "_persist_agent_plugin_version", side_effect=error) as persist:
+        with pytest.raises(
+            MlflowException, match=r"^Database operation failed during plugin import\.$"
+        ) as exc:
+            _import(store)
+        persist.assert_called_once()
+    assert exc.value.error_code == code
+    assert not any(_counts(store).values())
+
+
+def test_database_error_redaction_preserves_deadlock_retry(store):
+    error = OperationalError(
+        "INSERT ...", {"secret": "fake-credential"}, RuntimeError("deadlock detected")
+    )
+    with (
+        mock.patch.object(
+            store,
+            "_persist_agent_plugin_version",
+            wraps=store._persist_agent_plugin_version,
+            side_effect=[error, mock.DEFAULT],
+        ) as persist,
+        mock.patch("mlflow.store.tracking.sqlalchemy_store.time.sleep") as sleep,
+    ):
+        plugin, skills = _import(store)
+        assert persist.call_count == 2
+        sleep.assert_called_once()
+    assert plugin.version == "1.0.0"
+    assert skills[0].version == 1
+    assert store.get_skill_version("review", 1).version == 1
 
 
 @pytest.mark.parametrize(("status", "reason"), [("active", None), ("draft", "Needs review")])

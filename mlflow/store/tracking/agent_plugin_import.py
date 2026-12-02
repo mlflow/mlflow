@@ -2,12 +2,12 @@
 
 from dataclasses import replace
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from mlflow.entities.skill_source import SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.skill_content.paths import normalize_subpath
-from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, RESOURCE_CONFLICT
+from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, RESOURCE_CONFLICT, ErrorCode
 from mlflow.store.tracking.agent_plugin_validation import prepare_agent_plugin_version
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
@@ -110,6 +110,13 @@ def import_agent_plugin(
             )
         except MlflowException as e:
             if not isinstance(e.__cause__, IntegrityError):
+                # SQL parameters may contain endpoint credentials. Redact only after
+                # deadlock retries have inspected the original database error.
+                if isinstance(e.__cause__, SQLAlchemyError):
+                    raise MlflowException(
+                        "Database operation failed during plugin import.",
+                        ErrorCode.Value(e.error_code),
+                    ) from e
                 raise
             # A missing parent may have been created concurrently. Retry the entire unit
             # of work so ownership is checked against the winner, never just the insert.

@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 from fastapi import FastAPI
+from sqlalchemy.exc import DataError, OperationalError
 from starlette.testclient import TestClient
 from werkzeug.serving import make_server
 
@@ -411,6 +412,27 @@ def test_registry_failure_cleans_only_definitely_rejected_uploads(
     _assert_empty(store)
 
 
+@pytest.mark.parametrize(("error_type", "status"), [(DataError, 400), (OperationalError, 503)])
+def test_database_failure_does_not_expose_parameters(
+    import_stored_package, store, artifact_root, error_type, status
+):
+    credential = "fake-secret-for-import-regression"
+    error = error_type(
+        "INSERT INTO mcp_access_endpoints (client_config) VALUES (:client_config)",
+        {"client_config": {"headers": {"Authorization": credential}}},
+        RuntimeError("Database rejected the write"),
+    )
+    with mock.patch.object(store, "_persist_agent_plugin_version", side_effect=error) as persist:
+        response = import_stored_package()
+        persist.assert_called_once()
+    assert response.status_code == status
+    assert response.json()["message"] == "Database operation failed during plugin import."
+    assert credential not in response.text
+    assert "INSERT INTO" not in response.text
+    assert stored_files(artifact_root)
+    _assert_empty(store)
+
+
 def test_partial_upload_is_removed(client, store, artifact_root):
     def partial(tree, path):
         store_skill_tree(tree, path)
@@ -443,6 +465,79 @@ def test_existing_artifact_import_does_not_upload_or_claim_cleanup(
     assert len(stored_files(root)) == len(FILES)
     version = store.get_skill_version("reviewer", 1)
     assert version.source.subpath == "/".join(filter(None, [subpath, MEMBER["subpath"]]))
+
+
+@pytest.mark.parametrize("organization", ["", "acme"])
+@pytest.mark.parametrize("subpath", [None, "nested/plugin"])
+def test_owned_package_references_preserve_upload_root(
+    client, store, artifact_root, organization, subpath
+):
+    prefix = f"@{organization}/" if organization else ""
+    path = f"agent-plugins/{prefix}original/{'a' * 32}"
+    source = f"mlflow-artifacts:/{path}"
+    for relative, content in FILES.items():
+        target = artifact_root / path / (subpath or "") / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    response = client.post(
+        f"{PREFIX}/import", json=METADATA | {"source": source, "subpath": subpath}
+    )
+    assert response.status_code == 200
+    assert response.json()["plugin_version"]["source"] == source
+    assert response.json()["plugin_version"]["subpath"] == subpath
+    skill = store.get_skill_version("reviewer", 1)
+    assert skill.source.artifact_path == source
+    assert skill.source.subpath == "/".join(filter(None, [subpath, MEMBER["subpath"]]))
+
+
+@pytest.mark.parametrize(
+    ("path", "subpath"),
+    [
+        ("agent-plugins", f"plugin/{'a' * 32}"),
+        ("agent-plugins/plugin", "a" * 32),
+        ("agent-plugins/@acme", f"plugin/{'a' * 32}"),
+        ("agent-plugins/@acme/plugin", "a" * 32),
+        (f"agent-plugins/plugin/{'a' * 32}/skills", None),
+        (f"agent-plugins/@acme/plugin/{'a' * 32}/skills", None),
+        ("agent-plugins/plugin/not-a-token", None),
+        (f"Agent-Plugins/plugin/{'a' * 32}", None),
+    ],
+)
+def test_owned_package_references_reject_ambiguous_roots(
+    client, store, artifact_root, path, subpath
+):
+    root = artifact_root / path / (subpath or "")
+    for relative, content in FILES.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    before = stored_files(artifact_root)
+    with mock.patch.object(agent_plugin_import, "_download_existing_package") as download:
+        response = client.post(
+            f"{PREFIX}/import",
+            json=METADATA | {"source": f"mlflow-artifacts:/{path}", "subpath": subpath},
+        )
+        download.assert_not_called()
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "referenced mlflow source" in response.json()["message"].lower()
+    assert stored_files(artifact_root) == before
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("content", [None, b"\xff", b"---\n[\n---\n"])
+def test_invalid_member_manifest_does_not_expose_server_paths(
+    import_stored_package, store, content
+):
+    files = {path: data for path, data in FILES.items() if path != "skills/reviewer/SKILL.md"}
+    if content is not None:
+        files["skills/reviewer/SKILL.md"] = content
+    response = import_stored_package(files=files)
+    assert response.status_code == 400
+    assert response.json()["message"] == (
+        "Member Skill at subpath 'skills/reviewer' must contain a readable, valid SKILL.md."
+    )
+    _assert_empty(store)
 
 
 @pytest.mark.parametrize(

@@ -75,6 +75,12 @@ Submit JSON with a canonical, workspace-relative `mlflow-artifacts:/path/to/pack
 
 This endpoint accepts package directories addressed through `mlflow-artifacts:/`. It does not accept `runs:/`, `models:/`, encoded path spellings, explicit `workspaces/` prefixes, or standalone `skills/` upload trees. Resolve other locators to a suitable workspace-relative package URI before submitting them. Referencing a package does not transfer ownership of its artifacts.
 
+For registry-owned uploads, `source` must identify exactly `mlflow-artifacts:/agent-plugins/[@<organization>/]<name>/<token>`, where the token is the server-generated 32-character lowercase hexadecimal upload identifier. Select an inner directory with `subpath`; ancestor and descendant source URIs are rejected. This keeps plugin and Skill references on the same upload root for final-reference retention. External package paths such as `mlflow-artifacts:/external/package` remain supported.
+
+## Authorization availability
+
+Agent Plugin authorization and creator grants are pending [RHAI-57320](https://redhat.atlassian.net/browse/RHAI-57320). With basic auth enabled and the default `MLFLOW_BASIC_AUTH_FAIL_CLOSED=true`, import returns HTTP 403, including for administrators. Setting that flag to `false` bypasses authentication for this route; it does not enable permission-aware import. Keep fail-closed enabled on authenticated deployments until Agent Plugin authorization is available.
+
 ## Status and failures
 
 Creation accepts `active` (the default) or `draft`. Only `draft` may carry `status_reason`. The status and reason apply to the plugin version and every newly created Skill version. Audit fields are set by the server and cannot be supplied in metadata.

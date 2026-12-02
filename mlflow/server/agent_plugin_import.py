@@ -13,7 +13,7 @@ from mlflow.genai.skill_content.archive import (
 from mlflow.genai.skill_content.digest import compute_tree_digest
 from mlflow.genai.skill_content.paths import collect_tree, resolve_contained, tree_size
 from mlflow.genai.skill_content.skill_md import inspect_skill_dir
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.server.skill_registry.artifacts import (
     _repo_and_scoped_path,
     delete_artifact_tree_best_effort,
@@ -33,10 +33,12 @@ from mlflow.store.tracking.agent_plugin_validation import (
     _validate_manifest,
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
+    AGENT_PLUGIN_UPLOAD_ROOT,
     artifact_path_from_uri,
     is_skill_upload_namespace,
     new_agent_plugin_upload_path,
     to_artifact_uri,
+    validate_agent_plugin_upload_source,
 )
 from mlflow.utils.semver_utils import normalize_semver
 from mlflow.utils.validation import _validate_skill_artifact_path
@@ -120,6 +122,8 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
             raise MlflowException.invalid_parameter_value(
                 "A standalone Skill upload cannot be imported as a plugin package."
             )
+        if path.split("/", 1)[0].lower() == AGENT_PLUGIN_UPLOAD_ROOT:
+            validate_agent_plugin_upload_source(package.source)
         with tempfile.TemporaryDirectory(prefix="mlflow-plugin-reference-") as tmp:
             tree = _download_existing_package(path, Path(tmp))
             root = resolve_contained(tree, package.subpath)
@@ -201,7 +205,14 @@ def _validate_package_tree(tree, manifest, members):
                 )
     for member in members:
         directory = resolve_contained(tree, member["subpath"])
-        inspected = inspect_skill_dir(directory, fallback_name=member["name"])
+        try:
+            inspected = inspect_skill_dir(directory, fallback_name=member["name"])
+        except MlflowException as e:
+            raise MlflowException(
+                f"Member Skill at subpath {member['subpath']!r} must contain a readable, "
+                "valid SKILL.md.",
+                ErrorCode.Value(e.error_code),
+            ) from None
         if inspected.name != member["name"] or (
             member["description"] is not None and inspected.description != member["description"]
         ):
