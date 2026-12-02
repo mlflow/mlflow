@@ -24,7 +24,7 @@ function traceInfoWithLocation(location: string): TraceInfo {
 /**
  * A stand-in for `@aws-sdk/client-s3` that keeps objects in memory.
  */
-function makeFakeS3Module() {
+function makeFakeS3Module(sendError?: unknown) {
   const objects = new Map<string, string>();
   const clientConfigs: unknown[] = [];
   const destroyed: unknown[] = [];
@@ -50,6 +50,9 @@ function makeFakeS3Module() {
       destroyed.push(this.input);
     }
     send(command: PutObjectCommand | GetObjectCommand) {
+      if (sendError !== undefined) {
+        return Promise.reject(sendError);
+      }
       const path = `${command.input.Bucket}/${command.input.Key}`;
       if (command instanceof PutObjectCommand) {
         objects.set(path, command.input.Body);
@@ -231,6 +234,36 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     );
     // A failed load is not cached, so installing the package later takes effect.
     expect(loadModule).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the S3 object and the nested causes of an AggregateError', async () => {
+    // Node raises an AggregateError with an empty message when every address of a host
+    // such as localhost refuses the connection.
+    const connectionError = Object.assign(new Error(''), {
+      name: 'AggregateError',
+      errors: [
+        new Error('connect ECONNREFUSED ::1:5999'),
+        new Error('connect ECONNREFUSED 127.0.0.1:5999'),
+      ],
+    });
+    const fake = makeFakeS3Module(connectionError);
+    const client = new MlflowArtifactsClient({
+      host: 'http://localhost:5000',
+      authProvider,
+      s3: new S3ArtifactStore(() => Promise.resolve(fake.module)),
+    });
+    const traceInfo = traceInfoWithLocation(s3Location);
+    const causes = 'connect ECONNREFUSED ::1:5999; connect ECONNREFUSED 127.0.0.1:5999';
+
+    await expect(client.uploadTraceData(traceInfo, new TraceData([]))).rejects.toThrow(
+      `Failed to write s3://my-bucket/${traceDataKey}: ${causes}`,
+    );
+    const downloadError = await client.downloadTraceData(traceInfo).catch((e: unknown) => e);
+    expect(downloadError).toBeInstanceOf(Error);
+    expect((downloadError as Error).message).toBe(
+      `Failed to read s3://my-bucket/${traceDataKey}: ${causes}`,
+    );
+    expect((downloadError as Error).cause).toBe(connectionError);
   });
 });
 

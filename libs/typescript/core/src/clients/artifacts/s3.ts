@@ -24,34 +24,34 @@ export class S3ArtifactStore {
   async putText(artifactUri: string, fileName: string, body: string): Promise<void> {
     const { s3, client } = await this.getClient();
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
-    await client.send(
-      new s3.PutObjectCommand({
-        ContentType: 'application/json',
-        ...getBucketOwnerParams(),
-        ...getUploadExtraArgs(),
-        // After the extra arguments so that they cannot redirect the upload.
-        Bucket: bucket,
-        Key: key,
-        Body: body,
-      }),
-    );
+    const command = new s3.PutObjectCommand({
+      ContentType: 'application/json',
+      ...getBucketOwnerParams(),
+      ...getUploadExtraArgs(),
+      // After the extra arguments so that they cannot redirect the upload.
+      Bucket: bucket,
+      Key: key,
+      Body: body,
+    });
+    await withS3ErrorContext('write', bucket, key, () => client.send(command));
   }
 
   async getText(artifactUri: string, fileName: string): Promise<string> {
     const { s3, client } = await this.getClient();
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
-    const response = await client.send(
-      new s3.GetObjectCommand({
-        Bucket: bucket,
-        Key: key,
-        ...getDownloadExtraArgs(),
-        ...getBucketOwnerParams(),
-      }),
-    );
-    if (!response.Body) {
-      throw new Error(`S3 object s3://${bucket}/${key} has no body`);
-    }
-    return await response.Body.transformToString('utf-8');
+    const command = new s3.GetObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      ...getDownloadExtraArgs(),
+      ...getBucketOwnerParams(),
+    });
+    return await withS3ErrorContext('read', bucket, key, async () => {
+      const response = await client.send(command);
+      if (!response.Body) {
+        throw new Error('the object has no body');
+      }
+      return await response.Body.transformToString('utf-8');
+    });
   }
 
   private async getClient(): Promise<{ s3: S3Module; client: S3Client }> {
@@ -80,6 +80,37 @@ export class S3ArtifactStore {
     });
     return this.modulePromise;
   }
+}
+
+/**
+ * Run an S3 request and name the object and the cause in its error. Errors from the AWS SDK
+ * can have an empty message, e.g. the `AggregateError` that Node raises when every address of
+ * a host such as `localhost` refuses the connection.
+ */
+async function withS3ErrorContext<T>(
+  operation: 'read' | 'write',
+  bucket: string,
+  key: string,
+  request: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await request();
+  } catch (error) {
+    throw new Error(`Failed to ${operation} s3://${bucket}/${key}: ${describeError(error)}`, {
+      cause: error,
+    });
+  }
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    const nested: unknown = (error as { errors?: unknown }).errors;
+    if (Array.isArray(nested) && nested.length > 0) {
+      return nested.map(describeError).join('; ');
+    }
+    return error.message || (error as NodeJS.ErrnoException).code || error.name;
+  }
+  return String(error);
 }
 
 function getBucketOwnerParams(): { ExpectedBucketOwner?: string } {
