@@ -144,7 +144,11 @@ class BudgetTracker(ABC):
         """
 
     @abstractmethod
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self,
+        spend_by_policy: dict[str, float],
+        windows: list[BudgetWindow] | None = None,
+    ) -> list[BudgetWindow]:
         """Set cumulative spend on windows from historical data.
 
         Used to seed newly created windows with spend from trace data
@@ -152,6 +156,9 @@ class BudgetTracker(ABC):
 
         Args:
             spend_by_policy: Dict mapping budget_policy_id to historical spend amount.
+            windows: The windows the spend was calculated for. A policy's spend is skipped
+                when its window has since moved to another period or duration, because
+                the spend then belongs to a window that no longer exists.
 
         Returns:
             List of windows that were newly exceeded (the seeded spend carried them past

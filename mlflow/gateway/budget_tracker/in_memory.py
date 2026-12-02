@@ -150,21 +150,36 @@ class InMemoryBudgetTracker(BudgetTracker):
 
         return False, None
 
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self,
+        spend_by_policy: dict[str, float],
+        windows: list[BudgetWindow] | None = None,
+    ) -> list[BudgetWindow]:
         """Sync cumulative spend on windows from authoritative trace data.
 
         Uses max(current, db_value) so that in-process spend recorded since
         the last trace flush is never lost due to DB write lag.
 
+        Spend calculated for a window that has since rolled over or changed duration is
+        skipped. Every refresh syncs all windows, so the next one reads it for the current
+        window.
+
         Returns:
             Windows whose limit this sync crossed for the first time.
         """
         newly_exceeded: list[BudgetWindow] = []
+        calculated_for = {w.policy.budget_policy_id: w for w in windows or []}
 
         with self._lock:
             for budget_policy_id, spend in spend_by_policy.items():
                 window = self._windows.get(budget_policy_id)
                 if window is None:
+                    continue
+                expected = calculated_for.get(budget_policy_id)
+                if expected is not None and (
+                    window.window_start != expected.window_start
+                    or window.policy.duration != expected.policy.duration
+                ):
                     continue
                 was_exceeded = window.exceeded
                 window.cumulative_spend = max(window.cumulative_spend, spend)

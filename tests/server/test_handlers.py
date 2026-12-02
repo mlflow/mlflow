@@ -9959,15 +9959,22 @@ def test_budget_policy_rejects_duration_whose_window_cannot_be_computed(unit, va
 
     with (
         app.test_client() as c,
-        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store),
-        mock.patch("mlflow.server.handlers.get_budget_tracker"),
-        mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies"),
+        mock.patch(
+            "mlflow.server.handlers._get_tracking_store", return_value=store
+        ) as get_tracking_store,
+        mock.patch("mlflow.server.handlers.get_budget_tracker") as get_budget_tracker,
+        mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies") as refresh_policies,
     ):
         response = c.post(f"/ajax-api/3.0/mlflow/gateway/budgets/{action}", json=body)
 
     assert response.status_code == 400
     assert "would end after the year 9999" in response.json["message"]
-    getattr(store, f"{action}_budget_policy").assert_not_called()
+    # Rejected before anything is read or written.
+    get_tracking_store.assert_not_called()
+    get_budget_tracker.assert_not_called()
+    refresh_policies.assert_not_called()
+    store.assert_not_called()
+    assert store.method_calls == []
 
 
 def test_create_budget_policy_endpoint_scope_missing_target_value_returns_400():

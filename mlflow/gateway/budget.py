@@ -4,6 +4,7 @@ This module provides budget-related functions for recording costs, refreshing po
 firing exceeded-budget webhooks, and creating on_complete callbacks for budget recording.
 """
 
+import dataclasses
 import logging
 
 from fastapi import HTTPException
@@ -108,9 +109,11 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
     if tracker.needs_refresh():
         try:
             policies = store.list_budget_policies_across_workspaces()
-            windows = tracker.refresh_policies(policies)
+            # Copies, so they keep the bounds the spend is calculated for even if a request
+            # rolls a tracked window in place in the meantime.
+            windows = [dataclasses.replace(w) for w in tracker.refresh_policies(policies)]
             existing_spend = calculate_existing_cost_for_windows(store, windows)
-            if newly_exceeded := tracker.backfill_spend(existing_spend):
+            if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
                 # The flag is committed by the time we get here, so delivery is
                 # best-effort: if it fails the window stays muted. This is the tradeoff
                 # ``record_cost`` already makes, where the flag flips atomically and

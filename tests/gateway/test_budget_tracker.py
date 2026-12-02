@@ -1,3 +1,5 @@
+import dataclasses
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -916,3 +918,56 @@ def test_refresh_policies_skips_policy_whose_window_cannot_be_computed(caplog):
     exceeded, window = tracker.should_reject_request()
     assert exceeded is True
     assert window.policy.budget_policy_id == "bp-good"
+
+
+# --- Backfill applies only to the window its spend was calculated for ---
+
+
+@contextmanager
+def _in_memory_clock(moment):
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    with patch("mlflow.gateway.budget_tracker.in_memory.datetime", _FrozenDatetime):
+        yield
+
+
+_ONE_MINUTE = BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=1)
+
+
+def test_backfill_applies_spend_to_the_window_it_was_calculated_for():
+    tracker = InMemoryBudgetTracker()
+    windows = [dataclasses.replace(w) for w in tracker.refresh_policies([_make_policy()])]
+
+    [crossed] = tracker.backfill_spend({"bp-test": 150.0}, windows)
+
+    assert crossed.cumulative_spend == 150.0
+
+
+def test_backfill_skips_spend_for_a_window_that_rolled_over():
+    tracker = InMemoryBudgetTracker()
+    start = datetime(2026, 12, 2, 12, 0, 30, tzinfo=timezone.utc)
+    with _in_memory_clock(start):
+        refreshed = tracker.refresh_policies([_make_policy(duration=_ONE_MINUTE)])
+    windows = [dataclasses.replace(w) for w in refreshed]
+    # While the history for 12:00-12:01 is read, a request rolls the window to 12:01.
+    with _in_memory_clock(start + timedelta(minutes=1)):
+        tracker.record_cost(1.0)
+
+    assert tracker.backfill_spend({"bp-test": 150.0}, windows) == []
+    window = tracker._get_window_info("bp-test")
+    assert window.window_start == datetime(2026, 12, 2, 12, 1, tzinfo=timezone.utc)
+    assert window.cumulative_spend == 1.0
+
+
+def test_backfill_skips_spend_calculated_before_a_duration_change():
+    tracker = InMemoryBudgetTracker()
+    windows = [dataclasses.replace(w) for w in tracker.refresh_policies([_make_policy()])]
+    # Another refresh picked up a duration edit while the history was read.
+    weekly = BudgetDuration(unit=BudgetDurationUnit.WEEKS, value=1)
+    tracker.refresh_policies([_make_policy(duration=weekly)])
+
+    assert tracker.backfill_spend({"bp-test": 150.0}, windows) == []
+    assert tracker._get_window_info("bp-test").cumulative_spend == 0.0

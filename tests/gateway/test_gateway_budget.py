@@ -1,3 +1,5 @@
+import dataclasses
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import fastapi
@@ -1070,3 +1072,32 @@ def test_check_budget_limit_rejected_request_trace_records_the_request():
     assert metadata[TraceMetadataKey.GATEWAY_CALLER] == "judge"
     assert metadata[TraceMetadataKey.GATEWAY_ENDPOINT_ID] == "ep-test"
     assert metadata[TraceMetadataKey.AUTH_USERNAME] == "alice"
+
+
+def test_refresh_does_not_seed_a_window_that_rolled_over_during_the_history_query():
+    policy = dataclasses.replace(
+        _make_policy(budget_amount=100.0),
+        duration=BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=1),
+    )
+    store = _make_store(policies=[policy])
+    tracker = get_budget_tracker()
+
+    def read_history(**kwargs):
+        # A request lands in the next window while trace history for this one is read.
+        next_window = datetime.fromtimestamp(kwargs["end_time_ms"] / 1000, tz=timezone.utc)
+
+        class _Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return next_window + timedelta(seconds=1)
+
+        with patch("mlflow.gateway.budget_tracker.in_memory.datetime", _Later):
+            tracker.record_cost(1.0)
+        return 50.0
+
+    store.sum_gateway_trace_cost.side_effect = read_history
+
+    maybe_refresh_budget_policies(store)
+
+    # The $50 belongs to the window that just ended, not the one the request rolled to.
+    assert tracker._get_window_info("bp-test").cumulative_spend == 1.0
