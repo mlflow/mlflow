@@ -420,6 +420,9 @@ def calculate_cost_by_model_and_token_usage(
     if model_name.startswith(_SKIP_COST_PREFIXES):
         return None
 
+    # OTel attributes can carry non-string provider values. Ignore malformed hints.
+    model_provider = model_provider.lower() if isinstance(model_provider, str) else None
+
     # Databricks endpoint names are priced from the Databricks catalog, even when the span
     # names the upstream provider (e.g. Anthropic autolog calling the Databricks AI Gateway).
     if model_name.startswith(("databricks-", "databricks/")):
@@ -470,16 +473,8 @@ def calculate_cost_by_model_and_token_usage(
     # configured (e.g. by reporting unknown ollama models as free), so prices that catalog lists
     # take precedence. Vertex calls also check the historical Gemini catalog before any
     # other pricing source, even without litellm. Other builtin lookups already read the URI.
-    if (
-        isinstance(model_provider, str)
-        and model_provider
-        and (litellm is not None or model_provider.lower() == "vertex_ai")
-    ):
-        providers = (
-            ("vertex_ai", "gemini")
-            if model_provider.lower() == "vertex_ai"
-            else (model_provider.lower(),)
-        )
+    if model_provider and (litellm is not None or model_provider == "vertex_ai"):
+        providers = ("vertex_ai", "gemini") if model_provider == "vertex_ai" else (model_provider,)
         for provider in providers:
             try:
                 result = _cost_per_token_from_custom_catalog(
@@ -512,7 +507,7 @@ def calculate_cost_by_model_and_token_usage(
                     model=model_name,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
-                    custom_llm_provider=model_provider.lower(),
+                    custom_llm_provider=model_provider,
                     **cache_kwargs,
                 )
             except Exception:
@@ -538,21 +533,14 @@ def calculate_cost_by_model_and_token_usage(
     # without vertex_location. Apply the catalog uplift ourselves, exactly once.
     if priced_by_litellm and result is not None and is_regional:
         with suppress(Exception):
-            info = _lookup_model_info(
-                model_name, model_provider.lower() if model_provider else None
-            )
+            info = _lookup_model_info(model_name, model_provider or None)
             multiplier = (info or {}).get("regional_endpoint_uplift_multiplier", 1.0)
             result = tuple(cost * multiplier for cost in result)
 
     # Relabeling Vertex Gemini calls must not lose aliases from Gemini's catalog.
     # Limit this fallback to Vertex and these two bundled catalogs, never a cross-provider
     # scan. Use the matched entry's multiplier (if any), without applying it a second time.
-    if (
-        litellm is not None
-        and result is None
-        and model_provider
-        and model_provider.lower() == "vertex_ai"
-    ):
+    if litellm is not None and result is None and model_provider == "vertex_ai":
         for provider in ("vertex_ai", "gemini"):
             if info := _get_catalog_entry(_load_bundled_provider(provider), model_name):
                 with suppress(Exception):

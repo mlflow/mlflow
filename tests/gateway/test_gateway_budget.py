@@ -1096,3 +1096,19 @@ def test_budget_fallback_forwards_model_region():
         assert _compute_cost_from_child_spans("trace-id") == 1.1
     get_model_span_info.assert_called_once_with("trace-id")
     calculate_cost.assert_called_once_with("gemini-test", usage, "vertex_ai", model_region="eu")
+
+
+@pytest.mark.parametrize(("model", "expected"), [("gpt-4o", 0.0075), ("no-such-model-xyz", 0.0)])
+def test_budget_fallback_handles_malformed_provider_and_region(model, expected, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    info = _ModelSpanInfo(
+        name="provider/model",
+        attributes={
+            SpanAttributeKey.MODEL: model,
+            SpanAttributeKey.MODEL_PROVIDER: 123,
+            SpanAttributeKey.MODEL_REGION: 123,
+            SpanAttributeKey.CHAT_USAGE: {"input_tokens": 1000, "output_tokens": 500},
+        },
+    )
+    with patch("mlflow.gateway.budget._get_model_span_info", return_value=[info]):
+        assert _compute_cost_from_child_spans("trace-id") == pytest.approx(expected)

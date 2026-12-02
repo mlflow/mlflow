@@ -1809,3 +1809,22 @@ def test_custom_catalog_provider_selection_preserves_invalid_provider_fallback(
         result = calculate_cost_by_model_and_token_usage("gpt-4o", usage, 123)
     assert expected is not None
     assert result == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("use_litellm", [False, True])
+@pytest.mark.parametrize("provider", [123, True, 1.5, ["vertex_ai"], {"provider": "vertex_ai"}])
+@pytest.mark.parametrize("model", ["gpt-4o", "no-such-model-xyz"])
+def test_malformed_provider_metadata_uses_bare_model_pricing(
+    monkeypatch, use_litellm, provider, model
+):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    usage = {"input_tokens": 1000, "output_tokens": 500}
+    with mock.patch.dict("sys.modules", {} if use_litellm else {"litellm": None}):
+        expected = calculate_cost_by_model_and_token_usage(model, usage)
+        result = calculate_cost_by_model_and_token_usage(model, usage, provider)
+    if model == "no-such-model-xyz":
+        assert expected is None
+        assert result is None
+    else:
+        assert expected is not None
+        assert result == pytest.approx(expected)
