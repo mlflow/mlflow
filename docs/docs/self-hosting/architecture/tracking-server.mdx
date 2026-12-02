@@ -247,18 +247,27 @@ and archival failure / retry behavior, and [Getting Started with Workspaces](/se
 
 :::warning
 The opt-in executor engine currently supports only single-replica MLflow deployments; overlapping
-rolling restarts are also unsupported. Multi-replica coordination will be supported after
-scheduler leadership and stale-lease recovery are implemented.
+rolling restarts are also unsupported. Scheduler leadership does not provide stale-job recovery
+or make overlapping execution safe.
 :::
 
-MLflow server jobs use local SQLite-backed Huey queues by default. To use a shared Redis-backed
-queue, set `MLFLOW_SERVER_JOB_HUEY_REDIS_URL` on every server instance.
+The default Huey engine uses local SQLite-backed queues. To use shared Redis-backed Huey queues,
+set `MLFLOW_SERVER_JOB_HUEY_REDIS_URL` on every instance in the Huey deployment. The opt-in
+executor engine claims jobs from the SQL job store, not from Redis.
 
 Each job queue and the periodic-task queue use separate Huey namespaces, so they can share a Redis
 database without consuming one another's tasks.
 
-In a multi-replica deployment, enable periodic task scheduling on exactly one instance with
-`MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=true`; set it to `false` on the other replicas.
+`MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS` defaults to `true`, which makes the instance eligible
+to run periodic tasks when it holds the scheduler lease. Set it to `false` to skip periodic
+scheduling on that instance. This does not disable job execution in either the default Huey
+engine or the opt-in executor engine. Job execution is controlled separately by
+`MLFLOW_SERVER_ENABLE_JOB_EXECUTION`.
+
+In a multi-replica Huey deployment, leave periodic scheduling enabled on exactly one instance
+and explicitly set `MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false` on the other replicas.
+The scheduler lease guards creation of periodic job records, but it does not deduplicate
+maintenance operations outside that transaction or make publishing to Huey atomic with the insert.
 
 Periodic-task locks are flushed at startup for SQLite by default, but not for Redis because Redis
 may be shared by live replicas. Operators can explicitly override this with

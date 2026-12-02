@@ -1704,6 +1704,8 @@ MLFLOW_SERVER_ENABLE_JOB_EXECUTION = _BooleanEnvironmentVariable(
 
 #: Specifies whether this MLflow server instance is eligible to lead periodic job scheduling.
 #: Eligible replicas coordinate through a database lease so only one runs periodic tasks.
+#: Setting this to ``False`` skips periodic scheduling without disabling job execution in either
+#: the Huey or executor engine.
 #: (default: ``True``)
 MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS = _BooleanEnvironmentVariable(
     "MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS", True
