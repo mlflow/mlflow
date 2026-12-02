@@ -75,12 +75,12 @@ const server = http.createServer((request, response) => {
     logged = true;
     process.stdout.write(
       `${JSON.stringify({
+        received_at: receivedAt,
         method: request.method,
         path: request.url,
         status: response.writableFinished ? response.statusCode : 499,
         bytes: bodyBytes,
         has_safeguards: hasSafeguards,
-        received_at: receivedAt,
       })}\n`,
     );
   };

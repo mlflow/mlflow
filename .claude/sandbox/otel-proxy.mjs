@@ -87,10 +87,10 @@ function handle(request, response) {
       (incoming) => {
         process.stdout.write(
           `${JSON.stringify({
+            received_at: receivedAt,
             path: local.pathname,
             bytes: body.length,
             status: incoming.statusCode,
-            received_at: receivedAt,
           })}\n`,
         );
         response.writeHead(incoming.statusCode ?? 502, {
@@ -102,7 +102,7 @@ function handle(request, response) {
     outgoing.setTimeout(60_000, () => outgoing.destroy(new Error("Telemetry upstream timeout")));
     outgoing.on("error", (err) => {
       process.stdout.write(
-        `${JSON.stringify({ path: local.pathname, error: err.message, received_at: receivedAt })}\n`,
+        `${JSON.stringify({ received_at: receivedAt, path: local.pathname, error: err.message })}\n`,
       );
       if (response.headersSent) response.destroy();
       else response.writeHead(502).end();
