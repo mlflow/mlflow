@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 import yaml
 
+import mlflow
 from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
 from mlflow.models.container import _install_model_dependencies_to_env
@@ -239,6 +240,39 @@ def test_no_shell_execution(tmp_path):
         call_args = mock_popen.call_args
         assert isinstance(call_args[0][0], list)
         assert call_args[1].get("shell") is not True
+
+
+@pytest.mark.parametrize("conda_file", ["conda env.yaml", "conda; touch injected.yaml"])
+def test_conda_env_create_runs_without_shell(monkeypatch, tmp_path, conda_file):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "true")
+    model = mlflow.models.Model(flavors={"python_function": {"env": {"conda": conda_file}}})
+    env_path_dst = os.path.join("/opt/mlflow/", conda_file)
+    with (
+        mock.patch("mlflow.models.container.Model.load", return_value=model) as load,
+        mock.patch("mlflow.models.container.os.path.exists", return_value=False) as exists,
+        mock.patch("mlflow.models.container.os.makedirs") as makedirs,
+        mock.patch("mlflow.models.container.shutil.copy2") as copy2,
+        mock.patch(
+            "mlflow.models.container.Popen", **{"return_value.wait.return_value": 0}
+        ) as popen,
+    ):
+        result = _install_model_dependencies_to_env(str(tmp_path), em.CONDA)
+
+    load.assert_called_once_with(os.path.join(str(tmp_path), "MLmodel"))
+    exists.assert_called_once_with("/opt/mlflow")
+    makedirs.assert_called_once_with("/opt/mlflow")
+    copy2.assert_called_once_with(os.path.join("/opt/ml/model", conda_file), env_path_dst)
+    popen.assert_called_once_with([
+        "conda",
+        "env",
+        "create",
+        "-n",
+        "custom_env",
+        "-f",
+        env_path_dst,
+    ])
+    popen.return_value.wait.assert_called_once_with()
+    assert result == ["source /miniconda/bin/activate custom_env"]
 
 
 def test_build_dependencies_processed(tmp_path):
