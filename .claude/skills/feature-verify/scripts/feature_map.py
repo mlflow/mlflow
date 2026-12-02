@@ -6,7 +6,8 @@
 
 Usage:
     uv run .claude/skills/feature-verify/scripts/feature_map.py validate
-    git diff --name-only origin/master...HEAD |
+    base=$(git merge-base HEAD origin/master)
+    git -c core.quotepath=false diff --name-only --no-renames "$base" |
       uv run .claude/skills/feature-verify/scripts/feature_map.py match
 """
 
@@ -33,7 +34,7 @@ SUB_FEATURE = re.compile(
 )
 INCIDENT_URL = re.compile(r"https://github\.com/mlflow/mlflow/issues/\d+")
 SHA = re.compile(r"[0-9a-f]{40}")
-INDEX_LINK = re.compile(r"\]\(\./([^)]+\.md)\)")
+INDEX_LINK = re.compile(r"\]\((?:\./)?([^)/]+\.md)\)")
 
 
 @dataclass
@@ -151,7 +152,7 @@ def check_feature(file: Path, check_commits: bool) -> tuple[Feature | None, list
     errors.extend(
         f"{name}: sub-feature `{sub_id}` has no driving bullet"
         for sub_id in sub_features
-        if not any(line.startswith("- ") and f"`{sub_id}`" in line for line in driving_lines)
+        if not any(line.startswith(f"- `{sub_id}`") for line in driving_lines)
     )
     return feature, errors
 

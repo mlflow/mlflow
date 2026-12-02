@@ -38,8 +38,8 @@ Preconditions:
 
 - An experiment with two runs.
 
-- **Filter (`search-filter`).** Run `agent-browser fill ...`. One run remains.
-- **Empty (`search-empty`).** Run `agent-browser fill ...`. The empty state appears.
+- `search-filter`: Run `agent-browser fill ...`. One run remains.
+- `search-empty`: Run `agent-browser fill ...`. The empty state appears.
 
 ## Gotchas
 
@@ -111,7 +111,7 @@ def test_unknown_commit_is_reported(feature_map: ModuleType, features_dir: Path)
             "search-runs.md: Driving it with agent-browser must start with Preconditions:",
         ),
         (
-            "- **Empty (`search-empty`).**",
+            "- `search-empty`:",
             "- **Empty.**",
             "search-runs.md: sub-feature `search-empty` has no driving bullet",
         ),
@@ -148,7 +148,12 @@ def test_unknown_commit_is_reported(feature_map: ModuleType, features_dir: Path)
             "(incident: https://github.com/mlflow/mlflow/pull/1 ) Shows an empty state.",
         ),
         (
-            "- **Empty (`search-empty`).**",
+            "- `search-empty`: Run",
+            "- Unlike `search-empty`, run",
+            "search-runs.md: sub-feature `search-empty` has no driving bullet",
+        ),
+        (
+            "- `search-empty`:",
             "The `search-empty` case:",
             "search-runs.md: sub-feature `search-empty` has no driving bullet",
         ),
@@ -241,3 +246,11 @@ def test_match_rejects_empty_input(
     with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stdin", io.StringIO("")):
         assert feature_map.main() == 1
     assert "No changed paths given" in capsys.readouterr().err
+
+
+def test_index_accepts_links_without_a_dot_slash(
+    feature_map: ModuleType, features_dir: Path
+) -> None:
+    readme = features_dir / "README.md"
+    readme.write_text(readme.read_text().replace("](./search-runs.md)", "](search-runs.md)"))
+    assert feature_map.validate(features_dir, check_commits=False) == []

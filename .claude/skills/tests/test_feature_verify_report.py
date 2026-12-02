@@ -71,7 +71,7 @@ Search lets a user filter runs in an experiment.
 
 Preconditions:
 
-- **Filter (`search-filter`).** Run `agent-browser fill ...`. One run remains.
+- `search-filter`: Run `agent-browser fill ...`. One run remains.
 
 ## Gotchas
 
@@ -313,10 +313,12 @@ def test_dry_run_previews_when_the_pr_lookup_fails(
     argv += ["--media-dir", str(tmp_path), "--pr", "1"]
     failure = subprocess.CalledProcessError(1, "gh")
     with (
-        mock.patch.object(report, "embed_media", return_value=""),
-        mock.patch.object(report, "stale_head", side_effect=failure),
+        mock.patch.object(report, "embed_media", return_value="") as embed,
+        mock.patch.object(report, "stale_head", side_effect=failure) as stale,
     ):
         assert _run_main(report, argv) == 0
+    embed.assert_called_once_with(mock.ANY, tmp_path, "--check")
+    stale.assert_called_once_with(mock.ANY, "mlflow/mlflow", 1)
     out, err = capsys.readouterr()
     assert out.startswith("### Feature verification")
     assert "Warning: could not look up PR 1" in err

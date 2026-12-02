@@ -47,8 +47,8 @@ these four H2 sections in this order:
 2. `How to get to it (user POV)` lists every user entry point.
 3. `Driving it with <harness>` starts with a line that is exactly `Preconditions:`, followed by
    the shared setup, then has one bullet per
-   sub-feature that names its id in backticks and pairs a user action with an exact command and
-   the observable result.
+   sub-feature that starts with its id in backticks, `` - `sub-feature-id`: ``, and pairs a user
+   action with an exact command and the observable result.
 4. `Gotchas` lists traps that can waste or invalidate a verification run.
 
 Keep implementation details out of the map. Name only user paths, stable handles, required
