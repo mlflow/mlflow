@@ -57,6 +57,10 @@ export const GatewayFeatureRequestsChart = () => {
     },
   );
 
+  // Recharts orders the stack and the legend by the order in which the bars mount, so a feature that is shown
+  // again would move to the end. Remounting every bar when the selection changes keeps the series order.
+  const selectionKey = displayedItems.join('|');
+
   const tooltipFormatter = useCallback(
     (value: number, name: string) => [formatCount(value), name] as [string, string],
     [],
@@ -120,7 +124,7 @@ export const GatewayFeatureRequestsChart = () => {
                 }
                 return (
                   <Bar
-                    key={key}
+                    key={`${selectionKey}:${key}`}
                     name={label}
                     dataKey={(dataPoint: GatewayFeatureRequestsDataPoint) => dataPoint.values[key]}
                     stackId="features"

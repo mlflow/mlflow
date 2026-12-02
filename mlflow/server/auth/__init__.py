@@ -23,7 +23,7 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import Any, Awaitable, Callable, Literal
@@ -67,7 +67,7 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
-from mlflow.genai.discovery.schedule import scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import read_detection_schedule, scheduled_detection_secret_id
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -79,6 +79,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.protos.issues_pb2 import (
     CreateIssue,
+    DetectIssues,
     GetIssue,
     SearchIssues,
     UpdateIssue,
@@ -448,6 +449,7 @@ from mlflow.server.handlers import (
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
+    _remember_authorized_detection_model,
     catch_mlflow_exception,
     get_endpoints,
     get_service_endpoints,
@@ -1775,7 +1777,14 @@ def validate_can_create_prompt_optimization_job():
     ]
     if endpoint_requirement is not None:
         requirements.append(endpoint_requirement)
-    return authorize(authenticate_request().username, experiment, requirements)
+    username = authenticate_request().username
+    if not authorize(username, experiment, requirements):
+        return False
+    # The handler logs the dataset as an input of the new run and the worker reads its records,
+    # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
+    if dataset_id := message.config.dataset_id:
+        return _can_read_dataset(dataset_id, username)
+    return True
 
 
 def validate_can_invoke_scorer():
@@ -2168,12 +2177,16 @@ def _run_requirement(
     ]
 
 
-def _authorize_run_id(run_id: str, action: str) -> bool:
+def _authorize_run_id_as(username: str, run_id: str, action: str) -> bool:
     resolved = _run_requirement(run_id, action)
     if resolved is None:
         return False
     anchor, requirements = resolved
-    return authorize(authenticate_request().username, anchor, requirements)
+    return authorize(username, anchor, requirements)
+
+
+def _authorize_run_id(run_id: str, action: str) -> bool:
+    return _authorize_run_id_as(authenticate_request().username, run_id, action)
 
 
 def _authorize_run(action: str) -> bool:
@@ -5776,20 +5789,32 @@ WEBHOOK_BEFORE_REQUEST_VALIDATORS = {
 # Evaluation datasets are experiment-scoped: derive permissions from the associated
 # experiment(s), like runs and traces.
 def _dataset_experiment_permissions():
-    dataset_id = _get_request_param("dataset_id")
-    username = authenticate_request().username
+    return _experiment_permissions_for_dataset(
+        _get_request_param("dataset_id"), authenticate_request().username
+    )
+
+
+def _experiment_permissions_for_dataset(
+    dataset_id: str, username: str
+) -> tuple[list[str], Iterator[Permission]]:
     try:
         experiment_ids = _get_tracking_store().get_dataset_experiment_ids(dataset_id)
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return [], []
+            return [], iter(())
         raise
-    return experiment_ids, [_get_experiment_permission(eid, username) for eid in experiment_ids]
+    # A generator, so `all(...)` stops looking up grants at the first experiment that denies.
+    return experiment_ids, (_get_experiment_permission(eid, username) for eid in experiment_ids)
+
+
+def _can_read_dataset(dataset_id: str, username: str) -> bool:
+    # Read on every linked experiment is required; a missing or unlinked dataset is denied.
+    experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
+    return bool(experiment_ids) and all(p.can_read for p in permissions)
 
 
 def validate_can_read_dataset():
-    experiment_ids, permissions = _dataset_experiment_permissions()
-    return bool(experiment_ids) and all(p.can_read for p in permissions)
+    return _can_read_dataset(_get_request_param("dataset_id"), authenticate_request().username)
 
 
 def validate_can_update_dataset():
@@ -5946,6 +5971,55 @@ def validate_can_search_issues():
     return _run_tier_not_denied_in_workspace(username)
 
 
+def validate_can_detect_issues():
+    """
+    Detection creates a run in the request's experiment, so this requires what creating a run
+    does. Its job then searches and reads the experiment's traces with ``filter_string`` straight
+    from the store, so it also requires what searching them with that filter does. That covers
+    ``trace_ids`` too, since the handler rejects a trace outside the experiment. Without an
+    explicit ``model``, the run uses the model saved in the experiment's detection schedule, and
+    when the run would decrypt a stored gateway secret for it the caller also needs USE on it, as
+    ``validate_can_invoke_issue_detection`` requires for a secret named in the request.
+
+    The job also reads the traces' assessments and logs its own straight through the store, so an
+    explicit DENY on assessments refuses the request. Absent an assessment grant the experiment
+    governs, as it does for the assessments a trace read returns.
+
+    The handler runs on the schedule model checked here rather than reading the schedule again,
+    so a schedule edit landing between this check and the handler can't swap in a secret the
+    caller was never checked for.
+    """
+    message = _get_request_message(DetectIssues())
+    if not message.experiment_id:
+        return False
+    experiment_resource = (RESOURCE_TYPE_EXPERIMENT, message.experiment_id)
+    # `read` also vetoes the job's assessment writes: every positive grant carries `can_read`, so
+    # only a DENY fails it, which is what a create checks.
+    assessments = Requirement(
+        RESOURCE_TYPE_ASSESSMENT, "*", "read", fallback_if_no_grant=(experiment_resource,)
+    )
+    if not _authorize_create_in_experiment(message.experiment_id, RESOURCE_TYPE_RUN, [assessments]):
+        return False
+    if not _authorize_trace_search([message.experiment_id], message.filter_string):
+        return False
+    if message.model:
+        return True
+    try:
+        experiment = _get_tracking_store().get_experiment(message.experiment_id)
+    except MlflowException as e:
+        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            return False
+        raise
+    schedule = read_detection_schedule(experiment)
+    saved_model = schedule.model if schedule is not None else None
+    _remember_authorized_detection_model(message.experiment_id, saved_model)
+    if saved_model is None:
+        return True
+    if not (secret_id := saved_model.credential_secret_id):
+        return True
+    return _get_gateway_secret_permission(secret_id).can_use
+
+
 ISSUE_BEFORE_REQUEST_HANDLERS = {
     GetIssue: validate_can_read_issue,
     UpdateIssue: validate_can_update_issue,
@@ -5968,6 +6042,7 @@ ISSUE_BEFORE_REQUEST_VALIDATORS = {
 ISSUE_EXACT_BEFORE_REQUEST_HANDLERS = {
     CreateIssue: validate_can_create_issue,
     SearchIssues: validate_can_search_issues,
+    DetectIssues: validate_can_detect_issues,
 }
 
 
@@ -8678,9 +8753,9 @@ def get_graphql_authorization_middleware():
         A list containing the middleware instance if auth is enabled,
         empty list otherwise. Suitable for passing to schema.execute(middleware=...).
     """
-    if not MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH.get():
-        return []
     if not is_auth_enabled():
+        return []
+    if not MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH.get():
         return []
     return [GraphQLAuthorizationMiddleware()]
 
@@ -9509,6 +9584,32 @@ def _get_require_authentication_validator() -> Callable[[str, StarletteRequest],
     return validator
 
 
+def _get_assistant_validator(
+    unprefixed_path: str, method: str
+) -> Callable[[str, StarletteRequest], Awaitable[bool]]:
+    if method != "POST" or unprefixed_path != "/ajax-api/3.0/mlflow/assistant/message":
+        return _get_require_authentication_validator()
+
+    async def validator(username: str, request: StarletteRequest) -> bool:
+        # The handler attaches the project directory configured for ``experiment_id`` as the
+        # session's working directory, which the Assistant's file and shell tools run in, so the
+        # caller must be able to read that experiment.
+        try:
+            body = await request.json()
+        except ValueError:
+            # FastAPI rejects the malformed body before the handler runs.
+            return True
+        experiment_id = body.get("experiment_id") if isinstance(body, dict) else None
+        if not experiment_id:
+            return True
+        permission = await asyncio.to_thread(
+            _get_experiment_permission, str(experiment_id), username
+        )
+        return permission.can_read
+
+    return validator
+
+
 def _job_route_tail(unprefixed_path: str) -> str:
     return unprefixed_path.split("/ajax-api/3.0/jobs", 1)[-1].strip("/")
 
@@ -9564,7 +9665,12 @@ def _get_otel_validator(
             )
         # The handler persists the submitted spans, so this is a trace create and carries the
         # same veto as StartTrace / StartTraceV3.
-        return _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE)
+        if not _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE):
+            return False
+        # The handler also links the ingested traces to this run, which LinkTracesToRun gates on
+        # UPDATE on the run.
+        run_id = request.headers.get("x-mlflow-run-id")
+        return not run_id or _authorize_run_id_as(username, run_id, "update")
 
     return validator
 
@@ -9664,7 +9770,7 @@ def _find_fastapi_validator(
         return _get_job_route_validator(unprefixed)
 
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
-        return _get_require_authentication_validator()
+        return _get_assistant_validator(unprefixed, method)
 
     # `artifact_router` is not registered under `--static-prefix`, so this matches the
     # raw path; prefixed artifact requests fall through to Flask, which owns their auth.

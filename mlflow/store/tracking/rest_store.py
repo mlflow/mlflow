@@ -191,6 +191,8 @@ from mlflow.utils.validation import _resolve_experiment_ids_and_locations
 
 _logger = logging.getLogger(__name__)
 
+_UPSERT_DATASET_RECORDS_CHUNK_SIZE = 1000
+
 
 # MRO Note: RestGatewayStoreMixin must be listed before AbstractStore in the inheritance chain.
 # AbstractStore inherits from GatewayStoreMixin which defines abstract Gateway methods.
@@ -2304,21 +2306,43 @@ class RestStore(
             records: List of record dictionaries to upsert.
 
         Returns:
-            Dictionary with 'inserted' and 'updated' counts.
+            Dictionary with 'inserted' and 'updated' counts, summed across all requests.
+
+        .. note::
+            Records are sent in chunks of up to 1,000 per request, and each chunk is committed
+            independently. If a request fails, records from earlier chunks remain committed.
         """
-        req = UpsertDatasetRecords(
-            records=json.dumps(records),
-        )
-        req_body = message_to_json(req)
-        response_proto = self._call_endpoint(
-            UpsertDatasetRecords,
-            req_body,
-            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
-        )
-        return {
-            "inserted": response_proto.inserted_count,
-            "updated": response_proto.updated_count,
-        }
+        # Send at least one request so an empty upsert still reaches the server.
+        chunks = [
+            records[i : i + _UPSERT_DATASET_RECORDS_CHUNK_SIZE]
+            for i in range(0, len(records), _UPSERT_DATASET_RECORDS_CHUNK_SIZE)
+        ] or [records]
+        # Serialize every chunk up front so that unserializable records fail before any request
+        # is sent, rather than after earlier chunks have been committed.
+        req_bodies = [message_to_json(UpsertDatasetRecords(records=json.dumps(c))) for c in chunks]
+        inserted = updated = committed = 0
+        for chunk, req_body in zip(chunks, req_bodies):
+            try:
+                response_proto = self._call_endpoint(
+                    UpsertDatasetRecords,
+                    req_body,
+                    endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
+                )
+            except MlflowException as e:
+                if committed:
+                    # Add progress to the original exception so its type and the server-provided
+                    # error code, SQLSTATE, and error class are preserved.
+                    e.message = (
+                        f"Failed to upsert records into dataset {dataset_id} after {committed} "
+                        f"of {len(records)} records were committed. Retrying the upsert is safe "
+                        f"because records are deduplicated by their inputs. Error: {e.message}"
+                    )
+                    e.args = (e.message, *e.args[1:])
+                raise
+            committed += len(chunk)
+            inserted += response_proto.inserted_count
+            updated += response_proto.updated_count
+        return {"inserted": inserted, "updated": updated}
 
     @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
     def delete_dataset_records(self, dataset_id: str, dataset_record_ids: list[str]) -> int:
@@ -2584,7 +2608,13 @@ class RestStore(
         resource = getattr(spans[0]._span, "resource", None)
         resource_spans.resource.CopyFrom(resource_to_otel_proto(resource))
         scope_spans = resource_spans.scope_spans.add()
-        scope_spans.spans.extend(span.to_otel_proto() for span in spans)
+        # The server-side strip arrived in 3.7. A 3.6 server JSON-encodes every wire attribute
+        # again without stripping, so it needs the plain typed encoding. 3.4 and 3.5 servers
+        # store attributes as-is and accept either encoding.
+        serialize_strings = server_version >= Version("3.7")
+        scope_spans.spans.extend(
+            span.to_otel_proto(serialize_strings=serialize_strings) for span in spans
+        )
 
         response = http_request(
             host_creds=self.get_host_creds(),

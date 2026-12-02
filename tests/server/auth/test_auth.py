@@ -16,6 +16,7 @@ import pytest
 import requests
 from cachetools import TTLCache
 from cryptography.fernet import Fernet
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 import mlflow
 from mlflow import MlflowClient
@@ -27,11 +28,13 @@ from mlflow.environment_variables import (
     MLFLOW_AUTH_ADMIN_PASSWORD,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_FLASK_SERVER_SECRET_KEY,
+    MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
     MLFLOW_TRACKING_PASSWORD,
     MLFLOW_TRACKING_USERNAME,
     MLFLOW_WORKSPACE_STORE_URI,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai.discovery.schedule import DetectionCadence, DetectionSchedule, ScheduleModel
 from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     UNAUTHENTICATED,
@@ -3206,6 +3209,48 @@ def test_graphql_get_experiment_authorization(client, monkeypatch):
 
 @pytest.mark.parametrize(
     "client",
+    [
+        {
+            "MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini",
+            MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH.name: "yes",
+        }
+    ],
+    indirect=True,
+)
+def test_graphql_fails_closed_on_invalid_graphql_auth_flag(client, monkeypatch):
+    username1, password1 = create_user(client.tracking_uri)
+    username2, password2 = create_user(client.tracking_uri)
+
+    with User(username1, password1, monkeypatch):
+        experiment_id = client.create_experiment("graphql_invalid_flag_exp")
+
+    query = """
+    query($expId: String!) {
+        mlflowGetExperiment(input: {experimentId: $expId}) {
+            experiment {
+                name
+            }
+        }
+    }
+    """
+    response = _graphql_query(
+        client.tracking_uri,
+        query,
+        variables={"expId": experiment_id},
+        auth=(username2, password2),
+    )
+    assert response.status_code == 500
+    assert "graphql_invalid_flag_exp" not in response.text
+
+
+def test_get_graphql_authorization_middleware_skips_flag_when_auth_disabled(monkeypatch):
+    monkeypatch.setenv(MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH.name, "yes")
+    monkeypatch.setattr(auth_module, "_auth_initialized", False)
+    assert auth_module.get_graphql_authorization_middleware() == []
+
+
+@pytest.mark.parametrize(
+    "client",
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
@@ -5607,9 +5652,12 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     user1, password1 = create_user(client.tracking_uri)
     user2, password2 = create_user(client.tracking_uri)
 
-    # user1 creates an experiment
+    # user1 creates an experiment and a dataset linked to it
     with User(user1, password1, monkeypatch):
         experiment_id = client.create_experiment("prompt_optimization_create_test")
+    dataset_id = _create_dataset(
+        client.tracking_uri, (user1, password1), random_str(), experiment_id
+    )
 
     # Grant READ permission to user2 (not enough for create)
     grant_role_permission(
@@ -5628,7 +5676,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
             "source_prompt_uri": "prompts:/test/1",
             "config": {
                 "optimizer_type": 1,  # GEPA
-                "dataset_id": "test-dataset",
+                "dataset_id": dataset_id,
                 "scorers": ["Correctness"],
             },
         },
@@ -5646,7 +5694,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     )
 
     # user2 can now create jobs (EDIT grants can_update)
-    # The request will fail for other reasons (missing prompt, dataset, etc.)
+    # The request will fail for other reasons (missing prompt, etc.)
     # but should pass the permission check
     response = requests.post(
         url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
@@ -5655,7 +5703,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
             "source_prompt_uri": "prompts:/test/1",
             "config": {
                 "optimizer_type": 1,  # GEPA
-                "dataset_id": "test-dataset",
+                "dataset_id": dataset_id,
                 "scorers": ["Correctness"],
             },
         },
@@ -5663,6 +5711,36 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
     )
     # Should not be 403 (permission denied)
     assert response.status_code != 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_prompt_optimization_job_create_requires_read_on_dataset(client, monkeypatch):
+    user1, password1 = create_user(client.tracking_uri)
+    user2, password2 = create_user(client.tracking_uri)
+    with User(user1, password1, monkeypatch):
+        experiment_id1 = client.create_experiment("dataset_owner")
+    with User(user2, password2, monkeypatch):
+        experiment_id2 = client.create_experiment("job_owner")
+    dataset_id = _create_dataset(
+        client.tracking_uri, (user1, password1), random_str(), experiment_id1
+    )
+
+    response = requests.post(
+        url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
+        json={
+            "experiment_id": experiment_id2,
+            "source_prompt_uri": "prompts:/test/1",
+            "config": {"optimizer_type": 1, "dataset_id": dataset_id},
+        },
+        auth=(user2, password2),
+    )
+    assert response.status_code == 403
+    with User(user2, password2, monkeypatch):
+        assert client.search_runs([experiment_id2]) == []
 
 
 def test_gateway_endpoint_invocation_requires_use_permission(fastapi_client, monkeypatch):
@@ -5892,6 +5970,41 @@ def test_otel_trace_ingestion_carries_the_trace_veto(fastapi_client, monkeypatch
     assert response.status_code == 403
 
 
+def test_otel_run_link_requires_update_on_run(fastapi_client, monkeypatch):
+    owner, owner_password = create_user(fastapi_client.tracking_uri)
+    writer, writer_password = create_user(fastapi_client.tracking_uri)
+    with User(owner, owner_password, monkeypatch):
+        run_experiment_id = fastapi_client.create_experiment("otel_run_link_target")
+        run_id = fastapi_client.create_run(run_experiment_id).info.run_id
+    with User(writer, writer_password, monkeypatch):
+        trace_experiment_id = fastapi_client.create_experiment("otel_run_link_source")
+
+    request = ExportTraceServiceRequest()
+    span = request.resource_spans.add().scope_spans.add().spans.add()
+    span.trace_id = b"\x01" * 16
+    span.span_id = b"\x02" * 8
+    span.name = "root"
+
+    def post_spans():
+        return requests.post(
+            url=fastapi_client.tracking_uri + "/v1/traces",
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-Mlflow-Experiment-Id": trace_experiment_id,
+                "X-Mlflow-Run-Id": run_id,
+            },
+            data=request.SerializeToString(),
+            auth=(writer, writer_password),
+        )
+
+    assert post_spans().status_code == 403
+
+    grant_role_permission(
+        fastapi_client.tracking_uri, writer, "experiment", run_experiment_id, EDIT.name
+    )
+    assert post_spans().status_code == 200
+
+
 def test_job_api_unauthenticated_access_denied(fastapi_client, monkeypatch):
     monkeypatch.delenv(MLFLOW_TRACKING_USERNAME.name, raising=False)
     monkeypatch.delenv(MLFLOW_TRACKING_PASSWORD.name, raising=False)
@@ -5949,6 +6062,38 @@ def test_assistant_unauthenticated_access_denied(fastapi_client, monkeypatch):
         json={"messages": []},
     )
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "fastapi_client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_assistant_message_requires_experiment_read_permission(fastapi_client, monkeypatch):
+    owner, owner_password = create_user(fastapi_client.tracking_uri)
+    other, other_password = create_user(fastapi_client.tracking_uri)
+    with User(owner, owner_password, monkeypatch):
+        experiment_id = fastapi_client.create_experiment("assistant-message-authz")
+
+    url = fastapi_client.tracking_uri + "/ajax-api/3.0/mlflow/assistant/message"
+
+    def send(auth, **body):
+        return requests.post(url, json={"message": "hi", "context": {}, **body}, auth=auth)
+
+    assert send((other, other_password), experiment_id=experiment_id).status_code == 403
+    assert send((other, other_password)).status_code == 200
+    assert send((owner, owner_password), experiment_id=experiment_id).status_code == 200
+
+    # Bodies the validator can't read pass through to FastAPI, which rejects them with 422.
+    other_auth = (other, other_password)
+    malformed = requests.post(
+        url, data="{", headers={"Content-Type": "application/json"}, auth=other_auth
+    )
+    assert malformed.status_code == 422
+    assert requests.post(url, json=[experiment_id], auth=other_auth).status_code == 422
+
+    grant_role_permission(fastapi_client.tracking_uri, other, "experiment", experiment_id, "READ")
+    assert send((other, other_password), experiment_id=experiment_id).status_code == 200
 
 
 def test_get_online_scoring_configs_with_auth(client, monkeypatch):
@@ -9339,6 +9484,104 @@ def test_issue_detection_invoke_requires_use_permission_on_secret(client):
         url, json={**payload, "experiment_id": owner_exp_id}, auth=(owner, owner_pw)
     )
     assert resp.status_code != 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
+    # Without `model`, issues/detect runs on the model saved in the experiment's detection
+    # schedule, decrypting the stored secret it names into the job environment. That requires
+    # USE on the secret, as issues/invoke requires for a secret named in the request: EDIT on a
+    # shared experiment whose owner saved their own key in its schedule is not enough.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    collaborator, collaborator_pw = create_user(base)
+
+    resp = requests.post(
+        f"{base}/api/3.0/mlflow/gateway/secrets/create",
+        json={
+            "secret_name": "owner-openai-key",
+            "secret_value": {"api_key": "sk-owner"},
+            "provider": "openai",
+        },
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    secret_id = resp.json()["secret"]["secret_id"]
+
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": "shared-exp"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    schedule = DetectionSchedule(
+        cadence=DetectionCadence.DAILY,
+        model=ScheduleModel(provider="openai", model="gpt-4o", secret_id=secret_id),
+    )
+    requests.post(
+        f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+        json={
+            "experiment_id": exp_id,
+            "key": MLFLOW_ISSUE_DETECTION_SCHEDULE,
+            "value": schedule.to_json(),
+        },
+        auth=(owner, owner_pw),
+    ).raise_for_status()
+    grant_role_permission(base, collaborator, "experiment", exp_id, "EDIT")
+
+    url = f"{base}/api/3.0/mlflow/issues/detect"
+    payload = {"experiment_id": exp_id}
+
+    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
+    assert resp.status_code == 403
+
+    grant_role_permission(base, collaborator, "gateway_secret", secret_id, "READ")
+    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
+    assert resp.status_code == 403
+
+    # With USE the auth gate passes. The handler may still fail later (job execution is not
+    # enabled in this test env), so only assert it is no longer a 403.
+    grant_role_permission(base, collaborator, "gateway_secret", secret_id, "USE")
+    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
+    assert resp.status_code != 403
+
+    # The owner holds the secret, so their own schedule passes the gate.
+    resp = requests.post(url, json=payload, auth=(owner, owner_pw))
+    assert resp.status_code != 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_detect_issues_is_refused_under_an_assessment_deny(client):
+    # The job reads the traces' assessments and logs its own straight through the store, outside
+    # the HTTP routes that would check them, so EDIT on the experiment is not enough under an
+    # explicit DENY on assessments.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    editor, editor_pw = create_user(base)
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": "assessment-deny-exp"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", exp_id, "EDIT")
+
+    url = f"{base}/api/3.0/mlflow/issues/detect"
+    payload = {"experiment_id": exp_id, "model": "gateway:/detector"}
+    # Job execution is off in this test server, so a request past the gate fails later, but not
+    # with a 403.
+    resp = requests.post(url, json=payload, auth=(editor, editor_pw))
+    assert resp.status_code != 403
+
+    grant_role_permission(base, editor, "assessment", "*", "DENY")
+    resp = requests.post(url, json=payload, auth=(editor, editor_pw))
+    assert resp.status_code == 403
 
 
 @pytest.mark.parametrize(

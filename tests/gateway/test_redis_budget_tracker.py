@@ -343,6 +343,79 @@ def test_get_all_windows():
     assert by_id["bp-2"].exceeded is False
 
 
+def test_get_all_windows_reports_the_current_window_after_the_stored_one_ends():
+    tracker = _make_tracker()
+    tracker.refresh_policies([
+        _make_policy(
+            budget_amount=10.0,
+            duration=BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=15),
+        )
+    ])
+    tracker.record_cost(12.0)
+    [ended] = tracker.get_all_windows()
+    assert ended.cumulative_spend == 12.0
+    assert ended.exceeded is True
+
+    # No cost and no refresh after the window ended, so Redis still stores the ended one.
+    with patch("mlflow.gateway.budget_tracker.redis.datetime") as mock_dt:
+        mock_dt.now.return_value = ended.window_end + timedelta(minutes=20)
+        mock_dt.fromisoformat = datetime.fromisoformat
+        [current] = tracker.get_all_windows()
+
+    assert current.window_start == ended.window_end + timedelta(minutes=15)
+    assert current.window_end == current.window_start + timedelta(minutes=15)
+    assert current.cumulative_spend == 0.0
+    assert current.exceeded is False
+
+
+def test_get_all_windows_reports_the_current_window_after_the_stored_one_expires():
+    from mlflow.gateway.budget_tracker.redis import _window_key
+
+    tracker = _make_tracker()
+    # A fixed clock, so a minute boundary can't roll the one-minute window between the steps.
+    with patch("mlflow.gateway.budget_tracker.redis.datetime") as mock_dt:
+        mock_dt.now.return_value = datetime(2026, 3, 1, 8, 0, 30, tzinfo=timezone.utc)
+        mock_dt.fromisoformat = datetime.fromisoformat
+        tracker.refresh_policies([
+            _make_policy(
+                budget_policy_id="bp-1m",
+                budget_amount=10.0,
+                duration=BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=1),
+            )
+        ])
+        tracker.record_cost(12.0)
+        [stored] = tracker.get_all_windows()
+        assert stored.cumulative_spend == 12.0
+        # Redis drops the window hash an hour after the window ends, while the policy stays
+        # registered until the next refresh.
+        tracker._client.delete(_window_key("bp-1m"))
+
+        now = stored.window_end + timedelta(hours=2)
+        mock_dt.now.return_value = now
+        [current] = tracker.get_all_windows()
+
+    assert current.policy.budget_policy_id == "bp-1m"
+    assert current.window_start <= now < current.window_end
+    assert current.window_end == current.window_start + timedelta(minutes=1)
+    assert current.cumulative_spend == 0.0
+    assert current.exceeded is False
+
+
+def test_get_all_windows_omits_removed_policies():
+    tracker = _make_tracker()
+    tracker.refresh_policies([
+        _make_policy(budget_policy_id="bp-1"),
+        _make_policy(budget_policy_id="bp-2"),
+    ])
+    tracker.record_cost(5.0)
+
+    tracker.refresh_policies([_make_policy(budget_policy_id="bp-1")])
+
+    [window] = tracker.get_all_windows()
+    assert window.policy.budget_policy_id == "bp-1"
+    assert window.cumulative_spend == 5.0
+
+
 def test_should_reject_request_workspace_filtering():
     tracker = _make_tracker()
     policy = _make_policy(

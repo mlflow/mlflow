@@ -81,6 +81,8 @@ def _extract_base_pricing(info: dict[str, Any]) -> dict[str, Any]:
     # correct rate based on the request's cache duration.
     if (v := info.get("cache_creation_input_token_cost_above_1hr")) is not None:
         pricing["cache_write_1hr_per_million_tokens"] = _to_per_million(v)
+    if (v := info.get("regional_endpoint_uplift_multiplier")) is not None:
+        pricing["regional_endpoint_uplift_multiplier"] = v
     return pricing
 
 
