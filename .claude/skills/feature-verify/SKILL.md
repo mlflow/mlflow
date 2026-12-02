@@ -99,7 +99,9 @@ remove any base worktree you added. Then confirm the evidence still exists.
 ## 7. Report
 
 Write `$tmp_dir/out/payload.json` following the [payload schema](payload.schema.yml), including
-its rules for the verdict and summary, then validate it and preview the comment:
+its rules for the verdict and summary. Set `head_sha` to the PR's head commit
+(`gh pr view <number> --json headRefOid`), not a local merge commit. Then validate the payload and
+preview the comment:
 
 ```bash
 uv run .claude/skills/feature-verify/scripts/report.py validate --payload "$tmp_dir/out/payload.json" \

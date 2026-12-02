@@ -65,6 +65,17 @@ def map_errors(report: dict[str, Any], features_dir: Path) -> list[str]:
             errors.append(f"checks/{index}: unknown feature {feature!r}")
         elif sub_feature is not None and sub_feature not in sub_features[feature]:
             errors.append(f"checks/{index}: {feature} has no sub-feature {sub_feature!r}")
+    if report["verdict"] == "pass":
+        driven: dict[str, set[str]] = {}
+        for check in report["checks"]:
+            if check["feature"] in sub_features:
+                driven.setdefault(check["feature"], set()).add(check["sub_feature"])
+        for feature, subs in sorted(driven.items()):
+            if missing := sorted(sub_features[feature] - subs):
+                errors.append(
+                    f"verdict: pass needs a check for every sub-feature of {feature}, "
+                    f"but {', '.join(missing)} has none. Check it, or report a gap."
+                )
     for index, learning in enumerate(report["learnings"]):
         if learning["feature"] is not None and learning["feature"] not in sub_features:
             errors.append(f"learnings/{index}: unknown feature {learning['feature']!r}")
@@ -85,8 +96,20 @@ def verdict_errors(report: dict[str, Any]) -> list[str]:
     return []
 
 
+def strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return [text for item in items for text in strings(item)]
+
+
 def validate(report: Any, features_dir: Path) -> list[str]:
-    return schema_errors(report) or map_errors(report, features_dir) + verdict_errors(report)
+    if errors := schema_errors(report):
+        return errors
+    # The feedback job finds reports by the marker, so a pasted one would be read as the verdict.
+    if any(MARKER in text for text in strings(report)):
+        return [f"payload: remove {MARKER!r} from the report text"]
+    return map_errors(report, features_dir) + verdict_errors(report)
 
 
 def fenced(text: str) -> str:
@@ -118,7 +141,8 @@ def render(report: dict[str, Any], repo: str) -> str:
         lines += ["", "**Findings**", ""]
         for finding in report["findings"]:
             path = finding["path"]
-            line = finding["line"]
+            # JSON Schema's integer type also accepts 5.0.
+            line = int(finding["line"]) if finding["line"] else None
             anchor = f"#L{line}" if line else ""
             location = f"{path}:{line}" if line else path
             url = f"https://github.com/{repo}/blob/{head}/{path}{anchor}"
@@ -215,7 +239,11 @@ def main() -> int:
             command.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
 
-    report = json.loads(args.payload_path.read_text())
+    try:
+        report = json.loads(args.payload_path.read_text())
+    except ValueError as error:
+        sys.stderr.write(f"{args.payload_path}: invalid JSON: {error}\n")
+        return 1
     if errors := validate(report, args.features_dir):
         sys.stderr.writelines(f"{error}\n" for error in errors)
         return 1
@@ -227,7 +255,11 @@ def main() -> int:
         elif args.dry_run:
             # Like /review, look up the PR even in a dry run, so a wrong number or a moved head
             # shows up before the real post.
-            if warning := stale_head(report, args.repo, args.pr):
+            try:
+                warning = stale_head(report, args.repo, args.pr)
+            except subprocess.CalledProcessError as error:
+                warning = f"could not look up PR {args.pr} ({error})"
+            if warning:
                 sys.stderr.write(f"Warning: {warning}. Publishing would fail.\n")
             sys.stdout.write(body)
         else:

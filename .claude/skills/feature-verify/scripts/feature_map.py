@@ -230,6 +230,10 @@ def main() -> int:
         return 1 if errors else 0
 
     changed = args.paths or [line.strip() for line in sys.stdin if line.strip()]
+    if not changed:
+        # A failed git diff in the pipe also gives no input, which must not read as "no features".
+        sys.stderr.write("No changed paths given. Check the git diff command.\n")
+        return 1
     sys.stdout.write(json.dumps(match(args.features_dir, changed), indent=2) + "\n")
     return 0
 

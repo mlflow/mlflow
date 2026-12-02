@@ -1,7 +1,10 @@
 import importlib.util
+import io
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 
@@ -229,3 +232,12 @@ def test_match_warns_about_files_it_cannot_load(
     (features_dir / "broken.md").write_text("---\npaths: [unclosed\n---\n")
     feature_map.match(features_dir, ["mlflow/tracking/c.py"])
     assert "Warning: broken.md: missing or invalid YAML front matter" in capsys.readouterr().err
+
+
+def test_match_rejects_empty_input(
+    feature_map: ModuleType, features_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["feature_map.py", "--features-dir", str(features_dir), "match"]
+    with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stdin", io.StringIO("")):
+        assert feature_map.main() == 1
+    assert "No changed paths given" in capsys.readouterr().err

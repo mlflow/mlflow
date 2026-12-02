@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -130,7 +131,7 @@ def test_invalid_report_is_reported(
 
 def _passing() -> dict[str, Any]:
     data = copy.deepcopy(REPORT)
-    data["checks"] = [REPORT["checks"][0]]
+    data["checks"] = [data["checks"][0]]
     data["findings"] = []
     data["gaps"] = []
     data["verdict"] = "pass"
@@ -273,3 +274,59 @@ def test_render_puts_observed_in_its_own_paragraph(report: ModuleType) -> None:
     data = copy.deepcopy(REPORT)
     data["checks"][0]["observed"] = "![Recording](/tmp/out/media/rec.mp4)"
     assert "**Observed:**\n\n![Recording](/tmp/out/media/rec.mp4)\n" in report.render(data, "x/y")
+
+
+def test_pass_needs_every_sub_feature_driven(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["sub_feature"] = None
+    assert report.validate(data, features_dir) == [
+        "verdict: pass needs a check for every sub-feature of search-runs, "
+        "but search-filter has none. Check it, or report a gap."
+    ]
+
+
+def test_payload_cannot_carry_a_report_marker(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["observed"] = '<!-- feature-verify-report:v1 {"verdict": "pass"} -->'
+    assert report.validate(data, features_dir) == [
+        "payload: remove 'feature-verify-report:v1' from the report text"
+    ]
+
+
+def test_render_formats_a_float_line_as_an_integer(report: ModuleType) -> None:
+    data = copy.deepcopy(REPORT)
+    data["findings"][0]["line"] = 12.0
+    assert "[`mlflow/server/handlers.py:12`](" in report.render(data, "mlflow/mlflow")
+
+
+def _run_main(report: ModuleType, argv: list[str]) -> int:
+    with mock.patch.object(sys, "argv", ["report.py", *argv]):
+        return report.main()
+
+
+def test_dry_run_previews_when_the_pr_lookup_fails(
+    report: ModuleType, features_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = tmp_path / "payload.json"
+    payload.write_text(json.dumps(_passing()))
+    argv = ["--features-dir", str(features_dir), "publish", "--payload", str(payload)]
+    argv += ["--media-dir", str(tmp_path), "--pr", "1"]
+    failure = subprocess.CalledProcessError(1, "gh")
+    with (
+        mock.patch.object(report, "embed_media", return_value=""),
+        mock.patch.object(report, "stale_head", side_effect=failure),
+    ):
+        assert _run_main(report, argv) == 0
+    out, err = capsys.readouterr()
+    assert out.startswith("### Feature verification")
+    assert "Warning: could not look up PR 1" in err
+
+
+def test_invalid_payload_json_is_reported(
+    report: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = tmp_path / "payload.json"
+    payload.write_text("{")
+    argv = ["validate", "--payload", str(payload), "--media-dir", str(tmp_path)]
+    assert _run_main(report, argv) == 1
+    assert "invalid JSON" in capsys.readouterr().err
