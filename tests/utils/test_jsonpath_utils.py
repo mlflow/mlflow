@@ -75,6 +75,12 @@ def test_jsonpath_extract_values_with_backticks():
     assert jsonpath_extract_values(data, "metadata.regular_field") == ["value"]
 
 
+def test_jsonpath_extract_values_with_list_index():
+    data = {"data": {"spans": [{"name": "first"}, {"name": "second"}]}}
+
+    assert jsonpath_extract_values(data, "data.spans.1.name") == ["second"]
+
+
 def test_jsonpath_extract_values_empty_array():
     data = {"info": {"assessments": []}}
     values = jsonpath_extract_values(data, "info.assessments.*.feedback.value")
@@ -148,6 +154,48 @@ def test_filter_json_by_fields_nested_arrays():
     assert filtered == expected
 
 
+def test_filter_json_by_fields_wildcard_with_dotted_key():
+    data = {
+        "data": {
+            "spans": [
+                {
+                    "name": "root",
+                    "attributes": {
+                        "mlflow.spanInputs": '{"task": "test"}',
+                        "mlflow.spanOutputs": '{"answer": "done"}',
+                    },
+                }
+            ]
+        }
+    }
+
+    filtered = filter_json_by_fields(
+        data,
+        [
+            "data.spans.*.name",
+            "data.spans.*.attributes.`mlflow.spanInputs`",
+            "data.spans.*.attributes.`mlflow.spanOutputs`",
+        ],
+    )
+
+    assert filtered == data
+
+
+def test_filter_json_by_fields_list_index_with_dotted_key():
+    data = {
+        "data": {
+            "spans": [
+                {"attributes": {"mlflow.spanOutputs": "first"}},
+                {"attributes": {"mlflow.spanOutputs": "second"}},
+            ]
+        }
+    }
+
+    filtered = filter_json_by_fields(data, ["data.spans.1.attributes.`mlflow.spanOutputs`"])
+
+    assert filtered == {"data": {"spans": [{}, {"attributes": {"mlflow.spanOutputs": "second"}}]}}
+
+
 def test_filter_json_by_fields_missing_paths():
     data = {"info": {"trace_id": "tr-123"}}
     filtered = filter_json_by_fields(data, ["info.nonexistent", "missing.path"])
@@ -180,6 +228,12 @@ def test_validate_field_paths_valid():
     data = {"info": {"trace_id": "tr-123", "assessments": [{"feedback": {"value": 0.8}}]}}
     # Should not raise any exception
     validate_field_paths(["info.trace_id", "info.assessments.*.feedback.value"], data)
+
+
+def test_validate_field_paths_with_list_index_and_dotted_key():
+    data = {"data": {"spans": [{"attributes": {"mlflow.spanOutputs": "done"}}]}}
+
+    validate_field_paths(["data.spans.0.attributes.`mlflow.spanOutputs`"], data)
 
 
 def test_validate_field_paths_invalid():

@@ -115,6 +115,8 @@ def jsonpath_extract_values(obj: dict[str, Any], path: str) -> list[Any]:
             # Regular key
             if isinstance(current, dict) and part in current:
                 return traverse(current[part], rest)
+            elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
+                return traverse(current[int(part)], rest)
             else:
                 return []
 
@@ -160,6 +162,13 @@ def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[str]:
     """Find all actual paths in data that match a wildcard pattern."""
     parts = split_path_respecting_backticks(wildcard_path)
 
+    def append_path(current_path: str, part: str) -> str:
+        # Preserve dotted dictionary keys as a single path segment. Without
+        # backticks, a key such as "mlflow.spanOutputs" is split into two
+        # segments when the expanded path is read back.
+        escaped_part = f"`{part}`" if "." in part else part
+        return f"{current_path}.{escaped_part}"
+
     def find_paths(current_data, current_parts, current_path=""):
         if not current_parts:
             return [current_path.lstrip(".")]
@@ -171,7 +180,7 @@ def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[str]:
             paths = []
             if isinstance(current_data, dict):
                 for key in current_data.keys():
-                    new_path = f"{current_path}.{key}"
+                    new_path = append_path(current_path, key)
                     paths.extend(find_paths(current_data[key], remaining, new_path))
             elif isinstance(current_data, list):
                 for i, item in enumerate(current_data):
@@ -180,8 +189,11 @@ def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[str]:
             return paths
         else:
             if isinstance(current_data, dict) and part in current_data:
-                new_path = f"{current_path}.{part}"
+                new_path = append_path(current_path, part)
                 return find_paths(current_data[part], remaining, new_path)
+            if isinstance(current_data, list) and part.isdigit() and int(part) < len(current_data):
+                new_path = f"{current_path}.{part}"
+                return find_paths(current_data[int(part)], remaining, new_path)
             return []
 
     return find_paths(data, parts)
