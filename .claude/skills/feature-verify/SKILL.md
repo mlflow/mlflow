@@ -22,7 +22,8 @@ base=$(git merge-base HEAD origin/master)
   uv run .claude/skills/feature-verify/scripts/feature_map.py match
 ```
 
-Read the map's README and every matched feature file. For each path under `unmapped` that a user
+`match` prints feature ids. Read the map's README and each matched feature's
+`features/<id>.md`. For each path under `unmapped` that a user
 can reach, find its entry points in the code, plan checks for it, and record an `unmapped`
 learning. Also plan checks for the behavior the change itself adds or fixes. When nothing
 matches, those checks are the whole run.

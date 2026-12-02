@@ -226,7 +226,7 @@ def test_match_splits_mapped_and_unmapped_paths(
 ) -> None:
     changed = ["mlflow/server/js/src/a.tsx", "mlflow/server/js/srcx/b.tsx", "mlflow/tracking/c.py"]
     assert feature_map.match(features_dir, changed) == {
-        "features": [str(features_dir / "search-runs.md")],
+        "features": ["search-runs"],
         "unmapped": ["mlflow/server/js/srcx/b.tsx", "mlflow/tracking/c.py"],
     }
 

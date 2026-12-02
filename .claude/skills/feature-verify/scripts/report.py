@@ -76,8 +76,8 @@ def map_errors(report: dict[str, Any], features_dir: Path) -> list[str]:
             feature: set() for feature in report["matched_features"] if feature in sub_features
         }
         for check in report["checks"]:
-            if check["feature"] in sub_features:
-                driven.setdefault(check["feature"], set()).add(check["sub_feature"])
+            if check["feature"] in driven:
+                driven[check["feature"]].add(check["sub_feature"])
         for feature, subs in sorted(driven.items()):
             if missing := sorted(sub_features[feature] - subs):
                 errors.append(
@@ -114,9 +114,10 @@ def strings(value: Any) -> list[str]:
 def validate(report: Any, features_dir: Path) -> list[str]:
     if errors := schema_errors(report):
         return errors
-    # The feedback job finds reports by the marker, so a pasted one would be read as the verdict.
-    if any(MARKER in text for text in strings(report)):
-        return [f"payload: remove {MARKER!r} from the report text"]
+    # The feedback job reads the first marker, and a pasted <details> tag breaks the Evidence block.
+    for fragment in (MARKER, "<details", "</details"):
+        if any(fragment in text for text in strings(report)):
+            return [f"payload: remove {fragment!r} from the report text"]
     return map_errors(report, features_dir) + verdict_errors(report)
 
 

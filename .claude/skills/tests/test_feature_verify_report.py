@@ -349,3 +349,20 @@ def test_pass_needs_a_check_for_every_matched_feature(
 def test_unknown_matched_feature_is_reported(report: ModuleType, features_dir: Path) -> None:
     data = {**_passing(), "matched_features": ["missing"]}
     assert report.validate(data, features_dir) == ["matched_features: unknown feature 'missing'"]
+
+
+def test_payload_cannot_carry_details_tags(report: ModuleType, features_dir: Path) -> None:
+    data = _passing()
+    data["checks"][0]["observed"] = "ok</details>\n\n# injected"
+    assert report.validate(data, features_dir) == [
+        "payload: remove '</details' from the report text"
+    ]
+
+
+def test_pass_ignores_unmatched_features_named_by_checks(
+    report: ModuleType, features_dir: Path
+) -> None:
+    data = _passing()
+    data["matched_features"] = []
+    data["checks"][0] = {**data["checks"][0], "sub_feature": None}
+    assert report.validate(data, features_dir) == []
