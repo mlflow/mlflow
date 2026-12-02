@@ -135,8 +135,10 @@ jq -r 'select(.type == "item.completed").item | .command // .text' \
   "$tmp_dir/work/codex/events.jsonl" | tail -n 5
 ```
 
-Treat its report like any other finder's. If it exits nonzero, its last events give the
-error. Rerun it once, then continue without it.
+Its report is a finder report, so wait for it before planning the checks. Number its
+candidates, and in your final message give each one's outcome: reported, merged into another
+finding, or ruled out, with the check or source line that rules it out. If Codex exits
+nonzero, its last events give the error. Rerun it once, then continue without it.
 
 ## 3. Plan the checks
 
