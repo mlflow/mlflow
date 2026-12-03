@@ -530,22 +530,23 @@ def _build_endpoint_config(
 
         auth_config = model_config.auth_config or {}
         auth_mode = auth_config.get(_AuthConfigKey.AUTH_MODE, "pat_token")
-        config_kwargs = {}
-        if api_base := auth_config.get(_AuthConfigKey.API_BASE):
-            config_kwargs["host"] = api_base
+        config_kwargs = {"host": auth_config.get(_AuthConfigKey.API_BASE)}
         if auth_mode == "oauth_m2m":
             config_kwargs["client_id"] = auth_config.get("client_id")
             config_kwargs["client_secret"] = model_config.secret_value.get("client_secret")
         else:
             config_kwargs["token"] = model_config.secret_value.get(_AuthConfigKey.API_KEY)
-        # The Databricks SDK fills any credential that is not passed from the server's own
-        # environment or ~/.databrickscfg, and would send it to the secret's `api_base`.
-        if missing := [name for name, value in config_kwargs.items() if not value]:
+        # The Databricks SDK fills any host or credential that is not passed from the server's
+        # own environment or ~/.databrickscfg, so the secret must carry all of them.
+        stored_names = {"host": _AuthConfigKey.API_BASE, "token": _AuthConfigKey.API_KEY}
+        if missing := [
+            stored_names.get(name, name) for name, value in config_kwargs.items() if not value
+        ]:
             raise MlflowException.invalid_parameter_value(
                 f"The Databricks secret for endpoint '{endpoint_name}' is missing "
                 f"{', '.join(map(repr, missing))} for auth mode '{auth_mode}'. Store the "
-                "credential in the secret: the gateway does not fall back to the server's "
-                "Databricks credentials."
+                "workspace URL and credential in the secret: the gateway does not fall back "
+                "to the server's Databricks configuration."
             )
         provider_config = DatabricksConfig(**config_kwargs)
         model_config.provider = Provider.DATABRICKS

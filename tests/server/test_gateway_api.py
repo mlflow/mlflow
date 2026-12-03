@@ -964,8 +964,9 @@ def test_create_provider_from_endpoint_name_databricks_normalizes_base_url(
 @pytest.mark.parametrize(
     ("secret_value", "auth_config", "missing"),
     [
-        ({"note": "x"}, {}, "'token'"),
-        ({"api_key": ""}, {}, "'token'"),
+        ({"note": "x"}, {}, "'api_key'"),
+        ({"api_key": ""}, {}, "'api_key'"),
+        ({"api_key": "secret-token"}, {"api_base": None}, "'api_base'"),
         ({}, {"auth_mode": "oauth_m2m", "client_id": "my-client"}, "'client_secret'"),
         ({"client_secret": "my-secret"}, {"auth_mode": "oauth_m2m"}, "'client_id'"),
     ],
@@ -976,6 +977,7 @@ def test_create_provider_from_endpoint_name_databricks_requires_stored_credentia
     monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
     monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
     monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
+    monkeypatch.setenv("DATABRICKS_HOST", "https://server-host.example.com")
     secret = store.create_gateway_secret(
         secret_name="databricks-key",
         secret_value=secret_value,
