@@ -8,6 +8,7 @@ from click.testing import CliRunner
 from mlflow.cli.traces import commands
 from mlflow.entities import (
     AssessmentSourceType,
+    Expectation,
     MlflowExperimentLocation,
     Trace,
     TraceData,
@@ -69,6 +70,35 @@ def test_get_command_params():
     param_names = [p.name for p in get_cmd.params]
     assert "trace_id" in param_names
     assert "extract_fields" in param_names
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "exit_code", "updated_values"),
+    [
+        ("--value", "Lyon", 0, ["Lyon"]),
+        ("--rationale", "x", 2, []),
+    ],
+)
+def test_update_assessment_on_expectation(runner, option, value, exit_code, updated_values):
+    expectation = Expectation(name="answer", value="Paris")
+
+    with (
+        mock.patch(
+            "mlflow.cli.traces.TracingClient.get_assessment", return_value=expectation
+        ) as mock_get,
+        mock.patch("mlflow.cli.traces.TracingClient.update_assessment") as mock_update,
+    ):
+        result = runner.invoke(
+            commands,
+            ["update-assessment", "--trace-id", "tr-1", "--assessment-id", "a-1", option, value],
+        )
+
+    assert result.exit_code == exit_code
+    mock_get.assert_called_once_with("tr-1", "a-1")
+    assert mock_update.call_count == len(updated_values)
+    updated = [c.args[2] for c in mock_update.call_args_list]
+    assert all(isinstance(assessment, Expectation) for assessment in updated)
+    assert [assessment.value for assessment in updated] == updated_values
 
 
 def test_assessment_source_type_choices():
