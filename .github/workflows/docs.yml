@@ -31,6 +31,9 @@ defaults:
     shell: bash
     working-directory: docs
 
+env:
+  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+
 permissions: {}
 cache-mode: none
 

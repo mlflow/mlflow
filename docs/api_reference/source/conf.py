@@ -291,9 +291,6 @@ latex_documents = [
     (master_doc, "MLflow.tex", "MLflow Documentation", "Databricks", "manual"),
 ]
 
-# DeepEval 2.x initializes Sentry when autodoc imports the scorer module.
-os.environ["DEEPEVAL_TELEMETRY_OPT_OUT"] = "YES"
-
 # Mock torch imports as per suggestion in
 # https://github.com/sphinx-doc/sphinx/issues/6521#issuecomment-505765893
 autodoc_mock_imports = [
