@@ -31,6 +31,7 @@ from mlflow.environment_variables import (
     _MLFLOW_TESTING,
     MLFLOW_ENABLE_ASYNC_TRACE_LOGGING,
     MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_ENV_ROOT,
     MLFLOW_TRACKING_URI,
     MLFLOW_WORKSPACE,
     MLFLOW_WORKSPACE_STORE_URI,
@@ -222,6 +223,16 @@ def pytest_configure(config: pytest.Config):
         config.addinivalue_line("filterwarnings", "error::sqlalchemy.exc.LegacyAPIWarning")
     except ImportError:
         pass
+
+    if worker := os.environ.get("PYTEST_XDIST_WORKER"):
+        # Workers share `$HOME`. Without separate directories, two workers would build the same
+        # virtualenv or conda environment at once, `clean_up_envs` would delete environments
+        # another worker is using, and conda's package cache can corrupt under concurrent use
+        # (https://github.com/conda/conda/issues/8870).
+        worker_root = Path.home() / ".mlflow" / "xdist" / worker
+        os.environ.setdefault(MLFLOW_ENV_ROOT.name, str(worker_root / "envs"))
+        os.environ.setdefault("CONDA_ENVS_PATH", str(worker_root / "conda_envs"))
+        os.environ.setdefault("CONDA_PKGS_DIRS", str(worker_root / "conda_pkgs"))
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -1095,6 +1106,11 @@ def clean_up_mlruns_directory(request):
     if "GITHUB_ACTIONS" not in os.environ:
         return
 
+    # Experiments other than Default keep artifacts under the shared `./mlruns`, so deleting it
+    # here would remove artifacts that other pytest-xdist workers are still using.
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+
     mlruns_dir = os.path.join(request.config.rootpath, "mlruns")
     if os.path.exists(mlruns_dir):
         shutil.rmtree(mlruns_dir, onerror=_log_rmtree_error)
@@ -1131,8 +1147,15 @@ def clean_up_envs():
             conda_info = json.loads(subprocess.check_output(["conda", "info", "--json"], text=True))
             root_prefix = conda_info["root_prefix"]
             regex = re.compile(r"mlflow-\w{32,}")
+            # `conda info` lists every environment conda knows of, including other xdist
+            # workers' ones (see `pytest_configure`), so a worker only removes its own.
+            own_envs_path = (
+                os.environ.get("CONDA_ENVS_PATH") if os.environ.get("PYTEST_XDIST_WORKER") else None
+            )
             for env in conda_info["envs"]:
                 if env == root_prefix:
+                    continue
+                if own_envs_path and not env.startswith(own_envs_path):
                     continue
                 if regex.fullmatch(os.path.basename(env)):
                     shutil.rmtree(env, ignore_errors=True)

@@ -60,6 +60,7 @@ from mlflow.types.utils import _infer_schema
 from mlflow.utils._spark_utils import modified_environ
 
 import tests
+from tests.helper_functions import get_safe_port
 
 prediction = [int(1), int(2), "class1", float(0.1), 0.2, True]
 types = [np.int32, int, str, np.float32, np.double, bool]
@@ -831,7 +832,7 @@ def test_spark_udf_embedded_model_server_killed_when_job_canceled(
 
     mlflow.sklearn.save_model(sklearn_model.model, model_path)
 
-    server_port = 51234
+    server_port = get_safe_port()
     timeout = 60
 
     @pandas_udf("int")
@@ -865,7 +866,8 @@ def test_spark_udf_embedded_model_server_killed_when_job_canceled(
 
     client = ScoringServerClient("127.0.0.1", server_port)
     try:
-        client.wait_server_ready(timeout=20)
+        # Startup can be slow while other pytest-xdist workers build environments.
+        client.wait_server_ready(timeout=60)
     finally:
         spark.sparkContext.cancelAllJobs()
         job_thread.join(timeout=60)
