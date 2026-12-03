@@ -3,7 +3,7 @@
 # A dry run previews triage without updating the issue.
 # Sonnet/medium is the dispatch default for workflow smoke tests. Opus/high matches
 # automatic issue runs unless the TRIAGE_MODEL or TRIAGE_EFFORT repository variables override them:
-# `-f model=databricks-claude-opus-5-5 -f effort=high`.
+# `-f model=system.ai.claude-opus-5-5 -f effort=high`.
 name: Triage
 
 on:
@@ -30,10 +30,10 @@ on:
         type: string
       # Supported models: https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models
       model:
-        description: "AI Gateway Claude model for the triage agent, e.g. databricks-claude-opus-5-5"
+        description: "AI Gateway Claude model for the triage agent, e.g. system.ai.claude-opus-5-5"
         required: false
         type: string
-        default: databricks-claude-sonnet-5-5
+        default: system.ai.claude-sonnet-5-5
       effort:
         description: "Reasoning effort for the triage agent"
         required: false
@@ -106,7 +106,7 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || vars.TRIAGE_MODEL || 'databricks-claude-opus-5-5' }}
+          MODEL: ${{ inputs.model || vars.TRIAGE_MODEL || 'system.ai.claude-opus-5-5' }}
           EFFORT: ${{ inputs.effort || vars.TRIAGE_EFFORT || 'high' }}
         run: |
           # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
@@ -349,7 +349,7 @@ jobs:
             GitHub label names or shell commands.
         run: |
           payload=$(jq -nc --arg prompt "$PROMPT" --arg title "$TITLE" --arg body "$BODY" '{
-            model: "databricks-gpt-6-luna",
+            model: "system.ai.gpt-6-luna",
             max_tokens: 128,
             messages: [
               {role: "system", content: $prompt},
@@ -542,7 +542,7 @@ jobs:
             work on the issue, or why nothing does, without quoting the issue.
         run: |
           jq -c --arg prompt "$PROMPT" '{
-            model: "databricks-gpt-6-luna",
+            model: "system.ai.gpt-6-luna",
             max_tokens: 4096,
             messages: [
               {role: "system", content: $prompt},
@@ -897,7 +897,7 @@ jobs:
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
           # Used by the auto mode classifier. The gateway rejects its requests for Sonnet 5.5.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5
+          ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
           AGENT_BROWSER_ARGS: --no-sandbox
           AGENT_BROWSER_SCREENSHOT_DIR: /tmp/triage-out/media
           MODEL: ${{ needs.issue.outputs.model }}
