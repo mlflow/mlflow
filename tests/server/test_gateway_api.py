@@ -1005,6 +1005,62 @@ def test_create_provider_from_endpoint_name_databricks_requires_stored_credentia
         _create_provider_from_endpoint_name(store, endpoint.name, EndpointType.LLM_V1_CHAT)
 
 
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config", "expected"),
+    [
+        (
+            {"api_key": "secret-token"},
+            {},
+            {"auth_type": "pat", "token": "secret-token", "client_id": None},
+        ),
+        (
+            {"client_secret": "my-secret"},
+            {"auth_mode": "oauth_m2m", "client_id": "my-client"},
+            {"auth_type": "oauth-m2m", "token": None, "client_id": "my-client"},
+        ),
+    ],
+)
+def test_create_provider_from_endpoint_name_databricks_pins_auth_type(
+    store: SqlAlchemyStore, monkeypatch, secret_value, auth_config, expected
+):
+    monkeypatch.setenv("DATABRICKS_AUTH_TYPE", "file-oidc")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    secret = store.create_gateway_secret(
+        secret_name="databricks-key",
+        secret_value=secret_value,
+        provider="databricks",
+        auth_config={"api_base": "https://other-host.example.com", **auth_config},
+    )
+    model_def = store.create_gateway_model_definition(
+        name="databricks-model",
+        secret_id=secret.secret_id,
+        provider="databricks",
+        model_name="databricks-dbrx-instruct",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="test-databricks-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT
+    )
+
+    config = provider.config.model.config
+    assert {key: getattr(config, key) for key in expected} == expected
+    if expected["auth_type"] == "pat":
+        # Building an OAuth M2M client fetches OIDC endpoints, so only check the PAT client
+        headers = provider._get_workspace_client().config.authenticate()
+        assert headers["Authorization"] == "Bearer secret-token"
+
+
 def test_api_key_not_read_from_file(store: SqlAlchemyStore, tmp_path: Path, monkeypatch):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     # Create a file whose path will be used as the "api_key" value

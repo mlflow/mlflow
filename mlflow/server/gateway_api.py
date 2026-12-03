@@ -548,6 +548,9 @@ def _build_endpoint_config(
                 "workspace URL and credential in the secret: the gateway does not fall back "
                 "to the server's Databricks configuration."
             )
+        # Pin the SDK to the secret's auth mode so server settings such as
+        # DATABRICKS_AUTH_TYPE can't swap in the server's identity for the stored credential.
+        config_kwargs["auth_type"] = "oauth-m2m" if auth_mode == "oauth_m2m" else "pat"
         provider_config = DatabricksConfig(**config_kwargs)
         model_config.provider = Provider.DATABRICKS
     elif normalize_provider_name(model_config.provider) == Provider.BEDROCK:
