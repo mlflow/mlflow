@@ -107,6 +107,25 @@ def _queues_only(function: Callable[_P, _R]) -> Callable[_P, _R]:
 # ---- Review questions ----
 
 
+def _question_titled(experiment_id: str, title: str, instead: str) -> ReviewQuestion | None:
+    # The server doesn't filter questions by title, and titles aren't unique, so match every
+    # page. Answers are saved under the exact title, so the match is exact and case-sensitive.
+    matches: list[ReviewQuestion] = []
+    page_token = None
+    while True:
+        page = list_review_questions(experiment_id, page_token=page_token)
+        matches += [q for q in page if q.title == title]
+        if not (page_token := page.token):
+            break
+    if len(matches) > 1:
+        ids = ", ".join(repr(q.question_id) for q in matches)
+        raise MlflowException.invalid_parameter_value(
+            f"{len(matches)} review questions in experiment {experiment_id!r} have the title "
+            f"{title!r}: {ids}. {instead}"
+        )
+    return matches[0] if matches else None
+
+
 @experimental(version="3.17.1")
 def create_review_question(
     experiment_id: str,
@@ -117,9 +136,26 @@ def create_review_question(
     instruction: str | None = None,
     enable_comment: bool | None = None,
     is_default: bool | None = None,
+    overwrite: bool = False,
 ) -> ReviewQuestion:
     """
     Create a review question in an experiment.
+
+    Question titles aren't unique, so by default this always creates a new question. With
+    ``overwrite=True``, as with :py:func:`mlflow.genai.label_schemas.create_label_schema`, a
+    question with exactly this title is updated instead, and a new one is created only if there
+    is none. The question keeps its ID, its position and the queues it's pinned to, and ends up
+    as this call would create it: ``instruction`` and ``enable_comment`` are reset when they
+    aren't passed. Its ``type`` can't change. If several questions have the title, this raises
+    and lists them; update the one you mean with :py:func:`update_review_question`.
+
+    .. code-block:: python
+
+        from mlflow.genai.databricks.review_queues import InputText, create_review_question
+
+        create_review_question(
+            "123", title="Expected answer", type="EXPECTATION", input=InputText(), overwrite=True
+        )
 
     Args:
         experiment_id: The experiment that owns the question.
@@ -128,14 +164,39 @@ def create_review_question(
         input: The answer input, e.g. ``InputCategorical(options=["yes", "no"])``.
         instruction: Longer guidance shown alongside the question.
         enable_comment: Whether reviewers may add a free-text comment.
-        is_default: Whether this is the experiment's default question.
+        is_default: Whether this is the experiment's default question. The server picks the
+            experiment's default question itself, so it ignores this when creating a question,
+            and an update with ``overwrite=True`` doesn't send it.
+        overwrite: Whether to update the question with exactly this title, if there is one,
+            instead of creating another. Defaults to ``False``.
 
     Returns:
-        The created :py:class:`ReviewQuestion`.
+        The created or updated :py:class:`ReviewQuestion`.
     """
+    question_type = QuestionType(type)
+    if overwrite and (
+        existing := _question_titled(
+            experiment_id,
+            title,
+            "Update the one you mean with `update_review_question`.",
+        )
+    ):
+        if existing.type is not None and existing.type != question_type:
+            raise MlflowException.invalid_parameter_value(
+                f"Review question {existing.question_id!r}, titled {title!r}, has type "
+                f"{existing.type.value}, and a question's type can't change. Delete it with "
+                "`delete_review_question` and create it again, or use another title."
+            )
+        return update_review_question(
+            experiment_id,
+            existing.question_id,
+            instruction=instruction or "",
+            input=input,
+            enable_comment=bool(enable_comment),
+        )
     body = {
         "title": title,
-        "type": QuestionType(type).value,
+        "type": question_type.value,
         input._FIELD: input.to_dict(),
     }
     for key, value in {
@@ -149,18 +210,51 @@ def create_review_question(
     return ReviewQuestion.from_dict(resp)
 
 
+@overload
+def get_review_question(experiment_id: str, question_id: str) -> ReviewQuestion: ...
+
+
+@overload
+def get_review_question(experiment_id: str, *, title: str) -> ReviewQuestion: ...
+
+
 @experimental(version="3.17.1")
-def get_review_question(experiment_id: str, question_id: str) -> ReviewQuestion:
+def get_review_question(
+    experiment_id: str, question_id: str | None = None, *, title: str | None = None
+) -> ReviewQuestion:
     """
-    Get a review question by ID.
+    Get a review question by ID, or by its title, as
+    :py:func:`mlflow.genai.label_schemas.get_label_schema` gets a label schema by name.
+
+    Question titles aren't unique, so ``title`` must match exactly one question's title. The
+    match is case-sensitive, because answers are saved under the exact title. To delete a
+    question by title, pass the ID this returns to :py:func:`delete_review_question`.
+
+    .. code-block:: python
+
+        from mlflow.genai.databricks.review_queues import get_review_question
+
+        question = get_review_question("123", title="Expected answer")
 
     Args:
         experiment_id: The experiment that owns the question.
         question_id: The question to get.
+        title: The title of the question to get, in place of ``question_id``.
 
     Returns:
         The :py:class:`ReviewQuestion`.
     """
+    if question_id is not None and title is not None:
+        raise MlflowException.invalid_parameter_value("Pass `question_id` or `title`, not both.")
+    if title is not None:
+        if question := _question_titled(experiment_id, title, "Pass its `question_id` instead."):
+            return question
+        raise MlflowException(
+            f"No review question titled {title!r} was found in experiment {experiment_id!r}.",
+            error_code=RESOURCE_DOES_NOT_EXIST,
+        )
+    if question_id is None:
+        raise MlflowException.invalid_parameter_value("Pass `question_id` or `title`.")
     return ReviewQuestion.from_dict(_client.call("GET", _question(experiment_id, question_id)))
 
 

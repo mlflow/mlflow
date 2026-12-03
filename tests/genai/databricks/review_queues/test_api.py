@@ -135,6 +135,131 @@ def test_get_review_question():
     assert question.question_id == "q1"
 
 
+def _question(question_id, title, type="FEEDBACK"):
+    return {
+        "name": f"experiments/1/reviewQuestions/{question_id}",
+        "title": title,
+        "type": type,
+        "text": {},
+    }
+
+
+def _questions_pages(*pages):
+    # Each page is answered in turn; every page but the last links to the next.
+    responses = {
+        None if i == 0 else f"tok{i}": {
+            "review_questions": page,
+            **({"next_page_token": f"tok{i + 1}"} if i + 1 < len(pages) else {}),
+        }
+        for i, page in enumerate(pages)
+    }
+    return lambda method, path, *, params=None, json=None: responses[params["page_token"]]
+
+
+def test_get_review_question_by_title_pages_and_matches_exactly():
+    pages = _questions_pages(
+        [_question("q1", "correct?"), _question("q2", "Correct? ")],
+        [_question("q3", "Correct?")],
+    )
+    with mock.patch(_CALL, side_effect=pages) as mock_call:
+        question = get_review_question("1", title="Correct?")
+    assert question.question_id == "q3"
+    assert [c.kwargs["params"]["page_token"] for c in mock_call.call_args_list] == [None, "tok1"]
+    assert {c.args[:2] for c in mock_call.call_args_list} == {
+        ("GET", "experiments/1/reviewQuestions")
+    }
+
+
+def test_get_review_question_by_title_not_found():
+    with mock.patch(_CALL, side_effect=_questions_pages([_question("q1", "Other")])):
+        with pytest.raises(MlflowException, match="No review question titled 'Correct\\?'") as e:
+            get_review_question("1", title="Correct?")
+    assert e.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
+def test_get_review_question_by_title_with_several_matches():
+    pages = _questions_pages([_question("q1", "Correct?")], [_question("q2", "Correct?")])
+    with mock.patch(_CALL, side_effect=pages):
+        with pytest.raises(MlflowException, match="2 review questions") as e:
+            get_review_question("1", title="Correct?")
+    assert "'q1', 'q2'. Pass its `question_id` instead." in e.value.message
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "match"),
+    [
+        (("q1",), {"title": "Correct?"}, "not both"),
+        ((), {}, "Pass `question_id` or `title`.$"),
+    ],
+)
+def test_get_review_question_needs_one_of_id_and_title(args, kwargs, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match):
+            get_review_question("1", *args, **kwargs)
+    mock_call.assert_not_called()
+
+
+def test_create_review_question_overwrite_updates_the_question_with_that_title():
+    listed = {"review_questions": [_question("q1", "Other"), _question("q2", "Correct?")]}
+    with mock.patch(_CALL, side_effect=[listed, _question("q2", "Correct?")]) as mock_call:
+        question = create_review_question(
+            "1",
+            title="Correct?",
+            type="FEEDBACK",
+            input=InputCategorical(options=["yes", "no"]),
+            overwrite=True,
+        )
+    assert question.question_id == "q2"
+    # What isn't passed is reset, as a new question's would be; the type and title stay.
+    assert mock_call.call_args_list[-1] == mock.call(
+        "PATCH",
+        "experiments/1/reviewQuestions/q2",
+        json={
+            "name": "experiments/1/reviewQuestions/q2",
+            "instruction": "",
+            "categorical": {"options": ["yes", "no"], "multi_select": False},
+            "enable_comment": False,
+        },
+        params={"update_mask": "instruction,categorical,enable_comment"},
+    )
+    assert not any(c.args[0] == "POST" for c in mock_call.call_args_list)
+
+
+def test_create_review_question_overwrite_creates_when_no_question_has_that_title():
+    with mock.patch(_CALL) as mock_call:
+        mock_call.side_effect = [{"review_questions": [_question("q1", "Other")]}, _QUESTION]
+        question = create_review_question(
+            "1", title="Correct?", type="FEEDBACK", input=InputText(), overwrite=True
+        )
+    assert question.question_id == "q1"
+    assert mock_call.call_args_list[-1] == mock.call(
+        "POST",
+        "experiments/1/reviewQuestions",
+        json={"title": "Correct?", "type": "FEEDBACK", "text": {}},
+    )
+
+
+@pytest.mark.parametrize(
+    ("questions", "match"),
+    [
+        (
+            [_question("q1", "Correct?"), _question("q2", "Correct?")],
+            "'q1', 'q2'. Update the one you mean with `update_review_question`.",
+        ),
+        ([_question("q1", "Correct?", type="EXPECTATION")], "has type EXPECTATION"),
+    ],
+)
+def test_create_review_question_overwrite_changes_nothing_it_cant_update(questions, match):
+    with mock.patch(_CALL, return_value={"review_questions": questions}) as mock_call:
+        with pytest.raises(MlflowException, match=match) as e:
+            create_review_question(
+                "1", title="Correct?", type="FEEDBACK", input=InputText(), overwrite=True
+            )
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert [c.args[0] for c in mock_call.call_args_list] == ["GET"]
+
+
 def test_list_review_questions():
     resp = {"review_questions": [_QUESTION], "next_page_token": "tok2"}
     with mock.patch(_CALL, return_value=resp) as mock_call:
