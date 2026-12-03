@@ -186,7 +186,11 @@ jobs:
       # ************************************************************************
       # API Reference
       # ************************************************************************
-      - if: steps.diff.outputs.api == 'true'
+      - name: Build API reference
+        if: steps.diff.outputs.api == 'true'
+        env:
+          # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+          DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
         run: |
           uv sync --group docs --extra gateway
           uv pip install -r requirements/torch.txt
