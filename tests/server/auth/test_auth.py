@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,7 @@ from mlflow.protos.databricks_pb2 import (
     ErrorCode,
 )
 from mlflow.server import auth as auth_module
+from mlflow.server import handlers as handlers_module
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.assistant.delegation import mint_delegation_credential
 from mlflow.server.auth import (
@@ -72,11 +74,14 @@ from mlflow.server.mcp_server_api import (
     search_mcp_server_versions,
     search_mcp_servers,
 )
+from mlflow.store.entities import PagedList
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.model_registry.rest_store import RestStore
 from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
     ASSISTANT_DELEGATION_HEADER,
 )
 from mlflow.utils import workspace_context
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
 from mlflow.utils.os import is_windows
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
@@ -2245,6 +2250,613 @@ def test_create_model_version_camelcase_alias_requires_read_on_source(
         auth=(username2, password2),
     )
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_model_version_artifact_requires_source_within_recorded_root(
+    client: MlflowClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    username, password = create_user(client.tracking_uri)
+    with User(username, password, monkeypatch):
+        exp_id = client.create_experiment("mv-artifact-source-exp")
+        rm = client.create_registered_model("mv-artifact-source-model")
+    grant_role_permission(client.tracking_uri, username, "experiment", exp_id, "READ")
+
+    model_file = tmp_path / "MLmodel"
+    model_file.write_text("flavors: {}")
+    with User(username, password, monkeypatch):
+        run_id = client.create_run(exp_id).info.run_id
+        client.log_artifact(run_id, str(model_file), "model")
+        anchored = client.create_model_version(rm.name, f"runs:/{run_id}/model", run_id=run_id)
+        external = client.create_model_version(rm.name, "s3://external-bucket/model")
+
+    def get_artifact(version, **params):
+        return requests.get(
+            f"{client.tracking_uri}/model-versions/get-artifact",
+            params={"name": rm.name, "version": version, "path": "MLmodel", **params},
+            auth=(username, password),
+        )
+
+    response = get_artifact(anchored.version)
+    assert response.status_code == 200
+    assert response.text == "flavors: {}"
+    assert get_artifact(external.version).status_code == 403
+    assert get_artifact(external.version, presigned="true").status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_model_version_artifact_rejects_runs_source_linked_outside_run_root(
+    client: MlflowClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    username, password = create_user(client.tracking_uri)
+    with User(username, password, monkeypatch):
+        exp_id = client.create_experiment("mv-artifact-linked-exp")
+        rm = client.create_registered_model("mv-artifact-linked-model")
+    grant_role_permission(client.tracking_uri, username, "experiment", exp_id, "READ")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "MLmodel").write_text("outside the run root")
+    model_file = tmp_path / "MLmodel"
+    model_file.write_text("flavors: {}")
+    with User(username, password, monkeypatch):
+        run = client.create_run(exp_id)
+        run_id = run.info.run_id
+        client.log_artifact(run_id, str(model_file), "model")
+        run_root = Path(local_file_uri_to_path(run.info.artifact_uri))
+        (run_root / "linked").symlink_to(outside, target_is_directory=True)
+        inside = client.create_model_version(rm.name, f"runs:/{run_id}/model", run_id=run_id)
+        linked = client.create_model_version(rm.name, f"runs:/{run_id}/linked", run_id=run_id)
+
+    def get_artifact(model_version):
+        return requests.get(
+            f"{client.tracking_uri}/model-versions/get-artifact",
+            params={"name": rm.name, "version": model_version.version, "path": "MLmodel"},
+            auth=(username, password),
+        )
+
+    assert get_artifact(inside).status_code == 200
+    assert get_artifact(linked).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_model_version_artifact_from_logged_model_copies_and_direct_registrations(
+    client: MlflowClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    username, password = create_user(client.tracking_uri)
+    with User(username, password, monkeypatch):
+        exp_id = client.create_experiment("mv-artifact-logged-model-exp")
+        rm = client.create_registered_model("mv-artifact-logged-model")
+        client.create_registered_model("mv-artifact-logged-model-copy")
+    grant_role_permission(client.tracking_uri, username, "experiment", exp_id, "READ")
+
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "MLmodel").write_text("flavors: {}")
+    with User(username, password, monkeypatch):
+        run_id = client.create_run(exp_id).info.run_id
+        logged_model = client.create_logged_model(exp_id, source_run_id=run_id)
+        client.log_model_artifacts(logged_model.model_id, str(model_dir))
+        original = client.create_model_version(
+            rm.name,
+            f"models:/{logged_model.model_id}",
+            run_id=run_id,
+            model_id=logged_model.model_id,
+        )
+        copy = client.copy_model_version(
+            f"models:/{rm.name}/{original.version}", "mv-artifact-logged-model-copy"
+        )
+        direct = client.create_model_version(
+            rm.name, logged_model.artifact_location, model_id=logged_model.model_id
+        )
+
+    def get_artifact(model_version, auth=(username, password)):
+        return requests.get(
+            f"{client.tracking_uri}/model-versions/get-artifact",
+            params={
+                "name": model_version.name,
+                "version": model_version.version,
+                "path": "MLmodel",
+            },
+            auth=auth,
+        )
+
+    # The copy and the direct registration record only the model's source run, and the run
+    # produced the logged model in its own experiment, which this user can read.
+    for model_version in [original, copy, direct]:
+        response = get_artifact(model_version)
+        assert response.status_code == 200
+        assert response.text == "flavors: {}"
+
+    # Readers of both registered models: one can read the experiment but is denied its logged
+    # models, the other has no grant on the experiment. The run doesn't vouch for a model they
+    # can't read, so only the version that records the model is served to them.
+    denied = create_user(client.tracking_uri)
+    unrelated = create_user(client.tracking_uri)
+    for reader, _ in (denied, unrelated):
+        for name in (rm.name, copy.name):
+            grant_role_permission(client.tracking_uri, reader, "registered_model", name, "READ")
+    grant_role_permission(client.tracking_uri, denied[0], "experiment", exp_id, "READ")
+    grant_role_permission(client.tracking_uri, denied[0], "logged_model", "*", "DENY")
+    for reader in (denied, unrelated):
+        assert get_artifact(original, reader).status_code == 200
+        assert get_artifact(copy, reader).status_code == 403
+        assert get_artifact(direct, reader).status_code == 403
+
+    with User(username, password, monkeypatch):
+        client.delete_logged_model(logged_model.model_id)
+
+    # The original records the model, which keeps its location once soft-deleted. The others find
+    # it by searching the run's logged models, which leaves out deleted ones.
+    assert get_artifact(original).status_code == 200
+    assert get_artifact(copy).status_code == 403
+    assert get_artifact(direct).status_code == 403
+
+
+_RUN_ROOT = "s3://bucket/1/run-1/artifacts"
+_MODEL_ROOT = "s3://bucket/1/models/m-1/artifacts"
+_B2_RUN_ROOT = "b2://bucket@s3.us-west-004.backblazeb2.com/1/run-1/artifacts"
+
+
+def _check_model_version_artifact_source_root(
+    monkeypatch,
+    source,
+    run_id,
+    download_uri,
+    run_root,
+    model_id=None,
+    referenced=None,
+    presigned=False,
+    run_model_roots=(),
+    unreadable_model_ids=(),
+):
+    model_version = SimpleNamespace(source=source, run_id=run_id, model_id=model_id)
+    versions = {("model", "1"): model_version}
+    if referenced is not None:
+        versions[("other-model", "1")] = referenced
+
+    def get_model_version_and_download_uri(name, version):
+        if (name, version) not in versions:
+            raise MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST)
+        return versions[(name, version)], download_uri
+
+    registry_store = mock.Mock()
+    registry_store._get_model_version_and_download_uri.side_effect = (
+        get_model_version_and_download_uri
+    )
+    tracking_store = mock.Mock()
+    tracking_store.get_run.return_value = SimpleNamespace(
+        info=SimpleNamespace(run_id=run_id, experiment_id="1", artifact_uri=run_root)
+    )
+    tracking_store.get_logged_model.return_value = SimpleNamespace(artifact_location=_MODEL_ROOT)
+    tracking_store.search_logged_models.return_value = PagedList(
+        [
+            SimpleNamespace(model_id=f"m-run-{i}", artifact_location=root)
+            for i, root in enumerate(run_model_roots)
+        ],
+        None,
+    )
+    authorize_logged_model = mock.Mock(
+        side_effect=lambda model_id, action: model_id not in unreadable_model_ids
+    )
+    monkeypatch.setattr(auth_module, "_authorize_logged_model_id", authorize_logged_model)
+    monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
+    monkeypatch.setattr(auth_module, "_get_tracking_store", lambda: tracking_store)
+
+    artifact_uri = auth_module._model_version_artifact_uri_within_source_root(
+        "model", "1", presigned=presigned
+    )
+
+    # Lineage and location come from one registry read, so they describe the same version.
+    registry_store._get_model_version_and_download_uri.assert_called_once_with("model", "1")
+    registry_store.get_model_version.assert_not_called()
+    registry_store.get_model_version_download_uri.assert_not_called()
+    if download_uri.startswith("runs:"):
+        # A `runs:/` URI comes back resolved against the run's root, which is what gets served.
+        source_path = download_uri.removeprefix(f"runs:/{run_id}").lstrip("/")
+        if presigned:
+            source_path = urllib.parse.unquote(urllib.parse.unquote(source_path))
+        assert artifact_uri in (f"{run_root}/{source_path}".rstrip("/"), None)
+        tracking_store.get_logged_model.assert_not_called()
+    else:
+        assert artifact_uri in (download_uri, None)
+    # The stores return the same root for any ID, so only looking up the recorded IDs proves the
+    # check is bound to the version's own lineage.
+    recorded_model_id = model_id or (
+        source.removeprefix("models:/") if source.startswith("models:/m-") else None
+    )
+    for call in tracking_store.get_run.call_args_list:
+        assert call == mock.call(run_id)
+    for call in tracking_store.get_logged_model.call_args_list:
+        assert call == mock.call(recorded_model_id, allow_deleted=True)
+    # Only logged models in the run's own experiment that name the run as their source count.
+    for call in tracking_store.search_logged_models.call_args_list:
+        assert call == mock.call(
+            experiment_ids=["1"], filter_string=f"source_run_id = '{run_id}'", page_token=None
+        )
+    return artifact_uri is not None
+
+
+@pytest.mark.parametrize(
+    ("source", "run_id", "storage_location", "expected"),
+    [
+        ("runs:/run-1/model", "run-1", None, True),
+        ("runs:/run-2/model", "run-1", None, False),
+        ("runs:/run-1/model", None, None, False),
+        ("runs:/run-1/../../run-2/model", "run-1", None, False),
+        (f"{_RUN_ROOT}/model", "run-1", None, True),
+        (f"{_RUN_ROOT}/../../run-2/artifacts", "run-1", None, False),
+        ("s3://bucket/1/run-2/artifacts/model", "run-1", None, False),
+        ("s3://other-bucket/model", None, None, False),
+        ("gs://other-bucket/model", "run-1", None, False),
+        ("models:/m-1", "run-1", _MODEL_ROOT, True),
+        ("models:/m-1", None, "s3://other-bucket/model", False),
+        ("models:/other-model/1", "run-1", f"{_RUN_ROOT}/model", True),
+        ("models:/other-model/1", None, "s3://other-bucket/model", False),
+        ("runs:/run-1/%2e%2e/%2e%2e/run-2/model", "run-1", None, False),
+        ("runs:/run-1/%252e%252e/%252e%252e/run-2/model", "run-1", None, False),
+        ("runs://host/run-1/model", "run-1", None, False),
+        (f"{_RUN_ROOT}/%2e%2e/%2e%2e/run-2/artifacts", "run-1", None, False),
+        (f"{_RUN_ROOT}/%252e%252e/%252e%252e/run-2/artifacts", "run-1", None, False),
+        (f"{_RUN_ROOT}-evil/model", "run-1", None, False),
+        (f"{_MODEL_ROOT}-evil/model", None, None, False),
+        ("s3://bucket/%31/run-1/artifacts/model", "run-1", None, False),
+        ("s3://bucket/1//run-1/artifacts/model", "run-1", None, False),
+        ("s3://bucket//1/run-1/artifacts/model", "run-1", None, False),
+        ("s3://bucket/1/run-1/%61rtifacts/model", "run-1", None, False),
+    ],
+)
+def test_model_version_artifact_source_root_check(
+    monkeypatch, source, run_id, storage_location, expected
+):
+    result = _check_model_version_artifact_source_root(
+        monkeypatch, source, run_id, storage_location or source, _RUN_ROOT
+    )
+    assert result is expected
+
+
+@pytest.mark.parametrize(
+    ("source", "presigned", "expected_location"),
+    [
+        # The byte stream reads the path as written, and signing decodes it, as both always have.
+        ("runs:/run-1/my%20model", False, f"{_RUN_ROOT}/my%20model"),
+        ("runs:/run-1/my%20model", True, f"{_RUN_ROOT}/my model"),
+        ("runs:/run-1/my%2520model", True, f"{_RUN_ROOT}/my model"),
+        ("runs:/run-1/my model", False, f"{_RUN_ROOT}/my model"),
+        ("runs:/run-1/my model", True, f"{_RUN_ROOT}/my model"),
+    ],
+)
+def test_model_version_artifact_source_root_check_decodes_runs_path_for_presigned(
+    monkeypatch, source, presigned, expected_location
+):
+    assert _check_model_version_artifact_source_root(
+        monkeypatch, source, "run-1", source, _RUN_ROOT, presigned=presigned
+    )
+    artifact_uri = auth_module._model_version_artifact_uri_within_source_root(
+        "model", "1", presigned=presigned
+    )
+    assert artifact_uri == expected_location
+
+
+def test_model_version_artifact_source_root_check_refuses_store_without_single_read(
+    monkeypatch, caplog
+):
+    # The REST store has no single-record read, so the check refuses rather than pairing two
+    # separate lookups that a rename in between could make describe different versions.
+    registry_store = RestStore(lambda: None)
+    monkeypatch.setattr(registry_store, "get_model_version", mock.Mock())
+    monkeypatch.setattr(registry_store, "get_model_version_download_uri", mock.Mock())
+    monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
+    monkeypatch.setattr(auth_module, "_get_tracking_store", mock.Mock)
+    auth_module._warn_registry_store_reads_version_and_uri_separately.cache_clear()
+
+    with caplog.at_level(logging.WARNING, logger=auth_module.__name__):
+        for _ in range(2):
+            assert auth_module._model_version_artifact_uri_within_source_root("model", "1") is None
+
+    registry_store.get_model_version.assert_not_called()
+    registry_store.get_model_version_download_uri.assert_not_called()
+    warnings = [r for r in caplog.records if "single record" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "RestStore" in warnings[0].getMessage()
+
+
+_RUN_MODEL_ROOT = "s3://bucket/1/models/m-2/artifacts"
+
+
+@pytest.mark.parametrize(
+    ("download_uri", "run_model_roots", "unreadable_model_ids", "expected"),
+    [
+        # Registered directly from, or copied from a version of, a logged model of the run.
+        (f"{_RUN_MODEL_ROOT}/MLmodel", [_RUN_MODEL_ROOT], [], True),
+        (f"{_RUN_MODEL_ROOT}/MLmodel", [_MODEL_ROOT, _RUN_MODEL_ROOT], [], True),
+        # The run doesn't vouch for a model the caller can't read.
+        (f"{_RUN_MODEL_ROOT}/MLmodel", [_RUN_MODEL_ROOT], ["m-run-0"], False),
+        (f"{_RUN_MODEL_ROOT}/MLmodel", [_MODEL_ROOT, _RUN_MODEL_ROOT], ["m-run-0"], True),
+        (f"{_RUN_MODEL_ROOT}-evil/MLmodel", [_RUN_MODEL_ROOT], [], False),
+        (f"{_RUN_MODEL_ROOT}/MLmodel", [], [], False),
+        ("s3://other-bucket/model", [_RUN_MODEL_ROOT], [], False),
+    ],
+)
+def test_model_version_artifact_source_root_check_accepts_logged_models_of_recorded_run(
+    monkeypatch, download_uri, run_model_roots, unreadable_model_ids, expected
+):
+    source = "models:/other-model/1"
+    result = _check_model_version_artifact_source_root(
+        monkeypatch,
+        source,
+        "run-1",
+        download_uri,
+        _RUN_ROOT,
+        run_model_roots=run_model_roots,
+        unreadable_model_ids=unreadable_model_ids,
+    )
+    assert result is expected
+    auth_module._get_tracking_store().search_logged_models.assert_called_once()
+    # Only a model that holds the location is authorized, so others don't need to be readable.
+    containing = [
+        mock.call(f"m-run-{i}", "read")
+        for i, root in enumerate(run_model_roots)
+        if download_uri.startswith(f"{root}/")
+    ]
+    assert auth_module._authorize_logged_model_id.call_args_list == containing
+
+
+def test_model_version_artifact_source_root_check_pages_through_run_logged_models(monkeypatch):
+    _check_model_version_artifact_source_root(
+        monkeypatch, f"{_RUN_ROOT}/model", "run-1", f"{_RUN_ROOT}/model", _RUN_ROOT
+    )
+    tracking_store = auth_module._get_tracking_store()
+    tracking_store.search_logged_models.reset_mock()
+    tracking_store.search_logged_models.side_effect = [
+        PagedList([SimpleNamespace(model_id="m-1", artifact_location=_MODEL_ROOT)], "next"),
+        PagedList([SimpleNamespace(model_id="m-2", artifact_location=_RUN_MODEL_ROOT)], None),
+    ]
+    monkeypatch.setattr(
+        auth_module._get_model_registry_store(),
+        "_get_model_version_and_download_uri",
+        mock.Mock(
+            return_value=(
+                SimpleNamespace(source="models:/other-model/1", run_id="run-1", model_id=None),
+                f"{_RUN_MODEL_ROOT}/MLmodel",
+            )
+        ),
+    )
+
+    artifact_uri = auth_module._model_version_artifact_uri_within_source_root("model", "1")
+
+    assert artifact_uri == f"{_RUN_MODEL_ROOT}/MLmodel"
+    assert [c.kwargs["page_token"] for c in tracking_store.search_logged_models.call_args_list] == [
+        None,
+        "next",
+    ]
+
+
+def test_model_version_artifact_source_root_check_skips_search_within_run_root(monkeypatch):
+    assert _check_model_version_artifact_source_root(
+        monkeypatch, f"{_RUN_ROOT}/model", "run-1", f"{_RUN_ROOT}/model", _RUN_ROOT
+    )
+    auth_module._get_tracking_store().search_logged_models.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (f"{_MODEL_ROOT}/model", True),
+        (f"{_MODEL_ROOT}-evil/model", False),
+        ("s3://other-bucket/model", False),
+    ],
+)
+def test_model_version_artifact_source_root_check_uses_recorded_model_id(
+    monkeypatch, source, expected
+):
+    result = _check_model_version_artifact_source_root(
+        monkeypatch, source, None, source, _RUN_ROOT, model_id="m-1"
+    )
+    assert result is expected
+    auth_module._get_tracking_store().get_logged_model.assert_called_once_with(
+        "m-1", allow_deleted=True
+    )
+
+
+@pytest.mark.parametrize("download_uri", [f"{_RUN_ROOT}/model", f"{_MODEL_ROOT}/model"])
+def test_model_version_artifact_source_root_check_ignores_referenced_version(
+    monkeypatch, download_uri
+):
+    # `other-model/1` records a run and a logged model whose roots contain the copy's location, but
+    # that name may have been re-pointed since the copy was made, so its roots don't count.
+    referenced = SimpleNamespace(source="models:/m-1", run_id="run-1", model_id=None)
+    result = _check_model_version_artifact_source_root(
+        monkeypatch, "models:/other-model/1", None, download_uri, _RUN_ROOT, referenced=referenced
+    )
+    assert result is False
+    auth_module._get_tracking_store().get_run.assert_not_called()
+    auth_module._get_tracking_store().get_logged_model.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("uri", "root", "expected"),
+    [
+        (f"{_RUN_ROOT}/model", _RUN_ROOT, True),
+        (f"{_RUN_ROOT}/model", f"{_RUN_ROOT}/", True),
+        (_RUN_ROOT, _RUN_ROOT, True),
+        ("s3://bucket/%31/run-1/artifacts/model", _RUN_ROOT, False),
+        ("s3://bucket/1//run-1/artifacts/model", _RUN_ROOT, False),
+        ("gs://bucket/%31/run-1/artifacts/model", "gs://bucket/1/run-1/artifacts", False),
+        ("gs://bucket/1//run-1/artifacts/model", "gs://bucket/1/run-1/artifacts", False),
+        ("s3://other-bucket/1/run-1/artifacts/model", _RUN_ROOT, False),
+        ("gs://bucket/1/run-1/artifacts/model", _RUN_ROOT, False),
+        ("s3://bucket/model", "s3://bucket/", False),
+        ("s3://Bucket/1/run-1/artifacts/model", _RUN_ROOT, False),
+        (f"{_B2_RUN_ROOT}/model", _B2_RUN_ROOT, True),
+        # In `b2://<bucket>@<host>` the bucket is part of the authority, so it is compared exactly.
+        (f"{_B2_RUN_ROOT.replace('bucket@', 'Bucket@')}/model", _B2_RUN_ROOT, False),
+        (f"{_B2_RUN_ROOT.replace('bucket@', 'other@')}/model", _B2_RUN_ROOT, False),
+    ],
+)
+def test_is_uri_within_artifact_root_compares_buckets_and_keys_literally(uri, root, expected):
+    assert auth_module._is_uri_within_artifact_root(uri, root) is expected
+
+
+def test_model_version_artifact_handler_serves_authorized_uri(monkeypatch, tmp_path):
+    authorized_root = tmp_path / "authorized"
+    authorized_root.mkdir()
+    (authorized_root / "MLmodel").write_text("authorized")
+    registry_store = mock.Mock()
+    registry_store.get_model_version_download_uri.return_value = "s3://external-bucket/model"
+    monkeypatch.setattr(handlers_module, "_get_model_registry_store", lambda: registry_store)
+
+    with auth_module.app.test_request_context(
+        "/model-versions/get-artifact?name=model&version=1&path=MLmodel"
+    ):
+        # Simulates the version being swapped for an external one after authorization.
+        handlers_module._remember_authorized_model_version_artifact_uri(
+            "model", "1", str(authorized_root)
+        )
+        response = handlers_module.get_model_version_artifact_handler()
+        response.direct_passthrough = False
+        body = response.get_data(as_text=True)
+
+    assert body == "authorized"
+    registry_store.get_model_version_download_uri.assert_not_called()
+
+
+@pytest.mark.parametrize(("recorded_name", "recorded_version"), [("other", "1"), ("model", "2")])
+def test_model_version_artifact_handler_ignores_uri_recorded_for_other_version(
+    monkeypatch, tmp_path, recorded_name, recorded_version
+):
+    recorded_root = tmp_path / "recorded"
+    recorded_root.mkdir()
+    (recorded_root / "MLmodel").write_text("recorded")
+    store_root = tmp_path / "store"
+    store_root.mkdir()
+    (store_root / "MLmodel").write_text("store")
+    registry_store = mock.Mock()
+    registry_store.get_model_version_download_uri.return_value = str(store_root)
+    monkeypatch.setattr(handlers_module, "_get_model_registry_store", lambda: registry_store)
+
+    with auth_module.app.test_request_context(
+        "/model-versions/get-artifact?name=model&version=1&path=MLmodel"
+    ):
+        handlers_module._remember_authorized_model_version_artifact_uri(
+            recorded_name, recorded_version, str(recorded_root)
+        )
+        response = handlers_module.get_model_version_artifact_handler()
+        response.direct_passthrough = False
+        body = response.get_data(as_text=True)
+
+    assert body == "store"
+    registry_store.get_model_version_download_uri.assert_called_once_with("model", "1")
+
+
+def _mock_source_root_stores(monkeypatch, download_uri, failing_method, error):
+    registry_store = mock.Mock()
+    registry_store._get_model_version_and_download_uri.return_value = (
+        SimpleNamespace(source=download_uri, run_id="run-1", model_id="m-1"),
+        download_uri,
+    )
+    tracking_store = mock.Mock()
+    tracking_store.get_run.return_value = SimpleNamespace(
+        info=SimpleNamespace(run_id="run-1", experiment_id="1", artifact_uri=_RUN_ROOT)
+    )
+    tracking_store.get_logged_model.return_value = SimpleNamespace(artifact_location=_MODEL_ROOT)
+    tracking_store.search_logged_models.return_value = PagedList([], None)
+    store = (
+        registry_store
+        if failing_method == "_get_model_version_and_download_uri"
+        else tracking_store
+    )
+    failing = getattr(store, failing_method)
+    failing.side_effect = error
+    monkeypatch.setattr(auth_module, "_get_model_registry_store", lambda: registry_store)
+    monkeypatch.setattr(auth_module, "_get_tracking_store", lambda: tracking_store)
+    return failing
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("_get_model_version_and_download_uri", False),
+        ("get_run", True),
+        ("get_logged_model", False),
+    ],
+)
+def test_model_version_artifact_source_root_check_missing_resource(monkeypatch, method, expected):
+    failing = _mock_source_root_stores(
+        monkeypatch,
+        f"{_MODEL_ROOT}/model",
+        method,
+        MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST),
+    )
+    artifact_uri = auth_module._model_version_artifact_uri_within_source_root("model", "1")
+    assert (artifact_uri is not None) is expected
+    failing.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "method", ["_get_model_version_and_download_uri", "get_run", "get_logged_model"]
+)
+def test_model_version_artifact_source_root_check_reraises_store_failures(monkeypatch, method):
+    failing = _mock_source_root_stores(
+        monkeypatch, "s3://other-bucket/model", method, MlflowException("store unavailable")
+    )
+    with pytest.raises(MlflowException, match="store unavailable"):
+        auth_module._model_version_artifact_uri_within_source_root("model", "1")
+    failing.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("relative_source", "as_uri", "expected"),
+    [
+        ("1/run-1/artifacts/model", False, True),
+        ("1/run-1/artifacts/model", True, True),
+        ("1/run-2/artifacts/model", False, False),
+        ("1/run-1/artifacts/../../run-2/artifacts", False, False),
+    ],
+)
+def test_model_version_artifact_source_root_check_local_paths(
+    monkeypatch, tmp_path, relative_source, as_uri, expected
+):
+    source_path = tmp_path / relative_source
+    source = source_path.as_uri() if as_uri else f"{tmp_path}/{relative_source}"
+    run_root = (tmp_path / "1" / "run-1" / "artifacts").as_uri()
+    result = _check_model_version_artifact_source_root(
+        monkeypatch, source, "run-1", source, run_root
+    )
+    assert result is expected
+
+
+@pytest.mark.parametrize(
+    ("uri_kind", "root_kind"),
+    [
+        ("path", "s3"),
+        ("file_uri", "s3"),
+        ("s3", "path"),
+        ("s3", "file_uri"),
+    ],
+)
+def test_is_uri_within_artifact_root_rejects_mixed_local_and_remote(tmp_path, uri_kind, root_kind):
+    local_root = tmp_path / "1" / "run-1" / "artifacts"
+    candidates = {
+        "path": {"uri": str(local_root / "model"), "root": str(local_root)},
+        "file_uri": {"uri": (local_root / "model").as_uri(), "root": local_root.as_uri()},
+        "s3": {"uri": f"{_RUN_ROOT}/model", "root": _RUN_ROOT},
+    }
+    uri = candidates[uri_kind]["uri"]
+    root = candidates[root_kind]["root"]
+    assert auth_module._is_uri_within_artifact_root(uri, root) is False
 
 
 @pytest.fixture

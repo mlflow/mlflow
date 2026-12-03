@@ -1584,6 +1584,25 @@ def test_pyfunc_model_registry_with_file_store(store):
         assert mv2[0].name == "model2"
 
 
+def test_get_model_version_and_download_uri(store):
+    name = "test_for_MV_and_download_uri"
+    store.create_registered_model(name)
+    run_id = uuid.uuid4().hex
+    mv = _create_model_version(store, name, source="path/to/source", run_id=run_id)
+    copy = store.copy_model_version(mv, f"{name}_copy")
+
+    model_version, download_uri = store._get_model_version_and_download_uri(mv.name, mv.version)
+    assert (model_version.name, model_version.version) == (mv.name, mv.version)
+    assert model_version.source == "path/to/source"
+    assert model_version.run_id == run_id
+    assert download_uri == "path/to/source"
+
+    # A copy's source names the copied version, while its download location is that version's.
+    model_version, download_uri = store._get_model_version_and_download_uri(copy.name, copy.version)
+    assert model_version.source == f"models:/{mv.name}/{mv.version}"
+    assert download_uri == "path/to/source"
+
+
 @pytest.mark.parametrize("copy_to_same_model", [False, True])
 def test_copy_model_version(store, copy_to_same_model):
     name1 = "test_for_copy_MV1"

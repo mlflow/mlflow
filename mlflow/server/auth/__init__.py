@@ -19,6 +19,7 @@ import inspect
 import json
 import logging
 import os
+import pathlib
 import re
 import secrets
 import threading
@@ -451,8 +452,10 @@ from mlflow.server.handlers import (
     _get_scoped_experiment_ids,
     _get_tracking_store,
     _get_validated_flask_request_json,
+    _iteratively_unquote,
     _raw_request_has_field,
     _remember_authorized_detection_model,
+    _remember_authorized_model_version_artifact_uri,
     catch_mlflow_exception,
     get_endpoints,
     get_service_endpoints,
@@ -500,6 +503,7 @@ from mlflow.server.workspace_helpers import (
     _get_workspace_store,
     resolve_workspace_for_request_if_enabled,
 )
+from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
@@ -516,6 +520,7 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
@@ -525,7 +530,14 @@ from mlflow.utils.search_utils import (
     SearchMCPServerUtils,
     SearchModelUtils,
 )
-from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
+from mlflow.utils.uri import (
+    _decode,
+    append_to_uri_path,
+    get_uri_scheme,
+    is_local_uri,
+    is_models_uri,
+    validate_path_is_safe,
+)
 from mlflow.utils.validation import (
     _MAX_BULK_REGISTER_SKILLS,
     _parse_experiment_id,
@@ -4465,6 +4477,11 @@ def validate_can_read_model_version_artifact():
     The positive gate is left as master's, which resolves the `registered_model` tier for a prompt's
     name too; correcting THAT would change which grant admits a prompt artifact at all, which is
     parent-tier work and is left alone here.
+
+    Passing the permission checks is not enough on its own: the handler reads the download URI
+    with the server's credentials, so the version's source must also be inside the artifact root of
+    its recorded run or logged model (see `_model_version_artifact_uri_within_source_root`). The
+    checked URI is recorded for the handler so that it serves exactly what was checked.
     """
     if not _get_permission_from_model_version().can_read:
         return False
@@ -4478,7 +4495,7 @@ def validate_can_read_model_version_artifact():
         else RESOURCE_TYPE_REGISTERED_MODEL_VERSION
     )
     container = (container_type, name)
-    return authorize(
+    if not authorize(
         authenticate_request().username,
         container,
         [
@@ -4489,7 +4506,164 @@ def validate_can_read_model_version_artifact():
                 fallback_if_no_grant=(container,),
             )
         ],
+    ):
+        return False
+    version = request.args.get("version")
+    presigned = request.args.get("presigned") == "true"
+    if (
+        artifact_uri := _model_version_artifact_uri_within_source_root(
+            name, version, presigned=presigned
+        )
+    ) is None:
+        return False
+    _remember_authorized_model_version_artifact_uri(request.args.get("name"), version, artifact_uri)
+    return True
+
+
+def _is_uri_within_artifact_root(uri: str, root: str | None) -> bool:
+    """
+    Stricter than `mlflow.server.handlers._is_uri_within_root`: resolves local paths, rejects
+    mixed local and remote URIs and `..` segments, and compares buckets and object-store keys
+    literally.
+    """
+    if not root:
+        return False
+    try:
+        uri_is_local = is_local_uri(uri)
+        root_is_local = is_local_uri(root)
+    except MlflowException:
+        return False
+    if uri_is_local or root_is_local:
+        if not (uri_is_local and root_is_local):
+            return False
+        path = pathlib.Path(local_file_uri_to_path(uri)).resolve()
+        root_path = pathlib.Path(local_file_uri_to_path(root)).resolve()
+        return root_path in [path, *path.parents]
+    parsed_uri = urllib.parse.urlsplit(uri)
+    if ".." in _iteratively_unquote(parsed_uri.path).split("/"):
+        return False
+    # Object stores such as S3 and GCS treat the key literally: `%31` and `1//x` name objects
+    # distinct from `1` and `1/x`. Compare the raw path prefix rather than decoded segments.
+    parsed_root = urllib.parse.urlsplit(root)
+    root_path = parsed_root.path.rstrip("/")
+    return (
+        bool(root_path)
+        and parsed_uri.scheme.lower() == parsed_root.scheme.lower()
+        and parsed_uri.netloc == parsed_root.netloc
+        and (parsed_uri.path == root_path or parsed_uri.path.startswith(f"{root_path}/"))
     )
+
+
+@functools.cache
+def _warn_registry_store_reads_version_and_uri_separately(store_type: str) -> None:
+    _logger.warning(
+        "Model version artifacts are served only to admins with the %s model registry store, "
+        "because it cannot read a version's lineage and download location from a single record.",
+        store_type,
+    )
+
+
+def _model_version_artifact_uri_within_source_root(
+    name: str, version: str | None, *, presigned: bool = False
+) -> str | None:
+    """
+    The artifact route reads the version's download URI with the server's own credentials, so it
+    serves only URIs inside the artifact root of the run or logged model recorded on the version.
+    Returns the location to serve, or None for a source outside those roots, such as an external
+    object store path. A `runs:/` URI is returned resolved against the run's artifact root, so the
+    handler serves the location that was checked rather than resolving the URI again.
+    """
+    if not version:
+        return None
+    registry_store = _get_model_registry_store()
+    tracking_store = _get_tracking_store()
+    # One read for both: separate lookups by name could pair this version's lineage with the
+    # location of a version that took over the name in between. A store that can't read both from
+    # one record is refused rather than trusted with two lookups.
+    try:
+        found = _fetch_or_none(
+            functools.partial(registry_store._get_model_version_and_download_uri, name), version
+        )
+    except NotImplementedError:
+        _warn_registry_store_reads_version_and_uri_separately(type(registry_store).__name__)
+        return None
+    if found is None:
+        return None
+    model_version, download_uri = found
+
+    run_id = model_version.run_id
+    if RunsArtifactRepository.is_runs_uri(download_uri):
+        if urllib.parse.urlparse(download_uri).netloc:
+            return None
+        source_run_id, source_path = RunsArtifactRepository.parse_runs_uri(download_uri)
+        source_path_parts = _iteratively_unquote(source_path or "").split("/")
+        if not run_id or source_run_id != run_id or ".." in source_path_parts:
+            return None
+        # Check where the URI lands under the run's artifact root, because a local directory there
+        # can be a symlink that leaves it, and serve that location: resolving the URI again would
+        # also fall back to a logged model outside the run's root.
+        if (run := _fetch_or_none(tracking_store.get_run, run_id)) is None:
+            return None
+        run_root = run.info.artifact_uri
+        if presigned:
+            # Signing has always used the decoded path, while the byte stream uses it as written.
+            try:
+                source_path = validate_path_is_safe(source_path or "")
+            except MlflowException:
+                return None
+        location = append_to_uri_path(run_root, source_path or "")
+        return location if _is_uri_within_artifact_root(location, run_root) else None
+    run = model_version.run_id and _fetch_or_none(tracking_store.get_run, model_version.run_id)
+    within = any(
+        _is_uri_within_artifact_root(download_uri, root)
+        for root in _iter_recorded_source_roots(tracking_store, model_version, run)
+    ) or (run and _is_uri_within_readable_logged_model_of_run(tracking_store, run, download_uri))
+    return download_uri if within else None
+
+
+def _iter_recorded_source_roots(tracking_store, model_version, run):
+    # Only the run and logged model recorded on this version count. A copy's
+    # `models:/<name>/<version>` source is not followed: that name can later point at a different
+    # version, whose roots would then cover a location they were never checked against.
+    if run:
+        yield run.info.artifact_uri
+    model_id = model_version.model_id or _model_id_from_source_uri(model_version.source)
+    # A soft-deleted logged model keeps its artifact location, and its versions stay readable.
+    get_logged_model = functools.partial(tracking_store.get_logged_model, allow_deleted=True)
+    if model_id and (model := _fetch_or_none(get_logged_model, model_id)):
+        yield model.artifact_location
+
+
+def _is_uri_within_readable_logged_model_of_run(tracking_store, run, uri: str) -> bool:
+    """
+    Whether `uri` is inside a logged model that the recorded run produced in its own experiment and
+    that the caller can read.
+
+    The SQL registry doesn't store a version's `model_id`, so a version registered directly from a
+    logged model's location, or copied from a version registered from one, records only the
+    model's source run. That run doesn't vouch for every model it produced: a model can carry its
+    own permission, so the caller must be able to read the model that holds the location. A logged
+    model's location is assigned by the server under a new model ID, so it never covers data
+    written before the model existed, and models in other experiments are not counted, since anyone
+    who can read the run could create one there naming the run as its source.
+    """
+    run_id = run.info.run_id
+    if not re.fullmatch(r"[\w-]+", run_id):
+        return False
+    page_token = None
+    while True:
+        page = tracking_store.search_logged_models(
+            experiment_ids=[run.info.experiment_id],
+            filter_string=f"source_run_id = '{run_id}'",
+            page_token=page_token,
+        )
+        for model in page:
+            if _is_uri_within_artifact_root(uri, model.artifact_location) and (
+                _authorize_logged_model_id(model.model_id, "read")
+            ):
+                return True
+        if not (page_token := page.token):
+            return False
 
 
 def validate_can_read_trace_artifact():

@@ -798,6 +798,34 @@ def test_get_model_version_download_uri(store):
     assert exception_context.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
 
+def test_get_model_version_and_download_uri(store):
+    name = "test_for_MV_and_download_uri"
+    _rm_maker(store, name)
+    run_id = uuid.uuid4().hex
+    mv = _mv_maker(store, name, source="path/to/source", run_id=run_id)
+    copy = store.copy_model_version(mv, f"{name}_copy")
+
+    model_version, download_uri = store._get_model_version_and_download_uri(mv.name, mv.version)
+    assert (model_version.name, model_version.version) == (mv.name, mv.version)
+    assert model_version.source == "path/to/source"
+    assert model_version.run_id == run_id
+    assert download_uri == "path/to/source"
+
+    # A copy's source names the copied version, while its download location is that version's.
+    model_version, download_uri = store._get_model_version_and_download_uri(copy.name, copy.version)
+    assert model_version.source == f"models:/{mv.name}/{mv.version}"
+    assert model_version.run_id == run_id
+    assert download_uri == "path/to/source"
+
+    store.delete_model_version(name=mv.name, version=mv.version)
+    with pytest.raises(
+        MlflowException,
+        match=rf"Model Version \(name={mv.name}, version={mv.version}\) not found",
+    ) as exception_context:
+        store._get_model_version_and_download_uri(mv.name, mv.version)
+    assert exception_context.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
 def test_search_model_versions(store):
     # create some model versions
     name = "test_for_search_MV"

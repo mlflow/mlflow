@@ -308,7 +308,12 @@ class _TrackingStore:
         )
 
     def get_run(self, run_id: str):
-        return SimpleNamespace(info=SimpleNamespace(experiment_id=self._run_experiments[run_id]))
+        return SimpleNamespace(
+            info=SimpleNamespace(
+                experiment_id=self._run_experiments[run_id],
+                artifact_uri=f"s3://bucket/{run_id}/artifacts",
+            )
+        )
 
     def get_trace_info(self, request_id: str):
         return SimpleNamespace(experiment_id=self._trace_experiments[request_id])
@@ -462,6 +467,10 @@ class _RegistryStore:
             workspace=self._model_workspaces[name],
             _is_prompt=lambda: is_prompt,
         )
+
+    def _get_model_version_and_download_uri(self, name: str, version: str):
+        model_version = SimpleNamespace(source="runs:/run-1/model", run_id="run-1", model_id=None)
+        return model_version, "runs:/run-1/model"
 
 
 @pytest.fixture
@@ -3061,7 +3070,7 @@ def test_model_version_artifact_validator_uses_workspace_permissions(workspace_p
     with auth_module.app.test_request_context(
         GET_MODEL_VERSION_ARTIFACT,
         method="GET",
-        query_string={"name": "model-xyz"},
+        query_string={"name": "model-xyz", "version": "1"},
     ):
         assert auth_module.validate_can_read_model_version_artifact()
 
@@ -3170,7 +3179,7 @@ def test_model_version_artifact_validator_denied_without_workspace_permission(
     with auth_module.app.test_request_context(
         GET_MODEL_VERSION_ARTIFACT,
         method="GET",
-        query_string={"name": "model-xyz"},
+        query_string={"name": "model-xyz", "version": "1"},
     ):
         assert not auth_module.validate_can_read_model_version_artifact()
 
