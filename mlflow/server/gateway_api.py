@@ -543,7 +543,8 @@ def _build_endpoint_config(
             stored_names.get(name, name) for name, value in config_kwargs.items() if not value
         ]:
             raise MlflowException.invalid_parameter_value(
-                f"The Databricks secret for endpoint '{endpoint_name}' is missing "
+                f"The Databricks secret for model '{model_config.model_name}' (model definition "
+                f"'{model_config.model_definition_id}') on endpoint '{endpoint_name}' is missing "
                 f"{', '.join(map(repr, missing))} for auth mode '{auth_mode}'. Store the "
                 "workspace URL and credential in the secret: the gateway does not fall back "
                 "to the server's Databricks configuration."

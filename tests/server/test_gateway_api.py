@@ -1001,7 +1001,14 @@ def test_create_provider_from_endpoint_name_databricks_requires_stored_credentia
         ],
     )
 
-    with pytest.raises(MlflowException, match=f"is missing {missing}"):
+    with pytest.raises(
+        MlflowException,
+        match=(
+            f"model 'databricks-dbrx-instruct' \\(model definition "
+            f"'{model_def.model_definition_id}'\\) on endpoint 'test-databricks-endpoint' "
+            f"is missing {missing}"
+        ),
+    ):
         _create_provider_from_endpoint_name(store, endpoint.name, EndpointType.LLM_V1_CHAT)
 
 
