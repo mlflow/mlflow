@@ -3278,6 +3278,7 @@
         "long_context": [
           {
             "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 50.0,
             "cache_read_per_million_tokens": 4.0,
             "input_per_million_tokens": 40.0,
             "output_per_million_tokens": 150.0
@@ -3291,7 +3292,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-10"
+      "last_updated_at": "2026-12-03"
     },
     "gpt-6-luna": {
       "mode": "chat",

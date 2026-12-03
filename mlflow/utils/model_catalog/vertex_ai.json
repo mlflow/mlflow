@@ -1862,6 +1862,26 @@
       "deprecation_date": "2026-10-21",
       "last_updated_at": "2026-09-24"
     },
+    "deepseek-ai/deepseek-v4.1-flash-1017-maas": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-03"
+    },
     "deepseek-ai/deepseek-v4.1-flash-maas": {
       "mode": "chat",
       "context_window": {
@@ -2539,7 +2559,6 @@
         "input_per_million_tokens": 0.5,
         "output_per_million_tokens": 3.0,
         "cache_read_per_million_tokens": 0.05,
-        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.25,
@@ -2577,7 +2596,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-3.1-flash-image-preview": {
       "mode": "image_generation",
@@ -2628,7 +2647,6 @@
         "input_per_million_tokens": 0.25,
         "output_per_million_tokens": 1.5,
         "cache_read_per_million_tokens": 0.025,
-        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.125,
@@ -2667,7 +2685,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-3.1-flash-lite-image": {
       "mode": "image_generation",
@@ -2894,7 +2912,6 @@
         "input_per_million_tokens": 0.3,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.03,
-        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.15,
@@ -2927,7 +2944,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-3.6-flash": {
       "mode": "chat",
