@@ -623,6 +623,63 @@ def test_create_gateway_endpoint_usage_tracking_defaults_to_true(store: SqlAlche
     assert endpoint.experiment_id is not None
 
 
+def _create_model_definition(store: SqlAlchemyStore, prefix: str) -> str:
+    secret = store.create_gateway_secret(
+        secret_name=f"{prefix}-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"{prefix}-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+    return model_def.model_definition_id
+
+
+def test_create_gateway_endpoint_does_not_reuse_existing_experiment(store: SqlAlchemyStore):
+    model_def_id = _create_model_definition(store, "existing-exp")
+    existing_experiment_id = store.create_experiment("gateway/existing-exp-endpoint")
+
+    endpoint = store.create_gateway_endpoint(
+        name="existing-exp-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+
+    assert endpoint.experiment_id != existing_experiment_id
+    experiment = store.get_experiment(endpoint.experiment_id)
+    assert experiment.name.startswith("gateway/existing-exp-endpoint-")
+    assert experiment.tags.get("mlflow.experiment.sourceType") == "GATEWAY"
+    assert experiment.tags.get("mlflow.experiment.sourceId") == endpoint.endpoint_id
+    assert experiment.tags.get("mlflow.experiment.isGateway") == "true"
+
+
+def test_update_gateway_endpoint_does_not_reuse_existing_experiment(store: SqlAlchemyStore):
+    model_def_id = _create_model_definition(store, "update-existing-exp")
+    endpoint = store.create_gateway_endpoint(
+        name="update-existing-exp-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=False,
+    )
+    existing_experiment_id = store.create_experiment("gateway/update-existing-exp-endpoint")
+
+    updated = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, usage_tracking=True)
+
+    assert updated.experiment_id is not None
+    assert updated.experiment_id != existing_experiment_id
+    experiment = store.get_experiment(updated.experiment_id)
+    assert experiment.name.startswith("gateway/update-existing-exp-endpoint-")
+    assert experiment.tags.get("mlflow.experiment.sourceId") == endpoint.endpoint_id
+
+
 def test_create_gateway_endpoint_empty_models_raises(store: SqlAlchemyStore):
     with pytest.raises(MlflowException, match="at least one") as exc:
         store.create_gateway_endpoint(name="empty-endpoint", model_configs=[])

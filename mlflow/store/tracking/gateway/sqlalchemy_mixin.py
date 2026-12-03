@@ -161,25 +161,33 @@ class SqlAlchemyGatewayStoreMixin:
             self._secret_cache = SecretCache(ttl_seconds=ttl, max_size=max_size)
         return self._secret_cache
 
-    def _get_or_create_experiment_id(self, experiment_name: str, tags=None) -> str:
-        """Get an existing experiment ID or create a new experiment if it doesn't exist.
+    def _create_usage_tracking_experiment(self, endpoint_name: str, endpoint_id: str) -> str:
+        """Create a new usage-tracking experiment for a gateway endpoint.
+
+        An existing experiment is never reused: anyone allowed to create experiments can create
+        one named ``gateway/<endpoint name>`` in advance, and reusing it would send the endpoint's
+        traces to an experiment they own. On a name collision, a random suffix is appended.
 
         Args:
-            experiment_name: Name of the experiment to get or create.
-            tags: Optional list of ExperimentTag instances to set on the experiment.
+            endpoint_name: Name of the endpoint the experiment tracks.
+            endpoint_id: ID of the endpoint the experiment tracks.
 
         Returns:
             The experiment ID.
         """
+        experiment_name = f"gateway/{endpoint_name}"
+        tags = [
+            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
+            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
+            ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
+        ]
         try:
             # The class that inherits from this mixin must implement the create_experiment method
             return self.create_experiment(experiment_name, tags=tags)
         except MlflowException as e:
-            if e.error_code == ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
-                experiment = self.get_experiment_by_name(experiment_name)
-                if experiment is not None:
-                    return experiment.experiment_id
-            raise
+            if e.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
+                raise
+        return self.create_experiment(f"{experiment_name}-{uuid.uuid4().hex[:8]}", tags=tags)
 
     def _get_cache_key(self, resource_type: str, resource_id: str) -> str:
         """Generate cache key for resource endpoint configs."""
@@ -674,14 +682,7 @@ class SqlAlchemyGatewayStoreMixin:
 
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
             if usage_tracking and experiment_id is None:
-                experiment_id = self._get_or_create_experiment_id(
-                    f"gateway/{name}",
-                    tags=[
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
-                        ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
-                    ],
-                )
+                experiment_id = self._create_usage_tracking_experiment(name, endpoint_id)
 
             # Build fallback_config_json if fallback_config provided or fallback models exist
             fallback_model_def_ids = [
@@ -813,14 +814,7 @@ class SqlAlchemyGatewayStoreMixin:
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
             if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
                 endpoint_name = name if name is not None else sql_endpoint.name
-                experiment_id = self._get_or_create_experiment_id(
-                    f"gateway/{endpoint_name}",
-                    tags=[
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
-                        ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
-                    ],
-                )
+                experiment_id = self._create_usage_tracking_experiment(endpoint_name, endpoint_id)
 
             if experiment_id is not None:
                 sql_endpoint.experiment_id = _parse_experiment_id(experiment_id)
