@@ -135,14 +135,18 @@ If the check is still inconclusive, record the verification gap with the command
 recovery attempt. Record the PIDs of servers, browsers, and child processes when you start
 them and use those PIDs to stop them after any follow-up checks.
 
-### When to check the base
+### When a base comparison helps
 
-Start with the PR. For a bug fix, reproduce the original failure on the base. If you observe
-a suspected regression on the PR, try the same input on the base. For an unexpected test
-failure or a specific compatibility question, rerun only the relevant case if it exists on both builds.
+Start with the PR. Verify a new capability by exercising its affected entry points on the PR.
+Use the base when the conclusion depends on how the same input behaved before the change.
 
-The prepared PR checkout contains the merge commit. To compare against the base, check out
-its first parent in a separate worktree.
+- For a bug fix, reproduce the original failure on the base.
+- For a suspected regression or compatibility concern observed on the PR, check what an
+  existing caller gets on the base with the same input.
+- If a test fails unexpectedly on a path shared by both builds, rerun just the failing case
+  on the base to see whether the failure predates the PR.
+
+When a comparison is needed, create a worktree at the first parent of the prepared PR merge.
 
 ```bash
 git -C "$pr_checkout" worktree add --detach "$tmp_dir/checkouts/base" HEAD^1
