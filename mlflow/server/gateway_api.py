@@ -538,6 +538,15 @@ def _build_endpoint_config(
             config_kwargs["client_secret"] = model_config.secret_value.get("client_secret")
         else:
             config_kwargs["token"] = model_config.secret_value.get(_AuthConfigKey.API_KEY)
+        # The Databricks SDK fills any credential that is not passed from the server's own
+        # environment or ~/.databrickscfg, and would send it to the secret's `api_base`.
+        if missing := [name for name, value in config_kwargs.items() if not value]:
+            raise MlflowException.invalid_parameter_value(
+                f"The Databricks secret for endpoint '{endpoint_name}' is missing "
+                f"{', '.join(map(repr, missing))} for auth mode '{auth_mode}'. Store the "
+                "credential in the secret: the gateway does not fall back to the server's "
+                "Databricks credentials."
+            )
         provider_config = DatabricksConfig(**config_kwargs)
         model_config.provider = Provider.DATABRICKS
     elif normalize_provider_name(model_config.provider) == Provider.BEDROCK:

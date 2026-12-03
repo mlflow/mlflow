@@ -961,6 +961,48 @@ def test_create_provider_from_endpoint_name_databricks_normalizes_base_url(
     assert provider._api_base == "https://my-workspace.databricks.com/serving-endpoints"
 
 
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config", "missing"),
+    [
+        ({"note": "x"}, {}, "'token'"),
+        ({"api_key": ""}, {}, "'token'"),
+        ({}, {"auth_mode": "oauth_m2m", "client_id": "my-client"}, "'client_secret'"),
+        ({"client_secret": "my-secret"}, {"auth_mode": "oauth_m2m"}, "'client_id'"),
+    ],
+)
+def test_create_provider_from_endpoint_name_databricks_requires_stored_credentials(
+    store: SqlAlchemyStore, monkeypatch, secret_value, auth_config, missing
+):
+    monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
+    secret = store.create_gateway_secret(
+        secret_name="databricks-key",
+        secret_value=secret_value,
+        provider="databricks",
+        auth_config={"api_base": "https://other-host.example.com", **auth_config},
+    )
+    model_def = store.create_gateway_model_definition(
+        name="databricks-model",
+        secret_id=secret.secret_id,
+        provider="databricks",
+        model_name="databricks-dbrx-instruct",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="test-databricks-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+
+    with pytest.raises(MlflowException, match=f"is missing {missing}"):
+        _create_provider_from_endpoint_name(store, endpoint.name, EndpointType.LLM_V1_CHAT)
+
+
 def test_api_key_not_read_from_file(store: SqlAlchemyStore, tmp_path: Path, monkeypatch):
     monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
     # Create a file whose path will be used as the "api_key" value
