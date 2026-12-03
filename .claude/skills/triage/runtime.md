@@ -55,7 +55,7 @@ do not leak into tests:
 | --------- | --------------------------------------------------------------------------------------------- | ---------------------------------- |
 | OpenAI    | `OPENAI_BASE_URL=http://localhost:8080/openai/v1`, `OPENAI_API_KEY=$ANTHROPIC_AUTH_TOKEN`     | `databricks-gpt-6-luna`            |
 | Gemini    | `GOOGLE_GEMINI_BASE_URL=http://localhost:8080/gemini`, `GOOGLE_API_KEY=$ANTHROPIC_AUTH_TOKEN` | `databricks-gemini-3-1-flash-lite` |
-| Anthropic | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, already set                                  | `databricks-claude-haiku-5-5`      |
+| Anthropic | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, already set                                  | `system.ai.claude-haiku-5-5`       |
 
 Model names take a `databricks-` prefix; the provider's own model names do not resolve. The
 gateway rejects requests for models and features it does not serve, so if a call fails with a
