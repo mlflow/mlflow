@@ -38,8 +38,8 @@ from mlflow.entities.gateway_guardrail import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -590,7 +590,7 @@ class SqlAlchemyGatewayStoreMixin:
 
         Raises:
             MlflowException: If the model definition is not found (RESOURCE_DOES_NOT_EXIST),
-                or if it is currently in use by endpoints (INVALID_STATE).
+                or if it is currently in use by endpoints (RESOURCE_CONFLICT).
         """
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_model_def = self._get_entity_or_raise(
@@ -608,7 +608,7 @@ class SqlAlchemyGatewayStoreMixin:
                 raise MlflowException(
                     "Cannot delete model definition that is currently in use by endpoints. "
                     "Detach it from all endpoints first.",
-                    error_code=INVALID_STATE,
+                    error_code=RESOURCE_CONFLICT,
                 ) from e
 
     @record_usage_event(GatewayCreateEndpointEvent)
