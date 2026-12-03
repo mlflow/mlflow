@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mlflow.assistant.config import PermissionsConfig
+from mlflow.assistant.config import PermissionsConfig, set_config_user
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
 from mlflow.assistant.providers.tool_executor import (
     _execute_bash_in_sandbox,
@@ -569,6 +569,13 @@ def sandbox_on():
         yield
 
 
+@pytest.fixture
+def authenticated_user():
+    set_config_user("alice")
+    yield
+    set_config_user(None)
+
+
 @pytest.mark.usefixtures("sandbox_on")
 def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
     # The command from the bug report, with no project directory (the usual remote case).
@@ -651,7 +658,7 @@ def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
     assert result == ("1", False)
 
 
-@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user")
 @pytest.mark.parametrize(
     "command",
     [
@@ -659,7 +666,9 @@ def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
         'mlflow --version; python -c "print(1)"',
     ],
 )
-def test_restricted_bash_in_sandbox_allows_python_without_a_project(command):
+def test_restricted_bash_in_sandbox_allows_python_without_a_project_for_an_authenticated_user(
+    command,
+):
     with mock.patch(
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=0, output="1"),
@@ -670,6 +679,25 @@ def test_restricted_bash_in_sandbox_allows_python_without_a_project(command):
     args, kwargs = run.call_args
     assert args[0] == [command]
     assert kwargs["workdir"] is None
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ('python3 -c "print(1)"', "python3"),
+        ('mlflow --version; python3 -c "print(1)"', "python3"),
+        ('mlflow --version | python -c "print(1)"', "python"),
+    ],
+)
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_or_authenticated_user(
+    command, name
+):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == (f"Permission denied: {name} requires a configured project directory", True)
+    run.assert_not_called()
 
 
 @pytest.mark.usefixtures("sandbox_on")

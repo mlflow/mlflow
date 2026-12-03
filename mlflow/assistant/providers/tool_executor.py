@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mlflow.assistant.config import PermissionsConfig
+from mlflow.assistant.config import PermissionsConfig, get_config_user
 from mlflow.assistant.custom_view import RENDER_CUSTOM_VIEW_TOOL_NAME
 from mlflow.assistant.providers._subprocess_stream import assistant_subprocess_env
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
@@ -153,7 +153,7 @@ def static_permission_error(
             return "Permission denied: malformed command"
         command = command.strip()
         if assistant_sandbox_enabled():
-            return _sandbox_shell_permission_error(command, perms)
+            return _sandbox_shell_permission_error(command, perms, cwd)
         try:
             argv = shlex.split(command)
         except ValueError:
@@ -197,21 +197,26 @@ def _command_permission_error(command_name: str, cwd: Path | None) -> str | None
     # reading any file the server process can access, so require the same configured project
     # directory Read/Write/Edit do. Without this, GHSA-27c7-qx3r-x4f8's impact (arbitrary file read
     # when cwd is None) is reachable via Bash("python3 -c \"print(open(path).read())\"") even
-    # though Read itself is denied. The sandbox does not need it: a container started without a
-    # project directory mounts nothing from the host.
+    # though Read itself is denied. The sandbox relaxes it only for a signed-in caller on a server
+    # with authentication: a container started without a project directory mounts nothing from the
+    # host. Without an authenticated user, the sandbox applies it too.
     if command_name in {"python", "python3"} and cwd is None:
         return f"Permission denied: {command_name} requires a configured project directory"
     return None
 
 
-def _sandbox_shell_permission_error(command: str, perms: PermissionsConfig) -> str | None:
+def _sandbox_shell_permission_error(
+    command: str, perms: PermissionsConfig, cwd: Path | None
+) -> str | None:
     """Check a restricted command that runs through a shell in the sandbox.
 
     Splits the command into the commands chained by pipes and ``&&``/``||``/``;`` and checks each
     one, so a shell cannot run anything the restricted allowlist would refuse. Rejects shell syntax
     that would run commands these checks never see, and output redirects when file edits are not
-    allowed. Unlike on the host, ``python`` and ``python3`` do not need a project directory: without
-    one, the container has no host mount, so they cannot read host files.
+    allowed. Unlike on the host, ``python`` and ``python3`` do not need a project directory when the
+    request has an authenticated user (a signed-in caller on a server with authentication): without
+    one, the container has no host mount, so they cannot read host files. With no authenticated
+    user, they still require a project directory, as on the host.
     """
     allowed = sorted(_ALLOWED_BASH_COMMANDS | _SANDBOX_TEXT_COMMANDS)
     if _UNCHECKED_SHELL_SYNTAX.search(command):
@@ -266,6 +271,8 @@ def _sandbox_shell_permission_error(command: str, perms: PermissionsConfig) -> s
         name = words[0]
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
+        if not get_config_user() and (error := _command_permission_error(name, cwd)):
+            return error
     return None
 
 
