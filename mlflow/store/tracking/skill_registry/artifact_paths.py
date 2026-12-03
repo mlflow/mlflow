@@ -137,8 +137,10 @@ def new_agent_plugin_upload_path(name: str, organization: str = "") -> str:
     return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{uuid.uuid4().hex}"
 
 
-def registry_upload_root(source_type: str | None, source: str | None) -> str | None:
-    """Identify a package root (including references beneath it), without inferring ownership."""
+def registry_upload_root(
+    source_type: str | None, source: str | None, subpath: str | None = None
+) -> str | None:
+    """Identify the upload containing the directory selected by a stored source and subpath."""
     if (
         source_type != SkillSourceType.MLFLOW.value
         or not source
@@ -146,7 +148,12 @@ def registry_upload_root(source_type: str | None, source: str | None) -> str | N
     ):
         return None
     try:
-        uri = urlsplit(source)
+        prefix = normalize_subpath(subpath)
+    except MlflowException:
+        # Older rows may have an invalid subpath. Still retain a tree named by the source itself.
+        prefix = None
+    try:
+        uri = urlsplit(f"{source.rstrip('/')}/{prefix}" if prefix else source)
         if uri.netloc or uri.query or uri.fragment:
             return None
         parts = _decode(uri.path).strip("/").split("/")

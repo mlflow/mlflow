@@ -152,15 +152,18 @@ def test_mcp_only_package_can_be_deleted_after_endpoint_disappears(
         assert session.query(SqlAgentPluginVersionMCPMember).count() == 0
 
 
+@pytest.mark.parametrize("split_source", [False, True], ids=["full-uri", "parent-and-token"])
 def test_zero_member_reimport_retains_package_until_soft_deleted_reference_is_removed(
-    store, artifact_root, package
+    store, artifact_root, package, split_source
 ):
     uri = store_agent_plugin_tree(package, "tools", "acme")
-    tree = artifact_root / uri.removeprefix("mlflow-artifacts:/")
+    path = uri.removeprefix("mlflow-artifacts:/")
+    tree = artifact_root / path
+    source, subpath = uri.rsplit("/", 1) if split_source else (uri, None)
     for name in ("tools", "importer"):
         store.create_agent_plugin(name, organization="acme")
     _version(store, "tools", source=uri)
-    _version(store, "importer", source=uri, status="draft")
+    _version(store, "importer", source=source, subpath=subpath, status="draft")
     store.delete_agent_plugin_version("importer", "1.0.0", organization="acme")
 
     delete_agent_plugin("tools", organization="acme")
@@ -169,14 +172,21 @@ def test_zero_member_reimport_retains_package_until_soft_deleted_reference_is_re
     newer = store_agent_plugin_tree(package, "tools", "acme")
     store.create_agent_plugin("tools", organization="acme")
     _version(store, "tools", source=newer)
-    delete_agent_plugin("importer", organization="acme")
+    repo = handlers._get_artifact_repo_mlflow_artifacts()
+    with mock.patch.object(repo, "delete_artifacts", wraps=repo.delete_artifacts) as cleanup:
+        delete_agent_plugin("importer", organization="acme")
+    cleanup.assert_called_once_with(path)
     assert not tree.exists()
     assert (artifact_root / newer.removeprefix("mlflow-artifacts:/") / "mcp.json").is_file()
     with pytest.raises(MlflowException, match="retired"):
-        _version(store, "tools", "2.0.0", source=uri)
+        _version(store, "tools", "2.0.0", source=source, subpath=subpath)
     with pytest.raises(MlflowException, match="retired"):
         store.create_skill_version(
-            "lint", organization="acme", source_type="mlflow", source=uri, subpath="skills/lint"
+            "lint",
+            organization="acme",
+            source_type="mlflow",
+            source=source,
+            subpath=f"{subpath}/skills/lint" if split_source else "skills/lint",
         )
 
 
@@ -197,8 +207,9 @@ def test_soft_deleted_skill_retains_package_after_plugin_and_metadata_are_gone(
     store, artifact_root, package
 ):
     uri = store_agent_plugin_tree(package, "tools", "acme")
+    parent, token = uri.rsplit("/", 1)
     store.create_skill_version(
-        "lint", source_type="mlflow", source=uri, subpath="skills/lint", status="draft"
+        "lint", source_type="mlflow", source=parent, subpath=f"{token}/skills/lint", status="draft"
     )
     store.delete_skill_version("lint", 1)
     store.create_agent_plugin("tools", organization="acme")

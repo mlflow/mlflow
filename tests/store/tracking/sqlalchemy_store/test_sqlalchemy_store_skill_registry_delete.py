@@ -425,10 +425,11 @@ def test_delete_skill_is_workspace_scoped(store, workspaces_enabled):
         assert store.delete_skill_and_collect_artifacts("reviewer", "acme") == [team_a_path]
 
 
-def _package_version(store, name, source):
+def _package_version(store, name, source, subpath=None):
     return store.create_agent_plugin_version(
         name,
         source=source,
+        subpath=subpath,
         plugin_json={
             "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
             "name": name,
@@ -501,10 +502,11 @@ def test_package_ownership_and_references_are_isolated_between_workspaces(
         pytest.skip("workspace isolation only applies when workspaces are enabled")
     path = new_agent_plugin_upload_path("tools", "acme")
     uri = to_artifact_uri(path)
+    parent, token = uri.rsplit("/", 1)
     with WorkspaceContext("team-a"):
         store.record_agent_plugin_upload(path)
         store.create_agent_plugin("tools")
-        _package_version(store, "tools", uri)
+        _package_version(store, "tools", parent, subpath=token)
     with WorkspaceContext("team-b"):
         store.create_agent_plugin("tools")
         _package_version(store, "tools", uri)
