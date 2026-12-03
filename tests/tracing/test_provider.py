@@ -32,6 +32,7 @@ from mlflow.tracing.export.inference_table import (
 from mlflow.tracing.export.mlflow_v3 import MlflowV3SpanExporter
 from mlflow.tracing.export.uc_table import DatabricksUCTableSpanExporter
 from mlflow.tracing.fluent import start_span_no_context
+from mlflow.tracing.processor import base_mlflow
 from mlflow.tracing.processor.base_mlflow import _batch_processor_registry
 from mlflow.tracing.processor.inference_table import InferenceTableSpanProcessor
 from mlflow.tracing.processor.mlflow_v3 import MlflowV3SpanProcessor
@@ -537,11 +538,12 @@ def test_context_local_set_destination_preserves_open_spans_on_other_threads(
             assert _get_span_processor() is not old_processor
             # Retirement is deferred while spans started on the old processor are open.
             assert old_processor._batch_delegate is not None
-            assert old_processor._retire_thread.is_alive()
+            retire_thread = base_mlflow._retire_thread
+            assert retire_thread.is_alive()
 
     # The old processor is retired once its last open span ends, so it doesn't leak.
-    old_processor._retire_thread.join(timeout=10)
-    assert not old_processor._retire_thread.is_alive()
+    retire_thread.join(timeout=10)
+    assert not retire_thread.is_alive()
     assert old_processor._batch_delegate is None
     assert old_processor not in _batch_processor_registry
 
@@ -578,10 +580,51 @@ def test_context_local_set_destination_flushes_ended_traces_and_bounds_unended_s
     assert [t.data.spans[0].name for t in traces] == ["ended"]
 
     # A span that never ends doesn't keep the old processor's batch thread alive forever.
-    old_processor._retire_thread.join(timeout=10)
-    assert not old_processor._retire_thread.is_alive()
+    retire_thread = base_mlflow._retire_thread
+    retire_thread.join(timeout=10)
+    assert not retire_thread.is_alive()
     assert old_processor._batch_delegate is None
     assert old_processor not in _batch_processor_registry
+
+
+@skip_when_testing_trace_sdk
+def test_context_local_set_destination_with_unended_spans_keeps_thread_count_bounded(
+    batch_span_processor, monkeypatch
+):
+    monkeypatch.setattr(base_mlflow, "_MAX_RETIRE_WAIT_SECONDS", 1)
+    experiment_ids = [mlflow.create_experiment(f"exp-{i}") for i in range(6)]
+    set_destination(MlflowExperimentLocation(experiment_ids[0]))
+    # Prime the provider so the first swap has a batch processor to retire.
+    start_span_no_context("prime").end()
+
+    def count_threads(prefix):
+        return sum(t.name.startswith(prefix) for t in threading.enumerate())
+
+    baseline = _count_batch_processor_threads()
+    old_processors = []
+    for experiment_id in experiment_ids[1:]:
+        start_span_no_context("never_ended")
+        old_processors.append(_get_span_processor())
+        thread = threading.Thread(
+            name="test-set-destination-context-local",
+            target=set_destination,
+            args=(MlflowExperimentLocation(experiment_id),),
+            kwargs={"context_local": True},
+        )
+        thread.start()
+        thread.join()
+
+    # Every pending retirement shares one waiter thread instead of starting its own.
+    assert count_threads("MlflowRetireBatchSpanProcessor") == 1
+
+    # After the cap, the retired batch threads are shut down despite the unended spans.
+    retire_thread = base_mlflow._retire_thread
+    retire_thread.join(timeout=10)
+    assert not retire_thread.is_alive()
+    assert count_threads("MlflowRetireBatchSpanProcessor") == 0
+    assert _count_batch_processor_threads() <= baseline
+    assert not base_mlflow._retiring_processors
+    assert not any(p in _batch_processor_registry for p in old_processors)
 
 
 def test_nested_trace_disabled_restores_tracing(batch_span_processor):
