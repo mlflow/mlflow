@@ -156,14 +156,17 @@ class _TracerProviderWrapper:
             return self._isolated_tracer_provider
         return trace.get_tracer_provider()
 
-    def _retire_current_batch_processors(self) -> None:
-        """Flush and shut down the outgoing provider's MLflow batch processors.
+    def _retire_batch_processors(self, tracer_provider: TracerProvider | None) -> None:
+        """Flush and shut down an outgoing provider's MLflow batch processors.
 
         Dropping a provider without this leaks its BatchSpanProcessor daemon
         thread (#24209). Retires both MLflow-owned kinds that carry one:
         ``BaseMlflowSpanProcessor`` (async MLflow export) and ``OtelSpanProcessor``
         (OTLP export). External processors on a shared global provider are left
         untouched.
+
+        In dual export mode, the OTLP processor sees the same spans as the MLflow processor, so
+        it is retired along with it and its shutdown is deferred while those spans are open.
         """
         from mlflow.tracing.processor.base_mlflow import (
             BaseMlflowSpanProcessor,
@@ -171,14 +174,16 @@ class _TracerProviderWrapper:
         )
         from mlflow.tracing.processor.otel import OtelSpanProcessor
 
-        current = self.get()
-        if not isinstance(current, TracerProvider):
+        if not isinstance(tracer_provider, TracerProvider):
             return
-        active = getattr(current, "_active_span_processor", None)
-        for processor in list(getattr(active, "_span_processors", ())):
-            if isinstance(processor, BaseMlflowSpanProcessor):
-                retire_batch_processor(processor)
-            elif isinstance(processor, OtelSpanProcessor):
+        active = getattr(tracer_provider, "_active_span_processor", None)
+        processors = list(getattr(active, "_span_processors", ()))
+        mlflow_processors = [p for p in processors if isinstance(p, BaseMlflowSpanProcessor)]
+        otel_processors = [p for p in processors if isinstance(p, OtelSpanProcessor)]
+        for i, processor in enumerate(mlflow_processors):
+            retire_batch_processor(processor, companions=otel_processors if i == 0 else ())
+        if not mlflow_processors:
+            for processor in otel_processors:
                 # Flush before shutdown so queued spans are exported, not dropped.
                 try:
                     processor.force_flush()
@@ -187,7 +192,9 @@ class _TracerProviderWrapper:
                     _logger.debug(f"Failed to retire OtelSpanProcessor {processor}", exc_info=True)
 
     def set(self, tracer_provider: TracerProvider):
-        self._retire_current_batch_processors()
+        # Install the new provider before retiring the old one, so spans that start while
+        # the old processors are flushed go to the new provider instead of a retiring one.
+        outgoing = self.get()
         if MLFLOW_USE_DEFAULT_TRACER_PROVIDER.get():
             self._isolated_tracer_provider = tracer_provider
         else:
@@ -195,19 +202,22 @@ class _TracerProviderWrapper:
             # We check the once flag inside `get_or_init_tracer`. For other cases, trace provider
             # should be forcibly updated.
             trace._TRACER_PROVIDER = tracer_provider
+        if outgoing is not tracer_provider:
+            self._retire_batch_processors(outgoing)
 
     def get_or_init_tracer(self, module_name: str) -> trace.Tracer:
         self.once.do_once(_initialize_tracer_provider)
         return self.get().get_tracer(module_name)
 
     def reset(self):
-        self._retire_current_batch_processors()
+        outgoing = self.get()
         if MLFLOW_USE_DEFAULT_TRACER_PROVIDER.get():
             self._isolated_tracer_provider = None
             self._isolated_tracer_provider_once._done = False
         else:
             trace._TRACER_PROVIDER = None
             self._global_provider_init_once._done = False
+        self._retire_batch_processors(outgoing)
 
     def _swap_raw(self, tracer_provider: TracerProvider) -> TracerProvider:
         """Install ``tracer_provider`` and return the previous one, without retiring it.

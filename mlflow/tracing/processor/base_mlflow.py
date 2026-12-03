@@ -3,11 +3,13 @@ import logging
 import threading
 import time
 import weakref
+from collections.abc import Sequence
 from typing import Any
 
 from opentelemetry.context import Context
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from opentelemetry.sdk.trace import Span as OTelSpan
+from opentelemetry.sdk.trace import SpanProcessor
 from opentelemetry.sdk.trace.export import (
     BatchSpanProcessor,
     SimpleSpanProcessor,
@@ -77,6 +79,9 @@ _retire_thread: threading.Thread | None = None
 # Upper bound on how long a retired processor's batch thread is kept alive for open spans,
 # so spans that are never ended can't pin a batch thread per swap for the whole buffer TTL.
 _MAX_RETIRE_WAIT_SECONDS = 300
+# How often the retirement thread re-checks pending processors. A deferred root span's trace
+# can be completed by a span on another processor, which doesn't wake the thread.
+_RETIRE_POLL_SECONDS = 1
 
 
 def flush_all_batch_processors(timeout_millis: float = 30000, terminate: bool = False) -> None:
@@ -98,9 +103,11 @@ def flush_all_batch_processors(timeout_millis: float = 30000, terminate: bool = 
         # go into a fresh registry.
         if terminate:
             _batch_processor_registry.clear()
+    pending_retirements = []
     if terminate:
         # Pending retirements are in the registry, so they are shut down below.
         with _retiring_condition:
+            pending_retirements = list(_retiring_processors)
             _retiring_processors.clear()
             _retiring_condition.notify_all()
     # Wait for all in-flight on_end calls to finish before flushing.
@@ -142,9 +149,13 @@ def flush_all_batch_processors(timeout_millis: float = 30000, terminate: bool = 
                 processor._batch_delegate = None
             except Exception:
                 _logger.debug(f"Failed to shutdown processor {processor}", exc_info=True)
+        for processor in pending_retirements:
+            _shutdown_companions(processor)
 
 
-def retire_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
+def retire_batch_processor(
+    processor: "BaseMlflowSpanProcessor", companions: Sequence[SpanProcessor] = ()
+) -> None:
     """Flush then shut down a batch processor and drop it from the registry.
 
     The outgoing provider's ``BatchSpanProcessor`` daemon thread is never stopped
@@ -156,17 +167,26 @@ def retire_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
     shutting down while any are open would drop them when they end. In that case, queued
     spans are flushed now and the shutdown is handed to a shared daemon thread that runs it
     once the last open span ends, or after a deadline so an abandoned span can't pin it.
+
+    Args:
+        processor: The processor to retire.
+        companions: Other processors on the same provider, such as the OTLP processor in dual
+            export mode. They see the same spans, so they are flushed and shut down together
+            with ``processor``.
     """
-    if processor._batch_delegate is None:
+    if processor._batch_delegate is None and not companions:
         return
     with processor._pending_on_end_condition:
         if processor._retiring:
             return
-        processor._retiring = processor._open_span_count > 0
+        processor._retire_companions = list(companions)
+        processor._retiring = bool(processor._open_span_keys)
+        processor._retiring_trace_ids = {trace_id for trace_id, _ in processor._open_span_keys}
     if not processor._retiring:
         _shutdown_batch_processor(processor)
         return
-    _drain_batch_processor(processor, terminate=False)
+    if processor._batch_delegate is not None:
+        _drain_batch_processor(processor, terminate=False)
     _schedule_retirement(processor)
 
 
@@ -196,27 +216,34 @@ def _run_retirements() -> None:
 
     while True:
         with _retiring_condition:
-            while True:
-                if not _retiring_processors:
-                    # Exit when nothing is pending; _schedule_retirement() starts a new thread.
-                    _retire_thread = None
-                    return
-                now = time.monotonic()
-                ready = [
-                    processor
-                    for processor, deadline in _retiring_processors.items()
-                    if deadline <= now
-                    or processor._open_span_count == 0
-                    or processor._batch_delegate is None
-                ]
-                if ready:
-                    for processor in ready:
-                        del _retiring_processors[processor]
-                    break
-                _retiring_condition.wait(timeout=min(_retiring_processors.values()) - now)
+            if not _retiring_processors:
+                # Exit when nothing is pending; _schedule_retirement() starts a new thread.
+                _retire_thread = None
+                return
+            pending = dict(_retiring_processors)
+        # Check readiness outside the lock: it takes the trace manager's lock.
+        now = time.monotonic()
+        ready = [p for p, deadline in pending.items() if deadline <= now or _is_idle(p)]
+        with _retiring_condition:
+            ready = [p for p in ready if _retiring_processors.pop(p, None) is not None]
+            if not ready and _retiring_processors:
+                _retiring_condition.wait(
+                    timeout=min(min(_retiring_processors.values()) - now, _RETIRE_POLL_SECONDS)
+                )
         # Shut down outside the lock so a slow export doesn't block other retirements.
         for processor in ready:
             _shutdown_batch_processor(processor)
+
+
+def _is_idle(processor: "BaseMlflowSpanProcessor") -> bool:
+    with processor._pending_on_end_condition:
+        if processor._open_span_keys:
+            return False
+        trace_ids = processor._retiring_trace_ids
+    # A trace that was open at retirement can have spans on a successor processor. The
+    # exporter defers its root span until they end, and shutting the exporter down would
+    # export the trace without them.
+    return not any(processor._trace_manager.has_open_spans(trace_id) for trace_id in trace_ids)
 
 
 def _drain_batch_processor(processor: "BaseMlflowSpanProcessor", terminate: bool) -> None:
@@ -236,6 +263,7 @@ def _drain_batch_processor(processor: "BaseMlflowSpanProcessor", terminate: bool
 
 def _shutdown_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
     if processor._batch_delegate is None:
+        _shutdown_companions(processor)
         return
     _drain_batch_processor(processor, terminate=True)
     try:
@@ -247,6 +275,22 @@ def _shutdown_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
     processor._batch_delegate = None
     with _batch_processor_registry_lock:
         _batch_processor_registry.discard(processor)
+    _shutdown_companions(processor)
+
+
+def _shutdown_companions(processor: "BaseMlflowSpanProcessor") -> None:
+    companions, processor._retire_companions = processor._retire_companions, []
+    for companion in companions:
+        # Flush before shutdown so queued spans are exported, not dropped.
+        try:
+            companion.force_flush()
+            companion.shutdown()
+        except Exception:
+            _logger.debug(f"Failed to retire span processor {companion}", exc_info=True)
+
+
+def _span_key(span: OTelReadableSpan) -> tuple[int, int]:
+    return span.context.trace_id, span.context.span_id
 
 
 def _create_batch_span_processor(exporter: SpanExporter) -> BatchSpanProcessor:
@@ -295,9 +339,13 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
         self._pending_on_end_count = 0
         self._pending_on_end_condition = threading.Condition(threading.Lock())
         # Spans started but not yet ended on this processor, guarded by the condition above.
-        # retire_batch_processor() defers shutdown while this is non-zero and sets _retiring.
-        self._open_span_count = 0
+        # Keyed by span so an on_end for a span started on another processor (autolog
+        # processors look up the current processor separately at start and end) is ignored.
+        # retire_batch_processor() defers shutdown while this is non-empty and sets _retiring.
+        self._open_span_keys: set[tuple[int, int]] = set()
         self._retiring = False
+        self._retiring_trace_ids: set[int] = set()
+        self._retire_companions: list[SpanProcessor] = []
 
     def on_start(self, span: OTelSpan, parent_context: Context | None = None):
         """
@@ -311,7 +359,15 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
                 on it.
         """
         with self._pending_on_end_condition:
-            self._open_span_count += 1
+            self._open_span_keys.add(_span_key(span))
+        try:
+            self._on_start_impl(span)
+        except BaseException:
+            # No on_end follows a failed on_start, so release the span here.
+            self._release_open_span(span)
+            raise
+
+    def _on_start_impl(self, span: OTelSpan) -> None:
         trace_id = self._trace_manager.get_mlflow_trace_id_from_otel_id(span.context.trace_id)
 
         if not trace_id and span.parent is not None:
@@ -346,14 +402,21 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
         finally:
             with self._pending_on_end_condition:
                 self._pending_on_end_count -= 1
-                self._open_span_count = max(self._open_span_count - 1, 0)
-                retired_and_idle = self._retiring and self._open_span_count == 0
                 if self._pending_on_end_count == 0:
                     self._pending_on_end_condition.notify_all()
-            if retired_and_idle:
-                # Wake the retirement thread outside the processor lock to keep lock order flat.
-                with _retiring_condition:
-                    _retiring_condition.notify_all()
+            self._release_open_span(span)
+
+    def _release_open_span(self, span: OTelReadableSpan) -> None:
+        with self._pending_on_end_condition:
+            key = _span_key(span)
+            if key not in self._open_span_keys:
+                return
+            self._open_span_keys.discard(key)
+            retired_and_idle = self._retiring and not self._open_span_keys
+        if retired_and_idle:
+            # Wake the retirement thread outside the processor lock to keep lock order flat.
+            with _retiring_condition:
+                _retiring_condition.notify_all()
 
     def _on_end_impl(self, span: OTelReadableSpan) -> None:
         if self._export_metrics:

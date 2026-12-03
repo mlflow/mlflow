@@ -627,6 +627,136 @@ def test_context_local_set_destination_with_unended_spans_keeps_thread_count_bou
     assert not any(p in _batch_processor_registry for p in old_processors)
 
 
+def _set_destination_in_thread(experiment_id: str) -> None:
+    thread = threading.Thread(
+        name="test-set-destination-context-local",
+        target=set_destination,
+        args=(MlflowExperimentLocation(experiment_id),),
+        kwargs={"context_local": True},
+    )
+    thread.start()
+    thread.join()
+
+
+@skip_when_testing_trace_sdk
+def test_set_destination_installs_new_provider_before_retiring_old_one(
+    batch_span_processor, monkeypatch
+):
+    experiment_id = mlflow.create_experiment("original")
+    other_experiment_id = mlflow.create_experiment("other")
+    set_destination(MlflowExperimentLocation(experiment_id))
+    start_span_no_context("prime").end()
+    old_processor = _get_span_processor()
+
+    processors_during_retirement = []
+    retire_batch_processor = base_mlflow.retire_batch_processor
+
+    def record_and_retire(processor, **kwargs):
+        processors_during_retirement.append(_get_span_processor())
+        retire_batch_processor(processor, **kwargs)
+
+    monkeypatch.setattr(base_mlflow, "retire_batch_processor", record_and_retire)
+    _set_destination_in_thread(other_experiment_id)
+
+    # Spans that start while the old processor is retired go to the new provider.
+    assert processors_during_retirement == [_get_span_processor()]
+    assert processors_during_retirement[0] is not old_processor
+
+
+@skip_when_testing_trace_sdk
+def test_context_local_set_destination_defers_otlp_processor_in_dual_export(
+    batch_span_processor, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.name, "true")
+    otlp_exporters = []
+
+    def get_otlp_exporter():
+        otlp_exporters.append(InMemorySpanExporter())
+        return otlp_exporters[-1]
+
+    with (
+        mock.patch("mlflow.tracing.provider.should_use_otlp_exporter", return_value=True),
+        mock.patch("mlflow.tracing.provider.get_otlp_exporter", side_effect=get_otlp_exporter),
+    ):
+        experiment_id = mlflow.create_experiment("original")
+        other_experiment_id = mlflow.create_experiment("other")
+        set_destination(MlflowExperimentLocation(experiment_id))
+
+        with mlflow.start_span("root"):
+            old_otlp_exporter = otlp_exporters[-1]
+            _set_destination_in_thread(other_experiment_id)
+            retire_thread = base_mlflow._retire_thread
+
+        retire_thread.join(timeout=10)
+        assert not retire_thread.is_alive()
+
+    assert [span.name for span in old_otlp_exporter.get_finished_spans()] == ["root"]
+    assert len(get_traces(experiment_id)) == 1
+
+
+@skip_when_testing_trace_sdk
+def test_context_local_set_destination_waits_for_trace_spans_on_successor_processor(
+    batch_span_processor,
+):
+    experiment_id = mlflow.create_experiment("original")
+    other_experiment_id = mlflow.create_experiment("other")
+    set_destination(MlflowExperimentLocation(experiment_id))
+
+    root = start_span_no_context("root")
+    old_processor = _get_span_processor()
+    _set_destination_in_thread(other_experiment_id)
+    # The child starts on the new processor and outlives the root on the old one.
+    child = start_span_no_context("child", parent_span=root)
+    root.end()
+
+    retire_thread = base_mlflow._retire_thread
+    retire_thread.join(timeout=base_mlflow._RETIRE_POLL_SECONDS * 2)
+    assert retire_thread.is_alive()
+    assert old_processor._batch_delegate is not None
+
+    child.end()
+    retire_thread.join(timeout=10)
+    assert not retire_thread.is_alive()
+    assert old_processor._batch_delegate is None
+    assert old_processor not in _batch_processor_registry
+
+
+def test_span_accounting_ignores_spans_started_on_other_processors():
+    tracer = SDKTracerProvider().get_tracer("test")
+    span_a = tracer.start_span("a")
+    span_b = tracer.start_span("b")
+    old_processor = MlflowV3SpanProcessor(InMemorySpanExporter(), export_metrics=False)
+    new_processor = MlflowV3SpanProcessor(InMemorySpanExporter(), export_metrics=False)
+
+    with (
+        mock.patch.object(MlflowV3SpanProcessor, "_on_start_impl"),
+        mock.patch.object(MlflowV3SpanProcessor, "_on_end_impl"),
+    ):
+        old_processor.on_start(span_a)
+        new_processor.on_start(span_b)
+        # An autolog processor can forward on_end to a different processor than on_start.
+        new_processor.on_end(span_a)
+        assert old_processor._open_span_keys == {(span_a.context.trace_id, span_a.context.span_id)}
+        assert new_processor._open_span_keys == {(span_b.context.trace_id, span_b.context.span_id)}
+
+        old_processor.on_end(span_a)
+        new_processor.on_end(span_b)
+
+    assert not old_processor._open_span_keys
+    assert not new_processor._open_span_keys
+
+
+def test_on_start_failure_releases_open_span():
+    processor = MlflowV3SpanProcessor(InMemorySpanExporter(), export_metrics=False)
+    span = SDKTracerProvider().get_tracer("test").start_span("a")
+
+    with mock.patch.object(processor, "_on_start_impl", side_effect=RuntimeError("boom")):
+        with pytest.raises(RuntimeError, match="boom"):
+            processor.on_start(span)
+
+    assert not processor._open_span_keys
+
+
 def test_nested_trace_disabled_restores_tracing(batch_span_processor):
     @mlflow.trace
     def f():
