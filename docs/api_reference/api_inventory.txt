@@ -2244,6 +2244,9 @@ mlflow.utils.async_logging.run_operations.RunOperations
 mlflow.utils.async_logging.run_operations.RunOperations.wait
 mlflow.utils.async_logging.run_operations.get_combined_run_operations
 mlflow.validate_evaluation_results
+mlflow.webhooks.IssueDetectionRunCompletedPayload
+mlflow.webhooks.IssueDetectionRunCompletedPayload.example
+mlflow.webhooks.IssueDetectionRunIssue
 mlflow.webhooks.ModelVersionAliasCreatedPayload
 mlflow.webhooks.ModelVersionAliasCreatedPayload.example
 mlflow.webhooks.ModelVersionAliasDeletedPayload
@@ -2272,6 +2275,8 @@ mlflow.webhooks.PromptVersionTagSetPayload
 mlflow.webhooks.PromptVersionTagSetPayload.example
 mlflow.webhooks.RegisteredModelCreatedPayload
 mlflow.webhooks.RegisteredModelCreatedPayload.example
+mlflow.webhooks.types.IssueDetectionRunCompletedPayload
+mlflow.webhooks.types.IssueDetectionRunIssue
 mlflow.webhooks.types.ModelVersionAliasCreatedPayload
 mlflow.webhooks.types.ModelVersionAliasDeletedPayload
 mlflow.webhooks.types.ModelVersionCreatedPayload

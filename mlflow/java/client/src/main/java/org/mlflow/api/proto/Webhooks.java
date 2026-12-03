@@ -227,6 +227,14 @@ public final class Webhooks {
      * <code>BUDGET_POLICY = 10;</code>
      */
     BUDGET_POLICY(10),
+    /**
+     * <pre>
+     * Issue detection run entity
+     * </pre>
+     *
+     * <code>ISSUE_DETECTION_RUN = 11;</code>
+     */
+    ISSUE_DETECTION_RUN(11),
     ;
 
     /**
@@ -317,6 +325,14 @@ public final class Webhooks {
      * <code>BUDGET_POLICY = 10;</code>
      */
     public static final int BUDGET_POLICY_VALUE = 10;
+    /**
+     * <pre>
+     * Issue detection run entity
+     * </pre>
+     *
+     * <code>ISSUE_DETECTION_RUN = 11;</code>
+     */
+    public static final int ISSUE_DETECTION_RUN_VALUE = 11;
 
 
     public final int getNumber() {
@@ -350,6 +366,7 @@ public final class Webhooks {
         case 8: return PROMPT_VERSION_TAG;
         case 9: return PROMPT_ALIAS;
         case 10: return BUDGET_POLICY;
+        case 11: return ISSUE_DETECTION_RUN;
         default: return null;
       }
     }
@@ -456,6 +473,14 @@ public final class Webhooks {
      * <code>EXCEEDED = 5;</code>
      */
     EXCEEDED(5),
+    /**
+     * <pre>
+     * Entity finished running, successfully or not
+     * </pre>
+     *
+     * <code>COMPLETED = 6;</code>
+     */
+    COMPLETED(6),
     ;
 
     /**
@@ -506,6 +531,14 @@ public final class Webhooks {
      * <code>EXCEEDED = 5;</code>
      */
     public static final int EXCEEDED_VALUE = 5;
+    /**
+     * <pre>
+     * Entity finished running, successfully or not
+     * </pre>
+     *
+     * <code>COMPLETED = 6;</code>
+     */
+    public static final int COMPLETED_VALUE = 6;
 
 
     public final int getNumber() {
@@ -534,6 +567,7 @@ public final class Webhooks {
         case 3: return DELETED;
         case 4: return SET;
         case 5: return EXCEEDED;
+        case 6: return COMPLETED;
         default: return null;
       }
     }
@@ -16162,16 +16196,17 @@ public final class Webhooks {
       "WebhookEvent\0325\n\010Response\022)\n\006result\030\001 \001(\013" +
       "2\031.mlflow.WebhookTestResult:+\342?(\n&com.da" +
       "tabricks.rpc.RPC[$this.Response]*)\n\rWebh" +
-      "ookStatus\022\n\n\006ACTIVE\020\001\022\014\n\010DISABLED\020\002*\355\001\n\r" +
+      "ookStatus\022\n\n\006ACTIVE\020\001\022\014\n\010DISABLED\020\002*\206\002\n\r" +
       "WebhookEntity\022\026\n\022ENTITY_UNSPECIFIED\020\000\022\024\n" +
       "\020REGISTERED_MODEL\020\001\022\021\n\rMODEL_VERSION\020\002\022\025" +
       "\n\021MODEL_VERSION_TAG\020\003\022\027\n\023MODEL_VERSION_A" +
       "LIAS\020\004\022\n\n\006PROMPT\020\005\022\022\n\016PROMPT_VERSION\020\006\022\016" +
       "\n\nPROMPT_TAG\020\007\022\026\n\022PROMPT_VERSION_TAG\020\010\022\020" +
-      "\n\014PROMPT_ALIAS\020\t\022\021\n\rBUDGET_POLICY\020\n*e\n\rW" +
-      "ebhookAction\022\026\n\022ACTION_UNSPECIFIED\020\000\022\013\n\007" +
-      "CREATED\020\001\022\013\n\007UPDATED\020\002\022\013\n\007DELETED\020\003\022\007\n\003S" +
-      "ET\020\004\022\014\n\010EXCEEDED\020\0052\265\006\n\016WebhookService\022~\n" +
+      "\n\014PROMPT_ALIAS\020\t\022\021\n\rBUDGET_POLICY\020\n\022\027\n\023I" +
+      "SSUE_DETECTION_RUN\020\013*t\n\rWebhookAction\022\026\n" +
+      "\022ACTION_UNSPECIFIED\020\000\022\013\n\007CREATED\020\001\022\013\n\007UP" +
+      "DATED\020\002\022\013\n\007DELETED\020\003\022\007\n\003SET\020\004\022\014\n\010EXCEEDE" +
+      "D\020\005\022\r\n\tCOMPLETED\020\0062\265\006\n\016WebhookService\022~\n" +
       "\rcreateWebhook\022\025.mlflow.CreateWebhook\032\036." +
       "mlflow.CreateWebhook.Response\"6\362\206\0312\n\036\n\004P" +
       "OST\022\020/mlflow/webhooks\032\004\010\002\020\000\020\001*\016Create We" +

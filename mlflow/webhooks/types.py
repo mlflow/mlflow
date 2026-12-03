@@ -521,6 +521,146 @@ class BudgetPolicyExceededPayload(TypedDict):
         )
 
 
+class IssueDetectionRunIssue(TypedDict):
+    """An issue listed in an :py:class:`IssueDetectionRunCompletedPayload`.
+
+    Carries only what a recipient needs to triage the issue. Its description and root causes are
+    left out: issue detection writes them from trace content, so they can carry whatever the traces
+    did. Fetch the issue with :py:func:`mlflow.genai.get_issue` for the full record.
+    """
+
+    issue_id: str
+    """The unique identifier of the issue."""
+    title: str
+    """The issue's title, its ``name``."""
+    severity: str | None
+    """The issue's severity, such as ``high``, or None when it has none."""
+    categories: list[str]
+    """The categories the issue was filed under."""
+
+
+class IssueDetectionRunCompletedPayload(TypedDict):
+    """Payload sent once when an issue detection run ends.
+
+    Sent for every run, whether it was scheduled or started from the UI or the API, and however it
+    ended: when it finished, when it found no traces to analyze, when it failed, and when it was
+    cancelled. One message
+    per run lists every issue the run filed or found again, so a subscriber hears about a run
+    instead of about each of its issues.
+
+    Example payload:
+
+    .. code-block:: python
+
+        {
+            "run_id": "abcd1234abcd5678",
+            "experiment_id": "1",
+            "experiment_name": "agent-quality",
+            "trigger": "SCHEDULED",
+            "outcome": "COMPLETED",
+            "error_message": None,
+            "model": "openai:/gpt-5-mini",
+            "start_time_ms": 1704067200000,
+            "end_time_ms": 1704067500000,
+            "trace_count": 148,
+            "analyzed_trace_count": 100,
+            "window_start_time_ms": 1703462400000,
+            "window_end_time_ms": 1704067200000,
+            "total_cost_usd": 0.42,
+            "new_issues": [
+                {
+                    "issue_id": "iss-abc123",
+                    "title": "Agent answers refund questions with an outdated policy",
+                    "severity": "high",
+                    "categories": ["correctness"],
+                }
+            ],
+            "updated_issues": [
+                {
+                    "issue_id": "iss-def456",
+                    "title": "Tool calls time out on large search results",
+                    "severity": "medium",
+                    "categories": ["latency"],
+                }
+            ],
+        }
+
+    """
+
+    run_id: str
+    """The MLflow run that records the detection run."""
+    experiment_id: str
+    """The experiment whose traces the run analyzed."""
+    experiment_name: str | None
+    """The experiment's name, or None when it could not be read."""
+    trigger: Literal["SCHEDULED", "ON_DEMAND"]
+    """``SCHEDULED`` for a run the experiment's detection schedule started, ``ON_DEMAND`` for one
+    started from the UI or the API."""
+    outcome: Literal["COMPLETED", "NO_NEW_TRACES", "FAILED", "CANCELED"]
+    """How the run ended. ``NO_NEW_TRACES`` means it found no traces to analyze: a scheduled run
+    over a window with no new traces, or a run whose trace filter matched none. ``CANCELED``
+    means someone cancelled it before it finished."""
+    error_message: str | None
+    """Why the run failed. None unless the outcome is ``FAILED``."""
+    model: str | None
+    """The model the run analyzed traces with, such as ``openai:/gpt-5-mini``."""
+    start_time_ms: int
+    """When the run started, in milliseconds since the Unix epoch."""
+    end_time_ms: int | None
+    """When the run ended, in milliseconds since the Unix epoch."""
+    trace_count: int | None
+    """How many traces the run was given to analyze, or None when it failed before it knew."""
+    analyzed_trace_count: int | None
+    """How many of them the model analyzed, which sampling can cap below ``trace_count``. None
+    when the run failed or was cancelled before it finished."""
+    window_start_time_ms: int | None
+    """For a scheduled run, the start of the trace window it covered, in milliseconds since the
+    Unix epoch. None for a run started from the UI or the API."""
+    window_end_time_ms: int | None
+    """For a scheduled run, the end of the trace window it covered. None otherwise."""
+    total_cost_usd: float | None
+    """What the run's model calls cost, or None when it is unknown."""
+    new_issues: list[IssueDetectionRunIssue]
+    """The issues the run filed."""
+    updated_issues: list[IssueDetectionRunIssue]
+    """The issues the run found again: issues reported before that it saw in new traces."""
+
+    @classmethod
+    def example(cls) -> "IssueDetectionRunCompletedPayload":
+        return cls(
+            run_id="abcd1234abcd5678",
+            experiment_id="1",
+            experiment_name="agent-quality",
+            trigger="SCHEDULED",
+            outcome="COMPLETED",
+            error_message=None,
+            model="openai:/gpt-5-mini",
+            start_time_ms=1704067200000,
+            end_time_ms=1704067500000,
+            trace_count=148,
+            analyzed_trace_count=100,
+            window_start_time_ms=1703462400000,
+            window_end_time_ms=1704067200000,
+            total_cost_usd=0.42,
+            new_issues=[
+                IssueDetectionRunIssue(
+                    issue_id="iss-abc123",
+                    title="Agent answers refund questions with an outdated policy",
+                    severity="high",
+                    categories=["correctness"],
+                )
+            ],
+            updated_issues=[
+                IssueDetectionRunIssue(
+                    issue_id="iss-def456",
+                    title="Tool calls time out on large search results",
+                    severity="medium",
+                    categories=["latency"],
+                )
+            ],
+        )
+
+
 WebhookPayload: TypeAlias = (
     RegisteredModelCreatedPayload
     | ModelVersionCreatedPayload
@@ -537,6 +677,7 @@ WebhookPayload: TypeAlias = (
     | PromptAliasCreatedPayload
     | PromptAliasDeletedPayload
     | BudgetPolicyExceededPayload
+    | IssueDetectionRunCompletedPayload
 )
 
 # Mapping of (entity, action) tuples to their corresponding payload classes
@@ -556,6 +697,10 @@ EVENT_TO_PAYLOAD_CLASS: dict[tuple[WebhookEntity, WebhookAction], type[WebhookPa
     (WebhookEntity.PROMPT_ALIAS, WebhookAction.CREATED): PromptAliasCreatedPayload,
     (WebhookEntity.PROMPT_ALIAS, WebhookAction.DELETED): PromptAliasDeletedPayload,
     (WebhookEntity.BUDGET_POLICY, WebhookAction.EXCEEDED): BudgetPolicyExceededPayload,
+    (
+        WebhookEntity.ISSUE_DETECTION_RUN,
+        WebhookAction.COMPLETED,
+    ): IssueDetectionRunCompletedPayload,
 }
 
 

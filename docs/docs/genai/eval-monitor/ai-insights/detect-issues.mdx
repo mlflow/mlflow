@@ -129,6 +129,12 @@ Schedule issue detection to analyze new traces regularly:
 
 Scheduled runs require the server's periodic tasks and background job execution to be enabled. If **Schedule detection** is unavailable, check the server configuration. Each scheduled run incurs model usage costs.
 
+### Get notified when a run ends
+
+To hear what a run found without opening the Issues tab, create a [webhook](/self-hosting/webhooks) subscribed to the `issue_detection_run.completed` event. MLflow sends it once when each run ends, whether the run was scheduled or started from the UI or the API, including runs that found no traces to analyze, runs that failed, and runs someone cancelled. One message per run lists every issue the run filed and every issue it found again, so a run that files several issues sends one notification, not one per issue.
+
+Each listed issue carries its ID, title, severity, and categories. The payload leaves out issue descriptions, root causes, and trace content. It also says how the run ended, what started it, how many traces it analyzed, the window a scheduled run covered, its model, its cost, and why it failed, if it did. A cancelled run is sent with the outcome `CANCELED`.
+
 ## Customize detection criteria
 
 Click the **Issue detection settings** gear icon on the Issues tab to configure detection for the experiment:

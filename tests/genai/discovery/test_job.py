@@ -1,16 +1,30 @@
+import json
 import os
 from unittest import mock
 
 import pytest
 
+from mlflow import MlflowClient
+from mlflow.entities._job_status import JobStatus
 from mlflow.entities.run_status import RunStatus
 from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import MAX_SCHEDULED_SESSION_SAMPLE_SIZE
 from mlflow.genai.discovery.job import (
     _fetch_provider_credentials,
+    end_cancelled_detection_run,
     invoke_issue_detection_job,
 )
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
+from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
+from mlflow.server.jobs import cancel_job
+from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_ERROR,
+    MLFLOW_ISSUE_DETECTION_JOB_ID,
+    MLFLOW_ISSUE_DETECTION_TRIGGER,
+    MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+    MLFLOW_RUN_TYPE,
+    MLFLOW_RUN_TYPE_ISSUE_DETECTION,
+)
 
 
 @pytest.mark.parametrize(
@@ -489,3 +503,343 @@ def test_invoke_issue_detection_job_fails_the_run_when_sampling_fails():
     mock_client.set_terminated.assert_called_once_with(
         "run-123", RunStatus.to_string(RunStatus.FAILED)
     )
+
+
+@pytest.fixture
+def job_notifies(monkeypatch):
+    # A job the server runs is handed the backend store's URI; that is what makes it notify.
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "sqlite:///mlflow.db")
+
+
+@pytest.fixture
+def build_payload():
+    with mock.patch("mlflow.genai.discovery.job.issue_detection_run_completed_payload") as build:
+        yield build
+
+
+@pytest.fixture
+def deliver():
+    with mock.patch(
+        "mlflow.genai.discovery.job.deliver_issue_detection_run_completed_webhook"
+    ) as deliver:
+        yield deliver
+
+
+def _detection_result():
+    result = mock.MagicMock()
+    result.issues = [mock.MagicMock(), mock.MagicMock()]
+    result.new_issue_ids = ["iss-new"]
+    result.total_traces_analyzed = 2
+    result.total_cost_usd = 0.15
+    return result
+
+
+def _invoke(mock_client, mock_result=None, **overrides):
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client),
+        mock.patch(
+            "mlflow.genai.discovery.job.discover_issues",
+            return_value=mock_result or _detection_result(),
+        ),
+    ):
+        return invoke_issue_detection_job(**{
+            "experiment_id": "exp-123",
+            "trace_ids": ["trace-1"],
+            "categories": ["correctness"],
+            "run_id": "run-123",
+            "model": "openai:/gpt-5-mini",
+            **overrides,
+        })
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_a_finished_run_announces_what_it_found(build_payload, deliver):
+    mock_client = mock.MagicMock()
+    mock_result = _detection_result()
+
+    _invoke(mock_client, mock_result)
+
+    mock_client.get_run.assert_called_once_with("run-123")
+    mock_client.get_experiment.assert_called_once_with(
+        mock_client.get_run.return_value.info.experiment_id
+    )
+    build_payload.assert_called_once_with(
+        mock_client.get_run.return_value,
+        experiment_name=mock_client.get_experiment.return_value.name,
+        issues=mock_result.issues,
+        new_issue_ids=["iss-new"],
+    )
+    deliver.assert_called_once_with(build_payload.return_value, wait=True)
+
+
+@pytest.mark.usefixtures("job_notifies", "build_payload", "deliver")
+def test_a_finished_run_is_announced_after_its_counts_are_recorded():
+    # The payload reads the run's tags, so it has to be read once the job has written them.
+    mock_client = mock.MagicMock()
+
+    _invoke(mock_client)
+
+    calls = [call[0] for call in mock_client.mock_calls]
+    assert calls.index("get_run") > max(
+        index for index, name in enumerate(calls) if name in ("set_tag", "set_terminated")
+    )
+
+
+@pytest.mark.usefixtures("build_payload")
+def test_a_job_without_the_backend_store_does_not_announce_the_run(monkeypatch, deliver):
+    # A job in a job container writes through the server's HTTP API and has no store to read
+    # webhooks from.
+    monkeypatch.delenv(BACKEND_STORE_URI_ENV_VAR, raising=False)
+    mock_client = mock.MagicMock()
+
+    _invoke(mock_client)
+
+    deliver.assert_not_called()
+    mock_client.get_run.assert_not_called()
+
+
+@pytest.mark.usefixtures("job_notifies", "build_payload")
+def test_a_run_whose_announcement_fails_still_finishes(deliver):
+    deliver.side_effect = RuntimeError("webhook store unreachable")
+    mock_client = mock.MagicMock()
+    mock_result = _detection_result()
+
+    result = _invoke(mock_client, mock_result)
+
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FINISHED)
+    )
+    assert result["summary"] == mock_result.summary
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_a_run_is_announced_without_its_experiment_name_when_that_cannot_be_read(
+    build_payload, deliver
+):
+    mock_client = mock.MagicMock()
+    mock_client.get_experiment.side_effect = MlflowException("experiment deleted")
+
+    _invoke(mock_client)
+
+    assert build_payload.call_args.kwargs["experiment_name"] is None
+    deliver.assert_called_once()
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_a_failed_run_is_announced_and_raises_its_own_error(build_payload, deliver):
+    deliver.side_effect = RuntimeError("webhook store unreachable")
+    mock_client = mock.MagicMock()
+    mock_client._tracing_client.batch_get_traces.side_effect = MlflowException("API error")
+
+    with pytest.raises(MlflowException, match="API error"):
+        _invoke(mock_client)
+
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FAILED)
+    )
+    build_payload.assert_called_once_with(
+        mock_client.get_run.return_value,
+        experiment_name=mock_client.get_experiment.return_value.name,
+        issues=[],
+        new_issue_ids=[],
+    )
+    deliver.assert_called_once_with(build_payload.return_value, wait=True)
+
+
+@pytest.mark.usefixtures("job_notifies", "build_payload")
+def test_a_run_whose_filter_matches_no_traces_is_announced(deliver):
+    mock_client = mock.MagicMock()
+
+    with mock.patch("mlflow.genai.discovery.job.sample_traces", return_value=[]):
+        result = _invoke(mock_client, trace_ids=None, filter_string="tags.env = 'nowhere'")
+
+    assert result == {"total_traces_analyzed": 0, "total_cost_usd": 0.0}
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FINISHED)
+    )
+    deliver.assert_called_once()
+
+
+@pytest.mark.usefixtures("job_notifies", "build_payload")
+def test_a_run_whose_announcement_fails_after_sampling_nothing_still_finishes(deliver):
+    deliver.side_effect = RuntimeError("webhook store unreachable")
+    mock_client = mock.MagicMock()
+
+    with mock.patch("mlflow.genai.discovery.job.sample_traces", return_value=[]):
+        _invoke(mock_client, trace_ids=None)
+
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FINISHED)
+    )
+
+
+@pytest.mark.usefixtures("job_notifies", "build_payload")
+def test_a_run_that_fails_while_sampling_is_announced(deliver):
+    mock_client = mock.MagicMock()
+
+    with (
+        mock.patch(
+            "mlflow.genai.discovery.job.sample_traces",
+            side_effect=MlflowException("store unavailable"),
+        ),
+        pytest.raises(MlflowException, match="store unavailable"),
+    ):
+        _invoke(mock_client, trace_ids=None)
+
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.FAILED)
+    )
+    deliver.assert_called_once_with(mock.ANY, wait=True)
+
+
+def _job(job_name="invoke_issue_detection", status=JobStatus.CANCELED, **params):
+    return mock.Mock(job_id="job-1", job_name=job_name, status=status, params=json.dumps(params))
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_cancelling_an_ad_hoc_job_ends_its_run_and_announces_it():
+    mock_client = mock.MagicMock()
+    mock_client.get_run.return_value.info.status = "RUNNING"
+
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client) as client,
+        mock.patch("mlflow.genai.discovery.job._notify_run_completed") as notify,
+    ):
+        end_cancelled_detection_run(_job(run_id="run-123", experiment_id="exp-1"))
+
+    client.assert_called_once_with(tracking_uri="sqlite:///mlflow.db")
+    mock_client.search_runs.assert_not_called()
+    mock_client.set_terminated.assert_called_once_with(
+        "run-123", RunStatus.to_string(RunStatus.KILLED)
+    )
+    notify.assert_called_once_with(mock_client, "run-123", wait=False)
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_cancelling_a_scheduled_job_ends_the_run_it_created():
+    mock_client = mock.MagicMock()
+    created = mock.MagicMock()
+    created.info.run_id = "run-scheduled"
+    mock_client.search_runs.return_value = [created]
+    mock_client.get_run.return_value.info.status = "RUNNING"
+
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.discovery.job._notify_run_completed") as notify,
+    ):
+        end_cancelled_detection_run(_job("scheduled_issue_detection", experiment_id="exp-1"))
+
+    assert mock_client.search_runs.call_args.kwargs["experiment_ids"] == ["exp-1"]
+    assert "job-1" in mock_client.search_runs.call_args.kwargs["filter_string"]
+    mock_client.set_terminated.assert_called_once_with(
+        "run-scheduled", RunStatus.to_string(RunStatus.KILLED)
+    )
+    notify.assert_called_once_with(mock_client, "run-scheduled", wait=False)
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_cancelling_a_scheduled_job_that_had_not_started_ends_nothing():
+    mock_client = mock.MagicMock()
+    mock_client.search_runs.return_value = []
+
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.discovery.job._notify_run_completed") as notify,
+    ):
+        end_cancelled_detection_run(_job("scheduled_issue_detection", experiment_id="exp-1"))
+
+    mock_client.set_terminated.assert_not_called()
+    notify.assert_not_called()
+
+
+@pytest.mark.usefixtures("job_notifies")
+@pytest.mark.parametrize("status", ["FINISHED", "FAILED", "KILLED"])
+def test_cancelling_a_job_whose_run_already_ended_leaves_the_run_alone(status):
+    mock_client = mock.MagicMock()
+    mock_client.get_run.return_value.info.status = status
+
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.discovery.job._notify_run_completed") as notify,
+    ):
+        end_cancelled_detection_run(_job(run_id="run-123", experiment_id="exp-1"))
+
+    mock_client.set_terminated.assert_not_called()
+    notify.assert_not_called()
+
+
+@pytest.mark.usefixtures("job_notifies")
+@pytest.mark.parametrize(
+    "job",
+    [
+        _job("invoke_scorer", run_id="run-123"),
+        _job(status=JobStatus.SUCCEEDED, run_id="run-123"),
+    ],
+    ids=["another kind of job", "a job that was not cancelled"],
+)
+def test_only_a_cancelled_detection_job_ends_its_run(job):
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient") as client:
+        end_cancelled_detection_run(job)
+
+    client.assert_not_called()
+
+
+def test_without_the_backend_store_a_cancellation_ends_no_run(monkeypatch):
+    monkeypatch.delenv(BACKEND_STORE_URI_ENV_VAR, raising=False)
+
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient") as client:
+        end_cancelled_detection_run(_job(run_id="run-123"))
+
+    client.assert_not_called()
+
+
+@pytest.mark.usefixtures("job_notifies")
+def test_a_cancellation_whose_run_cannot_be_ended_does_not_raise():
+    mock_client = mock.MagicMock()
+    mock_client.get_run.side_effect = MlflowException("store unavailable")
+
+    with mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=mock_client):
+        end_cancelled_detection_run(_job(run_id="run-123"))
+
+
+@pytest.mark.parametrize("trigger", ["ad hoc", "scheduled"])
+def test_cancel_job_ends_the_detection_run_and_sends_a_cancelled_event(
+    tmp_path, monkeypatch, trigger
+):
+    db_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment("support-agent")
+    job_store = SqlAlchemyJobStore(db_uri)
+    tags = {MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION, "total_traces": "4"}
+    if trigger == "ad hoc":
+        run_id = client.create_run(experiment_id, tags=tags).info.run_id
+        job = job_store.create_job(
+            "invoke_issue_detection", json.dumps({"run_id": run_id, "experiment_id": experiment_id})
+        )
+    else:
+        job = job_store.create_job(
+            "scheduled_issue_detection", json.dumps({"experiment_id": experiment_id})
+        )
+        tags |= {
+            MLFLOW_ISSUE_DETECTION_JOB_ID: job.job_id,
+            MLFLOW_ISSUE_DETECTION_TRIGGER: MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
+        }
+        run_id = client.create_run(experiment_id, tags=tags).info.run_id
+    job_store.start_job(job.job_id)
+
+    with (
+        mock.patch("mlflow.server.jobs._get_job_store", return_value=job_store),
+        mock.patch(
+            "mlflow.genai.discovery.job.deliver_issue_detection_run_completed_webhook"
+        ) as deliver,
+    ):
+        assert cancel_job(job.job_id).status == JobStatus.CANCELED
+
+    assert client.get_run(run_id).info.status == "KILLED"
+    payload = deliver.call_args.args[0]
+    assert payload["run_id"] == run_id
+    assert payload["outcome"] == "CANCELED"
+    assert payload["trigger"] == ("SCHEDULED" if trigger == "scheduled" else "ON_DEMAND")
+    assert payload["experiment_name"] == "support-agent"
+    assert deliver.call_args.kwargs == {"wait": False}

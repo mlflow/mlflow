@@ -12475,6 +12475,8 @@ Webhook action types
 +--------------------+-------------+
 | EXCEEDED           |             |
 +--------------------+-------------+
+| COMPLETED          |             |
++--------------------+-------------+
 
 .. _mlflowWebhookEntity:
 
@@ -12508,6 +12510,8 @@ Webhook entity types
 | PROMPT_ALIAS        |             |
 +---------------------+-------------+
 | BUDGET_POLICY       |             |
++---------------------+-------------+
+| ISSUE_DETECTION_RUN |             |
 +---------------------+-------------+
 
 .. _mlflowWebhookStatus:

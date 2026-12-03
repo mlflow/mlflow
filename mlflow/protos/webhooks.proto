@@ -134,6 +134,7 @@ enum WebhookEntity {
   PROMPT_VERSION_TAG = 8; // Prompt version tag entity
   PROMPT_ALIAS = 9; // Prompt alias entity
   BUDGET_POLICY = 10; // Budget policy entity
+  ISSUE_DETECTION_RUN = 11; // Issue detection run entity
 }
 
 // Webhook action types
@@ -144,6 +145,7 @@ enum WebhookAction {
   DELETED = 3; // Entity was deleted
   SET = 4; // Entity was set (e.g., tag set)
   EXCEEDED = 5; // Budget limit was exceeded
+  COMPLETED = 6; // Entity finished running, successfully or not
 }
 
 // Webhook event definition

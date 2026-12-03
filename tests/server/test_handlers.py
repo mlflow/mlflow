@@ -12294,6 +12294,35 @@ def test_detect_issues_handler_fails_the_run_when_submission_fails(
     detect_issues_client.set_terminated.assert_called_once_with("run-detect-1", "FAILED")
 
 
+def test_detect_issues_handler_announces_a_run_whose_submission_fails_without_waiting(
+    monkeypatch, mock_tracking_store, detect_issues_client
+):
+    # The request has already failed; it shouldn't also wait on webhook deliveries.
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "sqlite:///mlflow.db")
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.submit_job",
+            side_effect=MlflowException("queue unavailable", error_code=INTERNAL_ERROR),
+        ),
+        mock.patch("mlflow.genai.discovery.job.issue_detection_run_completed_payload") as build,
+        mock.patch(
+            "mlflow.genai.discovery.job.deliver_issue_detection_run_completed_webhook"
+        ) as deliver,
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={"experiment_id": "exp-123", "model": "gateway:/e"},
+        )
+
+    assert resp.get_json()["error_code"] == "INTERNAL_ERROR"
+    detect_issues_client.get_run.assert_called_once_with("run-detect-1")
+    deliver.assert_called_once_with(build.return_value, wait=False)
+
+
 def test_detect_issues_handler_keeps_the_run_when_recording_its_job_fails(
     monkeypatch, mock_tracking_store, detect_issues_client
 ):

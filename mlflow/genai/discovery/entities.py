@@ -103,6 +103,9 @@ class DiscoverIssuesResult:
     # How many of `issues` this run filed; the rest were already reported and were refreshed
     # rather than duplicated.
     new_issue_count: int = 0
+    # Which of `issues` this run filed, so a run's report can tell them from the issues it only
+    # refreshed.
+    new_issue_ids: list[str] = field(default_factory=list)
 
 
 _SIGNAL_SEPARATOR = "; "

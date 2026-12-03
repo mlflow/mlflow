@@ -14,6 +14,7 @@ from cryptography.fernet import Fernet
 
 from mlflow import MlflowClient
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
+from mlflow.webhooks.types import IssueDetectionRunCompletedPayload
 
 from tests.helper_functions import get_safe_port
 from tests.webhooks.app import WEBHOOK_SECRET
@@ -957,3 +958,20 @@ def test_prompt_webhook_test_endpoint(mlflow_client: MlflowClient, app_client: A
         "key": "example_key",
         "value": "example_value",
     }
+
+
+def test_issue_detection_run_completed_webhook_test_endpoint(
+    mlflow_client: MlflowClient, app_client: AppClient
+) -> None:
+    event = WebhookEvent(WebhookEntity.ISSUE_DETECTION_RUN, WebhookAction.COMPLETED)
+    webhook = mlflow_client.create_webhook(
+        name="issue_detection_run_completed_test",
+        url=app_client.get_url("/insecure-webhook"),
+        events=[event],
+    )
+
+    result = mlflow_client.test_webhook(webhook.webhook_id, event=event)
+
+    assert result.success is True
+    logs = app_client.wait_for_logs(expected_count=1)
+    assert logs[0].payload == IssueDetectionRunCompletedPayload.example()

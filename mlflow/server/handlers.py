@@ -6192,7 +6192,7 @@ def _detect_issues():
         )
     except Exception as error:
         # A run left RUNNING with no job would never end, so it is failed with the reason.
-        _record_failure(client, run_id, error)
+        _record_failure(client, run_id, error, wait_for_webhooks=False)
         raise
     # Best effort, and outside the block above: the job is already queued and ends the run itself,
     # so a failed tag write must not mark the run FAILED under a job that may still succeed.

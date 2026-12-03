@@ -487,4 +487,8 @@ def cancel_job(job_id: str) -> JobEntity:
     job_store = _get_job_store()
     job = job_store.cancel_job(job_id)
     record_issue_detection_cancellation(job)
+    # Imported here: the detection job module imports this one.
+    from mlflow.genai.discovery.job import end_cancelled_detection_run
+
+    end_cancelled_detection_run(job)
     return job
