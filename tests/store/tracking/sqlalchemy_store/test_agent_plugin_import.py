@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from traceback import format_exception
 from unittest import mock
 
 import pytest
@@ -73,6 +74,7 @@ def test_database_errors_are_redacted_after_rollback(store, error_type, code):
             _import(store)
         persist.assert_called_once()
     assert exc.value.error_code == code
+    assert "fake-credential" not in "".join(format_exception(exc.value))
     assert not any(_counts(store).values())
 
 
@@ -95,6 +97,17 @@ def test_database_error_redaction_preserves_deadlock_retry(store):
     assert plugin.version == "1.0.0"
     assert skills[0].version == 1
     assert store.get_skill_version("review", 1).version == 1
+
+
+def test_exhausted_parent_creation_retries_redact_database_error(store):
+    error = IntegrityError("INSERT ...", {"secret": "fake-credential"}, RuntimeError("Failed"))
+    with mock.patch.object(store, "_persist_agent_plugin_version", side_effect=error) as persist:
+        with pytest.raises(MlflowException, match="A dependency changed") as exc:
+            _import(store)
+        assert persist.call_count == store.CREATE_SKILL_VERSION_RETRIES
+    assert exc.value.error_code == "RESOURCE_CONFLICT"
+    assert "fake-credential" not in "".join(format_exception(exc.value))
+    assert not any(_counts(store).values())
 
 
 @pytest.mark.parametrize(("status", "reason"), [("active", None), ("draft", "Needs review")])
@@ -279,7 +292,7 @@ def test_import_preserves_package_pointers(store, source, source_type):
         assert row.subpath == MEMBER["subpath"]
 
 
-@pytest.mark.parametrize("operation", ["single", "bulk", "plugin"])
+@pytest.mark.parametrize("operation", ["single", "bulk", "plugin", "same-plugin"])
 def test_concurrent_import_has_one_name_owner(store, operation):
     start = Barrier(2)
 
@@ -287,8 +300,9 @@ def test_concurrent_import_has_one_name_owner(store, operation):
         with WorkspaceContext("default"):
             start.wait(timeout=10)
             try:
-                if importing or operation == "plugin":
-                    return _import(store)
+                if importing or operation in {"plugin", "same-plugin"}:
+                    name = "other-plugin" if not importing and operation == "plugin" else "plugin"
+                    return _import(store, name=name, plugin_json=MANIFEST | {"name": name})
                 definition = {
                     "name": MEMBER["name"],
                     "source_type": "git",
@@ -312,6 +326,9 @@ def test_concurrent_import_has_one_name_owner(store, operation):
     counts = _counts(store)
     assert counts[SqlSkill] == counts[SqlSkillVersion] == 1
     assert counts[SqlAgentPluginVersion] == counts[SqlAgentPluginVersionMember]
+    if operation == "plugin":
+        assert "outside this plugin's history" in str(errors[0])
+        assert counts[SqlAgentPlugin] == counts[SqlAgentPluginVersion] == 1
     if counts[SqlAgentPluginVersion]:
         assert store.get_skill_version("review", 1).source.subpath == MEMBER["subpath"]
     else:

@@ -1,4 +1,5 @@
 import json
+import logging
 import tarfile
 from threading import Thread
 from unittest import mock
@@ -6,6 +7,7 @@ from unittest import mock
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.exc import DataError, OperationalError
+from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 from werkzeug.serving import make_server
 
@@ -26,6 +28,7 @@ from mlflow.server.constants import ARTIFACTS_ONLY_ENV_VAR
 from mlflow.server.fastapi_app import add_registry_exception_handlers
 from mlflow.server.skill_registry.artifacts import store_skill_tree
 from mlflow.server.skill_registry_api import skill_registry_router
+from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPluginVersion,
     SqlMCPAccessEndpoint,
@@ -413,22 +416,32 @@ def test_registry_failure_cleans_only_definitely_rejected_uploads(
 
 
 @pytest.mark.parametrize(("error_type", "status"), [(DataError, 400), (OperationalError, 503)])
+@pytest.mark.parametrize("failure_at", ["persist", "commit"])
 def test_database_failure_does_not_expose_parameters(
-    import_stored_package, store, artifact_root, error_type, status
+    import_stored_package, store, artifact_root, error_type, status, failure_at, caplog, monkeypatch
 ):
+    monkeypatch.setattr(logging.getLogger("mlflow"), "propagate", True)
+    caplog.set_level(logging.DEBUG, logger="mlflow.server.mlflow_response")
     credential = "fake-secret-for-import-regression"
     error = error_type(
         "INSERT INTO mcp_access_endpoints (client_config) VALUES (:client_config)",
         {"client_config": {"headers": {"Authorization": credential}}},
         RuntimeError("Database rejected the write"),
     )
-    with mock.patch.object(store, "_persist_agent_plugin_version", side_effect=error) as persist:
+    target, method = (
+        (store, "_persist_agent_plugin_version") if failure_at == "persist" else (Session, "commit")
+    )
+    with mock.patch.object(target, method, side_effect=error) as write:
         response = import_stored_package()
-        persist.assert_called_once()
+        write.assert_called_once()
     assert response.status_code == status
     assert response.json()["message"] == "Database operation failed during plugin import."
     assert credential not in response.text
     assert "INSERT INTO" not in response.text
+    assert credential not in caplog.text
+    assert "INSERT INTO" not in caplog.text
+    if status == 503:
+        assert any(record.name == "mlflow.server.mlflow_response" for record in caplog.records)
     assert stored_files(artifact_root)
     _assert_empty(store)
 
@@ -543,7 +556,6 @@ def test_invalid_member_manifest_does_not_expose_server_paths(
 @pytest.mark.parametrize(
     "source",
     [
-        "mlflow-artifacts:/missing",
         "mlflow-artifacts:/workspaces/other/package",
         "mlflow-artifacts:/external/%70ackage",
         "mlflow-artifacts:/skills/reviewer/token",
@@ -552,8 +564,26 @@ def test_invalid_member_manifest_does_not_expose_server_paths(
     ],
 )
 def test_invalid_existing_artifact_source(client, store, artifact_root, source):
-    response = client.post(f"{PREFIX}/import", json={**METADATA, "source": source})
-    assert response.status_code in (400, 404), response.text
+    with mock.patch.object(agent_plugin_import, "_download_existing_package") as download:
+        response = client.post(f"{PREFIX}/import", json={**METADATA, "source": source})
+        download.assert_not_called()
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    _assert_empty(store)
+
+
+def test_missing_existing_artifact_package(client, store, artifact_root):
+    with mock.patch.object(
+        agent_plugin_import,
+        "_download_existing_package",
+        wraps=agent_plugin_import._download_existing_package,
+    ) as download:
+        response = client.post(
+            f"{PREFIX}/import", json={**METADATA, "source": "mlflow-artifacts:/missing"}
+        )
+        download.assert_called_once()
+    assert response.status_code == 404
+    assert response.json()["error_code"] == "RESOURCE_DOES_NOT_EXIST"
     _assert_empty(store)
 
 
@@ -704,20 +734,29 @@ def test_archive_size_limits(client, store, artifact_root, monkeypatch, kind):
     _assert_empty(store)
 
 
+@pytest.mark.parametrize("directory", [False, True])
 def test_existing_package_symlink_is_rejected_before_reading(
-    client, store, artifact_root, tmp_path
+    client, store, artifact_root, tmp_path, directory
 ):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret").write_text("secret")
     package = artifact_root / "external"
-    package.mkdir()
-    (package / "link").symlink_to(outside, target_is_directory=True)
-    response = client.post(
-        f"{PREFIX}/import", json={**METADATA, "source": "mlflow-artifacts:/external"}
-    )
-    assert response.status_code == 400, response.text
+    for path, content in FILES.items():
+        target = package / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    link = package / "link"
+    link.symlink_to(outside if directory else outside / "secret", target_is_directory=directory)
+    metadata = {**METADATA, "source": "mlflow-artifacts:/external"}
+    with mock.patch.object(LocalArtifactRepository, "download_artifacts") as download:
+        response = client.post(f"{PREFIX}/import", json=metadata)
+        download.assert_not_called()
+    assert response.status_code == 400
+    assert response.json()["message"] == "Skill content must not contain symbolic links: 'link'."
     _assert_empty(store)
+    link.unlink()
+    assert client.post(f"{PREFIX}/import", json=metadata).status_code == 200
 
 
 @pytest.mark.parametrize("selector", [{"server_version": "1.0.0"}, {"server_alias": "latest"}])

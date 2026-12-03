@@ -11,7 +11,12 @@ from mlflow.genai.skill_content.archive import (
     get_max_decompressed_size,
 )
 from mlflow.genai.skill_content.digest import compute_tree_digest
-from mlflow.genai.skill_content.paths import collect_tree, resolve_contained, tree_size
+from mlflow.genai.skill_content.paths import (
+    assert_regular_tree,
+    collect_tree,
+    resolve_contained,
+    tree_size,
+)
 from mlflow.genai.skill_content.skill_md import inspect_skill_dir
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.server.skill_registry.artifacts import (
@@ -136,6 +141,7 @@ def _download_existing_package(path, destination):
     if isinstance(repo, LocalArtifactRepository):
         # Local repository copying follows symlinks; reject them before any bytes are read.
         local = resolve_contained(Path(repo.artifact_dir), scoped)
+        assert_regular_tree(local)
         collect_tree(local)
     pending = [scoped]
     size = count = 0
@@ -157,6 +163,7 @@ def _download_existing_package(path, destination):
     if not count:
         raise MlflowException("Artifact package is missing or empty.", RESOURCE_DOES_NOT_EXIST)
     downloaded = Path(repo.download_artifacts(scoped, str(destination)))
+    assert_regular_tree(downloaded)
     collect_tree(downloaded)
     if tree_size(downloaded) > limit:
         raise MlflowException.invalid_parameter_value("Artifact package exceeds size limits.")

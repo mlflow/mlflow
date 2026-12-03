@@ -116,7 +116,7 @@ def import_agent_plugin(
                     raise MlflowException(
                         "Database operation failed during plugin import.",
                         ErrorCode.Value(e.error_code),
-                    ) from e
+                    ) from None
                 raise
             # A missing parent may have been created concurrently. Retry the entire unit
             # of work so ownership is checked against the winner, never just the insert.
@@ -124,14 +124,14 @@ def import_agent_plugin(
                 raise MlflowException(
                     "A dependency changed during plugin import; retry the import.",
                     RESOURCE_CONFLICT,
-                ) from e
+                ) from None
 
 
 def _import_once(store, definitions, status, status_reason, *, created_by=None, **kwargs):
     name = kwargs["name"]
     organization = kwargs["organization"]
     workspace = store._get_active_workspace()
-    with store.ManagedSessionMaker(read_only=False) as session:
+    with store.ManagedSessionMaker(read_only=False, log_sql_errors=False) as session:
         # Follow standalone/bulk registration's write-before-read protocol on SQLite and
         # SQL Server, and lock parents in the same sorted order on row-locking databases.
         store._get_query(session, SqlAgentPlugin).filter_by(
