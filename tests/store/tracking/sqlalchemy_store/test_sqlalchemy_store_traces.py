@@ -31,8 +31,6 @@ from mlflow.entities import (
     ExperimentTag,
     Feedback,
     Link,
-    LinkedSkill,
-    SkillObservation,
     SpanType,
     ViewType,
     trace_location,
@@ -96,7 +94,11 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
 from mlflow.tracing.utils import TraceJSONEncoder, dump_span_attribute_value
 from mlflow.utils.file_utils import TempDir, local_file_uri_to_path
-from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ARTIFACT_LOCATION,
+    MLFLOW_LINKED_SKILLS,
+    MLFLOW_LINKED_SKILLS_TOTAL,
+)
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import (
@@ -4369,7 +4371,8 @@ def test_upsert_span_skill_links_identity_and_trace_unchanged(store_and_trace_in
     assert len(rows) == len(links)
     assert all(row["role"] == "activation" and row["created_at"] > 0 for row in rows)
     after = store.get_trace_info(trace.trace_id).to_dict()
-    assert len(after.pop("linked_skills")) == len(links) - 1
+    assert len(json.loads(after["tags"].pop(MLFLOW_LINKED_SKILLS))) == len(links) - 1
+    assert after["tags"].pop(MLFLOW_LINKED_SKILLS_TOTAL) == str(len(links) - 1)
     assert after == before
     with store.ManagedSessionMaker() as session:
         assert session.query(SqlSpan).filter_by(trace_id=trace.trace_id).count() == 0
@@ -4393,26 +4396,72 @@ def test_linked_skills_across_trace_reads(store):
     )
     store.upsert_span_skill_links(activation.trace_id, [second])
 
-    activated = SkillObservation(activation.span_id, "activation")
-    used = SkillObservation(usage.span_id, "usage")
     expected = [
-        LinkedSkill("shared", "", "review", 1, [activated, used]),
-        LinkedSkill("shared", "acme", "review", 1, [activated]),
+        {"workspace": "shared", "organization": org, "name": "review", "version": 1}
+        for org in ("", "acme")
     ]
-    info = store.get_trace_info(activation.trace_id)
-    assert info.linked_skills == expected
-    assert TraceInfo.from_dict(info.to_dict()) == info
-    assert store.get_trace(activation.trace_id).info.linked_skills == expected
     trace_ids = [ordinary.trace_id, activation.trace_id]
-    assert [info.linked_skills for info in store.batch_get_trace_infos(trace_ids)] == [[], expected]
-    assert [t.info.linked_skills for t in store.batch_get_traces(trace_ids)] == [[], expected]
     results, token = store.search_traces(locations=[experiment_id])
     assert token is None
-    assert {t.trace_id: t.linked_skills for t in results} == {
-        ordinary.trace_id: [],
-        activation.trace_id: expected,
-    }
-    assert "linked_skills" not in store.get_trace_info(ordinary.trace_id).to_dict()
+    for info in [
+        store.get_trace_info(activation.trace_id),
+        store.get_trace(activation.trace_id).info,
+        *store.batch_get_trace_infos(trace_ids),
+        *(t.info for t in store.batch_get_traces(trace_ids)),
+        *results,
+    ]:
+        if info.trace_id == ordinary.trace_id:
+            assert MLFLOW_LINKED_SKILLS not in info.tags
+            assert MLFLOW_LINKED_SKILLS_TOTAL not in info.tags
+        else:
+            assert json.loads(info.tags[MLFLOW_LINKED_SKILLS]) == expected
+            assert info.tags[MLFLOW_LINKED_SKILLS_TOTAL] == "2"
+            assert TraceInfo.from_dict(info.to_dict()) == info
+
+
+def test_skill_summary_tags_cannot_be_supplied_via_trace_or_span(store):
+    experiment_id = store.create_experiment("client-supplied-skill-tags")
+    trace_id = "tr-read-only-skill-tags"
+    forged = {MLFLOW_LINKED_SKILLS: "[]", MLFLOW_LINKED_SKILLS_TOTAL: "42"}
+    span = create_test_span(
+        trace_id,
+        attributes={
+            SpanAttributeKey.TRACE_TAG_PREFIX + key: value for key, value in forged.items()
+        },
+    )
+    store.log_spans(experiment_id, [span])
+    info = store.get_trace_info(trace_id)
+    info.tags.update(forged)
+    store.start_trace(info)
+    for key, value in forged.items():
+        with pytest.raises(MlflowException, match="derived from skill links"):
+            store.set_trace_tag(trace_id, key, value)
+        assert key not in store.get_trace_info(trace_id).tags
+
+
+@pytest.mark.parametrize("long_names", [False, True], ids=["version-limit", "json-limit"])
+def test_linked_skill_tag_is_a_bounded_prefix_with_exact_total(store_and_trace_info, long_names):
+    store, trace = store_and_trace_info
+    name = "s" * 128 if long_names else "review"
+    org = "o" * 64 if long_names else ""
+    links = [
+        replace(_span_skill_link(), skill_name=name, skill_organization=org, skill_version=n)
+        for n in range(27, 0, -1)
+    ]
+    store.upsert_span_skill_links(trace.trace_id, links)
+    info = store.get_trace_info(trace.trace_id)
+    encoded = info.tags[MLFLOW_LINKED_SKILLS]
+    visible = json.loads(encoded)
+    assert info.tags[MLFLOW_LINKED_SKILLS_TOTAL] == "27"
+    assert len(encoded) <= 3800
+    assert [item["version"] for item in visible] == list(range(1, len(visible) + 1))
+    if long_names:
+        assert 0 < len(visible) < 20
+        next_item = {**visible[-1], "version": len(visible) + 1}
+        assert len(json.dumps([*visible, next_item], separators=(",", ":"))) > 3800
+    else:
+        assert len(visible) == 20
+    assert len(_stored_skill_links(store, trace.trace_id)) == 27
 
 
 @pytest.mark.parametrize("role", list(SkillLinkRole))
@@ -4685,11 +4734,11 @@ def test_upsert_span_skill_links_survive_registry_deletion(store_and_trace_info)
     before = _stored_skill_links(store, trace.trace_id)
     store.update_skill("review", description="updated")
     store.delete_skill("review")
-    assert store.get_trace_info(trace.trace_id).linked_skills == [
-        LinkedSkill(
-            DEFAULT_WORKSPACE_NAME, "", "review", 1, [SkillObservation(link.span_id, "activation")]
-        )
+    tags = store.get_trace_info(trace.trace_id).tags
+    assert json.loads(tags[MLFLOW_LINKED_SKILLS]) == [
+        {"workspace": DEFAULT_WORKSPACE_NAME, "organization": "", "name": "review", "version": 1}
     ]
+    assert tags[MLFLOW_LINKED_SKILLS_TOTAL] == "1"
     store.upsert_span_skill_links(trace.trace_id, [link])
     assert _stored_skill_links(store, trace.trace_id) == before
     assert store.delete_traces(trace.experiment_id, trace_ids=[trace.trace_id]) == 1

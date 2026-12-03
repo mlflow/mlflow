@@ -4623,9 +4623,6 @@ message TraceInfoV3 {
 
   // Mutable, user-defined tags for the trace, e.g. "question_topic": "DBSQL"
   map<string, string> tags = 11;
-
-  // Recorded skill versions and the spans that observed them. Populated on read.
-  repeated LinkedSkill linked_skills = 14;
 }
 
 message StartTraceV3 {
@@ -6325,20 +6322,4 @@ message DeleteWorkspace {
   optional string workspace_name = 1 [(validate_required) = true];
 
   message Response {}
-}
-
-// Registry coordinates as recorded on the trace, including after the skill is moved or deleted.
-message LinkedSkill {
-  optional string workspace = 1;
-  // Empty for a skill outside a named organization.
-  optional string organization = 2;
-  optional string name = 3;
-  optional int32 version = 4;
-
-  message Observation {
-    optional string span_id = 1;
-    // Either "activation" or "usage".
-    optional string role = 2;
-  }
-  repeated Observation observations = 5;
 }

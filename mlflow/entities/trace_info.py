@@ -3,17 +3,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from google.protobuf.duration_pb2 import Duration
-from google.protobuf.json_format import MessageToDict, ParseDict
+from google.protobuf.json_format import MessageToDict
 from google.protobuf.timestamp_pb2 import Timestamp
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.entities.assessment import Assessment
-from mlflow.entities.linked_skill import LinkedSkill
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.protos.databricks_tracing_pb2 import TraceInfo as ProtoTraceInfoV4
-from mlflow.protos.service_pb2 import LinkedSkill as ProtoLinkedSkill
 from mlflow.protos.service_pb2 import TraceInfoV3 as ProtoTraceInfoV3
 from mlflow.tracing.constant import TraceMetadataKey
 
@@ -43,8 +41,6 @@ class TraceInfo(_MlflowObject):
         tags: Tags associated with the trace. They are designed for mutable values,
             that can be updated after the trace is created via MLflow UI or API.
         assessments: List of assessments associated with the trace.
-        linked_skills: Recorded skill versions with their observing spans and roles.
-            Reading these historical coordinates requires access to the trace.
     """
 
     trace_id: str
@@ -58,7 +54,6 @@ class TraceInfo(_MlflowObject):
     trace_metadata: dict[str, str] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)
     assessments: list[Assessment] = field(default_factory=list)
-    linked_skills: list[LinkedSkill] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert the TraceInfoV3 object to a dictionary."""
@@ -82,12 +77,6 @@ class TraceInfo(_MlflowObject):
         d = d.copy()
         if assessments := d.get("assessments"):
             d["assessments"] = [Assessment.from_dictionary(a) for a in assessments]
-
-        if linked_skills := d.get("linked_skills"):
-            d["linked_skills"] = [
-                LinkedSkill.from_proto(ParseDict(s, ProtoLinkedSkill(), ignore_unknown_fields=True))
-                for s in linked_skills
-            ]
 
         if trace_location := d.get("trace_location"):
             d["trace_location"] = TraceLocation.from_dict(trace_location)
@@ -132,7 +121,6 @@ class TraceInfo(_MlflowObject):
             trace_metadata=_truncate_request_metadata(self.trace_metadata),
             tags=_truncate_tags(self.tags),
             assessments=[a.to_proto() for a in self.assessments],
-            linked_skills=[s.to_proto() for s in self.linked_skills],
         )
 
     @classmethod
@@ -174,7 +162,6 @@ class TraceInfo(_MlflowObject):
             trace_metadata=dict(proto.trace_metadata),
             tags=dict(proto.tags),
             assessments=[Assessment.from_proto(a) for a in proto.assessments],
-            linked_skills=[LinkedSkill.from_proto(s) for s in getattr(proto, "linked_skills", ())],
         )
 
     # Aliases for backward compatibility with V2 format

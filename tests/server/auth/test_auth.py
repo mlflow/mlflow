@@ -78,7 +78,6 @@ from mlflow.server.mcp_server_api import (
     search_mcp_server_versions,
     search_mcp_servers,
 )
-from mlflow.store.entities.span_skill_link import SpanSkillLink
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
@@ -89,6 +88,8 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+    MLFLOW_LINKED_SKILLS,
+    MLFLOW_LINKED_SKILLS_TOTAL,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -7548,13 +7549,16 @@ def test_linked_skills_follow_trace_read_permission(client, monkeypatch, tmp_pat
     with User(*owner, monkeypatch):
         experiment_id = client.create_experiment("skill-trace-permissions")
 
-    # Seed observations through the same internal store contract as span ingestion.
+    # Exercise the same persisted span attributes the trace UI receives.
     store = _get_store(f"sqlite:///{tmp_path / 'sqlalchemy.db'}", (tmp_path / "artifacts").as_uri())
-    span = create_test_span("tr-linked-skill")
+    attributes = {
+        "mlflow.skill.workspace": "private-catalog",
+        "mlflow.skill.name": "review",
+        "mlflow.skill.version": 3,
+        "mlflow.skill.role": "activation",
+    }
+    span = create_test_span("tr-linked-skill", attributes=attributes)
     store.log_spans(experiment_id, [span])
-    store.upsert_span_skill_links(
-        span.trace_id, [SpanSkillLink(span.span_id, "private-catalog", "review", 3)]
-    )
     url = f"{client.tracking_uri}/api/3.0/mlflow/traces"
     search = {"locations": [{"mlflow_experiment": {"experiment_id": experiment_id}}]}
     assert requests.get(f"{url}/{span.trace_id}", auth=reader).status_code == 403
@@ -7562,25 +7566,26 @@ def test_linked_skills_follow_trace_read_permission(client, monkeypatch, tmp_pat
 
     _grant_experiment_permission(client.tracking_uri, experiment_id, reader[0], "READ", owner)
     expected = [
-        {
-            "workspace": "private-catalog",
-            "organization": "",
-            "name": "review",
-            "version": 3,
-            "observations": [{"span_id": span.span_id, "role": "activation"}],
-        }
+        {"workspace": "private-catalog", "organization": "", "name": "review", "version": 3}
     ]
     get = requests.get(f"{url}/{span.trace_id}", auth=reader)
     get.raise_for_status()
-    assert get.json()["trace"]["trace_info"]["linked_skills"] == expected
     result = requests.post(f"{url}/search", json=search, auth=reader)
     result.raise_for_status()
-    assert result.json()["traces"][0]["linked_skills"] == expected
     with User(*reader, monkeypatch):
-        info = client.get_trace(span.trace_id, display=False).info
-        assert info.to_dict()["linked_skills"] == expected
+        trace = client.get_trace(span.trace_id, display=False)
         traces = client.search_traces(locations=[experiment_id], include_spans=False)
-        assert [t.info.linked_skills for t in traces] == [info.linked_skills]
+        assert [t.info.tags for t in traces] == [trace.info.tags]
+        observed = trace.data.spans[0].attributes
+        for key, value in attributes.items():
+            assert observed[key] == value
+    for tags in [
+        get.json()["trace"]["trace_info"]["tags"],
+        result.json()["traces"][0]["tags"],
+        trace.info.tags,
+    ]:
+        assert json.loads(tags[MLFLOW_LINKED_SKILLS]) == expected
+        assert tags[MLFLOW_LINKED_SKILLS_TOTAL] == "1"
 
 
 @pytest.mark.parametrize(

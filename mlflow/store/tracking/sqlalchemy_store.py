@@ -13,6 +13,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache, reduce
+from itertools import groupby
 from pathlib import PurePath
 from typing import Any, Iterable, Literal, TypedDict, TypeVar
 from urllib.parse import urlparse
@@ -42,14 +43,12 @@ from mlflow.entities import (
     Issue,
     IssueSeverity,
     IssueStatus,
-    LinkedSkill,
     Run,
     RunInputs,
     RunOutputs,
     RunStatus,
     RunTag,
     ScorerVersion,
-    SkillObservation,
     SourceType,
     Trace,
     TraceData,
@@ -299,8 +298,11 @@ from mlflow.utils.issue_utils import (
     validate_issue_search,
 )
 from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_DATASET_CONTEXT,
+    MLFLOW_LINKED_SKILLS,
+    MLFLOW_LINKED_SKILLS_TOTAL,
     MLFLOW_LOGGED_MODELS,
     MLFLOW_RUN_NAME,
     MLFLOW_USER,
@@ -344,6 +346,7 @@ from mlflow.utils.validation import (
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
     _validate_trace_tag,
+    _validate_writable_trace_tag_key,
 )
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
@@ -4205,7 +4208,7 @@ class SqlAlchemyStore(
             tags = [
                 SqlTraceTag(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                 for k, v in trace_info.tags.items()
-                if k != TraceTagKey.TRACE_NAME
+                if k != TraceTagKey.TRACE_NAME and k not in LINKED_SKILL_TRACE_TAGS
             ] + [self._get_trace_artifact_location_tag(experiment, trace_id)]
             sql_trace_info.tags = tags
 
@@ -5124,6 +5127,7 @@ class SqlAlchemyStore(
             trace_id: The ID of the trace.
             key: The string key of the tag.
         """
+        _validate_writable_trace_tag_key(key)
         with self.ManagedSessionMaker(read_only=False) as session:
             self._validate_trace_accessible(session, trace_id)
             if key == TraceTagKey.TRACE_NAME:
@@ -8905,7 +8909,9 @@ class SqlAlchemyStore(
             )
 
             trace_info.tags = [
-                SqlTraceTag(key=k, value=v) for k, v in tags.items() if k != TraceTagKey.TRACE_NAME
+                SqlTraceTag(key=k, value=v)
+                for k, v in tags.items()
+                if k != TraceTagKey.TRACE_NAME and k not in LINKED_SKILL_TRACE_TAGS
             ]
             trace_info.tags.append(self._get_trace_artifact_location_tag(experiment, request_id))
 
@@ -8982,7 +8988,8 @@ class SqlAlchemyStore(
             for k, v in sorted(request_metadata.items()):
                 session.merge(SqlTraceMetadata(request_id=request_id, key=k, value=v))
             for k, v in tags.items():
-                session.merge(SqlTraceTag(request_id=request_id, key=k, value=v))
+                if k not in LINKED_SKILL_TRACE_TAGS:
+                    session.merge(SqlTraceTag(request_id=request_id, key=k, value=v))
             return TraceInfoV2.from_v3(sql_trace_info.to_mlflow_entity())
 
     def add_dataset_to_experiments(
@@ -11184,36 +11191,71 @@ _TRACE_INFO_COLUMNS = tuple(SqlTraceInfo.__table__.columns)
 _TRACE_CHILD_QUERY_BATCH_SIZE = 500
 
 
-def _get_linked_skills_by_trace(
-    session: Session, trace_ids: list[str]
-) -> dict[str, list[LinkedSkill]]:
-    # The IDs here come from already-scoped trace rows. A skill may belong to another workspace.
+_MAX_LINKED_SKILLS = 20
+_MAX_LINKED_SKILLS_JSON_CHARS = 3800
+
+
+def _get_linked_skill_tags(session: Session, trace_ids: list[str]) -> dict[str, dict[str, str]]:
+    # Only inspect links for the caller's already-scoped page of traces. Count each
+    # concrete identity once, even when many spans observed it in different roles.
     link = SqlSpanSkillLink
-    rows = session.execute(
+    versions = (
         select(
             link.trace_id,
             link.skill_workspace,
             link.skill_organization,
             link.skill_name,
             link.skill_version,
-            link.span_id,
-            link.role,
         )
         .where(link.trace_id.in_(trace_ids))
-        .order_by(link.trace_id, link.span_id)
+        .distinct()
+        .subquery()
     )
-    observations = defaultdict(lambda: defaultdict(list))
-    for trace_id, workspace, organization, name, version, span_id, role in rows:
-        observations[trace_id][workspace, organization, name, version].append(
-            SkillObservation(span_id, role)
+    cols = versions.c
+    ranked = select(
+        versions,
+        func.count().over(partition_by=cols.trace_id).label("total"),
+        func
+        .row_number()
+        .over(
+            partition_by=cols.trace_id,
+            order_by=(
+                cols.skill_workspace,
+                cols.skill_organization,
+                cols.skill_name,
+                cols.skill_version,
+            ),
         )
-    return {
-        trace_id: [
-            LinkedSkill(workspace, organization, name, version, spans)
-            for (workspace, organization, name, version), spans in sorted(skills.items())
-        ]
-        for trace_id, skills in observations.items()
-    }
+        .label("position"),
+    ).subquery()
+    rows = session.execute(
+        select(ranked)
+        .where(ranked.c.position <= _MAX_LINKED_SKILLS)
+        .order_by(ranked.c.trace_id, ranked.c.position)
+    )
+    tags = {}
+    for (trace_id, total), skills in groupby(rows, key=lambda row: (row.trace_id, row.total)):
+        entries = []
+        size = 1  # Opening bracket. Each entry also needs a comma or the closing bracket.
+        for skill in skills:
+            entry = json.dumps(
+                {
+                    "workspace": skill.skill_workspace,
+                    "organization": skill.skill_organization,
+                    "name": skill.skill_name,
+                    "version": skill.skill_version,
+                },
+                separators=(",", ":"),
+            )
+            size += len(entry) + 1
+            if size > _MAX_LINKED_SKILLS_JSON_CHARS:
+                break
+            entries.append(entry)
+        tags[trace_id] = {
+            MLFLOW_LINKED_SKILLS: "[" + ",".join(entries) + "]",
+            MLFLOW_LINKED_SKILLS_TOTAL: str(total),
+        }
+    return tags
 
 
 def _build_trace_infos_from_rows(session, trace_rows):
@@ -11224,15 +11266,14 @@ def _build_trace_infos_from_rows(session, trace_rows):
     tags_by_trace = defaultdict(dict)
     metadata_by_trace = defaultdict(dict)
     assessments_by_trace = defaultdict(list)
-    linked_skills_by_trace = {}
     for trace_id_batch in chunk_list(trace_ids, _TRACE_CHILD_QUERY_BATCH_SIZE):
-        linked_skills_by_trace.update(_get_linked_skills_by_trace(session, trace_id_batch))
+        tags_by_trace.update(_get_linked_skill_tags(session, trace_id_batch))
         for trace_id, key, value in session.execute(
             select(SqlTraceTag.request_id, SqlTraceTag.key, SqlTraceTag.value).where(
                 SqlTraceTag.request_id.in_(trace_id_batch)
             )
         ):
-            if key != TraceTagKey.TRACE_NAME:
+            if key != TraceTagKey.TRACE_NAME and key not in LINKED_SKILL_TRACE_TAGS:
                 tags_by_trace[trace_id][key] = value
 
         for trace_id, key, value in session.execute(
@@ -11269,7 +11310,6 @@ def _build_trace_infos_from_rows(session, trace_rows):
                 request_preview=row.request_preview,
                 response_preview=row.response_preview,
                 assessments=assessments_by_trace[row.request_id],
-                linked_skills=linked_skills_by_trace.get(row.request_id, []),
             )
         )
     return trace_infos

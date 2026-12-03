@@ -441,6 +441,7 @@ from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.issue_utils import validate_issue_fields
 from mlflow.utils.mime_type_utils import _guess_mime_type
 from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_CUSTOM_VIEW_TAG_PREFIX,
     MLFLOW_GENAI_EVALUATE_JOB_ID,
@@ -2918,6 +2919,7 @@ def _get_artifact_repo(run):
 
 
 _HANDLER_BLOCKED_TRACE_TAGS = frozenset({
+    *LINKED_SKILL_TRACE_TAGS,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_TRACE_SPANS_LOCATION,
     MLFLOW_TRACE_ARCHIVE_LOCATION,
@@ -4634,8 +4636,6 @@ def _start_trace_v3():
         StartTraceV3(),
         schema={"trace": [_assert_required]},
     )
-    # This response field is derived from persisted span observations.
-    request_message.trace.trace_info.ClearField("linked_skills")
     trace_info = TraceInfo.from_proto(request_message.trace.trace_info)
     # Trace tags such as the artifact location are system-managed, so drop blocked tags from
     # client requests the same way the V2 end-trace handler does.

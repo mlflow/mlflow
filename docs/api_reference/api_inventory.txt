@@ -514,9 +514,6 @@ mlflow.entities.Link
 mlflow.entities.Link.from_dict
 mlflow.entities.Link.from_otel_proto
 mlflow.entities.Link.to_dict
-mlflow.entities.LinkedSkill
-mlflow.entities.LinkedSkill.from_proto
-mlflow.entities.LinkedSkill.to_proto
 mlflow.entities.LiveSpan
 mlflow.entities.LiveSpan.add_event
 mlflow.entities.LiveSpan.add_link
@@ -637,7 +634,6 @@ mlflow.entities.ScorerVersion.to_proto
 mlflow.entities.Session
 mlflow.entities.Skill
 mlflow.entities.Skill.from_dict
-mlflow.entities.SkillObservation
 mlflow.entities.SkillSourceType
 mlflow.entities.SkillStatus
 mlflow.entities.SkillVersion
@@ -786,8 +782,6 @@ mlflow.entities.issue_evidence.IssueEvidence
 mlflow.entities.issue_evidence.IssueEvidenceStep
 mlflow.entities.lifecycle_stage.LifecycleStage
 mlflow.entities.link.Link
-mlflow.entities.linked_skill.LinkedSkill
-mlflow.entities.linked_skill.SkillObservation
 mlflow.entities.logged_model.LoggedModel
 mlflow.entities.logged_model_input.LoggedModelInput
 mlflow.entities.logged_model_output.LoggedModelOutput

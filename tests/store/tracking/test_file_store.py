@@ -62,6 +62,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.utils.file_utils import TempDir, path_to_local_file_uri
 from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_LOGGED_MODELS,
     MLFLOW_RUN_NAME,
@@ -3104,13 +3105,15 @@ def test_start_trace(store):
         request_time=timestamp_ms,
         execution_duration=100,
         state=TraceState.OK,
-        tags={},
+        tags=dict.fromkeys(LINKED_SKILL_TRACE_TAGS, "client-supplied"),
         trace_metadata={},
         client_request_id=f"tr-{uuid.uuid4()}",
         request_preview=None,
         response_preview=None,
     )
     new_trace_info = store.start_trace(trace_info)
+    assert LINKED_SKILL_TRACE_TAGS.isdisjoint(new_trace_info.tags)
+    assert LINKED_SKILL_TRACE_TAGS.isdisjoint(store.get_trace_info(trace_info.trace_id).tags)
 
     assert new_trace_info.trace_id == trace_info.trace_id
     assert new_trace_info.experiment_id == exp_id
