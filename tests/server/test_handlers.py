@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import urllib.parse
 import uuid
 from dataclasses import asdict
@@ -183,6 +184,7 @@ from mlflow.server import (
     app,
 )
 from mlflow.server.handlers import (
+    _SERVER_STATIC_DIR,
     ARTIFACT_STREAM_CHUNK_SIZE,
     STATIC_PREFIX_ENV_VAR,
     ModelRegistryStoreRegistryWrapper,
@@ -3132,6 +3134,22 @@ def test_create_experiment_rejects_artifact_location_in_static_dir(
     assert response.status_code == 400
     message = json.loads(response.get_data())["message"]
     assert "static file directory" in message
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+def test_create_experiment_rejects_case_variant_of_static_dir_on_macos(
+    mock_get_request_message, mock_tracking_store, monkeypatch
+):
+    # macOS volumes are case-insensitive by default, so a case variant of the static directory
+    # resolves to the same files.
+    monkeypatch.setattr(sys, "platform", "darwin")
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=_SERVER_STATIC_DIR.upper() + "/x"
+    )
+    response = _create_experiment()
+    assert response.status_code == 400
+    assert "static file directory" in json.loads(response.get_data())["message"]
     mock_tracking_store.create_experiment.assert_not_called()
 
 

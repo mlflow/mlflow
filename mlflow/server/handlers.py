@@ -380,6 +380,7 @@ from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
 )
+from mlflow.server.constants import REL_STATIC_DIR
 from mlflow.server.validation import _validate_content_type
 from mlflow.server.workspace_helpers import (
     _get_workspace_store,
@@ -1603,18 +1604,24 @@ def _validate_artifact_uri_scheme(uri: str, field_name: str) -> None:
 
 
 # The server serves everything under this directory via the unauthenticated ``/static-files``
-# route (see ``serve_static_file`` in ``mlflow/server/__init__.py``), which matches the
-# ``static_folder="js/build"`` the Flask app is created with. A storage location pointing inside
-# it would let uploaded artifacts be served from the app origin as inline content, bypassing the
-# attachment handling that artifact downloads use.
-_SERVER_STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "js", "build"))
+# route (see ``serve_static_file`` in ``mlflow/server/__init__.py``), i.e. the ``static_folder``
+# the Flask app is created with. A storage location pointing inside it would let uploaded artifacts
+# be served from the app origin as inline content, bypassing the attachment handling that artifact
+# downloads use.
+_SERVER_STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), REL_STATIC_DIR))
 
 
 def _validate_storage_location_not_in_static_dir(value: str, field_name: str) -> None:
     if not is_local_uri(value, is_tracking_or_registry_uri=False):
         return
-    resolved = os.path.realpath(local_file_uri_to_path(value))
-    if resolved == _SERVER_STATIC_DIR or resolved.startswith(_SERVER_STATIC_DIR + os.sep):
+    resolved = os.path.normcase(os.path.realpath(local_file_uri_to_path(value)))
+    static_dir = os.path.normcase(_SERVER_STATIC_DIR)
+    # ``normcase`` is a no-op on POSIX, but macOS volumes are case-insensitive by default, so a
+    # case variant of the path would otherwise slip past the check.
+    if sys.platform == "darwin":
+        resolved = resolved.lower()
+        static_dir = static_dir.lower()
+    if resolved == static_dir or resolved.startswith(static_dir + os.sep):
         raise MlflowException.invalid_parameter_value(
             f"'{field_name}' cannot point to the MLflow server's static file directory."
         )
