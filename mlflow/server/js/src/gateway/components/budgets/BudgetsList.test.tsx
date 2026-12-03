@@ -283,13 +283,14 @@ describe('BudgetsList', () => {
     expect(screen.getByText('$42.5')).toBeInTheDocument();
   });
 
-  // Jest runs in GMT (scripts/global-setup.js), so the expected times are in UTC.
+  // scripts/global-setup.js runs Jest at UTC+0, so the expected times are in UTC. The zone is named GMT,
+  // except on Windows, where it is named UTC.
   test.each([
     ['MINUTES' as const, 15, '2026-03-01T08:15:00Z', 'Mar 1, 2026', '8:15 AM'],
     ['HOURS' as const, 6, '2026-03-01T12:00:00Z', 'Mar 1, 2026', '12:00 PM'],
-    ['DAYS' as const, 1, '2026-03-02T00:00:00Z', 'Mar 2, 2026', null],
-    ['MONTHS' as const, 1, '2026-04-01T00:00:00Z', 'Apr 1, 2026', null],
-  ])('shows the window end of a %s policy of length %d', (unit, value, windowEnd, expectedDate, expectedTime) => {
+    ['DAYS' as const, 1, '2026-03-02T00:00:00Z', 'Mar 2, 2026', '12:00 AM'],
+    ['MONTHS' as const, 1, '2026-04-01T00:00:00Z', 'Apr 1, 2026', '12:00 AM'],
+  ])('shows the window end of a %s policy of length %d', async (unit, value, windowEnd, expectedDate, expectedTime) => {
     jest.mocked(useBudgetPoliciesQuery).mockReturnValue({
       data: [{ ...mockPolicies[0], duration: { unit, value } }],
       isLoading: false,
@@ -316,11 +317,11 @@ describe('BudgetsList', () => {
     );
 
     expect(screen.getByText(expectedDate)).toBeInTheDocument();
-    if (expectedTime) {
-      expect(screen.getByText(expectedTime)).toBeInTheDocument();
-    } else {
-      expect(screen.queryByText(/\d{1,2}:\d{2} [AP]M/)).not.toBeInTheDocument();
-    }
+    const time = screen.getByText(new RegExp(`^${expectedTime} (GMT|UTC)$`));
+    await userEvent.hover(time);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      new RegExp(` at ${expectedTime} (Greenwich Mean Time|Coordinated Universal Time)$`),
+    );
   });
 
   test('shows violation indicator when current spend exceeds budget', () => {
