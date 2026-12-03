@@ -736,6 +736,9 @@ module.exports = {
   "mlflow.eval-datasets.key-value-tag-modal-save": "",
   "mlflow.eval-datasets.last-updated-cell-tooltip": "",
   "mlflow.eval-datasets.learn-more-link": "",
+  "mlflow.eval-datasets.picker.header-select-cell": "",
+  "mlflow.eval-datasets.picker.multiturn-error": "",
+  "mlflow.eval-datasets.picker.row-checkbox": "",
   "mlflow.eval-datasets.records-toolbar.column-checkbox": "",
   "mlflow.eval-datasets.records-toolbar.columns-toggle": "",
   "mlflow.eval-datasets.records-toolbar.row-size-radio": "",
@@ -751,6 +754,7 @@ module.exports = {
   // -- mlflow.eval-datasets-v2 --
   "mlflow.eval-datasets-v2.breadcrumb.datasets": "",
   "mlflow.eval-datasets-v2.create-dataset.button": "",
+  "mlflow.eval-datasets-v2.create-dataset.permission-tooltip": "",
   "mlflow.eval-datasets-v2.detail.actions": "",
   "mlflow.eval-datasets-v2.detail.actions.delete-dataset": "",
   "mlflow.eval-datasets-v2.detail.actions.view-in-unity-catalog": "",
@@ -1299,6 +1303,23 @@ module.exports = {
   "mlflow.experiment_page.sort_select_v2.toggle": "",
   "mlflow.experiment_page.table_resizer.collapse": "",
 
+  // -- mlflow.experiment_runs --
+  "mlflow.experiment_runs.page_size": "",
+  "mlflow.experiment_runs.page_size_help": "",
+
+  // -- mlflow.experiment_settings --
+  "mlflow.experiment_settings.copy_artifact_location": "",
+  "mlflow.experiment_settings.copy_experiment_id": "",
+  "mlflow.experiment_settings.delete": "",
+  "mlflow.experiment_settings.load_error": "",
+  "mlflow.experiment_settings.mlflow_settings_link": "",
+  "mlflow.experiment_settings.name": "",
+  "mlflow.experiment_settings.name_retry": "",
+  "mlflow.experiment_settings.tags.edit": "",
+  "mlflow.experiment_settings.tags.edit_tooltip": "",
+  "mlflow.experiment_settings.trace_archival_retention": "",
+  "mlflow.experiment_settings.trace_archival_retention_retry": "",
+
   // -- mlflow.experiment_side_nav --
   "mlflow.experiment_side_nav.assistant_beta_tag": "",
   "mlflow.experiment_side_nav.assistant_button": "",
@@ -1357,9 +1378,6 @@ module.exports = {
 
   // -- mlflow.export-traces-to-dataset-modal --
   "mlflow.export-traces-to-dataset-modal": "",
-  "mlflow.export-traces-to-dataset-modal.header-checkbox": "",
-  "mlflow.export-traces-to-dataset-modal.multiturn-error": "",
-  "mlflow.export-traces-to-dataset-modal.row-checkbox": "",
 
   // -- mlflow.gateway --
   "mlflow.gateway.api-key-details.drawer": "",
@@ -1428,10 +1446,8 @@ module.exports = {
   "mlflow.gateway.create-budget-policy-modal": "",
   "mlflow.gateway.create-budget-policy-modal.alert-webhook-info": "",
   "mlflow.gateway.create-budget-policy-modal.budget-amount": "",
-  "mlflow.gateway.create-budget-policy-modal.duration": "",
   "mlflow.gateway.create-budget-policy-modal.error": "",
   "mlflow.gateway.create-budget-policy-modal.on-exceeded": "",
-  "mlflow.gateway.create-budget-policy-modal.reset-period-tooltip": "",
   "mlflow.gateway.create-endpoint-modal": "",
   "mlflow.gateway.create-endpoint.secret-select": "",
   "mlflow.gateway.create-endpoint.usage-tracking": "",
@@ -1452,11 +1468,9 @@ module.exports = {
   "mlflow.gateway.edit-api-key-modal.provider-tooltip": "",
   "mlflow.gateway.edit-budget-policy-modal": "",
   "mlflow.gateway.edit-budget-policy-modal.budget-amount": "",
-  "mlflow.gateway.edit-budget-policy-modal.duration": "",
   "mlflow.gateway.edit-budget-policy-modal.error": "",
   "mlflow.gateway.edit-budget-policy-modal.on-exceeded": "",
   "mlflow.gateway.edit-budget-policy-modal.on-exceeded-tooltip": "",
-  "mlflow.gateway.edit-budget-policy-modal.reset-period-tooltip": "",
   "mlflow.gateway.edit-endpoint-name-modal": "",
   "mlflow.gateway.edit-endpoint-name-modal.error": "",
   "mlflow.gateway.edit-endpoint-name-modal.name-input": "",
@@ -1598,6 +1612,7 @@ module.exports = {
   "mlflow.gateway.usage-modal.unified-view-mode": "",
   "mlflow.gateway.usage.breadcrumb_gateway_link": "",
   "mlflow.gateway.usage.endpoint-selector": "",
+  "mlflow.gateway.usage.feature_usage": "",
   "mlflow.gateway.usage.go_to_endpoints_link": "",
   "mlflow.gateway.usage.go_to_endpoints_link_logs": "",
   "mlflow.gateway.usage.tabs": "",
@@ -2017,10 +2032,21 @@ module.exports = {
   "mlflow.overview.usage.traces.view_traces_link": "",
 
   // -- mlflow.playground --
+  "mlflow.playground.add_to_dataset": "",
+  "mlflow.playground.add_to_dataset.added": "",
+  "mlflow.playground.add_to_dataset.added.close": "",
+  "mlflow.playground.add_to_dataset.added.dataset_link": "",
+  "mlflow.playground.add_to_dataset.empty_variables": "",
+  "mlflow.playground.add_to_dataset.error": "",
+  "mlflow.playground.add_to_dataset.expected_response": "",
+  "mlflow.playground.add_to_dataset.include_expected_response": "",
+  "mlflow.playground.add_to_dataset.no_input": "",
+  "mlflow.playground.add_to_dataset.tooltip": "",
   "mlflow.playground.clear": "",
   "mlflow.playground.json_code_block.copy": "",
   "mlflow.playground.json_code_block.toggle": "",
   "mlflow.playground.load_from_registry": "",
+  "mlflow.playground.load_from_registry.tooltip": "",
   "mlflow.playground.output.error": "",
   "mlflow.playground.params.drawer": "",
   "mlflow.playground.params.drawer.trigger": "",
@@ -2055,6 +2081,7 @@ module.exports = {
   "mlflow.playground.save_prompt_version.saved.close": "",
   "mlflow.playground.save_prompt_version.target": "",
   "mlflow.playground.save_to_registry": "",
+  "mlflow.playground.save_to_registry.tooltip": "",
   "mlflow.playground.submit": "",
   "mlflow.playground.tools.add": "",
   "mlflow.playground.tools.add_tool": "",
