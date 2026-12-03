@@ -4,6 +4,7 @@ import ipaddress
 import os
 
 from starlette.requests import Request as StarletteRequest
+from starlette.routing import get_route_path
 
 from mlflow.environment_variables import _MLFLOW_SERVER_TLS_LISTENER
 
@@ -21,7 +22,7 @@ def get_routed_asgi_path(request: StarletteRequest) -> str:
     if isinstance(scope, dict):
         scope_path = scope.get("path")
         if isinstance(scope_path, str) and scope_path:
-            return scope_path
+            return get_route_path(scope)
 
     return str(getattr(getattr(request, "url", None), "path", "") or "")
 

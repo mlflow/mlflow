@@ -156,7 +156,8 @@ class _Int64NumberJsonPrinter(json_format._Printer):
             self._convert_int64_to_number = convert_int64_to_number
 
 
-def _message_to_dict_with_int64_numbers(message):
+def message_to_dict(message):
+    """Return the same JSON object as the MLflow REST API, including numeric int64 fields."""
     global _USE_INT64_NUMBER_JSON_PRINTER
 
     if _USE_INT64_NUMBER_JSON_PRINTER:
@@ -187,7 +188,7 @@ def message_to_json(
     If the optimized private protobuf printer fails, subsequent calls use public APIs.
     """
     json_dict = (
-        _message_to_dict_with_int64_numbers(message)
+        message_to_dict(message)
         if convert_int64_to_number
         else MessageToDict(message, preserving_proto_field_name=True)
     )

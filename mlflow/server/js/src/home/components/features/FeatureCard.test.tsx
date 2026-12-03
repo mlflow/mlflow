@@ -7,12 +7,6 @@ import { featureDefinitions } from './feature-definitions';
 
 const mockOpenLogTracesDrawer = jest.fn();
 
-jest.mock('../../HomePageViewStateContext', () => ({
-  useHomePageViewState: () => ({
-    openLogTracesDrawer: mockOpenLogTracesDrawer,
-  }),
-}));
-
 const renderWithRouter = (ui: React.ReactElement) => renderWithDesignSystem(<MemoryRouter>{ui}</MemoryRouter>);
 
 describe('FeatureCard', () => {
@@ -25,15 +19,15 @@ describe('FeatureCard', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Tracing' })).toBeInTheDocument();
   });
 
-  it('opens drawer on click for features with hasDrawer', async () => {
-    renderWithRouter(<FeatureCard feature={tracingFeature} componentId="" />);
+  it('opens the supplied drawer on click', async () => {
+    renderWithRouter(<FeatureCard feature={tracingFeature} componentId="" onOpen={mockOpenLogTracesDrawer} />);
 
     await userEvent.click(screen.getByRole('link'));
 
     expect(mockOpenLogTracesDrawer).toHaveBeenCalled();
   });
 
-  it('renders as a link for features without hasDrawer', () => {
+  it('renders as a link for features without a drawer', () => {
     renderWithRouter(<FeatureCard feature={evaluationFeature} componentId="" />);
 
     const link = screen.getByRole('link');

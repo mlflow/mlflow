@@ -3,6 +3,7 @@ from http import HTTPStatus
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.routing import get_route_path
 from starlette.types import ASGIApp
 
 from mlflow.environment_variables import (
@@ -89,7 +90,7 @@ class SecurityHeadersMiddleware:
                 if (
                     scope["method"] == "OPTIONS"
                     and message.get("status") == 200
-                    and is_api_endpoint(scope["path"])
+                    and is_api_endpoint(get_route_path(scope))
                 ):
                     message["status"] = HTTPStatus.NO_CONTENT
 
@@ -110,7 +111,7 @@ class CORSBlockingMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        if not is_api_endpoint(scope["path"]):
+        if not is_api_endpoint(get_route_path(scope)):
             return await self.app(scope, receive, send)
 
         method = scope["method"]

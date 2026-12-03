@@ -33,6 +33,7 @@ import LlamaIndexLogo from '../../common/static/logos/llamaindex.png';
 import AutoGenLogo from '../../common/static/logos/autogen.png';
 import CrewAILogo from '../../common/static/logos/crewai.png';
 import { useHomePageViewState } from '../HomePageViewStateContext';
+import { SetupOptionButton } from './SetupOptionButton';
 
 type SupportedQuickstartFlavor = QUICKSTART_FLAVOR;
 
@@ -192,49 +193,18 @@ export const LogTracesDrawer = () => {
               maxWidth: 260,
             }}
           >
-            {frameworks.map((framework) => {
-              const isSelected = framework.id === selectedFramework;
-              const useLightLogo = isSelected || theme.isDarkMode;
-              const logoSrc = useLightLogo && framework.selectedLogo ? framework.selectedLogo : framework.logo;
-              return (
-                <button
-                  key={framework.id}
-                  type="button"
-                  onClick={() => setSelectedFramework(framework.id)}
-                  data-component-id="mlflow.home.log_traces.drawer.select-framework"
-                  aria-pressed={isSelected}
-                  css={{
-                    border: 0,
-                    borderRadius: theme.borders.borderRadiusSm,
-                    padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
-                    textAlign: 'left' as const,
-                    cursor: 'pointer',
-                    backgroundColor: isSelected
-                      ? theme.colors.actionPrimaryBackgroundDefault
-                      : theme.colors.backgroundSecondary,
-                    color: isSelected ? theme.colors.actionPrimaryTextDefault : theme.colors.textPrimary,
-                    transition: 'background 150ms ease',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: theme.spacing.sm,
-                    '&:hover': {
-                      backgroundColor: isSelected
-                        ? theme.colors.actionPrimaryBackgroundHover
-                        : theme.colors.actionDefaultBackgroundHover,
-                    },
-                    '&:focus-visible': {
-                      outline: `2px solid ${theme.colors.actionPrimaryBackgroundHover}`,
-                      outlineOffset: 2,
-                    },
-                  }}
-                >
-                  {logoSrc && (
-                    <img src={logoSrc} width={28} height={28} alt="icon" aria-hidden css={{ display: 'block' }} />
-                  )}
-                  {framework.message}
-                </button>
-              );
-            })}
+            {frameworks.map((framework) => (
+              <SetupOptionButton
+                key={framework.id}
+                selected={framework.id === selectedFramework}
+                onSelect={() => setSelectedFramework(framework.id)}
+                componentId="mlflow.home.log_traces.drawer.select-framework"
+                logo={framework.logo}
+                selectedLogo={framework.selectedLogo}
+              >
+                {framework.message}
+              </SetupOptionButton>
+            ))}
             <Spacer size="sm" />
             <a
               href={MORE_INTEGRATIONS_URL}

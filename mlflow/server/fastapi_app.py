@@ -13,7 +13,7 @@ import os
 import shutil
 import time
 import typing
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import anyio
 from fastapi import FastAPI, Request
@@ -25,7 +25,7 @@ from starlette.middleware.wsgi import WSGIResponder, build_environ
 from starlette.types import Receive, Scope, Send
 
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
-from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT
+from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT, MLFLOW_SERVER_ENABLE_MCP
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATEWAY_OVERHEAD_HEADER
 from mlflow.gateway.providers.utils import provider_call_duration_ms
@@ -351,7 +351,9 @@ async def _lifespan(app: FastAPI):
             "MLFLOW_ENABLE_ASSISTANT_SANDBOX=true (requires Docker) to run non-admin users' tools "
             "in the sandbox, without full access."
         )
-    yield
+    mcp = getattr(app.state, "tracking_mcp", None)
+    async with mcp.router.lifespan_context(mcp) if mcp else nullcontext():
+        yield
 
 
 def create_fastapi_app(flask_app: Flask = flask_app):
@@ -427,6 +429,15 @@ def create_fastapi_app(flask_app: Flask = flask_app):
         fastapi_app.include_router(skill_registry_router, prefix=route_prefix)
 
     fastapi_app.include_router(server_info_router, prefix=static_prefix)
+
+    if MLFLOW_SERVER_ENABLE_MCP.get():
+        from mlflow.mcp.http_server import create_server_mcp_app
+
+        path = _add_static_prefix("/mcp")
+        mcp = create_server_mcp_app(path, fastapi_app)
+        fastapi_app.state.tracking_mcp = mcp
+        # A mount would redirect /mcp to /mcp/, which not all MCP clients follow.
+        fastapi_app.add_route(path, mcp, methods=["GET", "POST", "DELETE"])
 
     # Mount the entire Flask application at the root path.
     # Must come AFTER include_router so native FastAPI routes take precedence.
