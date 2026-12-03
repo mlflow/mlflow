@@ -304,7 +304,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
-          ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          # Without coding agent mode, the gateway answers Claude Code's `anthropic-beta` headers with a 400.
+          ANTHROPIC_CUSTOM_HEADERS: |-
+            ${{ steps.gateway.outputs.custom-headers }}
+            x-databricks-use-coding-agent-mode: true
           ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
           # WebFetch reads fetched pages with this model. Without it, the main model reads them.
           ANTHROPIC_DEFAULT_HAIKU_MODEL: databricks-claude-haiku-5-5
