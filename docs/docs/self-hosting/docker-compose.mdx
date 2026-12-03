@@ -56,7 +56,7 @@ The `.env` file controls the server port, database credentials, and artifact sto
 | `MLFLOW_ARTIFACTS_DESTINATION`                        | `s3://mlflow`         | Artifact store; points at the `storage` service |
 | `MLFLOW_S3_ENDPOINT_URL`                              | `http://storage:9000` | S3 endpoint, using the Compose service name     |
 
-The stack publishes PostgreSQL on port 5432 and the storage service and its console on ports 9000 and 9001, all with the default credentials from `.env` (`mlflow`/`mlflow` for PostgreSQL, `s3admin`/`s3admin` for storage). Change the PostgreSQL and storage credentials before exposing the stack to anything beyond your local machine.
+The stack publishes PostgreSQL on port 5432 and the storage service and its console on ports 9000 and 9001, all with the default credentials from `.env` (`mlflow`/`mlflow` for PostgreSQL, `s3admin`/`s3admin` for storage). The bundle is intended for local use, and the MLflow server starts without authentication. Before exposing the stack to anything beyond your local machine, change the PostgreSQL and storage credentials in `.env` and enable authentication on the MLflow server (for example, [basic HTTP auth](/self-hosting/security/basic-http-auth)).
 
 ## Start the Stack
 
@@ -115,7 +115,7 @@ export AWS_ACCESS_KEY_ID=s3admin AWS_SECRET_ACCESS_KEY=s3admin
 aws --endpoint-url=http://localhost:9000 s3api list-buckets
 ```
 
-**Port conflicts.** The stack publishes ports 5432 (PostgreSQL), 9000 and 9001 (storage and its console), and `MLFLOW_PORT` (default 5000). If one conflicts with a local service, change it in `.env` (`MLFLOW_PORT`, `PGPORT`) and restart with `docker compose down && docker compose up -d`.
+**Port conflicts.** The stack publishes `MLFLOW_PORT` (default 5000) and `PGPORT` (default 5432, PostgreSQL) on the host; both are set in `.env`. The storage service and its console also use host ports 9000 and 9001, which are hard-coded in `docker-compose.yml`. If a port conflicts with a local service, change `MLFLOW_PORT` or `PGPORT` in `.env`, or edit the `ports` mapping of the `storage` service in `docker-compose.yml`, then restart with `docker compose down && docker compose up -d`.
 
 **Reading logs.**
 
