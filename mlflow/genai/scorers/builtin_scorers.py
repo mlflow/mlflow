@@ -5,7 +5,7 @@ import logging
 import math
 import re
 from abc import abstractmethod
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import pydantic
@@ -93,6 +93,7 @@ from mlflow.genai.scorers.base import (
     Scorer,
     ScorerKind,
     SerializedScorer,
+    _serialized_scorer_to_dict,
 )
 from mlflow.genai.scorers.scorer_utils import (
     get_tool_call_signature,
@@ -356,7 +357,7 @@ class BuiltInScorer(Judge):
             builtin_scorer_pydantic_data=pydantic_model_data,
         )
 
-        return asdict(serialized)
+        return _serialized_scorer_to_dict(serialized)
 
     @classmethod
     def model_validate(cls, obj: SerializedScorer | dict[str, Any]) -> "BuiltInScorer":

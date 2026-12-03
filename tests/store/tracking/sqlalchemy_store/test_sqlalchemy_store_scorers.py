@@ -602,6 +602,53 @@ def test_register_scorer_validates_name(store: SqlAlchemyStore, name, error_matc
         store.register_scorer(experiment_id, name, '{"data": "test"}')
 
 
+def _decorator_scorer_json(required_resources):
+    return json.dumps({
+        "name": "s",
+        "call_source": "return True",
+        "call_signature": "(outputs)",
+        "original_func_name": "s",
+        "required_resources": required_resources,
+    })
+
+
+def test_register_scorer_canonicalizes_required_resources(store: SqlAlchemyStore):
+    # Direct SQL ingestion (an in-process client bypassing the REST handler) still validates
+    # and canonicalizes declarations before persistence
+    experiment_id = store.create_experiment("test_scorer_required_resources")
+
+    store.register_scorer(
+        experiment_id,
+        "s",
+        _decorator_scorer_json([
+            {"type": "prompt", "identifier": "prompts://tool/007"},
+            {"type": "gateway_endpoint", "identifier": "ep"},
+            {"type": "gateway_endpoint", "identifier": "ep"},
+        ]),
+    )
+    version = store.get_scorer(experiment_id, "s")
+    assert version.serialized_scorer.required_resources == [
+        {"type": "gateway_endpoint", "identifier": "ep"},
+        {"type": "prompt", "identifier": "prompts:/tool/7"},
+    ]
+
+
+def test_register_scorer_rejects_malformed_required_resources(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_scorer_required_resources_invalid")
+    with pytest.raises(MlflowException, match="must not be null"):
+        store.register_scorer(experiment_id, "s", _decorator_scorer_json(None))
+    with pytest.raises(MlflowException, match="only supported on @scorer-decorated"):
+        store.register_scorer(
+            experiment_id,
+            "s",
+            json.dumps({
+                "name": "s",
+                "instructions_judge_pydantic_data": {"instructions": "i", "model": "m"},
+                "required_resources": [{"type": "prompt", "identifier": "prompts:/a/1"}],
+            }),
+        )
+
+
 @pytest.mark.parametrize(
     ("model", "error_match"),
     [

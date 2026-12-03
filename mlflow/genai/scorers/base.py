@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import tokenize
+from collections.abc import Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import asdict, dataclass, fields
@@ -33,6 +34,13 @@ from mlflow.genai.scorers.ensemble import (
     NUMERIC_ENSEMBLES,
     is_bool_feedback_type,
     is_numeric_feedback_type,
+)
+from mlflow.genai.scorers.required_resources import (
+    RequiredResource,
+    has_decorator_scorer_markers,
+    parse_required_resources,
+    serialize_required_resources,
+    validate_required_resources,
 )
 from mlflow.genai.scorers.scorer_utils import (
     DECORATOR_SCORER_REGISTRATION_NOT_SUPPORTED_ERROR,
@@ -256,6 +264,13 @@ class SerializedScorer:
     #   {"ensemble_fn": <builtin name>, "scorers": [<serialized sub-scorer dict>, ...]}
     ensemble_scorer_data: dict[str, Any] | None = None
 
+    # MLflow-managed resources a decorator scorer declares it needs at runtime. Each entry
+    # has exactly the keys "type" and "identifier" (see mlflow.genai.scorers.required_resources).
+    # A nonempty array is only valid on a decorator scorer node; `None` is the internal
+    # absence sentinel and is never written to the wire form (an explicit JSON null is
+    # rejected on read).
+    required_resources: list[dict[str, str]] | None = None
+
     def __post_init__(self):
         """Validate that exactly one type of scorer fields is present."""
         has_builtin_fields = self.builtin_scorer_class is not None
@@ -291,6 +306,27 @@ class SerializedScorer:
                 "present simultaneously"
             )
 
+        # Fail closed on malformed declarations at every construction site, not only at
+        # authoring: entries are validated even when the payload came over the wire.
+        parse_required_resources(self.required_resources, where=f"SerializedScorer '{self.name}'")
+        if self.required_resources and not has_decorator_scorer_markers(
+            call_source=self.call_source,
+            call_signature=self.call_signature,
+            original_func_name=self.original_func_name,
+            other_kind_markers=(
+                self.builtin_scorer_class,
+                self.instructions_judge_pydantic_data,
+                self.memory_augmented_judge_data,
+                self.third_party_scorer_data,
+                self.ensemble_scorer_data,
+            ),
+        ):
+            raise MlflowException.invalid_parameter_value(
+                f"SerializedScorer '{self.name}': `required_resources` is only supported "
+                "on @scorer-decorated scorers, not built-in, judge, third-party, or "
+                "ensemble scorers."
+            )
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SerializedScorer":
         """Build a SerializedScorer from a dict, tolerating unknown fields from newer versions.
@@ -317,7 +353,29 @@ class SerializedScorer:
                 serialized_version,
             )
             data = {k: v for k, v in data.items() if k in known_fields}
+        if "required_resources" in data and data["required_resources"] is None:
+            # An explicit null is never written by this codec; treat it as malformed input
+            # rather than silently equating it with "no declarations".
+            raise MlflowException.invalid_parameter_value(
+                "required_resources must not be null; omit the field or use an empty "
+                "array for no declarations."
+            )
         return cls(**data)
+
+
+def _serialized_scorer_to_dict(serialized: SerializedScorer) -> dict[str, Any]:
+    """Wire form of a ``SerializedScorer``: ``asdict`` minus an empty ``required_resources``.
+
+    The field is omitted for declaration-free scorers of every kind so dumps stay
+    byte-identical to those written before the field existed. That matters because some
+    readers call the raw ``SerializedScorer(**data)`` constructor (e.g. the memory-augmented
+    judge's ``base_judge`` reader), which raises on unknown keywords from newer versions.
+    """
+    data = asdict(serialized)
+    if not data.get("required_resources"):
+        # Omit for both `None` (declaration-free) and `[]` (explicit empty set)
+        data.pop("required_resources", None)
+    return data
 
 
 def _record_scorer_call_with_context(func):
@@ -462,6 +520,10 @@ class Scorer(BaseModel):
     # testing concern and is intentionally not serialized. ``None`` falls back to
     # the default rule (yes/no or bool).
     _pass_if: Callable[[Any], bool] | None = PrivateAttr(default=None)
+    # Canonical (sorted, deduplicated) declaration snapshot set once by @scorer(...).
+    # Private so only the decorator can author it; exposed read-only via the
+    # `required_resources` property.
+    _required_resources: tuple[RequiredResource, ...] | None = PrivateAttr(default=None)
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -522,6 +584,27 @@ class Scorer(BaseModel):
         rating or a ``bool``). Set via ``@scorer(pass_if=...)``.
         """
         return self._pass_if
+
+    @property
+    def required_resources(self) -> tuple[RequiredResource, ...] | None:
+        """MLflow resources this scorer declares it needs at runtime, or ``None``.
+
+        Declared once via ``@scorer(required_resources=...)`` and immutable afterward.
+        To change a scorer's declarations, re-author it with ``@scorer(...)``
+        and register it under the same name to create a new version.
+        """
+        return self._required_resources
+
+    @required_resources.setter
+    def required_resources(self, value: Any) -> None:
+        # Declared once, in the decorator. Rejecting reassignment also keeps the serialized
+        # form honest: `model_dump()` replays its cached dump, so a later reassignment would
+        # never reach the serialized resource set a permission scope is derived from.
+        raise MlflowException.invalid_parameter_value(
+            "`required_resources` is immutable after construction. Declare it in the "
+            "`@scorer(...)` decorator; to change it, re-author the scorer with `@scorer(...)` "
+            "and register it under the same name to create a new version."
+        )
 
     @property
     def sample_rate(self) -> float | None:
@@ -609,7 +692,7 @@ class Scorer(BaseModel):
                     "kwargs": dict(self._metric_kwargs),
                 },
             )
-            self._cached_dump = asdict(serialized)
+            self._cached_dump = _serialized_scorer_to_dict(serialized)
             return self._cached_dump
 
         # Check if this is a decorator scorer
@@ -641,8 +724,9 @@ class Scorer(BaseModel):
             call_source=source_info.get("call_source"),
             call_signature=source_info.get("call_signature"),
             original_func_name=source_info.get("original_func_name"),
+            required_resources=serialize_required_resources(self._required_resources),
         )
-        self._cached_dump = asdict(serialized)
+        self._cached_dump = _serialized_scorer_to_dict(serialized)
         return self._cached_dump
 
     def _extract_source_code_info(self) -> dict[str, str | None]:
@@ -846,7 +930,9 @@ class Scorer(BaseModel):
                 scorer_instance.aggregations = serialized.aggregations
             if serialized.session_level is not None:
                 scorer_instance.session_level = serialized.session_level
-            object.__setattr__(scorer_instance, "_cached_dump", asdict(serialized))
+            object.__setattr__(
+                scorer_instance, "_cached_dump", _serialized_scorer_to_dict(serialized)
+            )
             return scorer_instance
 
         # Handle ensemble scorers
@@ -965,9 +1051,12 @@ class Scorer(BaseModel):
             aggregations=serialized.aggregations,
             timeout=serialized.timeout,
             session_level=serialized.session_level,
+            required_resources=parse_required_resources(
+                serialized.required_resources, where=f"scorer '{serialized.name}'"
+            ),
         )
         # Cache the serialized data to prevent re-serialization issues with dynamic functions
-        original_serialized_data = asdict(serialized)
+        original_serialized_data = _serialized_scorer_to_dict(serialized)
         object.__setattr__(scorer_instance, "_cached_dump", original_serialized_data)
         return scorer_instance
 
@@ -988,7 +1077,14 @@ class Scorer(BaseModel):
             session_level=serialized.session_level,
         )
         object.__setattr__(handle, "_is_session_level", serialized.is_session_level_scorer)
-        object.__setattr__(handle, "_cached_dump", asdict(serialized))
+        object.__setattr__(
+            handle,
+            "_required_resources",
+            parse_required_resources(
+                serialized.required_resources, where=f"scorer '{serialized.name}'"
+            ),
+        )
+        object.__setattr__(handle, "_cached_dump", _serialized_scorer_to_dict(serialized))
         return handle
 
     def run(self, *, inputs=None, outputs=None, expectations=None, trace=None, session=None):
@@ -1674,6 +1770,7 @@ def scorer(
     pass_if: Callable[[Any], bool] | None = None,
     timeout: int | float | None = None,
     session_level: str | None = None,
+    required_resources: Sequence[RequiredResource] | None = None,
 ) -> Scorer: ...
 
 
@@ -1687,6 +1784,7 @@ def scorer(
     pass_if: Callable[[Any], bool] | None = None,
     timeout: int | float | None = None,
     session_level: str | None = None,
+    required_resources: Sequence[RequiredResource] | None = None,
 ) -> Callable[[_F], Scorer]: ...
 
 
@@ -1699,6 +1797,7 @@ def scorer(
     pass_if: Callable[[Any], bool] | None = None,
     timeout: int | float | None = None,
     session_level: str | None = None,
+    required_resources: Sequence[RequiredResource] | None = None,
 ) -> Scorer | Callable[[_F], Scorer]:
     """
     A decorator to define a custom scorer that can be used in ``mlflow.genai.evaluate()``.
@@ -1793,13 +1892,25 @@ def scorer(
             ``mlflow.trace.session`` value. Only valid for session-level scorers; the
             experiment must declare the level in its ``mlflow.experiment.sessionHierarchy``
             tag (see ``mlflow.genai.set_session_hierarchy``).
+        required_resources: MLflow-managed resources this scorer needs at runtime,
+            as :class:`~mlflow.genai.scorers.RequiredResource` instances in a list or
+            tuple. Supported types are ``"gateway_endpoint"`` (a bare AI Gateway
+            endpoint name) and ``"prompt"`` (a prompt URI with an explicitly pinned
+            version, e.g. ``"prompts:/tool-grounded/1"``). Declared once here and
+            immutable afterward; to change them, re-author the scorer with
+            ``@scorer(...)`` and register it under the same name to create a new
+            version. The job execution framework reads these declarations —
+            unioned with inferred dependencies — to scope the token granted to a
+            remotely executing job; scorers that only use resources inferable from
+            their parameters (e.g. the ``model`` of a built-in scorer or judge) do
+            not need this. Experimental.
 
     Example:
 
         .. code-block:: python
 
             import json
-            from mlflow.genai.scorers import scorer
+            from mlflow.genai.scorers import RequiredResource, scorer
             from mlflow.entities import AssessmentSource, Feedback
 
 
@@ -1867,6 +1978,21 @@ def scorer(
                 )
 
 
+            # Declare the MLflow-managed resources a scorer touches at runtime (an AI
+            # Gateway endpoint, a pinned prompt version). The job execution framework
+            # reads these to grant remotely executing jobs least-privilege access.
+            # They are declared once here and immutable afterward.
+            @scorer(
+                required_resources=(
+                    RequiredResource(type="gateway_endpoint", identifier="my-judge-endpoint"),
+                    RequiredResource(type="prompt", identifier="prompts:/grading/1"),
+                ),
+            )
+            def relevance(
+                inputs, outputs
+            ) -> Feedback: ...  # call the gateway endpoint / load the prompt to grade the output
+
+
             # Use the scorer in an evaluation
             mlflow.genai.evaluate(
                 data=data,
@@ -1890,6 +2016,11 @@ def scorer(
             f"`session_level` must be a non-empty level name or None, got {session_level!r}."
         )
 
+    # Validate and snapshot before the decorator is applied or returned as a partial, so an
+    # invalid declaration fails at authoring time and the configured decorator carries an
+    # immutable canonical tuple (see RequiredResource).
+    resource_snapshot = validate_required_resources(required_resources)
+
     if func is None:
         return functools.partial(
             scorer,
@@ -1899,6 +2030,7 @@ def scorer(
             pass_if=pass_if,
             timeout=timeout,
             session_level=session_level,
+            required_resources=resource_snapshot,
         )
 
     func_params = set(inspect.signature(func).parameters.keys())
@@ -1932,6 +2064,7 @@ def scorer(
             # ignored or fail in this context
             object.__setattr__(self, "_original_func", func)
             object.__setattr__(self, "_pass_if", pass_if)
+            object.__setattr__(self, "_required_resources", resource_snapshot)
 
         def __call__(self, *args, **kwargs):
             return func(*args, **kwargs)
@@ -1990,7 +2123,7 @@ class EnsembleScorer(Scorer):
                 "scorers": [s.model_dump() for s in self._scorers],
             },
         )
-        return asdict(serialized)
+        return _serialized_scorer_to_dict(serialized)
 
     def _run_sub_scorer(self, sub_scorer: "Scorer", kwargs: dict[str, Any]) -> Any:
         # Isolate sub-scorer failures: a raised exception becomes an error Feedback so one
