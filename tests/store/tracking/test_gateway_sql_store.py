@@ -728,6 +728,95 @@ def test_update_gateway_endpoint_missing_model_definition_does_not_create_experi
     assert unchanged.experiment_id is None
 
 
+def test_update_gateway_endpoint_rename_with_model_configs_creates_experiment(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "rename-configs")
+    model_configs = [_primary_gateway_model_config(model_def.model_definition_id)]
+    endpoint = store.create_gateway_endpoint(
+        name="rename-configs-source", model_configs=model_configs, usage_tracking=False
+    )
+
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        name="rename-configs-target",
+        model_configs=model_configs,
+        usage_tracking=True,
+    )
+
+    assert updated.name == "rename-configs-target"
+    assert store.get_experiment(updated.experiment_id).name == "gateway/rename-configs-target"
+
+
+def test_update_gateway_endpoint_rename_excludes_own_row_from_name_check(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "own-row")
+    endpoint = store.create_gateway_endpoint(
+        name="own-row-endpoint",
+        model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+        usage_tracking=False,
+    )
+
+    with store.ManagedSessionMaker() as session:
+        store._raise_if_endpoint_name_exists(
+            session, "own-row-endpoint", exclude_endpoint_id=endpoint.endpoint_id
+        )
+        with pytest.raises(MlflowException, match="already exists"):
+            store._raise_if_endpoint_name_exists(session, "own-row-endpoint")
+
+
+def test_create_gateway_endpoint_duplicate_model_config_does_not_create_experiment(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "dup-config")
+    model_configs = [_primary_gateway_model_config(model_def.model_definition_id)] * 2
+
+    for _ in range(2):
+        with pytest.raises(MlflowException, match="listed more than once") as exc:
+            store.create_gateway_endpoint(name="dup-config", model_configs=model_configs)
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+    assert _gateway_experiment_names(store, "dup-config") == []
+
+
+def test_update_gateway_endpoint_duplicate_model_config_does_not_create_experiment(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "update-dup-config")
+    model_config = _primary_gateway_model_config(model_def.model_definition_id)
+    endpoint = store.create_gateway_endpoint(
+        name="update-dup-config", model_configs=[model_config], usage_tracking=False
+    )
+
+    with pytest.raises(MlflowException, match="listed more than once") as exc:
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id,
+            model_configs=[model_config, model_config],
+            usage_tracking=True,
+        )
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+    assert _gateway_experiment_names(store, "update-dup-config") == []
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).experiment_id is None
+
+
+def test_create_gateway_endpoint_flush_conflict_deletes_created_experiment(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "race")
+    model_configs = [_primary_gateway_model_config(model_def.model_definition_id)]
+    store.create_gateway_endpoint(name="race", model_configs=model_configs)
+
+    # Simulate a concurrent create that inserted the same name after the pre-check passed.
+    with mock.patch.object(store, "_raise_if_endpoint_name_exists"):
+        with pytest.raises(MlflowException, match="already exists") as exc:
+            store.create_gateway_endpoint(name="race", model_configs=model_configs)
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_ALREADY_EXISTS)
+
+    assert _gateway_experiment_names(store, "race") == ["gateway/race"]
+
+
 def test_create_gateway_endpoint_empty_models_raises(store: SqlAlchemyStore):
     with pytest.raises(MlflowException, match="at least one") as exc:
         store.create_gateway_endpoint(name="empty-endpoint", model_configs=[])
