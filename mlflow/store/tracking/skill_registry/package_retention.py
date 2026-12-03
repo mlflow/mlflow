@@ -7,21 +7,36 @@ from mlflow.protos.databricks_pb2 import RESOURCE_CONFLICT
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPluginUpload,
     SqlAgentPluginVersion,
+    SqlSkill,
     SqlSkillVersion,
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
     MLFLOW_ARTIFACTS_URI_PREFIX,
-    plugin_package_root,
+    parse_skill_upload_path,
+    registry_upload_root,
 )
 
 
-def lock_upload(session: Session, workspace: str, path: str) -> SqlAgentPluginUpload | None:
-    """Return the owned upload with its write lock held until commit; external trees have no row."""
+def lock_upload(
+    session: Session, workspace: str, path: str, *, deleting_skill_owner: bool = False
+) -> SqlAgentPluginUpload | None:
+    """Serialize deletion with new references, including those to legacy Skill uploads."""
+    if identity := parse_skill_upload_path(path):
+        # The Skill parent serializes borrowers with its first deletion. After the owner is
+        # gone the upload row continues to serialize them until the last borrower is deleted.
+        session.query(SqlSkill).filter_by(
+            workspace=workspace, organization=identity.organization, name=identity.name
+        ).update({SqlSkill.last_updated_at: SqlSkill.last_updated_at}, synchronize_session=False)
     query = session.query(SqlAgentPluginUpload).filter_by(workspace=workspace, path=path)
     # An UPDATE also takes the write lock on SQLite and SQL Server, which omit FOR UPDATE.
     if not query.update(
         {SqlAgentPluginUpload.retired: SqlAgentPluginUpload.retired}, synchronize_session=False
     ):
+        if deleting_skill_owner:
+            upload = SqlAgentPluginUpload(workspace=workspace, path=path, retired=False)
+            session.add(upload)
+            session.flush()
+            return upload
         return None
     return query.with_for_update().populate_existing().one()
 
@@ -29,7 +44,7 @@ def lock_upload(session: Session, workspace: str, path: str) -> SqlAgentPluginUp
 def check_package_reference(
     session: Session, workspace: str, source_type: str | None, source: str | None
 ) -> None:
-    if path := plugin_package_root(source_type, source):
+    if path := registry_upload_root(source_type, source):
         upload = lock_upload(session, workspace, path)
         if upload is not None and upload.retired:
             raise MlflowException(f"Package upload '{path}' has been retired.", RESOURCE_CONFLICT)
@@ -48,10 +63,9 @@ def release_unreferenced_uploads(
             model.workspace == uploads[0].workspace,
             model.source_type == "mlflow",
             model.source.startswith(MLFLOW_ARTIFACTS_URI_PREFIX),
-            ~model.source.startswith(f"{MLFLOW_ARTIFACTS_URI_PREFIX}skills/"),
         )
         for (source,) in sources:
-            unreferenced.pop(plugin_package_root("mlflow", source), None)
+            unreferenced.pop(registry_upload_root("mlflow", source), None)
             if not unreferenced:
                 return []
     # Reject future registrations racing with post-commit cleanup.

@@ -47,8 +47,9 @@ from mlflow.store.tracking.dbmodels.models import (
     _agent_plugin_version_has_deleted_member,
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
+    AGENT_PLUGIN_UPLOAD_ROOT,
     owned_skill_upload_path,
-    plugin_package_root,
+    registry_upload_root,
     to_artifact_uri,
 )
 from mlflow.store.tracking.skill_registry.constants import (
@@ -1563,7 +1564,11 @@ class SqlAlchemySkillRegistryMixin:
         self.delete_skill_and_collect_artifacts(name, organization)
 
     def record_agent_plugin_upload(self, path: str) -> None:
-        if not path or plugin_package_root("mlflow", to_artifact_uri(path)) != path:
+        if (
+            not path
+            or not path.startswith(f"{AGENT_PLUGIN_UPLOAD_ROOT}/")
+            or registry_upload_root("mlflow", to_artifact_uri(path)) != path
+        ):
             raise MlflowException.invalid_parameter_value(
                 "Expected a generated plugin upload path."
             )
@@ -1637,7 +1642,7 @@ class SqlAlchemySkillRegistryMixin:
             # Check all incoming references before removing any memberships.
             stale = self._preflight_skill_deletions(session, skills, plugin)
             skill_versions = [version for skill in skills for version in skill.skill_versions]
-            owned_paths = [
+            owned_skill_paths = {
                 path
                 for version in skill_versions
                 if (
@@ -1649,16 +1654,18 @@ class SqlAlchemySkillRegistryMixin:
                         subpath=version.subpath,
                     )
                 )
-            ]
+            }
             versions = skill_versions + (plugin.plugin_versions if plugin is not None else [])
             roots = {
                 path
                 for version in versions
-                if (path := plugin_package_root(version.source_type, version.source))
+                if (path := registry_upload_root(version.source_type, version.source))
             }
             uploads = []
             for path in sorted(roots):
-                upload = lock_upload(session, parent.workspace, path)
+                upload = lock_upload(
+                    session, parent.workspace, path, deleting_skill_owner=path in owned_skill_paths
+                )
                 if upload is not None and not upload.retired:
                     uploads.append(upload)
 
@@ -1676,8 +1683,7 @@ class SqlAlchemySkillRegistryMixin:
                     f"'{name}' became referenced while it was being deleted; retry the delete.",
                     RESOURCE_CONFLICT,
                 ) from e
-            owned_paths.extend(release_unreferenced_uploads(session, uploads))
-        return owned_paths
+            return release_unreferenced_uploads(session, uploads)
 
     def _preflight_skill_deletions(self, session, skills, plugin):
         member = SqlAgentPluginVersionMember

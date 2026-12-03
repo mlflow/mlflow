@@ -6,7 +6,8 @@ and the difference decides who may delete the bytes:
 
 - **Owned upload.** A standalone registration uploads content to a path the server generates,
   ``skills/[@<organization>/]<name>/<token>``, and records it with no ``subpath``. That path
-  belongs to exactly one version and is reclaimed when the version is hard-deleted.
+  identifies the owner. A plugin can also reference it, so reclamation waits for the last
+  stored reference.
 - **Referenced package tree.** A member imported from an MLflow-stored agent plugin records the
   plugin version's tree, ``agent-plugins/[@<organization>/]<name>/<token>``, plus a ``subpath``.
   The Skill version only points into that tree. The tree belongs to the plugin version, may be
@@ -136,7 +137,7 @@ def new_agent_plugin_upload_path(name: str, organization: str = "") -> str:
     return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{uuid.uuid4().hex}"
 
 
-def plugin_package_root(source_type: str | None, source: str | None) -> str | None:
+def registry_upload_root(source_type: str | None, source: str | None) -> str | None:
     """Identify a package root (including references beneath it), without inferring ownership."""
     if (
         source_type != SkillSourceType.MLFLOW.value
@@ -151,7 +152,10 @@ def plugin_package_root(source_type: str | None, source: str | None) -> str | No
         parts = _decode(uri.path).strip("/").split("/")
     except ValueError:
         return None
-    if len(parts) < 3 or parts.pop(0) != AGENT_PLUGIN_UPLOAD_ROOT:
+    if len(parts) < 3 or (root := parts.pop(0)) not in (
+        AGENT_PLUGIN_UPLOAD_ROOT,
+        SKILL_UPLOAD_ROOT,
+    ):
         return None
     if parts[0].startswith("@"):
         organization = parts.pop(0)[1:]
@@ -163,11 +167,14 @@ def plugin_package_root(source_type: str | None, source: str | None) -> str | No
         return None
     name, token = parts[:2]
     try:
-        _validate_agent_plugin_name(name)
+        if root == SKILL_UPLOAD_ROOT:
+            _validate_skill_name(name)
+        else:
+            _validate_agent_plugin_name(name)
         _validate_organization_name(organization)
     except MlflowException:
         return None
-    return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{token}"
+    return f"{_identity_prefix(root, name, organization)}/{token}"
 
 
 def artifact_path_from_uri(source: str) -> str | None:

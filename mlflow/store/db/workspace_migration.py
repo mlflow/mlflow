@@ -170,7 +170,23 @@ def migrate_to_default_workspace(
             )
             counts[table_name] = conn.execute(stmt).scalar_one()
 
-            if dry_run or counts[table_name] == 0:
+            if counts[table_name] == 0:
+                continue
+            if table_name == "agent_plugin_uploads":
+                # Upload paths refer to bytes in the original workspace's artifact namespace.
+                outside_default = table.c.workspace != DEFAULT_WORKSPACE_NAME
+                live_upload = (
+                    sa.select(table.c.path).where(outside_default, ~table.c.retired).limit(1)
+                )
+                if conn.execute(live_upload).first():
+                    raise RuntimeError(
+                        "Move aborted: active registry uploads outside the default workspace "
+                        "would lose access to their artifact content."
+                    )
+                if not dry_run:
+                    conn.execute(table.delete().where(outside_default))
+                continue
+            if dry_run:
                 continue
             conn.execute(
                 table

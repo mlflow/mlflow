@@ -6,7 +6,12 @@ from sqlalchemy.orm import Session
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.exceptions import MlflowException
 from mlflow.server import handlers
-from mlflow.server.skill_registry import delete_agent_plugin, delete_skill
+from mlflow.server.skill_registry import (
+    SkillVersionRegistration,
+    delete_agent_plugin,
+    delete_skill,
+    register_skill_version,
+)
 from mlflow.server.skill_registry.artifacts import store_agent_plugin_tree
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPluginAlias,
@@ -17,6 +22,8 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlMCPAccessEndpoint,
     SqlSkill,
 )
+
+from tests.server.skill_registry.conftest import SKILL_FILES, skill_archive, stored_files
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -42,6 +49,47 @@ def package(tmp_path):
     (skill / "SKILL.md").write_text("# Lint")
     (directory / "mcp.json").write_text("{}")
     return directory
+
+
+@pytest.mark.parametrize("cascade", [False, True])
+def test_plugin_reference_retains_standalone_skill_upload(store, artifact_root, cascade):
+    skill = register_skill_version(
+        SkillVersionRegistration(name="reviewer", organization="acme"),
+        content=skill_archive(),
+        multipart=True,
+    )
+    source = skill.source.artifact_path
+    tree = artifact_root / source.removeprefix("mlflow-artifacts:/")
+    store.create_agent_plugin("borrower", organization="acme")
+    _version(
+        store, "borrower", source=source.replace("@acme", "%40acme") + "/scripts", status="draft"
+    )
+    store.delete_agent_plugin_version("borrower", "1.0.0", organization="acme")
+
+    if cascade:
+        store.create_agent_plugin("owner", organization="acme")
+        _version(store, "owner", skills=["skills:/@acme/reviewer/1"])
+        delete_agent_plugin("owner", organization="acme", cascade=True)
+    else:
+        delete_skill("reviewer", organization="acme")
+
+    assert (tree / "SKILL.md").read_bytes() == SKILL_FILES["SKILL.md"]
+    delete_agent_plugin("borrower", organization="acme")
+    assert not tree.exists()
+    store.create_agent_plugin("late", organization="acme")
+    with pytest.raises(MlflowException, match="retired"):
+        _version(store, "late", source=source)
+
+
+def test_plugin_upload_is_cleaned_up_when_recording_ownership_fails(store, artifact_root, package):
+    def fail_after_upload(path):
+        assert (artifact_root / path / "mcp.json").is_file()
+        raise RuntimeError("ownership write failed")
+
+    with mock.patch.object(store, "record_agent_plugin_upload", side_effect=fail_after_upload):
+        with pytest.raises(RuntimeError, match="ownership write failed"):
+            store_agent_plugin_tree(package, "tools", "acme")
+    assert stored_files(artifact_root) == []
 
 
 @pytest.mark.parametrize("cascade", [False, True])

@@ -591,6 +591,11 @@ def _insert_row(conn, table_name, workspace, overrides=None, seed=1):
             "alias": f"alias_{seed}",
             "version": seed,
         },
+        "agent_plugin_uploads": {
+            "workspace": workspace,
+            "path": f"agent-plugins/plugin/{seed:032x}",
+            "retired": False,
+        },
         "agent_plugins": {
             "workspace": workspace,
             "organization": f"org_{seed}",
@@ -851,4 +856,30 @@ def test_migrate_to_default_workspace_allows_agent_plugins_already_in_default(tm
         _insert_agent_plugin(conn, DEFAULT_WORKSPACE_NAME)
 
     migrate_to_default_workspace(engine, dry_run=True)
+    engine.dispose()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_migrate_to_default_workspace_keeps_upload_ownership_workspace_local(db_uri, dry_run):
+    engine = sqlalchemy.create_engine(db_uri)
+    with engine.begin() as conn:
+        for workspace in (DEFAULT_WORKSPACE_NAME, "team-a"):
+            _insert_row(conn, "agent_plugin_uploads", workspace, seed=1)
+        uploads = sqlalchemy.Table(
+            "agent_plugin_uploads", sqlalchemy.MetaData(), autoload_with=conn
+        )
+
+    with pytest.raises(RuntimeError, match="active registry uploads"):
+        migrate_to_default_workspace(engine, dry_run=dry_run)
+    with engine.begin() as conn:
+        conn.execute(uploads.update().where(uploads.c.workspace == "team-a").values(retired=True))
+
+    assert migrate_to_default_workspace(engine, dry_run=dry_run)["agent_plugin_uploads"] == 1
+    with engine.begin() as conn:
+        rows = dict(conn.execute(sqlalchemy.select(uploads.c.workspace, uploads.c.retired)).all())
+    assert rows == (
+        {DEFAULT_WORKSPACE_NAME: False, "team-a": True}
+        if dry_run
+        else {DEFAULT_WORKSPACE_NAME: False}
+    )
     engine.dispose()

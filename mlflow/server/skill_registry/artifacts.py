@@ -64,8 +64,12 @@ def store_agent_plugin_tree(local_dir: Path, name: str, organization: str = "") 
     require_artifact_serving()
     path = new_agent_plugin_upload_path(name, organization)
     repo, scoped = _repo_and_scoped_path(path)
-    repo.log_artifacts(str(local_dir), artifact_path=scoped)
-    _get_tracking_store().record_agent_plugin_upload(path)
+    try:
+        repo.log_artifacts(str(local_dir), artifact_path=scoped)
+        _get_tracking_store().record_agent_plugin_upload(path)
+    except Exception:
+        delete_artifact_tree_best_effort(path)
+        raise
     return to_artifact_uri(path)
 
 

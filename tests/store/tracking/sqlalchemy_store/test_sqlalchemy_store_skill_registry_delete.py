@@ -457,13 +457,21 @@ def test_concurrent_deletes_collect_only_the_final_package_reference(store):
     assert sorted(outcomes) == [[], [path]]
 
 
-def test_registration_racing_final_reference_never_attaches_to_a_retired_upload(store):
+@pytest.mark.parametrize("standalone_skill", [False, True])
+def test_registration_racing_final_reference_never_attaches_to_a_retired_upload(
+    store, standalone_skill
+):
     workspace = store._get_active_workspace()
-    path = new_agent_plugin_upload_path("tools")
+    if standalone_skill:
+        _, path = _upload(store, "tools", organization="")
+        remove_owner = store.delete_skill_and_collect_artifacts
+    else:
+        path = new_agent_plugin_upload_path("tools")
+        store.record_agent_plugin_upload(path)
+        store.create_agent_plugin("tools")
+        _package_version(store, "tools", to_artifact_uri(path))
+        remove_owner = store.delete_agent_plugin_and_collect_artifacts
     uri = to_artifact_uri(path)
-    store.record_agent_plugin_upload(path)
-    store.create_agent_plugin("tools")
-    _package_version(store, "tools", uri)
     store.create_agent_plugin("importer")
     start = threading.Barrier(2)
 
@@ -475,7 +483,7 @@ def test_registration_racing_final_reference_never_attaches_to_a_retired_upload(
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="package-register") as pool:
         registration = pool.submit(attach)
         start.wait(timeout=10)
-        released = store.delete_agent_plugin_and_collect_artifacts("tools")
+        released = remove_owner("tools")
     if released:
         assert released == [path]
         with pytest.raises(MlflowException, match="retired") as error:
