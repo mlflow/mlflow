@@ -8,9 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import zstandard
+from databricks.sdk.oauth import OidcEndpoints
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
+from requests.auth import HTTPBasicAuth
 from starlette.testclient import TestClient
 
 import mlflow
@@ -1000,26 +1002,37 @@ def test_create_provider_from_endpoint_name_databricks_requires_stored_credentia
 
 
 @pytest.mark.parametrize(
-    ("secret_value", "auth_config", "expected"),
+    ("secret_value", "auth_config", "expected", "authorization", "token_request_auths"),
     [
         (
             {"api_key": "secret-token"},
             {},
             {"auth_type": "pat", "token": "secret-token", "client_id": None},
+            "Bearer secret-token",
+            [],
         ),
         (
             {"client_secret": "my-secret"},
             {"auth_mode": "oauth_m2m", "client_id": "my-client"},
             {"auth_type": "oauth-m2m", "token": None, "client_id": "my-client"},
+            "Bearer m2m-token",
+            [HTTPBasicAuth("my-client", "my-secret")],
         ),
     ],
 )
 def test_create_provider_from_endpoint_name_databricks_pins_auth_type(
-    store: SqlAlchemyStore, monkeypatch, secret_value, auth_config, expected
+    store: SqlAlchemyStore,
+    monkeypatch,
+    secret_value,
+    auth_config,
+    expected,
+    authorization,
+    token_request_auths,
 ):
     monkeypatch.setenv("DATABRICKS_AUTH_TYPE", "file-oidc")
     monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
     monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
     endpoint = _create_endpoint(
         store,
         "test-databricks-endpoint",
@@ -1034,10 +1047,29 @@ def test_create_provider_from_endpoint_name_databricks_pins_auth_type(
 
     config = provider.config.model.config
     assert {key: getattr(config, key) for key in expected} == expected
-    if expected["auth_type"] == "pat":
-        # Building an OAuth M2M client fetches OIDC endpoints, so only check the PAT client
+
+    token_endpoint = "https://other-host.example.com/oidc/v1/token"
+    oidc = OidcEndpoints(
+        authorization_endpoint="https://other-host.example.com/oidc/v1/authorize",
+        token_endpoint=token_endpoint,
+    )
+    token_response = mock.Mock(ok=True)
+    token_response.json.return_value = {
+        "access_token": "m2m-token",
+        "token_type": "Bearer",
+        "expires_in": 3600,
+    }
+    with (
+        mock.patch("databricks.sdk.config.get_endpoints_from_url", return_value=oidc),
+        mock.patch("databricks.sdk.oauth.requests.post", return_value=token_response) as mock_post,
+    ):
         headers = provider._get_workspace_client().config.authenticate()
-        assert headers["Authorization"] == "Bearer secret-token"
+
+    assert headers["Authorization"] == authorization
+    assert [c.args[0] for c in mock_post.call_args_list] == [token_endpoint] * len(
+        token_request_auths
+    )
+    assert [c.kwargs["auth"] for c in mock_post.call_args_list] == token_request_auths
 
 
 def test_api_key_not_read_from_file(store: SqlAlchemyStore, tmp_path: Path, monkeypatch):
