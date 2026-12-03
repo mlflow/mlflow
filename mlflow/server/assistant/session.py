@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import tempfile
 import time
 import uuid
@@ -22,6 +23,40 @@ SESSION_DIR = Path(tempfile.gettempdir()) / "mlflow-assistant-sessions"
 _SESSION_MAX_AGE_SECONDS = 24 * 60 * 60
 # Per-session sandbox $HOME directories with no activity within this window are reaped.
 _SANDBOX_HOME_MAX_AGE_SECONDS = 24 * 60 * 60
+
+
+def _ensure_session_dir() -> Path:
+    """Create ``SESSION_DIR`` if needed and make sure only the server user can access it.
+
+    The directory lives in the shared system temp directory, so another local account could
+    have created it first. Session files hold state the server acts on (e.g. stored tool calls),
+    so a directory the server user does not own is refused rather than used.
+    """
+    SESSION_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check_session_dir()
+    return SESSION_DIR
+
+
+def _check_session_dir() -> None:
+    if os.name == "nt":
+        # The temp directory is per-user on Windows, and POSIX ownership is not available.
+        return
+    st = SESSION_DIR.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+        raise PermissionError(
+            f"Refusing to use the Assistant session directory {SESSION_DIR}: it is not a "
+            "directory owned by the current user. Remove it and retry."
+        )
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        SESSION_DIR.chmod(0o700)
+
+
+def _session_dir_is_trusted() -> bool:
+    try:
+        _check_session_dir()
+    except OSError:
+        return False
+    return True
 
 
 @dataclass
@@ -180,7 +215,7 @@ class SessionManager:
             ValueError: If session ID is invalid
         """
         SessionManager.validate_session_id(session_id)
-        SESSION_DIR.mkdir(parents=True, exist_ok=True)
+        _ensure_session_dir()
         session_file = SessionManager.get_session_file(session_id)
 
         # Write to temp file, then rename (atomic on POSIX)
@@ -201,6 +236,7 @@ class SessionManager:
         except ValueError:
             return None
         try:
+            _check_session_dir()
             if session_file.stat().st_mtime < time.time() - _SESSION_MAX_AGE_SECONDS:
                 # A hard deadline, independent of the OS cleaning its temp directory: an old
                 # session can never be resumed, e.g. by a later user given the same username.
@@ -239,7 +275,7 @@ def get_process_file(session_id: str) -> Path:
 
 def save_process_pid(session_id: str, pid: int) -> None:
     """Save process PID to file for cancellation support."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_session_dir()
     process_file = get_process_file(session_id)
     process_file.write_text(json.dumps({"pid": pid}))
 
@@ -296,7 +332,7 @@ def get_container_file(session_id: str) -> Path:
 
 def save_container_id(session_id: str, container_id: str) -> None:
     """Record the sandbox container running a session's turn, for cancellation support."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_session_dir()
     get_container_file(session_id).write_text(json.dumps({"container_id": container_id}))
 
 
@@ -334,7 +370,7 @@ def get_session_sandbox_home(session_id: str) -> Path:
     when it expires.
     """
     SessionManager.validate_session_id(session_id)
-    home = SESSION_DIR / "sandbox-home" / session_id
+    home = _ensure_session_dir() / "sandbox-home" / session_id
     home.mkdir(parents=True, exist_ok=True)
     # This HOME holds the CLI's login credentials and session state, so keep it private to the
     # server user (0700). mkdir() above is subject to the process umask, and a pre-existing dir
@@ -372,6 +408,8 @@ def reap_stale_sessions() -> int:
     ``SessionManager.load`` already refuses an expired session; this removes the files a server
     would otherwise leave on disk.
     """
+    if not _session_dir_is_trusted():
+        return 0
     cutoff = time.time() - _SESSION_MAX_AGE_SECONDS
     removed = 0
     try:
@@ -405,7 +443,7 @@ def reap_stale_sandbox_homes(max_age_seconds: float = _SANDBOX_HOME_MAX_AGE_SECO
     is treated as belonging to a finished session. Best-effort: returns the number removed.
     """
     base = SESSION_DIR / "sandbox-home"
-    if not base.exists():
+    if not base.exists() or not _session_dir_is_trusted():
         return 0
     cutoff = time.time() - max_age_seconds
     removed = 0
