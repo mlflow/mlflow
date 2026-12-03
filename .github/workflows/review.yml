@@ -306,6 +306,8 @@ jobs:
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
           ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
+          # WebFetch reads fetched pages with this model. Without it, the main model reads them.
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: databricks-claude-haiku-5-5
           MODEL: ${{ inputs.model || 'databricks-claude-opus-5-5' }}
           EFFORT: ${{ inputs.effort || 'medium' }}
           SESSION_ID: ${{ steps.session.outputs.id }}
@@ -345,7 +347,7 @@ jobs:
               --session-id "$SESSION_ID" \
               --max-budget-usd 5 \
               --permission-mode auto \
-              --disallowed-tools "WebSearch,WebFetch" \
+              --disallowed-tools WebSearch \
               --print \
               --verbose \
               --output-format stream-json \

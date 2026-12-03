@@ -262,6 +262,8 @@ jobs:
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
           ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5
+          # WebFetch reads fetched pages with this model. Without it, the main model reads them.
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: databricks-claude-haiku-5-5
           AGENT_BROWSER_ARGS: --no-sandbox
           # OpenTelemetry export through the telemetry proxy. Spans need the enhanced telemetry beta;
           # OTEL_LOG_* flags include prompt, response, and tool content, which are redacted by default.
@@ -291,7 +293,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
-            --disallowed-tools "WebSearch,WebFetch" \
+            --disallowed-tools WebSearch \
             --print \
             --verbose \
             --output-format stream-json \
