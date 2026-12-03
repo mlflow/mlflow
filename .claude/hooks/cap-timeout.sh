@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Caps foreground Bash timeouts for the CI agents. On PreToolUse it denies a call above the cap.
+# Caps foreground Bash timeouts in CI. On PreToolUse it denies a call above the cap.
 # On any other event (SessionStart, SubagentStart) it states the cap, so agents know it before
 # their first call. Local sessions are not capped.
 set -euo pipefail
