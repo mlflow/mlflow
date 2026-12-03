@@ -411,7 +411,7 @@ describe('MlflowSpanExporter', () => {
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
-    it('succeeds and warns once when the upload fails but the spans are ingested', async () => {
+    it('succeeds quietly when the upload fails but the spans are ingested', async () => {
       client.uploadTraceData.mockRejectedValue(new Error('AccessDenied'));
 
       exporter.export([makeRootSpan()], () => {});
@@ -419,12 +419,10 @@ describe('MlflowSpanExporter', () => {
       exporter.export([makeRootSpan()], () => {});
       await exporter.forceFlush();
 
+      expect(client.uploadTraceData).toHaveBeenCalledTimes(2);
       expect(client.exportOtlpSpans).toHaveBeenCalledTimes(2);
       expect(errorSpy).not.toHaveBeenCalled();
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      const message = warnSpy.mock.calls[0][0] as string;
-      expect(message).toContain(`"${s3Location}" failed (Error: AccessDenied)`);
-      expect(message).toContain('getTrace and searchTraces cannot return the spans');
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it('succeeds with the best-effort warning when only the upload succeeds', async () => {

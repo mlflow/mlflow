@@ -121,8 +121,9 @@ export function formatNoSpanDataMessage(
 
 /**
  * Describe a `traces.json` upload failure for a trace whose spans the tracking server stored.
- * The TypeScript SDK reads spans only from the artifact location, so the failure is reported
- * once rather than dropped.
+ * The TypeScript SDK reads spans only from the artifact location, so the WAL daemon records
+ * the failure once in its log. The sync exporter stays quiet: a client without S3 access is the
+ * normal case on servers that ingest spans.
  */
 export function formatTraceDataUploadFailureMessage(
   traceId: string,

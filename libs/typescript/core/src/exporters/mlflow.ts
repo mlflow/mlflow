@@ -24,7 +24,6 @@ import { getConfig } from '../core/config';
 import { MlflowClient } from '../clients';
 import {
   formatNoSpanDataMessage,
-  formatTraceDataUploadFailureMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
 } from '../clients/artifacts';
@@ -193,7 +192,6 @@ export class MlflowSpanExporter implements SpanExporter {
   private _pendingExports: Record<string, Promise<void>> = {}; // traceId -> export promise
   private _trackingUri: string;
   private _spanIngestionUnsupported = false;
-  private _traceDataUploadFailureWarned = false;
 
   /**
    * @param trackingUri The tracking URI `client` was built for. Bound here so a
@@ -321,18 +319,9 @@ export class MlflowSpanExporter implements SpanExporter {
       }
       return;
     }
+    // The tracking server stored the spans, so the trace is complete. Stay quiet: a client
+    // without S3 access is the normal case on servers that ingest spans.
     if (ingestion.status === 'fulfilled' && ingestion.value) {
-      if (!this._traceDataUploadFailureWarned) {
-        this._traceDataUploadFailureWarned = true;
-        console.warn(
-          '[mlflow] ' +
-            formatTraceDataUploadFailureMessage(
-              trace.info.traceId,
-              artifactLocation,
-              String(upload.reason),
-            ),
-        );
-      }
       return;
     }
     const reason =
