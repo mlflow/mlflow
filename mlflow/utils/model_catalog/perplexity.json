@@ -517,13 +517,13 @@
         "cache_read_per_million_tokens": 0.15
       },
       "capabilities": {
-        "function_calling": false,
+        "function_calling": true,
         "vision": false,
         "reasoning": false,
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-03"
     },
     "llama-2-70b-chat": {
       "mode": "chat",

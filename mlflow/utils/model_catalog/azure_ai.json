@@ -3167,7 +3167,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "deprecation_date": "2027-11-17",
+      "last_updated_at": "2026-12-03"
     },
     "gpt-6.2-sol": {
       "mode": "chat",
@@ -3366,8 +3367,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2027-01-31",
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-02-03",
+      "last_updated_at": "2026-12-03"
     },
     "grok-4-1-fast-non-reasoning": {
       "mode": "chat",
@@ -3595,8 +3596,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2027-01-31",
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-02-03",
+      "last_updated_at": "2026-12-03"
     },
     "jais-30b-chat": {
       "mode": "chat",
