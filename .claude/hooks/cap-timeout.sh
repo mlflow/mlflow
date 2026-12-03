@@ -22,7 +22,7 @@ jq '
       {
         hookSpecificOutput: {
           hookEventName: .hook_event_name,
-          additionalContext: "A hook denies foreground Bash calls whose timeout is above \($cap) ms. Longer commands need run_in_background: true."
+          additionalContext: "Foreground Bash calls whose timeout is above \($cap) ms are denied. Longer commands need run_in_background: true."
         }
       }
     end
