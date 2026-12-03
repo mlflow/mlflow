@@ -436,6 +436,8 @@ h2o:
   models:
     minimum: "3.46.0.6"
     maximum: "3.46.0.12"
+    # h2o 3.48 refuses to start its server without a license
+    unsupported: [">=3.48"]
     run: |
       pytest tests/h2o
 
