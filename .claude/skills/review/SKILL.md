@@ -137,7 +137,6 @@ them and use those PIDs to stop them after any follow-up checks.
 
 ### When a base comparison helps
 
-Start with the PR. Verify a new capability by exercising its affected entry points on the PR.
 Use the base when the conclusion depends on how the same input behaved before the change.
 
 - For a bug fix, reproduce the original failure on the base.
