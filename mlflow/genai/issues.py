@@ -208,10 +208,24 @@ def detect_issues(
 
     .. code-block:: python
 
+        import time
+
         import mlflow
+        from mlflow.entities import IssueDetectionRunStatus
 
         run = mlflow.genai.detect_issues(filter_string="trace.status = 'ERROR'")
-        run = mlflow.genai.get_issue_detection_run(run.run_id)
+
+        # The run works in the background, so a single read can still return it running.
+        while not run.status.is_terminal:
+            time.sleep(30)
+            run = mlflow.genai.get_issue_detection_run(run.run_id, experiment_id=run.experiment_id)
+
+        if run.status == IssueDetectionRunStatus.SUCCEEDED:
+            print("Issue detection finished")
+        elif run.status == IssueDetectionRunStatus.FAILED:
+            print(f"Issue detection failed: {run.error_message}")
+        else:
+            print("Issue detection was canceled")
 
     Args:
         filter_string: Restricts the run to traces matching this filter, in the
