@@ -20,14 +20,15 @@ workspace are not left owned by root. Containers are labeled and cleaned up on s
 startup if a previous run left them behind.
 
 In restricted mode, on a server with authentication, the `Bash` tool can run `python` and
-`python3` in the sandbox for a signed-in caller even when the chat has no configured project
-directory. In that case nothing is mounted into the container, so that code cannot read files on
-the host. It does receive the tracking URI and, only with the built-in `basic-auth` app, the
-caller's short-lived delegation credential (so it can call the MLflow server as that user);
-otherwise, those calls are anonymous. It also has the network reach described under
-[Egress](#egress). On a server without authentication, `python` and `python3` still require a
-configured project directory in the sandbox. With the sandbox off, they require one in either
-case, and `Read`, `Write` and `Edit` always require one.
+`python3` in the sandbox for a signed-in restricted caller (a remote caller, or a non-admin on the
+server host) even when the chat has no configured project directory. In that case nothing is
+mounted into the container, so that code cannot read files on the host. It does receive the
+tracking URI and, only with the built-in `basic-auth` app, the caller's short-lived delegation
+credential (so it can call the MLflow server as that user); otherwise those calls carry no
+credential and the server rejects them. It also has the network reach described under
+[Egress](#egress). For any other caller (no authentication, or an admin on the server host),
+`python` and `python3` still require a configured project directory in the sandbox. With the
+sandbox off, they require one in every case, and `Read`, `Write` and `Edit` always require one.
 
 ## Enabling it
 

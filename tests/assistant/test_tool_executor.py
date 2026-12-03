@@ -13,6 +13,7 @@ from mlflow.assistant.providers.tool_executor import (
     _execute_bash_on_host,
     _execute_file_tool_in_sandbox,
     execute_tool,
+    set_remote_caller,
 )
 from mlflow.server.sandbox import SandboxResult, SandboxUnavailableError
 
@@ -338,11 +339,13 @@ def test_execute_bash_on_host_runs_python_without_project_with_full_access():
     assert result == ("1", False)
 
 
+@pytest.mark.usefixtures("authenticated_user", "restricted_caller")
 def test_restricted_bash_on_host_denies_python_without_project():
+    # The static check sees the sandbox on and passes, so the call reaches the host guard.
     with (
         mock.patch(
             "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
-            return_value=False,
+            side_effect=[True, False],
         ) as sandbox_enabled,
         mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
         mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
@@ -354,7 +357,32 @@ def test_restricted_bash_on_host_denies_python_without_project():
         )
 
     assert result == ("Permission denied: python3 requires a configured project directory", True)
-    sandbox_enabled.assert_called()
+    assert sandbox_enabled.call_count == 2
+    run_sandbox.assert_not_called()
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("authenticated_user", "restricted_caller")
+def test_restricted_bash_with_sandbox_off_denies_python_without_project_for_a_signed_in_caller():
+    command = 'python3 -c "print(1)"'
+    message = "Permission denied: python3 requires a configured project directory"
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
+            return_value=False,
+        ),
+        mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
+        mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
+    ):
+        via_execute_tool = _run(
+            execute_tool("Bash", {"command": command}, permissions=PermissionsConfig())
+        )
+        on_host = _run(
+            _execute_bash_on_host(command, cwd=None, tracking_uri=None, full_access=False)
+        )
+
+    assert via_execute_tool == (message, True)
+    assert on_host == (message, True)
     run_sandbox.assert_not_called()
     run.assert_not_called()
 
@@ -576,6 +604,13 @@ def authenticated_user():
     set_config_user(None)
 
 
+@pytest.fixture
+def restricted_caller():
+    set_remote_caller(True)
+    yield
+    set_remote_caller(False)
+
+
 @pytest.mark.usefixtures("sandbox_on")
 def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
     # The command from the bug report, with no project directory (the usual remote case).
@@ -658,7 +693,7 @@ def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
     assert result == ("1", False)
 
 
-@pytest.mark.usefixtures("sandbox_on", "authenticated_user")
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user", "restricted_caller")
 @pytest.mark.parametrize(
     "command",
     [
@@ -697,6 +732,32 @@ def test_restricted_bash_in_sandbox_refuses_python_without_a_project_or_authenti
         result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
 
     assert result == (f"Permission denied: {name} requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user")
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_for_an_unrestricted_caller():
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on", "restricted_caller")
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_for_an_anonymous_caller():
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
     run.assert_not_called()
 
 
@@ -855,7 +916,7 @@ def test_execute_bash_in_sandbox_unavailable_does_not_fall_back_to_host():
 def test_execute_bash_on_host_does_not_pass_on_the_server_internal_secrets(monkeypatch):
     monkeypatch.setenv("_MLFLOW_ASSISTANT_DELEGATION_SIGNING_KEY", "signing-secret")
     monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "gateway-secret")
-    monkeypatch.setattr("mlflow.assistant.config.get_config_user", lambda: "alice")
+    monkeypatch.setattr("mlflow.assistant.providers.tool_executor.get_config_user", lambda: "alice")
 
     result, is_error = _run(
         _execute_bash_on_host("env", cwd=None, tracking_uri=None, full_access=True)
