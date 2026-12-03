@@ -164,8 +164,9 @@ def create_review_question(
         input: The answer input, e.g. ``InputCategorical(options=["yes", "no"])``.
         instruction: Longer guidance shown alongside the question.
         enable_comment: Whether reviewers may add a free-text comment.
-        is_default: Whether this is the experiment's default question. Not applied when an
-            existing question is updated.
+        is_default: Whether this is the experiment's default question. The server picks the
+            experiment's default question itself, so it ignores this when creating a question,
+            and an update with ``overwrite=True`` doesn't send it.
         overwrite: Whether to update the question with exactly this title, if there is one,
             instead of creating another. Defaults to ``False``.
 
