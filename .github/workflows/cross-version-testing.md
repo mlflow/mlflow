@@ -55,9 +55,9 @@ sklearn:
     # [Required] `maximum` specifies the maximum supported version for the latest release of MLflow.
     maximum: "1.0"
 
-    # [Optional] `unsupported` specifies a list of versions that should NOT be supported due to
-    # unacceptable issues or bugs.
-    unsupported: ["0.21.3"]
+    # [Optional] `unsupported` specifies a list of version specifiers that should NOT be supported
+    # due to unacceptable issues or bugs.
+    unsupported: ["==0.21.3"]
 
     # [Required] `run` specifies a set of commands to run tests.
     run: |
