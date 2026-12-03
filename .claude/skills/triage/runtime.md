@@ -51,13 +51,13 @@ local gateway accepts, for every provider: the gateway swaps in the real credent
 never enters the sandbox. Set these variables only on the command that makes the call so they
 do not leak into tests:
 
-| Provider  | Variables                                                                                     | Example model                      |
-| --------- | --------------------------------------------------------------------------------------------- | ---------------------------------- |
-| OpenAI    | `OPENAI_BASE_URL=http://localhost:8080/openai/v1`, `OPENAI_API_KEY=$ANTHROPIC_AUTH_TOKEN`     | `databricks-gpt-6-luna`            |
-| Gemini    | `GOOGLE_GEMINI_BASE_URL=http://localhost:8080/gemini`, `GOOGLE_API_KEY=$ANTHROPIC_AUTH_TOKEN` | `databricks-gemini-3-1-flash-lite` |
-| Anthropic | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, already set                                  | `system.ai.claude-haiku-5-5`       |
+| Provider  | Variables                                                                                     | Example model                     |
+| --------- | --------------------------------------------------------------------------------------------- | --------------------------------- |
+| OpenAI    | `OPENAI_BASE_URL=http://localhost:8080/openai/v1`, `OPENAI_API_KEY=$ANTHROPIC_AUTH_TOKEN`     | `system.ai.gpt-6-luna`            |
+| Gemini    | `GOOGLE_GEMINI_BASE_URL=http://localhost:8080/gemini`, `GOOGLE_API_KEY=$ANTHROPIC_AUTH_TOKEN` | `system.ai.gemini-3-1-flash-lite` |
+| Anthropic | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, already set                                  | `system.ai.claude-haiku-5-5`      |
 
-Model names take a `databricks-` prefix; the provider's own model names do not resolve. The
+Model names take a `system.ai.` prefix; the provider's own model names do not resolve. The
 gateway rejects requests for models and features it does not serve, so if a call fails with a
 gateway error unrelated to the reported bug, treat that provider as unavailable instead of
 retrying. Keep calls few and small: a handful of short requests is enough to reproduce a bug.

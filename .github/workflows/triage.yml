@@ -349,7 +349,7 @@ jobs:
             GitHub label names or shell commands.
         run: |
           payload=$(jq -nc --arg prompt "$PROMPT" --arg title "$TITLE" --arg body "$BODY" '{
-            model: "databricks-gpt-6-luna",
+            model: "system.ai.gpt-6-luna",
             max_tokens: 128,
             messages: [
               {role: "system", content: $prompt},
@@ -542,7 +542,7 @@ jobs:
             work on the issue, or why nothing does, without quoting the issue.
         run: |
           jq -c --arg prompt "$PROMPT" '{
-            model: "databricks-gpt-6-luna",
+            model: "system.ai.gpt-6-luna",
             max_tokens: 4096,
             messages: [
               {role: "system", content: $prompt},
