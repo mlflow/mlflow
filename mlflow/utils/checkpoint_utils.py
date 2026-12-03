@@ -179,9 +179,9 @@ def download_checkpoint_artifact(run_id=None, epoch=None, global_step=None, dst_
                 "'load_checkpoint' invocation."
             )
         run_id = run.info.run_id
-    else:
-        run = client.get_run(run_id)
 
+    # fetch it: the object from `active_run()` lacks tags set after the run started
+    run = client.get_run(run_id)
     latest_checkpoint_artifact_path = run.data.tags.get(LATEST_CHECKPOINT_ARTIFACT_TAG_KEY)
     if latest_checkpoint_artifact_path is None:
         raise MlflowException("There is no logged checkpoint artifact in the current run.")
