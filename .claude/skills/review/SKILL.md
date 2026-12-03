@@ -106,11 +106,11 @@ retaining distinct consequences and evidence. Set aside candidates the source ru
 Setup such as installing dependencies can start earlier, but run no check until the plan
 covers every candidate.
 
-Plan checks for the expected behavior at each affected entry point, even if the finders
+Plan PR checks for the expected behavior at each affected entry point, even if the finders
 reported no candidates. A candidate is exercisable when its trigger can be reached locally
 through the UI, an HTTP endpoint, a CLI, or a short script. Plan a check for each trigger of
-every exercisable candidate, on the base too when it claims a regression. One check can cover
-several candidates, but ruling out one trigger does not rule out the others.
+every exercisable candidate. One check can cover several candidates, but ruling out one
+trigger does not rule out the others.
 
 Specify the entry point, input, and expected result for each check.
 
@@ -135,12 +135,17 @@ If the check is still inconclusive, record the verification gap with the command
 recovery attempt. Record the PIDs of servers, browsers, and child processes when you start
 them and use those PIDs to stop them after any follow-up checks.
 
-### Compare against the base
+### When a base comparison helps
 
-Run identical steps on both builds. For a bug fix, reproduce the failure on the base and
-verify the fix on the PR. A candidate is a regression only if the base behaves differently.
-The prepared PR checkout contains the merge commit. To compare against the base, check out
-its first parent in a separate worktree.
+Use the base when the conclusion depends on how the same input behaved before the change.
+
+- For a bug fix, reproduce the original failure on the base.
+- For a suspected regression or compatibility concern observed on the PR, check what an
+  existing caller gets on the base with the same input.
+- If a test fails unexpectedly on a path shared by both builds, rerun just the failing case
+  on the base to see whether the failure predates the PR.
+
+When a comparison is needed, create a worktree at the first parent of the prepared PR merge.
 
 ```bash
 git -C "$pr_checkout" worktree add --detach "$tmp_dir/checkouts/base" HEAD^1
@@ -155,9 +160,10 @@ which source, module, or build path each process actually loaded.
 Write `$tmp_dir/out/payload.json` using the [payload schema](payload.schema.yml), including its
 instructions for the summary and optional Evidence section. Report an exercisable candidate
 when a check reproduces it, citing its capture for a browser check. Drop it when the checks
-rule out every trigger, or when it claims a regression and the base behaves the same. Report
-a candidate you could not exercise only on conclusive source evidence, and say what kept you
-from running it. Include findings discovered while running the checks. If a review thread
+rule out every trigger. For a regression finding, include what the same input did on the base
+and on the PR. Drop the regression claim if both behaved the same. Report a candidate you
+could not exercise only on conclusive source evidence, and say what kept you from running it.
+Include findings discovered while running the checks. If a review thread
 already covers a finding, mention it in the body and account for it in the verdict.
 
 Label the diff with the following command, then use its labels for each inline comment's
