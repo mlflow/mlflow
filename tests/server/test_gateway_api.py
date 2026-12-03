@@ -778,10 +778,12 @@ def reset_upstream_ssrf_protection():
     upstream_ssrf_protection.set(False)
 
 
-def _create_endpoint(store: SqlAlchemyStore, name: str, provider: str, auth_config=None):
+def _create_endpoint(
+    store: SqlAlchemyStore, name: str, provider: str, auth_config=None, secret_value=None
+):
     secret = store.create_gateway_secret(
         secret_name=f"{name}-key",
-        secret_value={"api_key": "k"},
+        secret_value={"api_key": "k"} if secret_value is None else secret_value,
         provider=provider,
         auth_config=auth_config,
     )
@@ -978,35 +980,20 @@ def test_create_provider_from_endpoint_name_databricks_requires_stored_credentia
     monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
     monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
     monkeypatch.setenv("DATABRICKS_HOST", "https://server-host.example.com")
-    secret = store.create_gateway_secret(
-        secret_name="databricks-key",
-        secret_value=secret_value,
-        provider="databricks",
+    endpoint = _create_endpoint(
+        store,
+        "test-databricks-endpoint",
+        "databricks",
         auth_config={"api_base": "https://other-host.example.com", **auth_config},
-    )
-    model_def = store.create_gateway_model_definition(
-        name="databricks-model",
-        secret_id=secret.secret_id,
-        provider="databricks",
-        model_name="databricks-dbrx-instruct",
-    )
-    endpoint = store.create_gateway_endpoint(
-        name="test-databricks-endpoint",
-        model_configs=[
-            GatewayEndpointModelConfig(
-                model_definition_id=model_def.model_definition_id,
-                linkage_type=GatewayModelLinkageType.PRIMARY,
-                weight=1.0,
-            ),
-        ],
+        secret_value=secret_value,
     )
 
     with pytest.raises(
         MlflowException,
         match=(
-            f"model 'databricks-dbrx-instruct' \\(model definition "
-            f"'{model_def.model_definition_id}'\\) on endpoint 'test-databricks-endpoint' "
-            f"is missing {missing}"
+            f"model 'm' \\(model definition "
+            f"'{endpoint.model_mappings[0].model_definition_id}'\\) on endpoint "
+            f"'test-databricks-endpoint' is missing {missing}"
         ),
     ):
         _create_provider_from_endpoint_name(store, endpoint.name, EndpointType.LLM_V1_CHAT)
@@ -1033,27 +1020,12 @@ def test_create_provider_from_endpoint_name_databricks_pins_auth_type(
     monkeypatch.setenv("DATABRICKS_AUTH_TYPE", "file-oidc")
     monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
     monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
-    secret = store.create_gateway_secret(
-        secret_name="databricks-key",
-        secret_value=secret_value,
-        provider="databricks",
+    endpoint = _create_endpoint(
+        store,
+        "test-databricks-endpoint",
+        "databricks",
         auth_config={"api_base": "https://other-host.example.com", **auth_config},
-    )
-    model_def = store.create_gateway_model_definition(
-        name="databricks-model",
-        secret_id=secret.secret_id,
-        provider="databricks",
-        model_name="databricks-dbrx-instruct",
-    )
-    endpoint = store.create_gateway_endpoint(
-        name="test-databricks-endpoint",
-        model_configs=[
-            GatewayEndpointModelConfig(
-                model_definition_id=model_def.model_definition_id,
-                linkage_type=GatewayModelLinkageType.PRIMARY,
-                weight=1.0,
-            ),
-        ],
+        secret_value=secret_value,
     )
 
     provider, _ = _create_provider_from_endpoint_name(
