@@ -643,7 +643,7 @@ def test_context_local_set_destination_restarts_stale_retire_thread(
     batch_span_processor, monkeypatch
 ):
     # Simulates a forked child, which inherits the parent's stopped retire thread object.
-    stale_thread = threading.Thread(target=lambda: None)
+    stale_thread = threading.Thread(target=lambda: None, name="stale-retire-thread")
     stale_thread.start()
     stale_thread.join()
     monkeypatch.setattr(base_mlflow, "_retire_thread", stale_thread)
@@ -708,7 +708,7 @@ def test_retire_thread_is_cleared_when_loop_raises(monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(base_mlflow, "_run_retirements_loop", raise_error)
-    thread = threading.Thread(target=base_mlflow._run_retirements)
+    thread = threading.Thread(target=base_mlflow._run_retirements, name="test-retire-thread")
     monkeypatch.setattr(base_mlflow, "_retire_thread", thread)
     thread.start()
     thread.join(timeout=10)

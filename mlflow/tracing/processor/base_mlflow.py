@@ -311,7 +311,8 @@ def _shutdown_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
 
 
 def _shutdown_companions(processor: "BaseMlflowSpanProcessor") -> None:
-    companions, processor._retire_companions = processor._retire_companions, []
+    companions = processor._retire_companions
+    processor._retire_companions = []
     shutdown_span_processors(companions)
 
 
