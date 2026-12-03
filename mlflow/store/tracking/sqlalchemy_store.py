@@ -11692,14 +11692,16 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
         if not skill_workspaces:
             skill_workspaces = [get_request_workspace() or DEFAULT_WORKSPACE_NAME]
 
-        skill_link_filters = [SqlSpanSkillLink.trace_id == SqlTraceInfo.request_id]
-        skill_link_filters.extend(
-            SearchTraceUtils.get_sql_comparison_func("=", dialect)(
-                SqlSpanSkillLink.skill_workspace, workspace
-            )
-            for workspace in skill_workspaces
-        )
+        # Use one correlated EXISTS per identity so different skill predicates can match
+        # different link rows within the same trace.
         for organization, name, version in skill_identities:
+            skill_link_filters = [SqlSpanSkillLink.trace_id == SqlTraceInfo.request_id]
+            skill_link_filters.extend(
+                SearchTraceUtils.get_sql_comparison_func("=", dialect)(
+                    SqlSpanSkillLink.skill_workspace, workspace
+                )
+                for workspace in skill_workspaces
+            )
             skill_link_filters.append(
                 SearchTraceUtils.get_sql_comparison_func("=", dialect)(
                     SqlSpanSkillLink.skill_organization, organization
@@ -11712,7 +11714,7 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
             )
             if version is not None:
                 skill_link_filters.append(SqlSpanSkillLink.skill_version == version)
-        attribute_filters.append(exists().where(*skill_link_filters))
+            attribute_filters.append(exists().where(*skill_link_filters))
 
     if span_attribute_filters:
         span_scope_filters = [SqlSpan.experiment_id == SqlTraceInfo.experiment_id]

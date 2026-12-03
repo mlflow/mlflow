@@ -801,6 +801,7 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
     non_matching_trace = _create_trace(store, "skill-trace-3", exp_id)
     version_ten_trace = _create_trace(store, "skill-trace-10", exp_id)
     strict_name_trace = _create_trace(store, "skill-trace-strict", exp_id)
+    multi_skill_trace = _create_trace(store, "skill-trace-multi", exp_id)
 
     store.upsert_span_skill_links(
         matching_trace.trace_id,
@@ -854,20 +855,40 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
             )
         ],
     )
+    store.upsert_span_skill_links(
+        multi_skill_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_name="review",
+                span_id="review-span",
+            ),
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_name="lint",
+                skill_version=4,
+                span_id="lint-span",
+            ),
+        ],
+    )
 
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review'")
-    assert len(traces) == 3
+    assert len(traces) == 4
     assert {trace.trace_id for trace in traces} == {
         matching_trace.trace_id,
         second_matching_trace.trace_id,
         version_ten_trace.trace_id,
+        multi_skill_trace.trace_id,
     }
 
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review/2'")
     assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
 
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review/1'")
-    assert [trace.trace_id for trace in traces] == [matching_trace.trace_id]
+    assert {trace.trace_id for trace in traces} == {
+        matching_trace.trace_id,
+        multi_skill_trace.trace_id,
+    }
 
     traces, _ = store.search_traces([exp_id], filter_string="skill = '@acme/review'")
     assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
@@ -875,12 +896,17 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review-strict/1'")
     assert [trace.trace_id for trace in traces] == [strict_name_trace.trace_id]
 
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'review' AND skill = 'lint/4'")
+    assert [trace.trace_id for trace in traces] == [multi_skill_trace.trace_id]
+
 
 def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_skill_workspace_filter")
     shared_trace = _create_trace(store, "shared-skill-trace", exp_id)
     default_trace = _create_trace(store, "default-skill-trace", exp_id)
     mixed_reference_trace = _create_trace(store, "mixed-reference-trace", exp_id)
+    multi_skill_trace = _create_trace(store, "multi-skill-trace", exp_id)
+    split_skill_workspace_trace = _create_trace(store, "split-skill-workspace-trace", exp_id)
 
     store.upsert_span_skill_links(
         shared_trace.trace_id,
@@ -900,11 +926,53 @@ def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
             ),
         ],
     )
+    store.upsert_span_skill_links(
+        multi_skill_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace="shared",
+                skill_name="review",
+                span_id="review-span",
+            ),
+            _span_skill_link(
+                skill_workspace="shared",
+                skill_name="lint",
+                skill_version=4,
+                span_id="lint-span",
+            ),
+        ],
+    )
+    store.upsert_span_skill_links(
+        split_skill_workspace_trace.trace_id,
+        [
+            _span_skill_link(
+                skill_workspace="shared",
+                skill_name="review",
+                span_id="shared-review-span",
+            ),
+            _span_skill_link(
+                skill_workspace=DEFAULT_WORKSPACE_NAME,
+                skill_name="lint",
+                skill_version=4,
+                span_id="default-lint-span",
+            ),
+        ],
+    )
 
     traces, _ = store.search_traces(
         [exp_id], filter_string="skill.workspace = 'shared' AND skill = 'review'"
     )
-    assert [trace.trace_id for trace in traces] == [shared_trace.trace_id]
+    assert {trace.trace_id for trace in traces} == {
+        shared_trace.trace_id,
+        multi_skill_trace.trace_id,
+        split_skill_workspace_trace.trace_id,
+    }
+
+    traces, _ = store.search_traces(
+        [exp_id],
+        filter_string=("skill.workspace = 'shared' AND skill = 'review' AND skill = 'lint/4'"),
+    )
+    assert [trace.trace_id for trace in traces] == [multi_skill_trace.trace_id]
 
     with pytest.raises(MlflowException, match="skill.workspace filters require a skill filter"):
         store.search_traces([exp_id], filter_string="skill.workspace = 'shared'")
