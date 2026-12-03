@@ -135,7 +135,7 @@ If the check is still inconclusive, record the verification gap with the command
 recovery attempt. Record the PIDs of servers, browsers, and child processes when you start
 them and use those PIDs to stop them after any follow-up checks.
 
-### Compare against the base
+### When to check the base
 
 Start with the PR. For a bug fix, reproduce the original failure on the base. If you observe
 a suspected regression on the PR, try the same input on the base. For an unexpected test
