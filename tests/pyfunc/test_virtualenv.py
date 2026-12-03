@@ -229,3 +229,26 @@ def test_restore_environment_from_conda_yaml_containing_conda_packages(sklearn_m
     python_env = next(tmp_path.rglob(_PYTHON_ENV_FILE_NAME))
     python_env.unlink()
     serve_and_score(tmp_path, sklearn_model.X_pred)
+
+
+def test_copy_model_to_writeable_destination_with_subdirectory(tmp_path, monkeypatch):
+    from mlflow.utils.virtualenv import _copy_model_to_writeable_destination
+
+    # Create a fake project directory containing both a file and a subdirectory
+    src_dir = tmp_path / "project"
+    sub_dir = src_dir / "scripts" / "package"
+    sub_dir.mkdir(parents=True)
+    (src_dir / "MLProject").write_text("name: test")
+    (sub_dir / "module.py").write_text("x = 1")
+
+    dst_dir = tmp_path / "destination"
+
+    # Change current working directory to a completely different folder
+    other_dir = tmp_path / "other_cwd"
+    other_dir.mkdir()
+    monkeypatch.chdir(other_dir)
+
+    _copy_model_to_writeable_destination(str(src_dir), str(dst_dir))
+
+    assert (dst_dir / "MLProject").read_text() == "name: test"
+    assert (dst_dir / "scripts" / "package" / "module.py").read_text() == "x = 1"
