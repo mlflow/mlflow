@@ -526,3 +526,60 @@ def test_session_dir_symlink_is_refused(monkeypatch, tmp_path):
     with pytest.raises(PermissionError, match="not a directory owned by the current user"):
         SessionManager.save(_VALID_SID, SessionManager.create())
     assert list(target.iterdir()) == []
+
+
+@_POSIX_ONLY
+def test_sandbox_home_base_writable_by_others_is_refused(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    base = session_dir / "sandbox-home"
+    base.mkdir(parents=True)
+    session_dir.chmod(0o755)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    victim.chmod(0o755)
+    (base / _VALID_SID).symlink_to(victim)
+    old_time = time.time() - 48 * 60 * 60
+    os.utime(base / _VALID_SID, (old_time, old_time), follow_symlinks=False)
+    base.chmod(0o775)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    with pytest.raises(PermissionError, match="writable by other users"):
+        session_module.get_session_sandbox_home(_VALID_SID)
+    assert session_module.reap_stale_sandbox_homes() == 0
+    assert victim.stat().st_mode & 0o777 == 0o755
+    assert base.stat().st_mode & 0o777 == 0o775
+
+
+@_POSIX_ONLY
+def test_sandbox_home_symlink_is_refused(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    base = session_dir / "sandbox-home"
+    base.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    victim.chmod(0o755)
+    (base / _VALID_SID).symlink_to(victim)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    with pytest.raises(PermissionError, match="not a directory owned by the current user"):
+        session_module.get_session_sandbox_home(_VALID_SID)
+    assert victim.stat().st_mode & 0o777 == 0o755
+
+
+@_POSIX_ONLY
+def test_sandbox_home_base_is_tightened(monkeypatch, tmp_path):
+    import mlflow.server.assistant.session as session_module
+
+    session_dir = tmp_path / "sessions"
+    base = session_dir / "sandbox-home"
+    base.mkdir(parents=True)
+    base.chmod(0o755)
+    monkeypatch.setattr(session_module, "SESSION_DIR", session_dir)
+
+    session_module.get_session_sandbox_home(_VALID_SID)
+
+    assert base.stat().st_mode & 0o777 == 0o700

@@ -38,25 +38,37 @@ def _ensure_session_dir() -> Path:
 
 
 def _check_session_dir() -> None:
+    _check_private_dir(SESSION_DIR, "the Assistant session directory")
+
+
+def _check_private_dir(path: Path, description: str) -> None:
     if os.name == "nt":
         # The temp directory is per-user on Windows, and POSIX ownership is not available.
         return
-    st = SESSION_DIR.lstat()
+    st = path.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
         raise PermissionError(
-            f"Refusing to use the Assistant session directory {SESSION_DIR}: it is not a "
-            "directory owned by the current user. Remove it and retry."
+            f"Refusing to use {description} {path}: it is not a directory owned by the current "
+            "user. Remove it and retry."
         )
     mode = stat.S_IMODE(st.st_mode)
     if mode & 0o022:
         # Another account could already have planted files or symlinks in it, which tightening
         # the mode would not remove.
         raise PermissionError(
-            f"Refusing to use the Assistant session directory {SESSION_DIR}: it is writable by "
-            "other users. Remove it and retry."
+            f"Refusing to use {description} {path}: it is writable by other users. "
+            "Remove it and retry."
         )
     if mode & 0o077:
-        SESSION_DIR.chmod(0o700)
+        path.chmod(0o700)
+
+
+def _ensure_private_subdir(path: Path, description: str) -> Path:
+    # A session directory from an earlier version may already hold this subdirectory, created
+    # before the parent was made private, so check what is there instead of trusting it.
+    path.mkdir(mode=0o700, exist_ok=True)
+    _check_private_dir(path, description)
+    return path
 
 
 def _session_dir_is_trusted() -> bool:
@@ -378,12 +390,12 @@ def get_session_sandbox_home(session_id: str) -> Path:
     when it expires.
     """
     SessionManager.validate_session_id(session_id)
-    home = _ensure_session_dir() / "sandbox-home" / session_id
-    home.mkdir(parents=True, exist_ok=True)
-    # This HOME holds the CLI's login credentials and session state, so keep it private to the
-    # server user (0700). mkdir() above is subject to the process umask, and a pre-existing dir
-    # may have looser modes, so enforce it explicitly.
-    home.chmod(0o700)
+    base = _ensure_private_subdir(
+        _ensure_session_dir() / "sandbox-home", "the Assistant sandbox home directory"
+    )
+    # This HOME holds the CLI's login credentials and session state and is bind-mounted into the
+    # sandbox, so it must be a private, server-owned directory rather than a planted symlink.
+    home = _ensure_private_subdir(base / session_id, "the Assistant sandbox home directory")
     # Bump the top-level mtime so reap_stale_sandbox_homes sees each turn as recent activity:
     # the CLI writes --resume state into nested subdirs (e.g. .claude/), which does not advance
     # the directory's own mtime.
@@ -452,6 +464,10 @@ def reap_stale_sandbox_homes(max_age_seconds: float = _SANDBOX_HOME_MAX_AGE_SECO
     """
     base = SESSION_DIR / "sandbox-home"
     if not _session_dir_is_trusted() or not base.exists():
+        return 0
+    try:
+        _check_private_dir(base, "the Assistant sandbox home directory")
+    except OSError:
         return 0
     cutoff = time.time() - max_age_seconds
     removed = 0
