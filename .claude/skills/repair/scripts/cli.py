@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"}
+# GitHub reports a job that exceeds `timeout-minutes` as CANCELLED, not TIMED_OUT.
+FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED"}
 EXCLUDED_WORKFLOWS = {"rerun.yml", "repair.yml"}
 PR_BATCH_SIZE = 20
 CHECK_PAGE_SIZE = 20
