@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"}
+FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED"}
 EXCLUDED_WORKFLOWS = {"rerun.yml", "repair.yml"}
 PR_BATCH_SIZE = 20
 CHECK_PAGE_SIZE = 20
