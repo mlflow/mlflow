@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sys
 import urllib.parse
 import uuid
@@ -3134,6 +3135,49 @@ def test_create_experiment_rejects_artifact_location_in_static_dir(
     assert response.status_code == 400
     message = json.loads(response.get_data())["message"]
     assert "static file directory" in message
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "artifact_location",
+    [
+        # A single-letter "scheme" is treated as a local path by the artifact repository registry.
+        "x:/../{rel}",
+        # The store resolves a relative path and decodes it once, then ``LocalArtifactRepository``
+        # decodes it again, so ``%2562`` ends up as ``b``.
+        "{rel_encoded}",
+        "file:{rel_encoded}",
+    ],
+)
+def test_create_experiment_rejects_relative_or_encoded_paths_to_static_dir(
+    mock_get_request_message, mock_tracking_store, monkeypatch, artifact_location
+):
+    parent = os.path.dirname(_SERVER_STATIC_DIR)
+    monkeypatch.chdir(os.path.dirname(parent))
+    basename = os.path.basename(_SERVER_STATIC_DIR)
+    rel = os.path.join(os.path.basename(parent), basename)
+    rel_encoded = os.path.join(os.path.basename(parent), f"%25{ord(basename[0]):x}{basename[1:]}")
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location.format(rel=rel, rel_encoded=rel_encoded)
+    )
+    response = _create_experiment()
+    assert response.status_code == 400
+    assert "static file directory" in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize("artifact_location", ["file:///tmp/a%00b", "/tmp/a\x00b"])
+def test_create_experiment_rejects_artifact_location_with_null_byte(
+    mock_get_request_message, mock_tracking_store, artifact_location
+):
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
+    )
+    response = _create_experiment()
+    assert response.status_code == 400
+    assert "is not a valid local path" in json.loads(response.get_data())["message"]
     mock_tracking_store.create_experiment.assert_not_called()
 
 

@@ -492,6 +492,7 @@ from mlflow.utils.uri import (
     append_to_uri_path,
     get_uri_scheme,
     is_local_uri,
+    resolve_uri_if_local,
     validate_path_is_safe,
     validate_query_string,
 )
@@ -1612,9 +1613,19 @@ _SERVER_STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), RE
 
 
 def _validate_storage_location_not_in_static_dir(value: str, field_name: str) -> None:
-    if not is_local_uri(value, is_tracking_or_registry_uri=False):
+    # Classify with ``get_uri_scheme`` like the artifact repository registry does, so that values
+    # it treats as local paths (including single-letter "schemes" such as 'x:/..') are checked.
+    if get_uri_scheme(value) not in ("", "file"):
         return
-    resolved = os.path.normcase(os.path.realpath(local_file_uri_to_path(value)))
+    try:
+        # Resolve the value as the tracking store does before ``LocalArtifactRepository`` decodes
+        # it, so a relative double-encoded path is checked against the directory it writes to.
+        path = local_file_uri_to_path(resolve_uri_if_local(value))
+        resolved = os.path.normcase(os.path.realpath(path))
+    except ValueError as e:
+        raise MlflowException.invalid_parameter_value(
+            f"'{field_name}' is not a valid local path."
+        ) from e
     static_dir = os.path.normcase(_SERVER_STATIC_DIR)
     # ``normcase`` is a no-op on POSIX, but macOS volumes are case-insensitive by default, so a
     # case variant of the path would otherwise slip past the check.
