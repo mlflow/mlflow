@@ -730,15 +730,23 @@ If an `Exception` is raised during processing of a trace-instrumented operation,
 The below documentation applies only to the MLflow Python SDK.
 :::
 
-## Marking a Span as Failed Without Recording the Exception
+## Tracing Retriever Fallbacks Without Recording Raw Errors
 
-Catch exceptions inside the span and set its status and log level to `ERROR` to mark failure without recording the exception message or stack trace. If re-raising, do so after the span closes and use a generic message: enclosing spans can still record it. To redact sensitive inputs, outputs, and attributes, use a [span processor](/genai/tracing/observe-with-traces/masking).
+Here, `providers` maps known provider IDs to search functions. Record each attempt and the returned documents without logging `query` or raw exceptions. Enclosing spans can still record inputs; use a [span processor](/genai/tracing/observe-with-traces/masking) to redact them.
 
 ```python
-with mlflow.start_span(name="operation") as span:
-    try:
-        result = operation()
-    except Exception:
+with mlflow.start_span(name="retrieve", span_type="RETRIEVER") as span:
+    for provider, search in providers.items():
+        try:
+            documents = search(query)
+        except Exception:
+            span.set_attribute(f"retrieval.{provider}", "failed")
+            continue
+        span.set_attribute(f"retrieval.{provider}", "served")
+        span.set_attribute("retrieval.result_count", len(documents))
+        span.set_outputs(documents)
+        break
+    else:
         span.set_status("ERROR")
         span.set_log_level("ERROR")
 ```
