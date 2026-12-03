@@ -2783,6 +2783,24 @@ def test_enforce_array_of_binary_keeps_missing_values():
 
 
 @pytest.mark.parametrize(
+    ("dtype", "values", "expected"),
+    [
+        (DataType.string, ["hello", 123, None], ["hello", "123", None]),
+        (DataType.string, ["hello", False, None], ["hello", "False", None]),
+        (DataType.boolean, [True, 1, None], [True, True, None]),
+        (DataType.binary, [b"hello", "world", None], [b"hello", b"world", None]),
+    ],
+)
+def test_enforce_array_converts_other_elements_when_values_are_missing(dtype, values, expected):
+    schema = Schema([ColSpec(Array(dtype), name="col")])
+
+    enforced = _enforce_schema(pd.DataFrame({"col": [values]}), schema)["col"].iloc[0]
+
+    assert enforced == expected
+    assert [type(x) for x in enforced] == [type(x) for x in expected]
+
+
+@pytest.mark.parametrize(
     ("complex_type", "values"),
     [
         (Array(DataType.string), [["a"], ["b"], ["c"], ["d"]]),
