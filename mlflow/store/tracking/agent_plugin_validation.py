@@ -494,7 +494,8 @@ def prepare_agent_plugin_version(
     For assembly, pass ``name``, ``version``, and e.g. ``skills=["skills:/review@prod"]``.
     Packaged import additionally supplies a complete ``plugin_json`` and package ``source``;
     its Skill rows must already be visible in this transaction, with derived package sources.
-    For local uploads, pass ``MlflowSource`` with the authoritative artifact URI after upload.
+    For local uploads, pass ``MlflowSource`` with the URI returned by
+    ``mlflow.server.skill_registry.artifacts.store_agent_plugin_tree``.
     ``source_type`` accepts only explicit external types; assembled/MLflow are flow-derived.
 
     The returned containers are detached from input and ORM JSON. Persist them immediately in

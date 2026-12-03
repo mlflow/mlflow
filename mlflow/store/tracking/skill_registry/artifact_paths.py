@@ -10,10 +10,11 @@ and the difference decides who may delete the bytes:
 - **Referenced package tree.** A member imported from an MLflow-stored agent plugin records the
   plugin version's tree, ``agent-plugins/[@<organization>/]<name>/<token>``, plus a ``subpath``.
   The Skill version only points into that tree. The tree belongs to the plugin version, may be
-  shared by several members, and is never reclaimed by deleting a Skill.
+  shared by several members, and is reclaimed after the last stored reference only if the
+  registry recorded the upload.
 
-Ownership is decided from the recorded fields alone, and only the exact shape the upload flow
-writes counts as owned, so a row can never cause anything else to be deleted.
+Standalone Skill uploads use their recorded identity and token. Package paths additionally
+require an ownership record because an import can reference an externally owned tree.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from mlflow.entities.skill_source import SkillSourceType
 from mlflow.exceptions import MlflowException
@@ -132,6 +134,40 @@ def new_agent_plugin_upload_path(name: str, organization: str = "") -> str:
     _validate_agent_plugin_name(name)
     _validate_organization_name(organization)
     return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{uuid.uuid4().hex}"
+
+
+def plugin_package_root(source_type: str | None, source: str | None) -> str | None:
+    """Identify a package root (including references beneath it), without inferring ownership."""
+    if (
+        source_type != SkillSourceType.MLFLOW.value
+        or not source
+        or not source.startswith(MLFLOW_ARTIFACTS_URI_PREFIX)
+    ):
+        return None
+    try:
+        uri = urlsplit(source)
+        if uri.netloc or uri.query or uri.fragment:
+            return None
+        parts = _decode(uri.path).strip("/").split("/")
+    except ValueError:
+        return None
+    if len(parts) < 3 or parts.pop(0) != AGENT_PLUGIN_UPLOAD_ROOT:
+        return None
+    if parts[0].startswith("@"):
+        organization = parts.pop(0)[1:]
+        if not organization:
+            return None
+    else:
+        organization = ""
+    if len(parts) < 2 or not _TOKEN_PATTERN.fullmatch(parts[1]):
+        return None
+    name, token = parts[:2]
+    try:
+        _validate_agent_plugin_name(name)
+        _validate_organization_name(organization)
+    except MlflowException:
+        return None
+    return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{token}"
 
 
 def artifact_path_from_uri(source: str) -> str | None:

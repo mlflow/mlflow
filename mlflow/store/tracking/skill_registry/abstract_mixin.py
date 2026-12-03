@@ -51,8 +51,8 @@ class SkillRegistryMixin:
 
         Artifact storage is not transactional with the registry database, so the paths are
         captured and the row deletion committed in one transaction, and the caller reclaims the
-        returned paths afterwards, best-effort. Only paths written by the standalone upload flow
-        are returned; a version that references a package tree owns nothing.
+        returned paths afterwards, best-effort. This includes a registry-owned plugin package
+        when the deleted Skill held its last stored reference.
         """
         raise NotImplementedError(self.__class__.__name__)
 
@@ -249,6 +249,22 @@ class SkillRegistryMixin:
         raise NotImplementedError(self.__class__.__name__)
 
     # --- AgentPlugin operations ---
+
+    def record_agent_plugin_upload(self, path: str) -> None:
+        """Record a new, server-generated package path after the registry writes its bytes."""
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin(
+        self, name: str, organization: str = "", *, cascade: bool = False
+    ) -> None:
+        """Hard-delete a plugin, optionally including its independently deletable Skill members."""
+        self.delete_agent_plugin_and_collect_artifacts(name, organization, cascade=cascade)
+
+    def delete_agent_plugin_and_collect_artifacts(
+        self, name: str, organization: str = "", *, cascade: bool = False
+    ) -> list[str]:
+        """Delete atomically and return newly unreferenced, registry-owned paths after commit."""
+        raise NotImplementedError(self.__class__.__name__)
 
     def create_agent_plugin(
         self,

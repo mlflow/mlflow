@@ -1,4 +1,5 @@
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import pytest
@@ -14,6 +15,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlSkillVersion,
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
+    new_agent_plugin_upload_path,
     new_skill_upload_path,
     owned_skill_upload_path,
     to_artifact_uri,
@@ -305,7 +307,7 @@ def test_delete_skill_racing_a_new_live_membership_is_a_conflict(store):
     _upload(store)
     _plugin_reference(store)
 
-    with mock.patch.object(store, "_purge_stale_skill_memberships") as precheck:
+    with mock.patch.object(store, "_preflight_skill_deletions") as precheck:
         with pytest.raises(MlflowException, match="became referenced") as exc:
             store.delete_skill_and_collect_artifacts("reviewer", organization="acme")
 
@@ -421,3 +423,84 @@ def test_delete_skill_is_workspace_scoped(store, workspaces_enabled):
     with WorkspaceContext("team-a"):
         assert store.get_skill_version("reviewer", 1, organization="acme").version == 1
         assert store.delete_skill_and_collect_artifacts("reviewer", "acme") == [team_a_path]
+
+
+def _package_version(store, name, source):
+    return store.create_agent_plugin_version(
+        name,
+        source=source,
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": "1.0.0",
+        },
+    )
+
+
+def test_concurrent_deletes_collect_only_the_final_package_reference(store):
+    workspace = store._get_active_workspace()
+    path = new_agent_plugin_upload_path("tools")
+    uri = to_artifact_uri(path)
+    store.record_agent_plugin_upload(path)
+    for name in ("tools", "importer"):
+        store.create_agent_plugin(name)
+        _package_version(store, name, uri)
+    start = threading.Barrier(2)
+
+    def remove(name):
+        with WorkspaceContext(workspace):
+            start.wait(timeout=10)
+            return store.delete_agent_plugin_and_collect_artifacts(name)
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="package-delete") as pool:
+        outcomes = list(pool.map(remove, ["tools", "importer"]))
+    assert sorted(outcomes) == [[], [path]]
+
+
+def test_registration_racing_final_reference_never_attaches_to_a_retired_upload(store):
+    workspace = store._get_active_workspace()
+    path = new_agent_plugin_upload_path("tools")
+    uri = to_artifact_uri(path)
+    store.record_agent_plugin_upload(path)
+    store.create_agent_plugin("tools")
+    _package_version(store, "tools", uri)
+    store.create_agent_plugin("importer")
+    start = threading.Barrier(2)
+
+    def attach():
+        with WorkspaceContext(workspace):
+            start.wait(timeout=10)
+            return _package_version(store, "importer", uri)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="package-register") as pool:
+        registration = pool.submit(attach)
+        start.wait(timeout=10)
+        released = store.delete_agent_plugin_and_collect_artifacts("tools")
+    if released:
+        assert released == [path]
+        with pytest.raises(MlflowException, match="retired") as error:
+            registration.result()
+        assert error.value.error_code == "RESOURCE_CONFLICT"
+    else:
+        assert registration.result().name == "importer"
+        assert store.delete_agent_plugin_and_collect_artifacts("importer") == [path]
+
+
+def test_package_ownership_and_references_are_isolated_between_workspaces(
+    store, workspaces_enabled
+):
+    if not workspaces_enabled:
+        pytest.skip("workspace isolation only applies when workspaces are enabled")
+    path = new_agent_plugin_upload_path("tools", "acme")
+    uri = to_artifact_uri(path)
+    with WorkspaceContext("team-a"):
+        store.record_agent_plugin_upload(path)
+        store.create_agent_plugin("tools")
+        _package_version(store, "tools", uri)
+    with WorkspaceContext("team-b"):
+        store.create_agent_plugin("tools")
+        _package_version(store, "tools", uri)
+    with WorkspaceContext("team-a"):
+        assert store.delete_agent_plugin_and_collect_artifacts("tools") == [path]
+    with WorkspaceContext("team-b"):
+        assert store.delete_agent_plugin_and_collect_artifacts("tools") == []

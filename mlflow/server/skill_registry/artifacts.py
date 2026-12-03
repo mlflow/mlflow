@@ -28,8 +28,8 @@ def require_artifact_serving() -> None:
     """
     if not is_serving_artifacts():
         raise MlflowException(
-            "This MLflow server does not serve artifacts, so skill content cannot be stored in "
-            "MLflow artifact storage. Register the skill from a git, oci, or zip source, or "
+            "This MLflow server does not serve artifacts, so registry content cannot be uploaded. "
+            "Register a git, oci, or zip source, or "
             "start the server with --serve-artifacts.",
             error_code=NOT_IMPLEMENTED,
         )
@@ -53,6 +53,22 @@ def store_skill_tree(local_dir: Path, artifact_path: str) -> None:
     repo.log_artifacts(str(local_dir), artifact_path=scoped)
 
 
+def store_agent_plugin_tree(local_dir: Path, name: str, organization: str = "") -> str:
+    """Store a validated local package and return its workspace-relative artifact URI."""
+    from mlflow.server.handlers import _get_tracking_store
+    from mlflow.store.tracking.skill_registry.artifact_paths import (
+        new_agent_plugin_upload_path,
+        to_artifact_uri,
+    )
+
+    require_artifact_serving()
+    path = new_agent_plugin_upload_path(name, organization)
+    repo, scoped = _repo_and_scoped_path(path)
+    repo.log_artifacts(str(local_dir), artifact_path=scoped)
+    _get_tracking_store().record_agent_plugin_upload(path)
+    return to_artifact_uri(path)
+
+
 def delete_artifact_tree_best_effort(artifact_path: str) -> bool:
     """
     Delete ``artifact_path`` from artifact storage; never raises.
@@ -66,7 +82,7 @@ def delete_artifact_tree_best_effort(artifact_path: str) -> bool:
         repo.delete_artifacts(scoped)
     except Exception as e:
         _logger.warning(
-            "Failed to delete skill artifacts at '%s'; the content is no longer referenced by "
+            "Failed to delete registry artifacts at '%s'; the content is no longer referenced by "
             "the registry and can be removed manually: %s",
             artifact_path,
             e,

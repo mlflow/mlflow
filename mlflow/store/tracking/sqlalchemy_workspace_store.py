@@ -22,6 +22,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
     SqlAgentPluginAlias,
     SqlAgentPluginTag,
+    SqlAgentPluginUpload,
     SqlAgentPluginVersion,
     SqlAgentPluginVersionMCPMember,
     SqlAgentPluginVersionMember,
@@ -202,6 +203,7 @@ class WorkspaceAwareSqlAlchemyStore(WorkspaceAwareMixin, SqlAlchemyStore):
             SqlAgentPlugin,
             SqlAgentPluginVersion,
             SqlAgentPluginTag,
+            SqlAgentPluginUpload,
             SqlAgentPluginVersionTag,
             SqlAgentPluginAlias,
         ):

@@ -1,4 +1,12 @@
 
+CREATE TABLE agent_plugin_uploads (
+	workspace VARCHAR(63) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	path VARCHAR(256) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	retired BIT NOT NULL,
+	CONSTRAINT agent_plugin_uploads_pk PRIMARY KEY (workspace, path)
+)
+
+
 CREATE TABLE agent_plugins (
 	workspace VARCHAR(63) COLLATE "SQL_Latin1_General_CP1_CI_AS" DEFAULT ('default') NOT NULL,
 	organization VARCHAR(64) COLLATE "SQL_Latin1_General_CP1_CI_AS" DEFAULT ('') NOT NULL,
