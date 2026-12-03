@@ -4,6 +4,7 @@ from typing import Any
 
 from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
+from mlflow.genai.evaluation.constant import AgentEvaluationReserverKey
 from mlflow.genai.scorers.scorer_utils import parse_tool_call_expectations
 from mlflow.genai.utils.trace_utils import (
     extract_retrieval_context_from_trace,
@@ -75,6 +76,13 @@ def map_scorer_inputs_to_ragas_sample(
     )
 
 
+def _document_texts(docs: list[Any]) -> list[str]:
+    # Compare only the document text. Stringifying the whole chunk would add the dict repr and
+    # `doc_uri`, which pushes string similarity between identical documents below the threshold.
+    texts = (doc.get("content") if isinstance(doc, dict) else doc for doc in docs)
+    return [str(text) for text in texts if text is not None]
+
+
 def _create_single_turn_sample(
     inputs: Any = None,
     outputs: Any = None,
@@ -90,15 +98,27 @@ def _create_single_turn_sample(
     response = parse_outputs_to_str(outputs) if outputs is not None else None
 
     span_id_to_context = extract_retrieval_context_from_trace(trace) if trace else {}
-    retrieved_contexts = [str(ctx) for contexts in span_id_to_context.values() for ctx in contexts]
+    retrieved_contexts = _document_texts([
+        ctx for contexts in span_id_to_context.values() for ctx in contexts
+    ])
 
     reference = None
     rubrics = None
+    reference_contexts = None
     if expectations:
         # Extract rubrics if present (for InstanceSpecificRubrics metric)
         rubrics = expectations.get("rubrics")
+        # Reference contexts must come from the ground truth, never from the trace itself.
+        # Otherwise metrics that compare retrieved against reference contexts score a
+        # retrieval against itself.
+        expected_contexts = expectations.get(AgentEvaluationReserverKey.EXPECTED_RETRIEVED_CONTEXT)
+        if isinstance(expected_contexts, (str, dict)):
+            expected_contexts = [expected_contexts]
+        reference_contexts = _document_texts(expected_contexts or [])
         non_rubric_expectations = {
-            key: value for key, value in expectations.items() if key != "rubrics"
+            key: value
+            for key, value in expectations.items()
+            if key not in {"rubrics", AgentEvaluationReserverKey.EXPECTED_RETRIEVED_CONTEXT}
         }
         if non_rubric_expectations:
             reference = ", ".join(str(value) for value in non_rubric_expectations.values())
@@ -108,7 +128,7 @@ def _create_single_turn_sample(
         response=response,
         retrieved_contexts=retrieved_contexts or None,
         reference=reference,
-        reference_contexts=retrieved_contexts or None,
+        reference_contexts=reference_contexts or None,
         rubrics=rubrics,
     )
 
@@ -258,7 +278,7 @@ def create_mlflow_error_message_from_ragas_param(error_msg: str, metric_name: st
         "user_input": "inputs",
         "response": "outputs",
         "reference_tool_calls": "expectations['expected_tool_calls']",
-        "reference_contexts": "trace with retrieval spans",
+        "reference_contexts": "expectations['expected_retrieved_context']",
         "reference": "expectations['expected_output']",
         "retrieved_contexts": "trace with retrieval spans",
         "rubrics": "expectations['rubrics']",
@@ -286,7 +306,13 @@ def create_mlflow_error_message_from_ragas_param(error_msg: str, metric_name: st
             "expectations={'expected_output': ...}) or log an expectation to the trace: "
             "mlflow.log_expectation(trace_id, name='expected_output', value=..., source=...)"
         )
-    elif ragas_param in {"retrieved_contexts", "reference_contexts"}:
+    elif ragas_param == "reference_contexts":
+        message_parts.append(
+            "\nExample: judge(inputs='...', outputs='...', "
+            "expectations={'expected_retrieved_context': [{'content': 'expected document text'}]})"
+            "\nEach entry needs a 'content' field; entries with only a 'doc_uri' are ignored."
+        )
+    elif ragas_param == "retrieved_contexts":
         message_parts.append(
             "\nMake sure your trace includes retrieval spans. "
             "Example: use @mlflow.trace(span_type=SpanType.RETRIEVER) decorator"

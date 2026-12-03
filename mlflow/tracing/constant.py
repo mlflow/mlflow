@@ -129,6 +129,8 @@ class SpanAttributeKey:
     # This attribute stores the model name extracted from span inputs/attributes.
     MODEL = "mlflow.llm.model"
     MODEL_PROVIDER = "mlflow.llm.provider"
+    # Endpoint location used for model pricing, not the application's deployment region.
+    MODEL_REGION = "mlflow.llm.region"
     # This attribute indicates which flavor/format generated the LLM span. This is
     # used by downstream (e.g., UI) to determine the message format for parsing.
     MESSAGE_FORMAT = "mlflow.message.format"
@@ -269,6 +271,9 @@ class TraceMetricDimensionKey:
 
     TRACE_NAME = "trace_name"
     TRACE_STATUS = "trace_status"
+    # Who made an AI Gateway request, from the trace's ``mlflow.gateway.caller`` metadata.
+    # Traces without it (non-gateway traces) are left out of the results.
+    GATEWAY_CALLER = "gateway_caller"
 
 
 class SpanMetricKey:
@@ -297,6 +302,8 @@ class SpanMetricDimensionKey:
     SPAN_STATUS = "span_status"
     SPAN_MODEL_NAME = "span_model_name"
     SPAN_MODEL_PROVIDER = "span_model_provider"
+    # The caller of the AI Gateway request the span belongs to (a trace-level value).
+    GATEWAY_CALLER = TraceMetricDimensionKey.GATEWAY_CALLER
 
 
 class AssessmentMetricKey:

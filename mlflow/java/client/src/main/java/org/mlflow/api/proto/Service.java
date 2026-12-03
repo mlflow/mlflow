@@ -311275,7 +311275,7 @@ public final class Service {
       "GUARDRAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006B" +
       "EFORE\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n" +
       "\034GUARDRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n" +
-      "\nVALIDATION\020\001\022\020\n\014SANITIZATION\020\0022\337\305\001\n\rMlf" +
+      "\nVALIDATION\020\001\022\020\n\014SANITIZATION\020\0022\215\312\001\n\rMlf" +
       "lowService\022\246\001\n\023getExperimentByName\022\033.mlf" +
       "low.GetExperimentByName\032$.mlflow.GetExpe" +
       "rimentByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlf" +
@@ -311550,366 +311550,380 @@ public final class Service {
       "y ID\022\215\001\n\014searchIssues\022\033.mlflow.issues.Se" +
       "archIssues\032$.mlflow.issues.SearchIssues." +
       "Response\":\362\206\0316\n#\n\004POST\022\025/mlflow/issues/s" +
-      "earch\032\004\010\003\020\000\020\003*\rSearch issues\022\303\001\n\021createL" +
-      "abelSchema\022\'.mlflow.label_schemas.Create" +
-      "LabelSchema\0320.mlflow.label_schemas.Creat" +
-      "eLabelSchema.Response\"S\362\206\031O\n*\n\004POST\022\034/ml" +
-      "flow/label-schemas/create\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
-      "\014\030\001*\025Create a label schema\022\267\001\n\016getLabelS" +
-      "chema\022$.mlflow.label_schemas.GetLabelSch" +
-      "ema\032-.mlflow.label_schemas.GetLabelSchem" +
-      "a.Response\"P\362\206\031L\n&\n\003GET\022\031/mlflow/label-s" +
-      "chemas/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\030Get a label " +
-      "schema by ID\022\323\001\n\024getLabelSchemaByName\022*." +
-      "mlflow.label_schemas.GetLabelSchemaByNam" +
-      "e\0323.mlflow.label_schemas.GetLabelSchemaB" +
-      "yName.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/lab" +
-      "el-schemas/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032" +
-      "Get a label schema by name\022\270\001\n\020listLabel" +
-      "Schemas\022&.mlflow.label_schemas.ListLabel" +
-      "Schemas\032/.mlflow.label_schemas.ListLabel" +
-      "Schemas.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/l" +
-      "abel-schemas/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List " +
-      "label schemas\022\304\001\n\021updateLabelSchema\022\'.ml" +
-      "flow.label_schemas.UpdateLabelSchema\0320.m" +
-      "lflow.label_schemas.UpdateLabelSchema.Re" +
-      "sponse\"T\362\206\031P\n+\n\005PATCH\022\034/mlflow/label-sch" +
-      "emas/update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Update a " +
-      "label schema\022\300\001\n\021deleteLabelSchema\022\'.mlf" +
-      "low.label_schemas.DeleteLabelSchema\0320.ml" +
-      "flow.label_schemas.DeleteLabelSchema.Res" +
-      "ponse\"P\362\206\031L\n,\n\006DELETE\022\034/mlflow/label-sch" +
-      "emas/delete\032\004\010\003\020\000\020\003\030\350\007\030\001*\025Delete a label" +
-      " schema\022\232\001\n\rcreateDataset\022\025.mlflow.Creat" +
-      "eDataset\032\036.mlflow.CreateDataset.Response" +
-      "\"R\362\206\031N\n%\n\004POST\022\027/mlflow/datasets/create\032" +
-      "\004\010\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001*\031Create Evaluation Dat" +
-      "aset\022\221\001\n\ngetDataset\022\022.mlflow.GetDataset\032" +
-      "\033.mlflow.GetDataset.Response\"R\362\206\031N\n*\n\003GE" +
-      "T\022\035/mlflow/datasets/{dataset_id}\032\004\010\003\020\000\020\003" +
-      "\030\350\007\030\272\027\030\001*\026Get Evaluation Dataset\022\240\001\n\rdel" +
-      "eteDataset\022\025.mlflow.DeleteDataset\032\036.mlfl" +
-      "ow.DeleteDataset.Response\"X\362\206\031T\n-\n\006DELET" +
-      "E\022\035/mlflow/datasets/{dataset_id}\032\004\010\003\020\000\020\003" +
-      "\030\350\007\030\272\027\030\001*\031Delete Evaluation Dataset\022\335\001\n\030" +
-      "searchEvaluationDatasets\022 .mlflow.Search" +
-      "EvaluationDatasets\032).mlflow.SearchEvalua" +
-      "tionDatasets.Response\"t\362\206\031p\n%\n\004POST\022\027/ml" +
-      "flow/datasets/search\032\004\010\003\020\000\n$\n\003GET\022\027/mlfl" +
-      "ow/datasets/search\032\004\010\003\020\000\020\003\030\350\007\030\001*\032Search " +
-      "Evaluation Datasets\022\251\001\n\016setDatasetTags\022\026" +
-      ".mlflow.SetDatasetTags\032\037.mlflow.SetDatas" +
-      "etTags.Response\"^\362\206\031Z\n1\n\005PATCH\022\"/mlflow/" +
-      "datasets/{dataset_id}/tags\032\004\010\003\020\000\020\003\030\350\007\030\272\027" +
-      "\030\001*\033Set Evaluation Dataset Tags\022\270\001\n\020dele" +
-      "teDatasetTag\022\030.mlflow.DeleteDatasetTag\032!" +
-      ".mlflow.DeleteDatasetTag.Response\"g\362\206\031c\n" +
-      "8\n\006DELETE\022(/mlflow/datasets/{dataset_id}" +
-      "/tags/{key}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\035Delete Eval" +
-      "uation Dataset Tag\022\303\001\n\024upsertDatasetReco" +
-      "rds\022\034.mlflow.UpsertDatasetRecords\032%.mlfl" +
-      "ow.UpsertDatasetRecords.Response\"f\362\206\031b\n3" +
-      "\n\004POST\022%/mlflow/datasets/{dataset_id}/re" +
-      "cords\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*!Upsert Evaluation" +
-      " Dataset Records\022\326\001\n\027getDatasetExperimen" +
-      "tIds\022\037.mlflow.GetDatasetExperimentIds\032(." +
-      "mlflow.GetDatasetExperimentIds.Response\"" +
-      "p\362\206\031l\n9\n\003GET\022,/mlflow/datasets/{dataset_" +
-      "id}/experiment-ids\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*%Get " +
-      "Evaluation Dataset Experiment IDs\022\212\001\n\016re" +
-      "gisterScorer\022\026.mlflow.RegisterScorer\032\037.m" +
-      "lflow.RegisterScorer.Response\"?\362\206\031;\n&\n\004P" +
-      "OST\022\030/mlflow/scorers/register\032\004\010\003\020\000\020\001*\017R" +
-      "egister Scorer\022y\n\013listScorers\022\023.mlflow.L" +
-      "istScorers\032\034.mlflow.ListScorers.Response" +
-      "\"7\362\206\0313\n!\n\003GET\022\024/mlflow/scorers/list\032\004\010\003\020" +
-      "\000\020\001*\014List Scorers\022\232\001\n\022listScorerVersions" +
-      "\022\032.mlflow.ListScorerVersions\032#.mlflow.Li" +
-      "stScorerVersions.Response\"C\362\206\031?\n%\n\003GET\022\030" +
-      "/mlflow/scorers/versions\032\004\010\003\020\000\020\001*\024List S" +
-      "corer Versions\022p\n\tgetScorer\022\021.mlflow.Get" +
-      "Scorer\032\032.mlflow.GetScorer.Response\"4\362\206\0310" +
-      "\n \n\003GET\022\023/mlflow/scorers/get\032\004\010\003\020\000\020\001*\nGe" +
-      "t Scorer\022\202\001\n\014deleteScorer\022\024.mlflow.Delet" +
-      "eScorer\032\035.mlflow.DeleteScorer.Response\"=" +
-      "\362\206\0319\n&\n\006DELETE\022\026/mlflow/scorers/delete\032\004" +
-      "\010\003\020\000\020\001*\rDelete Scorer\022\266\001\n\021getDatasetReco" +
-      "rds\022\031.mlflow.GetDatasetRecords\032\".mlflow." +
-      "GetDatasetRecords.Response\"b\362\206\031^\n2\n\003GET\022" +
-      "%/mlflow/datasets/{dataset_id}/records\032\004" +
-      "\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\036Get Evaluation Dataset R" +
-      "ecords\022\305\001\n\024deleteDatasetRecords\022\034.mlflow" +
-      ".DeleteDatasetRecords\032%.mlflow.DeleteDat" +
-      "asetRecords.Response\"h\362\206\031d\n5\n\006DELETE\022%/m" +
-      "lflow/datasets/{dataset_id}/records\032\004\010\003\020" +
-      "\000\020\003\030\350\007\030\272\027\030\001*!Delete Evaluation Dataset R" +
-      "ecords\022\315\001\n\027addDatasetToExperiments\022\037.mlf" +
-      "low.AddDatasetToExperiments\032(.mlflow.Add" +
-      "DatasetToExperiments.Response\"g\362\206\031c\n;\n\004P" +
-      "OST\022-/mlflow/datasets/{dataset_id}/add-e" +
-      "xperiments\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Add Dataset " +
-      "to Experiments\022\344\001\n\034removeDatasetFromExpe" +
-      "riments\022$.mlflow.RemoveDatasetFromExperi" +
-      "ments\032-.mlflow.RemoveDatasetFromExperime" +
-      "nts.Response\"o\362\206\031k\n>\n\004POST\0220/mlflow/data" +
-      "sets/{dataset_id}/remove-experiments\032\004\010\003" +
-      "\020\000\020\003\030\350\007\030\272\027\030\001*\037Remove Dataset from Experi" +
-      "ments\022\245\001\n\023createGatewaySecret\022\033.mlflow.C" +
-      "reateGatewaySecret\032$.mlflow.CreateGatewa" +
-      "ySecret.Response\"K\362\206\031G\n,\n\004POST\022\036/mlflow/" +
-      "gateway/secrets/create\032\004\010\003\020\000\020\001*\025Create G" +
-      "ateway Secret\022\246\001\n\024getGatewaySecretInfo\022\034" +
-      ".mlflow.GetGatewaySecretInfo\032%.mlflow.Ge" +
-      "tGatewaySecretInfo.Response\"I\362\206\031E\n(\n\003GET" +
-      "\022\033/mlflow/gateway/secrets/get\032\004\010\003\020\000\020\001*\027G" +
-      "et Gateway Secret Info\022\245\001\n\023updateGateway" +
-      "Secret\022\033.mlflow.UpdateGatewaySecret\032$.ml" +
-      "flow.UpdateGatewaySecret.Response\"K\362\206\031G\n" +
-      ",\n\004POST\022\036/mlflow/gateway/secrets/update\032" +
-      "\004\010\003\020\000\020\001*\025Update Gateway Secret\022\247\001\n\023delet" +
-      "eGatewaySecret\022\033.mlflow.DeleteGatewaySec" +
-      "ret\032$.mlflow.DeleteGatewaySecret.Respons" +
-      "e\"M\362\206\031I\n.\n\006DELETE\022\036/mlflow/gateway/secre" +
-      "ts/delete\032\004\010\003\020\000\020\001*\025Delete Gateway Secret" +
-      "\022\252\001\n\026listGatewaySecretInfos\022\036.mlflow.Lis",
-      "tGatewaySecretInfos\032\'.mlflow.ListGateway" +
-      "SecretInfos.Response\"G\362\206\031C\n)\n\003GET\022\034/mlfl" +
-      "ow/gateway/secrets/list\032\004\010\003\020\000\020\001*\024List Ga" +
-      "teway Secrets\022\257\001\n\025createGatewayEndpoint\022" +
-      "\035.mlflow.CreateGatewayEndpoint\032&.mlflow." +
-      "CreateGatewayEndpoint.Response\"O\362\206\031K\n.\n\004" +
-      "POST\022 /mlflow/gateway/endpoints/create\032\004" +
-      "\010\003\020\000\020\001*\027Create Gateway Endpoint\022\237\001\n\022getG" +
-      "atewayEndpoint\022\032.mlflow.GetGatewayEndpoi" +
-      "nt\032#.mlflow.GetGatewayEndpoint.Response\"" +
-      "H\362\206\031D\n*\n\003GET\022\035/mlflow/gateway/endpoints/" +
-      "get\032\004\010\003\020\000\020\001*\024Get Gateway Endpoint\022\257\001\n\025up" +
-      "dateGatewayEndpoint\022\035.mlflow.UpdateGatew" +
-      "ayEndpoint\032&.mlflow.UpdateGatewayEndpoin" +
-      "t.Response\"O\362\206\031K\n.\n\004POST\022 /mlflow/gatewa" +
-      "y/endpoints/update\032\004\010\003\020\000\020\001*\027Update Gatew" +
-      "ay Endpoint\022\261\001\n\025deleteGatewayEndpoint\022\035." +
-      "mlflow.DeleteGatewayEndpoint\032&.mlflow.De" +
-      "leteGatewayEndpoint.Response\"Q\362\206\031M\n0\n\006DE" +
-      "LETE\022 /mlflow/gateway/endpoints/delete\032\004" +
-      "\010\003\020\000\020\001*\027Delete Gateway Endpoint\022\250\001\n\024list" +
-      "GatewayEndpoints\022\034.mlflow.ListGatewayEnd" +
-      "points\032%.mlflow.ListGatewayEndpoints.Res" +
-      "ponse\"K\362\206\031G\n+\n\003GET\022\036/mlflow/gateway/endp" +
-      "oints/list\032\004\010\003\020\000\020\001*\026List Gateway Endpoin" +
-      "ts\022\324\001\n\034createGatewayModelDefinition\022$.ml" +
-      "flow.CreateGatewayModelDefinition\032-.mlfl" +
-      "ow.CreateGatewayModelDefinition.Response" +
-      "\"_\362\206\031[\n6\n\004POST\022(/mlflow/gateway/model-de" +
-      "finitions/create\032\004\010\003\020\000\020\001*\037Create Gateway" +
-      " Model Definition\022\304\001\n\031getGatewayModelDef" +
-      "inition\022!.mlflow.GetGatewayModelDefiniti" +
-      "on\032*.mlflow.GetGatewayModelDefinition.Re" +
-      "sponse\"X\362\206\031T\n2\n\003GET\022%/mlflow/gateway/mod" +
-      "el-definitions/get\032\004\010\003\020\000\020\001*\034Get Gateway " +
-      "Model Definition\022\315\001\n\033listGatewayModelDef" +
-      "initions\022#.mlflow.ListGatewayModelDefini" +
-      "tions\032,.mlflow.ListGatewayModelDefinitio" +
-      "ns.Response\"[\362\206\031W\n3\n\003GET\022&/mlflow/gatewa" +
-      "y/model-definitions/list\032\004\010\003\020\000\020\001*\036List G" +
-      "ateway Model Definitions\022\324\001\n\034updateGatew" +
-      "ayModelDefinition\022$.mlflow.UpdateGateway" +
-      "ModelDefinition\032-.mlflow.UpdateGatewayMo" +
-      "delDefinition.Response\"_\362\206\031[\n6\n\004POST\022(/m" +
-      "lflow/gateway/model-definitions/update\032\004" +
-      "\010\003\020\000\020\001*\037Update Gateway Model Definition\022" +
-      "\326\001\n\034deleteGatewayModelDefinition\022$.mlflo" +
-      "w.DeleteGatewayModelDefinition\032-.mlflow." +
-      "DeleteGatewayModelDefinition.Response\"a\362" +
-      "\206\031]\n8\n\006DELETE\022(/mlflow/gateway/model-def" +
-      "initions/delete\032\004\010\003\020\000\020\001*\037Delete Gateway " +
-      "Model Definition\022\305\001\n\025attachModelToEndpoi" +
-      "nt\022$.mlflow.AttachModelToGatewayEndpoint" +
-      "\032-.mlflow.AttachModelToGatewayEndpoint.R" +
-      "esponse\"W\362\206\031S\n5\n\004POST\022\'/mlflow/gateway/e" +
-      "ndpoints/models/attach\032\004\010\003\020\000\020\001*\030Attach M" +
-      "odel to Endpoint\022\315\001\n\027detachModelFromEndp" +
-      "oint\022&.mlflow.DetachModelFromGatewayEndp" +
-      "oint\032/.mlflow.DetachModelFromGatewayEndp" +
-      "oint.Response\"Y\362\206\031U\n5\n\004POST\022\'/mlflow/gat" +
-      "eway/endpoints/models/detach\032\004\010\003\020\000\020\001*\032De" +
-      "tach Model from Endpoint\022\306\001\n\025createEndpo" +
-      "intBinding\022$.mlflow.CreateGatewayEndpoin" +
-      "tBinding\032-.mlflow.CreateGatewayEndpointB" +
-      "inding.Response\"X\362\206\031T\n7\n\004POST\022)/mlflow/g" +
-      "ateway/endpoints/bindings/create\032\004\010\003\020\000\020\001" +
-      "*\027Create Endpoint Binding\022\310\001\n\025deleteEndp" +
-      "ointBinding\022$.mlflow.DeleteGatewayEndpoi" +
-      "ntBinding\032-.mlflow.DeleteGatewayEndpoint" +
-      "Binding.Response\"Z\362\206\031V\n9\n\006DELETE\022)/mlflo" +
-      "w/gateway/endpoints/bindings/delete\032\004\010\003\020" +
-      "\000\020\001*\027Delete Endpoint Binding\022\277\001\n\024listEnd" +
-      "pointBindings\022#.mlflow.ListGatewayEndpoi" +
-      "ntBindings\032,.mlflow.ListGatewayEndpointB" +
-      "indings.Response\"T\362\206\031P\n4\n\003GET\022\'/mlflow/g" +
-      "ateway/endpoints/bindings/list\032\004\010\003\020\000\020\001*\026" +
-      "List Endpoint Bindings\022\261\001\n\025setGatewayEnd" +
-      "pointTag\022\035.mlflow.SetGatewayEndpointTag\032" +
-      "&.mlflow.SetGatewayEndpointTag.Response\"" +
-      "Q\362\206\031M\n/\n\004POST\022!/mlflow/gateway/endpoints" +
-      "/set-tag\032\004\010\003\020\000\020\001*\030Gateway Set Endpoint T" +
-      "ag\022\302\001\n\030deleteGatewayEndpointTag\022 .mlflow" +
-      ".DeleteGatewayEndpointTag\032).mlflow.Delet" +
-      "eGatewayEndpointTag.Response\"Y\362\206\031U\n4\n\006DE" +
-      "LETE\022$/mlflow/gateway/endpoints/delete-t" +
-      "ag\032\004\010\003\020\000\020\001*\033Gateway Delete Endpoint Tag\022" +
-      "\257\001\n\022createBudgetPolicy\022!.mlflow.CreateGa" +
-      "tewayBudgetPolicy\032*.mlflow.CreateGateway" +
-      "BudgetPolicy.Response\"J\362\206\031F\n,\n\004POST\022\036/ml" +
-      "flow/gateway/budgets/create\032\004\010\003\020\000\020\001*\024Cre" +
-      "ate Budget Policy\022\237\001\n\017getBudgetPolicy\022\036." +
-      "mlflow.GetGatewayBudgetPolicy\032\'.mlflow.G" +
-      "etGatewayBudgetPolicy.Response\"C\362\206\031?\n(\n\003" +
-      "GET\022\033/mlflow/gateway/budgets/get\032\004\010\003\020\000\020\001" +
-      "*\021Get Budget Policy\022\257\001\n\022updateBudgetPoli" +
-      "cy\022!.mlflow.UpdateGatewayBudgetPolicy\032*." +
-      "mlflow.UpdateGatewayBudgetPolicy.Respons" +
-      "e\"J\362\206\031F\n,\n\004POST\022\036/mlflow/gateway/budgets" +
-      "/update\032\004\010\003\020\000\020\001*\024Update Budget Policy\022\261\001" +
-      "\n\022deleteBudgetPolicy\022!.mlflow.DeleteGate" +
-      "wayBudgetPolicy\032*.mlflow.DeleteGatewayBu" +
-      "dgetPolicy.Response\"L\362\206\031H\n.\n\006DELETE\022\036/ml" +
-      "flow/gateway/budgets/delete\032\004\010\003\020\000\020\001*\024Del" +
-      "ete Budget Policy\022\254\001\n\022listBudgetPolicies" +
-      "\022!.mlflow.ListGatewayBudgetPolicies\032*.ml" +
-      "flow.ListGatewayBudgetPolicies.Response\"" +
-      "G\362\206\031C\n)\n\003GET\022\034/mlflow/gateway/budgets/li" +
-      "st\032\004\010\003\020\000\020\001*\024List Budget Policies\022\253\001\n\021lis" +
-      "tBudgetWindows\022 .mlflow.ListGatewayBudge" +
-      "tWindows\032).mlflow.ListGatewayBudgetWindo" +
-      "ws.Response\"I\362\206\031E\n,\n\003GET\022\037/mlflow/gatewa" +
-      "y/budgets/windows\032\004\010\003\020\000\020\001*\023List Budget W" +
-      "indows\022\254\001\n\026createGatewayGuardrail\022\036.mlfl" +
-      "ow.CreateGatewayGuardrail\032\'.mlflow.Creat" +
-      "eGatewayGuardrail.Response\"I\362\206\031E\n/\n\004POST" +
-      "\022!/mlflow/gateway/guardrails/create\032\004\010\003\020" +
-      "\000\020\001*\020Create Guardrail\022\234\001\n\023getGatewayGuar" +
-      "drail\022\033.mlflow.GetGatewayGuardrail\032$.mlf" +
-      "low.GetGatewayGuardrail.Response\"B\362\206\031>\n+" +
-      "\n\003GET\022\036/mlflow/gateway/guardrails/get\032\004\010" +
-      "\003\020\000\020\001*\rGet Guardrail\022\256\001\n\026deleteGatewayGu" +
-      "ardrail\022\036.mlflow.DeleteGatewayGuardrail\032" +
-      "\'.mlflow.DeleteGatewayGuardrail.Response" +
-      "\"K\362\206\031G\n1\n\006DELETE\022!/mlflow/gateway/guardr" +
-      "ails/delete\032\004\010\003\020\000\020\001*\020Delete Guardrail\022\245\001" +
-      "\n\025listGatewayGuardrails\022\035.mlflow.ListGat" +
-      "ewayGuardrails\032&.mlflow.ListGatewayGuard" +
-      "rails.Response\"E\362\206\031A\n,\n\003GET\022\037/mlflow/gat" +
-      "eway/guardrails/list\032\004\010\003\020\000\020\001*\017List Guard" +
-      "rails\022\276\001\n\026addGuardrailToEndpoint\022\036.mlflo" +
-      "w.AddGuardrailToEndpoint\032\'.mlflow.AddGua" +
-      "rdrailToEndpoint.Response\"[\362\206\031W\n8\n\004POST\022" +
-      "*/mlflow/gateway/guardrails/add-to-endpo" +
-      "int\032\004\010\003\020\000\020\001*\031Add Guardrail to Endpoint\022\331" +
-      "\001\n\033removeGuardrailFromEndpoint\022#.mlflow." +
-      "RemoveGuardrailFromEndpoint\032,.mlflow.Rem" +
-      "oveGuardrailFromEndpoint.Response\"g\362\206\031c\n" +
-      "?\n\006DELETE\022//mlflow/gateway/guardrails/re" +
-      "move-from-endpoint\032\004\010\003\020\000\020\001*\036Remove Guard" +
-      "rail from Endpoint\022\327\001\n\034listEndpointGuard" +
-      "railConfigs\022$.mlflow.ListEndpointGuardra" +
-      "ilConfigs\032-.mlflow.ListEndpointGuardrail" +
-      "Configs.Response\"b\362\206\031^\n9\n\003GET\022,/mlflow/g" +
-      "ateway/guardrails/list-for-endpoint\032\004\010\003\020" +
-      "\000\020\001*\037List Endpoint Guardrail Configs\022\331\001\n" +
-      "\035updateEndpointGuardrailConfig\022%.mlflow." +
-      "UpdateEndpointGuardrailConfig\032..mlflow.U" +
-      "pdateEndpointGuardrailConfig.Response\"a\362" +
-      "\206\031]\n7\n\005PATCH\022(/mlflow/gateway/guardrails" +
-      "/update-config\032\004\010\003\020\000\020\001* Update Endpoint " +
-      "Guardrail Config\022\320\001\n\033createPromptOptimiz" +
-      "ationJob\022#.mlflow.CreatePromptOptimizati" +
-      "onJob\032,.mlflow.CreatePromptOptimizationJ" +
-      "ob.Response\"^\362\206\031Z\n.\n\004POST\022 /mlflow/promp" +
-      "t-optimization/jobs\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\036Cre" +
-      "ate Prompt Optimization Job\022\314\001\n\030getPromp" +
-      "tOptimizationJob\022 .mlflow.GetPromptOptim" +
-      "izationJob\032).mlflow.GetPromptOptimizatio" +
-      "nJob.Response\"c\362\206\031_\n6\n\003GET\022)/mlflow/prom" +
-      "pt-optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007" +
-      "\030\272\027\030\001*\033Get Prompt Optimization Job\022\220\002\n\034s" +
-      "earchPromptOptimizationJobs\022$.mlflow.Sea" +
-      "rchPromptOptimizationJobs\032-.mlflow.Searc" +
-      "hPromptOptimizationJobs.Response\"\232\001\362\206\031\225\001" +
-      "\n5\n\004POST\022\'/mlflow/prompt-optimization/jo" +
-      "bs/search\032\004\010\003\020\000\n4\n\003GET\022\'/mlflow/prompt-o" +
-      "ptimization/jobs/search\032\004\010\003\020\000\020\001\030\350\007\030\001*\037Se" +
-      "arch Prompt Optimization Jobs\022\343\001\n\033cancel" +
-      "PromptOptimizationJob\022#.mlflow.CancelPro" +
-      "mptOptimizationJob\032,.mlflow.CancelPrompt" +
-      "OptimizationJob.Response\"q\362\206\031m\n>\n\004POST\0220" +
-      "/mlflow/prompt-optimization/jobs/{job_id" +
-      "}/cancel\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prom" +
-      "pt Optimization Job\022\333\001\n\033deletePromptOpti" +
-      "mizationJob\022#.mlflow.DeletePromptOptimiz" +
-      "ationJob\032,.mlflow.DeletePromptOptimizati" +
-      "onJob.Response\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/" +
-      "prompt-optimization/jobs/{job_id}\032\004\010\003\020\000\020" +
-      "\001\030\350\007\030\272\027\030\001*\036Delete Prompt Optimization Jo" +
-      "b\022\304\001\n\021createReviewQueue\022\'.mlflow.review_" +
-      "queues.CreateReviewQueue\0320.mlflow.review" +
-      "_queues.CreateReviewQueue.Response\"T\362\206\031P" +
-      "\n*\n\004POST\022\034/mlflow/review-queues/create\032\004" +
-      "\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*\025Create a review queue" +
-      "\022\345\001\n\024getOrCreateUserQueue\022*.mlflow.revie" +
-      "w_queues.GetOrCreateUserQueue\0323.mlflow.r" +
-      "eview_queues.GetOrCreateUserQueue.Respon" +
-      "se\"l\362\206\031h\n6\n\004POST\022(/mlflow/review-queues/" +
-      "get-or-create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!G" +
-      "et or create a user review queue\022\261\001\n\016get" +
-      "ReviewQueue\022$.mlflow.review_queues.GetRe" +
-      "viewQueue\032-.mlflow.review_queues.GetRevi" +
-      "ewQueue.Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/r" +
-      "eview-queues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a " +
-      "review queue\022\323\001\n\024getReviewQueueByName\022*." +
-      "mlflow.review_queues.GetReviewQueueByNam" +
-      "e\0323.mlflow.review_queues.GetReviewQueueB" +
-      "yName.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/rev" +
-      "iew-queues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032" +
-      "Get a review queue by name\022\270\001\n\020listRevie" +
-      "wQueues\022&.mlflow.review_queues.ListRevie" +
-      "wQueues\032/.mlflow.review_queues.ListRevie" +
-      "wQueues.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/r" +
-      "eview-queues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List " +
-      "review queues\022\301\001\n\021updateReviewQueue\022\'.ml" +
-      "flow.review_queues.UpdateReviewQueue\0320.m" +
-      "lflow.review_queues.UpdateReviewQueue.Re" +
-      "sponse\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-que" +
-      "ues/update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a rev" +
-      "iew queue\022\301\001\n\021deleteReviewQueue\022\'.mlflow" +
-      ".review_queues.DeleteReviewQueue\0320.mlflo" +
-      "w.review_queues.DeleteReviewQueue.Respon" +
-      "se\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/" +
-      "delete\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review " +
-      "queue\022\326\001\n\025addItemsToReviewQueue\022+.mlflow" +
-      ".review_queues.AddItemsToReviewQueue\0324.m" +
-      "lflow.review_queues.AddItemsToReviewQueu" +
-      "e.Response\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review" +
-      "-queues/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add i" +
-      "tems to a review queue\022\355\001\n\032removeItemsFr" +
-      "omReviewQueue\0220.mlflow.review_queues.Rem" +
-      "oveItemsFromReviewQueue\0329.mlflow.review_" +
-      "queues.RemoveItemsFromReviewQueue.Respon" +
-      "se\"b\362\206\031^\n0\n\004POST\022\"/mlflow/review-queues/" +
-      "items/remove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove ite" +
-      "ms from a review queue\022\317\001\n\024listReviewQue" +
-      "ueItems\022*.mlflow.review_queues.ListRevie" +
-      "wQueueItems\0323.mlflow.review_queues.ListR" +
-      "eviewQueueItems.Response\"V\362\206\031R\n-\n\003GET\022 /" +
-      "mlflow/review-queues/items/list\032\004\010\003\020\000\020\003\030" +
-      "\350\007\030\272\027\030\001*\027List review queue items\022\347\001\n\030set" +
-      "ReviewQueueItemStatus\022..mlflow.review_qu" +
-      "eues.SetReviewQueueItemStatus\0327.mlflow.r" +
-      "eview_queues.SetReviewQueueItemStatus.Re" +
-      "sponse\"b\362\206\031^\n4\n\004POST\022&/mlflow/review-que" +
-      "ues/items/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Se" +
-      "t review queue item statusB\036\n\024org.mlflow" +
-      ".api.proto\220\001\001\342?\002\020\001"
+      "earch\032\004\010\003\020\000\020\003*\rSearch issues\022\215\001\n\014detectI" +
+      "ssues\022\033.mlflow.issues.DetectIssues\032$.mlf" +
+      "low.issues.DetectIssues.Response\":\362\206\0316\n#" +
+      "\n\004POST\022\025/mlflow/issues/detect\032\004\010\003\020\000\020\003*\rD" +
+      "etect issues\022\302\001\n\024getIssueDetectionRun\022#." +
+      "mlflow.issues.GetIssueDetectionRun\032,.mlf" +
+      "low.issues.GetIssueDetectionRun.Response" +
+      "\"W\362\206\031S\n3\n\003GET\022&/mlflow/issues/detection-" +
+      "runs/{run_id}\032\004\010\003\020\000\020\003*\032Get an issue dete" +
+      "ction run\022\326\001\n\027cancelIssueDetectionRun\022&." +
+      "mlflow.issues.CancelIssueDetectionRun\032/." +
+      "mlflow.issues.CancelIssueDetectionRun.Re" +
+      "sponse\"b\362\206\031^\n;\n\004POST\022-/mlflow/issues/det" +
+      "ection-runs/{run_id}/cancel\032\004\010\003\020\000\020\003*\035Can" +
+      "cel an issue detection run\022\303\001\n\021createLab" +
+      "elSchema\022\'.mlflow.label_schemas.CreateLa" +
+      "belSchema\0320.mlflow.label_schemas.CreateL" +
+      "abelSchema.Response\"S\362\206\031O\n*\n\004POST\022\034/mlfl" +
+      "ow/label-schemas/create\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030" +
+      "\001*\025Create a label schema\022\267\001\n\016getLabelSch" +
+      "ema\022$.mlflow.label_schemas.GetLabelSchem" +
+      "a\032-.mlflow.label_schemas.GetLabelSchema." +
+      "Response\"P\362\206\031L\n&\n\003GET\022\031/mlflow/label-sch" +
+      "emas/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\030Get a label sc" +
+      "hema by ID\022\323\001\n\024getLabelSchemaByName\022*.ml" +
+      "flow.label_schemas.GetLabelSchemaByName\032" +
+      "3.mlflow.label_schemas.GetLabelSchemaByN" +
+      "ame.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/label" +
+      "-schemas/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Ge" +
+      "t a label schema by name\022\270\001\n\020listLabelSc" +
+      "hemas\022&.mlflow.label_schemas.ListLabelSc" +
+      "hemas\032/.mlflow.label_schemas.ListLabelSc" +
+      "hemas.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/lab" +
+      "el-schemas/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List la" +
+      "bel schemas\022\304\001\n\021updateLabelSchema\022\'.mlfl" +
+      "ow.label_schemas.UpdateLabelSchema\0320.mlf" +
+      "low.label_schemas.UpdateLabelSchema.Resp" +
+      "onse\"T\362\206\031P\n+\n\005PATCH\022\034/mlflow/label-schem" +
+      "as/update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Update a la" +
+      "bel schema\022\300\001\n\021deleteLabelSchema\022\'.mlflo" +
+      "w.label_schemas.DeleteLabelSchema\0320.mlfl" +
+      "ow.label_schemas.DeleteLabelSchema.Respo" +
+      "nse\"P\362\206\031L\n,\n\006DELETE\022\034/mlflow/label-schem" +
+      "as/delete\032\004\010\003\020\000\020\003\030\350\007\030\001*\025Delete a label s" +
+      "chema\022\232\001\n\rcreateDataset\022\025.mlflow.CreateD" +
+      "ataset\032\036.mlflow.CreateDataset.Response\"R" +
+      "\362\206\031N\n%\n\004POST\022\027/mlflow/datasets/create\032\004\010" +
+      "\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001*\031Create Evaluation Datas" +
+      "et\022\221\001\n\ngetDataset\022\022.mlflow.GetDataset\032\033." +
+      "mlflow.GetDataset.Response\"R\362\206\031N\n*\n\003GET\022" +
+      "\035/mlflow/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350" +
+      "\007\030\272\027\030\001*\026Get Evaluation Dataset\022\240\001\n\rdelet" +
+      "eDataset\022\025.mlflow.DeleteDataset\032\036.mlflow" +
+      ".DeleteDataset.Response\"X\362\206\031T\n-\n\006DELETE\022" +
+      "\035/mlflow/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350" +
+      "\007\030\272\027\030\001*\031Delete Evaluation Dataset\022\335\001\n\030se" +
+      "archEvaluationDatasets\022 .mlflow.SearchEv" +
+      "aluationDatasets\032).mlflow.SearchEvaluati" +
+      "onDatasets.Response\"t\362\206\031p\n%\n\004POST\022\027/mlfl" +
+      "ow/datasets/search\032\004\010\003\020\000\n$\n\003GET\022\027/mlflow" +
+      "/datasets/search\032\004\010\003\020\000\020\003\030\350\007\030\001*\032Search Ev" +
+      "aluation Datasets\022\251\001\n\016setDatasetTags\022\026.m" +
+      "lflow.SetDatasetTags\032\037.mlflow.SetDataset" +
+      "Tags.Response\"^\362\206\031Z\n1\n\005PATCH\022\"/mlflow/da" +
+      "tasets/{dataset_id}/tags\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001" +
+      "*\033Set Evaluation Dataset Tags\022\270\001\n\020delete" +
+      "DatasetTag\022\030.mlflow.DeleteDatasetTag\032!.m" +
+      "lflow.DeleteDatasetTag.Response\"g\362\206\031c\n8\n" +
+      "\006DELETE\022(/mlflow/datasets/{dataset_id}/t" +
+      "ags/{key}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\035Delete Evalua" +
+      "tion Dataset Tag\022\303\001\n\024upsertDatasetRecord" +
+      "s\022\034.mlflow.UpsertDatasetRecords\032%.mlflow" +
+      ".UpsertDatasetRecords.Response\"f\362\206\031b\n3\n\004" +
+      "POST\022%/mlflow/datasets/{dataset_id}/reco" +
+      "rds\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*!Upsert Evaluation D" +
+      "ataset Records\022\326\001\n\027getDatasetExperimentI" +
+      "ds\022\037.mlflow.GetDatasetExperimentIds\032(.ml" +
+      "flow.GetDatasetExperimentIds.Response\"p\362" +
+      "\206\031l\n9\n\003GET\022,/mlflow/datasets/{dataset_id" +
+      "}/experiment-ids\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*%Get Ev" +
+      "aluation Dataset Experiment IDs\022\212\001\n\016regi" +
+      "sterScorer\022\026.mlflow.RegisterScorer\032\037.mlf" +
+      "low.RegisterScorer.Response\"?\362\206\031;\n&\n\004POS" +
+      "T\022\030/mlflow/scorers/register\032\004\010\003\020\000\020\001*\017Reg" +
+      "ister Scorer\022y\n\013listScorers\022\023.mlflow.Lis" +
+      "tScorers\032\034.mlflow.ListScorers.Response\"7" +
+      "\362\206\0313\n!\n\003GET\022\024/mlflow/scorers/list\032\004\010\003\020\000\020" +
+      "\001*\014List Scorers\022\232\001\n\022listScorerVersions\022\032" +
+      ".mlflow.ListScorerVersions\032#.mlflow.List" +
+      "ScorerVersions.Response\"C\362\206\031?\n%\n\003GET\022\030/m" +
+      "lflow/scorers/versions\032\004\010\003\020\000\020\001*\024List Sco" +
+      "rer Versions\022p\n\tgetScorer\022\021.mlflow.GetSc" +
+      "orer\032\032.mlflow.GetScorer.Response\"4\362\206\0310\n " +
+      "\n\003GET\022\023/mlflow/scorers/get\032\004\010\003\020\000\020\001*\nGet " +
+      "Scorer\022\202\001\n\014deleteScorer\022\024.mlflow.DeleteS" +
+      "corer\032\035.mlflow.DeleteScorer.Response\"=\362\206" +
+      "\0319\n&\n\006DELETE\022\026/mlflow/scorers/delete\032\004\010\003" +
+      "\020\000\020\001*\rDelete Scorer\022\266\001\n\021getDatasetRecord" +
+      "s\022\031.mlflow.GetDatasetRecords\032\".mlflow.Ge" +
+      "tDatasetRecords.Response\"b\362\206\031^\n2\n\003GET\022%/" +
+      "mlflow/datasets/{dataset_id}/records\032\004\010\003" +
+      "\020\000\020\003\030\350\007\030\272\027\030\001*\036Get Evaluation Dataset Rec" +
+      "ords\022\305\001\n\024deleteDatasetRecords\022\034.mlflow.D" +
+      "eleteDatasetRecords\032%.mlflow.DeleteDatas" +
+      "etRecords.Response\"h\362\206\031d\n5\n\006DELETE\022%/mlf" +
+      "low/datasets/{dataset_id}/records\032\004\010\003\020\000\020" +
+      "\003\030\350\007\030\272\027\030\001*!Delete Evaluation Dataset Rec" +
+      "ords\022\315\001\n\027addDatasetToExperiments\022\037.mlflo" +
+      "w.AddDatasetToExperiments\032(.mlflow.AddDa" +
+      "tasetToExperiments.Response\"g\362\206\031c\n;\n\004POS" +
+      "T\022-/mlflow/datasets/{dataset_id}/add-exp" +
+      "eriments\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Add Dataset to" +
+      " Experiments\022\344\001\n\034removeDatasetFromExperi" +
+      "ments\022$.mlflow.RemoveDatasetFromExperime" +
+      "nts\032-.mlflow.RemoveDatasetFromExperiment" +
+      "s.Response\"o\362\206\031k\n>\n\004POST\0220/mlflow/datase" +
+      "ts/{dataset_id}/remove-experiments\032\004\010\003\020\000" +
+      "\020\003\030\350\007\030\272\027\030\001*\037Remove Dataset from Experime" +
+      "nts\022\245\001\n\023createGatewaySecret\022\033.mlflow.Cre" +
+      "ateGatewaySecret\032$.mlflow.CreateGatewayS" +
+      "ecret.Response\"K\362\206\031G\n,\n\004POST\022\036/mlflow/ga" +
+      "teway/secrets/create\032\004\010\003\020\000\020\001*\025Create Gat",
+      "eway Secret\022\246\001\n\024getGatewaySecretInfo\022\034.m" +
+      "lflow.GetGatewaySecretInfo\032%.mlflow.GetG" +
+      "atewaySecretInfo.Response\"I\362\206\031E\n(\n\003GET\022\033" +
+      "/mlflow/gateway/secrets/get\032\004\010\003\020\000\020\001*\027Get" +
+      " Gateway Secret Info\022\245\001\n\023updateGatewaySe" +
+      "cret\022\033.mlflow.UpdateGatewaySecret\032$.mlfl" +
+      "ow.UpdateGatewaySecret.Response\"K\362\206\031G\n,\n" +
+      "\004POST\022\036/mlflow/gateway/secrets/update\032\004\010" +
+      "\003\020\000\020\001*\025Update Gateway Secret\022\247\001\n\023deleteG" +
+      "atewaySecret\022\033.mlflow.DeleteGatewaySecre" +
+      "t\032$.mlflow.DeleteGatewaySecret.Response\"" +
+      "M\362\206\031I\n.\n\006DELETE\022\036/mlflow/gateway/secrets" +
+      "/delete\032\004\010\003\020\000\020\001*\025Delete Gateway Secret\022\252" +
+      "\001\n\026listGatewaySecretInfos\022\036.mlflow.ListG" +
+      "atewaySecretInfos\032\'.mlflow.ListGatewaySe" +
+      "cretInfos.Response\"G\362\206\031C\n)\n\003GET\022\034/mlflow" +
+      "/gateway/secrets/list\032\004\010\003\020\000\020\001*\024List Gate" +
+      "way Secrets\022\257\001\n\025createGatewayEndpoint\022\035." +
+      "mlflow.CreateGatewayEndpoint\032&.mlflow.Cr" +
+      "eateGatewayEndpoint.Response\"O\362\206\031K\n.\n\004PO" +
+      "ST\022 /mlflow/gateway/endpoints/create\032\004\010\003" +
+      "\020\000\020\001*\027Create Gateway Endpoint\022\237\001\n\022getGat" +
+      "ewayEndpoint\022\032.mlflow.GetGatewayEndpoint" +
+      "\032#.mlflow.GetGatewayEndpoint.Response\"H\362" +
+      "\206\031D\n*\n\003GET\022\035/mlflow/gateway/endpoints/ge" +
+      "t\032\004\010\003\020\000\020\001*\024Get Gateway Endpoint\022\257\001\n\025upda" +
+      "teGatewayEndpoint\022\035.mlflow.UpdateGateway" +
+      "Endpoint\032&.mlflow.UpdateGatewayEndpoint." +
+      "Response\"O\362\206\031K\n.\n\004POST\022 /mlflow/gateway/" +
+      "endpoints/update\032\004\010\003\020\000\020\001*\027Update Gateway" +
+      " Endpoint\022\261\001\n\025deleteGatewayEndpoint\022\035.ml" +
+      "flow.DeleteGatewayEndpoint\032&.mlflow.Dele" +
+      "teGatewayEndpoint.Response\"Q\362\206\031M\n0\n\006DELE" +
+      "TE\022 /mlflow/gateway/endpoints/delete\032\004\010\003" +
+      "\020\000\020\001*\027Delete Gateway Endpoint\022\250\001\n\024listGa" +
+      "tewayEndpoints\022\034.mlflow.ListGatewayEndpo" +
+      "ints\032%.mlflow.ListGatewayEndpoints.Respo" +
+      "nse\"K\362\206\031G\n+\n\003GET\022\036/mlflow/gateway/endpoi" +
+      "nts/list\032\004\010\003\020\000\020\001*\026List Gateway Endpoints" +
+      "\022\324\001\n\034createGatewayModelDefinition\022$.mlfl" +
+      "ow.CreateGatewayModelDefinition\032-.mlflow" +
+      ".CreateGatewayModelDefinition.Response\"_" +
+      "\362\206\031[\n6\n\004POST\022(/mlflow/gateway/model-defi" +
+      "nitions/create\032\004\010\003\020\000\020\001*\037Create Gateway M" +
+      "odel Definition\022\304\001\n\031getGatewayModelDefin" +
+      "ition\022!.mlflow.GetGatewayModelDefinition" +
+      "\032*.mlflow.GetGatewayModelDefinition.Resp" +
+      "onse\"X\362\206\031T\n2\n\003GET\022%/mlflow/gateway/model" +
+      "-definitions/get\032\004\010\003\020\000\020\001*\034Get Gateway Mo" +
+      "del Definition\022\315\001\n\033listGatewayModelDefin" +
+      "itions\022#.mlflow.ListGatewayModelDefiniti" +
+      "ons\032,.mlflow.ListGatewayModelDefinitions" +
+      ".Response\"[\362\206\031W\n3\n\003GET\022&/mlflow/gateway/" +
+      "model-definitions/list\032\004\010\003\020\000\020\001*\036List Gat" +
+      "eway Model Definitions\022\324\001\n\034updateGateway" +
+      "ModelDefinition\022$.mlflow.UpdateGatewayMo" +
+      "delDefinition\032-.mlflow.UpdateGatewayMode" +
+      "lDefinition.Response\"_\362\206\031[\n6\n\004POST\022(/mlf" +
+      "low/gateway/model-definitions/update\032\004\010\003" +
+      "\020\000\020\001*\037Update Gateway Model Definition\022\326\001" +
+      "\n\034deleteGatewayModelDefinition\022$.mlflow." +
+      "DeleteGatewayModelDefinition\032-.mlflow.De" +
+      "leteGatewayModelDefinition.Response\"a\362\206\031" +
+      "]\n8\n\006DELETE\022(/mlflow/gateway/model-defin" +
+      "itions/delete\032\004\010\003\020\000\020\001*\037Delete Gateway Mo" +
+      "del Definition\022\305\001\n\025attachModelToEndpoint" +
+      "\022$.mlflow.AttachModelToGatewayEndpoint\032-" +
+      ".mlflow.AttachModelToGatewayEndpoint.Res" +
+      "ponse\"W\362\206\031S\n5\n\004POST\022\'/mlflow/gateway/end" +
+      "points/models/attach\032\004\010\003\020\000\020\001*\030Attach Mod" +
+      "el to Endpoint\022\315\001\n\027detachModelFromEndpoi" +
+      "nt\022&.mlflow.DetachModelFromGatewayEndpoi" +
+      "nt\032/.mlflow.DetachModelFromGatewayEndpoi" +
+      "nt.Response\"Y\362\206\031U\n5\n\004POST\022\'/mlflow/gatew" +
+      "ay/endpoints/models/detach\032\004\010\003\020\000\020\001*\032Deta" +
+      "ch Model from Endpoint\022\306\001\n\025createEndpoin" +
+      "tBinding\022$.mlflow.CreateGatewayEndpointB" +
+      "inding\032-.mlflow.CreateGatewayEndpointBin" +
+      "ding.Response\"X\362\206\031T\n7\n\004POST\022)/mlflow/gat" +
+      "eway/endpoints/bindings/create\032\004\010\003\020\000\020\001*\027" +
+      "Create Endpoint Binding\022\310\001\n\025deleteEndpoi" +
+      "ntBinding\022$.mlflow.DeleteGatewayEndpoint" +
+      "Binding\032-.mlflow.DeleteGatewayEndpointBi" +
+      "nding.Response\"Z\362\206\031V\n9\n\006DELETE\022)/mlflow/" +
+      "gateway/endpoints/bindings/delete\032\004\010\003\020\000\020" +
+      "\001*\027Delete Endpoint Binding\022\277\001\n\024listEndpo" +
+      "intBindings\022#.mlflow.ListGatewayEndpoint" +
+      "Bindings\032,.mlflow.ListGatewayEndpointBin" +
+      "dings.Response\"T\362\206\031P\n4\n\003GET\022\'/mlflow/gat" +
+      "eway/endpoints/bindings/list\032\004\010\003\020\000\020\001*\026Li" +
+      "st Endpoint Bindings\022\261\001\n\025setGatewayEndpo" +
+      "intTag\022\035.mlflow.SetGatewayEndpointTag\032&." +
+      "mlflow.SetGatewayEndpointTag.Response\"Q\362" +
+      "\206\031M\n/\n\004POST\022!/mlflow/gateway/endpoints/s" +
+      "et-tag\032\004\010\003\020\000\020\001*\030Gateway Set Endpoint Tag" +
+      "\022\302\001\n\030deleteGatewayEndpointTag\022 .mlflow.D" +
+      "eleteGatewayEndpointTag\032).mlflow.DeleteG" +
+      "atewayEndpointTag.Response\"Y\362\206\031U\n4\n\006DELE" +
+      "TE\022$/mlflow/gateway/endpoints/delete-tag" +
+      "\032\004\010\003\020\000\020\001*\033Gateway Delete Endpoint Tag\022\257\001" +
+      "\n\022createBudgetPolicy\022!.mlflow.CreateGate" +
+      "wayBudgetPolicy\032*.mlflow.CreateGatewayBu" +
+      "dgetPolicy.Response\"J\362\206\031F\n,\n\004POST\022\036/mlfl" +
+      "ow/gateway/budgets/create\032\004\010\003\020\000\020\001*\024Creat" +
+      "e Budget Policy\022\237\001\n\017getBudgetPolicy\022\036.ml" +
+      "flow.GetGatewayBudgetPolicy\032\'.mlflow.Get" +
+      "GatewayBudgetPolicy.Response\"C\362\206\031?\n(\n\003GE" +
+      "T\022\033/mlflow/gateway/budgets/get\032\004\010\003\020\000\020\001*\021" +
+      "Get Budget Policy\022\257\001\n\022updateBudgetPolicy" +
+      "\022!.mlflow.UpdateGatewayBudgetPolicy\032*.ml" +
+      "flow.UpdateGatewayBudgetPolicy.Response\"" +
+      "J\362\206\031F\n,\n\004POST\022\036/mlflow/gateway/budgets/u" +
+      "pdate\032\004\010\003\020\000\020\001*\024Update Budget Policy\022\261\001\n\022" +
+      "deleteBudgetPolicy\022!.mlflow.DeleteGatewa" +
+      "yBudgetPolicy\032*.mlflow.DeleteGatewayBudg" +
+      "etPolicy.Response\"L\362\206\031H\n.\n\006DELETE\022\036/mlfl" +
+      "ow/gateway/budgets/delete\032\004\010\003\020\000\020\001*\024Delet" +
+      "e Budget Policy\022\254\001\n\022listBudgetPolicies\022!" +
+      ".mlflow.ListGatewayBudgetPolicies\032*.mlfl" +
+      "ow.ListGatewayBudgetPolicies.Response\"G\362" +
+      "\206\031C\n)\n\003GET\022\034/mlflow/gateway/budgets/list" +
+      "\032\004\010\003\020\000\020\001*\024List Budget Policies\022\253\001\n\021listB" +
+      "udgetWindows\022 .mlflow.ListGatewayBudgetW" +
+      "indows\032).mlflow.ListGatewayBudgetWindows" +
+      ".Response\"I\362\206\031E\n,\n\003GET\022\037/mlflow/gateway/" +
+      "budgets/windows\032\004\010\003\020\000\020\001*\023List Budget Win" +
+      "dows\022\254\001\n\026createGatewayGuardrail\022\036.mlflow" +
+      ".CreateGatewayGuardrail\032\'.mlflow.CreateG" +
+      "atewayGuardrail.Response\"I\362\206\031E\n/\n\004POST\022!" +
+      "/mlflow/gateway/guardrails/create\032\004\010\003\020\000\020" +
+      "\001*\020Create Guardrail\022\234\001\n\023getGatewayGuardr" +
+      "ail\022\033.mlflow.GetGatewayGuardrail\032$.mlflo" +
+      "w.GetGatewayGuardrail.Response\"B\362\206\031>\n+\n\003" +
+      "GET\022\036/mlflow/gateway/guardrails/get\032\004\010\003\020" +
+      "\000\020\001*\rGet Guardrail\022\256\001\n\026deleteGatewayGuar" +
+      "drail\022\036.mlflow.DeleteGatewayGuardrail\032\'." +
+      "mlflow.DeleteGatewayGuardrail.Response\"K" +
+      "\362\206\031G\n1\n\006DELETE\022!/mlflow/gateway/guardrai" +
+      "ls/delete\032\004\010\003\020\000\020\001*\020Delete Guardrail\022\245\001\n\025" +
+      "listGatewayGuardrails\022\035.mlflow.ListGatew" +
+      "ayGuardrails\032&.mlflow.ListGatewayGuardra" +
+      "ils.Response\"E\362\206\031A\n,\n\003GET\022\037/mlflow/gatew" +
+      "ay/guardrails/list\032\004\010\003\020\000\020\001*\017List Guardra" +
+      "ils\022\276\001\n\026addGuardrailToEndpoint\022\036.mlflow." +
+      "AddGuardrailToEndpoint\032\'.mlflow.AddGuard" +
+      "railToEndpoint.Response\"[\362\206\031W\n8\n\004POST\022*/" +
+      "mlflow/gateway/guardrails/add-to-endpoin" +
+      "t\032\004\010\003\020\000\020\001*\031Add Guardrail to Endpoint\022\331\001\n" +
+      "\033removeGuardrailFromEndpoint\022#.mlflow.Re" +
+      "moveGuardrailFromEndpoint\032,.mlflow.Remov" +
+      "eGuardrailFromEndpoint.Response\"g\362\206\031c\n?\n" +
+      "\006DELETE\022//mlflow/gateway/guardrails/remo" +
+      "ve-from-endpoint\032\004\010\003\020\000\020\001*\036Remove Guardra" +
+      "il from Endpoint\022\327\001\n\034listEndpointGuardra" +
+      "ilConfigs\022$.mlflow.ListEndpointGuardrail" +
+      "Configs\032-.mlflow.ListEndpointGuardrailCo" +
+      "nfigs.Response\"b\362\206\031^\n9\n\003GET\022,/mlflow/gat" +
+      "eway/guardrails/list-for-endpoint\032\004\010\003\020\000\020" +
+      "\001*\037List Endpoint Guardrail Configs\022\331\001\n\035u" +
+      "pdateEndpointGuardrailConfig\022%.mlflow.Up" +
+      "dateEndpointGuardrailConfig\032..mlflow.Upd" +
+      "ateEndpointGuardrailConfig.Response\"a\362\206\031" +
+      "]\n7\n\005PATCH\022(/mlflow/gateway/guardrails/u" +
+      "pdate-config\032\004\010\003\020\000\020\001* Update Endpoint Gu" +
+      "ardrail Config\022\320\001\n\033createPromptOptimizat" +
+      "ionJob\022#.mlflow.CreatePromptOptimization" +
+      "Job\032,.mlflow.CreatePromptOptimizationJob" +
+      ".Response\"^\362\206\031Z\n.\n\004POST\022 /mlflow/prompt-" +
+      "optimization/jobs\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\036Creat" +
+      "e Prompt Optimization Job\022\314\001\n\030getPromptO" +
+      "ptimizationJob\022 .mlflow.GetPromptOptimiz" +
+      "ationJob\032).mlflow.GetPromptOptimizationJ" +
+      "ob.Response\"c\362\206\031_\n6\n\003GET\022)/mlflow/prompt" +
+      "-optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272" +
+      "\027\030\001*\033Get Prompt Optimization Job\022\220\002\n\034sea" +
+      "rchPromptOptimizationJobs\022$.mlflow.Searc" +
+      "hPromptOptimizationJobs\032-.mlflow.SearchP" +
+      "romptOptimizationJobs.Response\"\232\001\362\206\031\225\001\n5" +
+      "\n\004POST\022\'/mlflow/prompt-optimization/jobs" +
+      "/search\032\004\010\003\020\000\n4\n\003GET\022\'/mlflow/prompt-opt" +
+      "imization/jobs/search\032\004\010\003\020\000\020\001\030\350\007\030\001*\037Sear" +
+      "ch Prompt Optimization Jobs\022\343\001\n\033cancelPr" +
+      "omptOptimizationJob\022#.mlflow.CancelPromp" +
+      "tOptimizationJob\032,.mlflow.CancelPromptOp" +
+      "timizationJob.Response\"q\362\206\031m\n>\n\004POST\0220/m" +
+      "lflow/prompt-optimization/jobs/{job_id}/" +
+      "cancel\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prompt" +
+      " Optimization Job\022\333\001\n\033deletePromptOptimi" +
+      "zationJob\022#.mlflow.DeletePromptOptimizat" +
+      "ionJob\032,.mlflow.DeletePromptOptimization" +
+      "Job.Response\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/pr" +
+      "ompt-optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030" +
+      "\350\007\030\272\027\030\001*\036Delete Prompt Optimization Job\022" +
+      "\304\001\n\021createReviewQueue\022\'.mlflow.review_qu" +
+      "eues.CreateReviewQueue\0320.mlflow.review_q" +
+      "ueues.CreateReviewQueue.Response\"T\362\206\031P\n*" +
+      "\n\004POST\022\034/mlflow/review-queues/create\032\004\010\003" +
+      "\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*\025Create a review queue\022\345" +
+      "\001\n\024getOrCreateUserQueue\022*.mlflow.review_" +
+      "queues.GetOrCreateUserQueue\0323.mlflow.rev" +
+      "iew_queues.GetOrCreateUserQueue.Response" +
+      "\"l\362\206\031h\n6\n\004POST\022(/mlflow/review-queues/ge" +
+      "t-or-create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!Get" +
+      " or create a user review queue\022\261\001\n\016getRe" +
+      "viewQueue\022$.mlflow.review_queues.GetRevi" +
+      "ewQueue\032-.mlflow.review_queues.GetReview" +
+      "Queue.Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/rev" +
+      "iew-queues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a re" +
+      "view queue\022\323\001\n\024getReviewQueueByName\022*.ml" +
+      "flow.review_queues.GetReviewQueueByName\032" +
+      "3.mlflow.review_queues.GetReviewQueueByN" +
+      "ame.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/revie" +
+      "w-queues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Ge" +
+      "t a review queue by name\022\270\001\n\020listReviewQ" +
+      "ueues\022&.mlflow.review_queues.ListReviewQ" +
+      "ueues\032/.mlflow.review_queues.ListReviewQ" +
+      "ueues.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/rev" +
+      "iew-queues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List re" +
+      "view queues\022\301\001\n\021updateReviewQueue\022\'.mlfl" +
+      "ow.review_queues.UpdateReviewQueue\0320.mlf" +
+      "low.review_queues.UpdateReviewQueue.Resp" +
+      "onse\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queue" +
+      "s/update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a revie" +
+      "w queue\022\301\001\n\021deleteReviewQueue\022\'.mlflow.r" +
+      "eview_queues.DeleteReviewQueue\0320.mlflow." +
+      "review_queues.DeleteReviewQueue.Response" +
+      "\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/de" +
+      "lete\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review qu" +
+      "eue\022\326\001\n\025addItemsToReviewQueue\022+.mlflow.r" +
+      "eview_queues.AddItemsToReviewQueue\0324.mlf" +
+      "low.review_queues.AddItemsToReviewQueue." +
+      "Response\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review-q" +
+      "ueues/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add ite" +
+      "ms to a review queue\022\355\001\n\032removeItemsFrom" +
+      "ReviewQueue\0220.mlflow.review_queues.Remov" +
+      "eItemsFromReviewQueue\0329.mlflow.review_qu" +
+      "eues.RemoveItemsFromReviewQueue.Response" +
+      "\"b\362\206\031^\n0\n\004POST\022\"/mlflow/review-queues/it" +
+      "ems/remove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove items" +
+      " from a review queue\022\317\001\n\024listReviewQueue" +
+      "Items\022*.mlflow.review_queues.ListReviewQ" +
+      "ueueItems\0323.mlflow.review_queues.ListRev" +
+      "iewQueueItems.Response\"V\362\206\031R\n-\n\003GET\022 /ml" +
+      "flow/review-queues/items/list\032\004\010\003\020\000\020\003\030\350\007" +
+      "\030\272\027\030\001*\027List review queue items\022\347\001\n\030setRe" +
+      "viewQueueItemStatus\022..mlflow.review_queu" +
+      "es.SetReviewQueueItemStatus\0327.mlflow.rev" +
+      "iew_queues.SetReviewQueueItemStatus.Resp" +
+      "onse\"b\362\206\031^\n4\n\004POST\022&/mlflow/review-queue" +
+      "s/items/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Set " +
+      "review queue item statusB\036\n\024org.mlflow.a" +
+      "pi.proto\220\001\001\342?\002\020\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

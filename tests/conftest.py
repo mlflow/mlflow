@@ -824,23 +824,23 @@ def remote_backend_for_tracing_sdk_test():
     # Start a remote backend to test mlflow-tracing package integration.
     with tempfile.TemporaryDirectory() as temp_dir:
         mlflow_root = os.path.dirname(os.path.dirname(__file__))
+        uv_run = [
+            "uv",
+            "run",
+            "--no-dev",
+            "--directory",
+            # Install from the dev version
+            mlflow_root,
+            "--with",
+            "setuptools<82",  # setuptools 82+ removed pkg_resources
+            "--with",
+            "litellm",  # Required for computing cost of LLM calls
+        ]
+        # Install the backend dependencies before starting the server so that the
+        # installation time doesn't count against the server's startup window below.
+        subprocess.check_call([*uv_run, "python", "-c", "pass"], cwd=temp_dir)
         with subprocess.Popen(
-            [
-                "uv",
-                "run",
-                "--no-dev",
-                "--directory",
-                # Install from the dev version
-                mlflow_root,
-                "--with",
-                "setuptools<82",  # setuptools 82+ removed pkg_resources
-                "--with",
-                "litellm",  # Required for computing cost of LLM calls
-                "mlflow",
-                "server",
-                "--port",
-                str(port),
-            ],
+            [*uv_run, "mlflow", "server", "--port", str(port)],
             cwd=temp_dir,
         ) as process:
             print("Starting mlflow server on port 5000")  # noqa: T201
@@ -885,6 +885,16 @@ def tracking_uri_mock(db_uri: str, request: pytest.FixtureRequest) -> Iterator[s
             yield db_uri
     else:
         yield None
+
+
+@pytest.fixture(autouse=not IS_TRACING_SDK_ONLY)
+def disable_git_run_context(monkeypatch):
+    """
+    Keep run tags independent of whether pytest's working directory is inside a git repository.
+    ``GitRunContext`` falls back to the working directory, so without this, tests that compare
+    run tags would pick up the commit of the repository they are run from.
+    """
+    monkeypatch.setattr("mlflow.tracking.context.git_context._resolve_git_info", lambda: {})
 
 
 @pytest.fixture(autouse=True)
@@ -1250,11 +1260,22 @@ def mock_s3_bucket():
     import boto3
     import moto
 
-    with moto.mock_s3():
-        bucket_name = "mock-bucket"
-        s3_client = boto3.client("s3")
-        s3_client.create_bucket(Bucket=bucket_name)
-        yield bucket_name
+    from mlflow.store.artifact.s3_artifact_repo import _cached_get_s3_client
+
+    # `_cached_get_s3_client` is a process-global lru_cache whose key does not include the
+    # resolved AWS credentials. A client cached by an earlier test on the same worker (e.g.
+    # created outside moto with no credentials) would otherwise be reused here and raise
+    # `NoCredentialsError`. Clear it again on teardown so clients created under moto's fake
+    # credentials don't leak into later tests.
+    _cached_get_s3_client.cache_clear()
+    try:
+        with moto.mock_s3():
+            bucket_name = "mock-bucket"
+            s3_client = boto3.client("s3")
+            s3_client.create_bucket(Bucket=bucket_name)
+            yield bucket_name
+    finally:
+        _cached_get_s3_client.cache_clear()
 
 
 @pytest.fixture

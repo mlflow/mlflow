@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import pathlib
-import re
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -33,6 +32,7 @@ from mlflow.gateway.utils import (
     is_valid_mosiacml_chat_model,
     normalize_databricks_base_url,
 )
+from mlflow.utils.validation import GATEWAY_REGION_KEYS, _validate_region_name
 
 _logger = logging.getLogger(__name__)
 
@@ -262,7 +262,14 @@ class HuggingFaceTextGenerationInferenceConfig(ConfigModel):
 
 
 class AWSBaseConfig(pydantic.BaseModel):
+    # Validation errors would otherwise echo the credentials next to the invalid field.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     aws_region: str | None = None
+
+    @field_validator("aws_region")
+    def validate_aws_region(cls, value):
+        return _validate_region_name(value, "aws_region")
 
 
 class AWSRole(AWSBaseConfig):
@@ -280,6 +287,12 @@ class AWSBearerToken(AWSBaseConfig):
     aws_bearer_token: str
 
 
+class AmazonBedrockGuardrailConfig(pydantic.BaseModel):
+    guardrail_identifier: str
+    guardrail_version: str
+    trace: Literal["enabled", "disabled", "enabled_full"] | None = None
+
+
 class AmazonBedrockConfig(ConfigModel):
     # order here is important, at least for pydantic<2
     aws_config: AWSBearerToken | AWSRole | AWSIdAndKey | AWSBaseConfig
@@ -290,6 +303,9 @@ class AmazonBedrockConfig(ConfigModel):
     # address, which ``_validate_gateway_api_base`` rejects on write unless the server sets
     # ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true``.
     api_base: str | None = None
+    # Optional Amazon Bedrock guardrail applied to Converse (chat) requests. When set,
+    # it is forwarded as the Converse API's ``guardrailConfig``.
+    guardrail_config: AmazonBedrockGuardrailConfig | None = None
 
 
 class MistralConfig(ConfigModel):
@@ -365,14 +381,7 @@ class VertexAIConfig(ConfigModel):
 
     @field_validator("vertex_location")
     def validate_vertex_location(cls, value):
-        # The location becomes part of the request host, so it must be a bare region name.
-        # An empty value falls back to the default location, like None.
-        if value and not re.fullmatch(r"[a-z0-9-]+", value):
-            raise ValueError(
-                "vertex_location must contain only lowercase letters, digits, and hyphens; "
-                f"got {value!r}"
-            )
-        return value
+        return _validate_region_name(value, "vertex_location")
 
     @field_validator("vertex_anthropic_betas", mode="before")
     def validate_vertex_anthropic_betas(cls, value):
@@ -397,6 +406,11 @@ class LiteLLMConfig(ConfigModel):
             return values
 
         auth_config = dict(auth_config)
+
+        # LiteLLM builds request hosts from these, e.g. ``runtime.sagemaker.{aws_region_name}``.
+        # The values aren't echoed, since this map also holds the secret's values.
+        for key in sorted(GATEWAY_REGION_KEYS & set(auth_config)):
+            _validate_region_name(auth_config[key], key, show_value=False)
 
         # Remove MLflow-specific auth_mode as it's not supported by LiteLLM
         auth_config.pop(_AuthConfigKey.AUTH_MODE, None)
@@ -567,6 +581,19 @@ class EndpointConfig(AliasedConfigModel):
             raise MlflowException.invalid_parameter_value(
                 f"An Unsupported AI21Labs model has been specified: '{self.model.name}'. "
                 f"Please see documentation for supported models."
+            )
+        # Guardrails are forwarded only on the Converse (chat) path, so accepting the config on
+        # a non-chat endpoint would leave it silently unguarded.
+        if (
+            isinstance(self.model.config, AmazonBedrockConfig)
+            and self.model.config.guardrail_config
+            and self.endpoint_type != EndpointType.LLM_V1_CHAT
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "'guardrail_config' is only supported for Amazon Bedrock endpoints with "
+                f"endpoint_type '{EndpointType.LLM_V1_CHAT.value}', but endpoint "
+                f"'{self.name}' has endpoint_type '{self.endpoint_type.value}'. Remove "
+                "'guardrail_config' or change the endpoint_type."
             )
         return self
 
