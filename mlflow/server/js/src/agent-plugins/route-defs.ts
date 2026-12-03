@@ -16,7 +16,7 @@ export const getAgentPluginRegistryRouteDefs = () => [
   },
   ...[AgentPluginRegistryRoutePaths.detailWithOrganization, AgentPluginRegistryRoutePaths.detail].map((path) => ({
     path,
-    element: null,
+    element: createLazyRouteElement(() => import('./pages/AgentPluginDetailPage')),
     pageId: AgentPluginRegistryPageId.detail,
     handle: { getPageTitle: detailTitle } satisfies DocumentTitleHandle,
   })),

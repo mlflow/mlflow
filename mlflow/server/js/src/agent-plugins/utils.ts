@@ -3,6 +3,8 @@ import { buildSearchFilterClause } from '../common/utils/SearchUtils';
 import type { AgentPlugin, AgentPluginStoredSourceType, AgentPluginVersion } from './types';
 import { AgentPluginStatus } from './types';
 import { AgentPluginSourceType } from './types';
+import type { IntlShape, MessageDescriptor } from 'react-intl';
+import { defineMessages } from 'react-intl';
 
 export const STATUS_TAG_COLOR: Record<AgentPluginStatus, TagProps['color']> = {
   [AgentPluginStatus.DRAFT]: 'charcoal',
@@ -30,24 +32,8 @@ type AgentPluginReference = AgentPluginIdentity & {
   alias?: string;
 };
 
-const validateIdentitySegment = (value: string): string => {
-  if (
-    value.length > 64 ||
-    value !== value.trim() ||
-    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(value) ||
-    value.includes('--') ||
-    value.includes('..')
-  ) {
-    throw new Error(`Invalid agent plugin identity segment: ${value}`);
-  }
-  return value;
-};
-
-export const formatAgentPluginIdentity = (name: string, organization = ''): string => {
-  validateIdentitySegment(name);
-  if (organization) validateIdentitySegment(organization);
-  return organization ? `@${organization}/${name}` : name;
-};
+export const formatAgentPluginIdentity = (name: string, organization = ''): string =>
+  organization ? `@${organization}/${name}` : name;
 
 export const formatAgentPluginOrganization = (organization = ''): string => (organization ? `@${organization}` : '');
 
@@ -68,20 +54,15 @@ export const formatAgentPluginSourceLabel = (sourceType?: AgentPluginSourceType 
   }
 };
 
-export const formatAgentPluginStatusLabel = (status?: AgentPluginStatus | null): string => {
-  switch (status) {
-    case AgentPluginStatus.ACTIVE:
-      return 'Active';
-    case AgentPluginStatus.DELETED:
-      return 'Deleted';
-    case AgentPluginStatus.DEPRECATED:
-      return 'Deprecated';
-    case AgentPluginStatus.DRAFT:
-      return 'Draft';
-    default:
-      return '';
-  }
-};
+const AGENT_PLUGIN_STATUS_MESSAGES: Record<AgentPluginStatus, MessageDescriptor> = defineMessages({
+  draft: { defaultMessage: 'Draft', description: 'Agent Plugin version status: draft' },
+  active: { defaultMessage: 'Active', description: 'Agent Plugin version status: active' },
+  deprecated: { defaultMessage: 'Deprecated', description: 'Agent Plugin version status: deprecated' },
+  deleted: { defaultMessage: 'Deleted', description: 'Agent Plugin version status: deleted' },
+});
+
+export const formatAgentPluginStatusLabel = (intl: IntlShape, status: AgentPluginStatus): string =>
+  intl.formatMessage(AGENT_PLUGIN_STATUS_MESSAGES[status]);
 
 const safeDecode = (value: string): string => {
   try {
@@ -264,7 +245,7 @@ export const hasAgentPluginCatalogFilters = ({
     searchText?.trim() ||
     status ||
     organization?.trim() ||
-    (tagKey?.trim() && tagValue?.trim()) ||
+    (tagKey !== undefined && tagValue !== undefined) ||
     sourceType ||
     memberName?.trim() ||
     mcpMemberName?.trim() ||

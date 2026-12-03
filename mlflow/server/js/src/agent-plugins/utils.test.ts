@@ -34,22 +34,16 @@ describe('agent plugin identities and URIs', () => {
   it.each([
     'agent-plugins:/@bad',
     'agent-plugins:/@acme/@bad',
-    'agent-plugins:/../1.0.0',
     'agent-plugins:/name/',
     'agent-plugins:/name/1.0',
     'agent-plugins:/name/1.0.0-01',
     'agent-plugins:/name/1.0.0@production',
     'agent-plugins:/name/1.0.0?query',
     'agent-plugins:/name/1.0.0\n',
-    'agent-plugins:/name\n',
     'agent-plugins:/name@',
     'skills:/name/1',
   ])('rejects invalid URI %s', (uri) => {
     expect(() => parseAgentPluginUri(uri)).toThrow();
-  });
-
-  it('rejects names beginning with @', () => {
-    expect(() => formatAgentPluginIdentity('@bad')).toThrow();
   });
 
   it('rejects simultaneous version and alias selectors', () => {

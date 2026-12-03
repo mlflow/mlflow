@@ -1679,6 +1679,10 @@
     "defaultMessage": "Download data",
     "description": "String for the download csv button to download metrics from this run offline in a CSV format"
   },
+  "3UY/34": {
+    "defaultMessage": "Draft",
+    "description": "Agent Plugin version status: draft"
+  },
   "3VURvw": {
     "defaultMessage": "No metrics or parameters available",
     "description": "Message displayed when no metrics or params are available in the compare runs chart configure modal"
@@ -1710,10 +1714,6 @@
   "3cn8ue": {
     "defaultMessage": "Sending...",
     "description": "Send request button loading state"
-  },
-  "3dEvL3": {
-    "defaultMessage": "Status",
-    "description": "Aria label for Agent Plugin Registry status filter"
   },
   "3dtjfI": {
     "defaultMessage": "No minimum",
@@ -4463,10 +4463,6 @@
     "defaultMessage": "{metric} available for {available, number} of {count, number} loaded traces.",
     "description": "Coverage of recorded usage in the fetched traces for a comparison run"
   },
-  "Bk3yVK": {
-    "defaultMessage": "All statuses",
-    "description": "Agent Plugin catalog source filter option for any status"
-  },
   "BkDhmT": {
     "defaultMessage": "Chat",
     "description": "Label for the chat tab of the model trace explorer."
@@ -4823,6 +4819,10 @@
     "defaultMessage": "Toggle session grouping",
     "description": "Aria label for the group by session button in the traces table toolbar"
   },
+  "CkgPI6": {
+    "defaultMessage": "Filter by active status",
+    "description": "Aria label for Agent Plugin Registry active status filter toggle"
+  },
   "ClYb2e": {
     "defaultMessage": "Count",
     "description": "Label for the count in the tooltip for the numeric aggregate chart."
@@ -5042,6 +5042,10 @@
   "DanBsy": {
     "defaultMessage": "How is my agent quality trending?",
     "description": "Overview prompt placeholder"
+  },
+  "Db45EH": {
+    "defaultMessage": "Active",
+    "description": "Filter toggle for agent plugins with an active latest version"
   },
   "Db6FRy": {
     "defaultMessage": "The CLI reads the skill locally, so it can infer the name and record a digest.",
@@ -6135,6 +6139,10 @@
     "defaultMessage": "Enter a remote Git, OCI, or ZIP location.",
     "description": "Validation error for an invalid skill source location"
   },
+  "HL8aL8": {
+    "defaultMessage": "Deprecated",
+    "description": "Agent Plugin version status: deprecated"
+  },
   "HLbyGb": {
     "defaultMessage": "Show more",
     "description": "Button text to show more description text for the entity"
@@ -6734,6 +6742,10 @@
   "J45Atg": {
     "defaultMessage": "Key is required if value is present",
     "description": "Error message for required key in tag assignment modal"
+  },
+  "J5yUGu": {
+    "defaultMessage": "This Agent Plugin may have been deleted or the URL may be incorrect.",
+    "description": "Description when a Agent Plugin cannot be loaded"
   },
   "J6z6sZ": {
     "defaultMessage": "Run Details",
@@ -7546,10 +7558,6 @@
   "LhxSrc": {
     "defaultMessage": "Incorrect",
     "description": "Evaluation results > correctness assessment > negative value label. Displayed if evaluation result is considered as incorrect."
-  },
-  "Li+/Pb": {
-    "defaultMessage": "Tag key",
-    "description": "Label for the agent plugin tag-key filter"
   },
   "Li72QU": {
     "defaultMessage": "Add",
@@ -11647,10 +11655,6 @@
     "defaultMessage": "Download artifact",
     "description": "Link to download the artifact of the experiment"
   },
-  "YBj3g0": {
-    "defaultMessage": "Tag value",
-    "description": "Label for the agent plugin tag-value filter"
-  },
   "YECxws": {
     "defaultMessage": "Compare",
     "description": "Label for the compare experiments action on the experiments list page"
@@ -13042,6 +13046,10 @@
   "cbj8bg": {
     "defaultMessage": "{count, plural, one {# custom queue} other {# custom queues}}",
     "description": "Manage review questions: count of custom queues using the question being deleted"
+  },
+  "cdSDo9": {
+    "defaultMessage": "Deleted",
+    "description": "Agent Plugin version status: deleted"
   },
   "cfzQMh": {
     "defaultMessage": "baseline run",
@@ -15386,6 +15394,10 @@
   "jEsL5g": {
     "defaultMessage": "Detecting issues...",
     "description": "Experiment issues tab > In-progress issue detection state title"
+  },
+  "jFC2Mf": {
+    "defaultMessage": "Active",
+    "description": "Agent Plugin version status: active"
   },
   "jFk49l": {
     "defaultMessage": "Quick-start with a popular model below, or create an endpoint from 60+ providers and all their supported models.",
@@ -17831,10 +17843,6 @@
     "defaultMessage": "None",
     "description": "Label for experiments with no automatically inferred experiment type"
   },
-  "qrV+0b": {
-    "defaultMessage": "Source",
-    "description": "Aria label for Agent Plugin Registry source type filter"
-  },
   "qskex0": {
     "defaultMessage": "Conversation completeness",
     "description": "LLM template option"
@@ -18422,6 +18430,10 @@
   "sSLvV0": {
     "defaultMessage": "by {user}",
     "description": "Updated by user"
+  },
+  "sSMqKR": {
+    "defaultMessage": "Agent Plugin not found",
+    "description": "Title when a Agent Plugin cannot be loaded"
   },
   "sSc3Jm": {
     "defaultMessage": "Cost",
@@ -19330,10 +19342,6 @@
   "vaeS94": {
     "defaultMessage": "Platform Admin",
     "description": "Admin page title shown when the URL has no ?workspace=… (cross-workspace platform-admin view)"
-  },
-  "vav9ws": {
-    "defaultMessage": "All sources",
-    "description": "Agent Plugin catalog source filter option for any source"
   },
   "vbRrqF": {
     "defaultMessage": "Add question",

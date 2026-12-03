@@ -65,7 +65,8 @@ describe('AgentPluginPage', () => {
       rest.get(getAjaxUrl(BASE_URL), (req, res, ctx) => {
         const filter = req.url.searchParams.get('filter_string');
         capturedFilters.push(filter);
-        return res(ctx.json({ agent_plugins: filter ? [] : [createMockAgentPlugin()], next_page_token: null }));
+        const plugins = filter?.includes('missing') ? [] : [createMockAgentPlugin()];
+        return res(ctx.json({ agent_plugins: plugins, next_page_token: null }));
       }),
     );
     renderPage();
@@ -74,12 +75,12 @@ describe('AgentPluginPage', () => {
     await userEvent.type(screen.getByPlaceholderText('Search Agent Plugins'), 'missing');
 
     expect(await screen.findByText(/no agent plugins found/i)).toBeInTheDocument();
-    expect(capturedFilters).toContain("search_text ILIKE '%missing%'");
+    expect(capturedFilters).toContain("search_text ILIKE '%missing%' AND status = 'active'");
     expect(screen.getByRole('button', { name: /create agent plugin/i })).toBeInTheDocument();
     expect(screen.queryByText(/register and catalog agent plugins/i)).not.toBeInTheDocument();
   });
 
-  it('combines free text, organization, and the resolved-version source-type filter', async () => {
+  it('combines free text, Active, and organization filters', async () => {
     const capturedFilters: (string | null)[] = [];
     server.use(
       rest.get(getAjaxUrl(BASE_URL), (req, res, ctx) => {
@@ -93,13 +94,8 @@ describe('AgentPluginPage', () => {
     await userEvent.type(screen.getByPlaceholderText('Search Agent Plugins'), 'review');
     await userEvent.click(screen.getByPlaceholderText('All organizations'));
     await userEvent.click(await screen.findByRole('option', { name: '@acme' }));
-    await userEvent.click(screen.getByRole('combobox', { name: 'Source' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'Assembled' }));
-
     await waitFor(() => {
-      expect(capturedFilters).toContain(
-        "search_text ILIKE '%review%' AND organization = 'acme' AND source_type = 'assembled'",
-      );
+      expect(capturedFilters).toContain("search_text ILIKE '%review%' AND status = 'active' AND organization = 'acme'");
     });
   });
 
@@ -120,6 +116,7 @@ describe('AgentPluginPage', () => {
     );
     renderPage();
     await screen.findByRole('link', { name: 'pr-workflow' });
+    await userEvent.click(screen.getByRole('button', { name: 'Filter by active status' }));
     const search = screen.getByPlaceholderText('Search Agent Plugins');
 
     await userEvent.click(search);

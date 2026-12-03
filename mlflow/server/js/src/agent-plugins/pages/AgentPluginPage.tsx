@@ -19,7 +19,7 @@ import { useNavigate } from '../../common/utils/RoutingUtils';
 import { withErrorBoundary } from '../../common/utils/withErrorBoundary';
 import ErrorUtils from '../../common/utils/ErrorUtils';
 import { type AgentPluginCatalogFilters, hasAgentPluginCatalogFilters, parseAgentPluginIdentityKey } from '../utils';
-import type { AgentPluginStatus, AgentPluginSourceType } from '../types';
+import { AgentPluginStatus, type AgentPluginSourceType } from '../types';
 import { useAgentPluginListQuery } from '../hooks/useAgentPluginListQuery';
 import { headerIconStyles, flexColumnContainerStyles } from '../../mcp-registry/styles';
 import { AgentPluginListFilters } from '../components/AgentPluginListFilters';
@@ -34,30 +34,24 @@ const AgentPluginPage = () => {
   const navigate = useNavigate();
   const [registerOpen, setRegisterOpen] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
-  const [status, setStatus] = useState<AgentPluginStatus | undefined>(undefined);
+  const [isActive, setIsActive] = useState<boolean>(true);
   const [memberName, setMemberName] = useState('');
   const [mcpMemberName, setMcpMemberName] = useState('');
   const [mcpServerName, setMcpServerName] = useState('');
-  const [tagKey, setTagKey] = useState('');
-  const [tagValue, setTagValue] = useState('');
   const [organization, setOrganization] = useState('');
-  const [sourceType, setSourceType] = useState<AgentPluginSourceType | undefined>(undefined);
   const [debouncedSearchFilter] = useDebounce(searchFilter, 500);
   const seenOrganizations = useRef(new Set<string>());
   const [organizations, setOrganizations] = useState<string[]>([]);
 
-  const hasTagFilter = Boolean(tagKey.trim() && tagValue.trim());
+  const filterStatus = isActive ? AgentPluginStatus.ACTIVE : undefined;
 
   const catalogFilters: AgentPluginCatalogFilters = {
     searchText: debouncedSearchFilter,
-    status,
-    sourceType,
+    status: filterStatus,
     organization: organization.trim() || undefined,
     memberName: memberName.trim() || undefined,
     mcpMemberName: mcpMemberName.trim() || undefined,
     mcpServerName: mcpServerName.trim() || undefined,
-    tagKey: hasTagFilter ? tagKey.trim() : undefined,
-    tagValue: hasTagFilter ? tagValue.trim() : undefined,
   };
 
   const {
@@ -75,6 +69,7 @@ const AgentPluginPage = () => {
   const hasActiveFilters = hasAgentPluginCatalogFilters(catalogFilters);
   const isPermissionDenied = isPermissionDeniedError(error);
   const isPageEmpty = !isLoading && !error && !plugins?.length && !hasPreviousPage;
+  const onlyActiveFilter = isActive && !hasAgentPluginCatalogFilters({ ...catalogFilters, status: undefined });
   const {
     data: unfilteredAgentPlugins,
     isLoading: unfilteredLoading,
@@ -84,10 +79,12 @@ const AgentPluginPage = () => {
   });
   const isCheckingCatalog = isPageEmpty && unfilteredLoading;
   const isCatalogEmpty =
-    isPageEmpty && !isCheckingCatalog && (!hasActiveFilters || (!unfilteredError && !unfilteredAgentPlugins?.length));
+    isPageEmpty &&
+    !isCheckingCatalog &&
+    (!hasActiveFilters || (onlyActiveFilter && !unfilteredError && !unfilteredAgentPlugins?.length));
   const showHeaderCreate =
     Boolean(error) ||
-    hasActiveFilters ||
+    (hasActiveFilters && !onlyActiveFilter) ||
     hasPreviousPage ||
     Boolean(plugins?.length) ||
     Boolean(unfilteredAgentPlugins?.length) ||
@@ -142,17 +139,11 @@ const AgentPluginPage = () => {
           <AgentPluginListFilters
             searchFilter={searchFilter}
             onSearchFilterChange={setSearchFilter}
-            status={status}
-            onStatusChange={setStatus}
+            isActive={isActive}
+            onIsActiveChange={setIsActive}
             organization={organization}
             onOrganizationChange={setOrganization}
             organizations={organizations}
-            sourceType={sourceType}
-            onSourceTypeChange={setSourceType}
-            tagKey={tagKey}
-            onTagKeyChange={setTagKey}
-            tagValue={tagValue}
-            onTagValueChange={setTagValue}
           />
         </div>
         {isPermissionDenied ? (
