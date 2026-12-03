@@ -667,6 +667,56 @@ def test_context_local_set_destination_restarts_stale_retire_thread(
 
 
 @skip_when_testing_trace_sdk
+def test_context_local_set_destination_survives_retirement_errors(
+    batch_span_processor, monkeypatch
+):
+    check_idle = base_mlflow._check_idle
+    calls = 0
+
+    def flaky_check_idle(processor):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient")
+        return check_idle(processor)
+
+    monkeypatch.setattr(base_mlflow, "_check_idle", flaky_check_idle)
+    experiment_id = mlflow.create_experiment("original")
+    other_experiment_id = mlflow.create_experiment("other")
+    set_destination(MlflowExperimentLocation(experiment_id))
+
+    with mlflow.start_span("root"):
+        old_processor = _get_span_processor()
+        _set_destination_in_thread(other_experiment_id)
+        retire_thread = base_mlflow._retire_thread
+        # The first readiness check raises; the thread must keep serving the retirement.
+        retire_thread.join(timeout=base_mlflow._RETIRE_POLL_SECONDS * 2)
+        assert calls >= 1
+        assert retire_thread.is_alive()
+
+    retire_thread.join(timeout=10)
+    assert not retire_thread.is_alive()
+    assert base_mlflow._retire_thread is None
+    assert old_processor._batch_delegate is None
+    assert old_processor not in _batch_processor_registry
+    assert len(get_traces(experiment_id)) == 1
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_retire_thread_is_cleared_when_loop_raises(monkeypatch):
+    def raise_error():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(base_mlflow, "_run_retirements_loop", raise_error)
+    thread = threading.Thread(target=base_mlflow._run_retirements)
+    monkeypatch.setattr(base_mlflow, "_retire_thread", thread)
+    thread.start()
+    thread.join(timeout=10)
+
+    assert base_mlflow._retire_thread is None
+
+
+@skip_when_testing_trace_sdk
 def test_set_destination_installs_new_provider_before_retiring_old_one(
     batch_span_processor, monkeypatch
 ):

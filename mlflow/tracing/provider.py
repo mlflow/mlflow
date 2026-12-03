@@ -171,6 +171,7 @@ class _TracerProviderWrapper:
         from mlflow.tracing.processor.base_mlflow import (
             BaseMlflowSpanProcessor,
             retire_batch_processor,
+            shutdown_span_processors,
         )
         from mlflow.tracing.processor.otel import OtelSpanProcessor
 
@@ -183,13 +184,7 @@ class _TracerProviderWrapper:
         for i, processor in enumerate(mlflow_processors):
             retire_batch_processor(processor, companions=otel_processors if i == 0 else ())
         if not mlflow_processors:
-            for processor in otel_processors:
-                # Flush before shutdown so queued spans are exported, not dropped.
-                try:
-                    processor.force_flush()
-                    processor.shutdown()
-                except Exception:
-                    _logger.debug(f"Failed to retire OtelSpanProcessor {processor}", exc_info=True)
+            shutdown_span_processors(otel_processors)
 
     def set(self, tracer_provider: TracerProvider):
         # Install the new provider before retiring the old one, so spans that start while

@@ -218,10 +218,25 @@ def _schedule_retirement(processor: "BaseMlflowSpanProcessor") -> None:
 def _run_retirements() -> None:
     global _retire_thread
 
+    try:
+        _run_retirements_loop()
+    finally:
+        # Clear the global if the loop raised, so the next _schedule_retirement() starts a
+        # new thread. A clean exit already cleared it under the lock.
+        with _retiring_condition:
+            if _retire_thread is threading.current_thread():
+                _retire_thread = None
+
+
+def _run_retirements_loop() -> None:
+    global _retire_thread
+
     while True:
         with _retiring_condition:
             if not _retiring_processors:
                 # Exit when nothing is pending; _schedule_retirement() starts a new thread.
+                # Clear the global under the lock so a concurrent schedule can't see this
+                # exiting thread as alive and skip starting a new one.
                 _retire_thread = None
                 return
             pending = dict(_retiring_processors)
@@ -236,10 +251,23 @@ def _run_retirements() -> None:
                 )
         # Shut down outside the lock so a slow export doesn't block other retirements.
         for processor in ready:
-            _shutdown_batch_processor(processor)
+            try:
+                _shutdown_batch_processor(processor)
+            except Exception:
+                _logger.debug(f"Failed to retire processor {processor}", exc_info=True)
 
 
 def _is_idle(processor: "BaseMlflowSpanProcessor") -> bool:
+    # An error counts as "not idle", so the processor is still shut down at its deadline and
+    # one bad processor doesn't stop the retirement thread from serving the others.
+    try:
+        return _check_idle(processor)
+    except Exception:
+        _logger.debug(f"Failed to check whether {processor} is idle", exc_info=True)
+        return False
+
+
+def _check_idle(processor: "BaseMlflowSpanProcessor") -> bool:
     with processor._pending_on_end_condition:
         if processor._open_span_keys:
             return False
@@ -284,13 +312,17 @@ def _shutdown_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
 
 def _shutdown_companions(processor: "BaseMlflowSpanProcessor") -> None:
     companions, processor._retire_companions = processor._retire_companions, []
-    for companion in companions:
+    shutdown_span_processors(companions)
+
+
+def shutdown_span_processors(processors: Sequence[SpanProcessor]) -> None:
+    for processor in processors:
         # Flush before shutdown so queued spans are exported, not dropped.
         try:
-            companion.force_flush()
-            companion.shutdown()
+            processor.force_flush()
+            processor.shutdown()
         except Exception:
-            _logger.debug(f"Failed to retire span processor {companion}", exc_info=True)
+            _logger.debug(f"Failed to retire span processor {processor}", exc_info=True)
 
 
 def _span_key(span: OTelReadableSpan) -> tuple[int, int]:
