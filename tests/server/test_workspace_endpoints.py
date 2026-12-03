@@ -394,6 +394,31 @@ def test_create_workspace_rejects_storage_location_in_static_dir(
     mock_workspace_store.create_workspace.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("field", "body"),
+    [
+        ("default_artifact_root", lambda location: {"default_artifact_root": location}),
+        (
+            "trace_archival_config.location",
+            lambda location: {"trace_archival_config": {"location": location}},
+        ),
+    ],
+)
+def test_create_workspace_rejects_file_uri_with_remote_host(
+    app, mock_workspace_store, mock_tracking_store, field, body
+):
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={"name": "team-nas", **body("file://nas/share")},
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert payload["message"] == f"'{field}' is not a valid local path."
+    mock_workspace_store.create_workspace.assert_not_called()
+
+
 def test_create_workspace_rejects_proxy_only_trace_archival_location(
     app, mock_workspace_store, mock_tracking_store
 ):

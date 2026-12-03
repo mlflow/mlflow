@@ -1622,7 +1622,8 @@ def _validate_storage_location_not_in_static_dir(value: str, field_name: str) ->
         # it, so a relative double-encoded path is checked against the directory it writes to.
         path = local_file_uri_to_path(resolve_uri_if_local(value))
         resolved = os.path.normcase(os.path.realpath(path))
-    except ValueError as e:
+    # ``is_local_uri`` raises ``MlflowException`` for a ``file:`` URI with a non-local host.
+    except (ValueError, MlflowException) as e:
         raise MlflowException.invalid_parameter_value(
             f"'{field_name}' is not a valid local path."
         ) from e
