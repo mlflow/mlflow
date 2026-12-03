@@ -5,11 +5,6 @@ disable-model-invocation: true
 argument-hint: "<trusted_checkout> <pr_checkout> <tmp_dir>"
 arguments: [trusted_checkout, pr_checkout, tmp_dir]
 hooks:
-  PreToolUse:
-    - matcher: Bash
-      hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/cap-timeout.sh"'
   Stop:
     - hooks:
         - type: command
