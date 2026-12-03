@@ -9,6 +9,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import pytest
+import requests
 from flask import Flask, Response, g, request
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from werkzeug.exceptions import RequestedRangeNotSatisfiable
@@ -63,6 +64,8 @@ from mlflow.entities.trace_metrics import (
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.environment_variables import (
     MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES,
+    MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS,
+    MLFLOW_DEPLOYMENTS_TARGET,
     MLFLOW_ENABLE_WORKSPACES,
 )
 from mlflow.exceptions import (
@@ -288,6 +291,7 @@ from mlflow.server.handlers import (
     _validate_source_run,
     _validate_trace_ids_in_experiment,
     catch_mlflow_exception,
+    gateway_proxy_handler,
     get_artifact_handler,
     get_endpoints,
     get_logged_model_artifact_handler,
@@ -14390,3 +14394,52 @@ def test_issue_handlers_accept_int64_timestamps_and_omitted_optional_fields(oper
         else:
             assert method.call_args.kwargs["last_seen_timestamp"] == int(timestamp)
         assert "metadata" not in method.call_args.kwargs
+
+
+def test_gateway_proxy_handler_passes_timeout(monkeypatch):
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_TARGET.name, "http://gateway:5000")
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name, "7")
+    with (
+        app.test_request_context(method="GET", query_string={"gateway_path": "api/2.0/endpoints/"}),
+        mock.patch("mlflow.server.handlers.requests.request") as mock_request,
+    ):
+        mock_request.return_value.status_code = 200
+        mock_request.return_value.json.return_value = {"endpoints": []}
+        assert gateway_proxy_handler() == {"endpoints": []}
+
+    mock_request.assert_called_once_with(
+        "GET", "http://gateway:5000/api/2.0/endpoints/", json=None, timeout=7
+    )
+
+
+def test_gateway_proxy_handler_uses_default_timeout(monkeypatch):
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_TARGET.name, "http://gateway:5000")
+    monkeypatch.delenv(MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name, raising=False)
+    with (
+        app.test_request_context(method="GET", query_string={"gateway_path": "api/2.0/endpoints/"}),
+        mock.patch("mlflow.server.handlers.requests.request") as mock_request,
+    ):
+        mock_request.return_value.status_code = 200
+        mock_request.return_value.json.return_value = {"endpoints": []}
+        gateway_proxy_handler()
+
+    assert mock_request.call_args.kwargs["timeout"] == 300
+
+
+def test_gateway_proxy_handler_returns_504_on_timeout(monkeypatch):
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_TARGET.name, "http://gateway:5000")
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name, "7")
+    with (
+        app.test_request_context(method="GET", query_string={"gateway_path": "api/2.0/endpoints/"}),
+        mock.patch(
+            "mlflow.server.handlers.requests.request",
+            side_effect=requests.Timeout("read timed out"),
+        ),
+    ):
+        response = gateway_proxy_handler()
+
+    assert response.status_code == 504
+    body = json.loads(response.get_data())
+    assert body["error_code"] == "DEADLINE_EXCEEDED"
+    assert "timed out after 7 seconds" in body["message"]
+    assert MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name in body["message"]

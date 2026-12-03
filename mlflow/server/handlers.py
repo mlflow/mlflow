@@ -91,6 +91,7 @@ from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent, 
 from mlflow.environment_variables import (
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX,
+    MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS,
     MLFLOW_DEPLOYMENTS_TARGET,
     MLFLOW_ENABLE_AI_GATEWAY,
     MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD,
@@ -147,6 +148,7 @@ from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_muta
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
+    DEADLINE_EXCEEDED,
     FEATURE_DISABLED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
@@ -2727,7 +2729,20 @@ def gateway_proxy_handler():
     gateway_path = args.get("gateway_path")
     _validate_gateway_path(request.method, gateway_path)
     json_data = args.get("json_data", None)
-    response = requests.request(request.method, f"{target_uri}/{gateway_path}", json=json_data)
+    timeout = MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.get()
+    try:
+        response = requests.request(
+            request.method,
+            f"{target_uri}/{gateway_path}",
+            json=json_data,
+            timeout=timeout,
+        )
+    except requests.Timeout as e:
+        raise MlflowException(
+            message=f"Deployments proxy request timed out after {timeout} seconds. "
+            f"Set {MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name} to change the timeout.",
+            error_code=DEADLINE_EXCEEDED,
+        ) from e
     if response.status_code == 200:
         return response.json()
     else:
