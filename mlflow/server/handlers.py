@@ -1602,6 +1602,24 @@ def _validate_artifact_uri_scheme(uri: str, field_name: str) -> None:
         )
 
 
+# The server serves everything under this directory via the unauthenticated ``/static-files``
+# route (see ``serve_static_file`` in ``mlflow/server/__init__.py``), which matches the
+# ``static_folder="js/build"`` the Flask app is created with. A storage location pointing inside
+# it would let uploaded artifacts be served from the app origin as inline content, bypassing the
+# attachment handling that artifact downloads use.
+_SERVER_STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), "js", "build"))
+
+
+def _validate_storage_location_not_in_static_dir(value: str, field_name: str) -> None:
+    if not is_local_uri(value, is_tracking_or_registry_uri=False):
+        return
+    resolved = os.path.realpath(local_file_uri_to_path(value))
+    if resolved == _SERVER_STATIC_DIR or resolved.startswith(_SERVER_STATIC_DIR + os.sep):
+        raise MlflowException.invalid_parameter_value(
+            f"'{field_name}' cannot point to the MLflow server's static file directory."
+        )
+
+
 def _get_artifact_repository_for_uri(artifact_uri: str) -> ArtifactRepository:
     """
     Build the artifact repository for a stored location the server did not configure itself,
@@ -1623,6 +1641,7 @@ def _validate_storage_location_uri(value: str, field_name: str) -> str:
 
     validate_query_string(parsed.query)
     _validate_artifact_uri_scheme(value, field_name)
+    _validate_storage_location_not_in_static_dir(value, field_name)
     _validate_experiment_artifact_location(value)
     _validate_experiment_artifact_location_length(value)
     return value

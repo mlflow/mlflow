@@ -3117,6 +3117,24 @@ def test_create_experiment_accepts_non_host_addressed_artifact_location(
     mock_tracking_store.create_experiment.assert_called_once_with("exp", artifact_location, [])
 
 
+@pytest.mark.parametrize("suffix", ["", "/subdir", "/0/runs/artifacts"])
+def test_create_experiment_rejects_artifact_location_in_static_dir(
+    mock_get_request_message, mock_tracking_store, suffix
+):
+    # The static file directory is served inline and unauthenticated by ``/static-files``, so an
+    # artifact location pointing inside it must be rejected.
+    mock_tracking_store.create_experiment.return_value = "1"
+    static_dir = mlflow.server.app.static_folder
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=static_dir + suffix
+    )
+    response = _create_experiment()
+    assert response.status_code == 400
+    message = json.loads(response.get_data())["message"]
+    assert "static file directory" in message
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
 def test_create_experiment_allows_host_addressed_artifact_location_when_opted_in(
     mock_get_request_message, mock_tracking_store, monkeypatch
 ):
