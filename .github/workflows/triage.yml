@@ -937,7 +937,7 @@ jobs:
           if [ -S "$TELEMETRY_SOCKET" ]; then
             relay=(bash -c 'socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr "UNIX-CONNECT:$0" & exec "$@"' "$TELEMETRY_SOCKET")
           fi
-          # Claude's native WebSearch is unavailable through the Databricks gateway.
+          # WebSearch stays off: the agent reads untrusted issues, and search queries would leave the sandbox.
           # WebFetch's domain safety check calls api.anthropic.com, which the triage sandbox cannot reach.
           timeout --kill-after=10s 30m srt --settings "$RUNNER_TEMP/triage-srt.json" -- \
             "${relay[@]}" env -u NO_PROXY -u no_proxy claude \
