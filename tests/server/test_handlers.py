@@ -9,7 +9,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import pytest
-from flask import Response, g, request
+from flask import Flask, Response, g, request
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from werkzeug.exceptions import RequestedRangeNotSatisfiable
 
@@ -4097,7 +4097,13 @@ def test_register_scorer_allows_decorator_scorer_when_flag_enabled(
     )
 
 
-def test_list_scorers(mock_get_request_message, mock_tracking_store):
+@pytest.fixture
+def scorer_request_context():
+    with Flask(__name__).test_request_context():
+        yield
+
+
+def test_list_scorers(mock_get_request_message, mock_tracking_store, scorer_request_context):
     experiment_id = "123"
 
     mock_get_request_message.return_value = ListScorers(experiment_id=experiment_id)
@@ -4138,7 +4144,9 @@ def test_list_scorers(mock_get_request_message, mock_tracking_store):
     assert response_data["scorers"][1]["serialized_scorer"] == "serialized_safety_scorer"
 
 
-def test_list_scorers_cross_experiment(mock_get_request_message, mock_tracking_store):
+def test_list_scorers_cross_experiment(
+    mock_get_request_message, mock_tracking_store, scorer_request_context
+):
     # Empty ``experiment_id`` switches to the cross-experiment branch: the
     # handler walks ``search_experiments`` via ``page_token`` until exhausted,
     # then makes a single ``list_scorers_across_experiments`` call with the
@@ -4193,7 +4201,7 @@ def test_list_scorers_cross_experiment(mock_get_request_message, mock_tracking_s
 
 
 def test_list_scorers_rejects_both_experiment_id_and_experiment_ids(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, scorer_request_context
 ):
     mock_get_request_message.return_value = ListScorers(
         experiment_id="123", experiment_ids=["123", "456"]
@@ -4214,7 +4222,7 @@ def test_list_scorers_rejects_both_experiment_id_and_experiment_ids(
 
 @pytest.mark.parametrize("experiment_ids", [[], ["123"]])
 def test_list_scorers_with_experiment_ids_against_databricks_backend_not_supported(
-    mock_get_request_message, experiment_ids
+    mock_get_request_message, experiment_ids, scorer_request_context
 ):
     mock_get_request_message.return_value = ListScorers(experiment_ids=experiment_ids)
     creds = MlflowHostCreds("https://hello")
@@ -4232,7 +4240,9 @@ def test_list_scorers_with_experiment_ids_against_databricks_backend_not_support
     assert "experiment_ids" in body["message"]
 
 
-def test_list_scorers_with_empty_experiment_ids(mock_get_request_message, mock_tracking_store):
+def test_list_scorers_with_empty_experiment_ids(
+    mock_get_request_message, mock_tracking_store, scorer_request_context
+):
     mock_get_request_message.return_value = ListScorers(experiment_ids=[])
     mock_tracking_store.filter_active_experiment_ids.return_value = []
     mock_tracking_store.list_scorers_across_experiments.return_value = []
@@ -4249,7 +4259,7 @@ def test_list_scorers_with_empty_experiment_ids(mock_get_request_message, mock_t
 
 
 def test_list_scorers_with_experiment_ids_batches_validation(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, scorer_request_context
 ):
     # experiment_ids should be validated via a single batched
     # filter_active_experiment_ids call rather than one get_experiment call per
@@ -4269,7 +4279,9 @@ def test_list_scorers_with_experiment_ids_batches_validation(
     assert resp.status_code == 200
 
 
-def test_list_scorers_with_invalid_experiment_id(mock_get_request_message, mock_tracking_store):
+def test_list_scorers_with_invalid_experiment_id(
+    mock_get_request_message, mock_tracking_store, scorer_request_context
+):
     mock_get_request_message.return_value = ListScorers(experiment_ids=["123", "invalid id"])
 
     with mock.patch("mlflow.server.handlers._raw_request_has_field", return_value=True):
@@ -4284,7 +4296,7 @@ def test_list_scorers_with_invalid_experiment_id(mock_get_request_message, mock_
 
 
 def test_list_scorers_with_experiment_ids_drops_inactive_or_missing(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, scorer_request_context
 ):
     # Simulates "456" being inactive or nonexistent: filter_active_experiment_ids
     # only resolves "123", and the handler passes along just the surviving id
@@ -9978,6 +9990,49 @@ def test_budget_policy_accepts_minute_and_hour_durations(unit, value, action):
     store_method = getattr(store, f"{action}_budget_policy")
     assert store_method.call_args.kwargs["duration"] == duration
     assert response.json["budget_policy"]["duration"] == {"unit": unit.value, "value": value}
+
+
+@pytest.mark.parametrize(
+    ("unit", "value"),
+    [
+        (BudgetDurationUnit.MONTHS, 100_000),
+        (BudgetDurationUnit.WEEKS, 500_000),
+        (BudgetDurationUnit.DAYS, 3_000_000),
+        (BudgetDurationUnit.HOURS, 80_000_000),
+    ],
+)
+@pytest.mark.parametrize("action", ["create", "update"])
+def test_budget_policy_rejects_duration_whose_window_cannot_be_computed(unit, value, action):
+    store = mock.MagicMock()
+    body = {"duration": {"unit": unit.value, "value": value}}
+    if action == "create":
+        body |= {
+            "budget_unit": "USD",
+            "budget_amount": 10.0,
+            "target_scope": "GLOBAL",
+            "budget_action": "REJECT",
+        }
+    else:
+        body["budget_policy_id"] = "bp-1"
+
+    with (
+        app.test_client() as c,
+        mock.patch(
+            "mlflow.server.handlers._get_tracking_store", return_value=store
+        ) as get_tracking_store,
+        mock.patch("mlflow.server.handlers.get_budget_tracker") as get_budget_tracker,
+        mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies") as refresh_policies,
+    ):
+        response = c.post(f"/ajax-api/3.0/mlflow/gateway/budgets/{action}", json=body)
+
+    assert response.status_code == 400
+    assert "would end after the year 9999" in response.json["message"]
+    # Rejected before anything is read or written.
+    get_tracking_store.assert_not_called()
+    get_budget_tracker.assert_not_called()
+    refresh_policies.assert_not_called()
+    store.assert_not_called()
+    assert store.method_calls == []
 
 
 def test_create_budget_policy_endpoint_scope_missing_target_value_returns_400():

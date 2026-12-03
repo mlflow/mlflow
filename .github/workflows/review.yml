@@ -228,6 +228,7 @@ jobs:
       - name: Start gateway proxy
         id: gateway-proxy
         env:
+          GATEWAY_BURST_SIZE: "30"
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
         run: |
@@ -360,6 +361,17 @@ jobs:
               kill -KILL -- "-$pgid" 2>/dev/null || true
             fi
           fi
+      - name: Stop proxies
+        if: always()
+        run: |
+          for proxy in gateway telemetry; do
+            if [ -s "$RUNNER_TEMP/review-$proxy-proxy.log" ]; then
+              cat "$RUNNER_TEMP/review-$proxy-proxy.log"
+            fi
+            if [ -f "$RUNNER_TEMP/review-$proxy-proxy.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/review-$proxy-proxy.pid")" 2>/dev/null || true
+            fi
+          done
       - name: Upload agent stream
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -392,17 +404,6 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 1
-      - name: Stop proxies
-        if: always()
-        run: |
-          for proxy in gateway telemetry; do
-            if [ -s "$RUNNER_TEMP/review-$proxy-proxy.log" ]; then
-              cat "$RUNNER_TEMP/review-$proxy-proxy.log"
-            fi
-            if [ -f "$RUNNER_TEMP/review-$proxy-proxy.pid" ]; then
-              kill "$(cat "$RUNNER_TEMP/review-$proxy-proxy.pid")" 2>/dev/null || true
-            fi
-          done
 
   publish:
     needs: [gate, review]

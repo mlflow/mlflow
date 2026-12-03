@@ -1,4 +1,5 @@
 import inspect
+import logging
 from unittest import mock
 
 import pandas as pd
@@ -7,6 +8,8 @@ import requests
 
 import mlflow
 from mlflow.entities import (
+    Expectation,
+    Feedback,
     Trace,
     TraceData,
     TraceInfo,
@@ -44,6 +47,7 @@ from mlflow.genai.databricks.review_queues import (
     resolve_effective_review_questions,
     set_review_queue_item_status,
     set_review_queue_members,
+    sync_review_queue_to_dataset,
     update_review_question,
     update_review_queue,
 )
@@ -63,6 +67,12 @@ _CALL = "mlflow.genai.databricks.review_queues._client.call"
 @pytest.fixture(autouse=True)
 def grant_reviewer_access():
     with mock.patch.object(_grants, "grant_reviewer_access") as mock_grant:
+        yield mock_grant
+
+
+@pytest.fixture(autouse=True)
+def grant_item_access():
+    with mock.patch.object(_grants, "grant_item_access") as mock_grant:
         yield mock_grant
 
 
@@ -321,6 +331,67 @@ def test_delete_review_queue():
     mock_call.assert_called_once_with("DELETE", "experiments/1/reviewQueues/rq1")
 
 
+def test_get_review_queue_by_run(labeling_store):
+    other = _session([], labeling_session_id="ls0", mlflow_run_id="run0")
+    session = _session([])
+    labeling_store.get_labeling_sessions.return_value = [other, session]
+    with mock.patch(_CALL) as mock_call:
+        found = get_review_queue("1", run_id="run1")
+    assert found is session
+    labeling_store.get_labeling_sessions.assert_called_once_with("1")
+    mock_call.assert_not_called()
+
+
+def test_get_review_queue_by_run_not_found(labeling_store):
+    labeling_store.get_labeling_sessions.return_value = [_session([])]
+    match = "No labeling session for run 'run9' was found in experiment '1'"
+    with pytest.raises(MlflowException, match=match) as e:
+        get_review_queue("1", run_id="run9")
+    assert e.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"queue_id": "rq1", "run_id": "run1"}, "not both"),
+        ({}, "Pass `queue_id`, or `run_id` for a labeling session"),
+    ],
+)
+def test_get_review_queue_needs_queue_id_or_run_id(labeling_store, kwargs, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match):
+            get_review_queue("1", **kwargs)
+    mock_call.assert_not_called()
+    labeling_store.get_labeling_sessions.assert_not_called()
+
+
+def test_delete_review_queue_session(labeling_store):
+    session = _session([])
+    with (
+        mock.patch("mlflow.genai.labeling._get_labeling_store", return_value=labeling_store),
+        # `delete_labeling_session` returns the review app, which it looks up after deleting.
+        mock.patch("mlflow.genai.labeling.get_databricks_review_app"),
+        mock.patch(_CALL) as mock_call,
+    ):
+        delete_review_queue(session)
+    labeling_store.delete_labeling_session.assert_called_once_with(session)
+    mock_call.assert_not_called()
+
+
+def test_delete_review_queue_session_rejects_queue_id(labeling_store):
+    with mock.patch("mlflow.genai.labeling._get_labeling_store", return_value=labeling_store):
+        with pytest.raises(MlflowException, match="takes no `queue_id`"):
+            delete_review_queue(_session([]), "rq1")
+    labeling_store.delete_labeling_session.assert_not_called()
+
+
+def test_delete_review_queue_requires_queue_id():
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match="`queue_id` is required"):
+            delete_review_queue("1")
+    mock_call.assert_not_called()
+
+
 def test_add_review_queue_member():
     with mock.patch(_CALL, return_value={"user": "alice@example.com"}) as mock_call:
         member = add_review_queue_member("1", "rq1", "alice@example.com")
@@ -357,14 +428,14 @@ _STORE = "mlflow.genai.labeling.stores._get_labeling_store"
 _MEMBERS = "experiments/1/reviewQueues/rq1/members"
 
 
-def _session(assigned_users, labeling_session_id="ls1"):
+def _session(assigned_users, labeling_session_id="ls1", mlflow_run_id="run1"):
     return LabelingSession(
         name="My session",
         assigned_users=list(assigned_users),
         agent=None,
         label_schemas=[],
         labeling_session_id=labeling_session_id,
-        mlflow_run_id="run1",
+        mlflow_run_id=mlflow_run_id,
         review_app_id="app1",
         experiment_id="1",
         url="https://example.com/review",
@@ -987,6 +1058,71 @@ def test_add_review_queue_items_first_batch_failure_is_unchanged():
             add_review_queue_items("1", "rq1", trace_ids=["tr-1"])
 
 
+def test_add_review_queue_items_grants_the_queues_reviewers(grant_item_access):
+    with mock.patch(_CALL, return_value={"review_queue_items": [_ITEM]}):
+        add_review_queue_items(
+            "1",
+            "rq1",
+            trace_ids=["tr-1", "trace:/main.traces.pfx/a1"],
+            dataset_id="ds1",
+            dataset_record_ids=["r1", "r2"],
+        )
+    grant_item_access.assert_called_once_with(
+        "1", "rq1", trace_ids=["tr-1", "a1"], dataset_ids=["ds1"], trace_tables_held=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("advisories", "held"),
+    [
+        (["ASSIGNEE_ASSET_ACCESS_HAS_ACCESS", "ASSIGNEE_ASSET_ACCESS_HAS_ACCESS"], True),
+        (["ASSIGNEE_ASSET_ACCESS_HAS_ACCESS", "ASSIGNEE_ASSET_ACCESS_NO_ACCESS"], False),
+        (["ASSIGNEE_ASSET_ACCESS_HAS_ACCESS", None], False),
+    ],
+)
+def test_add_review_queue_items_passes_on_the_servers_access_check(
+    grant_item_access, advisories, held
+):
+    responses = [{"review_queue_items": [], "assignee_asset_access": a} for a in advisories]
+    with mock.patch(_CALL, side_effect=[{k: v for k, v in r.items() if v} for r in responses]):
+        add_review_queue_items("1", "rq1", trace_ids=[f"tr-{i}" for i in range(150)])
+    assert grant_item_access.call_args.kwargs["trace_tables_held"] is held
+
+
+def test_add_review_queue_items_without_grants(grant_item_access):
+    with mock.patch(_CALL, return_value={"review_queue_items": [_ITEM]}):
+        add_review_queue_items("1", "rq1", trace_ids=["tr-1"], grant_access=False)
+    grant_item_access.assert_not_called()
+
+
+def test_add_review_queue_items_grants_what_was_attached_before_a_failure(grant_item_access):
+    cap = MlflowException("Queue rq1 has 100 of at most 150 items.", INVALID_STATE)
+    trace_ids = [f"tr-{i}" for i in range(160)]
+    with mock.patch(_CALL, side_effect=[{"review_queue_items": []}, cap]):
+        with pytest.raises(MlflowException, match="Attached 100 of 160 items"):
+            add_review_queue_items("1", "rq1", trace_ids=trace_ids)
+    assert grant_item_access.call_args.kwargs["trace_ids"] == trace_ids[:100]
+
+
+def test_add_review_queue_items_grants_nothing_when_nothing_was_attached(grant_item_access):
+    cap = MlflowException("Queue rq1 has 150 of at most 150 items.", INVALID_STATE)
+    with mock.patch(_CALL, side_effect=cap):
+        with pytest.raises(MlflowException, match="150 of at most 150"):
+            add_review_queue_items("1", "rq1", trace_ids=["tr-1"])
+    grant_item_access.assert_not_called()
+
+
+def test_add_review_queue_items_session_keeps_the_labeling_sdks_grants(
+    labeling_store, grant_item_access
+):
+    session = _session([])
+    add_review_queue_items(session, dataset="main.evals.set_a")
+    grant_item_access.assert_not_called()
+    with pytest.raises(MlflowException, match="can't take `grant_access=False`"):
+        add_review_queue_items(session, dataset="main.evals.set_a", grant_access=False)
+    labeling_store.add_dataset_to_session.assert_called_once()
+
+
 _FETCH_TRACE = "mlflow.genai.databricks.review_queues.api._fetch_trace"
 _TRACING_CLIENT = "mlflow.genai.databricks.review_queues.api.TracingClient"
 
@@ -1113,9 +1249,11 @@ def test_add_review_queue_items_requires_queue_id():
         (list_review_queue_items, (), {}),
         (set_review_queue_item_status, (), {"item_id": "i1", "status": "COMPLETE"}),
         (set_review_queue_item_status, ("i1", "COMPLETE"), {}),
+        (update_review_queue, (), {"display_name": "New name"}),
+        (resolve_effective_review_questions, (), {}),
     ],
 )
-def test_queue_only_item_functions_reject_sessions(function, args, kwargs):
+def test_queue_only_functions_reject_sessions(function, args, kwargs):
     with mock.patch(_CALL) as mock_call:
         with pytest.raises(MlflowException, match="works on review queues only") as e:
             function(_session([]), *args, **kwargs)
@@ -1127,9 +1265,16 @@ def test_queue_only_item_functions_reject_sessions(function, args, kwargs):
 
 
 @pytest.mark.parametrize(
-    "function", [remove_review_queue_items, list_review_queue_items, set_review_queue_item_status]
+    "function",
+    [
+        remove_review_queue_items,
+        list_review_queue_items,
+        set_review_queue_item_status,
+        update_review_queue,
+        resolve_effective_review_questions,
+    ],
 )
-def test_queue_only_item_functions_keep_their_signatures(function):
+def test_queue_only_functions_keep_their_signatures(function):
     assert inspect.signature(function).parameters["queue_id"].default is inspect.Parameter.empty
 
 
@@ -1306,3 +1451,195 @@ def test_migrate_labeling_session_surfaces_server_error_codes(status_code, error
     mock_creds.assert_called_once_with("databricks")
     mock_request.assert_called_once()
     assert exc_info.value.error_code == error_code
+
+
+_GET_DATASET = "mlflow.genai.databricks.review_queues.api.get_dataset"
+
+
+def _synced_trace(request, *, location=None, tags=None, metadata=None, assessments=()):
+    return mock.Mock(
+        data=mock.Mock(request=request),
+        info=mock.Mock(
+            trace_location=location or TraceLocation.from_experiment_id("1"),
+            trace_metadata=metadata or {},
+            tags=tags or {},
+            assessments=list(assessments),
+        ),
+    )
+
+
+def _items_page(items, token=None):
+    return {"review_queue_items": items, **({"next_page_token": token} if token else {})}
+
+
+def _trace_item_dict(trace_id):
+    return {
+        **_ITEM,
+        "name": f"experiments/1/reviewQueues/rq1/items/{trace_id}",
+        "v4_trace": {"trace_id": trace_id},
+    }
+
+
+_RECORD_ITEM = {
+    "name": "experiments/1/reviewQueues/rq1/items/r1",
+    "kind": "DATASET_RECORD",
+    "status": "COMPLETE",
+    "dataset_record": {"dataset_id": "ds1", "dataset_record_id": "r1"},
+}
+
+
+def test_sync_review_queue_to_dataset_copies_the_queues_traces(caplog):
+    v3 = _synced_trace(
+        '{"question": "hi"}',
+        tags={"mlflow.user": "alice@example.com"},
+        assessments=[
+            Expectation(name="answer", value="hello"),
+            Feedback(name="correct", value=True),
+        ],
+    )
+    uc = _synced_trace('{"question": "bye"}', metadata={"reviewApp.userName": "bob@example.com"})
+    items = "experiments/1/reviewQueues/rq1/items"
+    pages = {
+        None: _items_page([_trace_item_dict("tr-1"), _RECORD_ITEM], token="tok"),
+        "tok": _items_page([_trace_item_dict("a" * 32)]),
+    }
+    traces = {"tr-1": v3, f"trace:/main.traces.pfx/{'a' * 32}": uc}
+    with (
+        mock.patch(
+            _CALL, side_effect=lambda m, p, params=None: pages[params["page_token"]]
+        ) as mock_call,
+        mock.patch(_CALL_API, return_value=_experiment_at("main.traces.pfx")),
+        mock.patch(_FETCH_TRACE, side_effect=traces.get) as mock_fetch,
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+        caplog.at_level(logging.INFO, logger="mlflow.genai.databricks.review_queues.api"),
+    ):
+        result = sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    assert result is None
+    # The `tr-` trace keeps its ID even though the experiment stores traces in Unity Catalog.
+    assert [c.args[0] for c in mock_fetch.call_args_list] == list(traces)
+    assert {c.args[1] for c in mock_call.call_args_list} == {items}
+    mock_get_dataset.assert_called_once_with(name="main.evals.set_a")
+    mock_get_dataset.return_value.merge_records.assert_called_once_with([
+        {
+            "inputs": {"question": "hi"},
+            "trace": v3,
+            "source_id": "alice@example.com",
+            "source_type": "HUMAN",
+            "tags": {"mlflow.user": "alice@example.com"},
+            "expectations": {"answer": "hello"},
+        },
+        {
+            "inputs": {"question": "bye"},
+            "trace": uc,
+            "source_id": "bob@example.com",
+            "source_type": "HUMAN",
+        },
+    ])
+    assert "Skipped 1 dataset records in review queue 'rq1'" in caplog.text
+
+
+def test_sync_review_queue_to_dataset_skips_traces_it_cant_find(caplog):
+    found = _synced_trace(None)
+    with (
+        mock.patch(
+            _CALL, return_value=_items_page([_trace_item_dict("tr-1"), _trace_item_dict("tr-2")])
+        ),
+        mock.patch(_CALL_API) as mock_call_api,
+        mock.patch(_FETCH_TRACE, side_effect=[None, found]),
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+        caplog.at_level(logging.INFO, logger="mlflow.genai.databricks.review_queues.api"),
+    ):
+        sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    # Traces stored in MLflow need no lookup of where the experiment keeps its traces.
+    mock_call_api.assert_not_called()
+    mock_get_dataset.return_value.merge_records.assert_called_once_with([
+        {"inputs": {}, "trace": found}
+    ])
+    assert "Trace 'tr-1' in review queue 'rq1' wasn't found." in caplog.text
+
+
+_UC_LOCATION = TraceLocation.from_databricks_uc_table_prefix("main", "traces", "pfx")
+
+
+@pytest.mark.parametrize(
+    ("request_json", "location", "inputs"),
+    [
+        ('{"question": "hi"}', None, {"question": "hi"}),
+        # How a trace stored in Unity Catalog comes back.
+        ('"{\\"question\\": \\"hi\\"}"', _UC_LOCATION, {"question": "hi"}),
+        ('"just text"', _UC_LOCATION, "just text"),
+        # Outside Unity Catalog, a string input stays a string even when it looks like JSON.
+        ('"{\\"question\\": \\"hi\\"}"', None, '{"question": "hi"}'),
+        ('"just text"', None, "just text"),
+        # A request that isn't JSON is kept as it is, rather than failing the sync.
+        ("not json", None, "not json"),
+        ("not json", _UC_LOCATION, "not json"),
+    ],
+)
+def test_sync_review_queue_to_dataset_decodes_inputs(request_json, location, inputs):
+    trace = _synced_trace(request_json, location=location)
+    with (
+        mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
+        mock.patch(_FETCH_TRACE, return_value=trace),
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+    ):
+        sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    [records] = mock_get_dataset.return_value.merge_records.call_args.args
+    assert records[0]["inputs"] == inputs
+
+
+def test_sync_review_queue_to_dataset_keeps_the_newest_expectation_of_each_name():
+    trace = _synced_trace(
+        '{"question": "hi"}',
+        assessments=[
+            Expectation(name="answer", value="old", last_update_time_ms=1),
+            Expectation(name="answer", value="new", last_update_time_ms=3),
+            Expectation(name="answer", value="middle", last_update_time_ms=2),
+            Expectation(name="tone", value="formal", last_update_time_ms=1),
+        ],
+    )
+    with (
+        mock.patch(_CALL, return_value=_items_page([_trace_item_dict("tr-1")])),
+        mock.patch(_FETCH_TRACE, return_value=trace),
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+    ):
+        sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    [records] = mock_get_dataset.return_value.merge_records.call_args.args
+    assert records[0]["expectations"] == {"answer": "new", "tone": "formal"}
+
+
+def test_sync_review_queue_to_dataset_with_no_traces_merges_nothing(caplog):
+    with (
+        mock.patch(_CALL, return_value=_items_page([_RECORD_ITEM])),
+        mock.patch(_GET_DATASET) as mock_get_dataset,
+        caplog.at_level(logging.INFO, logger="mlflow.genai.databricks.review_queues.api"),
+    ):
+        sync_review_queue_to_dataset("1", "rq1", "main.evals.set_a")
+    mock_get_dataset.assert_not_called()
+    assert "Review queue 'rq1' has no traces to sync" in caplog.text
+
+
+def test_sync_review_queue_to_dataset_session(labeling_store):
+    session = _session([])
+    with mock.patch(_CALL) as mock_call, mock.patch(_GET_DATASET) as mock_get_dataset:
+        sync_review_queue_to_dataset(session, dataset_name="main.evals.set_a")
+    labeling_store.sync_session_expectations.assert_called_once_with(session, "main.evals.set_a")
+    mock_call.assert_not_called()
+    mock_get_dataset.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "match"),
+    [
+        ((_session([]), "main.evals.set_a"), {}, "Pass `dataset_name` by keyword"),
+        ((_session([]),), {}, "`dataset_name` is required"),
+        (("1",), {"dataset_name": "main.evals.set_a"}, "`queue_id` is required"),
+        (("1", "rq1"), {}, "`dataset_name` is required"),
+    ],
+)
+def test_sync_review_queue_to_dataset_validation(labeling_store, args, kwargs, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match):
+            sync_review_queue_to_dataset(*args, **kwargs)
+    mock_call.assert_not_called()
+    labeling_store.sync_session_expectations.assert_not_called()
