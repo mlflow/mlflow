@@ -822,6 +822,18 @@ class SqlAlchemyGatewayStoreMixin:
                     self._raise_if_endpoint_name_exists(session, name)
                 sql_endpoint.name = name
 
+            # Validate model definitions before auto-creating an experiment below, which is
+            # committed in a separate session and would be orphaned if validation failed.
+            if model_configs is not None:
+                all_model_def_ids = {config.model_definition_id for config in model_configs}
+                for model_def_id in all_model_def_ids:
+                    self._get_entity_or_raise(
+                        session,
+                        SqlGatewayModelDefinition,
+                        {"model_definition_id": model_def_id},
+                        "GatewayModelDefinition",
+                    )
+
             # Handle usage_tracking update
             if usage_tracking is not None:
                 sql_endpoint.usage_tracking = usage_tracking
@@ -839,16 +851,6 @@ class SqlAlchemyGatewayStoreMixin:
 
             # Replace model linkages if model_configs provided
             if model_configs is not None:
-                # Validate all model definitions exist
-                all_model_def_ids = {config.model_definition_id for config in model_configs}
-                for model_def_id in all_model_def_ids:
-                    self._get_entity_or_raise(
-                        session,
-                        SqlGatewayModelDefinition,
-                        {"model_definition_id": model_def_id},
-                        "GatewayModelDefinition",
-                    )
-
                 # Delete all existing linkages
                 session.query(SqlGatewayEndpointModelMapping).filter(
                     SqlGatewayEndpointModelMapping.endpoint_id == endpoint_id,

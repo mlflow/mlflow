@@ -704,6 +704,30 @@ def test_update_gateway_endpoint_rename_to_existing_name_does_not_create_experim
     assert unchanged.experiment_id is None
 
 
+def test_update_gateway_endpoint_missing_model_definition_does_not_create_experiment(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "missing-model-def")
+    endpoint = store.create_gateway_endpoint(
+        name="missing-model-def-endpoint",
+        model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+        usage_tracking=False,
+    )
+
+    for _ in range(2):
+        with pytest.raises(MlflowException, match="not found") as exc:
+            store.update_gateway_endpoint(
+                endpoint_id=endpoint.endpoint_id,
+                usage_tracking=True,
+                model_configs=[_primary_gateway_model_config("nonexistent")],
+            )
+        assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+    assert _gateway_experiment_names(store, "missing-model-def") == []
+    unchanged = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert unchanged.experiment_id is None
+
+
 def test_create_gateway_endpoint_empty_models_raises(store: SqlAlchemyStore):
     with pytest.raises(MlflowException, match="at least one") as exc:
         store.create_gateway_endpoint(name="empty-endpoint", model_configs=[])
