@@ -489,6 +489,7 @@ from mlflow.utils.server_info import (
 from mlflow.utils.string_utils import is_string_type
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import (
+    _strip_extended_length_prefix,
     append_to_uri_path,
     get_uri_scheme,
     is_local_uri,
@@ -1620,14 +1621,26 @@ def _validate_storage_location_not_in_static_dir(value: str, field_name: str) ->
     try:
         # Resolve the value as the tracking store does before ``LocalArtifactRepository`` decodes
         # it, so a relative double-encoded path is checked against the directory it writes to.
-        path = local_file_uri_to_path(resolve_uri_if_local(value))
-        resolved = os.path.normcase(os.path.realpath(path))
+        uri = resolve_uri_if_local(value)
+        parsed = urllib.parse.urlparse(uri)
+        if len(parsed.scheme) == 1:
+            # ``append_to_uri_path`` moves the query after the appended run path, so it doesn't
+            # name a directory the artifacts are written to.
+            uri = urllib.parse.urlunparse(parsed._replace(query=""))
+        path = local_file_uri_to_path(uri)
+        # ``realpath`` keeps a ``\\?\`` extended-length prefix on Windows, which names the same
+        # location as the plain form but would fail the prefix comparison below.
+        resolved = os.path.normcase(
+            str(_strip_extended_length_prefix(pathlib.Path(os.path.realpath(path))))
+        )
     # ``is_local_uri`` raises ``MlflowException`` for a ``file:`` URI with a non-local host.
     except (ValueError, MlflowException) as e:
         raise MlflowException.invalid_parameter_value(
             f"'{field_name}' is not a valid local path."
         ) from e
-    static_dir = os.path.normcase(_SERVER_STATIC_DIR)
+    static_dir = os.path.normcase(
+        str(_strip_extended_length_prefix(pathlib.Path(_SERVER_STATIC_DIR)))
+    )
     # ``normcase`` is a no-op on POSIX, but macOS volumes are case-insensitive by default, so a
     # case variant of the path would otherwise slip past the check.
     if sys.platform == "darwin":

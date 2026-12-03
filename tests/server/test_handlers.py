@@ -3142,7 +3142,16 @@ def test_create_experiment_rejects_artifact_location_in_static_dir(
     "artifact_location",
     [
         # A single-letter "scheme" is treated as a local path by the artifact repository registry.
-        "x:/../{rel}",
+        # On Windows it is a drive letter, so these resolve outside the static directory.
+        pytest.param(
+            "x:/../{rel}",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only path syntax"),
+        ),
+        # ``append_to_uri_path`` moves the query after the run path, so it must be ignored.
+        pytest.param(
+            "x:/../{rel}?download=1",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only path syntax"),
+        ),
         # The store resolves a relative path and decodes it once, then ``LocalArtifactRepository``
         # decodes it again, so ``%2562`` ends up as ``b``.
         "{rel_encoded}",
@@ -3160,6 +3169,22 @@ def test_create_experiment_rejects_relative_or_encoded_paths_to_static_dir(
     mock_tracking_store.create_experiment.return_value = "1"
     mock_get_request_message.return_value = CreateExperiment(
         name="exp", artifact_location=artifact_location.format(rel=rel, rel_encoded=rel_encoded)
+    )
+    response = _create_experiment()
+    assert response.status_code == 400
+    assert "static file directory" in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_experiment.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows extended-length paths")
+def test_create_experiment_rejects_extended_length_path_to_static_dir(
+    mock_get_request_message, mock_tracking_store
+):
+    # Decodes to ``\\?\C:\...``, which ``realpath`` keeps prefixed.
+    artifact_location = "\\\\%3F\\" + _SERVER_STATIC_DIR.replace(":", "%3A")
+    mock_tracking_store.create_experiment.return_value = "1"
+    mock_get_request_message.return_value = CreateExperiment(
+        name="exp", artifact_location=artifact_location
     )
     response = _create_experiment()
     assert response.status_code == 400
