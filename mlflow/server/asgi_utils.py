@@ -34,7 +34,7 @@ def get_route_path(scope: dict) -> str:
     strip it too.
     """
     path = scope["path"]
-    root_path = scope.get("root_path", "").rstrip("/")
+    root_path = scope.get("root_path", "")
     if root_path and path.startswith(f"{root_path}/"):
         return path[len(root_path) :]
     return path

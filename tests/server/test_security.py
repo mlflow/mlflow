@@ -605,6 +605,7 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
     assert response.headers.get("access-control-allow-origin") is None
 
 
+@pytest.mark.parametrize("root_path", ["", "/proxy", "/proxy/"])
 @pytest.mark.parametrize(
     ("origin", "expected_status"),
     [
@@ -613,7 +614,7 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
         (None, 200),
     ],
 )
-def test_fastapi_blocks_cross_origin_gateway_requests(origin, expected_status):
+def test_fastapi_blocks_cross_origin_gateway_requests(root_path, origin, expected_status):
     app = FastAPI()
 
     @app.post("/gateway/{endpoint_name}/mlflow/invocations")
@@ -621,40 +622,13 @@ def test_fastapi_blocks_cross_origin_gateway_requests(origin, expected_status):
         return {"ok": True}
 
     init_fastapi_security(app)
-    client = TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, root_path=root_path, raise_server_exceptions=False)
 
     headers = {"Host": "localhost", "Content-Type": "text/plain"}
     if origin:
         headers["Origin"] = origin
     response = client.post(
-        "/gateway/my-endpoint/mlflow/invocations", headers=headers, content='{"messages": []}'
-    )
-    assert response.status_code == expected_status
-
-
-@pytest.mark.parametrize(
-    ("origin", "expected_status"),
-    [
-        ("http://evil.com", 403),
-        ("http://localhost:3000", 200),
-        (None, 200),
-    ],
-)
-def test_fastapi_blocks_cross_origin_gateway_requests_under_root_path(origin, expected_status):
-    app = FastAPI()
-
-    @app.post("/gateway/{endpoint_name}/mlflow/invocations")
-    async def invocations(endpoint_name: str):
-        return {"ok": True}
-
-    init_fastapi_security(app)
-    client = TestClient(app, root_path="/proxy", raise_server_exceptions=False)
-
-    headers = {"Host": "localhost", "Content-Type": "text/plain"}
-    if origin:
-        headers["Origin"] = origin
-    response = client.post(
-        "/proxy/gateway/my-endpoint/mlflow/invocations",
+        f"{root_path}/gateway/my-endpoint/mlflow/invocations",
         headers=headers,
         content='{"messages": []}',
     )
