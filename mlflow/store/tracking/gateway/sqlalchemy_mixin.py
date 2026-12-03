@@ -205,10 +205,13 @@ class SqlAlchemyGatewayStoreMixin:
             )
 
     def _raise_if_endpoint_name_exists(
-        self, session: Session, name: str, exclude_endpoint_id: str | None = None
+        self, session: Session, name: str | None, exclude_endpoint_id: str | None = None
     ) -> None:
         # Checked before the usage-tracking experiment is created, because that experiment is
         # committed in its own session and would be left behind if the endpoint insert failed.
+        if name is None:
+            # The unique constraint on name allows multiple NULLs.
+            return
         query = self._get_query(session, SqlGatewayEndpoint).filter_by(name=name)
         if exclude_endpoint_id is not None:
             # Case-insensitive collations (e.g. MySQL) would otherwise match the endpoint's own
@@ -219,6 +222,28 @@ class SqlAlchemyGatewayStoreMixin:
                 f"Endpoint with name '{name}' already exists",
                 error_code=RESOURCE_ALREADY_EXISTS,
             )
+
+    def _flush_endpoint_or_cleanup(
+        self,
+        session: Session,
+        name: str | None,
+        created_experiment_id: str | None,
+        exclude_endpoint_id: str | None = None,
+    ) -> None:
+        try:
+            session.flush()
+        except IntegrityError:
+            # Roll back first so the experiment cleanup's separate session isn't blocked by
+            # this session's locks.
+            session.rollback()
+            if created_experiment_id is not None:
+                self._delete_usage_tracking_experiment(created_experiment_id)
+            # A concurrent request may have taken the name after the pre-check passed. Any other
+            # constraint violation is re-raised as is.
+            self._raise_if_endpoint_name_exists(
+                session, name, exclude_endpoint_id=exclude_endpoint_id
+            )
+            raise
 
     @staticmethod
     def _validate_unique_model_linkages(model_configs: list[GatewayEndpointModelConfig]) -> None:
@@ -786,18 +811,7 @@ class SqlAlchemyGatewayStoreMixin:
                 )
                 session.add(sql_mapping)
 
-            try:
-                session.flush()
-            except IntegrityError as e:
-                # Roll back first so the experiment cleanup's separate session isn't blocked by
-                # this session's locks.
-                session.rollback()
-                if created_experiment_id is not None:
-                    self._delete_usage_tracking_experiment(created_experiment_id)
-                raise MlflowException(
-                    f"Endpoint with name '{name}' already exists",
-                    error_code=RESOURCE_ALREADY_EXISTS,
-                ) from e
+            self._flush_endpoint_or_cleanup(session, name, created_experiment_id)
             session.refresh(sql_endpoint)
 
             return sql_endpoint.to_mlflow_entity()
@@ -895,9 +909,11 @@ class SqlAlchemyGatewayStoreMixin:
                 sql_endpoint.usage_tracking = usage_tracking
 
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
+            created_experiment_id = None
             if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
                 endpoint_name = name if name is not None else sql_endpoint.name
                 experiment_id = self._create_usage_tracking_experiment(endpoint_name, endpoint_id)
+                created_experiment_id = experiment_id
 
             if experiment_id is not None:
                 sql_endpoint.experiment_id = _parse_experiment_id(experiment_id)
@@ -960,7 +976,9 @@ class SqlAlchemyGatewayStoreMixin:
             if updated_by:
                 sql_endpoint.last_updated_by = updated_by
 
-            session.flush()
+            self._flush_endpoint_or_cleanup(
+                session, name, created_experiment_id, exclude_endpoint_id=endpoint_id
+            )
             session.refresh(sql_endpoint)
 
             self._invalidate_secret_cache()

@@ -31,6 +31,7 @@ from mlflow.entities import (
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
+    BAD_REQUEST,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
@@ -806,15 +807,89 @@ def test_create_gateway_endpoint_flush_conflict_deletes_created_experiment(
 ):
     model_def = _create_gateway_test_model_definition(store, "race")
     model_configs = [_primary_gateway_model_config(model_def.model_definition_id)]
-    store.create_gateway_endpoint(name="race", model_configs=model_configs)
+    create_experiment = store._create_usage_tracking_experiment
 
-    # Simulate a concurrent create that inserted the same name after the pre-check passed.
-    with mock.patch.object(store, "_raise_if_endpoint_name_exists"):
+    # Simulate a concurrent create that inserts the same name after the pre-check passed.
+    def create_conflicting_endpoint_then_experiment(endpoint_name, endpoint_id):
+        store.create_gateway_endpoint(
+            name=endpoint_name, model_configs=model_configs, usage_tracking=False
+        )
+        return create_experiment(endpoint_name, endpoint_id)
+
+    with mock.patch.object(
+        store,
+        "_create_usage_tracking_experiment",
+        side_effect=create_conflicting_endpoint_then_experiment,
+    ) as mock_create_experiment:
         with pytest.raises(MlflowException, match="already exists") as exc:
             store.create_gateway_endpoint(name="race", model_configs=model_configs)
+    mock_create_experiment.assert_called_once()
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_ALREADY_EXISTS)
 
-    assert _gateway_experiment_names(store, "race") == ["gateway/race"]
+    assert _gateway_experiment_names(store, "race") == []
+
+
+def test_update_gateway_endpoint_flush_conflict_deletes_created_experiment(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "update-race")
+    model_configs = [_primary_gateway_model_config(model_def.model_definition_id)]
+    endpoint = store.create_gateway_endpoint(
+        name="update-race-source", model_configs=model_configs, usage_tracking=False
+    )
+    create_experiment = store._create_usage_tracking_experiment
+
+    # Simulate a concurrent create that inserts the target name after the pre-check passed.
+    def create_conflicting_endpoint_then_experiment(endpoint_name, endpoint_id):
+        store.create_gateway_endpoint(
+            name=endpoint_name, model_configs=model_configs, usage_tracking=False
+        )
+        return create_experiment(endpoint_name, endpoint_id)
+
+    with mock.patch.object(
+        store,
+        "_create_usage_tracking_experiment",
+        side_effect=create_conflicting_endpoint_then_experiment,
+    ) as mock_create_experiment:
+        with pytest.raises(MlflowException, match="already exists") as exc:
+            store.update_gateway_endpoint(
+                endpoint_id=endpoint.endpoint_id, name="update-race-target", usage_tracking=True
+            )
+    mock_create_experiment.assert_called_once()
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_ALREADY_EXISTS)
+
+    assert _gateway_experiment_names(store, "update-race") == []
+    unchanged = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert unchanged.name == "update-race-source"
+    assert unchanged.experiment_id is None
+
+
+def test_create_gateway_endpoint_nonexistent_experiment_id_is_not_name_conflict(
+    store: SqlAlchemyStore,
+):
+    model_def = _create_gateway_test_model_definition(store, "missing-exp")
+
+    with pytest.raises(MlflowException, match="(?i)foreign key") as exc:
+        store.create_gateway_endpoint(
+            name="missing-exp-endpoint",
+            model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+            experiment_id="99999",
+        )
+    assert exc.value.error_code == ErrorCode.Name(BAD_REQUEST)
+
+
+def test_create_gateway_endpoint_allows_multiple_unnamed_endpoints(store: SqlAlchemyStore):
+    model_def = _create_gateway_test_model_definition(store, "unnamed")
+    model_configs = [_primary_gateway_model_config(model_def.model_definition_id)]
+
+    first = store.create_gateway_endpoint(
+        name=None, model_configs=model_configs, usage_tracking=False
+    )
+    second = store.create_gateway_endpoint(
+        name=None, model_configs=model_configs, usage_tracking=False
+    )
+
+    assert first.endpoint_id != second.endpoint_id
 
 
 def test_create_gateway_endpoint_empty_models_raises(store: SqlAlchemyStore):
