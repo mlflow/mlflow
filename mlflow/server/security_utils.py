@@ -28,6 +28,7 @@ HEALTH_ENDPOINTS = ["/health", "/version"]
 # API path prefixes for MLflow endpoints
 API_PATH_PREFIX = "/api/"
 AJAX_API_PATH_PREFIX = "/ajax-api/"
+GATEWAY_PATH_PREFIX = "/gateway/"
 
 # Test-only endpoints that should not have CORS blocking
 TEST_ENDPOINTS = ["/test", "/api/test"]
@@ -138,6 +139,8 @@ def is_api_endpoint(path: str) -> bool:
         path.startswith((
             _add_static_prefix(API_PATH_PREFIX),
             _add_static_prefix(AJAX_API_PATH_PREFIX),
+            # gateway_router is mounted at the top level rather than under /api/ or /ajax-api/
+            _add_static_prefix(GATEWAY_PATH_PREFIX),
             # artifact_router serves these unprefixed even under `--static-prefix`
             "/api/2.0/mlflow-artifacts/artifacts",
             "/ajax-api/2.0/mlflow-artifacts/artifacts",
