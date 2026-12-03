@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload
 
 from mlflow.entities import (
     FallbackConfig,
@@ -188,6 +188,15 @@ class SqlAlchemyGatewayStoreMixin:
             if e.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
                 raise
         return self.create_experiment(f"{experiment_name}-{uuid.uuid4().hex[:8]}", tags=tags)
+
+    def _raise_if_endpoint_name_exists(self, session: Session, name: str) -> None:
+        # Checked before the usage-tracking experiment is created, because that experiment is
+        # committed in its own session and would be left behind if the endpoint insert failed.
+        if self._get_query(session, SqlGatewayEndpoint).filter_by(name=name).first() is not None:
+            raise MlflowException(
+                f"Endpoint with name '{name}' already exists",
+                error_code=RESOURCE_ALREADY_EXISTS,
+            )
 
     def _get_cache_key(self, resource_type: str, resource_id: str) -> str:
         """Generate cache key for resource endpoint configs."""
@@ -642,8 +651,9 @@ class SqlAlchemyGatewayStoreMixin:
             fallback_config: Fallback configuration (includes strategy and max_attempts).
             experiment_id: ID of the MLflow experiment where traces are logged.
                           Only used when usage_tracking is True. If not provided
-                          and usage_tracking is True, an experiment will be auto-created
-                          with name 'gateway/{endpoint_name}'.
+                          and usage_tracking is True, a new experiment will be auto-created
+                          with name 'gateway/{endpoint_name}', or
+                          'gateway/{endpoint_name}-<random suffix>' if that name is taken.
             usage_tracking: Whether to enable usage tracking for this endpoint.
                            When True, traces will be logged for endpoint invocations.
 
@@ -652,7 +662,8 @@ class SqlAlchemyGatewayStoreMixin:
 
         Raises:
             MlflowException: If model_configs list is empty (INVALID_PARAMETER_VALUE),
-                or if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
+                if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST),
+                or if an endpoint with the same name already exists (RESOURCE_ALREADY_EXISTS).
         """
         if not model_configs:
             raise MlflowException(
@@ -676,6 +687,8 @@ class SqlAlchemyGatewayStoreMixin:
                     f"Model definitions not found: {', '.join(missing)}",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
+
+            self._raise_if_endpoint_name_exists(session, name)
 
             endpoint_id = f"e-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
@@ -805,6 +818,8 @@ class SqlAlchemyGatewayStoreMixin:
             )
 
             if name is not None:
+                if name != sql_endpoint.name:
+                    self._raise_if_endpoint_name_exists(session, name)
                 sql_endpoint.name = name
 
             # Handle usage_tracking update
