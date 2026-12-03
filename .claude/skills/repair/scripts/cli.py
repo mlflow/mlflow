@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"}
+FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED"}
 EXCLUDED_WORKFLOWS = {"rerun.yml", "repair.yml"}
 PR_BATCH_SIZE = 20
 CHECK_PAGE_SIZE = 20
@@ -757,10 +757,10 @@ def fix_action(
     lease = f"--force-with-lease={ref}:{context['head_sha']}"
     git(*auth, "push", lease, f"https://github.com/{REPO}.git", f"HEAD:{ref}")
     write_step_summary(f"Pushed a fix to {pr_url}: {git('rev-parse', 'HEAD')}")
-    # Ask NaiLaOpus to review the fix. A failed request mustn't stop the fix being recorded.
+    # Request a `/review` run for the fix. A failed request mustn't stop the fix being recorded.
     comments = f"repos/{REPO}/issues/{context['number']}/comments"
     if subprocess.call(["gh", "api", comments, "-f", "body=/review"]) != 0:
-        write_step_summary(f"Could not request a NaiLaOpus review on {pr_url}")
+        write_step_summary(f"Could not request a `/review` run on {pr_url}")
 
 
 ACTION_HANDLERS = {

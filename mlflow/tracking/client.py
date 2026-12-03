@@ -3842,7 +3842,9 @@ class MlflowClient:
                 download the specified artifacts. This directory must already exist.
                 If unspecified, the artifacts will either be downloaded to a new
                 uniquely-named directory on the local filesystem or will be returned
-                directly in the case of the LocalArtifactRepository.
+                directly in the case of the LocalArtifactRepository. The artifact keeps its
+                path relative to the run's artifact root, so ``a/b.txt`` is downloaded to
+                ``<dst_path>/a/b.txt``.
 
         Returns:
             Local path of desired artifact.
@@ -4197,7 +4199,7 @@ class MlflowClient:
             description: This sentiment analysis model classifies the tone-happy, sad, angry.
         """
         self._raise_if_prompt(name)
-        self._get_registry_client().rename_registered_model(name, new_name)
+        return self._get_registry_client().rename_registered_model(name, new_name)
 
     def update_registered_model(
         self, name: str, description: str | None = None, deployment_job_id: str | None = None

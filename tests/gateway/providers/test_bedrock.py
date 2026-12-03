@@ -6,6 +6,7 @@ import zlib
 from typing import Any
 from unittest import mock
 
+import pydantic
 import pytest
 from aiohttp import ClientTimeout
 from fastapi import HTTPException
@@ -13,6 +14,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import (
     AmazonBedrockConfig,
     AWSBaseConfig,
@@ -850,6 +852,58 @@ def _tool_stream_events(*blocks):
     return {"stream": iter(events)}
 
 
+def test_bedrock_config_guardrail_defaults_to_none():
+    config = AmazonBedrockConfig.model_validate({
+        "aws_config": {"aws_region": "us-east-1", "aws_role_arn": "test-aws-role-arn"}
+    })
+    assert config.guardrail_config is None
+
+
+@pytest.mark.parametrize("trace", [None, "enabled", "disabled", "enabled_full"])
+def test_bedrock_config_accepts_guardrail(trace):
+    guardrail = {"guardrail_identifier": "gr-abc123", "guardrail_version": "DRAFT"}
+    if trace is not None:
+        guardrail["trace"] = trace
+    config = AmazonBedrockConfig.model_validate({
+        "aws_config": {"aws_region": "us-east-1", "aws_role_arn": "test-aws-role-arn"},
+        "guardrail_config": guardrail,
+    })
+    assert config.guardrail_config.guardrail_identifier == "gr-abc123"
+    assert config.guardrail_config.guardrail_version == "DRAFT"
+    assert config.guardrail_config.trace == trace
+
+
+def test_bedrock_config_rejects_invalid_guardrail_trace():
+    with pytest.raises(pydantic.ValidationError, match="guardrail_config.trace"):
+        AmazonBedrockConfig.model_validate({
+            "aws_config": {"aws_region": "us-east-1", "aws_role_arn": "test-aws-role-arn"},
+            "guardrail_config": {
+                "guardrail_identifier": "gr-abc123",
+                "guardrail_version": "DRAFT",
+                "trace": "verbose",
+            },
+        })
+
+
+def _make_converse_provider_with_guardrail(trace=None):
+    guardrail = {"guardrail_identifier": "gr-abc123", "guardrail_version": "DRAFT"}
+    if trace is not None:
+        guardrail["trace"] = trace
+    config = {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "bedrock",
+            "name": "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+            "config": {
+                "aws_config": {"aws_region": "us-east-1"},
+                "guardrail_config": guardrail,
+            },
+        },
+    }
+    return AmazonBedrockProvider(EndpointConfig(**config))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("blocks", "expected"),
@@ -876,6 +930,233 @@ async def test_bedrock_converse_chat_stream_tool_call_index(blocks, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("trace", "expected_guardrail"),
+    [
+        (None, {"guardrailIdentifier": "gr-abc123", "guardrailVersion": "DRAFT"}),
+        (
+            "enabled",
+            {
+                "guardrailIdentifier": "gr-abc123",
+                "guardrailVersion": "DRAFT",
+                "trace": "enabled",
+            },
+        ),
+    ],
+)
+async def test_bedrock_converse_chat_passes_guardrail_config(trace, expected_guardrail):
+    provider = _make_converse_provider_with_guardrail(trace=trace)
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
+
+    mock_client.converse.assert_called_once()
+    assert mock_client.converse.call_args.kwargs["guardrailConfig"] == expected_guardrail
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_chat_stream_passes_guardrail_config():
+    provider = _make_converse_provider_with_guardrail()
+    mock_client = mock.Mock()
+    mock_client.converse_stream.return_value = _converse_stream_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}])
+        [chunk async for chunk in provider.chat_stream(payload)]
+
+    mock_client.converse_stream.assert_called_once()
+    assert mock_client.converse_stream.call_args.kwargs["guardrailConfig"] == {
+        "guardrailIdentifier": "gr-abc123",
+        "guardrailVersion": "DRAFT",
+    }
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_chat_omits_guardrail_config_when_unset():
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
+
+    mock_client.converse.assert_called_once()
+    assert "guardrailConfig" not in mock_client.converse.call_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_chat_wraps_system_prompt_in_guard_content():
+    provider = _make_converse_provider_with_guardrail()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        await provider.chat(
+            chat.RequestPayload(
+                messages=[
+                    {"role": "system", "content": "You are helpful."},
+                    {"role": "user", "content": "Hello"},
+                ]
+            )
+        )
+
+    kwargs = mock_client.converse.call_args.kwargs
+    assert kwargs["system"] == [{"guardContent": {"text": {"text": "You are helpful."}}}]
+    # Regular messages stay untagged so the guardrail keeps assessing all of them.
+    assert kwargs["messages"] == [{"role": "user", "content": [{"text": "Hello"}]}]
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_chat_leaves_system_prompt_plain_without_guardrail():
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        await provider.chat(
+            chat.RequestPayload(
+                messages=[
+                    {"role": "system", "content": "You are helpful."},
+                    {"role": "user", "content": "Hello"},
+                ]
+            )
+        )
+
+    assert mock_client.converse.call_args.kwargs["system"] == [{"text": "You are helpful."}]
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_chat_keeps_cache_points_when_wrapping_system_prompt():
+    provider = _make_converse_provider_with_guardrail()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        await provider.chat(
+            chat.RequestPayload(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Rules",
+                                "cache_control": {"type": "ephemeral"},
+                            },
+                            {"type": "text", "text": "Tone"},
+                        ],
+                    },
+                    {"role": "user", "content": "Hello"},
+                ]
+            )
+        )
+
+    assert mock_client.converse.call_args.kwargs["system"] == [
+        {"guardContent": {"text": {"text": "Rules"}}},
+        {"cachePoint": {"type": "default"}},
+        {"guardContent": {"text": {"text": "Tone"}}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_chat_stream_wraps_system_prompt_in_guard_content():
+    provider = _make_converse_provider_with_guardrail()
+    mock_client = mock.Mock()
+    mock_client.converse_stream.return_value = _converse_stream_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = chat.RequestPayload(
+            messages=[
+                {"role": "system", "content": "You are helpful."},
+                {"role": "user", "content": "Hello"},
+            ]
+        )
+        [chunk async for chunk in provider.chat_stream(payload)]
+
+    assert mock_client.converse_stream.call_args.kwargs["system"] == [
+        {"guardContent": {"text": {"text": "You are helpful."}}}
+    ]
+
+
+@pytest.mark.parametrize("endpoint_type", ["llm/v1/completions", "llm/v1/embeddings"])
+def test_bedrock_guardrail_rejected_on_non_chat_endpoint(endpoint_type):
+    config = {
+        "name": "not-chat",
+        "endpoint_type": endpoint_type,
+        "model": {
+            "provider": "bedrock",
+            "name": "amazon.titan-text-express-v1",
+            "config": {
+                "aws_config": {"aws_region": "us-east-1"},
+                "guardrail_config": {
+                    "guardrail_identifier": "gr-abc123",
+                    "guardrail_version": "DRAFT",
+                },
+            },
+        },
+    }
+    with pytest.raises(MlflowException, match="'guardrail_config' is only supported"):
+        EndpointConfig(**config)
+
+
+def test_bedrock_guardrail_allowed_on_chat_endpoint():
+    provider = _make_converse_provider_with_guardrail()
+    assert provider.bedrock_config.guardrail_config.guardrail_identifier == "gr-abc123"
+
+
+def test_bedrock_non_chat_endpoint_without_guardrail_is_accepted():
+    config = {
+        "name": "completions",
+        "endpoint_type": "llm/v1/completions",
+        "model": {
+            "provider": "bedrock",
+            "name": "amazon.titan-text-express-v1",
+            "config": {"aws_config": {"aws_region": "us-east-1"}},
+        },
+    }
+    assert EndpointConfig(**config).model.config.guardrail_config is None
+
+
+@pytest.mark.asyncio
+async def test_bedrock_token_auth_converse_passes_guardrail_config():
+    config = {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "bedrock",
+            "name": "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+            "config": {
+                "aws_config": {
+                    "aws_bearer_token": "bedrock-api-key",
+                    "aws_region": "us-east-1",
+                },
+                "guardrail_config": {
+                    "guardrail_identifier": "gr-abc123",
+                    "guardrail_version": "DRAFT",
+                    "trace": "enabled",
+                },
+            },
+        },
+    }
+    provider = AmazonBedrockProvider(EndpointConfig(**config))
+
+    with mock.patch(
+        "mlflow.gateway.providers.bedrock.send_request",
+        return_value=_converse_response(),
+    ) as mock_send_request:
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
+
+    mock_send_request.assert_called_once()
+    assert mock_send_request.call_args.kwargs["payload"]["guardrailConfig"] == {
+        "guardrailIdentifier": "gr-abc123",
+        "guardrailVersion": "DRAFT",
+        "trace": "enabled",
+    }
+
+
+@pytest.mark.asyncio
 async def test_bedrock_embeddings():
 
     config = {
@@ -899,6 +1180,42 @@ async def test_bedrock_embeddings():
     assert result["data"][0]["embedding"] == [0.1, 0.2, 0.3]
     assert result["usage"]["prompt_tokens"] == 5
     mock_client.invoke_model.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model", ["cohere.embed-english-v3", "cohere.embed-v4:0", "us.cohere.embed-v4:0"]
+)
+async def test_bedrock_embeddings_cohere(model):
+    config = {
+        "name": "embeddings",
+        "endpoint_type": "llm/v1/embeddings",
+        "model": {
+            "provider": "bedrock",
+            "name": model,
+            "config": {"aws_config": {"aws_region": "us-east-1"}},
+        },
+    }
+    provider = AmazonBedrockProvider(EndpointConfig(**config))
+    mock_client = mock.Mock()
+    # With embedding_types=["float"], Embed v3 and v4 both respond with "embeddings_by_type".
+    mock_client.invoke_model.side_effect = lambda **_: {
+        "body": io.BytesIO(b'{"embeddings": {"float": [[0.1, 0.2], [0.3, 0.4]]}}')
+    }
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = embeddings.RequestPayload(input=["hello", "world"])
+        response = await provider.embeddings(payload)
+
+    mock_client.invoke_model.assert_called_once()
+    assert json.loads(mock_client.invoke_model.call_args.kwargs["body"]) == {
+        "texts": ["hello", "world"],
+        "input_type": "search_document",
+        "embedding_types": ["float"],
+    }
+    result = jsonable_encoder(response)
+    assert [d["embedding"] for d in result["data"]] == [[0.1, 0.2], [0.3, 0.4]]
+    assert result["model"] == model
 
 
 @pytest.mark.asyncio
@@ -936,6 +1253,57 @@ async def test_bedrock_converse_chat_with_tool_call():
     result = jsonable_encoder(response)
     tool_calls = result["choices"][0]["message"]["tool_calls"]
     assert tool_calls[0]["function"]["name"] == "add"
+
+
+_TOOL_PARAMS = {"type": "object", "properties": {"city": {"type": "string"}}}
+
+
+@pytest.mark.parametrize(
+    ("function", "expected_tool_spec"),
+    [
+        (
+            {"name": "get_weather", "parameters": _TOOL_PARAMS},
+            {"name": "get_weather", "inputSchema": {"json": _TOOL_PARAMS}},
+        ),
+        (
+            {"name": "get_time", "description": "Get the time"},
+            {
+                "name": "get_time",
+                "description": "Get the time",
+                "inputSchema": {"json": {"type": "object", "properties": {}}},
+            },
+        ),
+        (
+            {"name": "get_time"},
+            {"name": "get_time", "inputSchema": {"json": {"type": "object", "properties": {}}}},
+        ),
+        (
+            {"name": "get_weather", "description": "Get weather", "parameters": _TOOL_PARAMS},
+            {
+                "name": "get_weather",
+                "description": "Get weather",
+                "inputSchema": {"json": _TOOL_PARAMS},
+            },
+        ),
+    ],
+    ids=["no-description", "no-parameters", "name-only", "all-fields"],
+)
+@pytest.mark.asyncio
+async def test_bedrock_converse_tool_optional_fields(function, expected_tool_spec):
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = chat.RequestPayload(
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[{"type": "function", "function": function}],
+        )
+        await provider.chat(payload)
+
+    mock_client.converse.assert_called_once()
+    call_kwargs = mock_client.converse.call_args.kwargs
+    assert call_kwargs["toolConfig"] == {"tools": [{"toolSpec": expected_tool_spec}]}
 
 
 @pytest.mark.asyncio
@@ -1432,6 +1800,28 @@ def test_bedrock_anthropic_passthrough_token_usage():
     assert usage == {"input_tokens": 10, "output_tokens": 20, "total_tokens": 30}
 
 
+def test_bedrock_anthropic_passthrough_token_usage_with_1h_cache_creation():
+    provider = _make_api_key_provider()
+    result = {
+        "usage": {
+            "input_tokens": 11,
+            "output_tokens": 4,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 5411,
+            "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 5411},
+        },
+    }
+    usage = provider._extract_passthrough_token_usage(PassthroughAction.ANTHROPIC_MESSAGES, result)
+    assert usage == {
+        "input_tokens": 5422,
+        "output_tokens": 4,
+        "total_tokens": 5426,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 5411,
+        "cache_creation_input_tokens_above_1hr": 5411,
+    }
+
+
 @pytest.mark.asyncio
 async def test_bedrock_anthropic_passthrough_rejects_non_anthropic_model():
     provider = _make_api_key_provider("amazon.nova-pro-v1:0")
@@ -1465,3 +1855,326 @@ async def test_bedrock_passthrough_rejects_unsupported_action():
     provider = _make_api_key_provider()
     with pytest.raises(AIGatewayException, match="Unsupported passthrough endpoint"):
         await provider.passthrough(PassthroughAction.OPENAI_CHAT, {"messages": []})
+
+
+# ---- Prompt caching (cachePoint) tests ----
+
+
+def _make_converse_provider_for(model_name: str) -> AmazonBedrockProvider:
+    config = {
+        "name": "chat",
+        "endpoint_type": "llm/v1/chat",
+        "model": {
+            "provider": "bedrock",
+            "name": model_name,
+            "config": {"aws_config": {"aws_region": "us-east-1"}},
+        },
+    }
+    return AmazonBedrockProvider(EndpointConfig(**config))
+
+
+async def _converse_kwargs(payload: dict[str, Any], model_name: str | None = None):
+    provider = _make_converse_provider_for(model_name) if model_name else _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse.return_value = _converse_response()
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(**payload))
+    return mock_client.converse.call_args.kwargs
+
+
+def _cache_control_messages():
+    return [
+        {
+            "role": "system",
+            "content": [
+                {"type": "text", "text": "Rules", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "More rules"},
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Doc part 1"},
+                {
+                    "type": "text",
+                    "text": "Doc part 2",
+                    "cache_control": {"type": "ephemeral", "ttl": "1h"},
+                },
+                {"type": "text", "text": "Question"},
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Answer", "cache_control": {"type": "ephemeral"}}],
+        },
+        {"role": "user", "content": "Follow up"},
+    ]
+
+
+_EXPECTED_CACHED_SYSTEM = [
+    {"text": "Rules"},
+    {"cachePoint": {"type": "default"}},
+    {"text": "More rules"},
+]
+
+_EXPECTED_CACHED_MESSAGES = [
+    {
+        "role": "user",
+        "content": [
+            {"text": "Doc part 1\nDoc part 2"},
+            {"cachePoint": {"type": "default", "ttl": "1h"}},
+            {"text": "Question"},
+        ],
+    },
+    {
+        "role": "assistant",
+        "content": [{"text": "Answer"}, {"cachePoint": {"type": "default"}}],
+    },
+    {"role": "user", "content": [{"text": "Follow up"}]},
+]
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_adds_cache_points_after_marked_parts():
+    kwargs = await _converse_kwargs({"messages": _cache_control_messages()})
+
+    assert kwargs["system"] == _EXPECTED_CACHED_SYSTEM
+    assert kwargs["messages"] == _EXPECTED_CACHED_MESSAGES
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_stream_adds_cache_points_after_marked_parts():
+    provider = _make_converse_provider()
+    mock_client = mock.Mock()
+    mock_client.converse_stream.return_value = _converse_stream_response()
+
+    with mock.patch.object(provider, "get_bedrock_client", return_value=mock_client):
+        payload = chat.RequestPayload(messages=_cache_control_messages(), stream=True)
+        [chunk async for chunk in provider.chat_stream(payload)]
+
+    kwargs = mock_client.converse_stream.call_args.kwargs
+    assert kwargs["system"] == _EXPECTED_CACHED_SYSTEM
+    assert kwargs["messages"] == _EXPECTED_CACHED_MESSAGES
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_with_api_key_adds_cache_points():
+    provider = _make_api_key_provider()
+    mock_client = mock_http_client(MockAsyncResponse(_converse_response()))
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(messages=_cache_control_messages()))
+
+    body = mock_client.post.call_args.kwargs["json"]
+    assert body["system"] == _EXPECTED_CACHED_SYSTEM
+    assert body["messages"] == _EXPECTED_CACHED_MESSAGES
+
+
+@pytest.mark.parametrize(
+    ("cache_control", "expected_cache_point"),
+    [
+        ({"type": "ephemeral"}, {"type": "default"}),
+        # 5 minutes is the default, and models that only support it can reject `ttl`.
+        ({"type": "ephemeral", "ttl": "5m"}, {"type": "default"}),
+        ({"type": "ephemeral", "ttl": "1h"}, {"type": "default", "ttl": "1h"}),
+        # Other values are sent as is, so Bedrock reports the ones it does not support.
+        ({"type": "ephemeral", "ttl": "24h"}, {"type": "default", "ttl": "24h"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_bedrock_converse_cache_point_ttl(cache_control, expected_cache_point):
+    payload = {
+        "messages": [
+            {
+                "role": "system",
+                "content": [{"type": "text", "text": "Rules", "cache_control": cache_control}],
+            },
+            {"role": "user", "content": "Hello"},
+        ]
+    }
+
+    kwargs = await _converse_kwargs(payload)
+
+    assert kwargs["system"] == [{"text": "Rules"}, {"cachePoint": expected_cache_point}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [
+        # Marker on a part that is not the last text part: the cachePoint would land after it.
+        [
+            {"type": "text", "text": "static", "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "dynamic"},
+        ],
+        # Two markers in one tool result: only one cachePoint can follow the result.
+        [
+            {"type": "text", "text": "a", "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "b", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+        ],
+    ],
+)
+async def test_bedrock_converse_rejects_tool_result_markers_it_cannot_place(content):
+    payload = {
+        "messages": [
+            {"role": "user", "content": "add 17 and 25"},
+            {
+                "role": "assistant",
+                "content": "Calling add",
+                "tool_calls": [
+                    {
+                        "id": "tool_abc123",
+                        "type": "function",
+                        "function": {"name": "add", "arguments": '{"a": 17, "b": 25}'},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "tool_abc123", "content": content},
+        ]
+    }
+
+    with pytest.raises(AIGatewayException, match="single cache_control marker") as e:
+        await _converse_kwargs(payload)
+    assert e.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_adds_cache_point_after_marked_tool_result():
+    payload = {
+        "messages": [
+            {"role": "user", "content": "add 17 and 25"},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Calling add", "cache_control": {"type": "ephemeral"}}
+                ],
+                "tool_calls": [
+                    {
+                        "id": "tool_abc123",
+                        "type": "function",
+                        "function": {"name": "add", "arguments": '{"a": 17, "b": 25}'},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tool_abc123",
+                "content": [{"type": "text", "text": "42", "cache_control": {"type": "ephemeral"}}],
+            },
+        ]
+    }
+
+    kwargs = await _converse_kwargs(payload)
+
+    assert kwargs["messages"][1:] == [
+        {
+            "role": "assistant",
+            "content": [
+                {"text": "Calling add"},
+                {"cachePoint": {"type": "default"}},
+                {
+                    "toolUse": {
+                        "toolUseId": "tool_abc123",
+                        "name": "add",
+                        "input": {"a": 17, "b": 25},
+                    }
+                },
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"toolResult": {"toolUseId": "tool_abc123", "content": [{"text": "42"}]}},
+                {"cachePoint": {"type": "default"}},
+            ],
+        },
+    ]
+
+
+def _messages_without_cache_control():
+    return [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": "Rules"}, {"type": "text", "text": "More"}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe"},
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+            ],
+        },
+        {"role": "assistant", "content": "Sure"},
+        {"role": "user", "content": "Thanks"},
+    ]
+
+
+# The Converse request sent for `_messages_without_cache_control()`, as built before prompt
+# caching support: each message is a single text block.
+_EXPECTED_KWARGS_WITHOUT_CACHE_CONTROL = {
+    "modelId": "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "system": [{"text": "Rules\nMore"}],
+    "messages": [
+        {"role": "user", "content": [{"text": "Describe"}]},
+        {"role": "assistant", "content": [{"text": "Sure"}]},
+        {"role": "user", "content": [{"text": "Thanks"}]},
+    ],
+    "inferenceConfig": {"maxTokens": 100},
+}
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_without_cache_control_is_unchanged():
+    kwargs = await _converse_kwargs({
+        "messages": _messages_without_cache_control(),
+        "max_tokens": 100,
+    })
+
+    assert kwargs == _EXPECTED_KWARGS_WITHOUT_CACHE_CONTROL
+
+
+@pytest.mark.asyncio
+async def test_bedrock_converse_ignores_cache_control_on_dropped_image_parts():
+    messages = _messages_without_cache_control()
+    messages[1]["content"][1]["cache_control"] = {"type": "ephemeral"}
+
+    kwargs = await _converse_kwargs({"messages": messages, "max_tokens": 100})
+
+    assert kwargs == _EXPECTED_KWARGS_WITHOUT_CACHE_CONTROL
+
+
+@pytest.mark.parametrize(
+    ("model_name", "keeps_cache_points"),
+    [
+        ("anthropic.claude-sonnet-4-6", True),
+        ("us.anthropic.claude-3-5-sonnet-20241022-v2:0", True),
+        ("amazon.nova-pro-v1:0", True),
+        ("us.amazon.nova-lite-v1:0", True),
+        ("meta.llama3-70b-instruct-v1:0", False),
+        ("amazon.titan-text-express-v1", False),
+        ("arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_bedrock_converse_cache_points_only_for_models_that_support_them(
+    model_name, keeps_cache_points
+):
+    payload = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Doc", "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": "Question"},
+                ],
+            }
+        ]
+    }
+
+    kwargs = await _converse_kwargs(payload, model_name=model_name)
+
+    if keeps_cache_points:
+        expected = [{"text": "Doc"}, {"cachePoint": {"type": "default"}}, {"text": "Question"}]
+    else:
+        expected = [{"text": "Doc\nQuestion"}]
+    assert kwargs["messages"] == [{"role": "user", "content": expected}]

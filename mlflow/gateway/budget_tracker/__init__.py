@@ -6,6 +6,7 @@ The concrete InMemoryBudgetTracker lives in ``budget_tracker.in_memory``.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -23,6 +24,8 @@ from mlflow.environment_variables import (
     MLFLOW_GATEWAY_BUDGET_REFRESH_INTERVAL,
 )
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
+
+_logger = logging.getLogger(__name__)
 
 _EPOCH = datetime.fromtimestamp(0, tz=timezone.utc)
 # Sunday-aligned epoch for WEEKS windows (Dec 28, 1969 is the Sunday before Jan 1, 1970)
@@ -141,7 +144,11 @@ class BudgetTracker(ABC):
         """
 
     @abstractmethod
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self,
+        spend_by_policy: dict[str, float],
+        windows: list[BudgetWindow] | None = None,
+    ) -> list[BudgetWindow]:
         """Set cumulative spend on windows from historical data.
 
         Used to seed newly created windows with spend from trace data
@@ -149,6 +156,9 @@ class BudgetTracker(ABC):
 
         Args:
             spend_by_policy: Dict mapping budget_policy_id to historical spend amount.
+            windows: The windows the spend was calculated for. A policy's spend is skipped
+                when its window has since moved to another period or duration, because
+                the spend then belongs to a window that no longer exists.
 
         Returns:
             List of windows that were newly exceeded (the seeded spend carried them past
@@ -235,14 +245,42 @@ def _compute_window_end(
     elif duration.unit == BudgetDurationUnit.WEEKS:
         return window_start + timedelta(weeks=duration.value)
     elif duration.unit == BudgetDurationUnit.MONTHS:
-        year = window_start.year
-        month = window_start.month + duration.value
-        while month > 12:
-            month -= 12
-            year += 1
-        return datetime(year, month, 1, tzinfo=timezone.utc)
+        months = window_start.month - 1 + duration.value
+        return datetime(window_start.year + months // 12, months % 12 + 1, 1, tzinfo=timezone.utc)
 
     raise ValueError(f"Unknown duration type: {duration.unit}")
+
+
+def is_trackable_duration(duration: BudgetDuration, now: datetime | None = None) -> bool:
+    """Whether windows of this duration can be computed: they have to end by the year 9999."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        _compute_window_end(duration, _compute_window_start(duration, now))
+    except (OverflowError, ValueError):
+        return False
+    return True
+
+
+def _trackable_policies(
+    policies: list[GatewayBudgetPolicy], now: datetime
+) -> list[GatewayBudgetPolicy]:
+    """Drop the policies whose windows can't be computed.
+
+    Computing such a window raises, so a single policy like this would otherwise make every
+    refresh fail and stop budget tracking for all policies.
+    """
+    trackable = []
+    for policy in policies:
+        if is_trackable_duration(policy.duration, now):
+            trackable.append(policy)
+        else:
+            _logger.warning(
+                "Not tracking budget policy %s: a window of %d %s would end after the year 9999.",
+                policy.budget_policy_id,
+                policy.duration.value,
+                policy.duration.unit.value.lower(),
+            )
+    return trackable
 
 
 def _policy_applies(
@@ -269,3 +307,25 @@ def _policy_applies(
         return policy.target_value is not None and policy.target_value == username
     effective_workspace = workspace or DEFAULT_WORKSPACE_NAME
     return policy.workspace == effective_workspace
+
+
+def _current_window(policy: GatewayBudgetPolicy, now: datetime) -> BudgetWindow:
+    """Return the window of ``policy`` that contains ``now``, with no spend."""
+    window_start = _compute_window_start(policy.duration, now)
+    return BudgetWindow(
+        policy=policy,
+        window_start=window_start,
+        window_end=_compute_window_end(policy.duration, window_start),
+    )
+
+
+def _window_as_of(window: BudgetWindow, now: datetime) -> BudgetWindow:
+    """Return the window that is current at ``now``.
+
+    A tracker rolls a stored window forward only when it records a cost or refreshes its
+    policies, so the stored window can have ended already. Its spend belongs to the ended
+    period, so the current window starts with no spend.
+    """
+    if now < window.window_end:
+        return window
+    return _current_window(window.policy, now)

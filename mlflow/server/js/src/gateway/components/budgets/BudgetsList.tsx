@@ -38,7 +38,8 @@ interface BudgetsListProps {
 
 export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) => {
   const { theme } = useDesignSystemTheme();
-  const { formatMessage, formatDate } = useIntl();
+  const intl = useIntl();
+  const { formatMessage, formatDate } = intl;
   const [pageToken, setPageToken] = useState<string | undefined>(undefined);
   const [pageTokenHistory, setPageTokenHistory] = useState<string[]>([]);
 
@@ -230,19 +231,21 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
               <TableCell css={{ flex: 1 }}>
                 <Tooltip
                   componentId="mlflow.gateway.budgets-list.budget-amount-tooltip"
-                  content={formatBudgetAmount(policy.budget_amount, policy.budget_unit, 6)}
+                  content={formatBudgetAmount(intl, policy.budget_amount, policy.budget_unit, 6)}
                 >
                   <span>
-                    <Typography.Text>{formatBudgetAmount(policy.budget_amount, policy.budget_unit)}</Typography.Text>
+                    <Typography.Text>
+                      {formatBudgetAmount(intl, policy.budget_amount, policy.budget_unit)}
+                    </Typography.Text>
                   </span>
                 </Tooltip>
               </TableCell>
               <TableCell css={{ flex: 1 }}>{renderScope(policy)}</TableCell>
               <TableCell css={{ flex: 1 }}>
-                <Typography.Text>{formatDuration(policy.duration.value, policy.duration.unit)}</Typography.Text>
+                <Typography.Text>{formatDuration(intl, policy.duration.value, policy.duration.unit)}</Typography.Text>
               </TableCell>
               <TableCell css={{ flex: 1 }}>
-                <Typography.Text>{formatOnExceeded(policy.budget_action)}</Typography.Text>
+                <Typography.Text>{formatOnExceeded(intl, policy.budget_action)}</Typography.Text>
               </TableCell>
               <TableCell css={{ flex: 1 }}>
                 {window ? (
@@ -281,11 +284,11 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
                     return (
                       <Tooltip
                         componentId="mlflow.gateway.budgets-list.current-spend-tooltip"
-                        content={formatBudgetAmount(window.current_spend, policy.budget_unit, 6)}
+                        content={formatBudgetAmount(intl, window.current_spend, policy.budget_unit, 6)}
                       >
                         <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
                           <Typography.Text color={isBudgetExceeded ? 'error' : undefined}>
-                            {formatBudgetAmount(window.current_spend, policy.budget_unit)}
+                            {formatBudgetAmount(intl, window.current_spend, policy.budget_unit)}
                           </Typography.Text>
                           {isBudgetExceeded && (
                             <Tooltip
@@ -296,8 +299,8 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
                                   description: 'Tooltip shown when current spend exceeds the budget limit',
                                 },
                                 {
-                                  spend: formatBudgetAmount(window.current_spend, policy.budget_unit, 6),
-                                  limit: formatBudgetAmount(policy.budget_amount, policy.budget_unit, 6),
+                                  spend: formatBudgetAmount(intl, window.current_spend, policy.budget_unit, 6),
+                                  limit: formatBudgetAmount(intl, policy.budget_amount, policy.budget_unit, 6),
                                 },
                               )}
                             >

@@ -27,8 +27,8 @@ class _TriageResult:
         scorer_error_trace_ids: Traces whose scorer itself errored. The scorer failed, not
             the trace, so these are excluded from trace-quality classification rather than
             counted as passing.
-        unclassified_trace_ids: Traces a scorer returned no value for, so neither pass nor
-            fail was established.
+        unclassified_trace_ids: Traces for which a scorer returned no value or no readable
+            pass/fail verdict, so neither pass nor fail was established.
         scorer_errors: Trace ID to the scorer's error message, for the traces in
             ``scorer_error_trace_ids``.
 

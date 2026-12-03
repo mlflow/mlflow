@@ -1,3 +1,6 @@
+# Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
+# gh workflow run nightly.yml --ref <branch> -F dry_run=true
+# Dispatches from a PR branch require dry_run=true (the default).
 name: Nightly
 # Scheduled runs use the NIGHTLY_MODEL and NIGHTLY_EFFORT repository variables; manual runs can
 # override them. Manual effort defaults to medium, while scheduled runs use NIGHTLY_EFFORT or the fallback.
@@ -85,7 +88,7 @@ jobs:
             run: |
               if [ -z "$RUN_IDS" ]; then
                 # TODO: Add more nightly workflows.
-                workflow_files=(cross-version-tests.yml test-requirements.yml)
+                workflow_files=(cross-version-tests.yml test-requirements.yml slow-tests.yml)
                 for workflow_file in "${workflow_files[@]}"; do
                   run_id=$(gh api "repos/mlflow/mlflow/actions/workflows/$workflow_file/runs?event=schedule&status=completed&per_page=1" \
                     --jq '.workflow_runs[0] | select(.conclusion | IN("failure", "timed_out", "cancelled", "action_required", "startup_failure")) | .id')
@@ -296,21 +299,7 @@ jobs:
               --disallowed-tools WebSearch \
               --print --verbose --output-format stream-json \
               "/nightly /tmp/nightly-out \"$RUN_IDS\"" \
-            | .claude/scripts/stream.sh "$RUNNER_TEMP/nightly-analysis/stream.jsonl"
-      - name: Reset worktree
-        if: always()
-        run: |
-          git reset --hard "$GITHUB_SHA"
-          git clean -fd
-          status=$(git status --porcelain --untracked-files=all)
-          if [ -n "$status" ]; then
-            printf '%s\n' "$status"
-            exit 1
-          fi
-      - name: Stage analysis
-        run: |
-          srt --settings "$RUNNER_TEMP/nightly-srt.json" -- cat /tmp/nightly-out/analysis.json \
-            > "$RUNNER_TEMP/nightly-analysis/analysis.json"
+            | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl"
       - name: Stop proxies
         if: always()
         run: |
@@ -325,6 +314,28 @@ jobs:
               cat "$RUNNER_TEMP/nightly-$proxy-proxy.log"
             fi
           done
+      - name: Upload agent stream
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-stream-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stream.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Reset worktree
+        if: always()
+        run: |
+          git reset --hard "$GITHUB_SHA"
+          git clean -fd
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
+      - name: Stage analysis
+        run: |
+          srt --settings "$RUNNER_TEMP/nightly-srt.json" -- cat /tmp/nightly-out/analysis.json \
+            > "$RUNNER_TEMP/nightly-analysis/analysis.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         if: always()
@@ -362,7 +373,7 @@ jobs:
             jq . /tmp/nightly-analysis/analysis.json
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         if: github.event_name == 'schedule' || !inputs.dry_run
         with:
