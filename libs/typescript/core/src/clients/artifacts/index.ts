@@ -120,6 +120,23 @@ export function formatNoSpanDataMessage(
 }
 
 /**
+ * The `reason` of {@link formatNoSpanDataMessage}: why the tracking store does not hold a
+ * trace's spans. `error` is the failure of the span ingestion request. Without one, the spans
+ * were not sent, and `unsupported` says whether the server reported that it does not support
+ * span ingestion.
+ */
+export function describeSpanIngestionFailure(
+  failure: { error: string } | { unsupported: boolean },
+): string {
+  if ('error' in failure) {
+    return `the tracking server did not accept the spans: ${failure.error}`;
+  }
+  return failure.unsupported
+    ? 'the tracking server does not support span ingestion'
+    : 'the spans were not sent to the tracking server';
+}
+
+/**
  * Describe a `traces.json` upload failure for a trace whose spans the tracking server stored.
  * The TypeScript SDK reads spans only from the artifact location, so the WAL daemon records
  * the failure once in its log. The sync exporter stays quiet: a client without S3 access is the

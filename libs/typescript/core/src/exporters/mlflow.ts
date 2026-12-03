@@ -23,6 +23,7 @@ import { convertHrTimeToMs, aggregateUsageFromSpans, isRootSpan } from '../core/
 import { getConfig } from '../core/config';
 import { MlflowClient } from '../clients';
 import {
+  describeSpanIngestionFailure,
   formatNoSpanDataMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
@@ -287,7 +288,7 @@ export class MlflowSpanExporter implements SpanExporter {
       if (await this.sendSpansToTrackingStore(traceInfo, trace, () => {})) {
         return;
       }
-      reason = this.spansNotSentReason();
+      reason = describeSpanIngestionFailure({ unsupported: this._spanIngestionUnsupported });
     } catch (err) {
       reason = this.spanIngestionFailureReason(err);
     }
@@ -327,16 +328,10 @@ export class MlflowSpanExporter implements SpanExporter {
     const reason =
       ingestion.status === 'rejected'
         ? this.spanIngestionFailureReason(ingestion.reason)
-        : this.spansNotSentReason();
+        : describeSpanIngestionFailure({ unsupported: this._spanIngestionUnsupported });
     throw new Error(
       formatNoSpanDataMessage(trace.info.traceId, artifactLocation, reason, String(upload.reason)),
     );
-  }
-
-  private spansNotSentReason(): string {
-    return this._spanIngestionUnsupported
-      ? 'the tracking server does not support span ingestion'
-      : 'the spans were not sent to the tracking server';
   }
 
   /**
@@ -347,7 +342,7 @@ export class MlflowSpanExporter implements SpanExporter {
     if (isSpanIngestionUnsupportedError(err)) {
       this._spanIngestionUnsupported = true;
     }
-    return `the tracking server did not accept the spans: ${String(err)}`;
+    return describeSpanIngestionFailure({ error: String(err) });
   }
 
   /**

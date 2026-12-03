@@ -9,6 +9,7 @@ import { createServer, Server, Socket } from 'node:net';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
+  describeSpanIngestionFailure,
   formatNoSpanDataMessage,
   formatTraceDataUploadFailureMessage,
   getS3TraceArtifactLocation,
@@ -426,11 +427,11 @@ async function sendSpansWithoutArtifact(
     if (await trySendOtlpSpans(client, record, () => {})) {
       return;
     }
-    reason = spanIngestionUnsupportedUris.has(record.trackingUri)
-      ? 'the tracking server does not support span ingestion'
-      : 'the spans were not sent to the tracking server';
+    reason = describeSpanIngestionFailure({
+      unsupported: spanIngestionUnsupportedUris.has(record.trackingUri),
+    });
   } catch (err) {
-    reason = `the tracking server did not accept the spans: ${formatError(err)}`;
+    reason = describeSpanIngestionFailure({ error: formatError(err) });
     // Let uploadOne refresh the credentials and retry. Keep the HTTP status it checks, and
     // name both failures so that a retry that fails again still reports the upload error.
     if (err instanceof MlflowHttpError && isAuthRefreshableError(err)) {
