@@ -138,6 +138,8 @@ them and use those PIDs to stop them after any follow-up checks.
 ### Compare against the base
 
 Start with the PR. For a new capability with an explicit expected result, verify it on the PR.
+If the PR check reproduces a suspected regression, run the same input on the base to establish
+whether the behavior changed.
 Repeat a check with the same input on the base when you need to reproduce the bug being fixed,
 determine whether a failure predates the PR, or verify a specific compatibility claim. If a PR
 test fails unexpectedly on a path that exists on both builds, rerun just that case on the base.
