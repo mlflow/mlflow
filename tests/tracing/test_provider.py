@@ -639,6 +639,34 @@ def _set_destination_in_thread(experiment_id: str) -> None:
 
 
 @skip_when_testing_trace_sdk
+def test_context_local_set_destination_restarts_stale_retire_thread(
+    batch_span_processor, monkeypatch
+):
+    # Simulates a forked child, which inherits the parent's stopped retire thread object.
+    stale_thread = threading.Thread(target=lambda: None)
+    stale_thread.start()
+    stale_thread.join()
+    monkeypatch.setattr(base_mlflow, "_retire_thread", stale_thread)
+
+    experiment_id = mlflow.create_experiment("original")
+    other_experiment_id = mlflow.create_experiment("other")
+    set_destination(MlflowExperimentLocation(experiment_id))
+
+    with mlflow.start_span("root"):
+        old_processor = _get_span_processor()
+        _set_destination_in_thread(other_experiment_id)
+        retire_thread = base_mlflow._retire_thread
+        assert retire_thread is not stale_thread
+        assert retire_thread.is_alive()
+
+    retire_thread.join(timeout=10)
+    assert not retire_thread.is_alive()
+    assert old_processor._batch_delegate is None
+    assert old_processor not in _batch_processor_registry
+    assert len(get_traces(experiment_id)) == 1
+
+
+@skip_when_testing_trace_sdk
 def test_set_destination_installs_new_provider_before_retiring_old_one(
     batch_span_processor, monkeypatch
 ):

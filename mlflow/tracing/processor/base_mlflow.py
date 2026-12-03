@@ -201,13 +201,17 @@ def _schedule_retirement(processor: "BaseMlflowSpanProcessor") -> None:
     )
     with _retiring_condition:
         _retiring_processors[processor] = time.monotonic() + wait_secs
-        if _retire_thread is None:
-            _retire_thread = threading.Thread(
+        # A forked child inherits the parent's Thread object but not the thread itself, so
+        # check liveness instead of only None. Assign after start() so a failed start
+        # doesn't leave a thread that never runs.
+        if _retire_thread is None or not _retire_thread.is_alive():
+            thread = threading.Thread(
                 target=_run_retirements,
                 name="MlflowRetireBatchSpanProcessor",
                 daemon=True,
             )
-            _retire_thread.start()
+            thread.start()
+            _retire_thread = thread
         _retiring_condition.notify_all()
 
 
