@@ -47,7 +47,15 @@ def _check_session_dir() -> None:
             f"Refusing to use the Assistant session directory {SESSION_DIR}: it is not a "
             "directory owned by the current user. Remove it and retry."
         )
-    if stat.S_IMODE(st.st_mode) & 0o077:
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o022:
+        # Another account could already have planted files or symlinks in it, which tightening
+        # the mode would not remove.
+        raise PermissionError(
+            f"Refusing to use the Assistant session directory {SESSION_DIR}: it is writable by "
+            "other users. Remove it and retry."
+        )
+    if mode & 0o077:
         SESSION_DIR.chmod(0o700)
 
 
@@ -443,7 +451,7 @@ def reap_stale_sandbox_homes(max_age_seconds: float = _SANDBOX_HOME_MAX_AGE_SECO
     is treated as belonging to a finished session. Best-effort: returns the number removed.
     """
     base = SESSION_DIR / "sandbox-home"
-    if not base.exists() or not _session_dir_is_trusted():
+    if not _session_dir_is_trusted() or not base.exists():
         return 0
     cutoff = time.time() - max_age_seconds
     removed = 0
