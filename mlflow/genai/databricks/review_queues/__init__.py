@@ -1,3 +1,21 @@
+"""
+Review queues on Databricks.
+
+Manage review questions, review queues, and the queues' members and items through the
+Databricks review queue API. Every function takes the ``experiment_id`` explicitly, and they
+require a Databricks tracking URI. For review queues on an MLflow tracking server, see
+:mod:`mlflow.genai.review_queues`.
+
+Review queues replace labeling sessions. :py:func:`migrate_labeling_session` copies a labeling
+session to a review queue. The member functions, :py:func:`add_review_queue_items`,
+:py:func:`sync_review_queue_to_dataset` and :py:func:`delete_review_queue` also accept a
+:py:class:`mlflow.genai.LabelingSession`, and :py:func:`get_review_queue` finds a session by its
+MLflow run, so code written for labeling sessions can use them before its sessions are migrated.
+For the review queue call that replaces each labeling session call, and what works
+differently, see `Moving from Labeling Sessions to Review Queues
+<https://mlflow.org/docs/latest/genai/assessments/labeling-sessions-to-review-queues/>`_.
+"""
+
 from mlflow.genai.databricks.review_queues.api import (
     add_review_queue_items,
     add_review_queue_member,

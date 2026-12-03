@@ -6,10 +6,10 @@ review queue REST API: questions, queues, members, and items are separate resour
 nested under an experiment, and every function takes the ``experiment_id`` explicitly.
 They require a Databricks tracking URI.
 
-The member functions, :py:func:`add_review_queue_items` and :py:func:`delete_review_queue`
-also accept a :py:class:`mlflow.genai.LabelingSession` in place of ``experiment_id`` and
-``queue_id``, and :py:func:`get_review_queue` finds a session by its MLflow run, so code written
-for labeling sessions can use them too.
+The member functions, :py:func:`add_review_queue_items`, :py:func:`sync_review_queue_to_dataset`
+and :py:func:`delete_review_queue` also accept a :py:class:`mlflow.genai.LabelingSession` in
+place of ``experiment_id`` and ``queue_id``, and :py:func:`get_review_queue` finds a session by
+its MLflow run, so code written for labeling sessions can use them too.
 """
 
 import functools
