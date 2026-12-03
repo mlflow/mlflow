@@ -279,7 +279,6 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
-            --disallowed-tools WebSearch \
             --print \
             --verbose \
             --output-format stream-json \

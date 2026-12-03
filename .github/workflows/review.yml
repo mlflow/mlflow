@@ -350,7 +350,6 @@ jobs:
               --session-id "$SESSION_ID" \
               --max-budget-usd 5 \
               --permission-mode auto \
-              --disallowed-tools WebSearch \
               --print \
               --verbose \
               --output-format stream-json \
