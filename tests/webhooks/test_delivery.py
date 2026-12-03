@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from flask import Flask, g
 from urllib3.util.retry import Retry
 
 from mlflow.entities.webhook import Webhook, WebhookAction, WebhookEntity, WebhookEvent
@@ -265,3 +266,46 @@ def test_deliver_webhook_cache_is_workspace_scoped(
         ("team-b", "https://team-b.example.com/hook"),
         ("team-a", "https://team-a.example.com/hook"),
     ]
+
+
+@pytest.mark.parametrize("user", ["alice", None])
+def test_send_webhook_request_user_field(
+    webhook: Webhook,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+    user: str | None,
+) -> None:
+    session = Mock()
+    session.post.return_value = Mock(status_code=200, text="ok")
+
+    with patch("mlflow.webhooks.delivery._validate_webhook_url"):
+        _send_webhook_request(webhook, webhook_payload, webhook_event, session, user=user)
+
+    actual_payload = json.loads(session.post.call_args.kwargs["data"].decode("utf-8"))
+    if user is not None:
+        assert actual_payload["user"] == user
+    else:
+        assert "user" not in actual_payload
+
+
+def test_deliver_webhook_captures_authenticated_request_user(
+    sql_store: SqlAlchemyStore,
+    monkeypatch: pytest.MonkeyPatch,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+) -> None:
+    monkeypatch.setenv(_MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.name, "true")
+    monkeypatch.setattr("mlflow.webhooks.delivery._webhook_cache", None)
+    sql_store.create_webhook(
+        name="user-hook", url="https://example.com/hook", events=[webhook_event]
+    )
+
+    app = Flask(__name__)
+    with patch("mlflow.webhooks.delivery._webhook_delivery_executor") as mock_executor:
+        with app.test_request_context():
+            g.mlflow_authenticated_user = "alice"
+            deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+        deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+
+    submitted_users = [c.args[5] for c in mock_executor.submit.call_args_list]
+    assert submitted_users == ["alice", None]
