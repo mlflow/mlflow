@@ -1,10 +1,13 @@
 import os
+import re
 import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
 import yaml
 
+import mlflow.models
 from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
 from mlflow.models.container import _install_model_dependencies_to_env, _serve_pyfunc
@@ -241,6 +244,39 @@ def test_no_shell_execution(tmp_path):
         assert call_args[1].get("shell") is not True
 
 
+@pytest.mark.parametrize("conda_file", ["conda env.yaml", "conda; touch injected.yaml"])
+def test_conda_env_create_runs_without_shell(monkeypatch, tmp_path, conda_file):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "true")
+    model = mlflow.models.Model(flavors={"python_function": {"env": {"conda": conda_file}}})
+    env_path_dst = os.path.join("/opt/mlflow/", conda_file)
+    with (
+        mock.patch("mlflow.models.container.Model.load", return_value=model) as load,
+        mock.patch("mlflow.models.container.os.path.exists", return_value=False) as exists,
+        mock.patch("mlflow.models.container.os.makedirs") as makedirs,
+        mock.patch("mlflow.models.container.shutil.copy2") as copy2,
+        mock.patch(
+            "mlflow.models.container.Popen", **{"return_value.wait.return_value": 0}
+        ) as popen,
+    ):
+        result = _install_model_dependencies_to_env(str(tmp_path), em.CONDA)
+
+    load.assert_called_once_with(os.path.join(str(tmp_path), "MLmodel"))
+    exists.assert_called_once_with("/opt/mlflow")
+    makedirs.assert_called_once_with("/opt/mlflow")
+    copy2.assert_called_once_with(os.path.join("/opt/ml/model", conda_file), env_path_dst)
+    popen.assert_called_once_with([
+        "conda",
+        "env",
+        "create",
+        "-n",
+        "custom_env",
+        "-f",
+        env_path_dst,
+    ])
+    popen.return_value.wait.assert_called_once_with()
+    assert result == ["source /miniconda/bin/activate custom_env"]
+
+
 def test_build_dependencies_processed(tmp_path):
     model_path = str(tmp_path)
     _create_model_artifact(
@@ -285,6 +321,27 @@ def test_unsupported_env_manager_raises(tmp_path, env_manager):
 
     with pytest.raises(MlflowException, match=r"Building a model container supports one of"):
         _install_model_dependencies_to_env(model_path, env_manager=env_manager)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/ping", True),
+        ("/health", True),
+        ("/version", True),
+        ("/invocations", True),
+        ("/", False),
+        ("/foo", False),
+        ("/metrics", False),
+    ],
+)
+def test_nginx_proxies_scoring_server_endpoints(path, expected):
+    nginx_conf = Path(mlflow.models.__file__).parent.joinpath(
+        "container", "scoring_server", "nginx.conf"
+    )
+    proxied = re.findall(r"location ~ (\S+) \{", nginx_conf.read_text())
+    assert proxied
+    assert any(re.search(pattern, path) for pattern in proxied) is expected
 
 
 @pytest.mark.parametrize(

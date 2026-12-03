@@ -32,7 +32,14 @@ from mlflow.tracing.constant import (
     CostKey as CostKey,
 )
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
-from mlflow.utils.providers import _cost_per_token_from_custom_catalog
+from mlflow.utils.providers import (
+    _cost_from_model_info,
+    _cost_per_token_from_custom_catalog,
+    _get_catalog_entry,
+    _load_bundled_provider,
+    _lookup_model_info,
+)
+from mlflow.utils.providers import cost_per_token as builtin_cost_per_token
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 _logger = logging.getLogger(__name__)
@@ -380,7 +387,11 @@ def calculate_span_cost(span: LiveSpan) -> dict[str, float] | None:
     model_name = span.get_attribute(SpanAttributeKey.MODEL)
     usage = span.get_attribute(SpanAttributeKey.CHAT_USAGE)
     model_provider = span.get_attribute(SpanAttributeKey.MODEL_PROVIDER)
-    return calculate_cost_by_model_and_token_usage(model_name, usage, model_provider)
+    region = span.get_attribute(SpanAttributeKey.MODEL_REGION)
+    region_kwargs = {"model_region": region} if region else {}
+    return calculate_cost_by_model_and_token_usage(
+        model_name, usage, model_provider, **region_kwargs
+    )
 
 
 # Model URI prefixes that are internal routing identifiers (not real model names).
@@ -397,13 +408,20 @@ def _warn_model_catalog_error(uri: str) -> None:
 
 
 def calculate_cost_by_model_and_token_usage(
-    model_name: str | None, usage: dict[str, int] | None, model_provider: str | None = None
+    model_name: str | None,
+    usage: dict[str, int] | None,
+    model_provider: str | None = None,
+    *,
+    model_region: str | None = None,
 ) -> dict[str, float] | None:
     if not model_name or not usage:
         return None
 
     if model_name.startswith(_SKIP_COST_PREFIXES):
         return None
+
+    # OTel attributes can carry non-string provider values. Ignore malformed hints.
+    model_provider = model_provider.lower() if isinstance(model_provider, str) else None
 
     # Databricks endpoint names are priced from the Databricks catalog, even when the span
     # names the upstream provider (e.g. Anthropic autolog calling the Databricks AI Gateway).
@@ -436,6 +454,9 @@ def calculate_cost_by_model_and_token_usage(
     # The 1-hour cache-creation breakdown is only understood by MLflow's builtin cost_per_token;
     # litellm's signature does not accept it, so only pass it to the builtin.
     builtin_cache_kwargs = dict(cache_kwargs)
+    is_regional = isinstance(model_region, str) and model_region.lower() not in ("", "global")
+    if is_regional:
+        builtin_cache_kwargs["vertex_location"] = model_region
     if (above_1hr := usage.get(TokenUsageKey.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR)) is not None:
         builtin_cache_kwargs["cache_creation_input_tokens_above_1hr"] = above_1hr
 
@@ -443,27 +464,32 @@ def calculate_cost_by_model_and_token_usage(
         import litellm
         from litellm import cost_per_token
     except ImportError:
-        from mlflow.utils.providers import cost_per_token
-
+        cost_per_token = builtin_cost_per_token
         litellm = None
         cache_kwargs = builtin_cache_kwargs
 
     result = None
     # litellm doesn't read MLFLOW_MODEL_CATALOG_URI and would otherwise shadow a catalog the user
     # configured (e.g. by reporting unknown ollama models as free), so prices that catalog lists
-    # take precedence. Without litellm, the builtin lookup below already reads it.
-    if litellm is not None and model_provider:
-        try:
-            result = _cost_per_token_from_custom_catalog(
-                model=model_name,
-                provider=model_provider.lower(),
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                **builtin_cache_kwargs,
-            )
-        except Exception:
-            _warn_model_catalog_error(MLFLOW_MODEL_CATALOG_URI.get())
+    # take precedence. Vertex calls also check the historical Gemini catalog before any
+    # other pricing source, even without litellm. Other builtin lookups already read the URI.
+    if model_provider and (litellm is not None or model_provider == "vertex_ai"):
+        providers = ("vertex_ai", "gemini") if model_provider == "vertex_ai" else (model_provider,)
+        for provider in providers:
+            try:
+                result = _cost_per_token_from_custom_catalog(
+                    model=model_name,
+                    provider=provider,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    **builtin_cache_kwargs,
+                )
+            except Exception:
+                _warn_model_catalog_error(MLFLOW_MODEL_CATALOG_URI.get())
+            if result is not None:
+                break
 
+    priced_by_litellm = litellm is not None and result is None
     if litellm is not None:
         original_suppress = getattr(litellm, "suppress_debug_info")
 
@@ -481,7 +507,7 @@ def calculate_cost_by_model_and_token_usage(
                     model=model_name,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
-                    custom_llm_provider=model_provider.lower(),
+                    custom_llm_provider=model_provider,
                     **cache_kwargs,
                 )
             except Exception:
@@ -502,6 +528,35 @@ def calculate_cost_by_model_and_token_usage(
     finally:
         if litellm is not None:
             litellm.suppress_debug_info = original_suppress
+
+    # Keep LiteLLM's tier/modality-aware base price on every version, including versions
+    # without vertex_location. Apply the catalog uplift ourselves, exactly once.
+    if priced_by_litellm and result is not None and is_regional:
+        with suppress(Exception):
+            info = _lookup_model_info(model_name, model_provider or None)
+            multiplier = (info or {}).get("regional_endpoint_uplift_multiplier", 1.0)
+            result = tuple(cost * multiplier for cost in result)
+
+    # Relabeling Vertex Gemini calls must not lose aliases from Gemini's catalog.
+    # Limit this fallback to Vertex and these two bundled catalogs, never a cross-provider
+    # scan. Use the matched entry's multiplier (if any), without applying it a second time.
+    if litellm is not None and result is None and model_provider == "vertex_ai":
+        for provider in ("vertex_ai", "gemini"):
+            if info := _get_catalog_entry(_load_bundled_provider(provider), model_name):
+                with suppress(Exception):
+                    result = _cost_from_model_info(
+                        info,
+                        prompt_tokens,
+                        completion_tokens,
+                        cache_read_input_tokens=cache_kwargs.get("cache_read_input_tokens"),
+                        cache_creation_input_tokens=cache_kwargs.get("cache_creation_input_tokens"),
+                        cache_creation_input_tokens_above_1hr=builtin_cache_kwargs.get(
+                            "cache_creation_input_tokens_above_1hr"
+                        ),
+                        vertex_location=model_region,
+                    )
+                if result is not None:
+                    break
 
     if result is None:
         _logger.debug(f"Failed to calculate cost for model {model_name}")

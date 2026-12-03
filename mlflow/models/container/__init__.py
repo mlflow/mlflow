@@ -156,8 +156,8 @@ def _install_model_dependencies_to_env(model_path, env_manager) -> list[str]:
     shutil.copy2(os.path.join(MODEL_PATH, env), env_path_dst)
 
     if env_manager == em.CONDA:
-        conda_create_model_env = f"conda env create -n custom_env -f {env_path_dst}"
-        if Popen(["bash", "-c", conda_create_model_env]).wait() != 0:
+        conda_create_model_env = ["conda", "env", "create", "-n", "custom_env", "-f", env_path_dst]
+        if Popen(conda_create_model_env).wait() != 0:
             raise Exception("Failed to create model environment.")
         activate_cmd = ["source /miniconda/bin/activate custom_env"]
 

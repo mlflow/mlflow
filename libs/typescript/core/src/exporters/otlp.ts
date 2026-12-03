@@ -3,24 +3,62 @@ import { ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { isDatabricksUri } from '../auth';
 import { MlflowHttpError } from '../clients/utils';
 import { MAX_OTLP_REQUEST_BYTES } from '../core/constants';
+import { isJsonEncodedAttribute } from '../core/entities/span';
 import { withoutRemoteParent } from '../core/utils';
 
-function decodeMlflowSpanAttributes(
-  attributes: OTelReadableSpan['attributes'],
-): Record<string, unknown> {
+/**
+ * Decode JSON-encoded attribute values that hold a primitive (string, number,
+ * boolean, or null). The server JSON-encodes every OTLP attribute value once and
+ * strips that layer again only for strings, objects, and arrays, so an encoded
+ * primitive such as `setOutputs(2)` would otherwise read back as `"2"`. Quoted
+ * strings are decoded for every attribute, but numbers, booleans, and null only
+ * for attributes that MLflow JSON-encoded, so raw OTel string attributes such as
+ * `'12345'` keep their type. Objects and arrays stay JSON strings, as do strings
+ * whose content is itself a JSON string, object, or array (the server would strip
+ * a second layer from those, so `setOutputs('{"a":1}')` would read back as an
+ * object). Integers outside the safe integer range stay strings so they are not
+ * wrapped as int64, and values that are not valid JSON are sent as-is.
+ */
+function decodeMlflowSpanAttributes(span: OTelReadableSpan): Record<string, unknown> {
   const decoded: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(attributes)) {
-    if (typeof value === 'string' && value.startsWith('"')) {
-      try {
-        decoded[key] = JSON.parse(value);
-      } catch {
-        decoded[key] = value;
-      }
-    } else {
-      decoded[key] = value;
-    }
+  for (const [key, value] of Object.entries(span.attributes)) {
+    decoded[key] =
+      typeof value === 'string' && (value.startsWith('"') || isJsonEncodedAttribute(span, key))
+        ? decodePrimitive(value)
+        : value;
   }
   return decoded;
+}
+
+function decodePrimitive(value: string): unknown {
+  if (value.startsWith('{') || value.startsWith('[')) {
+    return value;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return value;
+  }
+  if (typeof parsed === 'string') {
+    return holdsJsonStringObjectOrArray(parsed) ? value : parsed;
+  }
+  // OTLP encodes integers as int64, so integers beyond the safe range would be
+  // silently wrapped. Keep them as strings instead.
+  if (typeof parsed === 'number' && Number.isInteger(parsed) && !Number.isSafeInteger(parsed)) {
+    return value;
+  }
+  return parsed == null || typeof parsed !== 'object' ? parsed : value;
+}
+
+// Mirrors the check in the server's `strip_otlp_double_encoding`.
+function holdsJsonStringObjectOrArray(value: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'string' || (parsed != null && typeof parsed === 'object');
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -29,7 +67,7 @@ function decodeMlflowSpanAttributes(
  * delegated to the original span untouched.
  */
 function spanWithDecodedAttributes(span: OTelReadableSpan): OTelReadableSpan {
-  const decoded = decodeMlflowSpanAttributes(span.attributes);
+  const decoded = decodeMlflowSpanAttributes(span);
   return new Proxy(span, {
     get(target, prop) {
       if (prop === 'attributes') {
@@ -92,7 +130,7 @@ export function serializeSpansToOtlpBytes(
   }
   try {
     const bytes = ProtobufTraceSerializer.serializeRequest(
-      serializable.map((s) => spanWithDecodedAttributes(withoutRemoteParent(s))),
+      serializable.map((s) => withoutRemoteParent(spanWithDecodedAttributes(s))),
     );
     if (!bytes || bytes.length === 0) {
       return undefined;
