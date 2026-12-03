@@ -24,10 +24,11 @@ function traceInfoWithLocation(location: string): TraceInfo {
 /**
  * A stand-in for `@aws-sdk/client-s3` that keeps objects in memory.
  */
-function makeFakeS3Module(sendError?: unknown) {
+function makeFakeS3Module(sendError?: unknown, sendNeverSettles = false) {
   const objects = new Map<string, string>();
   const clientConfigs: unknown[] = [];
   const destroyed: unknown[] = [];
+  const abortSignals: (AbortSignal | undefined)[] = [];
 
   class PutObjectCommand {
     constructor(readonly input: { Bucket: string; Key: string; Body: string }) {}
@@ -49,7 +50,11 @@ function makeFakeS3Module(sendError?: unknown) {
     destroy() {
       destroyed.push(this.input);
     }
-    send(command: PutObjectCommand | GetObjectCommand) {
+    send(command: PutObjectCommand | GetObjectCommand, options?: { abortSignal?: AbortSignal }) {
+      abortSignals.push(options?.abortSignal);
+      if (sendNeverSettles) {
+        return new Promise(() => {});
+      }
       if (sendError !== undefined) {
         return Promise.reject(sendError);
       }
@@ -69,7 +74,7 @@ function makeFakeS3Module(sendError?: unknown) {
   }
 
   const module = { S3Client, PutObjectCommand, GetObjectCommand } as unknown as S3Module;
-  return { module, objects, clientConfigs, destroyed };
+  return { module, objects, clientConfigs, destroyed, abortSignals };
 }
 
 describe('parseS3Uri', () => {
@@ -94,7 +99,6 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     delete process.env.MLFLOW_S3_ENDPOINT_URL;
     delete process.env.AWS_REGION;
     delete process.env.AWS_DEFAULT_REGION;
-    delete process.env.MLFLOW_S3_IGNORE_TLS;
   });
 
   afterEach(() => {
@@ -192,28 +196,30 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     expect(fake.clientConfigs).toEqual([{ followRegionRedirects: true, region: 'ap-south-1' }]);
   });
 
-  it.each(['true', '1'])(
-    'skips TLS certificate verification when MLFLOW_S3_IGNORE_TLS is %s',
-    async (value) => {
-      process.env.AWS_REGION = 'us-east-1';
-      process.env.MLFLOW_S3_IGNORE_TLS = value;
-      const fake = makeFakeS3Module();
+  it('shares one S3 client between concurrent requests', async () => {
+    process.env.AWS_REGION = 'us-east-1';
+    const fake = makeFakeS3Module();
+    const store = new S3ArtifactStore(() => Promise.resolve(fake.module));
 
-      await new S3ArtifactStore(() => Promise.resolve(fake.module)).putText(
-        s3Location,
-        'traces.json',
-        '{}',
-      );
+    await Promise.all([1, 2, 3].map(() => store.putText(s3Location, 'traces.json', '{}')));
 
-      expect(fake.clientConfigs).toEqual([
-        {
-          followRegionRedirects: true,
-          requestHandler: { httpsAgent: { rejectUnauthorized: false } },
-          region: 'us-east-1',
-        },
-      ]);
-    },
-  );
+    expect(fake.clientConfigs).toHaveLength(1);
+  });
+
+  it('aborts a request that exceeds MLFLOW_HTTP_REQUEST_TIMEOUT', async () => {
+    process.env.MLFLOW_HTTP_REQUEST_TIMEOUT = '20';
+    process.env.AWS_REGION = 'us-east-1';
+    const fake = makeFakeS3Module(undefined, true);
+    const store = new S3ArtifactStore(() => Promise.resolve(fake.module));
+
+    await expect(store.putText(s3Location, 'traces.json', '{}')).rejects.toThrow(
+      `Failed to write s3://my-bucket/${traceDataKey}: Request timeout after 20ms`,
+    );
+    await expect(store.getText(s3Location, 'traces.json')).rejects.toThrow(
+      `Failed to read s3://my-bucket/${traceDataKey}: Request timeout after 20ms`,
+    );
+    expect(fake.abortSignals.map((signal) => signal?.aborted)).toEqual([true, true]);
+  });
 
   it('explains how to install @aws-sdk/client-s3 when it is missing', async () => {
     const loadModule = jest
@@ -382,104 +388,5 @@ describe('S3ArtifactStore with the AWS SDK', () => {
       'GET my-bucket.s3.us-east-1.amazonaws.com us-east-1',
       'GET my-bucket.s3.eu-west-1.amazonaws.com eu-west-1',
     ]);
-  });
-
-  it('applies MLFLOW_S3_EXPECTED_BUCKET_OWNER and MLFLOW_S3_UPLOAD_EXTRA_ARGS like Python', async () => {
-    delete process.env.AWS_DEFAULT_REGION;
-    Object.assign(process.env, {
-      MLFLOW_S3_ENDPOINT_URL: 'http://s3.test:4566',
-      AWS_REGION: 'us-east-1',
-      AWS_ACCESS_KEY_ID: 'test',
-      AWS_SECRET_ACCESS_KEY: 'test',
-      MLFLOW_S3_EXPECTED_BUCKET_OWNER: '123456789012',
-      MLFLOW_S3_UPLOAD_EXTRA_ARGS: JSON.stringify({
-        ServerSideEncryption: 'aws:kms',
-        SSEKMSKeyId: 'my-key',
-        RequestPayer: 'requester',
-      }),
-    });
-    const headers: Record<string, Record<string, string | null>> = {};
-    const pick = (request: Request) =>
-      Object.fromEntries(
-        [
-          'x-amz-expected-bucket-owner',
-          'x-amz-server-side-encryption',
-          'x-amz-server-side-encryption-aws-kms-key-id',
-          'x-amz-request-payer',
-        ].map((name) => [name, request.headers.get(name)]),
-      );
-    server.use(
-      http.put('http://s3.test:4566/my-bucket/*', ({ request }) => {
-        headers.put = pick(request);
-        return new HttpResponse(null, { status: 200 });
-      }),
-      http.get('http://s3.test:4566/my-bucket/*', ({ request }) => {
-        headers.get = pick(request);
-        return new HttpResponse('{"spans":[]}', { status: 200 });
-      }),
-    );
-    const store = new S3ArtifactStore(() =>
-      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
-    );
-
-    await store.putText(s3Location, 'traces.json', '{"spans":[]}');
-    await store.getText(s3Location, 'traces.json');
-
-    expect(headers).toEqual({
-      put: {
-        'x-amz-expected-bucket-owner': '123456789012',
-        'x-amz-server-side-encryption': 'aws:kms',
-        'x-amz-server-side-encryption-aws-kms-key-id': 'my-key',
-        'x-amz-request-payer': 'requester',
-      },
-      // Only the encryption-key and requester-pays arguments apply to downloads.
-      get: {
-        'x-amz-expected-bucket-owner': '123456789012',
-        'x-amz-server-side-encryption': null,
-        'x-amz-server-side-encryption-aws-kms-key-id': null,
-        'x-amz-request-payer': 'requester',
-      },
-    });
-  });
-
-  it('keeps MLFLOW_S3_UPLOAD_EXTRA_ARGS from overriding the bucket, key and body', async () => {
-    delete process.env.AWS_DEFAULT_REGION;
-    Object.assign(process.env, {
-      MLFLOW_S3_ENDPOINT_URL: 'http://s3.test:4566',
-      AWS_REGION: 'us-east-1',
-      AWS_ACCESS_KEY_ID: 'test',
-      AWS_SECRET_ACCESS_KEY: 'test',
-      MLFLOW_S3_UPLOAD_EXTRA_ARGS: JSON.stringify({
-        Bucket: 'other-bucket',
-        Key: 'elsewhere/x.json',
-        Body: 'overridden',
-      }),
-    });
-    const objects = new Map<string, string>();
-    server.use(
-      http.put('http://s3.test:4566/*', async ({ request }) => {
-        objects.set(new URL(request.url).pathname, await request.text());
-        return new HttpResponse(null, { status: 200 });
-      }),
-    );
-    const store = new S3ArtifactStore(() =>
-      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
-    );
-
-    await store.putText(s3Location, 'traces.json', '{"spans":[]}');
-
-    expect(Object.fromEntries(objects)).toEqual({ [`/my-bucket/${traceDataKey}`]: '{"spans":[]}' });
-  });
-
-  it('rejects MLFLOW_S3_UPLOAD_EXTRA_ARGS that is not a JSON object', async () => {
-    process.env.AWS_REGION = 'us-east-1';
-    process.env.MLFLOW_S3_UPLOAD_EXTRA_ARGS = '["AES256"]';
-    const store = new S3ArtifactStore(() =>
-      Promise.resolve(jest.requireActual<S3Module>('@aws-sdk/client-s3')),
-    );
-
-    await expect(store.putText(s3Location, 'traces.json', '{}')).rejects.toThrow(
-      'MLFLOW_S3_UPLOAD_EXTRA_ARGS must be a JSON object',
-    );
   });
 });

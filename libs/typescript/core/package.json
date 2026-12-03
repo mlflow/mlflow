@@ -53,7 +53,7 @@
     "ini": "^5.0.0"
   },
   "peerDependencies": {
-    "@aws-sdk/client-s3": "^3.400.0"
+    "@aws-sdk/client-s3": "^3.427.0"
   },
   "peerDependenciesMeta": {
     "@aws-sdk/client-s3": {

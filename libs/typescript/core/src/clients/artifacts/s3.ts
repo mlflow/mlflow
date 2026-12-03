@@ -1,23 +1,34 @@
 import type { S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
+import { getDefaultTimeout } from '../utils';
 
 type S3Module = typeof import('@aws-sdk/client-s3');
 
 /**
+ * Load the optional peer dependency. The `.catch()` sits directly on the `import()` so that
+ * bundlers such as esbuild leave a missing module to fail at runtime, instead of failing the
+ * build of applications that do not use S3.
+ */
+function importS3Module(): Promise<S3Module> {
+  return import('@aws-sdk/client-s3').catch((error: unknown) => {
+    throw error;
+  });
+}
+
+/**
  * Reads and writes files under `s3://` artifact locations with the AWS SDK for JavaScript.
  *
- * Equivalent to Python's `S3ArtifactRepository`: credentials and region come from the AWS SDK
- * default provider chain (plus `AWS_DEFAULT_REGION`, which boto3 reads),
- * `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible storage, and
- * `MLFLOW_S3_IGNORE_TLS` disables certificate verification, and
- * `MLFLOW_S3_EXPECTED_BUCKET_OWNER` and `MLFLOW_S3_UPLOAD_EXTRA_ARGS` apply to requests.
+ * Follows Python's `S3ArtifactRepository`: credentials and region come from the AWS SDK
+ * default provider chain (plus `AWS_DEFAULT_REGION`, which boto3 reads), and
+ * `MLFLOW_S3_ENDPOINT_URL` points the client at S3-compatible storage. The other
+ * `MLFLOW_S3_*` options of the Python SDK are not supported.
  * `@aws-sdk/client-s3` is an optional peer dependency that is loaded on first use.
  */
 export class S3ArtifactStore {
   private readonly loadModule: () => Promise<S3Module>;
   private modulePromise: Promise<S3Module> | undefined;
-  private readonly clients = new Map<string, S3Client>();
+  private readonly clients = new Map<string, Promise<S3Client>>();
 
-  constructor(loadModule: () => Promise<S3Module> = () => import('@aws-sdk/client-s3')) {
+  constructor(loadModule: () => Promise<S3Module> = importS3Module) {
     this.loadModule = loadModule;
   }
 
@@ -25,28 +36,22 @@ export class S3ArtifactStore {
     const { s3, client } = await this.getClient();
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
     const command = new s3.PutObjectCommand({
-      ContentType: 'application/json',
-      ...getBucketOwnerParams(),
-      ...getUploadExtraArgs(),
-      // After the extra arguments so that they cannot redirect the upload.
       Bucket: bucket,
       Key: key,
       Body: body,
+      ContentType: 'application/json',
     });
-    await withS3ErrorContext('write', bucket, key, () => client.send(command));
+    await withS3ErrorContext('write', bucket, key, (abortSignal) =>
+      client.send(command, { abortSignal }),
+    );
   }
 
   async getText(artifactUri: string, fileName: string): Promise<string> {
     const { s3, client } = await this.getClient();
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
-    const command = new s3.GetObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      ...getDownloadExtraArgs(),
-      ...getBucketOwnerParams(),
-    });
-    return await withS3ErrorContext('read', bucket, key, async () => {
-      const response = await client.send(command);
+    const command = new s3.GetObjectCommand({ Bucket: bucket, Key: key });
+    return await withS3ErrorContext('read', bucket, key, async (abortSignal) => {
+      const response = await client.send(command, { abortSignal });
       if (!response.Body) {
         throw new Error('the object has no body');
       }
@@ -57,16 +62,15 @@ export class S3ArtifactStore {
   private async getClient(): Promise<{ s3: S3Module; client: S3Client }> {
     const s3 = await this.getModule();
     const endpoint = process.env.MLFLOW_S3_ENDPOINT_URL || undefined;
-    const ignoreTls = ['true', '1'].includes(
-      process.env.MLFLOW_S3_IGNORE_TLS?.trim().toLowerCase() ?? '',
-    );
-    const cacheKey = `${ignoreTls}:${endpoint ?? ''}`;
+    const cacheKey = endpoint ?? '';
+    // Cache the pending client so that concurrent requests share one connection pool.
     let client = this.clients.get(cacheKey);
     if (!client) {
-      client = await createClient(s3, endpoint, ignoreTls);
+      client = createClient(s3, endpoint);
       this.clients.set(cacheKey, client);
+      client.catch(() => this.clients.delete(cacheKey));
     }
-    return { s3, client };
+    return { s3, client: await client };
   }
 
   private getModule(): Promise<S3Module> {
@@ -86,19 +90,34 @@ export class S3ArtifactStore {
  * Run an S3 request and name the object and the cause in its error. Errors from the AWS SDK
  * can have an empty message, e.g. the `AggregateError` that Node raises when every address of
  * a host such as `localhost` refuses the connection.
+ *
+ * The request, including the AWS SDK's retries, is aborted after the timeout of the SDK's
+ * other HTTP calls (`MLFLOW_HTTP_REQUEST_TIMEOUT`). The AWS SDK sets no timeout by default,
+ * so an unresponsive endpoint would otherwise block the export.
  */
 async function withS3ErrorContext<T>(
   operation: 'read' | 'write',
   bucket: string,
   key: string,
-  request: () => Promise<T>,
+  request: (abortSignal: AbortSignal) => Promise<T>,
 ): Promise<T> {
+  const timeoutMs = getDefaultTimeout();
+  const controller = new AbortController();
+  let timeoutId: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error(`Request timeout after ${timeoutMs}ms`));
+      controller.abort();
+    }, timeoutMs);
+  });
   try {
-    return await request();
+    return await Promise.race([request(controller.signal), timeout]);
   } catch (error) {
     throw new Error(`Failed to ${operation} s3://${bucket}/${key}: ${describeError(error)}`, {
       cause: error,
     });
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -113,67 +132,13 @@ function describeError(error: unknown): string {
   return String(error);
 }
 
-function getBucketOwnerParams(): { ExpectedBucketOwner?: string } {
-  const owner = process.env.MLFLOW_S3_EXPECTED_BUCKET_OWNER;
-  return owner ? { ExpectedBucketOwner: owner } : {};
-}
-
-/**
- * Parse `MLFLOW_S3_UPLOAD_EXTRA_ARGS`, a JSON object of PutObject parameters such as
- * `{"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": "..."}`, as Python's
- * `S3ArtifactRepository` does. boto3's `ExtraArgs` and the AWS SDK for JavaScript share the
- * PutObject parameter names.
- */
-function getUploadExtraArgs(): Record<string, unknown> {
-  const raw = process.env.MLFLOW_S3_UPLOAD_EXTRA_ARGS;
-  if (!raw) {
-    return {};
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(
-      `MLFLOW_S3_UPLOAD_EXTRA_ARGS must be a JSON object: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('MLFLOW_S3_UPLOAD_EXTRA_ARGS must be a JSON object');
-  }
-  return parsed as Record<string, unknown>;
-}
-
-// The upload arguments that GetObject also needs, matching Python's `S3ArtifactRepository`.
-const DOWNLOAD_EXTRA_ARG_NAMES = [
-  'SSECustomerAlgorithm',
-  'SSECustomerKey',
-  'SSECustomerKeyMD5',
-  'RequestPayer',
-];
-
-function getDownloadExtraArgs(): Record<string, unknown> {
-  const uploadArgs = getUploadExtraArgs();
-  return Object.fromEntries(
-    DOWNLOAD_EXTRA_ARG_NAMES.filter((name) => name in uploadArgs).map((name) => [
-      name,
-      uploadArgs[name],
-    ]),
-  );
-}
-
-async function createClient(
-  s3: S3Module,
-  endpoint: string | undefined,
-  ignoreTls: boolean,
-): Promise<S3Client> {
+async function createClient(s3: S3Module, endpoint: string | undefined): Promise<S3Client> {
   // Like boto3 with a custom `endpoint_url`, address buckets by path so that
   // S3-compatible stores (MinIO, LocalStack, ...) work without wildcard DNS.
   const config: S3ClientConfig = {
     // Like boto3, retry against the bucket's region when S3 answers with a 301 redirect.
     followRegionRedirects: true,
     ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
-    // Like Python's `verify=False`, skip certificate verification, e.g. for self-signed MinIO.
-    ...(ignoreTls ? { requestHandler: { httpsAgent: { rejectUnauthorized: false } } } : {}),
   };
   // The AWS SDK for JavaScript reads `AWS_REGION` but, unlike boto3, not `AWS_DEFAULT_REGION`.
   const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
