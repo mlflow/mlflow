@@ -43,6 +43,7 @@ from mlflow.tracing.provider import (
     _IsolatedRandomIdGenerator,
     detach_span_from_context,
     is_tracing_enabled,
+    set_destination,
     start_span_in_context,
     trace_disabled,
 )
@@ -510,6 +511,37 @@ def test_disable_enable_no_data_loss_on_retire(batch_span_processor):
     mlflow.tracing.disable()
     mlflow.tracing.enable()
     assert len(get_traces()) == 1
+
+
+@skip_when_testing_trace_sdk
+def test_context_local_set_destination_preserves_open_spans_on_other_threads(
+    batch_span_processor,
+):
+    experiment_id = mlflow.create_experiment("original")
+    other_experiment_id = mlflow.create_experiment("other")
+    set_destination(MlflowExperimentLocation(experiment_id))
+
+    with mlflow.start_span("root"):
+        with mlflow.start_span("child"):
+            old_processor = _get_span_processor()
+            thread = threading.Thread(
+                name="test-set-destination-context-local",
+                target=set_destination,
+                args=(MlflowExperimentLocation(other_experiment_id),),
+                kwargs={"context_local": True},
+            )
+            thread.start()
+            thread.join()
+            assert _get_span_processor() is not old_processor
+            # Retirement is deferred while spans started on the old processor are open.
+            assert old_processor._batch_delegate is not None
+
+    # The old processor is retired once its last open span ends, so it doesn't leak.
+    assert old_processor._batch_delegate is None
+
+    traces = get_traces(experiment_id)
+    assert len(traces) == 1
+    assert len(traces[0].data.spans) == 2
 
 
 def test_nested_trace_disabled_restores_tracing(batch_span_processor):

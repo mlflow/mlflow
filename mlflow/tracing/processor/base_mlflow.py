@@ -136,6 +136,13 @@ def retire_batch_processor(processor: "BaseMlflowSpanProcessor") -> None:
     """
     if processor._batch_delegate is None:
         return
+    with processor._pending_on_end_condition:
+        # Spans started on this processor stay bound to it after the provider is replaced, so
+        # shutting down now would drop them when they end. Defer until the last one ends.
+        if processor._open_span_count > 0:
+            processor._retire_when_idle = True
+            return
+        processor._retire_when_idle = False
     # Wait for in-flight on_end calls so their spans reach the queue before the
     # flush, mirroring flush_all_batch_processors().
     with processor._pending_on_end_condition:
@@ -204,6 +211,10 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
         # span is in the BSP queue before the flush starts.
         self._pending_on_end_count = 0
         self._pending_on_end_condition = threading.Condition(threading.Lock())
+        # Spans started but not yet ended on this processor, guarded by the condition above.
+        # retire_batch_processor() defers shutdown while this is non-zero.
+        self._open_span_count = 0
+        self._retire_when_idle = False
 
     def on_start(self, span: OTelSpan, parent_context: Context | None = None):
         """
@@ -216,6 +227,8 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
                 is obtained from the global context, it won't be passed here so we should not rely
                 on it.
         """
+        with self._pending_on_end_condition:
+            self._open_span_count += 1
         trace_id = self._trace_manager.get_mlflow_trace_id_from_otel_id(span.context.trace_id)
 
         if not trace_id and span.parent is not None:
@@ -250,8 +263,12 @@ class BaseMlflowSpanProcessor(OtelMetricsMixin, SimpleSpanProcessor):
         finally:
             with self._pending_on_end_condition:
                 self._pending_on_end_count -= 1
+                self._open_span_count = max(self._open_span_count - 1, 0)
                 if self._pending_on_end_count == 0:
                     self._pending_on_end_condition.notify_all()
+                retire = self._retire_when_idle and self._open_span_count == 0
+            if retire:
+                retire_batch_processor(self)
 
     def _on_end_impl(self, span: OTelReadableSpan) -> None:
         if self._export_metrics:
