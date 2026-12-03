@@ -13,6 +13,7 @@ import mlflow.utils.autologging_utils
 from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -311,6 +312,7 @@ def log_explainer(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log an SHAP explainer as an MLflow artifact for the current run.
@@ -356,6 +358,7 @@ def log_explainer(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
     """
 
     return Model.log(
@@ -378,6 +381,7 @@ def log_explainer(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
     )
 
 
@@ -394,6 +398,7 @@ def save_explainer(
     pip_requirements=None,
     extra_pip_requirements=None,
     metadata=None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Save a SHAP explainer to a path on the local file system. Produces an MLflow Model
@@ -433,7 +438,9 @@ def save_explainer(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
+        inference: {{ inference }}
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import shap
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)

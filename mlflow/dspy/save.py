@@ -23,6 +23,7 @@ from mlflow.models import (
     infer_pip_requirements,
 )
 from mlflow.models.dependencies_schemas import _get_dependencies_schemas
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.rag_signatures import SIGNATURE_FOR_LLM_INFERENCE_TASK
 from mlflow.models.resources import Resource, _ResourceBuilder
@@ -94,6 +95,7 @@ def save_model(
     metadata: dict[str, Any] | None = None,
     resources: str | Path | list[Resource] | None = None,
     use_dspy_model_save: bool = False,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Save a Dspy model.
@@ -121,8 +123,10 @@ def save_model(
             resources required to serve the model.
         use_dspy_model_save: Whether to save the Dspy model by dspy builtin `dspy.Module.save`
             method.
+        inference: {{ inference }}
     """
 
+    mlflow_model = _set_inference(mlflow_model, inference)
     import dspy
 
     from mlflow.transformers.llm_inference_utils import (
@@ -328,6 +332,7 @@ def log_model(
     step: int = 0,
     model_id: str | None = None,
     use_dspy_model_save: bool = False,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Dspy model along with metadata to MLflow.
@@ -368,6 +373,7 @@ def log_model(
         model_id: {{ model_id }}
         use_dspy_model_save: Whether to save the Dspy model by dspy builtin `dspy.Module.save`
             method.
+        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -434,4 +440,5 @@ def log_model(
         step=step,
         model_id=model_id,
         use_dspy_model_save=use_dspy_model_save,
+        inference=inference,
     )

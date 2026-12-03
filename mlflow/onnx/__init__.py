@@ -22,6 +22,7 @@ import mlflow.tracking
 from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -104,6 +105,7 @@ def save_model(
     metadata=None,
     save_as_external_data=True,
     extra_files=None,
+    inference: dict[str, Any] | None = None,
     **kwargs,  # pylint: disable=unused-argument
 ):
     """
@@ -154,8 +156,10 @@ def save_model(
         metadata: {{ metadata }}
         save_as_external_data: Save tensors to external file(s).
         extra_files: {{ extra_files }}
+        inference: {{ inference }}
         kwargs: {{ kwargs }}
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import onnx
 
     if onnx_execution_providers is None:
@@ -533,6 +537,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -594,6 +599,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     Returns:
@@ -624,4 +630,5 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )
