@@ -6,8 +6,8 @@ from clint.rules.base import Rule
 class MultiAssign(Rule):
     def _message(self) -> str:
         return (
-            "Avoid multiple assignment (e.g., `x, y = func()`). Use separate assignments "
-            "instead for better readability and easier debugging."
+            "Avoid multiple assignment (e.g., `x, y = func1(), func2()`). Use separate "
+            "assignments instead for better readability and easier debugging."
         )
 
     @staticmethod
