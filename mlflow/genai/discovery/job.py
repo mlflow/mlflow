@@ -37,6 +37,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
 from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
+from mlflow.utils.validation import _validate_gateway_region_keys
 
 _logger = logging.getLogger(__name__)
 
@@ -48,15 +49,18 @@ _INHERITED_CREDENTIAL_ENV_VARS = {
     "anthropic": ["ANTHROPIC_AUTH_TOKEN"],
     # LiteLLM reads ``AZURE_OPENAI_API_KEY`` ahead of ``AZURE_API_KEY``, and falls back to
     # ``AZURE_AD_TOKEN`` when no key is set. When LiteLLM passes no credential at all, the OpenAI
-    # SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``. LiteLLM also builds a username/password
-    # Entra token provider from ``AZURE_USERNAME`` and ``AZURE_PASSWORD`` even when ``api_key`` is
-    # set, which makes the OpenAI SDK send a server Entra bearer token to the secret's host.
+    # SDK's Azure client reads ``AZURE_OPENAI_AD_TOKEN``, and it also sends ``OPENAI_ORG_ID`` and
+    # ``OPENAI_PROJECT_ID`` as headers. LiteLLM also builds a username/password Entra token
+    # provider from ``AZURE_USERNAME`` and ``AZURE_PASSWORD`` even when ``api_key`` is set, which
+    # makes the OpenAI SDK send a server Entra bearer token to the secret's host.
     "azure": [
         "AZURE_OPENAI_API_KEY",
         "AZURE_AD_TOKEN",
         "AZURE_OPENAI_AD_TOKEN",
         "AZURE_USERNAME",
         "AZURE_PASSWORD",
+        "OPENAI_ORG_ID",
+        "OPENAI_PROJECT_ID",
     ],
     # botocore reads ``AWS_SECURITY_TOKEN`` ahead of ``AWS_SESSION_TOKEN``, and LiteLLM prefers
     # ``AWS_BEARER_TOKEN_BEDROCK`` over SigV4 keys. LiteLLM also tries web identity, role
@@ -152,6 +156,15 @@ def _fetch_provider_credentials(
     credential_env_vars = provider_credential_env_vars(provider_name) or []
     required_env_vars = credential_env_vars
     if provider_name == "bedrock":
+        aws_region = _non_empty_str(secret_dict, "aws_region_name")
+        if aws_region is not None:
+            # LiteLLM interpolates AWS_REGION_NAME into the Bedrock endpoint hostname, so enforce
+            # the same bare-region format as gateway secret creation for pre-existing secrets too.
+            _validate_gateway_region_keys(
+                {"aws_region_name": aws_region},
+                "secret",
+                show_value="aws_region_name" in auth_config,
+            )
         auth_mode = _bedrock_auth_mode(secret_dict)
         if auth_mode in _BEDROCK_AMBIENT_AUTH_MODES:
             # The user chose the server's own AWS identity, so it is left in place.
@@ -180,7 +193,7 @@ def _fetch_provider_credentials(
                 credentials["AWS_BEARER_TOKEN_BEDROCK"] = api_key
             # The server's access keys are still removed below, with the other AWS variables.
             required_env_vars = ["AWS_BEARER_TOKEN_BEDROCK"]
-        if aws_region := _non_empty_str(secret_dict, "aws_region_name"):
+        if aws_region is not None:
             credentials["AWS_REGION_NAME"] = aws_region
     # Refused here rather than in the job so the request, or the scheduled occurrence, fails
     # instead of starting a run that can only fail. Checking at use also covers secrets saved

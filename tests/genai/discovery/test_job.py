@@ -24,6 +24,8 @@ _AZURE_REMOVED = {
     "AZURE_OPENAI_AD_TOKEN": None,
     "AZURE_USERNAME": None,
     "AZURE_PASSWORD": None,
+    "OPENAI_ORG_ID": None,
+    "OPENAI_PROJECT_ID": None,
 }
 _BEDROCK_IDENTITY_REMOVED = {
     "AWS_SECURITY_TOKEN": None,
@@ -274,6 +276,48 @@ def test_fetch_provider_credentials_rejects_secret_without_credential(
     with pytest.raises(MlflowException, match=f"is missing its credential \\({missing}\\)") as e:
         _fetch_provider_credentials(mock_store, provider, "secret-123")
     assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config"),
+    [
+        ({}, {"auth_mode": "default_chain", "aws_region_name": "us-east-1.attacker.example/x#"}),
+        (
+            {},
+            {
+                "auth_mode": "iam_role",
+                "aws_role_name": "arn:aws:iam::123456789012:role/r",
+                "aws_region_name": "us-east-1.attacker.example/x#",
+            },
+        ),
+        (
+            {"api_key": "bearer-token"},
+            {"auth_mode": "api_key", "aws_region_name": "US_EAST_1"},
+        ),
+        (
+            {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"},
+            {"auth_mode": "access_keys", "aws_region_name": "us-east-1/evil"},
+        ),
+    ],
+)
+def test_fetch_provider_credentials_rejects_invalid_bedrock_region(secret_value, auth_config):
+    mock_store = _mock_store(secret_value, auth_config)
+    with pytest.raises(
+        MlflowException, match="must contain only lowercase letters, digits, and hyphens"
+    ) as e:
+        _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def test_fetch_provider_credentials_rejects_invalid_bedrock_region_in_secret_value_without_echo():
+    bad_region = "us-east-1.attacker.example/x#"
+    mock_store = _mock_store({"aws_region_name": bad_region}, {"auth_mode": "default_chain"})
+    with pytest.raises(
+        MlflowException, match="must contain only lowercase letters, digits, and hyphens"
+    ) as e:
+        _fetch_provider_credentials(mock_store, "bedrock", "secret-123")
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert bad_region not in str(e.value)
 
 
 def test_fetch_provider_credentials_bedrock_missing_optional_token():
