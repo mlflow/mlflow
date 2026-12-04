@@ -64,6 +64,12 @@ class AgentPluginVersion:
                 not isinstance(name, str) for name in mcp_servers
             ):
                 raise TypeError("mcp_servers must be a dictionary with string keys")
+            endpoints = {}
+            for name, endpoint in mcp_servers.items():
+                match endpoint:
+                    case {"endpoint_id": endpoint_id}:
+                        endpoint = endpoint | {"id": endpoint_id}
+                endpoints[name] = MCPAccessEndpoint.from_dict(endpoint)
             plugin_json = data["plugin_json"]
             if not isinstance(plugin_json, dict):
                 raise TypeError("plugin_json must be a dictionary")
@@ -82,10 +88,7 @@ class AgentPluginVersion:
                 status=SkillStatus(data["status"]) if data.get("status") else SkillStatus.ACTIVE,
                 tags=data.get("tags") or {},
                 skills=skills,
-                mcp_servers={
-                    name: MCPAccessEndpoint.from_dict(endpoint)
-                    for name, endpoint in mcp_servers.items()
-                },
+                mcp_servers=endpoints,
                 aliases=data.get("aliases") or [],
                 workspace=data.get("workspace"),
                 created_by=data.get("created_by"),

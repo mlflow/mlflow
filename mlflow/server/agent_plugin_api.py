@@ -51,7 +51,7 @@ class MemberSkillDefinition(BaseModel):
 class MCPAccessEndpointPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str | None = None
+    endpoint_id: str | None = None
     server_name: str | None = None
     server_version: str | None = None
     server_alias: str | None = None
@@ -61,15 +61,17 @@ class MCPAccessEndpointPayload(BaseModel):
 
     @model_validator(mode="after")
     def validate_form(self):
-        if self.id is not None:
-            if not self.id or self.model_fields_set != {"id"}:
-                raise ValueError("An existing endpoint reference must contain only a nonempty id.")
+        if self.endpoint_id is not None:
+            if not self.endpoint_id or self.model_fields_set != {"endpoint_id"}:
+                raise ValueError(
+                    "An existing endpoint reference must contain only a nonempty endpoint_id."
+                )
         elif self.client_config is None and self.url is None:
             raise ValueError("A new endpoint requires client_config or a remote URL.")
         return self
 
     def to_entity(self) -> MCPAccessEndpoint:
-        return MCPAccessEndpoint(**self.model_dump())
+        return MCPAccessEndpoint(id=self.endpoint_id, **self.model_dump(exclude={"endpoint_id"}))
 
 
 class ImportRegisterRequest(BaseModel):
@@ -89,7 +91,7 @@ class ImportRegisterRequest(BaseModel):
 
 
 class MCPAccessEndpointReference(BaseModel):
-    id: str
+    endpoint_id: str
 
 
 class AgentPluginVersionResponse(BaseModel):
@@ -141,7 +143,7 @@ class AgentPluginVersionResponse(BaseModel):
             subpath=subpath,
             status=str(entity.status),
             mcp_servers={
-                key: MCPAccessEndpointReference(id=value.id)
+                key: MCPAccessEndpointReference(endpoint_id=value.id)
                 for key, value in entity.mcp_servers.items()
             },
         )

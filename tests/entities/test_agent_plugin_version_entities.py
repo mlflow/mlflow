@@ -128,17 +128,20 @@ def test_agent_plugin_version_invalid_status_reason():
 
 
 @pytest.mark.parametrize("skills", [[], ["skills:/review/1"]])
-def test_agent_plugin_version_mcp_references_roundtrip(skills):
+@pytest.mark.parametrize("id_field", ["id", "endpoint_id"])
+def test_agent_plugin_version_mcp_references_roundtrip(skills, id_field):
+    reference = {id_field: "ae-missing"}
     version = AgentPluginVersion.from_dict({
         "name": "plugin",
         "version": "1.0.0",
         "plugin_json": {"version": "1.0.0"},
         "skills": skills,
-        "mcp_servers": {"search": {"id": "ae-missing"}},
+        "mcp_servers": {"search": reference},
     })
     assert version.skills == skills
     assert version.mcp_servers == {"search": MCPAccessEndpoint(id="ae-missing")}
     assert AgentPluginVersion.from_dict(asdict(version)) == version
+    assert reference == {id_field: "ae-missing"}
 
 
 @pytest.mark.parametrize("fields", [{}, {"skills": None, "mcp_servers": None}])

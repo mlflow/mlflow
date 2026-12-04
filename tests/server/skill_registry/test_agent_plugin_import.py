@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 from werkzeug.serving import make_server
 
+from mlflow.entities.agent_plugin_version import AgentPluginVersion
 from mlflow.entities.skill_version import SkillVersion
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.exceptions import MlflowException
@@ -211,7 +212,11 @@ def test_remote_import_returns_complete_entities_without_fetching(
     plugin = data["plugin_version"]
     assert plugin["version"] == "1.0.0"
     assert plugin["skills"] == ["skills:/reviewer/1"]
-    assert set(plugin["mcp_servers"]["reviewer"]) == {"id"}
+    assert set(plugin["mcp_servers"]["reviewer"]) == {"endpoint_id"}
+    assert (
+        AgentPluginVersion.from_dict(plugin).mcp_servers["reviewer"].id
+        == (plugin["mcp_servers"]["reviewer"]["endpoint_id"])
+    )
     skill = data["member_skill_versions"][0]
     assert skill["name"] == "reviewer"
     assert skill["source_type"] == source_type
@@ -249,10 +254,11 @@ def test_upload_stores_one_package_and_derives_member_sources(client, store, art
         {"plugin_json": {**MANIFEST, "name": 123}},
         {"member_skills": [{**MEMBER, "source": "https://example.com/other.git"}]},
         {"member_skills": [{**MEMBER, "subpath": "../outside"}]},
-        {"mcp_servers": {"bad": {"id": "endpoint", "client_config": {}}}},
-        {"mcp_servers": {"bad": {"id": "endpoint", "server_name": None}}},
-        {"mcp_servers": {"bad": {"endpoint_id": "endpoint"}}},
-        {"mcp_servers": {"bad": {"id": ""}}},
+        {"mcp_servers": {"bad": {"endpoint_id": "endpoint", "client_config": {}}}},
+        {"mcp_servers": {"bad": {"endpoint_id": "endpoint", "server_name": None}}},
+        {"mcp_servers": {"bad": {"id": "endpoint"}}},
+        {"mcp_servers": {"bad": {"endpoint_id": ""}}},
+        {"mcp_servers": {"bad": {"endpoint_id": "endpoint", "id": "endpoint"}}},
         {
             "mcp_servers": {
                 "bad": {
@@ -382,6 +388,74 @@ def test_schema_less_manifest_allows_consistent_or_synthesized_identity(
     assert response.json()["plugin_version"]["version"] == "1.0.0"
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [
+        None,
+        "https://other-tool.example/plugin.schema.json",
+        "https://agent-plugins.org.example.com/schemas/1.0.0/plugin.schema.json",
+        "https://agent-plugins.org/schemas/1.0.0/other.schema.json",
+    ],
+)
+def test_unrelated_root_manifest_does_not_override_adapter(import_stored_package, schema):
+    files = {path: content for path, content in FILES.items() if path != "plugin.json"}
+    files[".claude-plugin/plugin.json"] = json.dumps({"name": "plugin", "version": "1"}).encode()
+    if schema is not None:
+        files["plugin.json"] = json.dumps({
+            "$schema": schema,
+            "name": "other-tool-plugin",
+            "version": "9.9.9",
+        }).encode()
+    response = import_stored_package(files=files)
+    assert response.status_code == 200
+    assert response.json()["plugin_version"]["plugin_json"] == MANIFEST | {"version": "1.0.0"}
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "v1.1.0", "99.0.0"])
+def test_root_agent_plugin_manifest_accepts_newer_schema(import_stored_package, schema_version):
+    manifest = MANIFEST | {
+        "$schema": f"https://agent-plugins.org/schemas/{schema_version}/plugin.schema.json"
+    }
+    response = import_stored_package(
+        metadata=METADATA | {"plugin_json": manifest},
+        files=FILES | {"plugin.json": json.dumps(manifest).encode()},
+    )
+    assert response.status_code == 200
+    assert response.json()["plugin_version"]["plugin_json"] == manifest | {"version": "1.0.0"}
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "99.0.0"])
+@pytest.mark.parametrize("changes", [{"name": "other"}, {"version": "9.9.9"}, {"name": None}])
+def test_invalid_agent_plugin_manifest_cannot_fall_back_to_adapter(
+    import_stored_package, store, schema_version, changes
+):
+    manifest = MANIFEST | {
+        "$schema": f"https://agent-plugins.org/schemas/{schema_version}/plugin.schema.json"
+    }
+    response = import_stored_package(
+        metadata=METADATA | {"plugin_json": manifest},
+        files=FILES
+        | {
+            "plugin.json": json.dumps(manifest | changes).encode(),
+            ".claude-plugin/plugin.json": json.dumps({"name": "plugin", "version": "1"}).encode(),
+        },
+    )
+    assert response.status_code == 400
+    _assert_empty(store)
+
+
+@pytest.mark.parametrize("schema", [None, "", " ", {}])
+def test_root_manifest_rejects_invalid_schema_value(import_stored_package, store, schema):
+    response = import_stored_package(
+        files=FILES | {"plugin.json": json.dumps(MANIFEST | {"$schema": schema}).encode()}
+    )
+    assert response.status_code == 400
+    assert (
+        response.json()["message"] == "Package plugin.json requires a non-empty '$schema' string."
+    )
+    _assert_empty(store)
+
+
 @pytest.mark.parametrize("tamper", [False, True])
 def test_imported_skill_pulls_independently_and_verifies_digest(
     import_stored_package,
@@ -431,20 +505,24 @@ def test_prepared_mcp_overrides_may_differ_from_package_file(import_stored_packa
         metadata=METADATA
         | {
             "mcp_servers": {
-                "search": {"id": "existing"} if reuse else {"client_config": replacement},
+                "search": {"endpoint_id": "existing"} if reuse else {"client_config": replacement},
                 "extra": {"client_config": replacement},
             }
         },
         files=FILES | {"mcp.json": json.dumps({"mcpServers": {"search": original}}).encode()},
     )
     assert response.status_code == 200, response.text
-    members = response.json()["plugin_version"]["mcp_servers"]
+    plugin = response.json()["plugin_version"]
+    members = plugin["mcp_servers"]
     assert set(members) == {"search", "extra"}
     if reuse:
-        assert members["search"] == {"id": "existing"}
+        assert members["search"] == {"endpoint_id": "existing"}
+    decoded = AgentPluginVersion.from_dict(plugin)
     with store.ManagedSessionMaker() as session:
-        for member in members.values():
-            endpoint = session.get(SqlMCPAccessEndpoint, member["id"])
+        for name, member in members.items():
+            assert set(member) == {"endpoint_id"}
+            assert decoded.mcp_servers[name].id == member["endpoint_id"]
+            endpoint = session.get(SqlMCPAccessEndpoint, member["endpoint_id"])
             assert endpoint.client_config == replacement
 
 
@@ -819,6 +897,14 @@ def test_import_openapi_documents_both_formats(client):
         content["application/json"]["schema"]["properties"]["member_skills"]["items"]["type"]
         == "object"
     )
+    endpoint_fields = content["application/json"]["schema"]["properties"]["mcp_servers"][
+        "additionalProperties"
+    ]["properties"]
+    assert "endpoint_id" in endpoint_fields
+    assert "id" not in endpoint_fields
+    reference = spec["components"]["schemas"]["MCPAccessEndpointReference"]
+    assert set(reference["properties"]) == {"endpoint_id"}
+    assert reference["required"] == ["endpoint_id"]
 
 
 @pytest.mark.parametrize("multipart", [False, True])
@@ -938,7 +1024,7 @@ def test_import_accepts_mcp_server_selectors_and_remote_forms(client, store, sel
     )
     assert response.status_code == 200, response.text
     reference = response.json()["plugin_version"]["mcp_servers"]["tool"]
-    stored = store.get_mcp_access_endpoint(name, reference["id"])
+    stored = store.get_mcp_access_endpoint(name, reference["endpoint_id"])
     assert stored.server_name == name
     assert stored.server_version == selector.get("server_version")
     assert stored.server_alias == selector.get("server_alias")

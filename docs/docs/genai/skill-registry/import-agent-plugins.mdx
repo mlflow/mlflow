@@ -48,7 +48,7 @@ The request or manifest must supply a version. Versions are normalized to SemVer
 
 The atomic import operation can create a new version under an existing plugin parent. Each submitted Skill description replaces its parent description; an omitted or null description clears it, and search text is rebuilt from the resulting name and description. Previous Skill versions and plugin memberships remain unchanged. Higher-level predecessor selection and membership-evolution workflows are handled by re-import.
 
-To reuse an existing MCP endpoint, submit only `{"id": "ae-..."}` for that member. Import reads its current configuration without modifying it. Every inline configuration receives a new endpoint ID, even when another endpoint has identical configuration. Returned MCP members contain only `id`.
+To reuse an existing MCP endpoint, submit only `{"endpoint_id": "ae-..."}` for that member. Import reads its current configuration without modifying it. Every inline configuration receives a new endpoint ID, even when another endpoint has identical configuration. Returned MCP members contain only `endpoint_id`, for both reused and newly created endpoints. The standalone MCP access endpoint resource and Python endpoint entities continue to use `id`.
 
 Remote endpoints also accept the existing `url` and `transport_type` fields. If supplied alongside `client_config`, they must agree. An optional `server_name` associates the endpoint with an MCP server; `server_version` (a string) and `server_alias` are mutually exclusive selectors that require this association.
 
@@ -65,7 +65,7 @@ The server requires artifact serving, validates archive paths and sizes, checks 
 
 For uploads and existing artifact packages, the server computes and persists a digest for every Skill, even when the client omits it. A supplied digest must match. Independently pulling the Skill verifies that digest against the downloaded content.
 
-A canonical root `plugin.json` must match the submitted manifest after version normalization. When a schema-less `plugin.json` declares a name or version, those identity fields must still match the submitted plugin; adapters may synthesize fields absent from that file.
+A root `plugin.json` declaring an Agent Plugins schema must match the submitted manifest after version normalization, including when it uses a newer schema version. A root manifest explicitly declaring another schema does not override the client-prepared manifest selected by the Claude Code or generic adapter. When a schema-less `plugin.json` declares a name or version, those identity fields must still match the submitted plugin; adapters may synthesize fields absent from that file.
 
 Upload limits use `MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE`, shared with standalone Skill uploads. Symbolic links, hard links, special files, and paths escaping the package are rejected.
 

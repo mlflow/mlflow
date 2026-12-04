@@ -1,6 +1,7 @@
 """Artifact preparation for the transactional Agent Plugin import API."""
 
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -185,7 +186,14 @@ def _validate_package_tree(tree, manifest, members):
             raise MlflowException.invalid_parameter_value("Invalid package plugin.json.") from None
         if not isinstance(stored, dict):
             raise MlflowException.invalid_parameter_value("Package plugin.json must be an object.")
-        if "$schema" in stored:
+        schema = stored.get("$schema")
+        if "$schema" in stored and (not isinstance(schema, str) or not schema.strip()):
+            raise MlflowException.invalid_parameter_value(
+                "Package plugin.json requires a non-empty '$schema' string."
+            )
+        if isinstance(schema, str) and re.fullmatch(
+            r"https://agent-plugins\.org/schemas/[^/]+/plugin\.schema\.json", schema
+        ):
             canonical = _validate_manifest(
                 manifest["name"],
                 stored,
@@ -198,7 +206,7 @@ def _validate_package_tree(tree, manifest, members):
                 raise MlflowException.invalid_parameter_value(
                     "Submitted manifest does not match package plugin.json."
                 )
-        else:
+        elif "$schema" not in stored:
             # Adapters may synthesize canonical metadata, but declared package identity
             # must still agree with the version whose content will be pulled later.
             if "name" in stored and stored["name"] != manifest["name"]:
