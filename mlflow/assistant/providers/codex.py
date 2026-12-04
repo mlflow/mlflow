@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, AsyncGenerator, Callable, Literal
 
+from mlflow.assistant.config import PermissionsConfig
 from mlflow.assistant.custom_view import (
     STRINGIFIED_CUSTOM_VIEW_RESPONSE_SCHEMA,
     STRINGIFIED_CUSTOM_VIEW_STRUCTURED_OUTPUT_INSTRUCTIONS,
@@ -28,7 +29,7 @@ from mlflow.assistant.providers.base import (
     load_config_or_default,
 )
 from mlflow.assistant.providers.prompts import ASSISTANT_SYSTEM_PROMPT
-from mlflow.assistant.providers.tool_executor import is_remote_caller
+from mlflow.assistant.providers.tool_executor import restrict_permissions_for_remote
 from mlflow.assistant.types import Event, Message, TextBlock
 from mlflow.server.assistant.session import (
     clear_container_id,
@@ -45,11 +46,18 @@ _logger = logging.getLogger(__name__)
 _CODEX_BINARY = "codex"
 
 
-def _codex_sandbox_mode() -> str:
-    # A restricted caller (a remote user, or a non-admin on a sandboxed auth server) is capped at
-    # the restricted profile: codex runs confined to the workspace rather than with full host
-    # access, even inside the assistant's sandbox container. Other callers keep full access.
-    return "workspace-write" if is_remote_caller() else "danger-full-access"
+def _codex_sandbox_mode(
+    permissions: PermissionsConfig,
+) -> Literal["danger-full-access", "workspace-write", "read-only"]:
+    # Map the configured permissions onto the Codex CLI sandbox, as the Claude Code provider maps
+    # them onto its allowed tools: only full_access lifts the sandbox. A restricted caller (a remote
+    # user, or a non-admin on a sandboxed auth server) is capped at the restricted profile, so its
+    # configured full_access does not lift it, even inside the assistant's sandbox container.
+    if restrict_permissions_for_remote(permissions).full_access:
+        return "danger-full-access"
+    if permissions.allow_edit_files:
+        return "workspace-write"
+    return "read-only"
 
 
 # In the sandbox, if codex cannot reach the API it streams "Reconnecting..." error events
@@ -224,7 +232,7 @@ class CodexProvider(AssistantProvider):
             "exec",
             "--json",
             "--sandbox",
-            _codex_sandbox_mode(),
+            _codex_sandbox_mode(config.permissions),
             "--skip-git-repo-check",
         ]
 
@@ -417,7 +425,7 @@ class CodexProvider(AssistantProvider):
             "exec",
             "--json",
             "--sandbox",
-            _codex_sandbox_mode(),
+            _codex_sandbox_mode(config.permissions),
             "--skip-git-repo-check",
         ]
         input_files: dict[str, str] = {}

@@ -332,11 +332,43 @@ async def test_astream_builds_correct_command():
     assert "exec" in args
     assert "--json" in args
     assert "--sandbox" in args
-    assert "danger-full-access" in args
+    assert args[args.index("--sandbox") + 1] == "workspace-write"
     assert "--dangerously-bypass-approvals-and-sandbox" not in args
     assert "--ephemeral" not in args
     assert "--skip-git-repo-check" in args
     assert args[-1] == "-"
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected_mode"),
+    [
+        ({"full_access": True}, "danger-full-access"),
+        ({"full_access": False, "allow_edit_files": True}, "workspace-write"),
+        ({"full_access": False, "allow_edit_files": False}, "read-only"),
+        (
+            {"full_access": False, "allow_edit_files": False, "allow_read_docs": False},
+            "read-only",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_astream_sandbox_mode_follows_permissions(config, permissions, expected_mode):
+    config.write_text(json.dumps({"providers": {"codex": {"permissions": permissions}}}))
+    clear_config_cache()
+    mock_proc = _mock_process()
+
+    with (
+        patch("mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"),
+        patch(
+            "mlflow.assistant.providers.codex.SubprocessLineStream",
+            return_value=mock_proc,
+        ) as mock_exec,
+    ):
+        provider = CodexProvider()
+        _ = [e async for e in provider.astream("test prompt", "http://localhost:5000")]
+
+    args = mock_exec.call_args[0][0]
+    assert args[args.index("--sandbox") + 1] == expected_mode
 
 
 @pytest.mark.asyncio

@@ -87,10 +87,12 @@ async def test_execute_tool_allows_full_access_bash_for_local_caller(tmp_path):
 
 
 def test_codex_sandbox_mode_is_restricted_for_remote():
+    full = PermissionsConfig(full_access=True)
     set_remote_caller(False)
-    assert _codex_sandbox_mode() == "danger-full-access"
+    assert _codex_sandbox_mode(full) == "danger-full-access"
     set_remote_caller(True)
-    assert _codex_sandbox_mode() == "workspace-write"
+    assert _codex_sandbox_mode(full) == "workspace-write"
+    assert _codex_sandbox_mode(PermissionsConfig(allow_edit_files=False)) == "read-only"
 
 
 def test_provider_remote_access_requires_sandbox(monkeypatch):

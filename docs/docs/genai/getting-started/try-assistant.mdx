@@ -218,7 +218,7 @@ Depending on the question you asked, Assistant may think it needs an action that
 - **Execute MLflow CLI**: The assistant will have access to run MLflow CLI commands to fetch traces, runs, and experiment data. This is required for the assistant to work.
 - **Read MLflow documentation**: The assistant will have access to read the latest MLflow documentation. This is optional but highly recommended for getting the best out of the assistant.
 - **Edit project code**: The assistant will have access to edit your project code. This is optional and only required if you want the assistant to update your project code for fixing issues, adding tracing, and applying LLMOps best practices.
-- **Full access**: This will grant the assistant full access to the Assistant. For example, enabling this will run Claude Code with the `bypassPermissions` mode.
+- **Full access**: This will grant the assistant full access to the Assistant. For example, enabling this will run Claude Code with the `bypassPermissions` mode, and Codex without its sandbox. Without it, Codex runs in its `workspace-write` sandbox when **Edit project code** is on and in its `read-only` sandbox otherwise; these sandboxes also block network access for the commands Codex runs.
 
 To give more granular control, you can also edit the permission setting of your backend coding agent directly. For example, if you are using Claude Code, you can edit `.claude/settings.json` file in your home directory or a project-scoped one.
 
