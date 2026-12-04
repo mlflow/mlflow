@@ -27,15 +27,18 @@ _AZURE_REMOVED = {
     "OPENAI_ORG_ID": None,
     "OPENAI_PROJECT_ID": None,
 }
-_BEDROCK_IDENTITY_REMOVED = {
-    "AWS_SECURITY_TOKEN": None,
+_BEDROCK_SELECTORS_REMOVED = {
     "AWS_PROFILE_NAME": None,
     "AWS_ROLE_NAME": None,
     "AWS_WEB_IDENTITY_TOKEN": None,
     "AWS_SESSION_NAME": None,
     "AWS_EXTERNAL_ID": None,
 }
-_BEDROCK_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, **_BEDROCK_IDENTITY_REMOVED}
+_BEDROCK_REMOVED = {
+    "AWS_SECURITY_TOKEN": None,
+    "AWS_BEARER_TOKEN_BEDROCK": None,
+    **_BEDROCK_SELECTORS_REMOVED,
+}
 _BEDROCK_ROLE_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, "AWS_EXTERNAL_ID": None}
 
 
@@ -143,6 +146,8 @@ def _mock_store(secret_value, auth_config):
                 **_BEDROCK_REMOVED,
             },
         ),
+        # Bearer mode leaves the server's SigV4 keys and session tokens in place for boto3
+        # artifact/trace access, since LiteLLM prefers AWS_BEARER_TOKEN_BEDROCK over SigV4.
         (
             "bedrock",
             {"api_key": "bearer-token"},
@@ -150,10 +155,7 @@ def _mock_store(secret_value, auth_config):
             {
                 "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
                 "AWS_REGION_NAME": "eu-west-1",
-                "AWS_ACCESS_KEY_ID": None,
-                "AWS_SECRET_ACCESS_KEY": None,
-                "AWS_SESSION_TOKEN": None,
-                **_BEDROCK_IDENTITY_REMOVED,
+                **_BEDROCK_SELECTORS_REMOVED,
             },
         ),
         # A secret saved without an auth_mode defaults to the bearer token, as in the gateway.
@@ -163,10 +165,7 @@ def _mock_store(secret_value, auth_config):
             {},
             {
                 "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
-                "AWS_ACCESS_KEY_ID": None,
-                "AWS_SECRET_ACCESS_KEY": None,
-                "AWS_SESSION_TOKEN": None,
-                **_BEDROCK_IDENTITY_REMOVED,
+                **_BEDROCK_SELECTORS_REMOVED,
             },
         ),
         # These modes run on the server's own AWS identity, which is left in place.

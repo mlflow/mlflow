@@ -155,6 +155,7 @@ def _fetch_provider_credentials(
     provider_name = provider.lower()
     credential_env_vars = provider_credential_env_vars(provider_name) or []
     required_env_vars = credential_env_vars
+    inherited_env_vars = _INHERITED_CREDENTIAL_ENV_VARS.get(provider_name, [])
     if provider_name == "bedrock":
         aws_region = _non_empty_str(secret_dict, "aws_region_name")
         if aws_region is not None:
@@ -191,8 +192,11 @@ def _fetch_provider_credentials(
             credentials = {}
             if api_key := _non_empty_str(secret_dict, "api_key"):
                 credentials["AWS_BEARER_TOKEN_BEDROCK"] = api_key
-            # The server's access keys are still removed below, with the other AWS variables.
+            # LiteLLM sends the bearer token ahead of SigV4, so the server's AWS access keys and
+            # session tokens stay in place for boto3 artifact and trace access.
             required_env_vars = ["AWS_BEARER_TOKEN_BEDROCK"]
+            credential_env_vars = []
+            inherited_env_vars = [v for v in inherited_env_vars if v != "AWS_SECURITY_TOKEN"]
         if aws_region is not None:
             credentials["AWS_REGION_NAME"] = aws_region
     # Refused here rather than in the job so the request, or the scheduled occurrence, fails
@@ -222,10 +226,7 @@ def _fetch_provider_credentials(
     # own credential there. Remove every such variable rather than blanking it: some clients
     # prefer an empty value to a key the secret does supply, for example the OpenAI SDK sends an
     # empty ``AZURE_OPENAI_AD_TOKEN`` as a bearer token instead of the ``api-key`` header.
-    for env_var_name in [
-        *credential_env_vars,
-        *_INHERITED_CREDENTIAL_ENV_VARS.get(provider_name, []),
-    ]:
+    for env_var_name in [*credential_env_vars, *inherited_env_vars]:
         credentials.setdefault(env_var_name, None)
 
     return credentials
