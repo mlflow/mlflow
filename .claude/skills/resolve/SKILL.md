@@ -120,6 +120,8 @@ them as resolved.
 
 Write `$out_dir/fix.patch` when you change code. Keep the patch limited to the review
 feedback and its tests. A patch can address part of a request while the thread stays open.
+Lint the changed files from the PR checkout before writing the patch. The workflow installs
+standalone tools such as `typos` and `taplo` in `$GITHUB_WORKSPACE/trusted/bin`.
 Use `git add -N` for new files before generating the patch against `head_sha` with
 `git diff HEAD`.
 

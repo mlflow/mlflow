@@ -208,16 +208,17 @@ jobs:
             echo '::error::PR head changed while fetching the diff; run /review again.'
             exit 1
           fi
-      - name: Install agent tools
-        run: |
-          trusted/.claude/scripts/install-claude.sh
-          trusted/.claude/scripts/install-agent-browser.sh
-          python trusted/bin/install.py
-      - name: Install FFmpeg
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          trusted/.claude/scripts/install-ffmpeg.sh
+      - parallel:
+          - run: |
+              trusted/.claude/scripts/install-claude.sh
+          - run: |
+              trusted/.claude/scripts/install-agent-browser.sh
+          - run: |
+              python trusted/bin/install.py
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
+              trusted/.claude/scripts/install-ffmpeg.sh
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
