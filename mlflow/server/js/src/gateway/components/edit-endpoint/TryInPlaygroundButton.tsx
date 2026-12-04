@@ -1,6 +1,6 @@
 import { Button, PlayIcon, Tooltip } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
-import { Link } from '../../../common/utils/RoutingUtils';
+import { useNavigate } from '../../../common/utils/RoutingUtils';
 import Routes from '../../../experiment-tracking/routes';
 
 interface TryInPlaygroundButtonProps {
@@ -11,6 +11,8 @@ interface TryInPlaygroundButtonProps {
 
 export const TryInPlaygroundButton = ({ endpointName, experimentId }: TryInPlaygroundButtonProps) => {
   const intl = useIntl();
+  // The workspace-aware navigate, so the playground opens in the same workspace.
+  const navigate = useNavigate();
 
   const label = (
     <FormattedMessage
@@ -39,13 +41,12 @@ export const TryInPlaygroundButton = ({ endpointName, experimentId }: TryInPlayg
   }
 
   return (
-    <Link
-      componentId="mlflow.gateway.edit-endpoint.try-in-playground-link"
-      to={Routes.getExperimentPagePlaygroundRoute(experimentId, { endpointName })}
+    <Button
+      componentId="mlflow.gateway.edit-endpoint.try-in-playground"
+      icon={<PlayIcon />}
+      onClick={() => navigate(Routes.getExperimentPagePlaygroundRoute(experimentId, { endpointName }))}
     >
-      <Button componentId="mlflow.gateway.edit-endpoint.try-in-playground" icon={<PlayIcon />}>
-        {label}
-      </Button>
-    </Link>
+      {label}
+    </Button>
   );
 };

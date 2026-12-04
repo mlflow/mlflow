@@ -1,8 +1,10 @@
 import React from 'react';
 import { describe, expect, jest, test } from '@jest/globals';
 import { useForm } from 'react-hook-form';
-import { MemoryRouter } from '../../../common/utils/RoutingUtils';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from '../../../common/utils/RoutingUtils';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
+import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import { EditEndpointFormRenderer } from './EditEndpointFormRenderer';
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import type { Endpoint } from '../../types';
@@ -62,6 +64,7 @@ const TestHarness = ({
 
   return (
     <MemoryRouter initialEntries={[initialEntry]}>
+      <CurrentLocation />
       <EditEndpointFormRenderer
         form={form}
         isLoadingEndpoint={false}
@@ -80,6 +83,11 @@ const TestHarness = ({
       />
     </MemoryRouter>
   );
+};
+
+const CurrentLocation = () => {
+  const location = useLocation();
+  return <div data-testid="current-location">{`${location.pathname}${location.search}`}</div>;
 };
 
 describe('EditEndpointFormRenderer', () => {
@@ -118,17 +126,41 @@ describe('EditEndpointFormRenderer', () => {
     expect(screen.getByRole('tab', { name: 'Guardrails' })).not.toBeDisabled();
   });
 
-  test('links Try in Playground to the experiment playground with the endpoint preselected', () => {
+  test('Try in Playground opens the experiment playground with the endpoint preselected', async () => {
     renderWithDesignSystem(<TestHarness experimentId="exp-1" initialEntry="/?tab=overview" />);
-    expect(screen.getByRole('link', { name: 'Try in Playground' })).toHaveAttribute(
-      'href',
+    expect(screen.queryByRole('link', { name: 'Try in Playground' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try in Playground' }));
+
+    expect(screen.getByTestId('current-location')).toHaveTextContent(
       '/experiments/exp-1/playground?endpoint=test-endpoint',
     );
   });
 
-  test('disables Try in Playground when the endpoint has no experiment', () => {
+  test('Try in Playground keeps the active workspace', async () => {
+    setActiveWorkspace('team-a');
+    try {
+      renderWithDesignSystem(<TestHarness experimentId="exp-1" initialEntry="/?tab=overview" />);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Try in Playground' }));
+
+      const [pathname, search] = (screen.getByTestId('current-location').textContent ?? '').split('?');
+      expect(pathname).toBe('/experiments/exp-1/playground');
+      const params = new URLSearchParams(search);
+      expect(params.get('endpoint')).toBe('test-endpoint');
+      expect(params.get('workspace')).toBe('team-a');
+    } finally {
+      setActiveWorkspace(null);
+    }
+  });
+
+  test('disables Try in Playground when the endpoint has no experiment', async () => {
     renderWithDesignSystem(<TestHarness experimentId="" initialEntry="/?tab=overview" />);
-    expect(screen.getByRole('button', { name: 'Try in Playground' })).toBeDisabled();
-    expect(screen.queryByRole('link', { name: 'Try in Playground' })).not.toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Try in Playground' });
+    expect(button).toBeDisabled();
+
+    await userEvent.click(button);
+
+    expect(screen.getByTestId('current-location')).toHaveTextContent('/?tab=overview');
   });
 });

@@ -1490,7 +1490,6 @@ module.exports = {
   "mlflow.gateway.edit-endpoint.starter-code.try-in-browser": "",
   "mlflow.gateway.edit-endpoint.traffic-split": "",
   "mlflow.gateway.edit-endpoint.try-in-playground": "",
-  "mlflow.gateway.edit-endpoint.try-in-playground-link": "",
   "mlflow.gateway.edit-endpoint.try-in-playground-tooltip": "",
   "mlflow.gateway.edit-endpoint.try-it-modal": "",
   "mlflow.gateway.edit-endpoint.try-it-modal.request-tooltip": "",
