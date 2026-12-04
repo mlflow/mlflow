@@ -1190,7 +1190,7 @@ def test_multipart_download_limits_and_sorts_chunk_errors(
         mock.patch.object(
             http_artifact_repo, "_get_presigned_download_url", return_value=presigned_response
         ),
-        pytest.raises(MlflowException) as exc_info,
+        pytest.raises(MlflowException, match="after all retries exhausted") as exc_info,
     ):
         http_artifact_repo._multipart_download(
             presigned_response, "large_file.bin", str(file_path), file_size, 100
