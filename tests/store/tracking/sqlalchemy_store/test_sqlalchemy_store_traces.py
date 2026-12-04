@@ -893,6 +893,9 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
     traces, _ = store.search_traces([exp_id], filter_string="skill = '@acme/review'")
     assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
 
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'default:@acme/review'")
+    assert [trace.trace_id for trace in traces] == [second_matching_trace.trace_id]
+
     traces, _ = store.search_traces([exp_id], filter_string="skill = 'review-strict/1'")
     assert [trace.trace_id for trace in traces] == [strict_name_trace.trace_id]
 
@@ -900,7 +903,7 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
     assert [trace.trace_id for trace in traces] == [multi_skill_trace.trace_id]
 
 
-def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
+def test_search_traces_with_workspace_qualified_skill_filter(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_skill_workspace_filter")
     shared_trace = _create_trace(store, "shared-skill-trace", exp_id)
     default_trace = _create_trace(store, "default-skill-trace", exp_id)
@@ -959,9 +962,7 @@ def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
         ],
     )
 
-    traces, _ = store.search_traces(
-        [exp_id], filter_string="skill.workspace = 'shared' AND skill = 'review'"
-    )
+    traces, _ = store.search_traces([exp_id], filter_string="skill = 'shared:review'")
     assert {trace.trace_id for trace in traces} == {
         shared_trace.trace_id,
         multi_skill_trace.trace_id,
@@ -970,18 +971,22 @@ def test_search_traces_with_skill_workspace_filter(store: SqlAlchemyStore):
 
     traces, _ = store.search_traces(
         [exp_id],
-        filter_string=("skill.workspace = 'shared' AND skill = 'review' AND skill = 'lint/4'"),
+        filter_string="skill = 'shared:review' AND skill = 'shared:lint/4'",
     )
     assert [trace.trace_id for trace in traces] == [multi_skill_trace.trace_id]
 
-    with pytest.raises(MlflowException, match="skill.workspace filters require a skill filter"):
-        store.search_traces([exp_id], filter_string="skill.workspace = 'shared'")
+    traces, _ = store.search_traces(
+        [exp_id],
+        filter_string="skill = 'shared:review' AND skill = 'default:lint/4'",
+    )
+    assert [trace.trace_id for trace in traces] == [split_skill_workspace_trace.trace_id]
 
 
 @pytest.mark.parametrize(
     "filter_string",
     [
         "skill != 'review'",
+        "skill.workspace = 'shared'",
         "skill.workspace LIKE 'shared'",
         "skill = 'review@production'",
     ],

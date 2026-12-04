@@ -27,6 +27,7 @@ from mlflow.entities.model_registry.prompt_version import IS_PROMPT_TAG_KEY
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
+from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.tracing.constant import (
     AssessmentMetricSearchKey,
     SpanMetricSearchKey,
@@ -1866,8 +1867,6 @@ class SearchTraceUtils(SearchUtils):
     }
     _VALID_IDENTIFIERS = _IDENTIFIERS | set(_ALTERNATE_IDENTIFIERS.keys())
 
-    _SKILL_FILTER_KEYS = {"workspace"}
-
     # Supported span attributes
     _SUPPORTED_SPAN_ATTRIBUTES = {"name", "type", "status"}
     _SPAN_CONTENT_KEY = "content"
@@ -1993,16 +1992,10 @@ class SearchTraceUtils(SearchUtils):
                 )
             cls._parse_skill_filter_identity(comparison["value"])
         elif key_type == cls._SKILL_IDENTIFIER:
-            if key not in cls._SKILL_FILTER_KEYS:
-                raise MlflowException.invalid_parameter_value(
-                    f"Invalid skill filter field '{key}'. Supported fields: "
-                    f"{sorted(cls._SKILL_FILTER_KEYS)}"
-                )
-            if comparator != "=":
-                raise MlflowException.invalid_parameter_value(
-                    f"Invalid comparator '{comparator}' for skill.{key} filter. "
-                    "Only '=' is supported."
-                )
+            raise MlflowException.invalid_parameter_value(
+                f"The skill.{key} filter is not supported. Include the optional workspace "
+                "prefix in the skill filter value instead."
+            )
 
     @staticmethod
     def _parse_skill_filter_identity(value):
@@ -2010,6 +2003,15 @@ class SearchTraceUtils(SearchUtils):
             raise MlflowException.invalid_parameter_value(
                 "Skill filter value must be a quoted skill identity."
             )
+
+        workspace = None
+        if ":" in value:
+            workspace, value = value.split(":", 1)
+            if not workspace or not value:
+                raise MlflowException.invalid_parameter_value(
+                    "Skill filter workspace prefixes must be followed by a skill identity."
+                )
+            WorkspaceNameValidator.validate(workspace)
 
         organization = ""
         identity = value
@@ -2040,7 +2042,7 @@ class SearchTraceUtils(SearchUtils):
         _validate_skill_name(name)
         if version is not None:
             _validate_skill_version(version)
-        return organization, name, version
+        return workspace, organization, name, version
 
     @classmethod
     def _replace_key_to_tag_or_metadata(cls, parsed: dict[str, Any]):

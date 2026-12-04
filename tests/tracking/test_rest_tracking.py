@@ -2816,7 +2816,7 @@ def test_search_traces_by_skill_via_rest(mlflow_client):
         parent_id=multi_skill_root.span_id,
     )
     multi_skill_root.link_skill(name="code-review", version=1, workspace="shared")
-    multi_skill_span.link_skill(name="lint", version=4, workspace="shared")
+    multi_skill_span.link_skill(name="lint", version=4, workspace="default")
     mlflow_client.end_span(trace_id=multi_skill_root.trace_id, span_id=multi_skill_span.span_id)
     mlflow_client.end_trace(trace_id=multi_skill_root.trace_id)
 
@@ -2824,23 +2824,21 @@ def test_search_traces_by_skill_via_rest(mlflow_client):
 
     traces = mlflow_client.search_traces(
         locations=[experiment_id],
-        filter_string="skill.workspace = 'shared' AND skill = 'code-review/1'",
+        filter_string="skill = 'shared:code-review/1'",
     )
     assert [trace.info.trace_id for trace in traces] == [version_one]
     assert traces.token is None
 
     traces = mlflow_client.search_traces(
         locations=[multi_skill_experiment_id],
-        filter_string=(
-            "skill.workspace = 'shared' AND skill = 'code-review/1' AND skill = 'lint/4'"
-        ),
+        filter_string="skill = 'shared:code-review/1' AND skill = 'default:lint/4'",
     )
     assert [trace.info.trace_id for trace in traces] == [multi_skill_root.trace_id]
     assert traces.token is None
 
     traces = mlflow_client.search_traces(
         locations=[experiment_id],
-        filter_string="skill.workspace = 'shared' AND skill = 'code-review'",
+        filter_string="skill = 'shared:code-review'",
         max_results=1,
         order_by=["timestamp ASC"],
     )
@@ -2849,7 +2847,7 @@ def test_search_traces_by_skill_via_rest(mlflow_client):
 
     traces = mlflow_client.search_traces(
         locations=[experiment_id],
-        filter_string="skill.workspace = 'shared' AND skill = 'code-review'",
+        filter_string="skill = 'shared:code-review'",
         max_results=1,
         order_by=["timestamp ASC"],
         page_token=traces.token,

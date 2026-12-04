@@ -1749,7 +1749,7 @@ def test_skill_filter_preserves_trace_location_authorization(workspace_tracking_
         # A trace owner may search by a skill reference from another workspace.
         results, _ = workspace_tracking_store.search_traces(
             locations=[exp_a],
-            filter_string="skill.workspace = 'team-search-b' AND skill = 'review/1'",
+            filter_string="skill = 'team-search-b:review/1'",
         )
         assert [trace.trace_id for trace in results] == [trace_id_a]
 
@@ -1757,9 +1757,36 @@ def test_skill_filter_preserves_trace_location_authorization(workspace_tracking_
         # Referenced skill access must not grant access to the trace itself.
         results, _ = workspace_tracking_store.search_traces(
             locations=[exp_a],
-            filter_string="skill.workspace = 'team-search-b' AND skill = 'review/1'",
+            filter_string="skill = 'team-search-b:review/1'",
         )
         assert results == []
+
+
+def test_skill_filter_defaults_to_active_workspace(workspace_tracking_store):
+    with WorkspaceContext("team-search-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-active-workspace")
+        trace_id_a = "skill-trace-active-workspace"
+        _create_trace(workspace_tracking_store, trace_id_a, exp_a)
+        workspace_tracking_store.upsert_span_skill_links(
+            trace_id_a,
+            [
+                SpanSkillLink(
+                    span_id="skill-span-active-workspace",
+                    skill_workspace="team-search-a",
+                    skill_organization="",
+                    skill_name="review",
+                    skill_version=1,
+                    role=SkillLinkRole.ACTIVATION,
+                )
+            ],
+        )
+
+        results, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a],
+            filter_string="skill = 'review/1'",
+        )
+
+    assert [trace.trace_id for trace in results] == [trace_id_a]
 
 
 def test_search_traces_without_locations_is_workspace_scoped_for_span_filters(

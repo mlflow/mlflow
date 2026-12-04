@@ -11401,7 +11401,6 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
     run_id_filter = None
     span_start_time_lower_bound_ms = None
     skill_identities = []
-    skill_workspaces = []
 
     for clause in _parse_trace_filter(filter_string):
         key_type = clause.key_type
@@ -11411,10 +11410,6 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
 
         if key_type == SearchTraceUtils._ATTRIBUTE_IDENTIFIER and key_name == "skill":
             skill_identities.append(SearchTraceUtils._parse_skill_filter_identity(value))
-            continue
-
-        if key_type == SearchTraceUtils._SKILL_IDENTIFIER:
-            skill_workspaces.append(value)
             continue
 
         # Check if this is an issue filter (stored in assessments table)
@@ -11683,24 +11678,17 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                 session.query(entity).filter(key_filter, val_filter).subquery()
             )
 
-    if skill_workspaces and not skill_identities:
-        raise MlflowException.invalid_parameter_value(
-            "skill.workspace filters require a skill filter."
-        )
-
     if skill_identities:
-        if not skill_workspaces:
-            skill_workspaces = [get_request_workspace() or DEFAULT_WORKSPACE_NAME]
+        default_workspace = get_request_workspace() or DEFAULT_WORKSPACE_NAME
 
         # Use one correlated EXISTS per identity so different skill predicates can match
         # different link rows within the same trace.
-        for organization, name, version in skill_identities:
+        for workspace, organization, name, version in skill_identities:
             skill_link_filters = [SqlSpanSkillLink.trace_id == SqlTraceInfo.request_id]
-            skill_link_filters.extend(
+            skill_link_filters.append(
                 SearchTraceUtils.get_sql_comparison_func("=", dialect)(
-                    SqlSpanSkillLink.skill_workspace, workspace
+                    SqlSpanSkillLink.skill_workspace, workspace or default_workspace
                 )
-                for workspace in skill_workspaces
             )
             skill_link_filters.append(
                 SearchTraceUtils.get_sql_comparison_func("=", dialect)(
