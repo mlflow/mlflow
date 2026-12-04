@@ -3066,6 +3066,80 @@ def test_reregister_scorer_does_not_raise(client, monkeypatch):
     assert response.json()["version"] == 2
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_register_scorer_version_does_not_grant_manage_to_non_creator(client, monkeypatch):
+    owner, owner_password = create_user(client.tracking_uri)
+    editor, editor_password = create_user(client.tracking_uri)
+
+    with User(owner, owner_password, monkeypatch):
+        experiment_id = client.create_experiment("scorer_register_grant")
+
+    def register(name, auth):
+        return _send_rest_tracking_post_request(
+            client.tracking_uri,
+            "/api/3.0/mlflow/scorers/register",
+            json_payload={
+                "experiment_id": experiment_id,
+                "name": name,
+                "serialized_scorer": json.dumps({"name": name, "type": "pyfunc"}),
+            },
+            auth=auth,
+        )
+
+    def scorer_permission(username, name):
+        response = requests.get(
+            url=client.tracking_uri + "/api/3.0/mlflow/users/permissions/get",
+            params={
+                "username": username,
+                "resource_type": "scorer",
+                "resource_id": f"{experiment_id}/{name}",
+            },
+            auth=(ADMIN_USERNAME, ADMIN_PASSWORD),
+        )
+        response.raise_for_status()
+        return response.json()["permission"]
+
+    def delete(name, auth):
+        return requests.delete(
+            url=client.tracking_uri + "/api/3.0/mlflow/scorers/delete",
+            json={"experiment_id": experiment_id, "name": name},
+            auth=auth,
+        )
+
+    for name in ("judge", "judge_read"):
+        assert register(name, (owner, owner_password)).json()["version"] == 1
+    grant_role_permission(client.tracking_uri, editor, "experiment", experiment_id, "EDIT")
+    _send_rest_tracking_post_request(
+        client.tracking_uri,
+        "/api/3.0/mlflow/users/permissions/grant",
+        json_payload={
+            "username": editor,
+            "resource_type": "scorer",
+            "resource_id": f"{experiment_id}/judge_read",
+            "permission": "READ",
+        },
+        auth=(ADMIN_USERNAME, ADMIN_PASSWORD),
+    ).raise_for_status()
+
+    # Adding a version to an existing scorer is allowed, but does not make the caller its owner.
+    for name, expected in (("judge", "NO_PERMISSIONS"), ("judge_read", "READ")):
+        response = register(name, (editor, editor_password))
+        assert response.status_code == 200
+        assert response.json()["version"] == 2
+        assert scorer_permission(editor, name) == expected
+        assert delete(name, (editor, editor_password)).status_code == 403
+        assert scorer_permission(owner, name) == "MANAGE"
+
+    # The user who creates a scorer still becomes its owner.
+    assert register("editor_judge", (editor, editor_password)).json()["version"] == 1
+    assert scorer_permission(editor, "editor_judge") == "MANAGE"
+    assert delete("editor_judge", (editor, editor_password)).status_code == 200
+
+
 def test_scorer_permission_denial(client, monkeypatch):
     username1, password1 = create_user(client.tracking_uri)
     username2, password2 = create_user(client.tracking_uri)

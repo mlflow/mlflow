@@ -7010,11 +7010,14 @@ def rename_registered_model_permission(resp: Response):
 def set_can_manage_scorer_permission(resp: Response):
     response_message = RegisterScorer.Response()
     parse_dict(resp.json, response_message)
+    # Only the request that created the scorer makes the caller its owner. Experiment editors
+    # may add versions to scorers they cannot read, and a later version must neither grant
+    # them MANAGE nor overwrite a narrower grant an administrator gave them.
+    if response_message.version != 1:
+        return
     experiment_id = response_message.experiment_id
     name = response_message.name
     username = authenticate_request().username
-    # ``grant_user_permission`` is upsert, so re-registration is a no-op
-    # rather than an error — no try/except needed.
     pattern = store._scorer_pattern(experiment_id, name)
     store.grant_user_permission(username, "scorer", pattern, MANAGE.name)
 
