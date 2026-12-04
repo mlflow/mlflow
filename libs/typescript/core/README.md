@@ -85,6 +85,11 @@ The other `MLFLOW_S3_*` options of the Python SDK are not supported.
 Deleting a trace removes it from the tracking server but leaves `traces.json` in the bucket. If trace data
 must not outlive the trace, delete the object as well or set an S3 lifecycle rule on the bucket.
 
+With background trace logging (`MLFLOW_ENABLE_ASYNC_TRACE_LOGGING`), one upload daemon serves every process
+that shares a `MLFLOW_WAL_DIR`. It writes `traces.json` only for processes whose AWS environment (the `AWS_*`
+variables and the home directory) matches its own, and sends the spans of other processes to the tracking
+server only. Give processes with different AWS configurations a `MLFLOW_WAL_DIR` of their own.
+
 ## Documentation 📘
 
 Official documentation for MLflow Typescript SDK can be found [here](https://mlflow.org/docs/latest/genai/tracing/quickstart).

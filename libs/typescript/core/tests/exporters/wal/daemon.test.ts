@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'fs';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { getAwsConfigFingerprint } from '../../../src/exporters/wal/aws_config';
 import { BatchingWriter } from '../../../src/exporters/wal/batching_writer';
 import {
   acquireLock,
@@ -72,8 +73,10 @@ function makeRecord(overrides: Partial<WalRecord> = {}): WalRecord {
     attempts: 0,
     nextAttemptAt: 0,
     createdAt: Date.now(),
-    // What the exporter records when MLFLOW_S3_ENDPOINT_URL is unset.
+    // What the exporter records when MLFLOW_S3_ENDPOINT_URL is unset, in a process with
+    // the AWS configuration of the daemon.
     s3EndpointUrl: '',
+    awsConfigFingerprint: getAwsConfigFingerprint(),
   };
   return { ...base, ...overrides };
 }
@@ -554,20 +557,33 @@ describe('wal/daemon', () => {
         },
       );
 
-      it('sends only the spans of a record that does not name its S3 endpoint', async () => {
+      it.each([
+        [
+          'queued without its S3 configuration',
+          {
+            trackingUri: 'http://s3-config-missing.test:5000',
+            s3EndpointUrl: undefined,
+            awsConfigFingerprint: undefined,
+          },
+          'does not record its S3 configuration',
+        ],
+        [
+          'queued by a process with another AWS configuration',
+          {
+            trackingUri: 'http://s3-config-differs.test:5000',
+            awsConfigFingerprint: 'another-configuration',
+          },
+          'have different AWS configurations',
+        ],
+        // Each case has a tracking URI of its own, since the daemon logs the failure once per
+        // tracking URI.
+      ])('sends only the spans of a record %s', async (_, overrides, logged) => {
         const uploadTraceData = jest.fn().mockResolvedValue(undefined);
         const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
         const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
-        // A tracking URI of its own, since the daemon logs the failure once per tracking URI.
-        const trackingUri = 'http://s3-endpoint-missing.test:5000';
 
         await uploadOne(
-          makeRecord({
-            id: 'row-s3-no-endpoint',
-            trackingUri,
-            otlpSpans,
-            s3EndpointUrl: undefined,
-          }),
+          makeRecord({ id: 'row-s3-refused', otlpSpans, ...overrides }),
           client,
           new BatchingWriter(),
         );
@@ -575,9 +591,7 @@ describe('wal/daemon', () => {
         expect(uploadTraceData).not.toHaveBeenCalled();
         expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
         expect(await readPending()).toHaveLength(0);
-        expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(
-          'does not record its S3 endpoint',
-        );
+        expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(logged);
       });
 
       it('tombstones the record and logs the upload error once when the spans are ingested', async () => {

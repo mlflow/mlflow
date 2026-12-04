@@ -9,6 +9,7 @@ import {
   Span as OTelSpan,
 } from '@opentelemetry/sdk-trace-base';
 import { ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer';
+import { getAwsConfigFingerprint } from '../../../src/exporters/wal/aws_config';
 import { MlflowWalSpanExporter } from '../../../src/exporters/wal/exporter';
 import * as ipc from '../../../src/exporters/wal/ipc';
 import { init, resetConfig } from '../../../src/core/config';
@@ -166,6 +167,7 @@ describe('wal/exporter', () => {
     expect((record.traceInfo as { trace_id: string }).trace_id).toBe('tr-abc');
     expect(typeof record.id).toBe('string');
     expect(record.id.length).toBeGreaterThan(0);
+    expect(record.awsConfigFingerprint).toBe(getAwsConfigFingerprint());
   });
 
   it.each([

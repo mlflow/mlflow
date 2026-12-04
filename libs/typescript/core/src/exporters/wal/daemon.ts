@@ -19,6 +19,7 @@ import { MlflowClient } from '../../clients/client';
 import { MlflowHttpError } from '../../clients/utils';
 import { SerializedTraceData, TraceData } from '../../core/entities/trace_data';
 import { SerializedTraceInfo, TraceInfo } from '../../core/entities/trace_info';
+import { getAwsConfigFingerprint } from './aws_config';
 import { BatchingWriter } from './batching_writer';
 import { clearClientCache, clearClientForUri, clientForUri } from './clients';
 import { BATCH_INTERVAL_MS, IDLE_MS, LOG_RETENTION_DAYS, RETRY_TIMEOUT_MS } from './constants';
@@ -383,13 +384,9 @@ async function performUpload(client: MlflowClient, record: WalRecord): Promise<v
   const s3Location = getS3TraceArtifactLocation(record.trackingUri, resolvedInfo);
   if (s3Location !== undefined) {
     try {
-      // The daemon runs with the environment of whichever process started it, so the S3
-      // endpoint has to come from the record. Without one, only the tracking store gets the
-      // spans, as with the SDK version that queued the record.
-      if (record.s3EndpointUrl === undefined) {
-        throw new Error(
-          'the trace was queued by an SDK version that does not record its S3 endpoint',
-        );
+      const refusal = getS3UploadRefusal(record);
+      if (refusal !== undefined) {
+        throw new Error(refusal);
       }
       await client.uploadTraceData(resolvedInfo, traceData, {
         s3EndpointUrl: record.s3EndpointUrl,
@@ -417,6 +414,28 @@ async function performUpload(client: MlflowClient, record: WalRecord): Promise<v
   }
   await client.uploadTraceData(resolvedInfo, traceData);
   await sendOtlpSpans(client, record);
+}
+
+/**
+ * Why the daemon must not write the record's `traces.json` to S3, or `undefined` when it may.
+ *
+ * The daemon uploads for every process that shares its WAL directory, but it has the AWS
+ * configuration of whichever process started it. It writes only for processes with the same
+ * configuration, through the endpoint named in the record, so that trace data never reaches
+ * another store or is written with another process's credentials. The spans of other records
+ * go to the tracking store only, as they do with SDK versions without S3 support.
+ */
+function getS3UploadRefusal(record: WalRecord): string | undefined {
+  if (record.s3EndpointUrl === undefined || record.awsConfigFingerprint === undefined) {
+    return 'the trace was queued by an SDK version that does not record its S3 configuration';
+  }
+  if (record.awsConfigFingerprint !== getAwsConfigFingerprint()) {
+    return (
+      'the process that queued the trace and the upload daemon have different AWS ' +
+      'configurations; give that process a MLFLOW_WAL_DIR of its own'
+    );
+  }
+  return undefined;
 }
 
 /**

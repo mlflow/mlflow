@@ -24,9 +24,14 @@ export interface WalRecord {
    * `MLFLOW_S3_ENDPOINT_URL` of the process that queued the trace, or `''` when it is unset.
    * The daemon uploads for every process that shares its WAL directory, so its own
    * environment does not say where the `s3://` artifact location of a trace lives. Records
-   * queued by SDK versions without S3 support do not have the field.
+   * queued by SDK versions without S3 support have neither this field nor the next.
    */
   s3EndpointUrl?: string;
+  /**
+   * `getAwsConfigFingerprint()` of the process that queued the trace. The daemon writes to
+   * S3 only for processes whose AWS configuration matches its own.
+   */
+  awsConfigFingerprint?: string;
 }
 
 export type WalLine = { type: 'append'; record: WalRecord } | { type: 'tombstone'; id: string };
