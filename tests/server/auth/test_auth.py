@@ -3206,8 +3206,7 @@ def test_delete_scorer_version_keeps_scorer_grants(client, monkeypatch):
     assert scorer_permission(owner) == "NO_PERMISSIONS"
     assert scorer_permission(reader) == "NO_PERMISSIONS"
 
-    # Deleting the last remaining version drops the grants too, since the next registration
-    # starts again at version 1 and makes the caller the owner.
+    # Deleting the last remaining version leaves the scorer row in place, so its grants survive.
     assert register().json()["version"] == 1
     _send_rest_tracking_post_request(
         client.tracking_uri,
@@ -3221,8 +3220,8 @@ def test_delete_scorer_version_keeps_scorer_grants(client, monkeypatch):
         auth=(ADMIN_USERNAME, ADMIN_PASSWORD),
     ).raise_for_status()
     assert delete(version=1).status_code == 200
-    assert scorer_permission(owner) == "NO_PERMISSIONS"
-    assert scorer_permission(reader) == "NO_PERMISSIONS"
+    assert scorer_permission(owner) == "MANAGE"
+    assert scorer_permission(reader) == "READ"
 
 
 def test_scorer_permission_denial(client, monkeypatch):

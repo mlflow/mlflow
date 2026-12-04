@@ -7028,14 +7028,10 @@ def delete_scorer_permissions_cascade(resp: Response):
     name = data.get("name")
     if not (experiment_id and name):
         return
-    # Deleting a single version leaves the scorer in place, so its grants (including the
-    # owner's MANAGE, which a later version would not restore) must survive. Once its last
-    # version is gone, the next registration starts again at version 1 and makes the caller
-    # the owner, so the old grants are dropped as if the scorer had been deleted.
-    if _get_request_message(DeleteScorer()).HasField("version") and _fetch_or_none(
-        lambda scorer_name: _get_tracking_store().list_scorer_versions(experiment_id, scorer_name),
-        name,
-    ):
+    # Deleting a version, even the last one, leaves the scorer row in place, so its grants
+    # (including the owner's MANAGE, which a later version would not restore) must survive.
+    # ``validate_can_delete_scorer`` only requires the parent's delete when no version is named.
+    if _get_request_message(DeleteScorer()).HasField("version"):
         return
     pattern = store._scorer_pattern(experiment_id, name)
     store.delete_grants_for_resource("scorer", pattern)
