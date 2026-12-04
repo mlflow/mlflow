@@ -407,7 +407,6 @@ from mlflow.server.auth.routes import (
     GRANT_USER_PERMISSION,
     HOME,
     INVOKE_GENAI_EVALUATE,
-    INVOKE_ISSUE_DETECTION,
     INVOKE_SCORER,
     JOB_CANCEL,
     JOB_GET,
@@ -4150,28 +4149,6 @@ def validate_can_update_gateway_model_definition():
     return _get_gateway_secret_permission(secret_id).can_use
 
 
-def validate_can_invoke_issue_detection():
-    """
-    Issue detection creates a run in the request's experiment and, when ``secret_id`` is
-    given, decrypts that gateway secret into the job environment. Require UPDATE on the
-    experiment and USE on the secret, mirroring model-definition creation. The run it
-    creates puts this on the same create shape as ``validate_can_create_run``. Its job reads the
-    requested traces straight from the store, so a trace DENY refuses the request, as it does
-    for invoking a scorer.
-    """
-    trace = Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)
-    if not _authorize_create_in_experiment(
-        _get_request_param("experiment_id"), RESOURCE_TYPE_RUN, [trace]
-    ):
-        return False
-    body = request.get_json(silent=True)
-    secret_id = body.get("secret_id") if isinstance(body, dict) else None
-    # An absent or empty secret_id is also a no-op in the handler (no credentials fetched).
-    if not secret_id:
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
-
-
 def _registered_scorer_names_in_evaluate_request(body: dict[str, Any]) -> list[str] | None:
     """The scorer names a GenAI evaluate request loads from the store, read as the handler does.
 
@@ -5604,9 +5581,9 @@ BEFORE_REQUEST_VALIDATORS = {
     # validators for them are added in the update block below.
     if "/scorers/online-config" not in http_path
     # ``get_endpoints`` hardcodes the view function as the handler for explicitly
-    # defined endpoints (e.g. ``/mlflow/issues/invoke``), ignoring the selector we
+    # defined endpoints (e.g. ``/mlflow/genai/evaluate/invoke``), ignoring the selector we
     # pass. Keep only genuine auth validators so a view function like
-    # ``_invoke_issue_detection_handler`` isn't mistakenly invoked as a before-request
+    # ``_invoke_genai_evaluate_handler`` isn't mistakenly invoked as a before-request
     # validator (which would run the endpoint's side effects — creating runs and
     # submitting jobs — a second time, before the real handler runs).
     and handler in BEFORE_REQUEST_HANDLERS.values()
@@ -5700,8 +5677,6 @@ BEFORE_REQUEST_VALIDATORS.update({
     # INVOKE_SCORER applies a scorer to EXISTING traces and creates no run, despite what
     # the grouping below suggests; it reads traces and may write assessments.
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
-    # Issue detection may also consume a gateway secret -> additionally require USE on it.
-    (INVOKE_ISSUE_DETECTION, "POST"): validate_can_invoke_issue_detection,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -6003,9 +5978,8 @@ def validate_can_detect_issues():
     from the store, so it also requires what searching them with that filter does. That covers
     ``trace_ids`` too, since the handler rejects a trace outside the experiment. Without an
     explicit ``model``, the run uses the model saved in the experiment's detection schedule, and
-    when the run would decrypt a stored gateway secret for it the caller also needs USE on it, as
-    ``validate_can_invoke_issue_detection`` requires for a secret named in the request. So does a
-    ``secret_id`` in the request.
+    when the run would decrypt a stored gateway secret for it the caller also needs USE on it. So
+    does a ``secret_id`` in the request.
 
     The job also reads the traces' assessments and logs its own straight through the store, so an
     explicit DENY on assessments refuses the request. Absent an assessment grant the experiment
@@ -6029,8 +6003,7 @@ def validate_can_detect_issues():
     if not _authorize_trace_search([message.experiment_id], message.filter_string):
         return False
     if message.secret_id:
-        # The handler decrypts a secret named in the request, so it needs USE, as
-        # ``validate_can_invoke_issue_detection`` does.
+        # The handler decrypts a secret named in the request, so it needs USE.
         return _get_gateway_secret_permission(message.secret_id).can_use
     if message.model:
         return True
@@ -6309,7 +6282,7 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
         return route_validator if route_validator is not None else _deny_unmatched_route
 
     # Whole /mlflow/issues/ family; unknown paths fail closed, except the not-yet-gated
-    # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS (e.g. invoke), which fall through.
+    # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS, which fall through.
     if "/mlflow/issues/" in req.path:
         validator = next(
             (

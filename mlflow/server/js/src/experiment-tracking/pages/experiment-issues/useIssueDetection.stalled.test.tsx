@@ -53,8 +53,8 @@ beforeEach(() => {
 
 describe('useLatestIssueDetection, when job submission failed', () => {
   test('a RUNNING run that never got a job ID stops counting as a detection in flight', async () => {
-    // Reported in review: the invoke endpoint creates the run and then tags it with the job
-    // ID. If submission fails in between, the run stays RUNNING with no job, and every
+    // Reported in review: `DetectIssues` creates the run and then tags it with the job ID. If
+    // submission fails in between, the run stays RUNNING with no job, and every
     // surface derives "in flight" from the run alone -- so Detect was disabled forever with
     // nothing to cancel, recoverable only by editing the database.
     runTags = [];

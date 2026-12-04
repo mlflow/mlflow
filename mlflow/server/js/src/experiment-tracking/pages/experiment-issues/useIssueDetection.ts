@@ -27,7 +27,7 @@ export const LATEST_ISSUE_DETECTION_QUERY_KEY = 'LATEST_ISSUE_DETECTION';
 /**
  * How long a RUNNING detection run may carry no job ID before it is treated as never started.
  *
- * The invoke handler creates the run and then tags it with the job ID in the same request, so
+ * The `DetectIssues` handler creates the run and then tags it with the job ID in the same request, so
  * in practice the gap is milliseconds. A run that is still untagged much later means job
  * submission failed after the run existed -- and because every surface derives "a detection is
  * in flight" from the run alone, that left Detect disabled with nothing to cancel, on the
