@@ -7023,16 +7023,22 @@ def set_can_manage_scorer_permission(resp: Response):
 
 
 def delete_scorer_permissions_cascade(resp: Response):
-    # Deleting a single version leaves the scorer in place, so its grants (including the
-    # owner's MANAGE, which a later version would not restore) must survive.
-    if _get_request_message(DeleteScorer()).HasField("version"):
-        return
     data = _get_delete_request_args()
     experiment_id = data.get("experiment_id")
     name = data.get("name")
-    if experiment_id and name:
-        pattern = store._scorer_pattern(experiment_id, name)
-        store.delete_grants_for_resource("scorer", pattern)
+    if not (experiment_id and name):
+        return
+    # Deleting a single version leaves the scorer in place, so its grants (including the
+    # owner's MANAGE, which a later version would not restore) must survive. Once its last
+    # version is gone, the next registration starts again at version 1 and makes the caller
+    # the owner, so the old grants are dropped as if the scorer had been deleted.
+    if _get_request_message(DeleteScorer()).HasField("version") and _fetch_or_none(
+        lambda scorer_name: _get_tracking_store().list_scorer_versions(experiment_id, scorer_name),
+        name,
+    ):
+        return
+    pattern = store._scorer_pattern(experiment_id, name)
+    store.delete_grants_for_resource("scorer", pattern)
 
 
 def set_can_manage_gateway_secret_permission(resp: Response):
