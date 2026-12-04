@@ -5209,7 +5209,10 @@ class SqlAgentPlugin(Base):
     last_updated_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
 
     resolved_latest_version = query_expression()
+    resolved_source_type = query_expression()
     resolved_status = query_expression()
+    resolved_skill_count = query_expression()
+    resolved_mcp_server_count = query_expression()
 
     __table_args__ = (
         PrimaryKeyConstraint("workspace", "organization", "name", name="agent_plugins_pk"),
@@ -5283,6 +5286,22 @@ class SqlAgentPlugin(Base):
             .scalar_subquery()
         )
 
+    @staticmethod
+    def _latest_member_count(member_model, latest_candidates):
+        return (
+            sa
+            .select(sa.func.count())
+            .select_from(member_model)
+            .where(
+                member_model.plugin_workspace == latest_candidates.c.workspace,
+                member_model.plugin_organization == latest_candidates.c.organization,
+                member_model.plugin_name == latest_candidates.c.name,
+                member_model.plugin_version == latest_candidates.c.version,
+            )
+            .correlate(latest_candidates)
+            .scalar_subquery()
+        )
+
     @classmethod
     def with_resolved_latest_columns(cls, query):
         latest_candidates = cls._resolved_latest_candidates_query().subquery(
@@ -5298,7 +5317,16 @@ class SqlAgentPlugin(Base):
             ),
         ).options(
             with_expression(cls.resolved_latest_version, latest_candidates.c.version),
+            with_expression(cls.resolved_source_type, latest_candidates.c.source_type),
             with_expression(cls.resolved_status, latest_candidates.c.status),
+            with_expression(
+                cls.resolved_skill_count,
+                cls._latest_member_count(SqlAgentPluginVersionMember, latest_candidates),
+            ),
+            with_expression(
+                cls.resolved_mcp_server_count,
+                cls._latest_member_count(SqlAgentPluginVersionMCPMember, latest_candidates),
+            ),
         )
         return query, {
             "latest_version": latest_candidates.c.version,
@@ -5316,6 +5344,7 @@ class SqlAgentPlugin(Base):
         self,
         *,
         resolved_latest_version: str | None = None,
+        resolved_source_type: str | None = None,
         resolved_status: str | None = None,
     ):
         tags = {t.key: t.value for t in self.tags}
@@ -5325,7 +5354,13 @@ class SqlAgentPlugin(Base):
             if resolved_latest_version is None
             else resolved_latest_version
         )
+        resolved_source_type = (
+            self.resolved_source_type if resolved_source_type is None else resolved_source_type
+        )
         resolved_status = self.resolved_status if resolved_status is None else resolved_status
+        source_type = (
+            SkillSourceType(resolved_source_type) if resolved_source_type is not None else None
+        )
         status = SkillStatus(resolved_status) if resolved_status is not None else None
         return AgentPlugin(
             name=self.name,
@@ -5337,6 +5372,11 @@ class SqlAgentPlugin(Base):
             tags=tags,
             aliases=aliases,
             latest_version=resolved_latest_version,
+            source_type=source_type,
+            asset_counts={
+                "skills": self.resolved_skill_count or 0,
+                "mcp_servers": self.resolved_mcp_server_count or 0,
+            },
             created_by=self.created_by,
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,

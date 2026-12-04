@@ -2,6 +2,7 @@ import pytest
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.skill import SkillStatus
+from mlflow.entities.skill_source import SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.dbmodels.models import SqlMCPAccessEndpoint
 from mlflow.utils.workspace_context import WorkspaceContext
@@ -21,6 +22,7 @@ def _create_plugin_version(
     skills=None,
     mcp_servers=None,
     manifest=None,
+    source=None,
 ):
     return store.create_agent_plugin_version(
         name,
@@ -34,6 +36,7 @@ def _create_plugin_version(
         },
         skills=skills,
         mcp_servers=mcp_servers,
+        source=source,
         status=status,
     )
 
@@ -525,6 +528,35 @@ def test_search_excludes_parent_without_eligible_version_from_derived_filters(st
     assert _search(store, "status = 'active'") == []
     assert _search(store, "search_text LIKE '%developer%'") == []
     assert _search(store, "name = 'developer-tools'") == ["developer-tools"]
+    [found] = store.search_agent_plugins()
+    assert found.source_type is None
+    assert found.asset_counts == {"skills": 0, "mcp_servers": 0}
+
+
+def test_search_results_summarize_each_parent_like_get(store):
+    skill_version = _create_skill_version(store)
+    store.create_agent_plugin("assembled", organization="acme")
+    _create_plugin_version(
+        store,
+        name="assembled",
+        skills=[f"skills:/@acme/linting/{skill_version.version}"],
+        mcp_servers={
+            "search": MCPAccessEndpoint(url="https://search.example/mcp"),
+            "code": MCPAccessEndpoint(url="https://code.example/mcp"),
+        },
+    )
+    store.create_agent_plugin("packaged", organization="acme")
+    _create_plugin_version(store, name="packaged", source="https://github.com/acme/packaged.git")
+    store.create_agent_plugin("empty", organization="acme")
+
+    plugins = store.search_agent_plugins()
+
+    assert {p.name: (p.source_type, p.asset_counts) for p in plugins} == {
+        "assembled": (SkillSourceType.ASSEMBLED, {"skills": 1, "mcp_servers": 2}),
+        "empty": (None, {"skills": 0, "mcp_servers": 0}),
+        "packaged": (SkillSourceType.GIT, {"skills": 0, "mcp_servers": 0}),
+    }
+    assert list(plugins) == [store.get_agent_plugin(p.name, organization="acme") for p in plugins]
 
 
 @pytest.mark.parametrize(
@@ -657,6 +689,25 @@ def test_search_is_workspace_scoped(store, workspaces_enabled):
         assert _search(store, "mcp_member_name = 'search'") == []
 
 
+def test_search_summary_is_workspace_scoped(store, workspaces_enabled):
+    if not workspaces_enabled:
+        pytest.skip("Workspace isolation is only applicable when workspaces are enabled")
+
+    with WorkspaceContext("team-a"):
+        store.create_agent_plugin("developer-tools", organization="acme")
+        _create_plugin_version(
+            store, mcp_servers={"search": MCPAccessEndpoint(url="https://a.example/mcp")}
+        )
+    with WorkspaceContext("team-b"):
+        store.create_agent_plugin("developer-tools", organization="acme")
+        _create_plugin_version(store, source="https://github.com/acme/developer-tools.git")
+
+        [found] = store.search_agent_plugins()
+
+        assert found.source_type is SkillSourceType.GIT
+        assert found.asset_counts == {"skills": 0, "mcp_servers": 0}
+
+
 # --- Membership filters ---
 
 
@@ -707,6 +758,26 @@ def test_member_name_returns_each_plugin_once(store, plugin):
         )
 
     assert _search(store, "member_name = 'linting'") == ["developer-tools"]
+
+
+def test_member_name_match_returns_the_latest_version_summary(store, plugin):
+    skill_version = _create_skill_version(store)
+    _create_plugin_version(
+        store, "1.0.0", skills=[f"skills:/@acme/linting/{skill_version.version}"]
+    )
+    _create_plugin_version(
+        store,
+        "2.0.0",
+        source="https://github.com/acme/developer-tools.git",
+        mcp_servers={"search": MCPAccessEndpoint(url="https://search.example/mcp")},
+    )
+
+    [found] = store.search_agent_plugins(filter_string="member_name = 'linting'")
+
+    assert found.latest_version == "2.0.0"
+    assert found.source_type is SkillSourceType.GIT
+    assert found.asset_counts == {"skills": 0, "mcp_servers": 1}
+    assert found == store.get_agent_plugin("developer-tools", organization="acme")
 
 
 def test_mcp_filters_must_match_one_member_of_one_version(store, plugin):
