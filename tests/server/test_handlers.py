@@ -11947,42 +11947,40 @@ def test_detect_issues_handler_rejects_a_secret_without_a_provider_model(
 @pytest.mark.parametrize(
     ("schedule_tags", "body"),
     [
-        (None, {"experiment_id": "exp-123", "model": "openai:/gpt-5", "secret_id": "secret-1"}),
+        (None, {"experiment_id": "exp-123", "model": "bedrock:/claude", "secret_id": "secret-1"}),
         (
             _detection_schedule_tags(
-                ScheduleModel(provider="openai", model="gpt-5", secret_id="secret-1")
+                ScheduleModel(provider="bedrock", model="claude", secret_id="secret-1")
             ),
             {"experiment_id": "exp-123"},
         ),
     ],
     ids=["named_secret", "schedule_secret"],
 )
-def test_detect_issues_handler_rejects_a_secret_holding_no_credentials(
+def test_detect_issues_handler_starts_a_run_on_a_secret_that_adds_no_credentials(
     monkeypatch, mock_tracking_store, detect_issues_client, schedule_tags, body
 ):
-    # A secret saved without the provider's key yields no credentials. The request is refused
-    # like a missing server key is, instead of starting a run whose job can only fail.
+    # A Bedrock secret that uses the server's own AWS identity gives the job nothing to add to its
+    # environment. That is a valid secret, so the run starts.
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    monkeypatch.setenv("OPENAI_API_KEY", "server-key")
     mock_tracking_store.get_experiment.return_value = _detection_experiment(schedule_tags)
 
     with (
         mock.patch(
             "mlflow.genai.discovery.job._fetch_provider_credentials", return_value={}
         ) as mock_fetch_creds,
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        mock.patch(
+            "mlflow.server.jobs.submit_job", return_value=_make_detect_issues_job()
+        ) as mock_submit_job,
         app.test_client() as c,
     ):
         resp = c.post("/api/3.0/mlflow/issues/detect", json=body)
 
-    assert resp.status_code == 400
-    assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
-    assert (
-        "Secret 'secret-1' holds no credentials for provider 'openai'" in resp.get_json()["message"]
-    )
-    mock_fetch_creds.assert_called_once_with(mock_tracking_store, "openai", "secret-1")
-    detect_issues_client.create_run.assert_not_called()
-    mock_submit_job.assert_not_called()
+    assert resp.status_code == 200
+    mock_fetch_creds.assert_called_once_with(mock_tracking_store, "bedrock", "secret-1")
+    submit_kwargs = mock_submit_job.call_args.kwargs
+    assert submit_kwargs["params"]["model"] == "bedrock:/claude"
+    assert submit_kwargs["extra_envs"] == {}
 
 
 def test_detect_issues_handler_rejects_a_secret_for_an_unsupported_provider(

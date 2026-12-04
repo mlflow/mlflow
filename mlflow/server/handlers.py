@@ -5949,13 +5949,15 @@ def _require_server_provider_credentials(provider: str) -> None:
         )
 
 
-def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[str, str]:
+def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[str, str | None]:
     """
-    The credentials the stored secret ``secret_id`` holds for ``provider``.
+    The credentials the stored secret ``secret_id`` holds for ``provider``, as the run's job takes
+    them.
 
-    Fails when the secret holds none of them, such as one saved without an ``api_key``. The run's
-    job would otherwise start with no credential and fail later, where a run on the server's own
-    key is refused up front by ``_require_server_provider_credentials``.
+    An unsupported provider is refused here as an invalid request, as it is for a run on the
+    server's own key, and without decrypting the secret. ``_fetch_provider_credentials`` itself
+    refuses a secret that is missing its credential. An empty result is valid: a Bedrock secret
+    that uses the server's own AWS identity adds nothing to the job's environment.
     """
     from mlflow.genai.discovery.job import _fetch_provider_credentials
 
@@ -5964,12 +5966,7 @@ def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[s
             f"Unsupported provider '{provider}'. Choose a supported provider or "
             "AI Gateway endpoint."
         )
-    credentials = _fetch_provider_credentials(store, provider, secret_id)
-    if not credentials:
-        raise MlflowException.invalid_parameter_value(
-            f"Secret '{secret_id}' holds no credentials for provider '{provider}'."
-        )
-    return credentials
+    return _fetch_provider_credentials(store, provider, secret_id)
 
 
 # The `flask.g` attribute carrying the detection schedule model the auth plugin checked.
