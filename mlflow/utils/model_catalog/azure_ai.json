@@ -42,8 +42,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2027-01-23",
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-08-10",
+      "last_updated_at": "2026-12-04"
     },
     "Cohere-Embed-V5-Pro": {
       "mode": "embedding",
@@ -66,8 +66,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2027-01-23",
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-08-10",
+      "last_updated_at": "2026-12-04"
     },
     "Cohere-command-a-plus-05-2026": {
       "mode": "chat",
@@ -146,8 +146,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-03",
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-06",
+      "last_updated_at": "2026-12-04"
     },
     "FLUX-1.1-pro": {
       "mode": "image_generation",
@@ -2030,8 +2030,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2027-02-15",
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-02-16",
+      "last_updated_at": "2026-12-04"
     },
     "deepseek-r1": {
       "mode": "chat",
@@ -2282,6 +2282,46 @@
       },
       "deprecation_date": "2027-06-01",
       "last_updated_at": "2026-10-29"
+    },
+    "eu/grok-4-1-fast-non-reasoning": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 128000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.22,
+        "output_per_million_tokens": 0.55
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "deprecation_date": "2027-05-19",
+      "last_updated_at": "2026-12-04"
+    },
+    "eu/grok-4-1-fast-reasoning": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 128000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.22,
+        "output_per_million_tokens": 0.55
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "deprecation_date": "2027-05-19",
+      "last_updated_at": "2026-12-04"
     },
     "flux.2-pro": {
       "mode": "image_generation",
@@ -4002,6 +4042,46 @@
         "response_schema": true
       },
       "last_updated_at": "2026-09-25"
+    },
+    "us/grok-4-1-fast-non-reasoning": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 128000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.22,
+        "output_per_million_tokens": 0.55
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "deprecation_date": "2027-05-19",
+      "last_updated_at": "2026-12-04"
+    },
+    "us/grok-4-1-fast-reasoning": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 128000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.22,
+        "output_per_million_tokens": 0.55
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "deprecation_date": "2027-05-19",
+      "last_updated_at": "2026-12-04"
     }
   }
 }
