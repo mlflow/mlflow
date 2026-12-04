@@ -142,7 +142,6 @@ class JobFunctionMetadata:
     exclusive: bool | list[str] = False
     resource_requests: dict[str, str] | None = None
     resource_limits: dict[str, str] | None = None
-    resolve_extra_envs: Callable[[dict[str, Any]], dict[str, str | None] | None] | None = None
 
 
 def job(
@@ -154,7 +153,6 @@ def job(
     exclusive: bool | list[str] = False,
     resource_requests: dict[str, str] | None = None,
     resource_limits: dict[str, str] | None = None,
-    resolve_extra_envs: Callable[[dict[str, Any]], dict[str, str | None] | None] | None = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """
     The decorator for the custom job function for setting max parallel workers that
@@ -175,8 +173,6 @@ def job(
             parameters are considered when determining exclusivity. Default is False.
         resource_requests: (optional) Resource requests metadata for executor backends.
         resource_limits: (optional) Resource limits metadata for executor backends.
-        resolve_extra_envs: (optional) Callable accepting persisted job ``params`` and returning
-            the ``extra_envs`` overlay to pass when recovering an unfinished job on server restart.
     """
     from mlflow.utils import PYTHON_VERSION
     from mlflow.utils.requirements_utils import _parse_requirements
@@ -216,7 +212,6 @@ def job(
             exclusive=exclusive,
             resource_requests=resource_requests,
             resource_limits=resource_limits,
-            resolve_extra_envs=resolve_extra_envs,
         )
         return fn
 

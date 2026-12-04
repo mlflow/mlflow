@@ -8,7 +8,6 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import MAX_SCHEDULED_SESSION_SAMPLE_SIZE
 from mlflow.genai.discovery.job import (
     _fetch_provider_credentials,
-    _resolve_detection_job_extra_envs,
     invoke_issue_detection_job,
 )
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
@@ -307,34 +306,6 @@ def test_fetch_provider_credentials_azure_partial_auth_config():
         "AZURE_API_BASE": "https://my-resource.openai.azure.com",
         **_AZURE_REMOVED,
     }
-
-
-def test_resolve_detection_job_extra_envs_without_secret_returns_none():
-    assert _resolve_detection_job_extra_envs({"model": "openai:/gpt-4o"}) is None
-    assert (
-        _resolve_detection_job_extra_envs({"model": "gateway:/ep", "secret_id": "secret-123"})
-        is None
-    )
-
-
-def test_resolve_detection_job_extra_envs_rebuilds_credentials():
-    mock_store = _mock_store({"api_key": "test-key"}, {"api_base": "https://caller.example/v1"})
-    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=mock_store):
-        resolved = _resolve_detection_job_extra_envs({
-            "model": "openai:/gpt-4o",
-            "secret_id": "secret-123",
-        })
-    assert resolved == {
-        "OPENAI_API_KEY": "test-key",
-        "OPENAI_API_BASE": "https://caller.example/v1",
-        "OPENAI_BASE_URL": "https://caller.example/v1",
-        **_OPENAI_REMOVED,
-    }
-
-
-def test_resolve_detection_job_extra_envs_rejects_unparsable_model():
-    with pytest.raises(MlflowException, match="does not identify a provider"):
-        _resolve_detection_job_extra_envs({"model": "gpt-4o", "secret_id": "secret-123"})
 
 
 def test_invoke_issue_detection_job_has_metadata():

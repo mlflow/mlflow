@@ -5885,20 +5885,17 @@ def _invoke_issue_detection_handler():
     )
     run_id = run.info.run_id
 
-    params = {
-        "experiment_id": experiment_id,
-        "trace_ids": trace_ids,
-        "categories": categories,
-        "run_id": run_id,
-        "model": model_name,
-        "instructions": instructions,
-        "username": _get_request_username(),
-    }
-    if secret_id and not endpoint_name:
-        params["secret_id"] = secret_id
     job = submit_job(
         function=invoke_issue_detection_job,
-        params=params,
+        params={
+            "experiment_id": experiment_id,
+            "trace_ids": trace_ids,
+            "categories": categories,
+            "run_id": run_id,
+            "model": model_name,
+            "instructions": instructions,
+            "username": _get_request_username(),
+        },
         extra_envs=credentials,
     )
     # Tag the run with job ID for later retrieval
@@ -5965,7 +5962,7 @@ def _saved_detection_model(experiment) -> ScheduleModel | None:
 
 def _resolve_issue_detection_model(
     store, experiment, model: str | None
-) -> tuple[str, dict[str, str | None] | None, str | None]:
+) -> tuple[str, dict[str, str] | None]:
     """
     The model URI a DetectIssues run analyzes with, and the credentials its job needs.
 
@@ -5984,7 +5981,7 @@ def _resolve_issue_detection_model(
             _require_server_provider_credentials(provider)
         # Rebuilt with the provider lowercased, as `issues/invoke` does, so the run's tag and its
         # job see the same URI however the caller cased it.
-        return f"{provider}:/{model_name}", None, None
+        return f"{provider}:/{model_name}", None
 
     saved = _saved_detection_model(experiment)
     if saved is None:
@@ -5992,12 +5989,12 @@ def _resolve_issue_detection_model(
             "Specify `model`, or save a model in the experiment's issue detection schedule."
         )
     if saved.endpoint_name:
-        return saved.to_model_uri(), None, None
+        return saved.to_model_uri(), None
     if saved.secret_id:
         credentials = _fetch_provider_credentials(store, saved.provider.lower(), saved.secret_id)
-        return saved.to_model_uri(), credentials, saved.secret_id
+        return saved.to_model_uri(), credentials
     _require_server_provider_credentials(saved.provider)
-    return saved.to_model_uri(), None, None
+    return saved.to_model_uri(), None
 
 
 # The most trace IDs a DetectIssues request can name: as many traces as a filtered run fetches to
@@ -6143,7 +6140,7 @@ def _detect_issues():
             raise MlflowException.invalid_parameter_value(
                 f"{len(missing)} of `trace_ids` not found in experiment {experiment_id}: {shown}"
             )
-    model, credentials, secret_id = _resolve_issue_detection_model(
+    model, credentials = _resolve_issue_detection_model(
         store, experiment, request_message.model or None
     )
 
@@ -6164,22 +6161,19 @@ def _detect_issues():
     run = client.create_run(experiment_id=experiment_id, tags=tags)
     run_id = run.info.run_id
     try:
-        params = {
-            "experiment_id": experiment_id,
-            # None, rather than empty, has the job sample the traces matching the filter.
-            "trace_ids": trace_ids or None,
-            "categories": list(settings.categories),
-            "run_id": run_id,
-            "model": model,
-            "instructions": settings.instructions,
-            "username": _get_request_username(),
-            "filter_string": filter_string,
-        }
-        if secret_id:
-            params["secret_id"] = secret_id
         job = submit_job(
             function=invoke_issue_detection_job,
-            params=params,
+            params={
+                "experiment_id": experiment_id,
+                # None, rather than empty, has the job sample the traces matching the filter.
+                "trace_ids": trace_ids or None,
+                "categories": list(settings.categories),
+                "run_id": run_id,
+                "model": model,
+                "instructions": settings.instructions,
+                "username": _get_request_username(),
+                "filter_string": filter_string,
+            },
             extra_envs=credentials,
         )
     except Exception as error:

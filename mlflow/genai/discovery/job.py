@@ -218,38 +218,6 @@ def _fetch_provider_credentials(
     return credentials
 
 
-def _resolve_detection_job_extra_envs(params: dict[str, Any]) -> dict[str, str | None] | None:
-    """
-    Rebuild a detection job's credential overlay from its persisted ``secret_id`` on restart.
-
-    Returns ``None`` when the job was submitted without a secret (server-key or gateway path).
-    Raises when a persisted ``secret_id`` can no longer be resolved so recovery fails the job
-    closed instead of falling back to the server's own environment.
-    """
-    secret_id = params.get("secret_id")
-    if not secret_id:
-        return None
-    model = params.get("model")
-    if not isinstance(model, str) or ":/" not in model:
-        raise MlflowException.invalid_parameter_value(
-            f"Cannot recover credentials for secret '{secret_id}': "
-            f"job model {model!r} does not identify a provider."
-        )
-    provider = model.split(":/", 1)[0]
-    if provider.lower() == "gateway":
-        return None
-
-    from mlflow.server.handlers import _get_tracking_store
-
-    store = _get_tracking_store()
-    if not hasattr(store, "_get_decrypted_secret"):
-        raise MlflowException.invalid_parameter_value(
-            f"Cannot recover credentials for secret '{secret_id}': "
-            "the tracking store does not support stored secrets."
-        )
-    return _fetch_provider_credentials(store, provider, secret_id)
-
-
 def _newest_trace_matching(experiment_id: str, filter_string: str) -> CheckpointTrace | None:
     """
     The newest trace matching ``filter_string``, or ``None`` when nothing matches.
@@ -328,11 +296,7 @@ def _record_failure(client: MlflowClient, run_id: str, error: BaseException) -> 
     client.set_terminated(run_id, RunStatus.to_string(RunStatus.FAILED))
 
 
-@job(
-    name="invoke_issue_detection",
-    max_workers=MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS.get(),
-    resolve_extra_envs=_resolve_detection_job_extra_envs,
-)
+@job(name="invoke_issue_detection", max_workers=MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS.get())
 def invoke_issue_detection_job(
     experiment_id: str,
     trace_ids: list[str] | None,
@@ -342,7 +306,6 @@ def invoke_issue_detection_job(
     instructions: str | None = None,
     username: str | None = None,
     filter_string: str | None = None,
-    secret_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Job function to run issue detection on traces.
@@ -478,7 +441,6 @@ def _record_quiet_occurrence(
     # One scheduled run per experiment at a time, so two occurrences can never publish findings
     # for the same experiment concurrently.
     exclusive=["experiment_id"],
-    resolve_extra_envs=_resolve_detection_job_extra_envs,
 )
 def run_scheduled_issue_detection_job(
     experiment_id: str,
@@ -488,7 +450,6 @@ def run_scheduled_issue_detection_job(
     instructions: str | None = None,
     trace_filter: str = "",
     model: str | None = None,
-    secret_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Run one scheduled occurrence over the traces in its window.
