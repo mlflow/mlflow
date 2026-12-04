@@ -185,7 +185,7 @@ for trace in traces:
 ```
 
 :::note
-Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or an MLflow server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
+Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or an MLflow server with a SQL backend. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
 :::
 
 Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"question": "What are your support hours?"}}]` in Step 2, and add scorers that check the behavior the user expected. Pinning the inputs in the test, instead of searching traces when the test runs, keeps the suite deterministic and the failure covered even after the original trace is deleted.
