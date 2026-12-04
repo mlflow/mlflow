@@ -699,6 +699,40 @@ def test_invalid_existing_artifact_source(client, store, artifact_root, source):
     _assert_empty(store)
 
 
+@pytest.mark.parametrize("path", ["catalog", f"agent-plugins/plugin/{'a' * 32}"])
+@pytest.mark.parametrize(
+    "subpath", ["plugins/100%20coverage", "plugins/100%25coverage", "plugins/100%coverage"]
+)
+def test_existing_package_rejects_percent_subpath_before_repository_access(
+    client, store, artifact_root, path, subpath
+):
+    package = artifact_root / path / subpath
+    for relative, content in FILES.items():
+        target = package / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    with (
+        mock.patch.object(
+            agent_plugin_import,
+            "_repo_and_scoped_path",
+            wraps=agent_plugin_import._repo_and_scoped_path,
+        ) as repository,
+        mock.patch.object(
+            store, "import_agent_plugin", wraps=store.import_agent_plugin
+        ) as register,
+    ):
+        response = client.post(
+            f"{PREFIX}/import",
+            json=METADATA | {"source": f"mlflow-artifacts:/{path}", "subpath": subpath},
+        )
+        assert response.status_code == 400
+        repository.assert_not_called()
+        register.assert_not_called()
+    assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert stored_files(package) == sorted(FILES)
+    _assert_empty(store)
+
+
 def test_missing_existing_artifact_package(client, store, artifact_root):
     with mock.patch.object(
         agent_plugin_import,

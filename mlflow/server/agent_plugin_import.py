@@ -117,6 +117,7 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
         if (
             package.source != to_artifact_uri(path)
             or "%" in path
+            or "%" in (package.subpath or "")
             or path.split("/", 1)[0].lower() == "workspaces"
         ):
             raise MlflowException.invalid_parameter_value(
