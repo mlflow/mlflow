@@ -166,6 +166,50 @@
       },
       "last_updated_at": "2026-11-11"
     },
+    "blackforestlabs/flux-3.1/edit-image": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "blackforestlabs/flux-3.1/fast/edit-image": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "blackforestlabs/flux-3.1/fast/text-to-image": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "blackforestlabs/flux-3.1/text-to-image": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
     "blackforestlabs/flux-3/draft-enhance": {
       "mode": "video_generation",
       "capabilities": {
@@ -3399,6 +3443,28 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-11"
+    },
+    "fal-ai/hunyuan3d-v3/image-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "fal-ai/hunyuan3d-v3/text-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
     },
     "fal-ai/hunyuan_world": {
       "mode": "image_generation",
@@ -9876,6 +9942,39 @@
       },
       "last_updated_at": "2026-08-25"
     },
+    "meshy/v7.1/image-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "meshy/v7.1/multi-image-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "meshy/v7.1/text-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
     "meta/muse-image/edit": {
       "mode": "image_generation",
       "capabilities": {
@@ -10678,6 +10777,39 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-11"
+    },
+    "tripo3d/h3.1/image-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "tripo3d/h3.1/multiview-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
+    },
+    "tripo3d/h3.1/text-to-3d": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-04"
     },
     "vast/eden-live-14b-video": {
       "mode": "video_generation",
