@@ -60,6 +60,13 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ## 2. Find candidates
 
+Start the five finder tasks below, then call `mcp__codex__review_pr` exactly once.
+Codex independently reviews the same PR snapshot. Its findings are appended to yours
+automatically, without filtering, rewriting, or deduplication. Write your own review payload
+from your independent review. Do not validate, reject, rewrite, or copy Codex findings into
+your payload; the launcher preserves them separately. The check-plan and candidate-merging
+instructions below apply only to your own finders' candidates. If the tool fails, report it.
+
 ### Review angles
 
 - **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that

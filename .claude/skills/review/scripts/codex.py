@@ -1,10 +1,11 @@
 # /// script
 # requires-python = ">=3.11.8"
-# dependencies = ["pyyaml"]
+# dependencies = ["pyyaml", "mcp>=1,<2"]
 # ///
 """Review an isolated PR head with Codex and preserve its native rollout."""
 
 import argparse
+import asyncio
 import importlib.util
 import json
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from mcp.server.fastmcp import FastMCP
 
 MODEL = "system.ai.gpt-6-2-sol"
 # Standard list estimates per million tokens, not Databricks billed prices.
@@ -282,7 +284,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("checkout", "context", "diff", "out-dir"):
         parser.add_argument(f"--{name}", type=Path, required=True)
-    run(parser.parse_args())
+    parser.add_argument("--as-tool", action="store_true")
+    args = parser.parse_args()
+    if not args.as_tool:
+        run(args)
+        return
+    server = FastMCP("codex")
+
+    @server.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+    async def review_pr() -> dict[str, Any]:
+        """Review this PR with Codex Sol; its findings are appended to the final review unchanged.
+
+        Inspect the prepared snapshot using read-only tools. Repeated calls reuse the result.
+        Continue your own review; you do not need to validate or rewrite the returned findings.
+        """
+        if not (args.out_dir / "codex-notify.json").exists():
+            await asyncio.to_thread(run, args)
+        return json.loads((args.out_dir / "codex.json").read_text())
+
+    server.run()
 
 
 if __name__ == "__main__":

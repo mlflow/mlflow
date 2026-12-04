@@ -71,9 +71,36 @@ async function review(env: NodeJS.ProcessEnv) {
     REVIEW_STREAM_SCRIPT: join(trusted, ".claude/scripts/stream.sh"),
     REVIEW_STREAM_FILE: join(out, "claude-code-stream.jsonl"),
   });
+  const mcpConfig = join(tmpDir, "codex-mcp.json");
+  writeJson(mcpConfig, {
+    mcpServers: {
+      codex: {
+        command: "uv",
+        args: [
+          "run",
+          "--no-project",
+          "--exclude-newer",
+          "P7D",
+          "--python",
+          "3.11",
+          "--script",
+          fileURLToPath(new URL("codex.py", import.meta.url)),
+          "--checkout",
+          checkout,
+          "--context",
+          join(tmpDir, "in/pr_context.json"),
+          "--diff",
+          join(tmpDir, "in/pr.diff"),
+          "--out-dir",
+          out,
+          "--as-tool",
+        ],
+      },
+    },
+  });
   const inputs = [trusted, checkout, tmpDir].map((path) => JSON.stringify(path)).join(" ");
-  const tasks = [
-    execute(
+  try {
+    await execute(
       [
         "bash",
         "-o",
@@ -94,6 +121,11 @@ async function review(env: NodeJS.ProcessEnv) {
         "auto",
         "--disallowed-tools",
         "WebSearch,WebFetch",
+        "--strict-mcp-config",
+        "--mcp-config",
+        mcpConfig,
+        "--allowedTools",
+        "mcp__codex__review_pr",
         "--print",
         "--verbose",
         "--output-format",
@@ -101,35 +133,9 @@ async function review(env: NodeJS.ProcessEnv) {
         `/review ${inputs}`,
       ],
       claudeEnv
-    ),
-    execute(
-      [
-        "uv",
-        "run",
-        "--no-project",
-        "--exclude-newer",
-        "P7D",
-        "--python",
-        "3.11",
-        "--script",
-        fileURLToPath(new URL("codex.py", import.meta.url)),
-        "--checkout",
-        checkout,
-        "--context",
-        join(tmpDir, "in/pr_context.json"),
-        "--diff",
-        join(tmpDir, "in/pr.diff"),
-        "--out-dir",
-        out,
-      ],
-      agentEnv
-    ),
-  ];
-  try {
-    await Promise.all(tasks);
+    );
   } finally {
     stop();
-    await Promise.allSettled(tasks);
   }
   let claudeCost = null;
   for (const line of readFileSync(join(out, "claude-code-stream.jsonl"), "utf8").split("\n")) {
