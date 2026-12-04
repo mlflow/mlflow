@@ -161,8 +161,6 @@ jobs:
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
-          - run: |
-              python trusted/bin/install.py
           - env:
               GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             run: |
