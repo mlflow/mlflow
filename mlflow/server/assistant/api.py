@@ -41,10 +41,14 @@ from mlflow.assistant.providers.base import (
     clear_config_cache,
 )
 from mlflow.assistant.providers.mlflow_gateway import CALLER_CREDENTIAL_HEADERS, set_server_url
-from mlflow.assistant.providers.tool_executor import is_remote_caller, set_remote_caller
+from mlflow.assistant.providers.tool_executor import (
+    is_remote_caller,
+    set_remote_caller,
+    set_tool_workspace,
+)
 from mlflow.assistant.skill_installer import install_skills, list_installed_skills
 from mlflow.assistant.types import EventType
-from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT
+from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT, MLFLOW_ENABLE_WORKSPACES
 from mlflow.server.asgi_utils import get_server_base_url, get_server_self_url
 from mlflow.server.assistant.gateway_permissions import ensure_assistant_gateway_use_permission
 from mlflow.server.assistant.identity import (
@@ -61,7 +65,7 @@ from mlflow.server.assistant.session import (
     terminate_session_process,
 )
 from mlflow.server.handlers import _add_static_prefix
-from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
+from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
@@ -585,6 +589,9 @@ async def send_message(request: MessageRequest, http_request: Request) -> Messag
         if session.working_dir is None and project_path:
             session.working_dir = Path(project_path)
 
+    # Follow the workspace of each new message, as the page behind the chat does. The workspace
+    # middleware has already resolved and validated it for this request.
+    session.workspace = get_request_workspace() if MLFLOW_ENABLE_WORKSPACES.get() else None
     # Store the pending message with role
     session.set_pending_message(role="user", content=request.message)
     session.add_message(role="user", content=request.message)
@@ -650,6 +657,9 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
 
     async def event_generator() -> AsyncGenerator[str, None]:
         nonlocal session
+        # The stream request (an EventSource) cannot carry the workspace header, so the turn runs
+        # in the workspace of the message that started it.
+        set_tool_workspace(session.workspace)
         provider = await asyncio.to_thread(_resolve_provider, remote=is_remote)
         if provider is None:
             from mlflow.assistant.types import Event
@@ -668,7 +678,7 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
             set_server_url(
                 get_server_self_url(request),
                 host_header=request.headers.get("host"),
-                workspace_header=request.headers.get(WORKSPACE_HEADER_NAME),
+                workspace_header=session.workspace,
                 credential_headers={
                     name: value
                     for name in CALLER_CREDENTIAL_HEADERS

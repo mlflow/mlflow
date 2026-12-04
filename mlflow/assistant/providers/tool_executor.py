@@ -43,6 +43,27 @@ def is_remote_caller() -> bool:
     return _remote_caller.get()
 
 
+# The workspace of the message that started the current turn (``None`` when workspaces are off).
+# Set per turn by the Assistant route layer from the session, because the turn's stream request
+# (an ``EventSource``) cannot carry the workspace header. Forwarded to every subprocess the
+# Assistant starts so its MLflow calls run in the chat's workspace instead of the default one.
+_tool_workspace: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "mlflow_assistant_tool_workspace", default=None
+)
+
+
+def set_tool_workspace(workspace: str | None) -> None:
+    """Bind the workspace that the current turn's subprocesses run in."""
+    _tool_workspace.set(workspace)
+
+
+def tool_workspace_env() -> dict[str, str]:
+    """``MLFLOW_WORKSPACE`` for an Assistant subprocess, or empty when no workspace is bound."""
+    if workspace := _tool_workspace.get():
+        return {"MLFLOW_WORKSPACE": workspace}
+    return {}
+
+
 def restrict_permissions_for_remote(perms: PermissionsConfig) -> PermissionsConfig:
     """Cap ``perms`` at the restricted profile for a restricted caller (see
     ``set_remote_caller``); a no-op for any other caller.
@@ -368,6 +389,7 @@ async def _execute_bash_on_host(
     env = assistant_subprocess_env()
     if tracking_uri:
         env["MLFLOW_TRACKING_URI"] = tracking_uri
+    env.update(tool_workspace_env())
     # Attribute the tool's MLflow API calls to the session owner (no-op on a no-auth server).
     env.update(_assistant_delegation_env())
 
@@ -448,6 +470,7 @@ async def _execute_bash_in_sandbox(
     for var in ("MLFLOW_REGISTRY_URI",):
         if (value := os.environ.get(var)) and (safe := _uri_without_credentials(var, value)):
             env[var] = to_container_host_uri(safe)
+    env.update(tool_workspace_env())
     # The delegation credential is user-scoped and short-lived, so unlike host secrets it is safe
     # (and necessary) to forward into the sandbox so the tool's MLflow calls run as the caller.
     env.update(_assistant_delegation_env())

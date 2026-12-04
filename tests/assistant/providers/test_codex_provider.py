@@ -8,6 +8,7 @@ import pytest
 
 from mlflow.assistant.providers.base import clear_config_cache
 from mlflow.assistant.providers.codex import CodexProvider
+from mlflow.assistant.providers.tool_executor import set_tool_workspace
 from mlflow.assistant.types import EventType
 
 
@@ -1128,3 +1129,38 @@ async def test_astream_in_sandbox_rewrites_loopback_base_url(monkeypatch):
     env = await _capture_sandbox_env(CodexProvider())
     assert env["OPENAI_BASE_URL"] == "http://host.docker.internal:4000/v1"
     assert env["OPENAI_API_KEY"] == "sk-test"
+
+
+@pytest.mark.asyncio
+async def test_astream_forwards_turn_workspace(monkeypatch):
+    monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: False)
+    monkeypatch.delenv("MLFLOW_WORKSPACE", raising=False)
+    set_tool_workspace("team-a")
+    try:
+        with (
+            patch("mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"),
+            patch(
+                "mlflow.assistant.providers.codex.SubprocessLineStream",
+                return_value=_mock_process(
+                    stdout_lines=_make_stdout_lines({"type": "thread.started", "thread_id": "t1"})
+                ),
+            ) as mock_exec,
+        ):
+            _ = [e async for e in CodexProvider().astream("hi", "http://localhost:5000")]
+    finally:
+        set_tool_workspace(None)
+
+    mock_exec.assert_called_once()
+    assert mock_exec.call_args.kwargs["env"]["MLFLOW_WORKSPACE"] == "team-a"
+
+
+@pytest.mark.asyncio
+async def test_astream_in_sandbox_forwards_turn_workspace(monkeypatch):
+    monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: True)
+    set_tool_workspace("team-a")
+    try:
+        env = await _capture_sandbox_env(CodexProvider())
+    finally:
+        set_tool_workspace(None)
+
+    assert env["MLFLOW_WORKSPACE"] == "team-a"
