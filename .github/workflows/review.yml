@@ -200,6 +200,7 @@ jobs:
     timeout-minutes: 75
     env:
       VERIFY_TMP_DIR: /tmp/verify
+      CODEX_REUSE_OUTPUT: "true"
     permissions:
       actions: read
       contents: read
@@ -227,6 +228,13 @@ jobs:
           name: verify-in-${{ github.run_id }}
           path: ${{ env.VERIFY_TMP_DIR }}/in
       - uses: ./trusted/.github/actions/setup-python
+      - name: Recover the completed Codex review for this comparison
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verify-out-47298548086
+          run-id: 47298548086
+          github-token: ${{ github.token }}
+          path: ${{ env.VERIFY_TMP_DIR }}/out
       - uses: ./trusted/.github/actions/setup-node
       - uses: ./trusted/.github/actions/setup-java
       - name: Prepare PR diff
@@ -238,6 +246,7 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
         working-directory: pr
         run: |
+          rm -f "$VERIFY_TMP_DIR/out/claude-code-stream.jsonl" "$VERIFY_TMP_DIR/out/usage.json"
           git checkout --detach "$BASE_SHA"
           git -c user.name=mlflow-review -c 'user.email=mlflow-review[bot]@users.noreply.github.com' \
             merge --no-ff --no-edit --signoff "$HEAD_SHA"

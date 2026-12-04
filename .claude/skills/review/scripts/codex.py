@@ -219,24 +219,27 @@ def run(args: argparse.Namespace) -> None:
             "-",
         ]
         transcript = out / "codex-rollout.jsonl"
-        try:
-            with (out / "codex-stream.jsonl").open("w") as stream:
-                subprocess.run(
-                    command,
-                    cwd=tree,
-                    env=env,
-                    input=PROMPT,
-                    text=True,
-                    stdout=stream,
-                    check=True,
-                    timeout=600,
-                )
-        finally:
-            transcripts = list((home / "sessions").rglob("*.jsonl"))
-            if len(transcripts) == 1:
-                transcript = out / "codex-session" / transcripts[0].relative_to(home)
-                transcript.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(transcripts[0], transcript)
+        if os.environ.get("CODEX_REUSE_OUTPUT") == "true":
+            transcript = next((out / "codex-session").rglob("*.jsonl"))
+        else:
+            try:
+                with (out / "codex-stream.jsonl").open("w") as stream:
+                    subprocess.run(
+                        command,
+                        cwd=tree,
+                        env=env,
+                        input=PROMPT,
+                        text=True,
+                        stdout=stream,
+                        check=True,
+                        timeout=600,
+                    )
+            finally:
+                transcripts = list((home / "sessions").rglob("*.jsonl"))
+                if len(transcripts) == 1:
+                    transcript = out / "codex-session" / transcripts[0].relative_to(home)
+                    transcript.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(transcripts[0], transcript)
         stream_events = [
             json.loads(line)
             for line in (out / "codex-stream.jsonl").read_text().splitlines()
