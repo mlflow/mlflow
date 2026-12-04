@@ -632,7 +632,7 @@ describe('useTracesV4SavedViews dirty / overwrite / reset', () => {
   });
 
   test('an unsupported stored filter clause is dropped on restore, not stranding the view dirty', async () => {
-    // A clause whose operator the `state` field never offers (CONTAINS) is invalid; opening must
+    // An unsupported operator and a metadata key the server cannot parse are invalid; opening must
     // drop it (restoring an empty model), and the dirty diff normalizes the baseline the same way so
     // the view still reads clean against a live empty filter model.
     mockExperiment([
@@ -642,7 +642,10 @@ describe('useTracesV4SavedViews dirty / overwrite / reset', () => {
         1000,
         'q=x',
         ['start_time'],
-        [{ field: 'state', operator: FilterOp.CONTAINS, value: 'ERROR' }],
+        [
+          { field: 'state', operator: FilterOp.CONTAINS, value: 'ERROR' },
+          { field: 'metadata', operator: FilterOp.EQUALS, value: 'v', key: 'bad;key' },
+        ],
       ),
     ]);
     let state: any;
