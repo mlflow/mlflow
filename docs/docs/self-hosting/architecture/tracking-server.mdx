@@ -268,9 +268,11 @@ In a multi-replica Huey deployment, leave periodic scheduling enabled on exactly
 and explicitly set `MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false` on the other replicas.
 Apply this rule before and throughout a rolling upgrade: replicas running a version without
 database-backed scheduler leadership do not participate in the lease election. Keep the same
-configuration after the upgrade because the lease only guards creation of periodic job records.
-It does not deduplicate maintenance operations outside that transaction or make publishing to
-Huey atomic with the insert.
+configuration after the upgrade. The lease check guards creation of periodic job records, but
+trace archival and SQL trace rollups write directly to the tracking store and bypass that check.
+If the scheduler coordinator stalls while its process stays alive, those tasks can continue
+after the lease expires. The lease check also does not make publishing to Huey atomic with
+the job insert.
 
 For coordination across replicas, point all replicas at the same transactional SQL
 [backend store](/self-hosting/architecture/backend-store), such as PostgreSQL, using
