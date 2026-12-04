@@ -134,7 +134,7 @@ def _submit_occurrence(
     from mlflow.genai.discovery.job import run_scheduled_issue_detection_job
     from mlflow.server.jobs import submit_job
 
-    # The window is fixed here, at claim time, so the occurrence covers exactly the stretch the
+    # The window is fixed here, at submission time, so the occurrence covers exactly the stretch the
     # dispatcher decided it covers -- not whatever had arrived by the time a queued job ran.
     window = sample_window(
         read_detection_checkpoint(experiment),
@@ -213,34 +213,21 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
         )
         return
 
-    # Claim before submitting. A crash between the two loses this occurrence rather than running
-    # it twice, and losing one costs nothing: the watermark only advances when a run finishes, so
-    # the next occurrence's window still covers the traces this one would have analyzed.
-    write_detection_schedule_state(
-        store,
-        experiment.experiment_id,
-        claim_occurrence(state, fire_time_ms, schedule, now_ms),
-    )
-    try:
-        job_id = _submit_occurrence(store, experiment, schedule, fire_time_ms)
-    except Exception:
-        # The claim is already written, so this occurrence is skipped rather than retried. Said
-        # here because the caller only sees "could not dispatch": without this, the one trace of
-        # a lost occurrence is a claim with no matching submission, which reads like a silent
-        # drop rather than the deliberate at-most-once behaviour above.
-        _logger.warning(
-            "Issue detection for experiment %s was claimed at fire time %d but not submitted, so "
-            "this occurrence is skipped; the next one covers its traces",
-            experiment.experiment_id,
-            fire_time_ms,
-        )
-        raise
+    # A rejected lease must leave the occurrence due for the successor. Submission and the tag
+    # update are separate writes, so a crash after submission can still cause a duplicate.
+    # Commit the job row and tag together when scheduled detection moves to the SQL executor.
+    job_id = _submit_occurrence(store, experiment, schedule, fire_time_ms)
     _logger.info(
         "Submitted scheduled issue detection job %s for experiment %s (%s occurrence at %d)",
         job_id,
         experiment.experiment_id,
         schedule.cadence.value,
         fire_time_ms,
+    )
+    write_detection_schedule_state(
+        store,
+        experiment.experiment_id,
+        claim_occurrence(state, fire_time_ms, schedule, now_ms),
     )
 
 
