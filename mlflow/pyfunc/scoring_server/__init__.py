@@ -683,15 +683,9 @@ def init(model: PyFuncModel):
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
 
-    # FastAPI >= 0.142 native log telemetry calls `opentelemetry._logs.get_logger` with
-    # positional arguments, which opentelemetry-api 1.46.0 rejects, failing every request.
-    # https://github.com/open-telemetry/opentelemetry-python/issues/6017
-    telemetry_kwargs = (
-        {"telemetry": {"logs": False}}
-        if "telemetry" in inspect.signature(FastAPI.__init__).parameters
-        else {}
-    )
-    app = FastAPI(**telemetry_kwargs)
+    from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
+
+    app = FastAPI(**fastapi_telemetry_kwargs(logs=False))
     input_schema = model.metadata.get_input_schema()
     # set the environment variable to indicate that we are in a serving environment
     os.environ[_MLFLOW_IS_IN_SERVING_ENVIRONMENT.name] = "true"
