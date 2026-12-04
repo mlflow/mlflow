@@ -19,6 +19,8 @@ export const createMockAgentPlugin = (overrides: Partial<AgentPlugin> = {}): Age
   icons: null,
   status: SkillStatus.ACTIVE,
   latest_version: '2.0.0',
+  source_type: 'assembled',
+  asset_counts: { skills: 1, mcp_servers: 2 },
   aliases: [{ alias: 'production', version: '2.0.0' }],
   tags: {},
   ...overrides,

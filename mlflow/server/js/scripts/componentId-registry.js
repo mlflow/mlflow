@@ -554,6 +554,7 @@ module.exports = {
   "mlflow.agent_plugin_registry.error": "",
   "mlflow.agent_plugin_registry.error.retry": "",
   "mlflow.agent_plugin_registry.filter.active": "",
+  "mlflow.agent_plugin_registry.filter.member": "",
   "mlflow.agent_plugin_registry.filter.organization": "",
   "mlflow.agent_plugin_registry.search": "",
   "mlflow.agent_plugin_registry.search.help_tooltip": "",

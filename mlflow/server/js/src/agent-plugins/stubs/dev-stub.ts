@@ -82,9 +82,8 @@ const matchesEntry = ({ plugin, versions }: AgentPluginDevEntry, clauses: Filter
       case 'description':
       case 'organization':
       case 'status':
-        return matchesValue(plugin[clause.field], clause);
       case 'source_type':
-        return matchesValue(latest?.source_type, clause);
+        return matchesValue(plugin[clause.field], clause);
       case 'member_name':
         return versions.some(({ skills }) =>
           skills.some((uri) => matchesValue(/^skills:\/(?:@[^/]+\/)?([^/@]+)/.exec(uri)?.[1], clause)),

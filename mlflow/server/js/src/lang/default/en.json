@@ -4667,6 +4667,10 @@
     "defaultMessage": "Unable to save the experiment name.",
     "description": "Inline error shown when an experiment rename fails"
   },
+  "CKT2t6": {
+    "defaultMessage": "Unable to load suggestions. Type a name to filter.",
+    "description": "Fallback when agent plugin member suggestions fail to load"
+  },
   "CKwhUr": {
     "defaultMessage": "Move to Todo",
     "description": "Review focused view: send a completed/declined trace back to the to-do list"
@@ -7795,6 +7799,10 @@
     "defaultMessage": "No webhooks configured. Create one to get started. <link>Learn more about webhooks.</link>",
     "description": "Empty state for webhooks list"
   },
+  "MPgRXc": {
+    "defaultMessage": "Skills",
+    "description": "Heading for skill member filter suggestions"
+  },
   "MQ4Voz": {
     "defaultMessage": "{count, plural, one {Input} other {Inputs}}",
     "description": "Evaluation review > input section > title"
@@ -8219,6 +8227,10 @@
     "defaultMessage": "Cancel",
     "description": "Button label to cancel creating a custom trace view and return to the default trace view"
   },
+  "NZM0tF": {
+    "defaultMessage": "MCP Servers",
+    "description": "Heading for MCP server filter suggestions"
+  },
   "NbxAJs": {
     "defaultMessage": "Metadata:",
     "description": "MCP compare metadata tags label"
@@ -8306,6 +8318,10 @@
   "NwNrl4": {
     "defaultMessage": "Amount of time that has passed since the first metric value was logged",
     "description": "A tooltip line chart configuration for the step function of relative time"
+  },
+  "NwqqtC": {
+    "defaultMessage": "Members",
+    "description": "Header for the members column in the Agent Plugin Registry table"
   },
   "NyzPHY": {
     "defaultMessage": "Expand description",
@@ -19674,6 +19690,10 @@
   "wa2Qnm": {
     "defaultMessage": "Save view",
     "description": "Title of the modal that saves the current experiment view and produces a shareable link"
+  },
+  "waC7rk": {
+    "defaultMessage": "Any member",
+    "description": "Placeholder for the combined agent plugin member filter"
   },
   "waKoIu": {
     "defaultMessage": "Save",

@@ -34,6 +34,8 @@ export type AgentPlugin = AgentPluginAuditFields & {
   tags: Record<string, string>;
   aliases: AgentPluginAlias[];
   latest_version: string | null;
+  source_type: AgentPluginStoredSourceType | null;
+  asset_counts: { skills: number; mcp_servers: number; [assetType: string]: number };
   allowed_actions?: AgentPluginAction[];
 };
 

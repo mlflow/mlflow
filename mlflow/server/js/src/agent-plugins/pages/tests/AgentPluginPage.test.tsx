@@ -9,6 +9,8 @@ import { getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
 import { setupServer } from '../../../common/utils/setup-msw';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import { createMockSkill, getMockedSearchSkillsResponse } from '../../../skill-registry/test-utils';
+import { createMockMCPServer, getMockedSearchMCPServersResponse } from '../../../mcp-registry/test-utils';
 import { createMockAgentPlugin } from '../../test-utils';
 import { AgentPluginStatus } from '../../types';
 import AgentPluginPage from '../AgentPluginPage';
@@ -80,9 +82,15 @@ describe('AgentPluginPage', () => {
     expect(screen.queryByText(/register and catalog agent plugins/i)).not.toBeInTheDocument();
   });
 
-  it('combines free text, Active, and organization filters', async () => {
+  it('combines catalog filters and replaces the selected member kind', async () => {
     const capturedFilters: (string | null)[] = [];
     server.use(
+      getMockedSearchSkillsResponse([
+        createMockSkill({ name: 'code-review', organization: 'acme' }),
+        createMockSkill({ name: 'code-review', organization: 'research' }),
+        createMockSkill({ name: 'local-review', organization: '' }),
+      ]),
+      getMockedSearchMCPServersResponse([createMockMCPServer({ name: 'com.acme/search' })]),
       rest.get(getAjaxUrl(BASE_URL), (req, res, ctx) => {
         capturedFilters.push(req.url.searchParams.get('filter_string'));
         return res(ctx.json({ agent_plugins: [createMockAgentPlugin()], next_page_token: null }));
@@ -94,8 +102,34 @@ describe('AgentPluginPage', () => {
     await userEvent.type(screen.getByPlaceholderText('Search Agent Plugins'), 'review');
     await userEvent.click(screen.getByPlaceholderText('All organizations'));
     await userEvent.click(await screen.findByRole('option', { name: '@acme' }));
+    const memberInput = screen.getByRole('textbox', { name: 'Any member' });
+
+    await userEvent.click(memberInput);
+    expect(await screen.findByRole('option', { name: '@acme/code-review' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '@research/code-review' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'local-review' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'com.acme/search' })).toBeInTheDocument();
+
+    await userEvent.type(memberInput, '@acme/code', { skipClick: true });
+    expect(screen.queryByRole('option', { name: '@research/code-review' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('option', { name: '@acme/code-review' }));
+    expect(memberInput).toHaveValue('@acme/code-review');
+
+    const baseFilter = "search_text ILIKE '%review%' AND status = 'active' AND organization = 'acme'";
+
     await waitFor(() => {
-      expect(capturedFilters).toContain("search_text ILIKE '%review%' AND status = 'active' AND organization = 'acme'");
+      expect(capturedFilters[capturedFilters.length - 1]).toBe(`${baseFilter} AND member_name = 'code-review'`);
+    });
+
+    await userEvent.type(memberInput, '@research/code');
+    await userEvent.click(await screen.findByRole('option', { name: '@research/code-review' }));
+    expect(memberInput).toHaveValue('@research/code-review');
+
+    await userEvent.type(memberInput, 'com.acme/search');
+    await userEvent.click(await screen.findByRole('option', { name: 'com.acme/search' }));
+
+    await waitFor(() => {
+      expect(capturedFilters[capturedFilters.length - 1]).toBe(`${baseFilter} AND mcp_server_name = 'com.acme/search'`);
     });
   });
 

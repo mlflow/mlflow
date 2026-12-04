@@ -25,6 +25,7 @@ import { headerIconStyles, flexColumnContainerStyles } from '../../mcp-registry/
 import { AgentPluginListFilters } from '../components/AgentPluginListFilters';
 import { AgentPluginBetaTag } from '../components/AgentPluginRegistryBetaTag';
 import { AgentPluginListTable } from '../components/AgentPluginListTable';
+import { MemberKind, type MemberOption } from '../components/typeaheads/AgentPluginMemberTypeahead';
 
 const isPermissionDeniedError = (error: Error | undefined) =>
   error instanceof PermissionError || error?.name === 'PermissionError';
@@ -35,9 +36,7 @@ const AgentPluginPage = () => {
   const [registerOpen, setRegisterOpen] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [isActive, setIsActive] = useState<boolean>(true);
-  const [memberName, setMemberName] = useState('');
-  const [mcpMemberName, setMcpMemberName] = useState('');
-  const [mcpServerName, setMcpServerName] = useState('');
+  const [member, setMember] = useState<MemberOption | null>(null);
   const [organization, setOrganization] = useState('');
   const [debouncedSearchFilter] = useDebounce(searchFilter, 500);
   const seenOrganizations = useRef(new Set<string>());
@@ -49,9 +48,8 @@ const AgentPluginPage = () => {
     searchText: debouncedSearchFilter,
     status: filterStatus,
     organization: organization.trim() || undefined,
-    memberName: memberName.trim() || undefined,
-    mcpMemberName: mcpMemberName.trim() || undefined,
-    mcpServerName: mcpServerName.trim() || undefined,
+    memberName: member?.kind === MemberKind.SKILL ? member.name : undefined,
+    mcpServerName: member?.kind === MemberKind.MCP ? member.name : undefined,
   };
 
   const {
@@ -75,9 +73,9 @@ const AgentPluginPage = () => {
     isLoading: unfilteredLoading,
     error: unfilteredError,
   } = useAgentPluginListQuery({
-    enabled: isPageEmpty,
+    enabled: isPageEmpty && onlyActiveFilter,
   });
-  const isCheckingCatalog = isPageEmpty && unfilteredLoading;
+  const isCheckingCatalog = isPageEmpty && onlyActiveFilter && unfilteredLoading;
   const isCatalogEmpty =
     isPageEmpty &&
     !isCheckingCatalog &&
@@ -144,6 +142,8 @@ const AgentPluginPage = () => {
             organization={organization}
             onOrganizationChange={setOrganization}
             organizations={organizations}
+            member={member}
+            onMemberChange={setMember}
           />
         </div>
         {isPermissionDenied ? (

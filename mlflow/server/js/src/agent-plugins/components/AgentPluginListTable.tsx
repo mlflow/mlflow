@@ -147,6 +147,14 @@ const useAgentPluginTableColumns = () => {
       },
       {
         header: intl.formatMessage({
+          defaultMessage: 'Members',
+          description: 'Header for the members column in the Agent Plugin Registry table',
+        }),
+        id: 'members',
+        accessorFn: (row) => `${row.asset_counts.mcp_servers} & ${row.asset_counts.skills}`,
+      },
+      {
+        header: intl.formatMessage({
           defaultMessage: 'Status',
           description: 'Header for the derived parent status column in the Agent Plugin Registry table',
         }),

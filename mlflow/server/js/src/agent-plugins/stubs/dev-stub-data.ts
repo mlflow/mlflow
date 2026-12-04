@@ -19,6 +19,8 @@ const createEntry = (
     plugin: createMockAgentPlugin({
       latest_version: version.version,
       status: version.status,
+      source_type: version.source_type,
+      asset_counts: { skills: version.skills.length, mcp_servers: Object.keys(version.mcp_servers).length },
       aliases: version.aliases.map((alias) => ({ alias, version: version.version })),
       ...pluginOverrides,
     }),
@@ -87,6 +89,8 @@ export const agentPluginDevEntries: AgentPluginDevEntry[] = [
       description: null,
       latest_version: null,
       status: null,
+      source_type: null,
+      asset_counts: { skills: 0, mcp_servers: 0 },
       aliases: [],
     }),
     versions: [],

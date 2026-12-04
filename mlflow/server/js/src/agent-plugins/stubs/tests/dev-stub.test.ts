@@ -3,6 +3,7 @@ import { AgentPluginApi } from '../../api';
 import { startAgentPluginDevStub } from '../dev-stub';
 import { agentPluginDevEntries } from '../dev-stub-data';
 import { agentPluginFixtures } from '../../test-utils';
+import { AgentPluginStatus } from '../../types';
 
 const setBrowserUrl = (url: string) => {
   // eslint-disable-next-line no-restricted-properties -- Exercise browser-URL scenarios without mounting a router.
@@ -48,7 +49,12 @@ describe('agent plugin dev stub', () => {
       agent_plugins: agentPluginDevEntries.map(({ plugin }) => plugin),
       next_page_token: null,
     });
-    expect(await AgentPluginApi.getPlugin('pr-workflow', 'acme')).toEqual(agentPluginFixtures.plugin);
+    expect(await AgentPluginApi.getPlugin('pr-workflow', 'acme')).toEqual({
+      ...agentPluginFixtures.plugin,
+      status: AgentPluginStatus.ACTIVE,
+      source_type: 'assembled',
+      asset_counts: { skills: 1, mcp_servers: 2 },
+    });
     expect(await AgentPluginApi.getPluginVersion('pr-workflow', '2.0.0', 'acme')).toEqual(
       agentPluginFixtures.assembled,
     );
@@ -92,7 +98,17 @@ describe('agent plugin dev stub', () => {
 
     expect(result.agent_plugins).toHaveLength(1);
     expect(result.agent_plugins[0]).toMatchObject({ name, organization });
-    expect(result.agent_plugins[0]).not.toHaveProperty('source_type');
+    const latest = agentPluginDevEntries
+      .find(({ plugin }) => plugin.name === name && plugin.organization === organization)
+      ?.versions.find(({ version }) => version === result.agent_plugins[0].latest_version);
+    expect(result.agent_plugins[0]).toMatchObject({
+      status: latest?.status,
+      source_type: latest?.source_type,
+      asset_counts: {
+        skills: latest?.skills.length,
+        mcp_servers: Object.keys(latest?.mcp_servers ?? {}).length,
+      },
+    });
   });
 
   it('matches MCP predicates on the same member and allows an empty search result', async () => {
@@ -111,6 +127,8 @@ describe('agent plugin dev stub', () => {
     expect(await AgentPluginApi.getPlugin('not-published', 'acme')).toMatchObject({
       latest_version: null,
       status: null,
+      source_type: null,
+      asset_counts: { skills: 0, mcp_servers: 0 },
     });
     expect(await AgentPluginApi.getPlugin('local-tools')).toMatchObject({ organization: '' });
     expect(await AgentPluginApi.searchPluginVersions('not-published', {}, 'acme')).toEqual({

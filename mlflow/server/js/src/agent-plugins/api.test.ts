@@ -100,6 +100,8 @@ describe('Agent Plugin API', () => {
       organization: organization ?? '',
       description: 'PR tools',
       latest_version: VERSION,
+      source_type: pluginVersion.source_type,
+      asset_counts: { skills: pluginVersion.skills.length, mcp_servers: Object.keys(pluginVersion.mcp_servers).length },
       aliases: [{ alias: 'production', version: VERSION }],
     });
     const versionResponse = { ...pluginVersion, organization: organization ?? '' };
@@ -124,7 +126,14 @@ describe('Agent Plugin API', () => {
         path: '',
         method: 'POST',
         body: createRequest,
-        response: { ...plugin, status: null, latest_version: null, aliases: [] },
+        response: {
+          ...plugin,
+          status: null,
+          latest_version: null,
+          source_type: null,
+          asset_counts: { skills: 0, mcp_servers: 0 },
+          aliases: [],
+        },
       },
       {
         name: 'search plugins',

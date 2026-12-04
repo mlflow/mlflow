@@ -82,7 +82,16 @@ describe('AgentPluginListTable', () => {
   });
 
   it('handles a parent with no resolvable version without offering Use', () => {
-    renderTable({ agentPlugins: [createMockAgentPlugin({ latest_version: null, status: null })] });
+    renderTable({
+      agentPlugins: [
+        createMockAgentPlugin({
+          latest_version: null,
+          status: null,
+          source_type: null,
+          asset_counts: { skills: 0, mcp_servers: 0 },
+        }),
+      ],
+    });
 
     const row = screen.getByRole('row', { name: /pr-workflow/ });
     expect(within(row).queryByRole('button', { name: 'Use' })).not.toBeInTheDocument();
