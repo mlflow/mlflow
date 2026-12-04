@@ -158,6 +158,19 @@ def _workspaces_enabled(monkeypatch, app):
     resolve.assert_called()
 
 
+@contextlib.contextmanager
+def _serving_provider(provider):
+    with (
+        patch(
+            "mlflow.server.assistant.api._get_selected_provider", return_value=provider
+        ) as selected,
+        patch("mlflow.server.assistant.api._is_localhost", return_value=True) as is_localhost,
+    ):
+        yield
+    selected.assert_called()
+    is_localhost.assert_called()
+
+
 class _WorkspaceRecordingProvider(MockProvider):
     def __init__(self):
         self.tool_envs: list[dict[str, str]] = []
@@ -171,12 +184,7 @@ def test_stream_runs_tools_in_the_latest_message_workspace(monkeypatch):
     app = FastAPI()
     app.include_router(assistant_router)
     provider = _WorkspaceRecordingProvider()
-    with (
-        _workspaces_enabled(monkeypatch, app),
-        patch("mlflow.server.assistant.api.list_providers", return_value=[provider]),
-        patch("mlflow.server.assistant.api._get_selected_provider", return_value=provider),
-        patch("mlflow.server.assistant.api._is_localhost", return_value=True),
-    ):
+    with _workspaces_enabled(monkeypatch, app), _serving_provider(provider):
         client = TestClient(app)
         session_id = None
         for workspace in ["team-a", "team-b"]:
@@ -199,11 +207,7 @@ def test_stream_sets_no_tool_workspace_when_workspaces_are_disabled(monkeypatch)
     app = FastAPI()
     app.include_router(assistant_router)
     provider = _WorkspaceRecordingProvider()
-    with (
-        patch("mlflow.server.assistant.api.list_providers", return_value=[provider]),
-        patch("mlflow.server.assistant.api._get_selected_provider", return_value=provider),
-        patch("mlflow.server.assistant.api._is_localhost", return_value=True),
-    ):
+    with _serving_provider(provider):
         client = TestClient(app)
         r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
         assert SessionManager.load(r.json()["session_id"]).workspace is None
@@ -216,11 +220,7 @@ def test_stream_ignores_saved_workspace_when_workspaces_are_disabled():
     app = FastAPI()
     app.include_router(assistant_router)
     provider = _WorkspaceRecordingProvider()
-    with (
-        patch("mlflow.server.assistant.api.list_providers", return_value=[provider]),
-        patch("mlflow.server.assistant.api._get_selected_provider", return_value=provider),
-        patch("mlflow.server.assistant.api._is_localhost", return_value=True),
-    ):
+    with _serving_provider(provider):
         client = TestClient(app)
         r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
         session_id = r.json()["session_id"]

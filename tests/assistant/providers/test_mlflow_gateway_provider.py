@@ -61,10 +61,13 @@ def test_list_models_lists_endpoints_in_turn_workspace(tool_workspace, expected)
         # The workspace of the request the code runs in (the headerless stream request).
         with (
             ServerWorkspaceContext("default"),
-            mock.patch("mlflow.tracking._tracking_service.utils._get_store", return_value=store),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils._get_store", return_value=store
+            ) as get_store,
         ):
             assert _gateway_provider().list_models() == ["chat-endpoint"]
             assert get_request_workspace() == "default"
+        get_store.assert_called_once()
     finally:
         set_tool_workspace(None)
 
@@ -192,12 +195,17 @@ def test_request_kwargs_empty_for_plain_http_or_without_a_bound_host(
     assert _gateway_provider()._request_kwargs(f"{url}/gateway/mlflow/v1/chat/completions") == {}
 
 
-def test_auth_headers_present_the_bound_workspace_header(reset_server_url):
-    # The self-call carries the inbound request's workspace header, so the gateway resolves the
-    # same (non-default) workspace instead of falling back to the default one.
-    set_server_url("http://127.0.0.1:5000", workspace_header="team-a")
+def test_auth_headers_present_the_turn_workspace_header(reset_server_url):
+    # The self-call carries the turn's workspace, so the gateway resolves the same (non-default)
+    # workspace instead of falling back to the default one.
+    set_server_url("http://127.0.0.1:5000")
+    set_tool_workspace("team-a")
+    try:
+        headers = _gateway_provider()._auth_headers(None)
+    finally:
+        set_tool_workspace(None)
 
-    assert _gateway_provider()._auth_headers(None)[WORKSPACE_HEADER_NAME] == "team-a"
+    assert headers[WORKSPACE_HEADER_NAME] == "team-a"
 
 
 def test_auth_headers_omit_workspace_header_without_a_bound_one(reset_server_url):

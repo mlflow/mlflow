@@ -1139,7 +1139,9 @@ async def test_astream_forwards_turn_workspace(monkeypatch, workspace):
     set_tool_workspace(workspace)
     try:
         with (
-            patch("mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"),
+            patch(
+                "mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"
+            ) as mock_which,
             patch(
                 "mlflow.assistant.providers.codex.SubprocessLineStream",
                 return_value=_mock_process(
@@ -1151,6 +1153,7 @@ async def test_astream_forwards_turn_workspace(monkeypatch, workspace):
     finally:
         set_tool_workspace(None)
 
+    mock_which.assert_called()
     mock_exec.assert_called_once()
     assert mock_exec.call_args.kwargs["env"].get("MLFLOW_WORKSPACE") == workspace
 

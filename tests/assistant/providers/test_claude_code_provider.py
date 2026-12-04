@@ -284,7 +284,7 @@ async def test_astream_forwards_turn_workspace(tmp_path, monkeypatch, workspace)
             patch(
                 "mlflow.assistant.providers.claude_code.shutil.which",
                 return_value="/usr/bin/claude",
-            ),
+            ) as mock_which,
             patch(
                 "mlflow.assistant.providers.claude_code.SubprocessLineStream",
                 return_value=_mock_process(stdout_lines=[b'{"type": "result"}\n']),
@@ -294,6 +294,7 @@ async def test_astream_forwards_turn_workspace(tmp_path, monkeypatch, workspace)
     finally:
         set_tool_workspace(None)
 
+    mock_which.assert_called()
     mock_exec.assert_called_once()
     assert mock_exec.call_args.kwargs["env"].get("MLFLOW_WORKSPACE") == workspace
 
@@ -1223,14 +1224,10 @@ async def test_astream_in_sandbox_forwards_turn_workspace(monkeypatch):
     )
     set_tool_workspace("team-a")
     try:
-        with (
-            patch(
-                "mlflow.server.sandbox.start_sandbox_process",
-                return_value=_FakeSandboxProcess(lines=[], returncode=0),
-            ) as start,
-            patch("mlflow.assistant.providers.claude_code.save_container_id"),
-            patch("mlflow.assistant.providers.claude_code.clear_container_id"),
-        ):
+        with patch(
+            "mlflow.server.sandbox.start_sandbox_process",
+            return_value=_FakeSandboxProcess(lines=[], returncode=0),
+        ) as start:
             _ = [e async for e in provider_astream_once()]
     finally:
         set_tool_workspace(None)

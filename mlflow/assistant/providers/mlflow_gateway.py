@@ -30,17 +30,12 @@ _AIOHTTP_VERSION = Version(aiohttp.__version__)
 # tracking URI, whose host the caller controls through the ``Host`` header
 # (GHSA-98p3-crmr-mxcx). The Host header value is the inbound request's own: the server's Host
 # allowlist then judges the self-call exactly as it judged the request that triggered it (the
-# server's address itself need not be listed under a custom ``--allowed-hosts``). The workspace
-# header value is the chat session's workspace, because the inbound stream request carries none,
-# so the gateway resolves the workspace the turn's tool calls run in.
+# server's address itself need not be listed under a custom ``--allowed-hosts``).
 _server_url: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "mlflow_gateway_provider_server_url", default=None
 )
 _server_host_header: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "mlflow_gateway_provider_server_host_header", default=None
-)
-_server_workspace_header: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "mlflow_gateway_provider_server_workspace_header", default=None
 )
 # The inbound request's own credential headers (``Authorization``, ``Cookie``), presented on the
 # self-call when the server has no internal gateway token -- a third-party auth app (e.g.
@@ -58,16 +53,13 @@ CALLER_CREDENTIAL_HEADERS = ("Authorization", "Cookie")
 def set_server_url(
     url: str | None,
     host_header: str | None = None,
-    workspace_header: str | None = None,
     credential_headers: dict[str, str] | None = None,
 ) -> None:
     """Bind, for the current context, the URL at which the in-server gateway is reached and the
-    Host, workspace, and credential header values the call presents (the Host and credential
-    values are the inbound request's own; the workspace value is the chat session's).
+    Host and credential header values the call presents (the inbound request's own).
     """
     _server_url.set(url)
     _server_host_header.set(host_header)
-    _server_workspace_header.set(workspace_header)
     _server_credential_headers.set(credential_headers)
 
 
@@ -127,8 +119,10 @@ class MlflowGatewayProvider(OpenAICompatibleProvider):
             headers.setdefault(name, value)
         if host_header := _server_host_header.get():
             headers["Host"] = host_header
-        if workspace_header := _server_workspace_header.get():
-            headers[WORKSPACE_HEADER_NAME] = workspace_header
+        # The turn's workspace (the chat session's), because the inbound stream request carries
+        # no workspace header; the gateway then resolves the workspace the tool calls run in.
+        if workspace := get_tool_workspace():
+            headers[WORKSPACE_HEADER_NAME] = workspace
         return headers
 
     def _request_kwargs(self, chat_url: str) -> dict[str, Any]:

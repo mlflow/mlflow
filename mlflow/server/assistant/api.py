@@ -660,8 +660,7 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
         # The stream request (an EventSource) cannot carry the workspace header, so the turn runs
         # in the workspace of the message that started it. A resumed turn skips `send_message`, so
         # gate the saved workspace here too in case workspaces were turned off since it was saved.
-        workspace = session.workspace if MLFLOW_ENABLE_WORKSPACES.get() else None
-        set_tool_workspace(workspace)
+        set_tool_workspace(session.workspace if MLFLOW_ENABLE_WORKSPACES.get() else None)
         provider = await asyncio.to_thread(_resolve_provider, remote=is_remote)
         if provider is None:
             from mlflow.assistant.types import Event
@@ -674,14 +673,13 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
             # so that call goes to the server's own address. The tracking URI above derives from
             # the client's Host header, which a caller could point at a host they control. The
             # call still presents this request's Host header, which the server's Host allowlist
-            # has already admitted. It sends the session's workspace as its workspace header,
-            # because this stream request carries none. This request's credential headers
+            # has already admitted. It sends the turn's workspace bound above as its workspace
+            # header, because this stream request carries none. This request's credential headers
             # authenticate the call when the server's auth app does not accept the internal
             # gateway token.
             set_server_url(
                 get_server_self_url(request),
                 host_header=request.headers.get("host"),
-                workspace_header=workspace,
                 credential_headers={
                     name: value
                     for name in CALLER_CREDENTIAL_HEADERS
