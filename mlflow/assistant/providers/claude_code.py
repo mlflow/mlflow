@@ -34,6 +34,7 @@ from mlflow.assistant.providers.base import (
     load_config_or_default,
 )
 from mlflow.assistant.providers.tool_executor import (
+    apply_tool_workspace,
     restrict_permissions_for_remote,
     tool_workspace_env,
 )
@@ -593,8 +594,8 @@ class ClaudeCodeProvider(AssistantProvider):
                 cmd,
                 input_bytes=user_message.encode("utf-8"),
                 cwd=cwd,
-                env=assistant_subprocess_env(
-                    MLFLOW_TRACKING_URI=tracking_uri, **tool_workspace_env()
+                env=apply_tool_workspace(
+                    assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri)
                 ),
             )
 

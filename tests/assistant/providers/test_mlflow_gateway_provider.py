@@ -9,7 +9,9 @@ from mlflow.assistant.config import set_config_user
 from mlflow.assistant.providers import MlflowGatewayProvider, list_providers
 from mlflow.assistant.providers.base import ProviderNotConfiguredError
 from mlflow.assistant.providers.mlflow_gateway import set_server_url
+from mlflow.assistant.providers.tool_executor import set_tool_workspace
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
+from mlflow.utils.workspace_context import ServerWorkspaceContext, get_request_workspace
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 
@@ -41,6 +43,32 @@ def test_list_models_reads_gateway_endpoint_names():
         assert _gateway_provider().list_models() == ["a-chat-endpoint", "z-chat-endpoint"]
 
     store.list_gateway_endpoints.assert_called_once()
+
+
+@pytest.mark.parametrize(("tool_workspace", "expected"), [("team-a", "team-a"), (None, "default")])
+def test_list_models_lists_endpoints_in_turn_workspace(tool_workspace, expected):
+    seen_workspaces = []
+
+    def list_gateway_endpoints():
+        seen_workspaces.append(get_request_workspace())
+        return [SimpleNamespace(name="chat-endpoint")]
+
+    store = mock.MagicMock()
+    store.list_gateway_endpoints.side_effect = list_gateway_endpoints
+
+    set_tool_workspace(tool_workspace)
+    try:
+        # The workspace of the request the code runs in (the headerless stream request).
+        with (
+            ServerWorkspaceContext("default"),
+            mock.patch("mlflow.tracking._tracking_service.utils._get_store", return_value=store),
+        ):
+            assert _gateway_provider().list_models() == ["chat-endpoint"]
+            assert get_request_workspace() == "default"
+    finally:
+        set_tool_workspace(None)
+
+    assert seen_workspaces == [expected]
 
 
 def test_list_models_empty_without_gateway_store_support():

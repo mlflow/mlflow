@@ -275,9 +275,10 @@ async def test_astream_passes_cwd_and_env(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_astream_forwards_turn_workspace(tmp_path, monkeypatch):
-    monkeypatch.delenv("MLFLOW_WORKSPACE", raising=False)
-    set_tool_workspace("team-a")
+@pytest.mark.parametrize("workspace", ["team-a", None])
+async def test_astream_forwards_turn_workspace(tmp_path, monkeypatch, workspace):
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")
+    set_tool_workspace(workspace)
     try:
         with (
             patch(
@@ -294,7 +295,7 @@ async def test_astream_forwards_turn_workspace(tmp_path, monkeypatch):
         set_tool_workspace(None)
 
     mock_exec.assert_called_once()
-    assert mock_exec.call_args.kwargs["env"]["MLFLOW_WORKSPACE"] == "team-a"
+    assert mock_exec.call_args.kwargs["env"].get("MLFLOW_WORKSPACE") == workspace
 
 
 @pytest.mark.asyncio

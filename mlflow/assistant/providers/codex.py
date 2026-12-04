@@ -28,7 +28,11 @@ from mlflow.assistant.providers.base import (
     load_config_or_default,
 )
 from mlflow.assistant.providers.prompts import ASSISTANT_SYSTEM_PROMPT
-from mlflow.assistant.providers.tool_executor import is_remote_caller, tool_workspace_env
+from mlflow.assistant.providers.tool_executor import (
+    apply_tool_workspace,
+    is_remote_caller,
+    tool_workspace_env,
+)
 from mlflow.assistant.types import Event, Message, TextBlock
 from mlflow.server.assistant.session import (
     clear_container_id,
@@ -257,8 +261,8 @@ class CodexProvider(AssistantProvider):
             process = SubprocessLineStream(
                 cmd,
                 cwd=cwd,
-                env=assistant_subprocess_env(
-                    MLFLOW_TRACKING_URI=tracking_uri, **tool_workspace_env()
+                env=apply_tool_workspace(
+                    assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri)
                 ),
                 input_bytes=user_message.encode("utf-8"),
             )

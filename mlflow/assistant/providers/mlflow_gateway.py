@@ -1,6 +1,7 @@
 """MLflow AI Gateway preset of the OpenAI-compatible assistant provider."""
 
 import base64
+import contextlib
 import contextvars
 import logging
 import urllib.parse
@@ -12,8 +13,10 @@ from packaging.version import Version
 from mlflow.assistant.config import get_config_user
 from mlflow.assistant.providers.base import ProviderNotConfiguredError
 from mlflow.assistant.providers.openai_compatible import OpenAICompatibleProvider
+from mlflow.assistant.providers.tool_executor import get_tool_workspace
 from mlflow.environment_variables import _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
+from mlflow.utils.workspace_context import ServerWorkspaceContext
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 _logger = logging.getLogger(__name__)
@@ -149,8 +152,12 @@ class MlflowGatewayProvider(OpenAICompatibleProvider):
         from mlflow.tracking._tracking_service.utils import _get_store
 
         store = _get_store()
+        # During a turn, list the endpoints of the workspace that the turn's chat call targets
+        # (the session's), not the one of the headerless stream request.
+        workspace = get_tool_workspace()
         try:
-            return store.list_gateway_endpoints()
+            with ServerWorkspaceContext(workspace) if workspace else contextlib.nullcontext():
+                return store.list_gateway_endpoints()
         except (AttributeError, NotImplementedError):
             return []
 

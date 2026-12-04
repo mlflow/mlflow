@@ -57,11 +57,27 @@ def set_tool_workspace(workspace: str | None) -> None:
     _tool_workspace.set(workspace)
 
 
+def get_tool_workspace() -> str | None:
+    """The workspace bound for the current turn, or ``None`` when none is bound."""
+    return _tool_workspace.get()
+
+
 def tool_workspace_env() -> dict[str, str]:
     """``MLFLOW_WORKSPACE`` for an Assistant subprocess, or empty when no workspace is bound."""
     if workspace := _tool_workspace.get():
         return {"MLFLOW_WORKSPACE": workspace}
     return {}
+
+
+def apply_tool_workspace(env: dict[str, str]) -> dict[str, str]:
+    """Set ``env``'s ``MLFLOW_WORKSPACE`` to the turn's workspace, in place.
+
+    An ``MLFLOW_WORKSPACE`` inherited from the server process is dropped when no workspace is
+    bound: a server without workspaces rejects any request that names one.
+    """
+    env.pop("MLFLOW_WORKSPACE", None)
+    env.update(tool_workspace_env())
+    return env
 
 
 def restrict_permissions_for_remote(perms: PermissionsConfig) -> PermissionsConfig:
@@ -389,7 +405,7 @@ async def _execute_bash_on_host(
     env = assistant_subprocess_env()
     if tracking_uri:
         env["MLFLOW_TRACKING_URI"] = tracking_uri
-    env.update(tool_workspace_env())
+    apply_tool_workspace(env)
     # Attribute the tool's MLflow API calls to the session owner (no-op on a no-auth server).
     env.update(_assistant_delegation_env())
 

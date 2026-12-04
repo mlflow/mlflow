@@ -1132,10 +1132,11 @@ async def test_astream_in_sandbox_rewrites_loopback_base_url(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_astream_forwards_turn_workspace(monkeypatch):
+@pytest.mark.parametrize("workspace", ["team-a", None])
+async def test_astream_forwards_turn_workspace(monkeypatch, workspace):
     monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: False)
-    monkeypatch.delenv("MLFLOW_WORKSPACE", raising=False)
-    set_tool_workspace("team-a")
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")
+    set_tool_workspace(workspace)
     try:
         with (
             patch("mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"),
@@ -1151,7 +1152,7 @@ async def test_astream_forwards_turn_workspace(monkeypatch):
         set_tool_workspace(None)
 
     mock_exec.assert_called_once()
-    assert mock_exec.call_args.kwargs["env"]["MLFLOW_WORKSPACE"] == "team-a"
+    assert mock_exec.call_args.kwargs["env"].get("MLFLOW_WORKSPACE") == workspace
 
 
 @pytest.mark.asyncio
