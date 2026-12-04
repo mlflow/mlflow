@@ -2730,6 +2730,12 @@ def gateway_proxy_handler():
     _validate_gateway_path(request.method, gateway_path)
     json_data = args.get("json_data", None)
     timeout = MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.get()
+    if timeout <= 0:
+        raise MlflowException(
+            message=f"{MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name} must be a positive "
+            f"number of seconds, got {timeout}.",
+            error_code=INTERNAL_ERROR,
+        )
     try:
         response = requests.request(
             request.method,

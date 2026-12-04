@@ -14443,3 +14443,20 @@ def test_gateway_proxy_handler_returns_504_on_timeout(monkeypatch):
     assert body["error_code"] == "DEADLINE_EXCEEDED"
     assert "timed out after 7 seconds" in body["message"]
     assert MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name in body["message"]
+
+
+@pytest.mark.parametrize("timeout", ["0", "-5"])
+def test_gateway_proxy_handler_rejects_non_positive_timeout(monkeypatch, timeout):
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_TARGET.name, "http://gateway:5000")
+    monkeypatch.setenv(MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name, timeout)
+    with (
+        app.test_request_context(method="GET", query_string={"gateway_path": "api/2.0/endpoints/"}),
+        mock.patch("mlflow.server.handlers.requests.request") as mock_request,
+    ):
+        response = gateway_proxy_handler()
+
+    mock_request.assert_not_called()
+    assert response.status_code == 500
+    body = json.loads(response.get_data())
+    assert MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS.name in body["message"]
+    assert "must be a positive number of seconds" in body["message"]
