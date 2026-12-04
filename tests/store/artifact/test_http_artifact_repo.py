@@ -1180,16 +1180,16 @@ def test_multipart_download_limits_and_sorts_chunk_errors(
     with (
         mock.patch(
             "mlflow.store.artifact.http_artifact_repo.download_chunk", side_effect=fail_chunk
-        ),
+        ) as mock_download,
         mock.patch(
             "mlflow.store.artifact.http_artifact_repo.as_completed",
             side_effect=lambda futures: sorted(
                 futures, key=lambda future: futures[future].index, reverse=True
             ),
-        ),
+        ) as mock_as_completed,
         mock.patch.object(
             http_artifact_repo, "_get_presigned_download_url", return_value=presigned_response
-        ),
+        ) as mock_get_presigned,
         pytest.raises(MlflowException, match="after all retries exhausted") as exc_info,
     ):
         http_artifact_repo._multipart_download(
@@ -1202,6 +1202,9 @@ def test_multipart_download_limits_and_sorts_chunk_errors(
     ]
     assert details[5:] == ([f"- ... and {num_chunks - 5} more chunk(s)"] if num_chunks > 5 else [])
     assert exc_info.value.__cause__ is errors[0]
+    assert mock_download.call_count == 2 * num_chunks
+    assert mock_as_completed.call_count == 2
+    mock_get_presigned.assert_called_once()
     assert not file_path.exists()
 
 
