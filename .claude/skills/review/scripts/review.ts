@@ -143,17 +143,10 @@ async function review(env: NodeJS.ProcessEnv) {
   const claude = readJson(join(out, "payload.json"));
   writeJson(join(out, "claude.json"), claude);
   const codex = readJson(join(out, "codex.json"));
-  const comments = new Map<string, unknown>();
-  for (const payload of [claude, codex]) {
-    for (const comment of payload.comments) {
-      const key = JSON.stringify([comment.path, comment.line, comment.side, comment.body]);
-      if (!comments.has(key)) comments.set(key, comment);
-    }
-  }
   const payload = {
     event: [claude, codex].every((p) => p.event === "APPROVE") ? "APPROVE" : "COMMENT",
     body: `**Claude Code**\n\n${claude.body}\n\n**Codex**\n\n${codex.body}`,
-    comments: [...comments.values()],
+    comments: [...claude.comments, ...codex.comments],
     body_concerns: [claude, codex].flatMap((p) =>
       p.event === "COMMENT" && p.comments.length === 0 ? [p.body] : p.body_concerns ?? []
     ),
