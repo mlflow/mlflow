@@ -31,6 +31,20 @@ function requestedUrls(fetchSpy: jest.SpyInstance): string[] {
   return fetchSpy.mock.calls.map(([input]) => String(input));
 }
 
+/**
+ * The answer of a server without the get endpoint, which routes the request to GetTraceInfo
+ * with trace ID "get".
+ */
+function getTraceNotSupported(): Response {
+  return new Response(
+    JSON.stringify({
+      error_code: 'RESOURCE_DOES_NOT_EXIST',
+      message: "Trace with ID 'get' not found.",
+    }),
+    { status: 404 },
+  );
+}
+
 describe('MlflowClient', () => {
   let client: MlflowClient;
   let experimentId: string;
@@ -206,16 +220,6 @@ describe('MlflowClient', () => {
   });
 
   describe('getTrace', () => {
-    const getTraceNotSupported = () =>
-      // A server without the endpoint routes the request to GetTraceInfo with trace ID "get".
-      new Response(
-        JSON.stringify({
-          error_code: 'RESOURCE_DOES_NOT_EXIST',
-          message: "Trace with ID 'get' not found.",
-        }),
-        { status: 404 },
-      );
-
     it('should read the spans of a tracking-store trace from the tracking server', async () => {
       const traceId = await exportTraceWithoutArtifact();
       const { artifactsClient } = client as unknown as { artifactsClient: ArtifactsClient };
@@ -675,6 +679,61 @@ describe('MlflowClient', () => {
         await client.deleteExperiment(createdId);
       }
     });
+  });
+});
+
+describe('MlflowClient with a workspace', () => {
+  it('should send the workspace header when it reads spans from the tracking server', async () => {
+    const workspace = 'team-a';
+    const authProvider: AuthProvider = {
+      getHost: () => TEST_TRACKING_URI,
+      getHeadersProvider: () => () => Promise.resolve({ 'X-MLFLOW-WORKSPACE': workspace }),
+      getDatabricksToken: () => undefined,
+    };
+    const client = new MlflowClient({ trackingUri: TEST_TRACKING_URI, authProvider });
+    const location = {
+      type: TraceLocationType.MLFLOW_EXPERIMENT,
+      mlflowExperiment: { experimentId: '1' },
+    };
+    const traceInfo = new TraceInfo({
+      traceId: 'tr-0123456789abcdef0123456789abcdef',
+      traceLocation: location,
+      state: TraceState.OK,
+      requestTime: 1000,
+      tags: { [TraceTagKey.SPANS_LOCATION]: SpansLocation.TRACKING_STORE },
+    }).toJson();
+    const tracesUrl = `${TEST_TRACKING_URI}/api/3.0/mlflow/traces`;
+    const responses: Record<string, () => Response> = {
+      [`${tracesUrl}/${traceInfo.trace_id}`]: () =>
+        new Response(JSON.stringify({ trace: { trace_info: traceInfo } })),
+      // Answer as a server without the get endpoint, so that the fallback is requested as well.
+      [`${tracesUrl}/get?trace_id=${traceInfo.trace_id}`]: getTraceNotSupported,
+      [`${tracesUrl}/batchGet?trace_ids=${traceInfo.trace_id}`]: () =>
+        new Response(JSON.stringify({ traces: [{ trace_info: traceInfo, spans: [] }] })),
+      [`${tracesUrl}/search`]: () => new Response(JSON.stringify({ traces: [traceInfo] })),
+    };
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockImplementation((input) => Promise.resolve(responses[String(input)]()));
+
+    try {
+      await client.getTrace(traceInfo.trace_id);
+      await client.searchTraces({ locations: [location] });
+
+      const requests = fetchSpy.mock.calls.map(([input, init]) => ({
+        url: String(input),
+        workspace: (init?.headers as Record<string, string>)['X-MLFLOW-WORKSPACE'],
+      }));
+      expect(requests).toEqual([
+        { url: `${tracesUrl}/${traceInfo.trace_id}`, workspace },
+        { url: `${tracesUrl}/get?trace_id=${traceInfo.trace_id}`, workspace },
+        { url: `${tracesUrl}/batchGet?trace_ids=${traceInfo.trace_id}`, workspace },
+        { url: `${tracesUrl}/search`, workspace },
+        { url: `${tracesUrl}/batchGet?trace_ids=${traceInfo.trace_id}`, workspace },
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 
