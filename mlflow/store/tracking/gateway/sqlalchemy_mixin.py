@@ -684,16 +684,24 @@ class SqlAlchemyGatewayStoreMixin:
             endpoint_id = f"e-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
 
-            # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
-            if usage_tracking and experiment_id is None:
-                experiment_id = self._get_or_create_experiment_id(
-                    f"gateway/{name}",
-                    tags=[
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
-                        ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
-                    ],
+            if experiment_id is not None:
+                experiment_id_int = self._resolve_endpoint_experiment_id(session, experiment_id)
+            elif usage_tracking:
+                # Auto-create an experiment when usage tracking is enabled without one. It is
+                # committed in a separate session, so it is not looked up in this one: under
+                # REPEATABLE READ (MySQL's default) this session's snapshot can't see it.
+                experiment_id_int = _parse_experiment_id(
+                    self._get_or_create_experiment_id(
+                        f"gateway/{name}",
+                        tags=[
+                            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
+                            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
+                            ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
+                        ],
+                    )
                 )
+            else:
+                experiment_id_int = None
 
             # Build fallback_config_json if fallback_config provided or fallback models exist
             fallback_model_def_ids = [
@@ -721,9 +729,7 @@ class SqlAlchemyGatewayStoreMixin:
                     last_updated_by=created_by,
                     routing_strategy=routing_strategy.value if routing_strategy else None,
                     fallback_config_json=fallback_config_json,
-                    experiment_id=self._resolve_endpoint_experiment_id(session, experiment_id)
-                    if experiment_id is not None
-                    else None,
+                    experiment_id=experiment_id_int,
                     usage_tracking=usage_tracking,
                 )
             )
@@ -822,21 +828,23 @@ class SqlAlchemyGatewayStoreMixin:
             if usage_tracking is not None:
                 sql_endpoint.usage_tracking = usage_tracking
 
-            # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
-            if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
-                endpoint_name = name if name is not None else sql_endpoint.name
-                experiment_id = self._get_or_create_experiment_id(
-                    f"gateway/{endpoint_name}",
-                    tags=[
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
-                        ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
-                    ],
-                )
-
             if experiment_id is not None:
                 sql_endpoint.experiment_id = self._resolve_endpoint_experiment_id(
                     session, experiment_id
+                )
+            elif usage_tracking and sql_endpoint.experiment_id is None:
+                # Auto-create an experiment when usage tracking is enabled without one. As in
+                # create_gateway_endpoint, the new experiment isn't looked up in this session.
+                endpoint_name = name if name is not None else sql_endpoint.name
+                sql_endpoint.experiment_id = _parse_experiment_id(
+                    self._get_or_create_experiment_id(
+                        f"gateway/{endpoint_name}",
+                        tags=[
+                            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
+                            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
+                            ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
+                        ],
+                    )
                 )
 
             if routing_strategy is not None:

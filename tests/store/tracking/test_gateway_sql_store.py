@@ -719,6 +719,31 @@ def test_gateway_endpoint_rejects_nonexistent_experiment_id(store: SqlAlchemySto
     assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).experiment_id is None
 
 
+def test_auto_created_endpoint_experiment_is_not_looked_up(store: SqlAlchemyStore):
+    # The auto-created experiment is committed in a separate session, which the endpoint's
+    # session may not see under REPEATABLE READ (MySQL), so it must not be looked up there.
+    model_def = _create_gateway_test_model_definition(store, "auto-exp")
+
+    with mock.patch.object(
+        store, "_resolve_endpoint_experiment_id", side_effect=AssertionError
+    ) as mock_resolve:
+        created = store.create_gateway_endpoint(
+            name=f"auto-create-exp-endpoint-{uuid.uuid4().hex}",
+            model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+            usage_tracking=True,
+        )
+        endpoint = store.create_gateway_endpoint(
+            name=f"auto-update-exp-endpoint-{uuid.uuid4().hex}",
+            model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+            usage_tracking=False,
+        )
+        updated = store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=True)
+
+    mock_resolve.assert_not_called()
+    assert store.get_experiment(created.experiment_id).name == f"gateway/{created.name}"
+    assert store.get_experiment(updated.experiment_id).name == f"gateway/{endpoint.name}"
+
+
 @pytest.mark.parametrize("experiment_id", ["0", 0])
 def test_create_gateway_endpoint_accepts_zero_experiment_id(
     store: SqlAlchemyStore, workspaces_enabled, experiment_id
