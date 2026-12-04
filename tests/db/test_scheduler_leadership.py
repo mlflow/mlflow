@@ -6,7 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from unittest import mock
 
 import pytest
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from mlflow.entities._job_status import JobStatus
@@ -27,6 +27,7 @@ from mlflow.server.jobs.utils import (
     _prevent_concurrent_periodic_task,
 )
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES
+from mlflow.store.db.utils import get_current_time_millis_expression
 from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
@@ -141,6 +142,53 @@ def test_periodic_job_insert_holds_lease_row_lock(scheduler_stores, monkeypatch)
     assert successor.owner_token != old_lease.owner_token
     with WorkspaceContext("scheduler-workspace"):
         assert follower_store.get_job(submitted.job_id).status == JobStatus.PENDING
+
+
+def test_mysql_renewal_refuses_lease_that_expires_while_waiting(scheduler_stores):
+    leader_store, follower_store, lease_key = scheduler_stores
+    if leader_store.db_type != MYSQL:
+        pytest.skip("Requires MySQL's statement-start clock")
+    leader = JobLockManager(leader_store)
+    lease = leader.acquire_scheduler_lease(lease_key, ttl_seconds=4)
+    assert lease is not None
+    expires_at = lease.acquired_at + lease.ttl_seconds * 1000
+    db_now = select(get_current_time_millis_expression(MYSQL, wall_clock=True))
+    renewal_query = text(
+        "SELECT 1 FROM information_schema.processlist "
+        "WHERE ID <> CONNECTION_ID() AND LOCATE(:lease_key, INFO) > 0"
+    )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with follower_store.engine.begin() as blocker:
+            blocker.execute(
+                select(SqlSchedulerLease.lease_key)
+                .where(SqlSchedulerLease.lease_key == lease_key)
+                .with_for_update()
+            )
+            renewal = pool.submit(leader.renew_scheduler_lease, lease, ttl_seconds=60)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if blocker.execute(renewal_query, {"lease_key": lease_key}).first() is not None:
+                    break
+                assert not renewal.done()
+                time.sleep(0.05)
+            else:
+                pytest.fail("Renewal did not reach MySQL while the row was locked")
+
+            # Observe the statement before expiry, then hold the lock until the DB clock passes it.
+            assert blocker.scalar(db_now) < expires_at
+            while time.monotonic() < deadline:
+                if blocker.scalar(db_now) >= expires_at:
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail("The lease did not expire while the row was locked")
+
+        assert renewal.result(timeout=10) is None
+
+    successor = JobLockManager(follower_store).acquire_scheduler_lease(lease_key, ttl_seconds=60)
+    assert successor is not None
+    assert successor.owner_token != lease.owner_token
 
 
 @job(name="scheduler_leadership_test_job", max_workers=1)
