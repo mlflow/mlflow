@@ -317,16 +317,19 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
             while initial_pass or failed_downloads:
                 if not initial_pass:
                     if num_retries <= 0:
-                        errors = [chunk_errors[chunk.index] for chunk in failed_downloads]
+                        failed = sorted(failed_downloads, key=lambda chunk: chunk.index)
                         details = "\n".join(
-                            f"- chunk {chunk.index}: {type(err).__name__}: {err}"
-                            for chunk, err in zip(failed_downloads, errors)
+                            f"- chunk {chunk.index}: {type(chunk_errors[chunk.index]).__name__}: "
+                            f"{chunk_errors[chunk.index]}"
+                            for chunk in failed[:5]
                         )
+                        if len(failed) > 5:
+                            details += f"\n- ... and {len(failed) - 5} more chunk(s)"
                         raise MlflowException(
-                            f"Failed to download {len(failed_downloads)} chunk(s) for "
+                            f"Failed to download {len(failed)} chunk(s) for "
                             f"{remote_file_path} after all retries exhausted. "
                             f"Last error per chunk:\n{details}"
-                        ) from errors[-1]
+                        ) from chunk_errors[failed[0].index]
                     _logger.info(
                         f"Retrying {len(failed_downloads)} failed chunk(s) for {remote_file_path}. "
                         f"Retries remaining: {num_retries}"

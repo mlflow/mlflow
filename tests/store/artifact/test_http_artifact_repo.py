@@ -1161,6 +1161,48 @@ def test_multipart_download_includes_chunk_errors_when_retries_exhausted(
     assert not file_path.exists()
 
 
+@pytest.mark.parametrize("num_chunks", [2, 5, 6, 300])
+def test_multipart_download_limits_and_sorts_chunk_errors(
+    http_artifact_repo, tmp_path, monkeypatch, num_chunks
+):
+    monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "1")
+    monkeypatch.setenv("MLFLOW_HTTP_REQUEST_BACKOFF_FACTOR", "0")
+    file_size = num_chunks * 100
+    presigned_response = PresignedDownloadUrlResponse(
+        url="https://s3.amazonaws.com/bucket/large_file.bin", headers={}, file_size=file_size
+    )
+    errors = [OSError(f"chunk {i} failed") for i in range(num_chunks)]
+
+    def fail_chunk(**kwargs):
+        raise errors[kwargs["range_start"] // 100]
+
+    file_path = tmp_path / "large_file.bin"
+    with (
+        mock.patch("mlflow.store.artifact.http_artifact_repo.download_chunk", side_effect=fail_chunk),
+        mock.patch(
+            "mlflow.store.artifact.http_artifact_repo.as_completed",
+            side_effect=lambda futures: sorted(
+                futures, key=lambda future: futures[future].index, reverse=True
+            ),
+        ),
+        mock.patch.object(
+            http_artifact_repo, "_get_presigned_download_url", return_value=presigned_response
+        ),
+        pytest.raises(MlflowException) as exc_info,
+    ):
+        http_artifact_repo._multipart_download(
+            presigned_response, "large_file.bin", str(file_path), file_size, 100
+        )
+
+    details = str(exc_info.value).split("Last error per chunk:\n")[1].splitlines()
+    assert details[:5] == [
+        f"- chunk {i}: OSError: chunk {i} failed" for i in range(min(num_chunks, 5))
+    ]
+    assert details[5:] == ([f"- ... and {num_chunks - 5} more chunk(s)"] if num_chunks > 5 else [])
+    assert exc_info.value.__cause__ is errors[0]
+    assert not file_path.exists()
+
+
 def test_get_presigned_download_url(http_artifact_repo):
     remote_file_path = "artifacts/model.pkl"
     expected_url = "https://s3.amazonaws.com/bucket/model.pkl?signature=abc"
