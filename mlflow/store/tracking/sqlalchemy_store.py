@@ -6066,7 +6066,9 @@ class SqlAlchemyStore(
             if any(tid not in existing_traces for tid in all_trace_ids):
                 experiment = self.get_experiment(location)
                 for _attempt in range(_LOG_SPANS_MAX_TRACE_CREATE_RETRIES):
-                    pending = [tid for tid in all_trace_ids if tid not in existing_traces]
+                    # Insert in request_id order, matching Phase 1's lock order, so concurrent
+                    # calls creating the same new traces in a different order cannot deadlock.
+                    pending = sorted(tid for tid in all_trace_ids if tid not in existing_traces)
                     if not pending:
                         break
                     conflict = None

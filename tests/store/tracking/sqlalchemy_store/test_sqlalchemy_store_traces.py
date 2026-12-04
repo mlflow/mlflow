@@ -5807,6 +5807,31 @@ def test_log_spans_concurrent_calls_do_not_lose_token_usage(store: SqlAlchemySto
     assert store.get_trace_info(trace_id).token_usage["total_tokens"] == 600
 
 
+def test_log_spans_creates_new_traces_in_request_id_order(store: SqlAlchemyStore) -> None:
+    # Concurrent calls creating the same new traces must insert them in one global order, otherwise
+    # each holds a trace_info_pk entry the other waits on and the database reports a deadlock.
+    experiment_id = store.create_experiment("test_log_spans_new_trace_insert_order")
+    suffix = uuid.uuid4().hex
+    trace_ids = [f"tr-c{suffix}", f"tr-a{suffix}", f"tr-b{suffix}"]
+    spans = [
+        create_test_span(trace_id, span_id=i, trace_num=i)
+        for i, trace_id in enumerate(trace_ids, start=1)
+    ]
+
+    inserted = []
+
+    def record_insert(mapper, connection, target):
+        inserted.append(target.request_id)
+
+    sqlalchemy.event.listen(SqlTraceInfo, "after_insert", record_insert)
+    try:
+        store.log_spans(experiment_id, spans)
+    finally:
+        sqlalchemy.event.remove(SqlTraceInfo, "after_insert", record_insert)
+
+    assert inserted == sorted(trace_ids)
+
+
 def test_log_spans_recompute_reads_only_locked_traces(store: SqlAlchemyStore) -> None:
     # The usage recompute must only read spans for traces whose row this call locked, otherwise
     # it can observe a concurrent log_spans() call's uncommitted spans. Guards the derivation of
