@@ -1,7 +1,6 @@
 import functools
 import json
 import logging
-from dataclasses import asdict
 from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
@@ -47,6 +46,7 @@ from mlflow.genai.scorers.base import (
     _SERIALIZATION_VERSION,
     ScorerKind,
     SerializedScorer,
+    _serialized_scorer_to_dict,
 )
 from mlflow.genai.utils.gateway_utils import gateway_caller
 from mlflow.genai.utils.trace_utils import (
@@ -1072,7 +1072,7 @@ class InstructionsJudge(Judge):
             call_signature=None,
             original_func_name=None,
         )
-        return asdict(serialized_scorer)
+        return _serialized_scorer_to_dict(serialized_scorer)
 
 
 __all__ = ["InstructionsJudge", "TraceMetadataKey"]

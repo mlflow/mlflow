@@ -103,6 +103,7 @@ from mlflow.genai.scorers.online.entities import (
     OnlineScorer,
     OnlineScoringConfig,
 )
+from mlflow.genai.scorers.required_resources import canonicalize_required_resources
 from mlflow.genai.scorers.scorer_utils import (
     _signature_param_names,
     build_gateway_model,
@@ -2947,6 +2948,13 @@ class SqlAlchemyStore(
 
             # Parse serialized_scorer and validate its contents
             serialized_data = json.loads(serialized_scorer)
+
+            # Validate and canonicalize scorer-declared required resources fail-closed at SQL
+            # ingestion: an in-process client can call the store directly, bypassing the REST
+            # handler's payload validation. Canonicalizing here also normalizes declaration
+            # spellings in the persisted tree without touching unrelated fields.
+            if canonicalize_required_resources(serialized_data):
+                serialized_scorer = json.dumps(serialized_data)
 
             # Validate model if present
             model = extract_model_from_serialized_scorer(serialized_data)

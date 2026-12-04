@@ -1251,6 +1251,7 @@ mlflow.genai.scorers.RegexMatch.model_post_init
 mlflow.genai.scorers.RelevanceToQuery
 mlflow.genai.scorers.RelevanceToQuery.get_input_fields
 mlflow.genai.scorers.RelevanceToQuery.model_post_init
+mlflow.genai.scorers.RequiredResource
 mlflow.genai.scorers.ResponseLength
 mlflow.genai.scorers.ResponseLength.get_input_fields
 mlflow.genai.scorers.ResponseLength.model_post_init
