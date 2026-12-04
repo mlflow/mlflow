@@ -495,6 +495,7 @@ from mlflow.utils.uri import (
     validate_query_string,
 )
 from mlflow.utils.validation import (
+    _GATEWAY_ENDPOINT_REMEDY,
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
     MAX_DATASET_RECORDS_PER_UPSERT,
     _validate_batch_log_api_req,
@@ -5877,6 +5878,8 @@ def _invoke_issue_detection_handler():
         raise MlflowException(
             "Either 'endpoint_name' or both 'provider' and 'model' must be provided"
         )
+    _validate_model_identifier(model, "'model'", _GATEWAY_ENDPOINT_REMEDY)
+    _validate_model_identifier(endpoint_name, "'endpoint_name'", _GATEWAY_ENDPOINT_REMEDY)
 
     # Fail fast when no credential source exists, instead of submitting a job doomed to fail
     if not endpoint_name and not secret_id:
@@ -5997,6 +6000,7 @@ def _resolve_issue_detection_model(
     from mlflow.genai.discovery.job import _fetch_provider_credentials
 
     if model:
+        _validate_model_identifier(model, "`model`", _GATEWAY_ENDPOINT_REMEDY)
         provider, model_name = _parse_llm_model_uri(model)
         provider = provider.lower()
         if provider != "gateway":

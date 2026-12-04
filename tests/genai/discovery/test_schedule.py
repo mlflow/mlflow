@@ -1,4 +1,5 @@
 import json
+import logging
 from dataclasses import replace
 from datetime import datetime
 from unittest import mock
@@ -892,6 +893,11 @@ def test_an_endpoint_takes_precedence_over_a_provider_in_the_same_envelope():
         {"endpointName": ""},
         {"endpointName": "prod gateway"},
         {"endpointName": 7},
+        # LiteLLM sends some providers' requests to a URL model name itself.
+        {"provider": "oobabooga", "model": "http://169.254.169.254/latest"},
+        {"provider": "huggingface", "model": "https://example.com/model"},
+        {"provider": "http://example.com", "model": "gpt-5.6-sol"},
+        {"endpointName": "http://example.com"},
     ],
 )
 def test_an_unusable_model_reads_as_no_model_rather_than_failing_the_schedule(model_value: object):
@@ -902,6 +908,55 @@ def test_an_unusable_model_reads_as_no_model_rather_than_failing_the_schedule(mo
     assert parsed is not None
     assert parsed.cadence is DetectionCadence.DAILY
     assert parsed.model is None
+
+
+def test_a_url_model_with_a_secret_names_no_secret_to_decrypt():
+    raw = json.dumps({
+        "version": SCHEDULE_VERSION,
+        "cadence": "daily",
+        "model": {
+            "provider": "oobabooga",
+            "model": "http://169.254.169.254/latest",
+            "secretId": "secret-1",
+        },
+    })
+    assert scheduled_detection_secret_id(raw) == ""
+
+
+@pytest.mark.parametrize(
+    "endpoint_name", ["http://example.com", "prod gateway", 7, True, ["prod-gateway"]]
+)
+def test_an_unusable_endpoint_does_not_fall_through_to_a_provider(endpoint_name, caplog):
+    raw = json.dumps({
+        "version": SCHEDULE_VERSION,
+        "cadence": "daily",
+        "model": {
+            "endpointName": endpoint_name,
+            "provider": "openai",
+            "model": "gpt-5.6-sol",
+            "secretId": "secret-1",
+        },
+    })
+    with caplog.at_level(logging.WARNING, logger="mlflow.genai.discovery.schedule"):
+        parsed = parse_detection_schedule(raw)
+
+    # The endpoint was the owner's choice, so the provider kept beside it is not run instead,
+    # and its secret is not decrypted.
+    assert parsed.model is None
+    assert scheduled_detection_secret_id(raw) == ""
+    assert "Ignoring an unusable endpoint" in caplog.text
+
+
+@pytest.mark.parametrize("endpoint_name", [None, "", "   "])
+def test_a_blank_endpoint_leaves_the_provider_selection(endpoint_name):
+    parsed = parse_detection_schedule(
+        json.dumps({
+            "version": SCHEDULE_VERSION,
+            "cadence": "daily",
+            "model": {"endpointName": endpoint_name, "provider": "openai", "model": "gpt-5.6-sol"},
+        })
+    )
+    assert parsed.model.to_model_uri() == "openai:/gpt-5.6-sol"
 
 
 def test_surrounding_whitespace_is_trimmed_from_a_stored_identifier():

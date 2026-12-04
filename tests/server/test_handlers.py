@@ -11775,6 +11775,60 @@ def test_invoke_issue_detection_handler_unknown_provider_fails_fast(monkeypatch)
         mock_submit_job.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("selection", "field", "url"),
+    [
+        (
+            {"provider": "oobabooga", "model": "http://127.0.0.1:8080/v1"},
+            "model",
+            "http://127.0.0.1:8080/v1",
+        ),
+        (
+            {"provider": "huggingface", "model": "https://example.com/model"},
+            "model",
+            "https://example.com/model",
+        ),
+        (
+            {"provider": "openai", "model": "https://example.com/v1"},
+            "model",
+            "https://example.com/v1",
+        ),
+        (
+            {"provider": "openai", "endpoint_name": "http://example.com/v1"},
+            "endpoint_name",
+            "http://example.com/v1",
+        ),
+    ],
+)
+def test_invoke_issue_detection_handler_rejects_a_url_model(
+    monkeypatch, mock_tracking_store, selection, field, url
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "server-key")
+
+    with (
+        mock.patch("mlflow.server.handlers.mlflow.start_run") as mock_start_run,
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/ajax-api/3.0/mlflow/issues/invoke",
+            json={
+                "experiment_id": "exp-123",
+                "trace_ids": ["trace-1"],
+                "categories": ["correctness"],
+                **selection,
+            },
+        )
+
+    assert resp.status_code == 400
+    message = resp.get_json()["message"]
+    assert f"'{field}' must be a model name, not a URL" in message
+    assert url not in message
+    mock_start_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
 def _make_detect_issues_job(job_id: str = "job-detect-1") -> JobEntity:
     return JobEntity(
         job_id=job_id,
@@ -12160,6 +12214,32 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             "INVALID_PARAMETER_VALUE",
             "`idempotency_token` must not contain control characters",
             id="idempotency_token_with_a_control_character",
+        ),
+        pytest.param(
+            {"experiment_id": "exp-123", "model": "oobabooga:/http://127.0.0.1:8080/v1"},
+            {},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "`model` must be a model name, not a URL",
+            id="url_model",
+        ),
+        pytest.param(
+            {"experiment_id": "exp-123", "model": "openai:/https://example.com/v1"},
+            {"OPENAI_API_KEY": "server-key"},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "`model` must be a model name, not a URL",
+            id="url_model_for_an_allowed_provider",
+        ),
+        pytest.param(
+            {"experiment_id": "exp-123"},
+            {},
+            _detection_schedule_tags(
+                ScheduleModel(provider="oobabooga", model="http://127.0.0.1:8080/v1")
+            ),
+            "INVALID_PARAMETER_VALUE",
+            "Specify `model`, or save a model",
+            id="schedule_with_a_url_model",
         ),
     ],
 )

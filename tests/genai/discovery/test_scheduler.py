@@ -700,6 +700,31 @@ def test_a_schedule_naming_no_model_leaves_the_job_on_the_server_default(store, 
     assert kwargs["extra_envs"] == {}
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        ScheduleModel(provider="oobabooga", model="http://169.254.169.254/latest"),
+        ScheduleModel(provider="huggingface", model="https://example.com/model"),
+        ScheduleModel(provider="oobabooga", model="http://127.0.0.1:8080/v1", secret_id="s-1"),
+    ],
+)
+def test_a_schedule_with_a_url_model_never_hands_the_url_to_the_job(store, dispatch, model):
+    _experiment_with(
+        store,
+        "url-model",
+        **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY, model=model)),
+    )
+    dispatch(ONE_PM_MS)
+
+    submit_job = dispatch(ONE_PM_MS + HOUR_MS)
+    submit_job.assert_called_once()
+    kwargs = submit_job.call_args.kwargs
+    # Read as no model, as any other unusable selection is: the URL reaches no job, and no
+    # secret is decrypted for it.
+    assert kwargs["params"]["model"] is None
+    assert kwargs["extra_envs"] == {}
+
+
 def test_an_unresolvable_credential_still_dispatches_the_occurrence(store, dispatch):
     _experiment_with(
         store,
