@@ -324,6 +324,7 @@ async def test_send_proxy_request_preserves_upstream_error_message():
         "v1/.%2E/x",
         "./v1/chat/completions",
         "v1/chat/..?alt=sse",
+        "..#x",
     ],
 )
 @pytest.mark.asyncio
