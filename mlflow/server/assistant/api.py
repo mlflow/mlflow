@@ -672,9 +672,10 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
             # so that call goes to the server's own address. The tracking URI above derives from
             # the client's Host header, which a caller could point at a host they control. The
             # call still presents this request's Host header, which the server's Host allowlist
-            # has already admitted, and its workspace header, so the gateway resolves the same
-            # workspace as this request. Its credential headers authenticate the call when the
-            # server's auth app does not accept the internal gateway token.
+            # has already admitted. It sends the session's workspace as its workspace header,
+            # because this stream request carries none. This request's credential headers
+            # authenticate the call when the server's auth app does not accept the internal
+            # gateway token.
             set_server_url(
                 get_server_self_url(request),
                 host_header=request.headers.get("host"),
