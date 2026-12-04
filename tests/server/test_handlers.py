@@ -11056,6 +11056,7 @@ def test_invoke_issue_detection_handler_success(monkeypatch):
         assert call_kwargs["params"]["trace_ids"] == ["trace-1", "trace-2"]
         assert call_kwargs["params"]["categories"] == ["correctness", "safety"]
         assert call_kwargs["params"]["model"] == "openai:/gpt-4o"
+        assert call_kwargs["params"]["secret_id"] == "secret-123"
         assert call_kwargs["extra_envs"] == {"OPENAI_API_KEY": "test-key"}
 
 
@@ -11865,6 +11866,7 @@ def test_detect_issues_handler_uses_the_schedule_model_and_its_secret(
     mock_fetch_creds.assert_called_once_with(mock_tracking_store, "openai", "secret-1")
     submit_kwargs = mock_submit_job.call_args.kwargs
     assert submit_kwargs["params"]["model"] == "openai:/gpt-5"
+    assert submit_kwargs["params"]["secret_id"] == "secret-1"
     assert submit_kwargs["extra_envs"] == {"OPENAI_API_KEY": "stored-key"}
 
 

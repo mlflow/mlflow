@@ -144,17 +144,20 @@ def _submit_occurrence(
         first_run_lookback_ms=FIRST_RUN_LOOKBACK_MS[schedule.cadence.value],
     )
     settings = read_detection_settings(experiment)
+    params = {
+        "experiment_id": experiment.experiment_id,
+        "window_lower_bound_ms": window.lower_bound_ms,
+        "window_upper_bound_ms": window.now_ms,
+        "categories": list(settings.categories),
+        "instructions": settings.instructions,
+        "trace_filter": schedule.to_filter_string(),
+        "model": schedule.model.to_model_uri() if schedule.model else None,
+    }
+    if schedule.model and (secret_id := schedule.model.credential_secret_id):
+        params["secret_id"] = secret_id
     submitted = submit_job(
         function=run_scheduled_issue_detection_job,
-        params={
-            "experiment_id": experiment.experiment_id,
-            "window_lower_bound_ms": window.lower_bound_ms,
-            "window_upper_bound_ms": window.now_ms,
-            "categories": list(settings.categories),
-            "instructions": settings.instructions,
-            "trace_filter": schedule.to_filter_string(),
-            "model": schedule.model.to_model_uri() if schedule.model else None,
-        },
+        params=params,
         extra_envs=_provider_credentials(store, schedule.model),
     )
     return submitted.job_id

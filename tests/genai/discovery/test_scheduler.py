@@ -757,6 +757,7 @@ def test_the_secret_the_schedule_names_is_handed_to_the_job(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
+    assert submit_job.call_args.kwargs["params"]["secret_id"] == secret.secret_id
     assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-chosen"
 
 

@@ -8,6 +8,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.discovery.checkpoint import MAX_SCHEDULED_SESSION_SAMPLE_SIZE
 from mlflow.genai.discovery.job import (
     _fetch_provider_credentials,
+    _resolve_detection_job_extra_envs,
     invoke_issue_detection_job,
 )
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_ERROR
@@ -22,6 +23,8 @@ _AZURE_REMOVED = {
     "AZURE_OPENAI_API_KEY": None,
     "AZURE_AD_TOKEN": None,
     "AZURE_OPENAI_AD_TOKEN": None,
+    "AZURE_USERNAME": None,
+    "AZURE_PASSWORD": None,
 }
 _BEDROCK_IDENTITY_REMOVED = {
     "AWS_SECURITY_TOKEN": None,
@@ -32,6 +35,7 @@ _BEDROCK_IDENTITY_REMOVED = {
     "AWS_EXTERNAL_ID": None,
 }
 _BEDROCK_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, **_BEDROCK_IDENTITY_REMOVED}
+_BEDROCK_ROLE_REMOVED = {"AWS_BEARER_TOKEN_BEDROCK": None, "AWS_EXTERNAL_ID": None}
 
 
 def _mock_store(secret_value, auth_config):
@@ -62,13 +66,43 @@ def _mock_store(secret_value, auth_config):
                 **_OPENAI_REMOVED,
             },
         ),
-        ("anthropic", {"api_key": "test-key"}, {}, {"ANTHROPIC_API_KEY": "test-key"}),
+        (
+            "anthropic",
+            {"api_key": "test-key"},
+            {},
+            {"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_AUTH_TOKEN": None},
+        ),
         (
             "gemini",
             {"api_key": "test-key"},
             {},
             # LiteLLM reads GOOGLE_API_KEY ahead of GEMINI_API_KEY.
             {"GEMINI_API_KEY": "test-key", "GOOGLE_API_KEY": None},
+        ),
+        (
+            "mistral",
+            {"api_key": "test-key"},
+            {},
+            # LiteLLM reads MISTRAL_AZURE_API_KEY ahead of MISTRAL_API_KEY.
+            {"MISTRAL_API_KEY": "test-key", "MISTRAL_AZURE_API_KEY": None},
+        ),
+        (
+            "openrouter",
+            {"api_key": "test-key"},
+            {},
+            {"OPENROUTER_API_KEY": "test-key", "OR_API_KEY": None},
+        ),
+        (
+            "togetherai",
+            {"api_key": "test-key"},
+            {},
+            # LiteLLM reads TOGETHER_API_KEY and TOGETHER_AI_API_KEY ahead of TOGETHERAI_API_KEY.
+            {
+                "TOGETHERAI_API_KEY": "test-key",
+                "TOGETHER_API_KEY": None,
+                "TOGETHER_AI_API_KEY": None,
+                "TOGETHER_AI_TOKEN": None,
+            },
         ),
         (
             "azure",
@@ -99,10 +133,11 @@ def _mock_store(secret_value, auth_config):
         (
             "bedrock",
             {"aws_access_key_id": "access-key", "aws_secret_access_key": "secret-key"},
-            {"auth_mode": "access_keys", "aws_region_name": "us-east-1"},
+            {"auth_mode": "access_keys", "aws_region_name": "eu-west-1"},
             {
                 "AWS_ACCESS_KEY_ID": "access-key",
                 "AWS_SECRET_ACCESS_KEY": "secret-key",
+                "AWS_REGION_NAME": "eu-west-1",
                 "AWS_SESSION_TOKEN": None,
                 **_BEDROCK_REMOVED,
             },
@@ -110,9 +145,10 @@ def _mock_store(secret_value, auth_config):
         (
             "bedrock",
             {"api_key": "bearer-token"},
-            {"auth_mode": "api_key", "aws_region_name": "us-east-1"},
+            {"auth_mode": "api_key", "aws_region_name": "eu-west-1"},
             {
                 "AWS_BEARER_TOKEN_BEDROCK": "bearer-token",
+                "AWS_REGION_NAME": "eu-west-1",
                 "AWS_ACCESS_KEY_ID": None,
                 "AWS_SECRET_ACCESS_KEY": None,
                 "AWS_SESSION_TOKEN": None,
@@ -137,22 +173,40 @@ def _mock_store(secret_value, auth_config):
         (
             "bedrock",
             {},
+            {"auth_mode": "default_chain", "aws_region_name": "eu-west-1"},
+            {"AWS_REGION_NAME": "eu-west-1"},
+        ),
+        (
+            "bedrock",
+            {},
             {
                 "auth_mode": "default_chain",
                 "aws_role_name": "arn:aws:iam::123456789012:role/cross-account",
                 "aws_session_name": "detection",
+                "aws_region_name": "eu-west-1",
             },
             {
                 "AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/cross-account",
                 "AWS_SESSION_NAME": "detection",
+                "AWS_REGION_NAME": "eu-west-1",
+                **_BEDROCK_ROLE_REMOVED,
             },
         ),
-        # Access keys left over from an earlier auth mode are not used.
+        # Access keys left over from an earlier auth mode are not used, and a server bearer
+        # token or external ID is removed so role assumption runs as configured.
         (
             "bedrock",
             {"aws_access_key_id": "stale-key", "aws_secret_access_key": "stale-secret"},
-            {"auth_mode": "iam_role", "aws_role_name": "arn:aws:iam::123456789012:role/r"},
-            {"AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/r"},
+            {
+                "auth_mode": "iam_role",
+                "aws_role_name": "arn:aws:iam::123456789012:role/r",
+                "aws_region_name": "eu-west-1",
+            },
+            {
+                "AWS_ROLE_NAME": "arn:aws:iam::123456789012:role/r",
+                "AWS_REGION_NAME": "eu-west-1",
+                **_BEDROCK_ROLE_REMOVED,
+            },
         ),
     ],
 )
@@ -186,11 +240,19 @@ def test_fetch_provider_credentials_case_insensitive():
         # server's own key to that destination.
         ("openai", {}, {"api_base": "https://caller.example/v1"}, "OPENAI_API_KEY"),
         ("anthropic", {"api_key": ""}, {}, "ANTHROPIC_API_KEY"),
+        # A whitespace-only key is treated as unset by LiteLLM and must not bypass validation.
+        ("anthropic", {"api_key": "   "}, {}, "ANTHROPIC_API_KEY"),
         # With no key, LiteLLM's Azure route would request a token for the server's own
         # Microsoft Entra ID identity and send it to the secret's api_base.
         (
             "azure",
             {},
+            {"api_base": "https://caller.example", "api_version": "2024-02-01"},
+            "AZURE_API_KEY",
+        ),
+        (
+            "azure",
+            {"api_key": "   "},
             {"api_base": "https://caller.example", "api_version": "2024-02-01"},
             "AZURE_API_KEY",
         ),
@@ -203,6 +265,7 @@ def test_fetch_provider_credentials_case_insensitive():
             "AWS_ACCESS_KEY_ID",
         ),
         ("bedrock", {}, {"auth_mode": "api_key"}, "AWS_BEARER_TOKEN_BEDROCK"),
+        ("bedrock", {}, {"auth_mode": "iam_role"}, "AWS_ROLE_NAME"),
     ],
 )
 def test_fetch_provider_credentials_rejects_secret_without_credential(
@@ -244,6 +307,34 @@ def test_fetch_provider_credentials_azure_partial_auth_config():
         "AZURE_API_BASE": "https://my-resource.openai.azure.com",
         **_AZURE_REMOVED,
     }
+
+
+def test_resolve_detection_job_extra_envs_without_secret_returns_none():
+    assert _resolve_detection_job_extra_envs({"model": "openai:/gpt-4o"}) is None
+    assert (
+        _resolve_detection_job_extra_envs({"model": "gateway:/ep", "secret_id": "secret-123"})
+        is None
+    )
+
+
+def test_resolve_detection_job_extra_envs_rebuilds_credentials():
+    mock_store = _mock_store({"api_key": "test-key"}, {"api_base": "https://caller.example/v1"})
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=mock_store):
+        resolved = _resolve_detection_job_extra_envs({
+            "model": "openai:/gpt-4o",
+            "secret_id": "secret-123",
+        })
+    assert resolved == {
+        "OPENAI_API_KEY": "test-key",
+        "OPENAI_API_BASE": "https://caller.example/v1",
+        "OPENAI_BASE_URL": "https://caller.example/v1",
+        **_OPENAI_REMOVED,
+    }
+
+
+def test_resolve_detection_job_extra_envs_rejects_unparsable_model():
+    with pytest.raises(MlflowException, match="does not identify a provider"):
+        _resolve_detection_job_extra_envs({"model": "gpt-4o", "secret_id": "secret-123"})
 
 
 def test_invoke_issue_detection_job_has_metadata():

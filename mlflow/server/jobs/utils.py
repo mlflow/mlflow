@@ -931,9 +931,6 @@ def _enqueue_unfinished_jobs(server_launching_timestamp: int) -> None:
     job_store = _get_job_store()
 
     def _reset_and_enqueue(job: "Job", workspace: str | None) -> None:
-        if job.status in {JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY}:
-            job_store.reset_job(job.job_id)  # reset the job status to PENDING
-
         params = json.loads(job.params)
         timeout = job.timeout
         # Only propagate workspace to subprocess when workspaces are enabled
@@ -944,6 +941,25 @@ def _enqueue_unfinished_jobs(server_launching_timestamp: int) -> None:
         # Look up exclusive flag from function metadata
         fn_fullname = get_job_fn_fullname(job.job_name)
         fn_metadata = _load_function(fn_fullname)._job_fn_metadata
+
+        extra_envs = None
+        if fn_metadata.resolve_extra_envs is not None:
+            try:
+                extra_envs = fn_metadata.resolve_extra_envs(params)
+            except Exception as e:
+                _logger.warning(
+                    "Could not resolve extra_envs while recovering job %s (%s); "
+                    "failing job closed instead of running without its environment: %s",
+                    job.job_id,
+                    job.job_name,
+                    e,
+                )
+                job_store.fail_job(job.job_id, str(e))
+                return
+
+        if job.status in {JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY}:
+            job_store.reset_job(job.job_id)  # reset the job status to PENDING
+
         # enqueue job
         _get_or_init_huey_instance(job.job_name).submit_task(
             job.job_id,
@@ -952,6 +968,7 @@ def _enqueue_unfinished_jobs(server_launching_timestamp: int) -> None:
             params,
             timeout,
             fn_metadata.exclusive,
+            extra_envs,
         )
 
     _for_each_unfinished_job(
