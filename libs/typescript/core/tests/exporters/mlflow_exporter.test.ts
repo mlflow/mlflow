@@ -513,20 +513,53 @@ describe('MlflowSpanExporter', () => {
         expect(warnSpy).not.toHaveBeenCalled();
       });
 
-      it('fails without uploading when the server does not accept the spans', async () => {
+      // The tag is about the spans stored earlier, so these must not be dropped.
+      it('falls back to the upload when the server does not accept the spans', async () => {
         client.exportOtlpSpans.mockRejectedValue(new MlflowHttpError(403, 'Forbidden', ''));
 
         exporter.export([makeRootSpan()], () => {});
         await exporter.forceFlush();
 
-        expect(client.uploadTraceData).not.toHaveBeenCalled();
+        expect(client.exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const warning = warnSpy.mock.calls[0][0] as string;
+        expect(warning).toContain('the tracking server did not accept the spans');
+        expect(warning).toContain(`written to the artifact location "${s3Location}"`);
+        expect(warning).toContain('mlflow.trace.spansLocation');
+      });
+
+      it('falls back to the upload when the spans are too large to send', async () => {
+        mockedSerialize.mockReturnValue(new Uint8Array(MAX_OTLP_REQUEST_BYTES + 1));
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.exportOtlpSpans).not.toHaveBeenCalled();
+        expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledTimes(2);
+        expect(warnSpy.mock.calls[0][0]).toContain('exceeding the');
+        expect(warnSpy.mock.calls[1][0]).toContain(
+          'the spans were not sent to the tracking server',
+        );
+      });
+
+      it('fails with one message naming both causes when the fallback fails too', async () => {
+        client.exportOtlpSpans.mockRejectedValue(new MlflowHttpError(403, 'Forbidden', ''));
+        client.uploadTraceData.mockRejectedValue(new Error('AccessDenied: Access Denied'));
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
         expect(warnSpy).not.toHaveBeenCalled();
         expect(errorSpy).toHaveBeenCalledTimes(1);
         const message = (errorSpy.mock.calls[0][1] as Error).message;
         expect(message).toContain('Spans of trace tr-abc were not stored');
-        expect(message).toContain('mlflow.trace.spansLocation=TRACKING_STORE');
-        expect(message).toContain(`"${s3Location}"`);
         expect(message).toContain('the tracking server did not accept the spans');
+        expect(message).toContain(`"${s3Location}" failed (Error: AccessDenied: Access Denied)`);
       });
     });
 

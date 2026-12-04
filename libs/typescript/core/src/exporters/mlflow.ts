@@ -18,6 +18,7 @@ import {
   TRACE_ID_PREFIX,
   TRACE_SCHEMA_VERSION,
   TraceMetadataKey,
+  TraceTagKey,
 } from '../core/constants';
 import { convertHrTimeToMs, aggregateUsageFromSpans, isRootSpan } from '../core/utils';
 import { getConfig } from '../core/config';
@@ -26,7 +27,6 @@ import {
   areSpansInTrackingStore,
   describeSpanIngestionFailure,
   formatNoSpanDataMessage,
-  formatSpansNotStoredMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
 } from '../clients/artifacts';
@@ -256,9 +256,7 @@ export class MlflowSpanExporter implements SpanExporter {
       }
       const unwritableLocation = getUnwritableTraceArtifactLocation(this._trackingUri, traceInfo);
       if (unwritableLocation !== undefined) {
-        await this.exportSpansWithoutArtifact(traceInfo, trace, (reason) =>
-          formatNoSpanDataMessage(trace.info.traceId, unwritableLocation, reason),
-        );
+        await this.exportSpansWithoutArtifact(traceInfo, trace, unwritableLocation);
         return;
       }
       const [upload] = await Promise.allSettled([
@@ -277,17 +275,15 @@ export class MlflowSpanExporter implements SpanExporter {
   }
 
   /**
-   * Export spans for a trace that gets no `traces.json`: the SDK cannot write its
-   * artifact location (e.g. `gs://` on a server started with `--no-serve-artifacts`),
-   * or the server keeps its spans in the tracking store. The tracking store then
-   * holds the only copy of the spans, so the export succeeds only if the server
-   * accepts them. `formatError` builds the error message from the reason they were
-   * not stored.
+   * Export spans for a trace whose artifact location the SDK cannot write (e.g.
+   * `gs://` on a server started with `--no-serve-artifacts`). The tracking store
+   * then holds the only copy of the spans, so the export succeeds only if the
+   * server accepts them.
    */
   private async exportSpansWithoutArtifact(
     traceInfo: TraceInfo,
     trace: Trace,
-    formatError: (reason: string) => string,
+    artifactLocation: string,
   ): Promise<void> {
     let reason: string;
     try {
@@ -299,7 +295,7 @@ export class MlflowSpanExporter implements SpanExporter {
     } catch (err) {
       reason = this.spanIngestionFailureReason(err);
     }
-    throw new Error(formatError(reason));
+    throw new Error(formatNoSpanDataMessage(trace.info.traceId, artifactLocation, reason));
   }
 
   /**
@@ -308,8 +304,8 @@ export class MlflowSpanExporter implements SpanExporter {
    * access and the server may reject span ingestion, so the export succeeds if
    * either the `traces.json` upload or the span ingestion stores the spans.
    *
-   * When the server already keeps the trace's spans in the tracking store, the SDK
-   * does not write `traces.json` (see {@link areSpansInTrackingStore}).
+   * A trace whose spans the server already keeps in the tracking store is exported
+   * by {@link exportWithS3Fallback} instead.
    */
   private async exportWithS3Artifact(
     traceInfo: TraceInfo,
@@ -317,9 +313,7 @@ export class MlflowSpanExporter implements SpanExporter {
     artifactLocation: string,
   ): Promise<void> {
     if (areSpansInTrackingStore(traceInfo)) {
-      await this.exportSpansWithoutArtifact(traceInfo, trace, (reason) =>
-        formatSpansNotStoredMessage(trace.info.traceId, artifactLocation, reason),
-      );
+      await this.exportWithS3Fallback(traceInfo, trace, artifactLocation);
       return;
     }
     // Hold back ingestion warnings until the upload result says whether they apply.
@@ -347,6 +341,48 @@ export class MlflowSpanExporter implements SpanExporter {
         : describeSpanIngestionFailure({ unsupported: this._spanIngestionUnsupported });
     throw new Error(
       formatNoSpanDataMessage(trace.info.traceId, artifactLocation, reason, String(upload.reason)),
+    );
+  }
+
+  /**
+   * Export a trace to an `s3:` location when the server already keeps the trace's
+   * spans in the tracking store (see {@link areSpansInTrackingStore}). Readers look
+   * for the spans there, so they are sent first, and a successful ingestion needs
+   * no second copy in S3. The tag is about the spans stored earlier, not these: if
+   * the server does not store these, they are written to `traces.json` so that they
+   * are not lost.
+   */
+  private async exportWithS3Fallback(
+    traceInfo: TraceInfo,
+    trace: Trace,
+    artifactLocation: string,
+  ): Promise<void> {
+    const traceId = trace.info.traceId;
+    // Hold back ingestion warnings: they apply only if the spans end up in the artifact.
+    const warnings: string[] = [];
+    let reason: string;
+    try {
+      if (await this.sendSpansToTrackingStore(traceInfo, trace, (m) => warnings.push(m))) {
+        return;
+      }
+      reason = describeSpanIngestionFailure({ unsupported: this._spanIngestionUnsupported });
+    } catch (err) {
+      reason = this.spanIngestionFailureReason(err);
+    }
+    try {
+      await this._client.uploadTraceData(traceInfo, trace.data);
+    } catch (uploadError) {
+      throw new Error(
+        `Spans of trace ${traceId} were not stored: ${reason}, and writing them to the ` +
+          `artifact location "${artifactLocation}" failed (${String(uploadError)}).`,
+      );
+    }
+    warnings.forEach((message) => console.warn(message));
+    console.warn(
+      `[mlflow] The tracking server keeps the spans of trace ${traceId} in the tracking ` +
+        `store, but ${reason}. The spans of this export were written to the artifact ` +
+        `location "${artifactLocation}" instead, where readers that follow the ` +
+        `${TraceTagKey.SPANS_LOCATION} tag do not look.`,
     );
   }
 

@@ -110,8 +110,9 @@ export function getS3TraceArtifactLocation(
 /**
  * Whether the tracking server keeps the trace's spans in the tracking store. The server sets
  * the `mlflow.trace.spansLocation` tag once it has stored spans of the trace, and readers
- * that follow the tag do not read `traces.json`. The synchronous exporter then does not
- * write it to S3, as `_should_log_spans_to_artifacts` decides in the Python SDK.
+ * that follow the tag do not read `traces.json`. The tag is about the spans stored so far,
+ * so the synchronous exporter still writes `traces.json` to S3 when the server does not
+ * store the spans of its own export.
  */
 export function areSpansInTrackingStore(traceInfo: TraceInfo): boolean {
   return traceInfo.tags?.[TraceTagKey.SPANS_LOCATION] === SpansLocation.TRACKING_STORE;
@@ -135,24 +136,6 @@ export function formatNoSpanDataMessage(
         'background trace logging is off)'
       : `writing trace data to the artifact location "${artifactLocation}" failed (${uploadError})`;
   return `Trace ${traceId} has no span data: ${artifactFailure}, and ${reason}.`;
-}
-
-/**
- * Error message for a trace whose spans the server keeps in the tracking store (see
- * {@link areSpansInTrackingStore}) when the server did not store the spans of this export.
- * `reason` is as in {@link formatNoSpanDataMessage}.
- */
-export function formatSpansNotStoredMessage(
-  traceId: string,
-  artifactLocation: string,
-  reason: string,
-): string {
-  return (
-    `Spans of trace ${traceId} were not stored: the tracking server keeps this trace's ` +
-    `spans in the tracking store (${TraceTagKey.SPANS_LOCATION}=` +
-    `${SpansLocation.TRACKING_STORE}), so the SDK did not write trace data to the ` +
-    `artifact location "${artifactLocation}", and ${reason}.`
-  );
 }
 
 /**
