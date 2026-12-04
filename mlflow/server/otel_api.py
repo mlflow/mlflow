@@ -44,12 +44,16 @@ from mlflow.telemetry.events import TraceSource, TracesReceivedByServerEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.otel.translation import strip_otlp_double_encoding
-from mlflow.tracing.utils import dump_span_attribute_value
+from mlflow.tracing.utils import (
+    dump_span_attribute_value,
+    generate_mlflow_trace_id_from_otel_trace_id,
+)
 from mlflow.tracing.utils.otlp import (
     MLFLOW_EXPERIMENT_ID_HEADER,
     MLFLOW_RUN_ID_HEADER,
     OTLP_TRACES_PATH,
     _decode_otel_proto_anyvalue,
+    _otel_proto_bytes_to_id,
     decompress_otlp_body,
 )
 from mlflow.tracking.request_header.default_request_header_provider import (
@@ -107,6 +111,78 @@ def _convert_otlp_json_ids_to_base64(body: bytes) -> bytes:
                                 "ascii"
                             )
     return json.dumps(data).encode("utf-8")
+
+
+def _get_otlp_media_type(content_type: str | None) -> str:
+    # Normalize by stripping parameters like charset
+    # (e.g., "application/json; charset=utf-8" → "application/json").
+    media_type = content_type.split(";")[0].strip() if content_type else None
+    if media_type not in ("application/x-protobuf", "application/json"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid Content-Type: {content_type}. "
+            "Expected: application/x-protobuf or application/json",
+        )
+    return media_type
+
+
+def parse_otlp_export_request(
+    body: bytes, media_type: str, content_encoding: str | None
+) -> ExportTraceServiceRequest:
+    """Decompress and parse an OTLP trace export request body.
+
+    Shared with the auth validator for this route, so both read the same spans from a body.
+    """
+    if content_encoding:
+        body = decompress_otlp_body(body, content_encoding.lower())
+
+    # Parse payload — supports both protobuf and JSON encoding per the OTLP spec:
+    # https://opentelemetry.io/docs/specs/otlp/#otlphttp
+    parsed_request = ExportTraceServiceRequest()
+
+    try:
+        if media_type == "application/json":
+            # OTLP JSON encodes trace_id/span_id as hex strings, but protobuf's
+            # JSON mapping expects base64 for `bytes` fields (per proto3 spec).
+            # We must convert hex→base64 before calling Parse(), otherwise the
+            # IDs are decoded incorrectly and overflow downstream int conversions.
+            body = _convert_otlp_json_ids_to_base64(body)
+            ParseJsonProto(body, parsed_request, ignore_unknown_fields=True)
+        else:
+            # In Python protobuf library 5.x, ParseFromString may not raise
+            # DecodeError on invalid data
+            parsed_request.ParseFromString(body)
+
+        if not parsed_request.resource_spans:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid OpenTelemetry format - no spans found",
+            )
+
+    except (DecodeError, ProtoJsonError, json.JSONDecodeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid OpenTelemetry format",
+        )
+    return parsed_request
+
+
+def get_otlp_request_trace_ids(
+    body: bytes, content_type: str | None, content_encoding: str | None
+) -> set[str]:
+    """MLflow trace IDs of the spans in an OTLP trace export request, derived as
+    ``Span.from_otel_proto`` derives them when the handler converts the spans.
+    """
+    parsed_request = parse_otlp_export_request(
+        body, _get_otlp_media_type(content_type), content_encoding
+    )
+    return {
+        generate_mlflow_trace_id_from_otel_trace_id(_otel_proto_bytes_to_id(span.trace_id))
+        for resource_span in parsed_request.resource_spans
+        for scope_span in resource_span.scope_spans
+        for span in scope_span.spans
+        if span.trace_id
+    }
 
 
 # Create FastAPI router for OTel endpoints
@@ -180,51 +256,11 @@ async def export_traces(
     start_time = time.perf_counter()
 
     try:
-        # Validate Content-Type header. Normalize by stripping parameters like
-        # charset (e.g., "application/json; charset=utf-8" → "application/json").
-        media_type = content_type.split(";")[0].strip() if content_type else None
-        if media_type not in ("application/x-protobuf", "application/json"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid Content-Type: {content_type}. "
-                "Expected: application/x-protobuf or application/json",
-            )
-
-        # Read & decompress request body
+        media_type = _get_otlp_media_type(content_type)
         body = await request.body()
         if REQUEST_PAYLOAD_BYTES is not None:
             REQUEST_PAYLOAD_BYTES.observe(len(body))
-        if content_encoding:
-            body = decompress_otlp_body(body, content_encoding.lower())
-
-        # Parse payload — supports both protobuf and JSON encoding per the OTLP spec:
-        # https://opentelemetry.io/docs/specs/otlp/#otlphttp
-        parsed_request = ExportTraceServiceRequest()
-
-        try:
-            if media_type == "application/json":
-                # OTLP JSON encodes trace_id/span_id as hex strings, but protobuf's
-                # JSON mapping expects base64 for `bytes` fields (per proto3 spec).
-                # We must convert hex→base64 before calling Parse(), otherwise the
-                # IDs are decoded incorrectly and overflow downstream int conversions.
-                body = _convert_otlp_json_ids_to_base64(body)
-                ParseJsonProto(body, parsed_request, ignore_unknown_fields=True)
-            else:
-                # In Python protobuf library 5.x, ParseFromString may not raise
-                # DecodeError on invalid data
-                parsed_request.ParseFromString(body)
-
-            if not parsed_request.resource_spans:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Invalid OpenTelemetry format - no spans found",
-                )
-
-        except (DecodeError, ProtoJsonError, json.JSONDecodeError, ValueError):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid OpenTelemetry format",
-            )
+        parsed_request = parse_otlp_export_request(body, media_type, content_encoding)
 
         max_spans = MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.get()
         num_spans = sum(

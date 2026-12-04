@@ -6010,6 +6010,82 @@ def test_otel_trace_ingestion_carries_the_trace_veto(fastapi_client, monkeypatch
     assert response.status_code == 403
 
 
+def test_trace_ingestion_into_an_existing_trace_requires_update_on_the_trace_tier(
+    fastapi_client, monkeypatch
+):
+    # Ingestion merges spans and tags into a trace whose ID already exists, so for such an ID it
+    # is an update of that trace: a `(trace, *, READ)` holder may create traces but not write to
+    # existing ones, as SetTraceTag refuses them.
+    owner, owner_password = create_user(fastapi_client.tracking_uri)
+    writer, writer_password = create_user(fastapi_client.tracking_uri)
+    with User(owner, owner_password, monkeypatch):
+        experiment_id = fastapi_client.create_experiment("otel_existing_trace")
+
+    def post_span(otel_trace_id, name, auth):
+        request = ExportTraceServiceRequest()
+        span = request.resource_spans.add().scope_spans.add().spans.add()
+        span.trace_id = otel_trace_id
+        span.span_id = b"\x02" * 8
+        span.name = name
+        return requests.post(
+            url=fastapi_client.tracking_uri + "/v1/traces",
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-Mlflow-Experiment-Id": experiment_id,
+            },
+            data=request.SerializeToString(),
+            auth=auth,
+        )
+
+    def start_trace(trace_id, auth):
+        return requests.post(
+            f"{fastapi_client.tracking_uri}/api/3.0/mlflow/traces",
+            json={
+                "trace": {
+                    "trace_info": {
+                        "trace_id": trace_id,
+                        "trace_location": {
+                            "type": "MLFLOW_EXPERIMENT",
+                            "mlflow_experiment": {"experiment_id": experiment_id},
+                        },
+                        "request_time": "1970-01-01T00:00:00.001Z",
+                        "state": "OK",
+                        "tags": {"writer_tag": "1"},
+                    }
+                }
+            },
+            auth=auth,
+        )
+
+    otel_trace_id = b"\x01" * 16
+    trace_id = "tr-" + otel_trace_id.hex()
+    assert post_span(otel_trace_id, "root", (owner, owner_password)).status_code == 200
+
+    grant_role_permission(
+        fastapi_client.tracking_uri, writer, "experiment", experiment_id, EDIT.name
+    )
+    grant_role_permission(fastapi_client.tracking_uri, writer, RESOURCE_TYPE_TRACE, "*", READ.name)
+
+    assert post_span(otel_trace_id, "overwritten", (writer, writer_password)).status_code == 403
+    assert start_trace(trace_id, (writer, writer_password)).status_code == 403
+    with User(owner, owner_password, monkeypatch):
+        trace = fastapi_client.get_trace(trace_id)
+    assert [span.name for span in trace.data.spans] == ["root"]
+    assert "writer_tag" not in trace.info.tags
+
+    # Creating a new trace is still allowed
+    assert post_span(b"\x03" * 16, "new", (writer, writer_password)).status_code == 200
+    assert start_trace("tr-" + "04" * 16, (writer, writer_password)).status_code == 200
+
+    # Without a trace tier grant, experiment EDIT still writes to existing traces
+    editor, editor_password = create_user(fastapi_client.tracking_uri)
+    grant_role_permission(
+        fastapi_client.tracking_uri, editor, "experiment", experiment_id, EDIT.name
+    )
+    assert post_span(otel_trace_id, "edited", (editor, editor_password)).status_code == 200
+    assert start_trace(trace_id, (editor, editor_password)).status_code == 200
+
+
 def test_otel_run_link_requires_update_on_run(fastapi_client, monkeypatch):
     owner, owner_password = create_user(fastapi_client.tracking_uri)
     writer, writer_password = create_user(fastapi_client.tracking_uri)
