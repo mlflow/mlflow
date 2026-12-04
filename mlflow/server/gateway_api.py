@@ -70,7 +70,7 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     TrafficRouteProvider,
 )
-from mlflow.gateway.providers.utils import provider_call_duration_ms
+from mlflow.gateway.providers.utils import provider_call_duration_ms, validate_proxy_path
 from mlflow.gateway.schemas import chat, embeddings, models
 from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
@@ -1886,6 +1886,9 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
             "messages": [{"role": "user", "content": "Hello"}]
         }
     """
+    # Reject before guardrails run or the provider is dispatched, so a rejected path never
+    # incurs judge charges and every provider returns the same error.
+    validate_proxy_path(path)
     body = await _get_request_body(request)
     user_metadata = _get_user_metadata(request)
     store = _get_store()

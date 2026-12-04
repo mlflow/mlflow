@@ -259,7 +259,18 @@ def _has_dot_segment(path: str) -> bool:
     # yarl also drops tab, CR and LF characters before parsing, as urllib.parse.urlsplit does.
     path = re.sub(r"[\t\r\n]", "", path)
     path_only = re.split(r"[?#]", path, maxsplit=1)[0]
-    return any(unquote(segment) in (".", "..") for segment in path_only.split("/"))
+    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators.
+    return any(segment in (".", "..") for segment in unquote(path_only).split("/"))
+
+
+def validate_proxy_path(path: str) -> None:
+    from fastapi import HTTPException
+
+    if _has_dot_segment(path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid proxy path {path!r}: '.' and '..' segments are not allowed.",
+        )
 
 
 async def send_proxy_request(
@@ -283,11 +294,7 @@ async def send_proxy_request(
     import aiohttp
     from fastapi import HTTPException
 
-    if _has_dot_segment(path):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid proxy path {path!r}: '.' and '..' segments are not allowed.",
-        )
+    validate_proxy_path(path)
 
     start = time.perf_counter()
     try:

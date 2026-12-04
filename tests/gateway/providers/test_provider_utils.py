@@ -328,6 +328,8 @@ async def test_send_proxy_request_preserves_upstream_error_message():
         ".\t./x",
         "..\r\n/x",
         ".\n.#x",
+        "v1/..%2F..%2Fother",
+        "v1/%2e%2e%2fother",
     ],
 )
 @pytest.mark.asyncio
