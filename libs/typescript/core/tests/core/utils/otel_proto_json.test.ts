@@ -156,20 +156,28 @@ describe('otelProtoJsonToSerializedSpan', () => {
     expect(span.events[0].timestamp).toBe(1796369107500000000n);
   });
 
-  it('writes integers beyond the safe range without rounding them', () => {
-    const serialized = otelProtoJsonToSerializedSpan({
-      trace_id: TRACE_ID_BASE64,
-      span_id: ROOT_SPAN_ID_BASE64,
-      attributes: [
-        { key: 'from_number', value: { int_value: 9007199254740993n } },
-        { key: 'from_string', value: { int_value: '9007199254740993' } },
-      ],
-    });
+  it('does not round integers beyond the safe range', () => {
+    // Parsed the way the client parses a response, so the large integers are bigints.
+    const serverSpan = JSONBig.parse(`{
+      "trace_id": "${TRACE_ID_BASE64}",
+      "span_id": "${ROOT_SPAN_ID_BASE64}",
+      "attributes": [
+        {"key": "from_number", "value": {"int_value": 9007199254740993}},
+        {"key": "from_string", "value": {"int_value": "9007199254740993"}},
+        {"key": "mlflow.spanInputs", "value": {"kvlist_value": {"values": [
+          {"key": "id", "value": {"int_value": 9007199254740993}},
+          {"key": "ids", "value": {"array_value": {"values": [
+            {"int_value": "-9007199254740993"}, {"int_value": 7}
+          ]}}}
+        ]}}}
+      ]
+    }`) as OtelProtoJsonSpan;
 
-    expect(serialized.attributes).toEqual({
-      from_number: '9007199254740993',
-      from_string: '9007199254740993',
-    });
+    const span = fromServer(serverSpan);
+
+    expect(span.getAttribute('from_number')).toBe(9007199254740993n);
+    expect(span.getAttribute('from_string')).toBe(9007199254740993n);
+    expect(span.inputs).toEqual({ id: 9007199254740993n, ids: [-9007199254740993n, 7] });
   });
 
   it('converts span links', () => {

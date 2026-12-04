@@ -3,7 +3,6 @@ import type { SerializedSpan } from '../entities/span';
 import type { SerializedSpanLink } from '../entities/span_link';
 import { SpanStatusCode } from '../entities/span_status';
 import { decodeIdFromBase64 } from './index';
-import { JSONBig } from './json';
 
 /**
  * The tracking server returns spans as OpenTelemetry `Span` protos in protobuf JSON form:
@@ -66,12 +65,10 @@ export function otelProtoJsonToSerializedSpan(span: OtelProtoJsonSpan): Serializ
       code: span.status?.code ?? SpanStatusCode.UNSET,
       message: span.status?.message ?? '',
     },
-    // The server returns decoded attribute values. JSON-encode them as the SDK does when it
-    // sets an attribute, otherwise a string such as "123" would be read back as a number.
     attributes: Object.fromEntries(
       (span.attributes ?? []).map(({ key, value }) => [
         key,
-        JSONBig.stringify(decodeAnyValue(value)),
+        encodeAttributeValue(decodeAnyValue(value)),
       ]),
     ),
     events: (span.events ?? []).map((event) => ({
@@ -87,6 +84,16 @@ export function otelProtoJsonToSerializedSpan(span: OtelProtoJsonSpan): Serializ
       }),
     ),
   };
+}
+
+/**
+ * The server returns decoded attribute values, and a span reads a string attribute by parsing
+ * it as JSON. A string is therefore JSON-encoded, otherwise "123" would be read back as a
+ * number. Other values are kept as they are: encoding them would make the span parse them
+ * again, which rounds integers beyond the safe range.
+ */
+function encodeAttributeValue(value: unknown): unknown {
+  return typeof value === 'string' ? JSON.stringify(value) : value;
 }
 
 function decodeKeyValues(keyValues: OtelProtoJsonKeyValue[] = []): Record<string, unknown> {
