@@ -40,6 +40,35 @@ const getAgentPluginTableColumnFlex = (columnId: string) => {
   return 1;
 };
 
+const AgentPluginMembersCell = ({ row }: CellContext<AgentPlugin, unknown>) => {
+  const { skills, mcp_servers: mcpServers } = row.original.asset_counts;
+
+  if (!skills && !mcpServers) return '—';
+
+  return (
+    <div>
+      {skills > 0 && (
+        <Tag color="indigo" componentId="mlflow.agent_plugin_registry.table.skill_count">
+          <FormattedMessage
+            defaultMessage="{count, plural, one {# skill} other {# skills}}"
+            description="Skill member count in the agent plugin table"
+            values={{ count: skills }}
+          />
+        </Tag>
+      )}
+      {mcpServers > 0 && (
+        <Tag color="teal" componentId="mlflow.agent_plugin_registry.table.mcp_server_count">
+          <FormattedMessage
+            defaultMessage="{count, plural, one {# mcp server} other {# mcp servers}}"
+            description="MCP member count in the agent plugin table"
+            values={{ count: mcpServers }}
+          />
+        </Tag>
+      )}
+    </div>
+  );
+};
+
 const AgentPluginNameCell = ({ row }: CellContext<AgentPlugin, unknown>) => {
   const { theme } = useDesignSystemTheme();
   return (
@@ -151,7 +180,7 @@ const useAgentPluginTableColumns = () => {
           description: 'Header for the members column in the Agent Plugin Registry table',
         }),
         id: 'members',
-        accessorFn: (row) => `${row.asset_counts.mcp_servers} & ${row.asset_counts.skills}`,
+        cell: AgentPluginMembersCell,
       },
       {
         header: intl.formatMessage({

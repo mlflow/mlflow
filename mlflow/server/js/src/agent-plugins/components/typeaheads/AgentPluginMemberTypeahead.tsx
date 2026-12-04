@@ -11,7 +11,6 @@ import { FormattedMessage, useIntl } from 'react-intl';
 import { TYPEAHEAD_FILTER_WIDTH } from '../const';
 import { useAgentPluginMembers } from '../../hooks/useAgentPluginMembers';
 import { formatSkillIdentity } from '../../../skill-registry/utils';
-import { parseSkillIdentityInput } from '../../../skill-registry/sourceLocation';
 
 export enum MemberKind {
   SKILL = 'skill',
@@ -52,14 +51,6 @@ export const AgentPluginMemberTypeahead = ({ value, onChange }: MemberTypeaheadP
       organization,
     }));
     const mcpOptions: MemberOption[] = mcpServerNames.map((name) => ({ kind: MemberKind.MCP, name }));
-
-    if (text) {
-      const identity = parseSkillIdentityInput(text);
-      if (!('error' in identity)) {
-        skillOptions.push({ kind: MemberKind.SKILL, ...identity });
-      }
-      mcpOptions.push({ kind: MemberKind.MCP, name: text });
-    }
 
     const uniqueOptions = new Map([...skillOptions, ...mcpOptions].map((item) => [getMemberKey(item), item]));
     return [...uniqueOptions.values()].filter((item) => getLabel(item).toLowerCase().includes(needle));

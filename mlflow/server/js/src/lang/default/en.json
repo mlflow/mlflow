@@ -10895,6 +10895,10 @@
     "defaultMessage": "Cancel",
     "description": "A label for the cancel button in the delete prompt version modal"
   },
+  "Vph/YR": {
+    "defaultMessage": "{count, plural, one {# skill} other {# skills}}",
+    "description": "Skill member count in the agent plugin table"
+  },
   "VqLpmy": {
     "defaultMessage": "Detection priorities",
     "description": "Issue detection settings modal > Detection priorities field label"
@@ -16042,6 +16046,10 @@
   "lDYP1d": {
     "defaultMessage": "Needs review",
     "description": "Review queue status: pending"
+  },
+  "lDqXMd": {
+    "defaultMessage": "{count, plural, one {# mcp server} other {# mcp servers}}",
+    "description": "MCP member count in the agent plugin table"
   },
   "lFnpMi": {
     "defaultMessage": "AutoML",

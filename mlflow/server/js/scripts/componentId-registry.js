@@ -560,9 +560,11 @@ module.exports = {
   "mlflow.agent_plugin_registry.search.help_tooltip": "",
   "mlflow.agent_plugin_registry.table.description_tooltip": "",
   "mlflow.agent_plugin_registry.table.header": "",
+  "mlflow.agent_plugin_registry.table.mcp_server_count": "",
   "mlflow.agent_plugin_registry.table.name_link": "",
   "mlflow.agent_plugin_registry.table.name_tooltip": "",
   "mlflow.agent_plugin_registry.table.pagination": "",
+  "mlflow.agent_plugin_registry.table.skill_count": "",
   "mlflow.agent_plugin_registry.table.status": "",
 
   // -- mlflow.artifact_view --

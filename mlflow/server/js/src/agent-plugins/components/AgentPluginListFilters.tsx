@@ -21,8 +21,6 @@ export const AgentPluginListFilters = ({
   organizations,
   member,
   onMemberChange,
-  skillNames = EMPTY_MEMBER_NAMES,
-  mcpServerNames = EMPTY_MEMBER_NAMES,
 }: {
   searchFilter: string;
   onSearchFilterChange: (value: string) => void;
@@ -33,8 +31,6 @@ export const AgentPluginListFilters = ({
   organizations: string[];
   member: MemberOption | null;
   onMemberChange: (value: MemberOption | null) => void;
-  skillNames?: string[];
-  mcpServerNames?: string[];
 }) => {
   const intl = useIntl();
 

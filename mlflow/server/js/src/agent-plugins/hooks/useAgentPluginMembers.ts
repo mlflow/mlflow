@@ -36,7 +36,7 @@ export const useAgentPluginMembers = (enabled: boolean) => {
   const skills = useQuery({
     queryKey: ['agent-plugin-members', 'skill-identities', workspace],
     queryFn: async (): Promise<SkillIdentity[]> => {
-      // walks skill list and formats skill name to @org/skill-name
+      // walks skill list, formats skill name to @org/skill-name, and sets its value as { name, organization }
       const identities = new Map<string, SkillIdentity>();
       let pageToken: string | undefined;
 
