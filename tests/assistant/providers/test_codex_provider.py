@@ -332,11 +332,72 @@ async def test_astream_builds_correct_command():
     assert "exec" in args
     assert "--json" in args
     assert "--sandbox" in args
-    assert "danger-full-access" in args
+    assert _sandbox_args(args) == ["--sandbox", "workspace-write", *_NETWORK_ACCESS]
     assert "--dangerously-bypass-approvals-and-sandbox" not in args
     assert "--ephemeral" not in args
     assert "--skip-git-repo-check" in args
     assert args[-1] == "-"
+
+
+_NETWORK_ACCESS = ["-c", "sandbox_workspace_write.network_access=true"]
+
+
+def _sandbox_args(args: list[str]) -> list[str]:
+    return args[args.index("--sandbox") : args.index("--skip-git-repo-check")]
+
+
+_SANDBOX_PERMISSION_CASES = [
+    ({"full_access": True}, ["--sandbox", "danger-full-access"]),
+    (
+        {"full_access": False, "allow_edit_files": True},
+        ["--sandbox", "workspace-write", *_NETWORK_ACCESS],
+    ),
+    ({"full_access": False, "allow_edit_files": False}, ["--sandbox", "read-only"]),
+    (
+        {"full_access": False, "allow_edit_files": False, "allow_read_docs": False},
+        ["--sandbox", "read-only"],
+    ),
+]
+
+
+@pytest.mark.parametrize(("permissions", "expected"), _SANDBOX_PERMISSION_CASES)
+@pytest.mark.asyncio
+async def test_astream_sandbox_mode_follows_permissions(config, permissions, expected):
+    config.write_text(json.dumps({"providers": {"codex": {"permissions": permissions}}}))
+    clear_config_cache()
+    mock_proc = _mock_process()
+
+    with (
+        patch(
+            "mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"
+        ) as mock_which,
+        patch(
+            "mlflow.assistant.providers.codex.SubprocessLineStream",
+            return_value=mock_proc,
+        ) as mock_exec,
+    ):
+        provider = CodexProvider()
+        _ = [e async for e in provider.astream("test prompt", "http://localhost:5000")]
+
+    mock_which.assert_called_once_with("codex")
+    args = mock_exec.call_args[0][0]
+    assert _sandbox_args(args) == expected
+
+
+@pytest.mark.parametrize(("permissions", "expected"), _SANDBOX_PERMISSION_CASES)
+@pytest.mark.asyncio
+async def test_astream_in_sandbox_mode_follows_permissions(
+    monkeypatch, config, permissions, expected
+):
+    monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: True)
+    config.write_text(json.dumps({"providers": {"codex": {"permissions": permissions}}}))
+    clear_config_cache()
+    fake = _FakeSandboxProcess(lines=[])
+    with patch("mlflow.server.sandbox.start_sandbox_process", return_value=fake) as start:
+        _ = [e async for e in CodexProvider().astream("hi", "http://localhost:5000")]
+
+    cmd = start.call_args.args[0]
+    assert _sandbox_args(cmd) == expected
 
 
 @pytest.mark.asyncio
