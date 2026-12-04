@@ -5,6 +5,7 @@
 """Review an isolated PR head with Codex and preserve its native rollout."""
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -29,6 +30,25 @@ Choose APPROVE only when no defects remain. Static review has no runtime prerequ
 State that this is static review and distinguish source evidence from runtime observations.
 Do not create a GitHub review or approve the PR yourself.
 """
+
+
+def fix_anchors(payload: dict[str, Any], diff: str) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "validate_review", Path(__file__).resolve().parents[3] / "scripts/validate_review.py"
+    )
+    assert spec is not None and spec.loader is not None
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    anchored = []
+    for comment in payload["comments"]:
+        if validator.check_positions({"comments": [comment]}, diff):
+            concern = f"**{comment['path']}:{comment['line']}**\n\n{comment['body']}"
+            payload["body"] += f"\n\n{concern}"
+            payload.setdefault("body_concerns", []).append(concern)
+            payload["event"] = "COMMENT"
+        else:
+            anchored.append(comment)
+    payload["comments"] = anchored
 
 
 def estimate_cost(usage: dict[str, Any]) -> dict[str, float]:
@@ -223,7 +243,8 @@ def run(args: argparse.Namespace) -> None:
         payload = json.loads(response)
         if payload["comments"]:
             payload["event"] = "COMMENT"
-            (out / "codex.json").write_text(json.dumps(payload, indent=2) + "\n")
+        fix_anchors(payload, args.diff.read_text())
+        (out / "codex.json").write_text(json.dumps(payload, indent=2) + "\n")
         try:
             events = [
                 json.loads(line) for line in transcript.read_text().splitlines() if line.strip()

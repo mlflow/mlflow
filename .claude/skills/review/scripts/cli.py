@@ -92,7 +92,11 @@ def collect(args: argparse.Namespace) -> int:
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("Unexpected PR head SHA")
     args.out_path.write_text(json.dumps(context, indent=2) + "\n")
-    cached = not no_cache and policy.already_reviewed(context)
+    cached = (
+        os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        and not no_cache
+        and policy.already_reviewed(context)
+    )
     since = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     count = sum(
         policy.is_review_bot(item["author"])
@@ -101,7 +105,10 @@ def collect(args: argparse.Namespace) -> int:
         if item["created_at"] > since
     )
     write_step_outputs(
-        head=head, allowed=str(cached or count < 5).lower(), cache_hit=str(cached).lower()
+        head=head,
+        base=context["base"]["sha"],
+        allowed=str(cached or count < 5).lower(),
+        cache_hit=str(cached).lower(),
     )
     if not cached and count >= 5:
         raise ValueError("Per-PR review limit reached (5 reviews in the last 24 hours).")
@@ -140,7 +147,11 @@ def validate(args: argparse.Namespace) -> int:
     command(
         *media_command(args.media_dir),
         "--check",
-        input="\n\n".join([payload["body"], *(comment["body"] for comment in payload["comments"])]),
+        input="\n\n".join([
+            payload["body"],
+            *payload.get("body_concerns", []),
+            *(comment["body"] for comment in payload["comments"]),
+        ]),
     )
     sys.stdout.write("Review payload is valid.\n")
     return 0
@@ -161,6 +172,8 @@ def embed(args: argparse.Namespace) -> int:
         )
 
     payload["body"] = upload(payload["body"])
+    if "body_concerns" in payload:
+        payload["body_concerns"] = [upload(body) for body in payload["body_concerns"]]
     for comment in payload["comments"]:
         comment["body"] = upload(comment["body"])
     args.payload_path.write_text(json.dumps(payload, indent=2) + "\n")
@@ -173,6 +186,8 @@ def feedback(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, A
     )
     author = policy.login(context["author"]["login"])
     threads = []
+    dismissers = {author}
+    permissions: dict[str, bool] = {}
 
     def dismissed(comment: dict[str, Any], kind: str) -> bool:
         pages = api(
@@ -181,7 +196,18 @@ def feedback(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, A
             f"repos/{args.repo}/{kind}/comments/{comment['id']}/reactions",
         )
         comment["author_reactions"] = [reaction for page in pages for reaction in page]
-        return policy.dismissed(comment, author)
+        if context["author"]["type"] == "Bot":
+            for reaction in comment["author_reactions"]:
+                user = reaction.get("user") or {}
+                name = policy.login(user.get("login", ""))
+                if user.get("type") != "User" or reaction["content"] not in {"+1", "-1"}:
+                    continue
+                if name not in permissions:
+                    role = api(f"repos/{args.repo}/collaborators/{name}/permission")["role_name"]
+                    permissions[name] = role in {"admin", "maintain"}
+                if permissions[name]:
+                    dismissers.add(name)
+        return policy.dismissed(comment, dismissers)
 
     for item in context["timeline"]:
         for thread in item.get("threads", []):
@@ -234,8 +260,13 @@ def publish(args: argparse.Namespace) -> int:
         return 0
     # Verification can run long enough for a new push to land, and a stale approval is
     # not dismissed on push.
-    if pr["head"]["sha"] != args.head_sha or context["head"]["sha"] != args.head_sha:
-        write_step_summary("PR head changed during verification; run /review again.")
+    if (
+        pr["head"]["sha"] != args.head_sha
+        or context["head"]["sha"] != args.head_sha
+        or pr["base"]["sha"] != args.base_sha
+        or context["base"]["sha"] != args.base_sha
+    ):
+        write_step_summary("PR head or base changed during verification; run /review again.")
         return 0
     notice = f"> [Verification run]({args.run_url})."
     payload = (
@@ -249,15 +280,20 @@ def publish(args: argparse.Namespace) -> int:
             "comments": [],
         }
     )
-    body_concern = bool(
-        args.payload_path
-        and payload["event"] == "COMMENT"
-        and not payload["comments"]
-        and not any(
-            policy.matches({"path": "", "body": payload["body"]}, t) and (t["resolved"] or t["bot"])
+    body_concerns = payload.get(
+        "body_concerns",
+        [payload["body"]]
+        if args.payload_path and payload["event"] == "COMMENT" and not payload["comments"]
+        else [],
+    )
+    body_concerns = [
+        concern
+        for concern in dict.fromkeys(body_concerns)
+        if not any(
+            policy.matches({"path": "", "body": concern}, t) and (t["resolved"] or t["bot"])
             for t in threads
         )
-    )
+    ]
     comments = [
         {**comment, "body": comment["body"] + policy.FOOTER}
         for comment in payload["comments"]
@@ -273,20 +309,16 @@ def publish(args: argparse.Namespace) -> int:
         None,
     )
     blocked = policy.approval_blocker(context, threads, labels)
-    clean = payload["event"] == "APPROVE" and not comments and not blocked
+    clean = payload["event"] == "APPROVE" and not comments and not body_concerns and not blocked
     approve = clean and size in {"XS", "S", "M", "L"}
     team_review = clean and size == "XL" and "team-review" not in labels
-    body = (
-        policy.fallback_body(args.repo, args.head_sha, payload) + f"\n\n{notice}"
-        if body_concern
-        else f"{notice}\n\n{payload['body']}"
-    )
+    body = f"{notice}\n\n{payload['body']}"
     if payload["event"] == "APPROVE" and not approve:
         body += (
             f"\n\n**Not auto-approved:** {blocked or 'New findings or PR size require attention.'}"
         )
     if not args.cached:
-        body += f"\n\n{policy.cache_marker(args.head_sha, bool(args.payload_path))}"
+        body += f"\n\n{policy.cache_marker(args.head_sha, args.base_sha, bool(args.payload_path))}"
     review = {
         "commit_id": args.head_sha,
         "event": "APPROVE" if approve else "COMMENT",
@@ -307,11 +339,15 @@ def publish(args: argparse.Namespace) -> int:
     if not args.dry_run:
         issue_comments = f"repos/{args.repo}/issues/{args.pr_number}/comments"
         if not args.cached or approve:
-            target, data = f"{endpoint}/reviews", review
-            if body_concern:
-                target, data = issue_comments, {"body": body}
+            for concern in body_concerns:
+                api(
+                    issue_comments,
+                    data={
+                        "body": policy.fallback_body(args.repo, args.head_sha, {"body": concern})
+                    },
+                )
             try:
-                posted = api(target, data=data)
+                posted = api(f"{endpoint}/reviews", data=review)
             except subprocess.CalledProcessError as error:
                 if not comments or "422" not in (error.stderr or "") + (error.stdout or ""):
                     raise
@@ -321,7 +357,7 @@ def publish(args: argparse.Namespace) -> int:
                         data={"body": policy.fallback_body(args.repo, args.head_sha, comment)},
                     )
                 posted = api(f"{endpoint}/reviews", data={**review, "comments": []})
-            result = {"approved": approve, "comments_posted": 1 if body_concern else len(comments)}
+            result = {"approved": approve, "comments_posted": len(body_concerns) + len(comments)}
             sys.stdout.write(posted["html_url"] + "\n")
         if team_review:
             api(
@@ -355,6 +391,7 @@ def main() -> int:
     publication.add_argument("--repo", required=True)
     publication.add_argument("--pr-number", required=True)
     publication.add_argument("--head-sha", required=True)
+    publication.add_argument("--base-sha", required=True)
     publication.add_argument("--run-url", required=True)
     publication.add_argument("--payload", dest="payload_path", type=Path)
     publication.add_argument("--cached", action="store_true")

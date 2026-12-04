@@ -14,7 +14,8 @@ IGNORED_BOTS = REVIEW_BOTS | {
     "pre-commit-ci",
 }
 HEAD_MARKER = re.compile(
-    r"<!-- (?:NaiLaOpus|mlflow-review): head_sha=([0-9a-f]{40}) (v2|incomplete) -->"
+    r"<!-- (?:NaiLaOpus|mlflow-review): head_sha=([0-9a-f]{40})"
+    r"(?: base_sha=([0-9a-f]{40}))? (v2|v3|incomplete) -->"
 )
 FALLBACK_MARKER = re.compile(
     r"<!-- (?:NaiLaOpus|mlflow-review): (?:fallback path=(.+?) line=(\d+)|pr_level) -->"
@@ -34,19 +35,22 @@ def is_review_bot(author: str) -> bool:
     return login(author) in REVIEW_BOTS
 
 
-def cache_marker(sha: str, complete: bool = True) -> str:
-    return f"<!-- mlflow-review: head_sha={sha} {'v2' if complete else 'incomplete'} -->"
+def cache_marker(sha: str, base_sha: str, complete: bool = True) -> str:
+    return (
+        f"<!-- mlflow-review: head_sha={sha} base_sha={base_sha} "
+        f"{'v3' if complete else 'incomplete'} -->"
+    )
 
 
 def already_reviewed(context: dict[str, Any]) -> bool:
     states = [
-        match[2]
+        match[3]
         for item in context["timeline"]
         if is_review_bot(item["author"])
         for match in HEAD_MARKER.finditer(item.get("body") or "")
-        if match[1] == context["head"]["sha"]
+        if match[1] == context["head"]["sha"] and match[2] == context["base"]["sha"]
     ]
-    return states[-1:] == ["v2"]
+    return states[-1:] == ["v3"]
 
 
 def review_command(comment: str) -> bool | None:
@@ -68,26 +72,27 @@ def review_command(comment: str) -> bool | None:
     return bool(match[1])
 
 
-def dismissed(comment: dict[str, Any], author: str) -> bool:
+def dismissed(comment: dict[str, Any], authors: set[str]) -> bool:
     return any(
-        login((reaction.get("user") or {}).get("login", "")) == login(author)
+        login((reaction.get("user") or {}).get("login", "")) in authors
         and reaction["content"] in {"+1", "-1"}
         for reaction in comment.get("author_reactions", [])
     )
 
 
 def matches(comment: dict[str, Any], thread: dict[str, Any]) -> bool:
+    def content(body: str) -> str:
+        body = body.rsplit("\n\n---\n", 1)[0]
+        body = re.sub(r"^\[`[^`]+`\]\(https://github\.com/[^)]+\): ", "", body)
+        body = re.sub(
+            r"\n\n(?:Estimated reviewer cost:|Reviewer cost is incomplete;)[^\n]*$", "", body
+        )
+        return " ".join(body.split())
+
+    if content(comment["body"]) != content(thread["body"]):
+        return False
     if not comment["path"] and not thread["path"] and thread["bot"]:
-
-        def content(body: str) -> str:
-            body = body.rsplit("\n\n---\n", 1)[0]
-            return re.sub(
-                r"\n\n(?:Estimated reviewer cost:|Reviewer cost is incomplete;)[^\n]*$",
-                "",
-                body,
-            ).strip()
-
-        return content(comment["body"]) == content(thread["body"])
+        return True
     return bool(
         comment["path"] == thread["path"]
         and thread["line"]

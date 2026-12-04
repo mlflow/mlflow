@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { processNotify } from "@mlflow/codex";
@@ -26,16 +26,18 @@ const writeJson = (path: string, value: unknown) =>
   writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
 const children = new Set<ChildProcess>();
 
-function stop() {
-  for (const child of children) {
-    if (!child.pid) continue;
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-    }
+function killGroup(pid: number | undefined) {
+  if (!pid) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
   }
 }
+function stop() {
+  for (const child of children) killGroup(child.pid);
+}
+process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
 async function execute(command: string[], env: NodeJS.ProcessEnv) {
@@ -46,10 +48,12 @@ async function execute(command: string[], env: NodeJS.ProcessEnv) {
     detached: true,
   });
   children.add(child);
+  if (child.pid) appendFileSync(join(tmpDir, "reviewer.pgids"), `${child.pid}\n`);
   try {
     const [status] = await once(child, "close");
     if (status !== 0) throw new Error(`${command[0]} exited with status ${status}`);
   } finally {
+    killGroup(child.pid);
     children.delete(child);
   }
 }
@@ -150,6 +154,9 @@ async function review(env: NodeJS.ProcessEnv) {
     event: [claude, codex].every((p) => p.event === "APPROVE") ? "APPROVE" : "COMMENT",
     body: `**Claude Code**\n\n${claude.body}\n\n**Codex**\n\n${codex.body}`,
     comments: [...comments.values()],
+    body_concerns: [claude, codex].flatMap((p) =>
+      p.event === "COMMENT" && p.comments.length === 0 ? [p.body] : (p.body_concerns ?? []),
+    ),
   };
   const usage = readJson(join(out, "codex-usage.json"));
   usage.codex_cost_usd = usage.estimated_cost_usd;
@@ -186,20 +193,21 @@ if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
         propagation.inject(context.active(), carrier);
         if (!carrier.traceparent) throw new Error("MLflow did not create a parent context");
         try {
-          const payload = await review({
+          return await review({
             ...process.env,
             TRACEPARENT: carrier.traceparent,
             CLAUDE_CODE_PROPAGATE_TRACEPARENT: "1",
           });
-          process.env.CODEX_HOME = join(out, "codex-session");
-          try {
-            await processNotify(readJson(join(out, "codex-notify.json")));
-          } catch (error) {
-            root.setAttribute("review.codex_trace_error", String(error));
-            root.setStatus(SpanStatusCode.ERROR, String(error));
-          }
-          return payload;
         } finally {
+          if (existsSync(join(out, "codex-notify.json"))) {
+            process.env.CODEX_HOME = join(out, "codex-session");
+            try {
+              await processNotify(readJson(join(out, "codex-notify.json")));
+            } catch (error) {
+              root.setAttribute("review.codex_trace_error", String(error));
+              root.setStatus(SpanStatusCode.ERROR, String(error));
+            }
+          }
           updateCurrentTrace({ sessionId: process.env.SESSION_ID });
           const usagePath = join(out, "usage.json");
           const usage = existsSync(usagePath) ? readJson(usagePath) : {};

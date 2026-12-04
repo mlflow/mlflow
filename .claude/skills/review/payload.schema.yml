@@ -31,6 +31,12 @@ allOf:
         comments:
           maxItems: 0
 properties:
+  body_concerns:
+    description: Body-only concerns retained separately by the review launcher for feedback tracking.
+    type: array
+    items:
+      type: string
+      minLength: 1
   event:
     description: >-
       Choose APPROVE after reviewing the code and exercising at least one affected entry point,

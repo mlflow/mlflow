@@ -74,6 +74,7 @@ jobs:
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
       head: ${{ steps.pr.outputs.head }}
+      base: ${{ steps.pr.outputs.base }}
       cache_hit: ${{ steps.pr.outputs.cache_hit }}
     steps:
       # The job-level author_association check is only a prefilter: it admits any collaborator
@@ -231,20 +232,22 @@ jobs:
       - name: Prepare PR diff
         env:
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          BASE_SHA: ${{ needs.gate.outputs.base }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
         working-directory: pr
         run: |
-          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]; then
-            echo '::error::PR head changed before checkout; run /review again.'
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ] || [ "$(git rev-parse HEAD^1)" != "$BASE_SHA" ]; then
+            echo '::error::PR head or base changed before checkout; run /review again.'
             exit 1
           fi
           gh pr diff "$PR_NUMBER" --repo "$REPO" \
             | "$GITHUB_WORKSPACE/trusted/.claude/scripts/mask-diff.sh" > "$VERIFY_TMP_DIR/in/pr.diff"
           pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
-          if ! jq -e --arg head "$HEAD_SHA" '.head.sha == $head' <<< "$pr" > /dev/null; then
-            echo '::error::PR head changed while fetching the diff; run /review again.'
+          if ! jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" \
+            '.head.sha == $head and .base.sha == $base' <<< "$pr" > /dev/null; then
+            echo '::error::PR head or base changed while fetching the diff; run /review again.'
             exit 1
           fi
       - name: Install reviewers and browser tools
@@ -402,12 +405,15 @@ jobs:
       - name: Stop agent processes
         if: always()
         run: |
-          if [ -s "$RUNNER_TEMP/verify-agent.pgid" ]; then
-            pgid=$(cat "$RUNNER_TEMP/verify-agent.pgid")
-            if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
-              kill -KILL -- "-$pgid" 2>/dev/null || true
+          for file in "$VERIFY_TMP_DIR/reviewer.pgids" "$RUNNER_TEMP/verify-agent.pgid"; do
+            if [ -s "$file" ]; then
+              while IFS= read -r pgid; do
+                if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
+                  kill -KILL -- "-$pgid" 2>/dev/null || true
+                fi
+              done < "$file"
             fi
-          fi
+          done
       - name: Reset trusted checkout
         if: always() && steps.trusted.outcome == 'success'
         working-directory: trusted
@@ -504,12 +510,13 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          BASE_SHA: ${{ needs.gate.outputs.base }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           REVIEW_READY: ${{ needs.verify.result == 'success' && steps.validate.outcome == 'success' && (github.event_name == 'workflow_dispatch' && inputs.dry_run || steps.embed.outcome == 'success') }}
           CACHED: ${{ needs.gate.outputs.cache_hit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
-          args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$RUN_URL")
+          args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --run-url "$RUN_URL")
           if [ "$CACHED" = true ]; then
             args+=(--cached)
           elif [ "$REVIEW_READY" = true ]; then
