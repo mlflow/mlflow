@@ -212,7 +212,9 @@ jobs:
         run: |
           trusted/.claude/scripts/install-claude.sh
           trusted/.claude/scripts/install-agent-browser.sh
+          python trusted/bin/install.py
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$GITHUB_WORKSPACE/trusted/bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
