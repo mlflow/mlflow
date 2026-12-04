@@ -221,8 +221,8 @@ def test_scoring_server_ping_with_keyword_only_otel_get_logger(
     def get_logger(name, *, version=None, logger_provider=None, schema_url=None, attributes=None):
         pass
 
-    # `init` sets this env var; delenv restores the original state after the test
-    monkeypatch.delenv("_MLFLOW_IS_IN_SERVING_ENVIRONMENT", raising=False)
+    # `init` sets this env var; setenv makes monkeypatch restore its original state after the test
+    monkeypatch.setenv("_MLFLOW_IS_IN_SERVING_ENVIRONMENT", "false")
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
     model = mlflow.pyfunc.load_model(model_path)
     with (
