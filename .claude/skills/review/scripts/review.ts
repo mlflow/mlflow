@@ -61,8 +61,8 @@ async function execute(command: string[], env: NodeJS.ProcessEnv) {
 async function review(env: NodeJS.ProcessEnv) {
   const agentEnv = Object.fromEntries(
     Object.entries(env).filter(
-      ([key]) => !key.startsWith("DATABRICKS_") && !key.startsWith("MLFLOW_"),
-    ),
+      ([key]) => !key.startsWith("DATABRICKS_") && !key.startsWith("MLFLOW_")
+    )
   );
   const claudeEnv = { ...agentEnv };
   Object.assign(claudeEnv, {
@@ -100,7 +100,7 @@ async function review(env: NodeJS.ProcessEnv) {
         "stream-json",
         `/review ${inputs}`,
       ],
-      claudeEnv,
+      claudeEnv
     ),
     execute(
       [
@@ -122,7 +122,7 @@ async function review(env: NodeJS.ProcessEnv) {
         "--out-dir",
         out,
       ],
-      agentEnv,
+      agentEnv
     ),
   ];
   try {
@@ -155,7 +155,7 @@ async function review(env: NodeJS.ProcessEnv) {
     body: `**Claude Code**\n\n${claude.body}\n\n**Codex**\n\n${codex.body}`,
     comments: [...comments.values()],
     body_concerns: [claude, codex].flatMap((p) =>
-      p.event === "COMMENT" && p.comments.length === 0 ? [p.body] : (p.body_concerns ?? []),
+      p.event === "COMMENT" && p.comments.length === 0 ? [p.body] : p.body_concerns ?? []
     ),
   };
   const usage = readJson(join(out, "codex-usage.json"));
@@ -167,7 +167,9 @@ async function review(env: NodeJS.ProcessEnv) {
     typeof usage.codex_cost_usd === "number";
   if (usage.cost_complete) {
     usage.estimated_cost_usd = usage.claude_cost_usd + usage.codex_cost_usd;
-    payload.body += `\n\nEstimated reviewer cost: $${usage.estimated_cost_usd.toFixed(4)} (list-price estimate).`;
+    payload.body += `\n\nEstimated reviewer cost: $${usage.estimated_cost_usd.toFixed(
+      4
+    )} (list-price estimate).`;
   } else {
     payload.body += "\n\nReviewer cost is incomplete; see the saved usage artifact.";
   }
@@ -215,7 +217,7 @@ if (process.env.MLFLOW_ENABLE_TRACING !== "true") {
           root.setAttribute("review.estimated_cost_usd", usage.estimated_cost_usd ?? null);
         }
       },
-      { name: "pr_review", spanType: SpanType.AGENT },
+      { name: "pr_review", spanType: SpanType.AGENT }
     );
   } finally {
     await flushTraces();

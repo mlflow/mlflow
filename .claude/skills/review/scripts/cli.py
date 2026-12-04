@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import policy
+import policy  # type: ignore[import-not-found]
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILLS_DIR = SKILL_DIR.parent
@@ -207,7 +207,7 @@ def feedback(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, A
                     permissions[name] = role in {"admin", "maintain"}
                 if permissions[name]:
                     dismissers.add(name)
-        return policy.dismissed(comment, dismissers)
+        return bool(policy.dismissed(comment, dismissers))
 
     for item in context["timeline"]:
         for thread in item.get("threads", []):

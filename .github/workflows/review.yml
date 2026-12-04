@@ -256,10 +256,11 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           trusted/.claude/scripts/install-claude.sh
-          npm install --prefix trusted/.claude/skills/review --no-save --package-lock=false \
+          npm install --prefix trusted/.claude/skills/review --package-lock-only \
             --min-release-age=7 --ignore-scripts \
             '@openai/codex@>=0.171.0 <1' '@mlflow/codex@>=0.4.0 <1' \
             '@mlflow/core@>=0.4.0 <1' '@opentelemetry/api@>=1.9.0 <2'
+          npm ci --prefix trusted/.claude/skills/review --min-release-age=7 --ignore-scripts
           echo "$GITHUB_WORKSPACE/trusted/.claude/skills/review/node_modules/.bin" >> "$GITHUB_PATH"
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

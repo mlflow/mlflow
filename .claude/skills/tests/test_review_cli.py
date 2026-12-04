@@ -16,7 +16,8 @@ BASE = "b" * 40
 
 def load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"review_{name}", SCRIPTS / f"{name}.py")
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -40,7 +41,9 @@ def context() -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("change", ["none", "head", "base", "legacy", "incomplete"])
-def test_cache_tracks_the_reviewed_merge(cli: ModuleType, context: dict[str, Any], change: str):
+def test_cache_tracks_the_reviewed_merge(
+    cli: ModuleType, context: dict[str, Any], change: str
+) -> None:
     marker = cli.policy.cache_marker(HEAD, BASE, complete=change != "incomplete")
     if change == "legacy":
         marker = f"<!-- NaiLaOpus: head_sha={HEAD} v2 -->"
@@ -52,7 +55,7 @@ def test_cache_tracks_the_reviewed_merge(cli: ModuleType, context: dict[str, Any
 
 def test_dispatch_runs_reviewers_for_a_cached_head(
     cli: ModuleType, context: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     context["timeline"] = [
         {
             "author": "mlflow-review[bot]",
@@ -78,7 +81,7 @@ def test_dispatch_runs_reviewers_for_a_cached_head(
         outputs.assert_called_once_with(head=HEAD, base=BASE, allowed="true", cache_hit="false")
 
 
-def test_dismissal_requires_the_same_finding(cli: ModuleType):
+def test_dismissal_requires_the_same_finding(cli: ModuleType) -> None:
     finding = {"path": "a.py", "line": 12, "body": "One bug"}
     thread = {"path": "a.py", "line": 10, "body": "Different bug", "bot": True}
     assert not cli.policy.matches(finding, thread)
@@ -90,7 +93,7 @@ def test_dismissal_requires_the_same_finding(cli: ModuleType):
 
 def test_body_concern_survives_resolving_inline_findings(
     cli: ModuleType, context: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     payload_path = tmp_path / "payload.json"
     payload_path.write_text(
         json.dumps({
@@ -140,7 +143,7 @@ def test_body_concern_survives_resolving_inline_findings(
 
 def test_publish_rejects_a_changed_base(
     cli: ModuleType, context: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     args = argparse.Namespace(repo="mlflow/mlflow", pr_number="1", head_sha=HEAD, base_sha=BASE)
     pr = {**context, "base": {"sha": "c" * 40}}
     api = Mock(return_value=pr)
@@ -153,7 +156,7 @@ def test_publish_rejects_a_changed_base(
 
 
 @pytest.mark.parametrize(
-    "author_type,role,expected",
+    ("author_type", "role", "expected"),
     [
         ("Bot", "maintain", True),
         ("Bot", "admin", True),
@@ -168,7 +171,7 @@ def test_maintainers_can_dismiss_bot_pr_fallbacks(
     author_type: str,
     role: str,
     expected: bool,
-):
+) -> None:
     context["author"]["type"] = author_type
     comment = {
         "id": 2,
@@ -191,9 +194,9 @@ def test_maintainers_can_dismiss_bot_pr_fallbacks(
     assert api.call_count == len(responses)
 
 
-def test_invalid_codex_anchor_becomes_a_tracked_body_concern():
+def test_invalid_codex_anchor_becomes_a_tracked_body_concern() -> None:
     codex = load("codex")
-    payload = {
+    payload: dict[str, Any] = {
         "event": "COMMENT",
         "body": "Review",
         "comments": [

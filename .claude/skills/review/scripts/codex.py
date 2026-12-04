@@ -36,7 +36,8 @@ def fix_anchors(payload: dict[str, Any], diff: str) -> None:
     spec = importlib.util.spec_from_file_location(
         "validate_review", Path(__file__).resolve().parents[3] / "scripts/validate_review.py"
     )
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
     anchored = []
@@ -128,7 +129,10 @@ def prepare(args: argparse.Namespace, tree: Path, home: Path) -> None:
     shutil.copyfile(args.diff, review / "pr.diff")
     shutil.copyfile(args.context, review / "pr_context.json")
     base = os.environ["ANTHROPIC_BASE_URL"].rstrip("/").removesuffix("/anthropic") + "/codex/v1"
-    codex_install = Path(shutil.which("codex")).resolve().parents[2]
+    codex = shutil.which("codex")
+    if codex is None:
+        raise RuntimeError("Codex is not installed or is not on PATH")
+    codex_install = Path(codex).resolve().parents[2]
     (home / "config.toml").write_text(f'''
 model = "{MODEL}"
 model_reasoning_effort = "high"
@@ -174,7 +178,8 @@ def run(args: argparse.Namespace) -> None:
     (out / "codex-usage.json").write_text(json.dumps(usage) + "\n")
     with tempfile.TemporaryDirectory(prefix="mlflow-codex-") as temporary:
         root = Path(temporary)
-        tree, home = root / "src", root / "home"
+        tree = root / "src"
+        home = root / "home"
         prepare(args, tree, home)
         schema = root / "schema.json"
         schema.write_text(json.dumps(review_schema()))

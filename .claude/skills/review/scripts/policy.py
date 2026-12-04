@@ -122,7 +122,8 @@ def approval_blocker(
 
 
 def fallback_body(repo: str, sha: str, comment: dict[str, Any]) -> str:
-    path, line = comment.get("path", ""), comment.get("line", 0)
+    path = comment.get("path", "")
+    line = comment.get("line", 0)
     body = comment["body"].removesuffix(FOOTER)
     marker = "<!-- mlflow-review: pr_level -->"
     if path and line > 0:
