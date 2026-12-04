@@ -2,14 +2,34 @@ import { randomUUID } from 'crypto';
 import * as mlflow from '../../src';
 import { MlflowClient, type SearchTracesOptions } from '../../src/clients/client';
 import type { ArtifactsClient } from '../../src/clients/artifacts';
+import { SpansLocation, TraceTagKey } from '../../src/core/constants';
 import { Feedback } from '../../src/core/entities/assessment';
+import { Span } from '../../src/core/entities/span';
 import { Trace } from '../../src/core/entities/trace';
 import { TraceData } from '../../src/core/entities/trace_data';
 import { TraceInfo } from '../../src/core/entities/trace_info';
 import { TraceLocationType } from '../../src/core/entities/trace_location';
 import { TraceState } from '../../src/core/entities/trace_state';
-import { createAuthProvider } from '../../src/auth';
+import { encodeSpanIdToBase64, encodeTraceIdToBase64 } from '../../src/core/utils';
+import { createAuthProvider, type AuthProvider } from '../../src/auth';
 import { TEST_TRACKING_URI } from '../helper';
+
+/**
+ * Answer the requests whose URL contains one of the keys of `responses`, and send the others
+ * to the tracking server.
+ */
+function interceptFetch(responses: Record<string, () => Response>) {
+  const realFetch = global.fetch;
+  return jest.spyOn(global, 'fetch').mockImplementation((input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const match = Object.keys(responses).find((urlPart) => url.includes(urlPart));
+    return match ? Promise.resolve(responses[match]()) : realFetch(input, init);
+  });
+}
+
+function requestedUrls(fetchSpy: jest.SpyInstance): string[] {
+  return fetchSpy.mock.calls.map(([input]) => String(input));
+}
 
 describe('MlflowClient', () => {
   let client: MlflowClient;
@@ -32,6 +52,65 @@ describe('MlflowClient', () => {
       console.warn('Failed to delete experiment:', error);
     }
   });
+
+  /**
+   * Export a trace whose `traces.json` upload fails, so that the spans the tracking server
+   * ingests through OTLP are the only copy.
+   */
+  const exportTraceWithoutArtifact = async (): Promise<string> => {
+    const fetchSpy = interceptFetch({
+      '/mlflow-artifacts/': () => new Response('artifact store is down', { status: 500 }),
+    });
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+    try {
+      mlflow.init({ trackingUri: TEST_TRACKING_URI, experimentId });
+      const span = mlflow.startSpan({ name: 'tracking-store-span' });
+      span.setInputs({ question: 'What is MLflow?' });
+      span.setOutputs({ answer: 'An ML platform' });
+      span.end();
+      await mlflow.flushTraces();
+      return span.traceId;
+    } finally {
+      fetchSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  };
+
+  /**
+   * Create a trace whose spans are stored in `traces.json` only, so that it has no spans
+   * location tag.
+   */
+  const createArtifactOnlyTrace = async (requestTime: number = 1000): Promise<string> => {
+    const hexTraceId = randomUUID().replace(/-/g, '');
+    const traceId = `tr-${hexTraceId}`;
+    const traceInfo = await client.createTrace(
+      new TraceInfo({
+        traceId,
+        traceLocation: {
+          type: TraceLocationType.MLFLOW_EXPERIMENT,
+          mlflowExperiment: { experimentId },
+        },
+        state: TraceState.OK,
+        requestTime,
+      }),
+    );
+    const span = Span.fromJson({
+      trace_id: encodeTraceIdToBase64(hexTraceId),
+      span_id: encodeSpanIdToBase64('0123456789abcdef'),
+      parent_span_id: '',
+      name: 'artifact-span',
+      start_time_unix_nano: 1_000_000_000n,
+      end_time_unix_nano: 2_000_000_000n,
+      status: { code: 'STATUS_CODE_OK', message: '' },
+      attributes: {
+        'mlflow.traceRequestId': traceId,
+        'mlflow.spanInputs': { question: 'Is this from the artifact?' },
+      },
+      events: [],
+    });
+    await client.uploadTraceData(traceInfo, new TraceData([span]));
+    return traceId;
+  };
 
   describe('createTrace', () => {
     it('should create a trace', async () => {
@@ -123,6 +202,118 @@ describe('MlflowClient', () => {
       expect(retrievedTraceInfo.traceId).toBe(traceId);
       expect(retrievedTraceInfo.state).toBe(TraceState.OK);
       expect(retrievedTraceInfo.requestTime).toBe(1000);
+    });
+  });
+
+  describe('getTrace', () => {
+    const getTraceNotSupported = () =>
+      // A server without the endpoint routes the request to GetTraceInfo with trace ID "get".
+      new Response(
+        JSON.stringify({
+          error_code: 'RESOURCE_DOES_NOT_EXIST',
+          message: "Trace with ID 'get' not found.",
+        }),
+        { status: 404 },
+      );
+
+    it('should read the spans of a tracking-store trace from the tracking server', async () => {
+      const traceId = await exportTraceWithoutArtifact();
+      const { artifactsClient } = client as unknown as { artifactsClient: ArtifactsClient };
+      const downloadSpy = jest.spyOn(artifactsClient, 'downloadTraceData');
+
+      try {
+        const trace = await client.getTrace(traceId);
+
+        expect(trace.info.traceId).toBe(traceId);
+        expect(trace.info.tags[TraceTagKey.SPANS_LOCATION]).toBe(SpansLocation.TRACKING_STORE);
+        expect(trace.data.spans).toHaveLength(1);
+        const [span] = trace.data.spans;
+        expect(span.name).toBe('tracking-store-span');
+        expect(span.traceId).toBe(traceId);
+        expect(span.inputs).toEqual({ question: 'What is MLflow?' });
+        expect(span.outputs).toEqual({ answer: 'An ML platform' });
+        expect(downloadSpy).not.toHaveBeenCalled();
+      } finally {
+        downloadSpy.mockRestore();
+      }
+    });
+
+    it('should read the spans of a trace without the spans location tag from the artifact', async () => {
+      const traceId = await createArtifactOnlyTrace();
+      const fetchSpy = jest.spyOn(global, 'fetch');
+
+      try {
+        const trace = await client.getTrace(traceId);
+
+        expect(trace.info.tags).not.toHaveProperty([TraceTagKey.SPANS_LOCATION]);
+        expect(trace.data.spans).toHaveLength(1);
+        expect(trace.data.spans[0].name).toBe('artifact-span');
+        expect(trace.data.spans[0].inputs).toEqual({ question: 'Is this from the artifact?' });
+        expect(requestedUrls(fetchSpy)).toEqual([
+          `${TEST_TRACKING_URI}/api/3.0/mlflow/traces/${traceId}`,
+          expect.stringMatching(/\/mlflow-artifacts\/.*\/traces\.json$/),
+        ]);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('should fall back to batchGet when the server does not have the get endpoint', async () => {
+      const traceId = await exportTraceWithoutArtifact();
+      const fetchSpy = interceptFetch({ '/mlflow/traces/get?': getTraceNotSupported });
+
+      try {
+        const trace = await client.getTrace(traceId);
+
+        expect(trace.info.traceId).toBe(traceId);
+        expect(trace.data.spans).toHaveLength(1);
+        expect(trace.data.spans[0].name).toBe('tracking-store-span');
+        expect(trace.data.spans[0].inputs).toEqual({ question: 'What is MLflow?' });
+        expect(requestedUrls(fetchSpy)).toEqual([
+          `${TEST_TRACKING_URI}/api/3.0/mlflow/traces/${traceId}`,
+          `${TEST_TRACKING_URI}/api/3.0/mlflow/traces/get?trace_id=${traceId}`,
+          `${TEST_TRACKING_URI}/api/3.0/mlflow/traces/batchGet?trace_ids=${traceId}`,
+        ]);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('should fail when the batchGet fallback does not return the trace', async () => {
+      const traceId = await exportTraceWithoutArtifact();
+      const fetchSpy = interceptFetch({
+        '/mlflow/traces/get?': getTraceNotSupported,
+        '/mlflow/traces/batchGet?': () => new Response('{}'),
+      });
+
+      try {
+        await expect(client.getTrace(traceId)).rejects.toThrow(
+          `Trace with ID ${traceId} is not found.`,
+        );
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('should not fall back to batchGet when the get endpoint fails for another reason', async () => {
+      const traceId = await exportTraceWithoutArtifact();
+      const fetchSpy = interceptFetch({
+        '/mlflow/traces/get?': () =>
+          new Response(
+            JSON.stringify({
+              error_code: 'RESOURCE_DOES_NOT_EXIST',
+              message: `Trace with ID ${traceId} is not fully exported yet, please try again later.`,
+            }),
+            { status: 404 },
+          ),
+      });
+
+      try {
+        await expect(client.getTrace(traceId)).rejects.toThrow(/is not fully exported yet/);
+        expect(requestedUrls(fetchSpy)).not.toContainEqual(expect.stringContaining('batchGet'));
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
   });
 
@@ -300,6 +491,65 @@ describe('MlflowClient', () => {
       expect(trace.data.spans[0].name).toBe('search-traces-span');
     });
 
+    it('should return a tracking-store trace whose trace data artifact is missing', async () => {
+      const traceId = await exportTraceWithoutArtifact();
+
+      const result = await client.searchTraces({
+        locations: [experimentLocation()],
+      });
+
+      expect(result.traces.map((trace) => trace.info.traceId)).toEqual([traceId]);
+      const [span] = result.traces[0].data.spans;
+      expect(span.name).toBe('tracking-store-span');
+      expect(span.inputs).toEqual({ question: 'What is MLflow?' });
+      expect(span.outputs).toEqual({ answer: 'An ML platform' });
+    });
+
+    it('should keep the search order of traces read from the tracking server and from artifacts', async () => {
+      const olderArtifactTraceId = await createArtifactOnlyTrace(1000);
+      const trackingStoreTraceId = await exportTraceWithoutArtifact();
+      const newerArtifactTraceId = await createArtifactOnlyTrace(Date.now() + 60_000);
+
+      const result = await client.searchTraces({
+        locations: [experimentLocation()],
+        orderBy: ['timestamp_ms ASC'],
+      });
+
+      expect(result.traces.map((trace) => trace.info.traceId)).toEqual([
+        olderArtifactTraceId,
+        trackingStoreTraceId,
+        newerArtifactTraceId,
+      ]);
+      expect(result.traces.map((trace) => trace.data.spans[0].name)).toEqual([
+        'artifact-span',
+        'tracking-store-span',
+        'artifact-span',
+      ]);
+    });
+
+    it('should fetch tracking-store traces from the tracking server in batches', async () => {
+      const traceIds: string[] = [];
+      for (let i = 0; i < 11; i++) {
+        traceIds.push(await exportTraceWithoutArtifact());
+      }
+      const fetchSpy = jest.spyOn(global, 'fetch');
+
+      try {
+        const result = await client.searchTraces({
+          locations: [experimentLocation()],
+        });
+
+        expect(result.traces.map((trace) => trace.info.traceId).sort()).toEqual(traceIds.sort());
+        expect(result.traces.every((trace) => trace.data.spans.length === 1)).toBe(true);
+        const batchSizes = requestedUrls(fetchSpy)
+          .filter((url) => url.includes('/mlflow/traces/batchGet?'))
+          .map((url) => new URL(url).searchParams.getAll('trace_ids').length);
+        expect(batchSizes).toEqual([10, 1]);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
     it('should return metadata-only traces with empty span data when includeSpans is false', async () => {
       const traceId = randomUUID();
       await client.createTrace(
@@ -425,5 +675,62 @@ describe('MlflowClient', () => {
         await client.deleteExperiment(createdId);
       }
     });
+  });
+});
+
+describe('MlflowClient with a Databricks tracking URI', () => {
+  it('should read spans from the artifact even when the spans location tag is set', async () => {
+    const host = 'https://example.cloud.databricks.com';
+    const authProvider: AuthProvider = {
+      getHost: () => host,
+      getHeadersProvider: () => () => Promise.resolve({}),
+      getDatabricksToken: () => undefined,
+    };
+    const client = new MlflowClient({ trackingUri: 'databricks', authProvider });
+    const location = {
+      type: TraceLocationType.MLFLOW_EXPERIMENT,
+      mlflowExperiment: { experimentId: '1' },
+    };
+    const traceInfo = new TraceInfo({
+      traceId: 'tr-0123456789abcdef0123456789abcdef',
+      traceLocation: location,
+      state: TraceState.OK,
+      requestTime: 1000,
+      tags: { [TraceTagKey.SPANS_LOCATION]: SpansLocation.TRACKING_STORE },
+    }).toJson();
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockImplementation((input) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              String(input).endsWith('/traces/search')
+                ? { traces: [traceInfo] }
+                : { trace: { trace_info: traceInfo } },
+            ),
+          ),
+        ),
+      );
+    const { artifactsClient } = client as unknown as { artifactsClient: ArtifactsClient };
+    const traceData = new TraceData([]);
+    const downloadSpy = jest
+      .spyOn(artifactsClient, 'downloadTraceData')
+      .mockResolvedValue(traceData);
+
+    try {
+      const trace = await client.getTrace(traceInfo.trace_id);
+      const { traces } = await client.searchTraces({ locations: [location] });
+
+      expect(trace.data).toBe(traceData);
+      expect(traces.map((found) => found.data)).toEqual([traceData]);
+      expect(downloadSpy).toHaveBeenCalledTimes(2);
+      expect(requestedUrls(fetchSpy)).toEqual([
+        `${host}/api/3.0/mlflow/traces/${traceInfo.trace_id}`,
+        `${host}/api/3.0/mlflow/traces/search`,
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      downloadSpy.mockRestore();
+    }
   });
 });
