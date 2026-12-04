@@ -72,7 +72,7 @@ decision to Boolean feedback. The registered scorer preserves `model_api` for ev
 and monitoring jobs. The lower-level `meets_guidelines` judge accepts the same argument.
 
 MLflow sends the request to `/ai-gateway/typesafe/v1/systemone` using Databricks workspace
-authentication. A Databricks tracking profile selects the workspace; with an OSS tracking
+authentication. A Databricks tracking profile selects the workspace; with an OSS MLflow
 server, the default Databricks credentials select it. Credentials are resolved when the judge
 runs and are not stored in its serialized definition. No `TYPESAFE_API_KEY` is needed.
 
