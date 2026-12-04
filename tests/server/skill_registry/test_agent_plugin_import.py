@@ -395,6 +395,7 @@ def test_schema_less_manifest_allows_consistent_or_synthesized_identity(
         "https://other-tool.example/plugin.schema.json",
         "https://agent-plugins.org.example.com/schemas/1.0.0/plugin.schema.json",
         "https://agent-plugins.org/schemas/1.0.0/other.schema.json",
+        "https://other-tool.example/plugin.schema.json#/$defs/plugin",
     ],
 )
 def test_unrelated_root_manifest_does_not_override_adapter(import_stored_package, schema):
@@ -422,6 +423,64 @@ def test_root_agent_plugin_manifest_accepts_newer_schema(import_stored_package, 
     )
     assert response.status_code == 200
     assert response.json()["plugin_version"]["plugin_json"] == manifest | {"version": "1.0.0"}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        "http://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        "https://Agent-Plugins.org/schemas/1.0.0/plugin.schema.json",
+        "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json#",
+        "HTTP://Agent-Plugins.org/schemas/99.0.0/plugin.schema.json#",
+    ],
+)
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({}, None),
+        ({"name": "other"}, "Request and manifest plugin names must match."),
+        ({"version": "9.9.9"}, "Path, request, and manifest plugin versions must match."),
+    ],
+)
+def test_schema_url_variants_enforce_package_identity(
+    import_stored_package, store, schema, changes, error
+):
+    manifest = MANIFEST | {"$schema": schema}
+    response = import_stored_package(
+        metadata=METADATA | {"plugin_json": manifest},
+        files=FILES | {"plugin.json": json.dumps(manifest | changes).encode()},
+    )
+    if error:
+        assert response.status_code == 400
+        assert response.json()["message"] == error
+        _assert_empty(store)
+    else:
+        assert response.status_code == 200
+        assert response.json()["plugin_version"]["plugin_json"] == manifest | {"version": "1.0.0"}
+
+
+@pytest.mark.parametrize("fragment", ["/$defs/plugin", "other-schema"])
+def test_agent_plugin_schema_rejects_nonempty_fragment(import_stored_package, store, fragment):
+    schema = f"{MANIFEST['$schema']}#{fragment}"
+    response = import_stored_package(
+        files=FILES | {"plugin.json": json.dumps(MANIFEST | {"$schema": schema}).encode()}
+    )
+    assert response.status_code == 400
+    assert response.json()["message"] == (
+        "Package plugin.json must identify the root Agent Plugins schema "
+        "without a nonempty fragment."
+    )
+    _assert_empty(store)
+
+
+def test_root_manifest_rejects_malformed_schema_url(import_stored_package, store):
+    response = import_stored_package(
+        files=FILES
+        | {"plugin.json": json.dumps(MANIFEST | {"$schema": "https://[invalid/schema"}).encode()}
+    )
+    assert response.status_code == 400
+    assert response.json()["message"] == "Package plugin.json contains an invalid schema URL."
+    _assert_empty(store)
 
 
 @pytest.mark.parametrize("schema_version", ["1.0.0", "99.0.0"])

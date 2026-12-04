@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.skill_content.archive import (
@@ -191,9 +192,23 @@ def _validate_package_tree(tree, manifest, members):
             raise MlflowException.invalid_parameter_value(
                 "Package plugin.json requires a non-empty '$schema' string."
             )
-        if isinstance(schema, str) and re.fullmatch(
-            r"https://agent-plugins\.org/schemas/[^/]+/plugin\.schema\.json", schema
+        try:
+            schema_url = urlsplit(schema) if schema is not None else None
+        except ValueError:
+            raise MlflowException.invalid_parameter_value(
+                "Package plugin.json contains an invalid schema URL."
+            ) from None
+        if (
+            schema_url is not None
+            and schema_url.scheme in {"http", "https"}
+            and schema_url.hostname == "agent-plugins.org"
+            and re.fullmatch(r"/schemas/[^/]+/plugin\.schema\.json", schema_url.path)
         ):
+            if schema_url.fragment:
+                raise MlflowException.invalid_parameter_value(
+                    "Package plugin.json must identify the root Agent Plugins schema "
+                    "without a nonempty fragment."
+                )
             canonical = _validate_manifest(
                 manifest["name"],
                 stored,
