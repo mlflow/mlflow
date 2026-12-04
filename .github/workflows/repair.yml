@@ -138,7 +138,6 @@ jobs:
         working-directory: trusted
         run: |
           .claude/scripts/install-claude.sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
