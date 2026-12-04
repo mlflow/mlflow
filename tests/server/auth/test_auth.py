@@ -6021,12 +6021,14 @@ def test_trace_ingestion_into_an_existing_trace_requires_update_on_the_trace_tie
     with User(owner, owner_password, monkeypatch):
         experiment_id = fastapi_client.create_experiment("otel_existing_trace")
 
-    def post_span(otel_trace_id, name, auth):
+    def post_span(otel_trace_id, name, auth, *other_otel_trace_ids):
         request = ExportTraceServiceRequest()
-        span = request.resource_spans.add().scope_spans.add().spans.add()
-        span.trace_id = otel_trace_id
-        span.span_id = b"\x02" * 8
-        span.name = name
+        scope_span = request.resource_spans.add().scope_spans.add()
+        for trace_id in (otel_trace_id, *other_otel_trace_ids):
+            span = scope_span.spans.add()
+            span.trace_id = trace_id
+            span.span_id = b"\x02" * 8
+            span.name = name
         return requests.post(
             url=fastapi_client.tracking_uri + "/v1/traces",
             headers={
@@ -6072,6 +6074,17 @@ def test_trace_ingestion_into_an_existing_trace_requires_update_on_the_trace_tie
         trace = fastapi_client.get_trace(trace_id)
     assert [span.name for span in trace.data.spans] == ["root"]
     assert "writer_tag" not in trace.info.tags
+
+    # A batch that mixes a new trace with an existing one is refused as a whole
+    assert (
+        post_span(b"\x05" * 16, "mixed", (writer, writer_password), otel_trace_id).status_code
+        == 403
+    )
+    with User(ADMIN_USERNAME, ADMIN_PASSWORD, monkeypatch):
+        with pytest.raises(MlflowException, match="not found"):
+            fastapi_client.get_trace("tr-" + "05" * 16)
+        trace = fastapi_client.get_trace(trace_id)
+    assert [span.name for span in trace.data.spans] == ["root"]
 
     # Creating a new trace is still allowed
     assert post_span(b"\x03" * 16, "new", (writer, writer_password)).status_code == 200

@@ -169,6 +169,33 @@ def parse_otlp_export_request(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid OpenTelemetry format",
         )
+
+    # Checked here rather than in the handler so the auth validator rejects an oversized
+    # request before looking up its trace IDs.
+    max_spans = MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.get()
+    num_spans = sum(
+        len(scope_span.spans)
+        for resource_span in parsed_request.resource_spans
+        for scope_span in resource_span.scope_spans
+    )
+    if num_spans > max_spans:
+        # OTel exporters don't print response bodies, so log the rejection server-side.
+        _logger.warning(
+            "Rejecting OTLP trace export request to %s: it contains %d spans, which exceeds "
+            "the maximum of %d spans per request set by %s.",
+            OTLP_TRACES_PATH,
+            num_spans,
+            max_spans,
+            MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=(
+                f"OTLP trace export request contains {num_spans} spans, which exceeds the "
+                f"maximum of {max_spans} spans per request. Send smaller batches or set "
+                f"{MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name} to raise this limit."
+            ),
+        )
     return parsed_request
 
 
@@ -263,31 +290,6 @@ async def export_traces(
         parsed_request = getattr(request.state, OTLP_EXPORT_REQUEST_STATE_KEY, None)
         if parsed_request is None:
             parsed_request = parse_otlp_export_request(body, media_type, content_encoding)
-
-        max_spans = MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.get()
-        num_spans = sum(
-            len(scope_span.spans)
-            for resource_span in parsed_request.resource_spans
-            for scope_span in resource_span.scope_spans
-        )
-        if num_spans > max_spans:
-            # OTel exporters don't print response bodies, so log the rejection server-side.
-            _logger.warning(
-                "Rejecting OTLP trace export request to %s: it contains %d spans, which exceeds "
-                "the maximum of %d spans per request set by %s.",
-                OTLP_TRACES_PATH,
-                num_spans,
-                max_spans,
-                MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=(
-                    f"OTLP trace export request contains {num_spans} spans, which exceeds the "
-                    f"maximum of {max_spans} spans per request. Send smaller batches or set "
-                    f"{MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name} to raise this limit."
-                ),
-            )
 
         all_spans = []
         completed_trace_ids = set()

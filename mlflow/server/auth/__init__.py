@@ -4731,8 +4731,16 @@ def _authorize_trace_ingestion_as(
         ],
     ):
         return True
+    store = _get_tracking_store()
     # Not scoped to the experiment, so an ID that exists in another experiment also counts.
-    return not _get_tracking_store().batch_get_trace_infos(list(trace_ids()))
+    match list(trace_ids()):
+        case []:
+            return True
+        case [trace_id]:
+            # FileStore implements get_trace_info but not batch_get_trace_infos.
+            return _fetch_or_none(store.get_trace_info, trace_id) is None
+        case ids:
+            return not store.batch_get_trace_infos(ids)
 
 
 def validate_can_update_trace_by_trace_id():
@@ -9773,7 +9781,11 @@ def _get_otel_validator(
             setattr(request.state, OTLP_EXPORT_REQUEST_STATE_KEY, parsed_request)
             return get_otlp_request_trace_ids(parsed_request)
 
-        if not _authorize_trace_ingestion_as(username, experiment_id, submitted_trace_ids):
+        # Parsing the body and looking up its trace IDs is blocking work, so keep it off the
+        # event loop.
+        if not await asyncio.to_thread(
+            _authorize_trace_ingestion_as, username, experiment_id, submitted_trace_ids
+        ):
             return False
         # The handler also links the ingested traces to this run, which LinkTracesToRun gates on
         # UPDATE on the run.
