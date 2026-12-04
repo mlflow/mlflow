@@ -16,7 +16,7 @@ mlflow server
 
 <TabItem value="docker" label="Local (docker)">
 
-MLflow also provides a Docker Compose file to start a local MLflow server with a postgres database and a minio server.
+MLflow also provides a Docker Compose bundle to start a local MLflow server with a PostgreSQL backend store and S3-compatible artifact storage (RustFS).
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/mlflow/mlflow.git
@@ -27,7 +27,7 @@ cp .env.dev.example .env
 docker compose up -d
 ```
 
-Refer to the [instruction](https://github.com/mlflow/mlflow/tree/master/docker-compose/README.md) for more details, e.g., overriding the default environment variables.
+Refer to the [Docker Compose deployment guide](/self-hosting/docker-compose) for more details, e.g., overriding the default environment variables.
 
 </TabItem>
 </Tabs>
