@@ -496,7 +496,12 @@ from mlflow.server.mcp_server_api import (
 from mlflow.server.mcp_server_api import (
     update_mcp_server as _update_mcp_server_endpoint,
 )
-from mlflow.server.otel_api import get_otlp_request_trace_ids
+from mlflow.server.otel_api import (
+    OTLP_EXPORT_REQUEST_STATE_KEY,
+    get_otlp_media_type,
+    get_otlp_request_trace_ids,
+    parse_otlp_export_request,
+)
 from mlflow.server.skill_registry_api import is_skill_registry_api_path
 from mlflow.server.workspace_helpers import (
     WORKSPACE_HEADER_NAME,
@@ -4726,8 +4731,8 @@ def _authorize_trace_ingestion_as(
         ],
     ):
         return True
-    store = _get_tracking_store()
-    return all(_fetch_or_none(store.get_trace_info, trace_id) is None for trace_id in trace_ids())
+    # Not scoped to the experiment, so an ID that exists in another experiment also counts.
+    return not _get_tracking_store().batch_get_trace_infos(list(trace_ids()))
 
 
 def validate_can_update_trace_by_trace_id():
@@ -9753,13 +9758,22 @@ def _get_otel_validator(
         if not _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE):
             return False
         body = await request.body()
-        if not _authorize_trace_ingestion_as(
-            username,
-            experiment_id,
-            lambda: get_otlp_request_trace_ids(
-                body, request.headers.get("content-type"), request.headers.get("content-encoding")
-            ),
-        ):
+
+        def submitted_trace_ids() -> set[str]:
+            try:
+                parsed_request = parse_otlp_export_request(
+                    body,
+                    get_otlp_media_type(request.headers.get("content-type")),
+                    request.headers.get("content-encoding"),
+                )
+            except FastAPIHTTPException:
+                # The handler rejects the same body with this error, in its own response
+                # format, before writing anything.
+                return set()
+            setattr(request.state, OTLP_EXPORT_REQUEST_STATE_KEY, parsed_request)
+            return get_otlp_request_trace_ids(parsed_request)
+
+        if not _authorize_trace_ingestion_as(username, experiment_id, submitted_trace_ids):
             return False
         # The handler also links the ingested traces to this run, which LinkTracesToRun gates on
         # UPDATE on the run.

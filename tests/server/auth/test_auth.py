@@ -6077,6 +6077,25 @@ def test_trace_ingestion_into_an_existing_trace_requires_update_on_the_trace_tie
     assert post_span(b"\x03" * 16, "new", (writer, writer_password)).status_code == 200
     assert start_trace("tr-" + "04" * 16, (writer, writer_password)).status_code == 200
 
+    # Once created, the writer's own trace is an existing trace too, so the Python SDK's flow of
+    # exporting spans over OTLP and then calling StartTraceV3 with the same ID is refused, as is
+    # a second OTLP batch for the trace
+    assert start_trace("tr-" + "03" * 16, (writer, writer_password)).status_code == 403
+    assert post_span(b"\x03" * 16, "second", (writer, writer_password)).status_code == 403
+
+    # A malformed body gets the handler's error, as for callers who can update traces
+    response = requests.post(
+        url=fastapi_client.tracking_uri + "/v1/traces",
+        headers={
+            "Content-Type": "application/x-protobuf",
+            "X-Mlflow-Experiment-Id": experiment_id,
+        },
+        data=b"not a protobuf",
+        auth=(writer, writer_password),
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid OpenTelemetry format"}
+
     # Without a trace tier grant, experiment EDIT still writes to existing traces
     editor, editor_password = create_user(fastapi_client.tracking_uri)
     grant_role_permission(

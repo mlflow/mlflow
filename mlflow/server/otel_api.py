@@ -113,7 +113,12 @@ def _convert_otlp_json_ids_to_base64(body: bytes) -> bytes:
     return json.dumps(data).encode("utf-8")
 
 
-def _get_otlp_media_type(content_type: str | None) -> str:
+# ``request.state`` attribute where the auth validator for this route leaves the request it
+# parsed, so the handler does not decompress and parse the body a second time.
+OTLP_EXPORT_REQUEST_STATE_KEY = "otlp_export_request"
+
+
+def get_otlp_media_type(content_type: str | None) -> str:
     # Normalize by stripping parameters like charset
     # (e.g., "application/json; charset=utf-8" → "application/json").
     media_type = content_type.split(";")[0].strip() if content_type else None
@@ -167,15 +172,10 @@ def parse_otlp_export_request(
     return parsed_request
 
 
-def get_otlp_request_trace_ids(
-    body: bytes, content_type: str | None, content_encoding: str | None
-) -> set[str]:
+def get_otlp_request_trace_ids(parsed_request: ExportTraceServiceRequest) -> set[str]:
     """MLflow trace IDs of the spans in an OTLP trace export request, derived as
     ``Span.from_otel_proto`` derives them when the handler converts the spans.
     """
-    parsed_request = parse_otlp_export_request(
-        body, _get_otlp_media_type(content_type), content_encoding
-    )
     return {
         generate_mlflow_trace_id_from_otel_trace_id(_otel_proto_bytes_to_id(span.trace_id))
         for resource_span in parsed_request.resource_spans
@@ -256,11 +256,13 @@ async def export_traces(
     start_time = time.perf_counter()
 
     try:
-        media_type = _get_otlp_media_type(content_type)
+        media_type = get_otlp_media_type(content_type)
         body = await request.body()
         if REQUEST_PAYLOAD_BYTES is not None:
             REQUEST_PAYLOAD_BYTES.observe(len(body))
-        parsed_request = parse_otlp_export_request(body, media_type, content_encoding)
+        parsed_request = getattr(request.state, OTLP_EXPORT_REQUEST_STATE_KEY, None)
+        if parsed_request is None:
+            parsed_request = parse_otlp_export_request(body, media_type, content_encoding)
 
         max_spans = MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.get()
         num_spans = sum(
