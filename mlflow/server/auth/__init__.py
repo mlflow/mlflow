@@ -7023,6 +7023,10 @@ def set_can_manage_scorer_permission(resp: Response):
 
 
 def delete_scorer_permissions_cascade(resp: Response):
+    # Deleting a single version leaves the scorer in place, so its grants (including the
+    # owner's MANAGE, which a later version would not restore) must survive.
+    if _get_request_message(DeleteScorer()).HasField("version"):
+        return
     data = _get_delete_request_args()
     experiment_id = data.get("experiment_id")
     name = data.get("name")
