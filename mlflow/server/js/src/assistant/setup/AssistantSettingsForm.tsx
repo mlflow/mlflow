@@ -310,11 +310,11 @@ export const AssistantSettingsForm = ({
                 <Tooltip
                   componentId="mlflow.assistant.setup.project.perm_edit_files_tooltip"
                   disableHoverableContent={false}
-                  content={
+                  content={`Allow modifying files in your project directory. Required if you want to use the assistant to work on your project code, e.g., writing evaluation scripts, fixing bugs, etc.${
                     provider === 'codex'
-                      ? 'Allow modifying files in your project directory. Required if you want to use the assistant to work on your project code, e.g., writing evaluation scripts, fixing bugs, etc. Without it or Full access, Codex runs in its read-only sandbox, which blocks network access, so MLflow CLI calls against an HTTP tracking server fail.'
-                      : 'Allow modifying files in your project directory. Required if you want to use the assistant to work on your project code, e.g., writing evaluation scripts, fixing bugs, etc.'
-                  }
+                      ? ' Without it or Full access, Codex runs in its read-only sandbox, which blocks network access, so MLflow CLI calls against an HTTP tracking server fail.'
+                      : ''
+                  }`}
                 >
                   <QuestionMarkIcon
                     css={{ color: theme.colors.actionPrimaryBackgroundDefault, fontSize: 14, cursor: 'help' }}
