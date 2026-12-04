@@ -1178,7 +1178,9 @@ def test_multipart_download_limits_and_sorts_chunk_errors(
 
     file_path = tmp_path / "large_file.bin"
     with (
-        mock.patch("mlflow.store.artifact.http_artifact_repo.download_chunk", side_effect=fail_chunk),
+        mock.patch(
+            "mlflow.store.artifact.http_artifact_repo.download_chunk", side_effect=fail_chunk
+        ),
         mock.patch(
             "mlflow.store.artifact.http_artifact_repo.as_completed",
             side_effect=lambda futures: sorted(
