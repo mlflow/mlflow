@@ -9,7 +9,10 @@ import { useCallback } from 'react';
 import { LineSmoothSlider } from '../../LineSmoothSlider';
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { RunsChartsUIConfigurationSetter } from '../hooks/useRunsChartsUIConfiguration';
-import { getGlobalImageChartShowRunParams } from '../hooks/useImageChartShowRunParams';
+import {
+  getGlobalImageChartShowRunParams,
+  useDefaultImageChartShowRunParams,
+} from '../hooks/useImageChartShowRunParams';
 
 export const RunsChartsGlobalChartSettingsDropdown = ({
   globalLineChartConfig,
@@ -50,7 +53,8 @@ export const RunsChartsGlobalChartSettingsDropdown = ({
     [updateUIState],
   );
 
-  const showRunParams = getGlobalImageChartShowRunParams(globalImageChartConfig);
+  const defaultShowRunParams = useDefaultImageChartShowRunParams();
+  const showRunParams = getGlobalImageChartShowRunParams(globalImageChartConfig, defaultShowRunParams);
 
   const isUsingGlobalMetricXaxis = xAxisKey === RunsChartsLineChartXAxisType.METRIC;
 

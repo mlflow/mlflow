@@ -17,6 +17,7 @@ import { LineSmoothSlider } from '@mlflow/mlflow/src/experiment-tracking/compone
 import {
   getImageChartShowRunParams,
   isImageChartUsingGlobalShowRunParams,
+  useDefaultImageChartShowRunParams,
   useRunsChartsGlobalImageChartConfig,
 } from '../../hooks/useImageChartShowRunParams';
 
@@ -57,6 +58,7 @@ export const RunsChartsConfigureImageChart = ({
   );
 
   const globalImageChartConfig = useRunsChartsGlobalImageChartConfig();
+  const defaultShowRunParams = useDefaultImageChartShowRunParams();
   const useGlobalShowRunParams = isImageChartUsingGlobalShowRunParams(state);
 
   const updateUseGlobalShowRunParams = useCallback(
@@ -67,11 +69,11 @@ export const RunsChartsConfigureImageChart = ({
           ...currentConfig,
           useGlobalShowRunParams: useGlobal,
           // A chart switched to its own setting starts from what it shows now
-          showRunParams: getImageChartShowRunParams(currentConfig, globalImageChartConfig),
+          showRunParams: getImageChartShowRunParams(currentConfig, globalImageChartConfig, defaultShowRunParams),
         };
       });
     },
-    [onStateChange, globalImageChartConfig],
+    [onStateChange, globalImageChartConfig, defaultShowRunParams],
   );
 
   const updateShowRunParams = useCallback(
@@ -173,7 +175,7 @@ export const RunsChartsConfigureImageChart = ({
         </Radio.Group>
         <Switch
           componentId="mlflow.charts.image_grid_configure.show_run_params"
-          checked={getImageChartShowRunParams(state, globalImageChartConfig)}
+          checked={getImageChartShowRunParams(state, globalImageChartConfig, defaultShowRunParams)}
           disabled={useGlobalShowRunParams}
           onChange={updateShowRunParams}
           label={formatMessage({
