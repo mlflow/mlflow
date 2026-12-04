@@ -121,7 +121,8 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
             or path.split("/", 1)[0].lower() == "workspaces"
         ):
             raise MlflowException.invalid_parameter_value(
-                "Existing package source must be a canonical workspace-relative artifact URI."
+                "Existing package source and subpath must form a canonical "
+                "workspace-relative artifact URI."
             )
         # Skill-owned uploads have their own cleanup lifecycle; they are not plugin packages.
         if is_skill_upload_namespace(path):
