@@ -6281,7 +6281,9 @@ class SqlAlchemyStore(
                 # Reuse the write session instead of waiting for a second pooled connection.
                 experiment = self._get_experiment(session, location, ViewType.ALL)
                 for _attempt in range(_LOG_SPANS_MAX_TRACE_CREATE_RETRIES):
-                    pending = [tid for tid in all_trace_ids if tid not in existing_traces]
+                    # Insert in request_id order, matching Phase 1's lock order, so concurrent
+                    # calls creating the same new traces in a different order cannot deadlock.
+                    pending = sorted(tid for tid in all_trace_ids if tid not in existing_traces)
                     if not pending:
                         break
                     conflict = None
