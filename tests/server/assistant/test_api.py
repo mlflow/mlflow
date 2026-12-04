@@ -212,6 +212,27 @@ def test_stream_sets_no_tool_workspace_when_workspaces_are_disabled(monkeypatch)
     assert provider.tool_envs == [{}]
 
 
+def test_stream_ignores_saved_workspace_when_workspaces_are_disabled():
+    app = FastAPI()
+    app.include_router(assistant_router)
+    provider = _WorkspaceRecordingProvider()
+    with (
+        patch("mlflow.server.assistant.api.list_providers", return_value=[provider]),
+        patch("mlflow.server.assistant.api._get_selected_provider", return_value=provider),
+        patch("mlflow.server.assistant.api._is_localhost", return_value=True),
+    ):
+        client = TestClient(app)
+        r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
+        session_id = r.json()["session_id"]
+        # A session saved while workspaces were enabled, streamed after they were turned off.
+        session = SessionManager.load(session_id)
+        session.workspace = "team-a"
+        SessionManager.save(session_id, session)
+        assert client.get(r.json()["stream_url"]).status_code == 200
+
+    assert provider.tool_envs == [{}]
+
+
 def test_message(client):
     response = client.post(
         "/ajax-api/3.0/mlflow/assistant/message",

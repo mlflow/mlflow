@@ -658,8 +658,10 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
     async def event_generator() -> AsyncGenerator[str, None]:
         nonlocal session
         # The stream request (an EventSource) cannot carry the workspace header, so the turn runs
-        # in the workspace of the message that started it.
-        set_tool_workspace(session.workspace)
+        # in the workspace of the message that started it. A resumed turn skips `send_message`, so
+        # gate the saved workspace here too in case workspaces were turned off since it was saved.
+        workspace = session.workspace if MLFLOW_ENABLE_WORKSPACES.get() else None
+        set_tool_workspace(workspace)
         provider = await asyncio.to_thread(_resolve_provider, remote=is_remote)
         if provider is None:
             from mlflow.assistant.types import Event
@@ -679,7 +681,7 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
             set_server_url(
                 get_server_self_url(request),
                 host_header=request.headers.get("host"),
-                workspace_header=session.workspace,
+                workspace_header=workspace,
                 credential_headers={
                     name: value
                     for name in CALLER_CREDENTIAL_HEADERS
