@@ -256,6 +256,8 @@ _STREAMING_CONTENT_TYPES = frozenset({"text/event-stream", "application/x-ndjson
 def _has_dot_segment(path: str) -> bool:
     # aiohttp builds the request URL with yarl, which percent-decodes the path and resolves
     # "." and ".." segments, so they would move the request above the base URL's path.
+    # yarl also drops tab, CR and LF characters before parsing, as urllib.parse.urlsplit does.
+    path = re.sub(r"[\t\r\n]", "", path)
     path_only = re.split(r"[?#]", path, maxsplit=1)[0]
     return any(unquote(segment) in (".", "..") for segment in path_only.split("/"))
 
