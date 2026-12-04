@@ -366,6 +366,9 @@ Credentials and region come from the AWS SDK default credential provider chain, 
 points the SDK at S3-compatible storage. Spans are also sent to the tracking server, so a trace keeps its span
 data if either the S3 upload or the server's span ingestion succeeds. The SDK cannot write other remote
 locations (such as `gs://` or `wasbs://`) and relies on span ingestion for them.
+
+Deleting a trace does not delete its `traces.json` from the bucket. If trace data must not outlive the trace,
+delete the object as well or set an S3 lifecycle rule on the bucket.
 :::
 
 :::note

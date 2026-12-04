@@ -168,6 +168,39 @@ describe('wal/exporter', () => {
     expect(record.id.length).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['http://localhost:9000', 'http://localhost:9000'],
+    [undefined, ''],
+  ])(
+    'records MLFLOW_S3_ENDPOINT_URL=%s of the exporting process',
+    async (endpointUrl, expected) => {
+      const originalEndpointUrl = process.env.MLFLOW_S3_ENDPOINT_URL;
+      if (endpointUrl === undefined) {
+        delete process.env.MLFLOW_S3_ENDPOINT_URL;
+      } else {
+        process.env.MLFLOW_S3_ENDPOINT_URL = endpointUrl;
+      }
+      try {
+        const submit = jest.fn<Promise<void>, [WalRecord]>().mockResolvedValue(undefined);
+        const exporter = new MlflowWalSpanExporter({ submit });
+        popTraceSpy.mockReturnValue(makeTrace('tr-s3-endpoint'));
+
+        const { callback, promise } = captureExportResult();
+        exporter.export([makeSpan({ traceId: 'otel-s3-endpoint', rootSpan: true })], callback);
+        await promise;
+        await exporter.forceFlush();
+
+        expect(submit.mock.calls[0][0].s3EndpointUrl).toBe(expected);
+      } finally {
+        if (originalEndpointUrl === undefined) {
+          delete process.env.MLFLOW_S3_ENDPOINT_URL;
+        } else {
+          process.env.MLFLOW_S3_ENDPOINT_URL = originalEndpointUrl;
+        }
+      }
+    },
+  );
+
   it('submits a record for a root span with a remote parent', async () => {
     const submit = jest.fn<Promise<void>, [WalRecord]>().mockResolvedValue(undefined);
     const exporter = new MlflowWalSpanExporter({ submit });

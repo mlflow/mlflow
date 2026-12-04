@@ -79,6 +79,7 @@ export class MlflowWalSpanExporter implements SpanExporter {
         nextAttemptAt: 0,
         createdAt: Date.now(),
         otlpSpans,
+        s3EndpointUrl: process.env.MLFLOW_S3_ENDPOINT_URL ?? '',
       };
 
       const fullSizeBytes = ipcRequestByteLength(record);

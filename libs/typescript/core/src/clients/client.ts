@@ -25,7 +25,7 @@ import {
 } from '../core/entities/assessment';
 import { makeRawRequest, makeRequest, MlflowHttpError } from './utils';
 import { TraceData } from '../core/entities/trace_data';
-import { ArtifactsClient, getArtifactsClient } from './artifacts';
+import { ArtifactsClient, getArtifactsClient, UploadTraceDataOptions } from './artifacts';
 import { AuthProvider, HeadersProvider } from '../auth';
 import { DATABRICKS_UC_TABLE_HEADER, MLFLOW_EXPERIMENT_ID_HEADER } from '../core/constants';
 import { serializeTraceLocation, type TraceLocation } from '../core/entities/trace_location';
@@ -330,8 +330,12 @@ export class MlflowClient {
   /**
    * Upload trace data to the artifact store.
    */
-  async uploadTraceData(traceInfo: TraceInfo, traceData: TraceData): Promise<void> {
-    await this.artifactsClient.uploadTraceData(traceInfo, traceData);
+  async uploadTraceData(
+    traceInfo: TraceInfo,
+    traceData: TraceData,
+    options?: UploadTraceDataOptions,
+  ): Promise<void> {
+    await this.artifactsClient.uploadTraceData(traceInfo, traceData, options);
   }
 
   /**

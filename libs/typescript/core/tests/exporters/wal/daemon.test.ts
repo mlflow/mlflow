@@ -72,6 +72,8 @@ function makeRecord(overrides: Partial<WalRecord> = {}): WalRecord {
     attempts: 0,
     nextAttemptAt: 0,
     createdAt: Date.now(),
+    // What the exporter records when MLFLOW_S3_ENDPOINT_URL is unset.
+    s3EndpointUrl: '',
   };
   return { ...base, ...overrides };
 }
@@ -533,6 +535,49 @@ describe('wal/daemon', () => {
         expect(uploadTraceData).toHaveBeenCalledTimes(1);
         expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
         expect(await readPending()).toHaveLength(0);
+      });
+
+      it.each(['http://localhost:9000', ''])(
+        'uploads through the S3 endpoint %p of the process that queued the record',
+        async (s3EndpointUrl) => {
+          const uploadTraceData = jest.fn().mockResolvedValue(undefined);
+          const client = makeClient({ createTrace: createTrace(), uploadTraceData });
+
+          await uploadOne(
+            makeRecord({ id: 'row-s3-endpoint', otlpSpans, s3EndpointUrl }),
+            client,
+            new BatchingWriter(),
+          );
+
+          expect(uploadTraceData).toHaveBeenCalledTimes(1);
+          expect(uploadTraceData.mock.calls[0][2]).toEqual({ s3EndpointUrl });
+        },
+      );
+
+      it('sends only the spans of a record that does not name its S3 endpoint', async () => {
+        const uploadTraceData = jest.fn().mockResolvedValue(undefined);
+        const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
+        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
+        // A tracking URI of its own, since the daemon logs the failure once per tracking URI.
+        const trackingUri = 'http://s3-endpoint-missing.test:5000';
+
+        await uploadOne(
+          makeRecord({
+            id: 'row-s3-no-endpoint',
+            trackingUri,
+            otlpSpans,
+            s3EndpointUrl: undefined,
+          }),
+          client,
+          new BatchingWriter(),
+        );
+
+        expect(uploadTraceData).not.toHaveBeenCalled();
+        expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(await readPending()).toHaveLength(0);
+        expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(
+          'does not record its S3 endpoint',
+        );
       });
 
       it('tombstones the record and logs the upload error once when the spans are ingested', async () => {

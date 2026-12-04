@@ -383,7 +383,17 @@ async function performUpload(client: MlflowClient, record: WalRecord): Promise<v
   const s3Location = getS3TraceArtifactLocation(record.trackingUri, resolvedInfo);
   if (s3Location !== undefined) {
     try {
-      await client.uploadTraceData(resolvedInfo, traceData);
+      // The daemon runs with the environment of whichever process started it, so the S3
+      // endpoint has to come from the record. Without one, only the tracking store gets the
+      // spans, as with the SDK version that queued the record.
+      if (record.s3EndpointUrl === undefined) {
+        throw new Error(
+          'the trace was queued by an SDK version that does not record its S3 endpoint',
+        );
+      }
+      await client.uploadTraceData(resolvedInfo, traceData, {
+        s3EndpointUrl: record.s3EndpointUrl,
+      });
     } catch (uploadErr) {
       // The client may lack S3 access (e.g. SageMaker managed MLflow without S3 write
       // permissions); the tracking store then has to hold the spans.

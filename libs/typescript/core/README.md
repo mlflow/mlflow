@@ -82,6 +82,9 @@ also reads `AWS_DEFAULT_REGION`, as boto3 does. Set `MLFLOW_S3_ENDPOINT_URL` to 
 storage such as MinIO; without a configured region, requests to that endpoint are signed for `us-east-1`.
 The other `MLFLOW_S3_*` options of the Python SDK are not supported.
 
+Deleting a trace removes it from the tracking server but leaves `traces.json` in the bucket. If trace data
+must not outlive the trace, delete the object as well or set an S3 lifecycle rule on the bucket.
+
 ## Documentation 📘
 
 Official documentation for MLflow Typescript SDK can be found [here](https://mlflow.org/docs/latest/genai/tracing/quickstart).

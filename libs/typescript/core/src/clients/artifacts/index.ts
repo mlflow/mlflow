@@ -1,4 +1,4 @@
-import { ArtifactsClient } from './base';
+import { ArtifactsClient, UploadTraceDataOptions } from './base';
 import { DatabricksArtifactsClient } from './databricks';
 import { MlflowArtifactsClient } from './mlflow';
 import { AuthProvider } from '../../auth';
@@ -155,4 +155,4 @@ export function formatTraceDataUploadFailureMessage(
   );
 }
 
-export { ArtifactsClient };
+export { ArtifactsClient, UploadTraceDataOptions };

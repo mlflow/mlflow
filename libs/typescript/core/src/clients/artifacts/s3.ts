@@ -32,8 +32,17 @@ export class S3ArtifactStore {
     this.loadModule = loadModule;
   }
 
-  async putText(artifactUri: string, fileName: string, body: string): Promise<void> {
-    const { s3, client } = await this.getClient();
+  /**
+   * `endpointUrl` stands in for `MLFLOW_S3_ENDPOINT_URL` of the current process. An empty
+   * string selects the default AWS endpoint.
+   */
+  async putText(
+    artifactUri: string,
+    fileName: string,
+    body: string,
+    endpointUrl?: string,
+  ): Promise<void> {
+    const { s3, client } = await this.getClient(endpointUrl);
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
     const command = new s3.PutObjectCommand({
       Bucket: bucket,
@@ -59,9 +68,9 @@ export class S3ArtifactStore {
     });
   }
 
-  private async getClient(): Promise<{ s3: S3Module; client: S3Client }> {
+  private async getClient(endpointUrl?: string): Promise<{ s3: S3Module; client: S3Client }> {
     const s3 = await this.getModule();
-    const endpoint = process.env.MLFLOW_S3_ENDPOINT_URL || undefined;
+    const endpoint = (endpointUrl ?? process.env.MLFLOW_S3_ENDPOINT_URL) || undefined;
     const cacheKey = endpoint ?? '';
     // Cache the pending client so that concurrent requests share one connection pool.
     let client = this.clients.get(cacheKey);
@@ -159,11 +168,15 @@ async function createClient(s3: S3Module, endpoint: string | undefined): Promise
 }
 
 /**
- * Split `s3://bucket/prefix` into the bucket and the key of `fileName` under the prefix,
- * matching Python's `S3ArtifactRepository` layout.
+ * Split `s3://bucket/prefix` into the bucket and the key of `fileName` under the prefix.
+ *
+ * Returns the key that Python's `S3ArtifactRepository` uses for the same URI, so that both
+ * SDKs read and write one object. Like `urllib.parse.urlparse`, the bucket ends at the first
+ * `/`, `?` or `#` and the prefix at the first `?` or `#`. One leading `/` of the prefix is
+ * dropped, and `fileName` is appended as `posixpath.join` does.
  */
 export function parseS3Uri(artifactUri: string, fileName: string): { bucket: string; key: string } {
-  const match = /^s3:\/\/([^/]*)(.*)$/i.exec(artifactUri);
+  const match = /^s3:\/\/([^/?#]*)([^?#]*)/i.exec(artifactUri);
   if (!match) {
     throw new Error(`Expected s3:// URI, got ${artifactUri}`);
   }
@@ -171,6 +184,7 @@ export function parseS3Uri(artifactUri: string, fileName: string): { bucket: str
   if (!bucket) {
     throw new Error(`Missing bucket name in S3 URI: ${artifactUri}`);
   }
-  const prefix = path.replace(/^\/+/, '').replace(/\/+$/, '');
-  return { bucket, key: prefix ? `${prefix}/${fileName}` : fileName };
+  const prefix = path.startsWith('/') ? path.slice(1) : path;
+  const separator = prefix === '' || prefix.endsWith('/') ? '' : '/';
+  return { bucket, key: `${prefix}${separator}${fileName}` };
 }
