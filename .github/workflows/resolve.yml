@@ -156,17 +156,15 @@ jobs:
               path: /tmp/resolve-context
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
-      - name: Install agent tools
-        working-directory: trusted
-        run: |
-          .claude/scripts/install-claude.sh
-          .claude/scripts/install-agent-browser.sh
-      - name: Install FFmpeg
-        working-directory: trusted
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          .claude/scripts/install-ffmpeg.sh
+      - parallel:
+          - run: |
+              trusted/.claude/scripts/install-claude.sh
+          - run: |
+              trusted/.claude/scripts/install-agent-browser.sh
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
+              trusted/.claude/scripts/install-ffmpeg.sh
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:

@@ -687,11 +687,10 @@ jobs:
             run: |
               .claude/scripts/install-agent-browser.sh
               agent-browser --version
-      # Needs setup-node.
-      - name: Install sandbox runtime
-        run: |
-          export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
-          npm install -g @anthropic-ai/sandbox-runtime@0.0.80
+          - name: Install sandbox runtime
+            run: |
+              export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
+              npm install -g @anthropic-ai/sandbox-runtime@0.0.80
       - id: gateway
         uses: ./.github/actions/setup-gateway
         with:
