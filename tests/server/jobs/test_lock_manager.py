@@ -207,6 +207,38 @@ def test_renew_scheduler_lease_refused(lock_mgr: JobLockManager, changes: dict) 
     mock_time.assert_called_once()
 
 
+def test_scheduler_lease_with_null_owner_token(
+    job_store: SqlAlchemyJobStore, lock_mgr: JobLockManager
+) -> None:
+    lease_key = "scheduler-with-null-owner"
+    with job_store.ManagedSessionMaker(read_only=False) as session:
+        session.add(SqlSchedulerLease(lease_key=lease_key, acquired_at=0, ttl_seconds=10))
+
+    caller_lease = SchedulerLease(lease_key, 0, 10, "stale-owner")
+    clock = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
+    with mock.patch(clock, return_value=5_000) as live_time:
+        assert lock_mgr.renew_scheduler_lease(caller_lease, ttl_seconds=20) is None
+        assert lock_mgr.acquire_scheduler_lease(lease_key, ttl_seconds=20) is None
+        live_time.assert_called()
+
+    with job_store.ManagedSessionMaker() as session:
+        row = session.get(SqlSchedulerLease, lease_key)
+        assert (row.acquired_at, row.ttl_seconds, row.owner_token) == (0, 10, None)
+
+    with mock.patch(clock, return_value=10_000) as expiry_time:
+        acquired = lock_mgr.acquire_scheduler_lease(lease_key, ttl_seconds=20)
+        expiry_time.assert_called_once()
+
+    assert acquired is not None
+    assert acquired.owner_token
+    assert acquired.owner_token != caller_lease.owner_token
+    with job_store.ManagedSessionMaker() as session:
+        row = session.get(SqlSchedulerLease, lease_key)
+        assert row.acquired_at == acquired.acquired_at == 10_000
+        assert row.ttl_seconds == acquired.ttl_seconds == 20
+        assert row.owner_token == acquired.owner_token
+
+
 def test_renew_scheduler_lease_granted_when_existing_lease_valid(lock_mgr: JobLockManager) -> None:
 
     patch_time_lock_mgr = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
