@@ -679,7 +679,6 @@ jobs:
               GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             run: |
               .claude/scripts/install-ffmpeg.sh
-              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           - name: Install Claude Code
             run: |
               .claude/scripts/install-claude.sh
