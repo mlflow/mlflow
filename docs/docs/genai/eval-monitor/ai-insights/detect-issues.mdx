@@ -61,7 +61,7 @@ Issue detection uses a multi-stage AI analysis pipeline:
 ## Requirements
 
 - An MLflow experiment with [recorded traces](/genai/tracing/quickstart).
-- An MLflow tracking server on Linux or macOS with a SQL database backend, such as SQLite or PostgreSQL, and background job execution enabled. See [Self-hosting MLflow](/self-hosting).
+- An MLflow server on Linux or macOS with a SQL database backend, such as SQLite or PostgreSQL, and background job execution enabled. See [Self-hosting MLflow](/self-hosting).
 - Access to a supported model through a provider API key or an [MLflow AI Gateway](/genai/governance/ai-gateway) endpoint.
 
 ## Start issue detection
@@ -105,7 +105,7 @@ Use the status dropdown in the upper-right corner of the issue details to change
 Each issue includes a fix prompt with the context and representative trace IDs a coding agent needs to investigate the problem.
 
 1. Install the [MLflow skills](https://github.com/mlflow/skills#installation) in your coding agent.
-2. Configure the agent's environment to connect to the same MLflow tracking server, including any required authentication and workspace selection.
+2. Configure the agent's environment to connect to the same MLflow server, including any required authentication and workspace selection.
 3. In **Fix this issue**, click **Show more** to review the full prompt, then **Copy**.
 4. Paste the prompt into a coding agent running in your application repository. The agent can inspect the traces and code, propose a focused change, and validate the fix.
 

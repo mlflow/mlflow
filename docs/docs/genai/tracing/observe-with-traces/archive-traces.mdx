@@ -8,7 +8,7 @@ import TabItem from "@theme/TabItem";
 Trace archival lets MLflow move older trace span payloads out of the SQL tracking store and into a
 configured archive artifact location while keeping the traces readable in the UI and APIs.
 To enable trace archival on a self-hosted server, see
-[MLflow Tracking Server](/self-hosting/architecture/tracking-server).
+[MLflow server](/self-hosting/architecture/tracking-server).
 
 ::::note
 Trace archival is different from deleting traces and different from moving model versions to the
@@ -73,7 +73,7 @@ archive storage rather than the database.
 ### Before You Configure Retention
 
 Trace archival is a server-owned feature. Workspace-level and experiment-level settings take effect
-only after an administrator enables archival on the tracking server.
+only after an administrator enables archival on the MLflow server.
 
 For workspace-specific setup, see [Getting Started with Workspaces](/self-hosting/workspaces/getting-started).
 

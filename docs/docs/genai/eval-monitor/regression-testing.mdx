@@ -185,7 +185,7 @@ for trace in traces:
 ```
 
 :::note
-Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or a tracking server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
+Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or an MLflow server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
 :::
 
 Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"question": "What are your support hours?"}}]` in Step 2, and add scorers that check the behavior the user expected. Pinning the inputs in the test, instead of searching traces when the test runs, keeps the suite deterministic and the failure covered even after the original trace is deleted.
@@ -223,7 +223,7 @@ pytest -n 4           # fixed number of workers
 
 ## Running in CI
 
-Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent tracking server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the root `conftest.py` hook from the previous section to keep all results on one run.
+Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent MLflow server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the root `conftest.py` hook from the previous section to keep all results on one run.
 
 ```yaml
 # .github/workflows/agent-regression.yml
