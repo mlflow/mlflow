@@ -29,7 +29,10 @@ from mlflow.assistant.providers.base import (
     load_config_or_default,
 )
 from mlflow.assistant.providers.prompts import ASSISTANT_SYSTEM_PROMPT
-from mlflow.assistant.providers.tool_executor import restrict_permissions_for_remote
+from mlflow.assistant.providers.tool_executor import (
+    is_remote_caller,
+    restrict_permissions_for_remote,
+)
 from mlflow.assistant.types import Event, Message, TextBlock
 from mlflow.server.assistant.session import (
     clear_container_id,
@@ -58,6 +61,18 @@ def _codex_sandbox_mode(
     if permissions.allow_edit_files:
         return "workspace-write"
     return "read-only"
+
+
+def _codex_sandbox_args(permissions: PermissionsConfig) -> list[str]:
+    mode = _codex_sandbox_mode(permissions)
+    args = ["--sandbox", mode]
+    # The workspace-write sandbox blocks network access by default, which would break the `mlflow`
+    # CLI calls the system prompt asks for against an HTTP tracking server. Keep network access for
+    # local callers, as the Claude Code provider keeps it for `mlflow` Bash commands. Restricted
+    # callers keep it blocked, as before. read-only has no network switch.
+    if mode == "workspace-write" and not is_remote_caller():
+        args.extend(["-c", "sandbox_workspace_write.network_access=true"])
+    return args
 
 
 # In the sandbox, if codex cannot reach the API it streams "Reconnecting..." error events
@@ -231,8 +246,7 @@ class CodexProvider(AssistantProvider):
             codex_path,
             "exec",
             "--json",
-            "--sandbox",
-            _codex_sandbox_mode(config.permissions),
+            *_codex_sandbox_args(config.permissions),
             "--skip-git-repo-check",
         ]
 
@@ -424,8 +438,7 @@ class CodexProvider(AssistantProvider):
             "codex",
             "exec",
             "--json",
-            "--sandbox",
-            _codex_sandbox_mode(config.permissions),
+            *_codex_sandbox_args(config.permissions),
             "--skip-git-repo-check",
         ]
         input_files: dict[str, str] = {}
