@@ -1703,7 +1703,10 @@ MLFLOW_SERVER_ENABLE_JOB_EXECUTION = _BooleanEnvironmentVariable(
 )
 
 #: Specifies whether this MLflow server instance is eligible to lead periodic job scheduling.
-#: Eligible replicas coordinate through a database lease so only one runs periodic tasks.
+#: In a multi-replica Huey deployment, enable this on exactly one replica, including during
+#: rolling upgrades. Replicas without database-backed leadership do not participate in the election.
+#: Coordination across replicas requires a shared transactional SQL backend store. Local SQLite
+#: and shared Redis queues do not provide this coordination.
 #: Setting this to ``False`` skips periodic scheduling without disabling job execution in either
 #: the Huey or executor engine.
 #: (default: ``True``)
@@ -1718,8 +1721,7 @@ MLFLOW_SERVER_JOB_HUEY_REDIS_URL = _EnvironmentVariable(
     "MLFLOW_SERVER_JOB_HUEY_REDIS_URL", str, None
 )
 
-#: Specifies whether to flush stale periodic-task locks when the consumer starts.
-#: If unset, this defaults to ``True`` for SQLite and ``False`` for Redis.
+#: Has no effect because the periodic-task consumer no longer registers Huey task locks.
 #: (default: ``None``)
 MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP = _BooleanEnvironmentVariable(
     "MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP", None

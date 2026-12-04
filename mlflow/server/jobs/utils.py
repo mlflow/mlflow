@@ -29,7 +29,6 @@ from mlflow.environment_variables import (
     MLFLOW_LOGGING_LEVEL,
     MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS,
     MLFLOW_SERVER_JOB_EXECUTION_ENGINE,
-    MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP,
     MLFLOW_SERVER_JOB_HUEY_REDIS_URL,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
@@ -659,13 +658,6 @@ def _get_huey_redis_url() -> str | None:
     return MLFLOW_SERVER_JOB_HUEY_REDIS_URL.get()
 
 
-def _should_flush_periodic_locks() -> bool:
-    configured = MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP.get()
-    if configured is not None:
-        return configured
-    return _get_huey_redis_url() is None
-
-
 def _get_or_init_huey_instance(instance_key: str):
     from huey import RedisHuey, SqliteHuey
     from huey.serializer import Serializer
@@ -809,11 +801,6 @@ def _start_periodic_tasks_consumer_proc(lease: "SchedulerLease") -> subprocess.P
     log_level = (MLFLOW_LOGGING_LEVEL.get() or "INFO").upper()
     if log_level != "DEBUG":
         cmd.append("-q")
-
-    # SQLite needs stale-lock recovery after a crash. Redis is shared across replicas,
-    # so flushing locks at startup could remove locks held by another live instance.
-    if _should_flush_periodic_locks():
-        cmd.append("-f")
 
     return _exec_cmd(
         cmd,

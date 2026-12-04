@@ -266,13 +266,21 @@ engine or the opt-in executor engine. Job execution is controlled separately by
 
 In a multi-replica Huey deployment, leave periodic scheduling enabled on exactly one instance
 and explicitly set `MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false` on the other replicas.
-The scheduler lease guards creation of periodic job records, but it does not deduplicate
-maintenance operations outside that transaction or make publishing to Huey atomic with the insert.
+Apply this rule before and throughout a rolling upgrade: replicas running a version without
+database-backed scheduler leadership do not participate in the lease election. Keep the same
+configuration after the upgrade because the lease only guards creation of periodic job records.
+It does not deduplicate maintenance operations outside that transaction or make publishing to
+Huey atomic with the insert.
 
-Periodic-task locks are flushed at startup for SQLite by default, but not for Redis because Redis
-may be shared by live replicas. Operators can explicitly override this with
-`MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP=true` only after confirming that no other
-replica owns the locks.
+For coordination across replicas, point all replicas at the same transactional SQL
+[backend store](/self-hosting/architecture/backend-store), such as PostgreSQL, using
+`--backend-store-uri`. The default local SQLite backend (`sqlite:///mlflow.db`) is suitable for
+a single instance, not for coordination across replicas. A shared Redis queue does not replace
+the shared SQL backend store.
+
+`MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP` has no effect on replicas using
+database-backed scheduler leadership because their periodic consumer no longer registers Huey
+task locks.
 
 ### Remote artifacts store \{#tracking-server-artifact-store}
 
