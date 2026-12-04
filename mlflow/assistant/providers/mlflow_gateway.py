@@ -28,10 +28,11 @@ _AIOHTTP_VERSION = Version(aiohttp.__version__)
 # from the server's own address (``mlflow.server.asgi_utils.get_server_self_url``): the chat
 # call carries the server-internal gateway token, so it must never go to the request-derived
 # tracking URI, whose host the caller controls through the ``Host`` header
-# (GHSA-98p3-crmr-mxcx). The Host and workspace header values are the inbound request's own: the
-# server's Host allowlist then judges the self-call exactly as it judged the request that
-# triggered it (the server's address itself need not be listed under a custom
-# ``--allowed-hosts``), and the gateway resolves the same workspace the caller is working in.
+# (GHSA-98p3-crmr-mxcx). The Host header value is the inbound request's own: the server's Host
+# allowlist then judges the self-call exactly as it judged the request that triggered it (the
+# server's address itself need not be listed under a custom ``--allowed-hosts``). The workspace
+# header value is the chat session's workspace, because the inbound stream request carries none,
+# so the gateway resolves the workspace the turn's tool calls run in.
 _server_url: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "mlflow_gateway_provider_server_url", default=None
 )
@@ -61,7 +62,8 @@ def set_server_url(
     credential_headers: dict[str, str] | None = None,
 ) -> None:
     """Bind, for the current context, the URL at which the in-server gateway is reached and the
-    Host, workspace, and credential header values the call presents (the inbound request's own).
+    Host, workspace, and credential header values the call presents (the Host and credential
+    values are the inbound request's own; the workspace value is the chat session's).
     """
     _server_url.set(url)
     _server_host_header.set(host_header)
