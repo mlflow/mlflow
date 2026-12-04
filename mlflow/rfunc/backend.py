@@ -3,12 +3,55 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from mlflow.exceptions import MlflowException
-from mlflow.models import FlavorBackend
+from mlflow.models import FlavorBackend, docker_utils
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
+from mlflow.utils.file_utils import TempDir
 
 _logger = logging.getLogger(__name__)
+
+_R_BASE_IMAGE = "rocker/r-ver:4.4.2"
+_MODEL_DIR_NAME = "model_dir"
+
+# The R `mlflow_rfunc_serve` resolves the model path through the Python MLflow CLI
+# (`mlflow artifacts download`), so the image needs both R and Python MLflow.
+_R_DOCKERFILE_TEMPLATE = """# Build an image that can serve MLflow R (crate) models.
+FROM {base_image}
+
+{setup_apt_timeouts}
+RUN apt-get -y update && DEBIAN_FRONTEND=noninteractive apt-get install -y \\
+    --no-install-recommends python3 python3-venv python3-pip \\
+    && rm -rf /var/lib/apt/lists/*
+
+# Python MLflow lives in a virtualenv to avoid clashing with the system Python
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+ENV MLFLOW_PYTHON_BIN=/opt/venv/bin/python
+ENV MLFLOW_BIN=/opt/venv/bin/mlflow
+
+WORKDIR /opt/mlflow
+
+{install_mlflow}
+
+{install_r_packages}
+
+COPY {model_dir} /opt/ml/model
+
+# The R client defaults to a file:// tracking URI and starts a local tracking server for it,
+# which Python MLflow refuses unless the file store is explicitly allowed.
+ENV MLFLOW_ALLOW_FILE_STORE=true
+
+RUN chmod o+rwX /opt/mlflow/
+
+EXPOSE 8080
+
+ENTRYPOINT ["Rscript", "-e", \\
+    "mlflow::mlflow_rfunc_serve('/opt/ml/model', host = '0.0.0.0', port = 8080, browse = FALSE)"]
+"""
+
+_R_PACKAGES = "c('mlflow', 'carrier')"
 
 
 class RFuncBackend(FlavorBackend):
@@ -26,7 +69,18 @@ class RFuncBackend(FlavorBackend):
         mlflow_home=None,
         base_image=None,
     ):
-        pass
+        with TempDir() as tmp:
+            cwd = tmp.path()
+            self.generate_dockerfile(
+                model_uri=model_uri,
+                output_dir=cwd,
+                install_java=install_java,
+                install_mlflow=install_mlflow,
+                mlflow_home=mlflow_home,
+                base_image=base_image,
+            )
+            _logger.info("Building docker image with name %s", image_name)
+            docker_utils.build_image_from_context(context_dir=cwd, image_name=image_name)
 
     def generate_dockerfile(
         self,
@@ -37,7 +91,50 @@ class RFuncBackend(FlavorBackend):
         mlflow_home=None,
         base_image=None,
     ):
-        pass
+        """
+        Generate a Dockerfile (plus build context) that serves an R ``crate`` model on port 8080
+        through ``mlflow::mlflow_rfunc_serve``.
+
+        R package dependencies of the model itself are not recorded by the ``crate`` flavor, so
+        they are not installed automatically. Use ``base_image`` to provide an image that already
+        has them (it must be Debian/Ubuntu based and have R installed).
+        """
+        if not model_uri:
+            raise MlflowException.invalid_parameter_value(
+                "Building a Docker image for R models requires a model URI."
+            )
+        if install_java:
+            _logger.warning("`install_java` is not supported for R models and will be ignored.")
+        # Python MLflow is always installed (the R server calls its CLI), so `install_mlflow`
+        # has no extra effect here.
+
+        model_cwd = os.path.join(output_dir, _MODEL_DIR_NAME)
+        os.makedirs(model_cwd, exist_ok=True)
+        model_path = _download_artifact_from_uri(model_uri, output_path=model_cwd)
+
+        if mlflow_home:
+            install_r_packages = (
+                "# Install the MLflow R package from local source\n"
+                "RUN Rscript -e \"install.packages(c('carrier', 'remotes')); "
+                "remotes::install_local('/opt/mlflow/mlflow/R/mlflow', upgrade = 'never')\""
+            )
+        else:
+            install_r_packages = (
+                f'# Install R packages\nRUN Rscript -e "install.packages({_R_PACKAGES})"'
+            )
+
+        dockerfile = _R_DOCKERFILE_TEMPLATE.format(
+            base_image=base_image or _R_BASE_IMAGE,
+            setup_apt_timeouts=docker_utils.SETUP_APT_TIMEOUTS,
+            install_mlflow=docker_utils._pip_mlflow_install_step(output_dir, mlflow_home),
+            install_r_packages=install_r_packages,
+            # Dockerfile instructions always run inside the Linux container, regardless of the
+            # host OS that generates them, so the path must use forward slashes even on Windows.
+            model_dir=Path(os.path.relpath(model_path, start=output_dir)).as_posix(),
+        )
+        with open(os.path.join(output_dir, "Dockerfile"), "w") as f:
+            f.write(dockerfile)
+        _logger.debug("generated dockerfile at %s", output_dir)
 
     version_pattern = re.compile(r"version ([0-9]+\.[0-9]+\.[0-9]+)")
 
