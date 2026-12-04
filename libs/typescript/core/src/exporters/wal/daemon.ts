@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   describeSpanIngestionFailure,
+  formatNoSpanDataInBackgroundMessage,
   formatNoSpanDataMessage,
-  formatTraceDataUploadFailureMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
 } from '../../clients/artifacts';
@@ -19,7 +19,6 @@ import { MlflowClient } from '../../clients/client';
 import { MlflowHttpError } from '../../clients/utils';
 import { SerializedTraceData, TraceData } from '../../core/entities/trace_data';
 import { SerializedTraceInfo, TraceInfo } from '../../core/entities/trace_info';
-import { getAwsConfigFingerprint } from './aws_config';
 import { BatchingWriter } from './batching_writer';
 import { clearClientCache, clearClientForUri, clientForUri } from './clients';
 import { BATCH_INTERVAL_MS, IDLE_MS, LOG_RETENTION_DAYS, RETRY_TIMEOUT_MS } from './constants';
@@ -357,59 +356,36 @@ function isAuthRefreshableError(err: unknown): boolean {
 const spanIngestionUnsupportedUris = new Set<string>();
 
 /**
- * Tracking URIs for which a failed `traces.json` upload to an `s3://` location, with the
- * spans stored by the tracking server instead, has been logged.
- */
-const traceDataUploadFailureLoggedUris = new Set<string>();
-
-/**
  * Perform the create-trace + upload-trace-data sequence, then send
  * the captured OTLP spans to the tracking-store DB.
  *
  * When the SDK cannot write to the trace's artifact location (e.g. `gs://` on a
  * server started with `--no-serve-artifacts`), skip the upload: the tracking
  * store then holds the only copy of the spans, so the record succeeds only if
- * the server accepts them. For `s3://` locations the record succeeds if either
- * the upload or the span ingestion stores the spans.
+ * the server accepts them.
+ *
+ * The same holds for `s3://` locations, which only the synchronous exporter
+ * writes. The daemon uploads for every process that shares its WAL directory,
+ * with the AWS configuration of whichever process started it, so its upload
+ * could reach another store or carry another process's credentials.
  */
 async function performUpload(client: MlflowClient, record: WalRecord): Promise<void> {
   const traceInfo = TraceInfo.fromJson(record.traceInfo as unknown as SerializedTraceInfo);
   const traceData = TraceData.fromJson(record.traceData as SerializedTraceData);
   const resolvedInfo = await client.createTrace(traceInfo);
+  const { traceId } = resolvedInfo;
   const unwritableLocation = getUnwritableTraceArtifactLocation(record.trackingUri, resolvedInfo);
   if (unwritableLocation !== undefined) {
-    await sendSpansWithoutArtifact(client, record, resolvedInfo.traceId, unwritableLocation);
+    await sendSpansWithoutArtifact(client, record, (reason) =>
+      formatNoSpanDataMessage(traceId, unwritableLocation, reason),
+    );
     return;
   }
   const s3Location = getS3TraceArtifactLocation(record.trackingUri, resolvedInfo);
   if (s3Location !== undefined) {
-    try {
-      const refusal = getS3UploadRefusal(record);
-      if (refusal !== undefined) {
-        throw new Error(refusal);
-      }
-      await client.uploadTraceData(resolvedInfo, traceData, {
-        s3EndpointUrl: record.s3EndpointUrl,
-      });
-    } catch (uploadErr) {
-      // The client may lack S3 access (e.g. SageMaker managed MLflow without S3 write
-      // permissions); the tracking store then has to hold the spans.
-      await sendSpansWithoutArtifact(
-        client,
-        record,
-        resolvedInfo.traceId,
-        s3Location,
-        String(uploadErr),
-      );
-      if (!traceDataUploadFailureLoggedUris.has(record.trackingUri)) {
-        traceDataUploadFailureLoggedUris.add(record.trackingUri);
-        log(
-          formatTraceDataUploadFailureMessage(resolvedInfo.traceId, s3Location, String(uploadErr)),
-        );
-      }
-      return;
-    }
-    await sendOtlpSpans(client, record);
+    await sendSpansWithoutArtifact(client, record, (reason) =>
+      formatNoSpanDataInBackgroundMessage(traceId, s3Location, reason),
+    );
     return;
   }
   await client.uploadTraceData(resolvedInfo, traceData);
@@ -417,38 +393,14 @@ async function performUpload(client: MlflowClient, record: WalRecord): Promise<v
 }
 
 /**
- * Why the daemon must not write the record's `traces.json` to S3, or `undefined` when it may.
- *
- * The daemon uploads for every process that shares its WAL directory, but it has the AWS
- * configuration of whichever process started it. It writes only for processes with the same
- * configuration, through the endpoint named in the record, so that trace data never reaches
- * another store or is written with another process's credentials. The spans of other records
- * go to the tracking store only, as they do with SDK versions without S3 support.
- */
-function getS3UploadRefusal(record: WalRecord): string | undefined {
-  if (record.s3EndpointUrl === undefined || record.awsConfigFingerprint === undefined) {
-    return 'the trace was queued by an SDK version that does not record its S3 configuration';
-  }
-  if (record.awsConfigFingerprint !== getAwsConfigFingerprint()) {
-    return (
-      'the process that queued the trace and the upload daemon have different AWS ' +
-      'configurations; give that process a MLFLOW_WAL_DIR of its own'
-    );
-  }
-  return undefined;
-}
-
-/**
- * Send the record's spans to the tracking store when no `traces.json` holds them, and
- * reject with one error naming both failures when the server does not store them either.
- * `uploadError` is the failure of the `traces.json` upload, if one was attempted.
+ * Send the record's spans to the tracking store when no `traces.json` holds them. When the
+ * server does not store them either, reject with `formatMessage(reason)`, where `reason`
+ * says why the tracking store does not hold the spans.
  */
 async function sendSpansWithoutArtifact(
   client: MlflowClient,
   record: WalRecord,
-  traceId: string,
-  artifactLocation: string,
-  uploadError?: string,
+  formatMessage: (reason: string) => string,
 ): Promise<void> {
   let reason: string;
   try {
@@ -462,17 +414,17 @@ async function sendSpansWithoutArtifact(
   } catch (err) {
     reason = describeSpanIngestionFailure({ error: formatError(err) });
     // Let uploadOne refresh the credentials and retry. Keep the HTTP status it checks, and
-    // name both failures so that a retry that fails again still reports the upload error.
+    // say why no `traces.json` holds the spans, so that a retry that fails again reports it.
     if (err instanceof MlflowHttpError && isAuthRefreshableError(err)) {
       const authError = new MlflowHttpError(err.status, err.statusText, err.body);
-      authError.message = formatNoSpanDataMessage(traceId, artifactLocation, reason, uploadError);
+      authError.message = formatMessage(reason);
       throw authError;
     }
     if (isSpanIngestionUnsupportedError(err)) {
       spanIngestionUnsupportedUris.add(record.trackingUri);
     }
   }
-  throw new Error(formatNoSpanDataMessage(traceId, artifactLocation, reason, uploadError));
+  throw new Error(formatMessage(reason));
 }
 
 /**

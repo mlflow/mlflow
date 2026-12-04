@@ -10,7 +10,7 @@ import {
   isLocalArtifactUri,
   toAbsoluteLocalPath,
 } from '../../core/utils/artifact_uri';
-import { ArtifactsClient, UploadTraceDataOptions } from './base';
+import { ArtifactsClient } from './base';
 import { S3ArtifactStore } from './s3';
 import { AuthProvider, HeadersProvider } from '../../auth';
 
@@ -44,13 +44,8 @@ export class MlflowArtifactsClient implements ArtifactsClient {
    *
    * @param traceInfo The trace information containing artifact URI
    * @param traceData The trace data to upload
-   * @param options Overrides for the upload
    */
-  async uploadTraceData(
-    traceInfo: TraceInfo,
-    traceData: TraceData,
-    options?: UploadTraceDataOptions,
-  ): Promise<void> {
+  async uploadTraceData(traceInfo: TraceInfo, traceData: TraceData): Promise<void> {
     const artifactUri = this.getArtifactLocation(traceInfo);
 
     if (isLocalArtifactUri(artifactUri)) {
@@ -62,7 +57,7 @@ export class MlflowArtifactsClient implements ArtifactsClient {
     // to it directly with the client's AWS credentials, as Python's S3ArtifactRepository does.
     if (getArtifactUriScheme(artifactUri) === 's3') {
       const body = JSONBig.stringify(traceData.toJson());
-      await this.s3.putText(artifactUri, TRACE_DATA_FILE_NAME, body, options?.s3EndpointUrl);
+      await this.s3.putText(artifactUri, TRACE_DATA_FILE_NAME, body);
       return;
     }
 

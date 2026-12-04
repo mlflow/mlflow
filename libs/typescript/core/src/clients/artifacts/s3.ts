@@ -32,17 +32,8 @@ export class S3ArtifactStore {
     this.loadModule = loadModule;
   }
 
-  /**
-   * `endpointUrl` stands in for `MLFLOW_S3_ENDPOINT_URL` of the current process. An empty
-   * string selects the default AWS endpoint.
-   */
-  async putText(
-    artifactUri: string,
-    fileName: string,
-    body: string,
-    endpointUrl?: string,
-  ): Promise<void> {
-    const { s3, client } = await this.getClient(endpointUrl);
+  async putText(artifactUri: string, fileName: string, body: string): Promise<void> {
+    const { s3, client } = await this.getClient();
     const { bucket, key } = parseS3Uri(artifactUri, fileName);
     const command = new s3.PutObjectCommand({
       Bucket: bucket,
@@ -68,9 +59,9 @@ export class S3ArtifactStore {
     });
   }
 
-  private async getClient(endpointUrl?: string): Promise<{ s3: S3Module; client: S3Client }> {
+  private async getClient(): Promise<{ s3: S3Module; client: S3Client }> {
     const s3 = await this.getModule();
-    const endpoint = (endpointUrl ?? process.env.MLFLOW_S3_ENDPOINT_URL) || undefined;
+    const endpoint = process.env.MLFLOW_S3_ENDPOINT_URL || undefined;
     const cacheKey = endpoint ?? '';
     // Cache the pending client so that concurrent requests share one connection pool.
     let client = this.clients.get(cacheKey);

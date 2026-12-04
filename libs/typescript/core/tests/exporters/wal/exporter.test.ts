@@ -9,7 +9,6 @@ import {
   Span as OTelSpan,
 } from '@opentelemetry/sdk-trace-base';
 import { ProtobufTraceSerializer } from '@opentelemetry/otlp-transformer';
-import { getAwsConfigFingerprint } from '../../../src/exporters/wal/aws_config';
 import { MlflowWalSpanExporter } from '../../../src/exporters/wal/exporter';
 import * as ipc from '../../../src/exporters/wal/ipc';
 import { init, resetConfig } from '../../../src/core/config';
@@ -167,41 +166,7 @@ describe('wal/exporter', () => {
     expect((record.traceInfo as { trace_id: string }).trace_id).toBe('tr-abc');
     expect(typeof record.id).toBe('string');
     expect(record.id.length).toBeGreaterThan(0);
-    expect(record.awsConfigFingerprint).toBe(getAwsConfigFingerprint());
   });
-
-  it.each([
-    ['http://localhost:9000', 'http://localhost:9000'],
-    [undefined, ''],
-  ])(
-    'records MLFLOW_S3_ENDPOINT_URL=%s of the exporting process',
-    async (endpointUrl, expected) => {
-      const originalEndpointUrl = process.env.MLFLOW_S3_ENDPOINT_URL;
-      if (endpointUrl === undefined) {
-        delete process.env.MLFLOW_S3_ENDPOINT_URL;
-      } else {
-        process.env.MLFLOW_S3_ENDPOINT_URL = endpointUrl;
-      }
-      try {
-        const submit = jest.fn<Promise<void>, [WalRecord]>().mockResolvedValue(undefined);
-        const exporter = new MlflowWalSpanExporter({ submit });
-        popTraceSpy.mockReturnValue(makeTrace('tr-s3-endpoint'));
-
-        const { callback, promise } = captureExportResult();
-        exporter.export([makeSpan({ traceId: 'otel-s3-endpoint', rootSpan: true })], callback);
-        await promise;
-        await exporter.forceFlush();
-
-        expect(submit.mock.calls[0][0].s3EndpointUrl).toBe(expected);
-      } finally {
-        if (originalEndpointUrl === undefined) {
-          delete process.env.MLFLOW_S3_ENDPOINT_URL;
-        } else {
-          process.env.MLFLOW_S3_ENDPOINT_URL = originalEndpointUrl;
-        }
-      }
-    },
-  );
 
   it('submits a record for a root span with a remote parent', async () => {
     const submit = jest.fn<Promise<void>, [WalRecord]>().mockResolvedValue(undefined);

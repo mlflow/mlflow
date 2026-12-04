@@ -7,9 +7,9 @@ await build({
   platform: 'node',
   format: 'esm',
   outfile: 'bundle/cli.js',
-  // Keep the S3 client out of the hook bundle: the WAL daemon bundles it, and
-  // synchronous exports load it from node_modules. Without node_modules, a
-  // synchronous export relies on span ingestion.
+  // Keep the S3 client out of the hook bundle: synchronous exports load it from
+  // node_modules. Without node_modules, a synchronous export relies on span
+  // ingestion, as background trace logging always does.
   external: ['node:*', '@aws-sdk/client-s3'],
   banner: {
     // Create a require function for CJS dependencies that use bare node specifiers

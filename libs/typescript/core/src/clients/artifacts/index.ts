@@ -1,4 +1,4 @@
-import { ArtifactsClient, UploadTraceDataOptions } from './base';
+import { ArtifactsClient } from './base';
 import { DatabricksArtifactsClient } from './databricks';
 import { MlflowArtifactsClient } from './mlflow';
 import { AuthProvider } from '../../auth';
@@ -83,12 +83,13 @@ export function getUnwritableTraceArtifactLocation(
 }
 
 /**
- * Return the trace's artifact location when it is an `s3:` URI that the SDK writes directly
- * with the client's AWS credentials (a tracking server started with `--no-serve-artifacts`, such
- * as SageMaker managed MLflow), or `undefined` otherwise.
+ * Return the trace's artifact location when it is an `s3:` URI (a tracking server started with
+ * `--no-serve-artifacts`, such as SageMaker managed MLflow), or `undefined` otherwise.
  *
- * Such servers may also reject OTLP span ingestion, while the client may lack S3 access, so the
- * span data is stored if either the upload or the ingestion succeeds.
+ * The synchronous exporter writes such a location directly with the client's AWS credentials.
+ * The server may also reject OTLP span ingestion, while the client may lack S3 access, so the
+ * span data is stored if either the upload or the ingestion succeeds. The WAL daemon does not
+ * write to S3 (see {@link formatNoSpanDataInBackgroundMessage}).
  */
 export function getS3TraceArtifactLocation(
   trackingUri: string,
@@ -116,6 +117,31 @@ export function formatNoSpanDataMessage(
       ? `the SDK cannot write trace data to the artifact location "${artifactLocation}" ` +
         '(it supports only local paths, mlflow-artifacts: URIs, and s3: URIs)'
       : `writing trace data to the artifact location "${artifactLocation}" failed (${uploadError})`;
+  return joinNoSpanDataMessage(traceId, artifactFailure, reason);
+}
+
+/**
+ * {@link formatNoSpanDataMessage} for a trace that the WAL daemon exports to an `s3:` artifact
+ * location.
+ *
+ * The daemon uploads for every process that shares its WAL directory, with the AWS
+ * configuration of whichever process started it. Its upload could reach another store or
+ * carry another process's credentials, so only the synchronous exporter, which runs in the
+ * process that created the trace, writes to S3.
+ */
+export function formatNoSpanDataInBackgroundMessage(
+  traceId: string,
+  artifactLocation: string,
+  reason: string,
+): string {
+  const artifactFailure =
+    'background trace logging does not write trace data to the artifact location ' +
+    `"${artifactLocation}" (set MLFLOW_ENABLE_ASYNC_TRACE_LOGGING=false to write it with the ` +
+    'synchronous export)';
+  return joinNoSpanDataMessage(traceId, artifactFailure, reason);
+}
+
+function joinNoSpanDataMessage(traceId: string, artifactFailure: string, reason: string): string {
   return `Trace ${traceId} has no span data: ${artifactFailure}, and ${reason}.`;
 }
 
@@ -136,23 +162,4 @@ export function describeSpanIngestionFailure(
     : 'the spans were not sent to the tracking server';
 }
 
-/**
- * Describe a `traces.json` upload failure for a trace whose spans the tracking server stored.
- * The TypeScript SDK reads spans only from the artifact location, so the WAL daemon records
- * the failure once in its log. The sync exporter stays quiet: a client without S3 access is the
- * normal case on servers that ingest spans.
- */
-export function formatTraceDataUploadFailureMessage(
-  traceId: string,
-  artifactLocation: string,
-  uploadError: string,
-): string {
-  return (
-    `Writing trace data for trace ${traceId} to the artifact location "${artifactLocation}" ` +
-    `failed (${uploadError}). The tracking server stored the spans, but the TypeScript SDK ` +
-    'reads spans from the artifact location, so getTrace and searchTraces cannot return the ' +
-    'spans of traces whose upload failed. Further upload failures are not reported.'
-  );
-}
-
-export { ArtifactsClient, UploadTraceDataOptions };
+export { ArtifactsClient };

@@ -5,7 +5,6 @@ import { getConfig, MLflowTracingConfig } from '../../core/config';
 import { InMemoryTraceManager } from '../../core/trace_manager';
 import { isRootSpan } from '../../core/utils';
 import { ipcRequestByteLength, MAX_REQUEST_BYTES, submitRecord } from './ipc';
-import { getAwsConfigFingerprint } from './aws_config';
 import { WalRecord } from './types';
 import { serializeSpansToOtlpBase64 } from '../otlp';
 
@@ -80,8 +79,6 @@ export class MlflowWalSpanExporter implements SpanExporter {
         nextAttemptAt: 0,
         createdAt: Date.now(),
         otlpSpans,
-        s3EndpointUrl: process.env.MLFLOW_S3_ENDPOINT_URL ?? '',
-        awsConfigFingerprint: getAwsConfigFingerprint(),
       };
 
       const fullSizeBytes = ipcRequestByteLength(record);

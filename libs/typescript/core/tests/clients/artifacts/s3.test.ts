@@ -172,41 +172,6 @@ describe('MlflowArtifactsClient with s3:// artifact locations', () => {
     expect(fake.destroyed).toHaveLength(1);
   });
 
-  it('prefers the endpoint of the upload options to MLFLOW_S3_ENDPOINT_URL', async () => {
-    process.env.MLFLOW_S3_ENDPOINT_URL = 'http://localhost:4566';
-    process.env.AWS_REGION = 'us-west-2';
-    const fake = makeFakeS3Module();
-    const client = new MlflowArtifactsClient({
-      host: 'http://localhost:5000',
-      authProvider,
-      s3: new S3ArtifactStore(() => Promise.resolve(fake.module)),
-    });
-    const traceInfo = traceInfoWithLocation(s3Location);
-
-    await client.uploadTraceData(traceInfo, new TraceData([]), {
-      s3EndpointUrl: 'http://localhost:9000',
-    });
-    // An empty string is the default AWS endpoint, not the variable of this process.
-    await client.uploadTraceData(traceInfo, new TraceData([]), { s3EndpointUrl: '' });
-    await client.uploadTraceData(traceInfo, new TraceData([]));
-
-    expect(fake.clientConfigs).toEqual([
-      {
-        followRegionRedirects: true,
-        endpoint: 'http://localhost:9000',
-        forcePathStyle: true,
-        region: 'us-west-2',
-      },
-      { followRegionRedirects: true, region: 'us-west-2' },
-      {
-        followRegionRedirects: true,
-        endpoint: 'http://localhost:4566',
-        forcePathStyle: true,
-        region: 'us-west-2',
-      },
-    ]);
-  });
-
   it('keeps the region that the AWS SDK resolves for a custom endpoint', async () => {
     process.env.MLFLOW_S3_ENDPOINT_URL = 'http://localhost:4566';
     process.env.AWS_REGION = 'eu-west-1';

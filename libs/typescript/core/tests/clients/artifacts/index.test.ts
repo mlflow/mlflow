@@ -1,4 +1,5 @@
 import {
+  formatNoSpanDataInBackgroundMessage,
   formatNoSpanDataMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
@@ -99,6 +100,16 @@ describe('formatNoSpanDataMessage', () => {
     ).toBe(
       'Trace tr-1 has no span data: writing trace data to the artifact location "s3://b/p" ' +
         'failed (AccessDenied: no), and the spans were not sent.',
+    );
+  });
+});
+
+describe('formatNoSpanDataInBackgroundMessage', () => {
+  it('names background trace logging and the setting that turns it off', () => {
+    expect(formatNoSpanDataInBackgroundMessage('tr-1', 's3://b/p', 'the spans were not sent')).toBe(
+      'Trace tr-1 has no span data: background trace logging does not write trace data to the ' +
+        'artifact location "s3://b/p" (set MLFLOW_ENABLE_ASYNC_TRACE_LOGGING=false to write it ' +
+        'with the synchronous export), and the spans were not sent.',
     );
   });
 });

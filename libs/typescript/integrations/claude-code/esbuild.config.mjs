@@ -34,11 +34,11 @@ chmodSync('bundle/daemon.cjs', 0o755);
 // as a sibling copy above, inside this plugin) and must be loaded from
 // the installed files on disk, not inlined into the hook bundle.
 //
-// `@aws-sdk/client-s3` stays external too, to keep the hook bundle small:
-// the daemon bundle includes it for `s3://` artifact locations. Synchronous
-// exports load it from node_modules, so installs without node_modules (e.g.
-// the plugin cache) can only write `traces.json` through the daemon; the
-// sync exporter then relies on span ingestion.
+// `@aws-sdk/client-s3` stays external too, to keep the hook bundle small.
+// Synchronous exports load it from node_modules, so installs without
+// node_modules (e.g. the plugin cache) cannot write `traces.json` to `s3://`
+// artifact locations and rely on span ingestion, as background trace logging
+// always does.
 const external = [
   'node:*',
   '@mlflow/core/package.json',

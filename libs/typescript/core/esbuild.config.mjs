@@ -23,7 +23,9 @@ await build({
   platform: 'node',
   format: 'cjs',
   outfile,
-  external: ['node:*'],
+  // The daemon never writes to S3 (see `performUpload`), so keep the optional S3 client out
+  // of the bundle.
+  external: ['node:*', '@aws-sdk/client-s3'],
   banner: { js: '#!/usr/bin/env node' },
 });
 
