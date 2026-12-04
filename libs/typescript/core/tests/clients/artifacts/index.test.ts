@@ -1,5 +1,7 @@
 import {
+  areSpansInTrackingStore,
   formatNoSpanDataMessage,
+  formatSpansNotStoredMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
 } from '../../../src/clients/artifacts';
@@ -82,6 +84,32 @@ describe('getS3TraceArtifactLocation', () => {
         traceInfoWithLocation('s3://bucket/mlflow/1/traces/tr-1/artifacts'),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('areSpansInTrackingStore', () => {
+  function traceInfoWithSpansLocation(spansLocation?: string): TraceInfo {
+    return {
+      tags: spansLocation === undefined ? {} : { 'mlflow.trace.spansLocation': spansLocation },
+    } as unknown as TraceInfo;
+  }
+
+  it('is true when the tag is TRACKING_STORE', () => {
+    expect(areSpansInTrackingStore(traceInfoWithSpansLocation('TRACKING_STORE'))).toBe(true);
+  });
+
+  it.each(['ARTIFACT_REPO', 'ARCHIVE_REPO', undefined])('is false for %s', (spansLocation) => {
+    expect(areSpansInTrackingStore(traceInfoWithSpansLocation(spansLocation))).toBe(false);
+  });
+});
+
+describe('formatSpansNotStoredMessage', () => {
+  it('names the tag and the artifact location', () => {
+    expect(formatSpansNotStoredMessage('tr-1', 's3://b/p', 'the spans were not sent')).toBe(
+      "Spans of trace tr-1 were not stored: the tracking server keeps this trace's spans in " +
+        'the tracking store (mlflow.trace.spansLocation=TRACKING_STORE), so the SDK did not ' +
+        'write trace data to the artifact location "s3://b/p", and the spans were not sent.',
+    );
   });
 });
 

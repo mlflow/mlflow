@@ -489,6 +489,69 @@ describe('MlflowSpanExporter', () => {
         'the spans were not sent to the tracking server',
       );
     });
+
+    describe('and the server keeps the spans in the tracking store', () => {
+      beforeEach(() => {
+        client.createTrace.mockImplementation((info) =>
+          Promise.resolve({
+            ...info,
+            tags: {
+              'mlflow.artifactLocation': s3Location,
+              'mlflow.trace.spansLocation': 'TRACKING_STORE',
+            },
+          }),
+        );
+      });
+
+      it('skips the upload and succeeds once the spans are ingested', async () => {
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).not.toHaveBeenCalled();
+        expect(client.exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it('fails without uploading when the server does not accept the spans', async () => {
+        client.exportOtlpSpans.mockRejectedValue(new MlflowHttpError(403, 'Forbidden', ''));
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const message = (errorSpy.mock.calls[0][1] as Error).message;
+        expect(message).toContain('Spans of trace tr-abc were not stored');
+        expect(message).toContain('mlflow.trace.spansLocation=TRACKING_STORE');
+        expect(message).toContain(`"${s3Location}"`);
+        expect(message).toContain('the tracking server did not accept the spans');
+      });
+    });
+
+    // As in Python, only TRACKING_STORE turns the artifact write off.
+    it.each(['ARTIFACT_REPO', 'ARCHIVE_REPO'])(
+      'still uploads when the spans location is %s',
+      async (spansLocation) => {
+        client.createTrace.mockImplementation((info) =>
+          Promise.resolve({
+            ...info,
+            tags: {
+              'mlflow.artifactLocation': s3Location,
+              'mlflow.trace.spansLocation': spansLocation,
+            },
+          }),
+        );
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+        expect(client.exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(errorSpy).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it.each(['mlflow-artifacts:/1/traces/tr-abc/artifacts', '/tmp/mlruns/1/traces/tr-abc/artifacts'])(

@@ -82,6 +82,10 @@ also reads `AWS_DEFAULT_REGION`, as boto3 does. Set `MLFLOW_S3_ENDPOINT_URL` to 
 storage such as MinIO; without a configured region, requests to that endpoint are signed for `us-east-1`.
 The other `MLFLOW_S3_*` options of the Python SDK are not supported.
 
+If the tracking server already keeps spans of the trace in its database (the trace's
+`mlflow.trace.spansLocation` tag is `TRACKING_STORE`), the SDK sends the spans to the server only and
+does not write `traces.json`, as in the Python SDK.
+
 Deleting a trace removes it from the tracking server but leaves `traces.json` in the bucket. If trace data
 must not outlive the trace, delete the object as well or set an S3 lifecycle rule on the bucket.
 
