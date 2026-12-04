@@ -513,6 +513,17 @@ has_explicit_persist_credentials(step) if {
 	step["with"]["persist-credentials"] == true
 }
 
+deny_checkout_full_history contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/checkout@")
+	step["with"]["fetch-depth"] in {0, "0"}
+	msg := sprintf(
+		"'fetch-depth: 0' at %s is slow. Use a bounded depth (e.g., fetch-depth: 100).",
+		[entry.location],
+	)
+}
+
 deny_upload_artifact_without_retention contains msg if {
 	some entry in step_entries(input)
 	step := entry.step
