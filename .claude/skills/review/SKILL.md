@@ -120,6 +120,8 @@ Run each check through its planned entry point. Record the input and the observe
 (the returned value or visible state), then compare it with the expected result. Group checks
 that share setup and use fresh data when an earlier check could affect the result.
 Install missing dependencies as needed (e.g., `uv run --with pyspark python check.py`).
+The binary tools from `bin/install.py` (e.g., `conftest`, `regal`, `buf`) are installed in
+`$trusted_checkout/bin`.
 
 - Exercise HTTP endpoints against a running server and UI flows in the browser. Mock external
   providers. Check visual changes in both light and dark themes. Logic-only changes need one theme.
