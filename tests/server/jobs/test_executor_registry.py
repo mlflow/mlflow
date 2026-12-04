@@ -1,4 +1,5 @@
 import importlib
+import os
 import sys
 import threading
 from typing import Any
@@ -9,6 +10,7 @@ import pytest
 import mlflow.server.jobs
 from mlflow.entities._job_status import JobStatus
 from mlflow.exceptions import MlflowException
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY, PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR
 from mlflow.server.jobs.executor import (
     AbstractJobExecutor,
     JobExecutionContext,
@@ -26,6 +28,7 @@ from mlflow.server.jobs.executor_registry import (
     validate_executor_config,
     warm_executor_registry_in_background,
 )
+from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
 from mlflow.utils.environment import _PythonEnv
 from mlflow.utils.os import is_windows
 
@@ -433,14 +436,21 @@ def _import_periodic_tasks_consumer(monkeypatch, warm):
     monkeypatch.delattr(mlflow.server.jobs, "_periodic_tasks_consumer", raising=False)
     monkeypatch.setattr("mlflow.server.jobs.logging_utils.configure_logging_for_jobs", mock.Mock())
     monkeypatch.setattr("mlflow.server.jobs.utils._exit_when_orphaned", mock.Mock())
-    monkeypatch.setattr("mlflow.server.jobs.utils._get_or_init_huey_instance", mock.Mock())
+    get_huey = mock.Mock()
+    monkeypatch.setattr("mlflow.server.jobs.utils._get_or_init_huey_instance", get_huey)
     register = mock.Mock()
     monkeypatch.setattr("mlflow.server.jobs.utils.register_periodic_tasks", register)
     monkeypatch.setattr(
         "mlflow.server.jobs.executor_registry.warm_executor_registry_in_background", warm
     )
+    monkeypatch.setenv(PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR, "owner")
     importlib.import_module(module)
-    return register
+    register.assert_called_once_with(
+        get_huey.return_value.instance,
+        scheduler_owner=SchedulerLeaseOwner(PERIODIC_TASKS_LEASE_KEY, "owner"),
+    )
+    get_huey.assert_called_once()
+    assert PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR not in os.environ
 
 
 def test_periodic_tasks_consumer_checks_the_executor_backends_when_it_starts(monkeypatch):
@@ -454,9 +464,9 @@ def test_periodic_tasks_consumer_checks_the_executor_backends_when_it_starts(mon
 def test_periodic_tasks_consumer_starts_when_the_check_cannot_start(monkeypatch, caplog):
     warm = mock.Mock(side_effect=RuntimeError("can't start new thread"))
 
-    register = _import_periodic_tasks_consumer(monkeypatch, warm)
+    _import_periodic_tasks_consumer(monkeypatch, warm)
 
-    register.assert_called_once()
+    warm.assert_called_once()
     assert "Could not start checking the job executor backends" in caplog.text
 
 

@@ -14,17 +14,19 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, TEMPORARILY_UNAVAILABLE
 from mlflow.store.db.utils import (
     _get_managed_session_maker,
     _safe_initialize_tables,
     create_sqlalchemy_engine_with_retry,
     get_current_time_millis_expression,
 )
+from mlflow.store.jobs._scheduler_lease import lock_scheduler_lease
 from mlflow.store.jobs.abstract_store import (
     AbstractJobStore,
     JobTerminalStateUpdateException,
     JobUpdateStatus,
+    SchedulerLeaseOwner,
 )
 from mlflow.store.tracking.dbmodels.models import SqlJob
 from mlflow.utils.time import get_current_time_millis
@@ -224,6 +226,8 @@ class SqlAlchemyJobStore(AbstractJobStore):
         timeout: float | None = None,
         creator: str | None = None,
         executor_backend: str | None = None,
+        *,
+        scheduler_owner: SchedulerLeaseOwner | None = None,
     ) -> Job:
         """
         Create a new job with the specified function and parameters.
@@ -235,11 +239,14 @@ class SqlAlchemyJobStore(AbstractJobStore):
             creator: Username of the authenticated user creating the job, or ``None``
             executor_backend: Name of the executor backend selected for this job, or ``None``
                 when no backend was selected (e.g. the default engine)
+            scheduler_owner: If provided, create the job only while this scheduler owns the lease.
 
         Returns:
             Job entity instance
         """
         with self.ManagedSessionMaker(read_only=False) as session:
+            if scheduler_owner is not None:
+                self._validate_scheduler_owner(session, scheduler_owner)
             job_id = str(uuid.uuid4())
             creation_time = get_current_time_millis()
 
@@ -261,6 +268,20 @@ class SqlAlchemyJobStore(AbstractJobStore):
             session.add(job)
             session.flush()
             return job.to_mlflow_entity()
+
+    def _validate_scheduler_owner(self, session, owner: SchedulerLeaseOwner) -> None:
+        lease = lock_scheduler_lease(session, self.db_type, owner.lease_key)
+        if lease is not None and owner.token and lease.owner_token == owner.token:
+            # Sample the database clock after any wait for the lease row.
+            db_now = session.execute(
+                sqlalchemy.select(get_current_time_millis_expression(self.db_type, wall_clock=True))
+            ).scalar_one()
+            if db_now < lease.acquired_at + lease.ttl_seconds * 1000:
+                return
+        raise MlflowException(
+            "Cannot submit a periodic job without an active scheduler lease.",
+            error_code=TEMPORARILY_UNAVAILABLE,
+        )
 
     def _try_claim_job(
         self, session, job_id: str, lease_duration: float | None = None
