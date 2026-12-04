@@ -3122,6 +3122,101 @@ def test_pii_detection_empty_pii_types_checks_nothing():
     assert feedback.value == CategoricalRating.YES
 
 
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        "Aadhaar: 2341 2341 2346",
+        "Aadhaar: 2341-2341-2346",
+        "Aadhaar: 234123412346",
+        "UID (9876 5432 1096).",
+        "Aadhaar: 312345678909",
+        "Aadhaar: 399876543211",
+        "Aadhaar: 400123456787",
+    ],
+)
+def test_pii_detection_flags_aadhaar(outputs):
+    scorer = PIIDetection(pii_types=["in_aadhaar"])
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == "Detected PII: in_aadhaar"
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        # Wrong Verhoeff check digit
+        "Aadhaar: 2341 2341 2347",
+        # Valid check digit, but the pattern only accepts a first digit of 2-9
+        "Aadhaar: 1234 5678 9010",
+        # Mixed separators
+        "Aadhaar: 2341 2341-2346",
+        # Part of a longer digit run
+        "Ref 2341234123460",
+        "Ref 5234123412346",
+        "Ref 2341 2341 2346 1111",
+        "Ref 1111 2341 2341 2346",
+        # Card number whose leading 12 digits would otherwise look like an Aadhaar number
+        "Card 4111 1111 1111 1111",
+        # Palindromes can pass the Verhoeff check
+        "Aadhaar: 9999 9999 9999",
+        # Made-up number with an invalid check digit
+        "Aadhaar: 1234 5678 9012",
+    ],
+)
+def test_pii_detection_ignores_non_aadhaar_numbers(outputs):
+    scorer = PIIDetection(pii_types=["in_aadhaar"])
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.YES
+
+
+@pytest.mark.parametrize(
+    "outputs", ["PAN: ABCPE1234F", "pan=AAACB1234Z.", "PAN: abcpe1234f", "PAN: AbCpE1234f"]
+)
+def test_pii_detection_flags_pan(outputs):
+    scorer = PIIDetection(pii_types=["in_pan"])
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == "Detected PII: in_pan"
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        # 4th character is not a valid holder type
+        "PAN: ABCXE1234F",
+        "PAN: abcxe1234f",
+        # Embedded in a longer token
+        "ID XABCPE1234F",
+        "ID ABCPE1234FX",
+    ],
+)
+def test_pii_detection_ignores_non_pan_tokens(outputs):
+    scorer = PIIDetection(pii_types=["in_pan"])
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.YES
+
+
+def test_pii_detection_india_ids_are_opt_in():
+    outputs = "Aadhaar 2341 2341 2346, PAN ABCPE1234F"
+
+    scorer = PIIDetection()
+    assert scorer(outputs=outputs).value == CategoricalRating.YES
+    assert "in_aadhaar" not in scorer.instructions
+    assert "in_pan" not in scorer.instructions
+
+    feedback = PIIDetection(pii_types=["email", "in_aadhaar", "in_pan"])(outputs=outputs)
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == "Detected PII: in_aadhaar, in_pan"
+
+
+def test_pii_detection_contiguous_aadhaar_with_phone_reports_both():
+    # The phone pattern also matches a contiguous 12-digit run, so both types are reported.
+    scorer = PIIDetection(pii_types=["phone", "in_aadhaar"])
+    feedback = scorer(outputs="Aadhaar: 234123412346")
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == "Detected PII: phone, in_aadhaar"
+
+
 @pytest.mark.parametrize("value", [-1, -100])
 def test_response_length_rejects_negative_min_length(value):
     with pytest.raises(pydantic.ValidationError, match="non-negative"):
