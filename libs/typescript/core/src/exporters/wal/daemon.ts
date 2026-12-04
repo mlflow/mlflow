@@ -9,10 +9,7 @@ import { createServer, Server, Socket } from 'node:net';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
-  describeSpanIngestionFailure,
-  formatNoSpanDataInBackgroundMessage,
   formatNoSpanDataMessage,
-  getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
 } from '../../clients/artifacts';
 import { MlflowClient } from '../../clients/client';
@@ -359,72 +356,40 @@ const spanIngestionUnsupportedUris = new Set<string>();
  * Perform the create-trace + upload-trace-data sequence, then send
  * the captured OTLP spans to the tracking-store DB.
  *
- * When the SDK cannot write to the trace's artifact location (e.g. `gs://` on a
+ * When the SDK cannot write to the trace's artifact location (e.g. `s3://` on a
  * server started with `--no-serve-artifacts`), skip the upload: the tracking
  * store then holds the only copy of the spans, so the record succeeds only if
  * the server accepts them.
- *
- * The same holds for `s3://` locations, which only the synchronous exporter
- * writes. The daemon uploads for every process that shares its WAL directory,
- * with the AWS configuration of whichever process started it, so its upload
- * could reach another store or carry another process's credentials.
  */
 async function performUpload(client: MlflowClient, record: WalRecord): Promise<void> {
   const traceInfo = TraceInfo.fromJson(record.traceInfo as unknown as SerializedTraceInfo);
   const traceData = TraceData.fromJson(record.traceData as SerializedTraceData);
   const resolvedInfo = await client.createTrace(traceInfo);
-  const { traceId } = resolvedInfo;
   const unwritableLocation = getUnwritableTraceArtifactLocation(record.trackingUri, resolvedInfo);
   if (unwritableLocation !== undefined) {
-    await sendSpansWithoutArtifact(client, record, (reason) =>
-      formatNoSpanDataMessage(traceId, unwritableLocation, reason),
-    );
-    return;
-  }
-  const s3Location = getS3TraceArtifactLocation(record.trackingUri, resolvedInfo);
-  if (s3Location !== undefined) {
-    await sendSpansWithoutArtifact(client, record, (reason) =>
-      formatNoSpanDataInBackgroundMessage(traceId, s3Location, reason),
-    );
-    return;
+    let reason: string;
+    try {
+      // Drop logs that say the spans remain in the artifact; the error below replaces them.
+      if (await trySendOtlpSpans(client, record, () => {})) {
+        return;
+      }
+      reason = spanIngestionUnsupportedUris.has(record.trackingUri)
+        ? 'the tracking server does not support span ingestion'
+        : 'the spans were not sent to the tracking server';
+    } catch (err) {
+      // Let uploadOne refresh the credentials and retry.
+      if (isAuthRefreshableError(err)) {
+        throw err;
+      }
+      if (isSpanIngestionUnsupportedError(err)) {
+        spanIngestionUnsupportedUris.add(record.trackingUri);
+      }
+      reason = `the tracking server did not accept the spans: ${formatError(err)}`;
+    }
+    throw new Error(formatNoSpanDataMessage(resolvedInfo.traceId, unwritableLocation, reason));
   }
   await client.uploadTraceData(resolvedInfo, traceData);
   await sendOtlpSpans(client, record);
-}
-
-/**
- * Send the record's spans to the tracking store when no `traces.json` holds them. When the
- * server does not store them either, reject with `formatMessage(reason)`, where `reason`
- * says why the tracking store does not hold the spans.
- */
-async function sendSpansWithoutArtifact(
-  client: MlflowClient,
-  record: WalRecord,
-  formatMessage: (reason: string) => string,
-): Promise<void> {
-  let reason: string;
-  try {
-    // Drop logs that say the spans remain in the artifact; the error below replaces them.
-    if (await trySendOtlpSpans(client, record, () => {})) {
-      return;
-    }
-    reason = describeSpanIngestionFailure({
-      unsupported: spanIngestionUnsupportedUris.has(record.trackingUri),
-    });
-  } catch (err) {
-    reason = describeSpanIngestionFailure({ error: formatError(err) });
-    // Let uploadOne refresh the credentials and retry. Keep the HTTP status it checks, and
-    // say why no `traces.json` holds the spans, so that a retry that fails again reports it.
-    if (err instanceof MlflowHttpError && isAuthRefreshableError(err)) {
-      const authError = new MlflowHttpError(err.status, err.statusText, err.body);
-      authError.message = formatMessage(reason);
-      throw authError;
-    }
-    if (isSpanIngestionUnsupportedError(err)) {
-      spanIngestionUnsupportedUris.add(record.trackingUri);
-    }
-  }
-  throw new Error(formatMessage(reason));
 }
 
 /**

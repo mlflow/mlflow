@@ -422,12 +422,12 @@ describe('wal/daemon', () => {
     });
 
     describe('when the SDK cannot write to the artifact location', () => {
-      const gcsLocation = 'gs://bucket/mlflow/0/traces/tr-1/artifacts';
+      const s3Location = 's3://bucket/mlflow/0/traces/tr-1/artifacts';
       const createTrace = () =>
         jest
           .fn()
           .mockImplementation((info: TraceInfo) =>
-            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': gcsLocation } }),
+            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': s3Location } }),
           );
 
       it('skips the upload and tombstones the record once the spans are ingested', async () => {
@@ -437,7 +437,7 @@ describe('wal/daemon', () => {
 
         await uploadOne(
           makeRecord({
-            id: 'row-gcs-ok',
+            id: 'row-s3-ok',
             otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
           }),
           client,
@@ -456,7 +456,7 @@ describe('wal/daemon', () => {
 
         await uploadOne(
           makeRecord({
-            id: 'row-gcs-fail',
+            id: 'row-s3-fail',
             otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
           }),
           client,
@@ -469,7 +469,7 @@ describe('wal/daemon', () => {
         expect(pending[0].attempts).toBe(1);
         const logContents = readFileSync(getDaemonLogPath(), 'utf8');
         expect(logContents).toContain('has no span data');
-        expect(logContents).toContain(`"${gcsLocation}"`);
+        expect(logContents).toContain(`"${s3Location}"`);
         expect(logContents).toContain('the tracking server did not accept the spans');
       });
 
@@ -489,7 +489,7 @@ describe('wal/daemon', () => {
         const factory = jest.fn(() => fresh);
 
         const record = makeRecord({
-          id: 'row-gcs-auth',
+          id: 'row-s3-auth',
           otlpSpans: Buffer.from([0x0a, 0x01]).toString('base64'),
         });
         await uploadOne(record, stale, new BatchingWriter(), factory);
@@ -503,124 +503,13 @@ describe('wal/daemon', () => {
         const uploadTraceData = jest.fn();
         const client = makeClient({ createTrace: createTrace(), uploadTraceData });
 
-        await uploadOne(makeRecord({ id: 'row-gcs-no-spans' }), client, new BatchingWriter());
+        await uploadOne(makeRecord({ id: 'row-s3-no-spans' }), client, new BatchingWriter());
 
         expect(uploadTraceData).not.toHaveBeenCalled();
         expect(await readPending()).toHaveLength(1);
         expect(readFileSync(getDaemonLogPath(), 'utf8')).toContain(
           'the spans were not sent to the tracking server',
         );
-      });
-    });
-
-    describe('when the artifact location is an s3:// URI', () => {
-      const s3Location = 's3://bucket/mlflow/0/traces/tr-1/artifacts';
-      const notWritten = `background trace logging does not write trace data to the artifact location "${s3Location}"`;
-      const createTrace = () =>
-        jest
-          .fn()
-          .mockImplementation((info: TraceInfo) =>
-            Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': s3Location } }),
-          );
-      const otlpSpans = Buffer.from([0x0a, 0x01]).toString('base64');
-
-      it('does not write to S3 and tombstones the record once the spans are ingested', async () => {
-        const uploadTraceData = jest.fn();
-        const exportOtlpSpans = jest.fn().mockResolvedValue(undefined);
-        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
-
-        await uploadOne(makeRecord({ id: 'row-s3-ok', otlpSpans }), client, new BatchingWriter());
-
-        expect(uploadTraceData).not.toHaveBeenCalled();
-        expect(exportOtlpSpans).toHaveBeenCalledTimes(1);
-        expect(await readPending()).toHaveLength(0);
-        // The daemon says nothing about the location when the tracking store holds the spans.
-        expect(readFileSync(getDaemonLogPath(), 'utf8')).not.toContain(s3Location);
-      });
-
-      it('schedules a retry that names background logging when the server does not accept the spans', async () => {
-        const uploadTraceData = jest.fn();
-        const exportOtlpSpans = jest.fn().mockRejectedValue(new Error('connection reset'));
-        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
-
-        await uploadOne(makeRecord({ id: 'row-s3-fail', otlpSpans }), client, new BatchingWriter());
-
-        expect(uploadTraceData).not.toHaveBeenCalled();
-        const pending = await readPending();
-        expect(pending).toHaveLength(1);
-        expect(pending[0].attempts).toBe(1);
-        const logContents = readFileSync(getDaemonLogPath(), 'utf8');
-        expect(logContents).toContain('has no span data');
-        expect(logContents).toContain(notWritten);
-        expect(logContents).toContain('MLFLOW_ENABLE_ASYNC_TRACE_LOGGING=false');
-        expect(logContents).toContain('the tracking server did not accept the spans');
-      });
-
-      it('refreshes credentials when span ingestion returns an auth error', async () => {
-        const uploadTraceData = jest.fn();
-        const stale = makeClient({
-          createTrace: createTrace(),
-          uploadTraceData,
-          exportOtlpSpans: jest
-            .fn()
-            .mockRejectedValue(new MlflowHttpError(401, 'Unauthorized', '')),
-        });
-        const freshExportOtlpSpans = jest.fn().mockResolvedValue(undefined);
-        const fresh = makeClient({
-          createTrace: createTrace(),
-          uploadTraceData,
-          exportOtlpSpans: freshExportOtlpSpans,
-        });
-        const factory = jest.fn(() => fresh);
-
-        const record = makeRecord({ id: 'row-s3-auth', otlpSpans });
-        await uploadOne(record, stale, new BatchingWriter(), factory);
-
-        expect(factory).toHaveBeenCalledWith(record.trackingUri);
-        expect(uploadTraceData).not.toHaveBeenCalled();
-        expect(freshExportOtlpSpans).toHaveBeenCalledTimes(1);
-        expect(await readPending()).toHaveLength(0);
-      });
-
-      it('names background logging when the server keeps rejecting span ingestion with HTTP 403', async () => {
-        const uploadTraceData = jest.fn();
-        const exportOtlpSpans = jest
-          .fn()
-          .mockRejectedValue(new MlflowHttpError(403, 'Forbidden', ''));
-        const client = makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans });
-        const factory = jest.fn(() =>
-          makeClient({ createTrace: createTrace(), uploadTraceData, exportOtlpSpans }),
-        );
-
-        await uploadOne(
-          makeRecord({ id: 'row-s3-forbidden', otlpSpans }),
-          client,
-          new BatchingWriter(),
-          factory,
-        );
-
-        expect(factory).toHaveBeenCalledTimes(1);
-        expect(uploadTraceData).not.toHaveBeenCalled();
-        expect(await readPending()).toHaveLength(1);
-        const retryLog = readFileSync(getDaemonLogPath(), 'utf8')
-          .split('\n')
-          .find((line) => line.includes('Retry record row-s3-forbidden'));
-        expect(retryLog).toContain(notWritten);
-        expect(retryLog).toContain('the tracking server did not accept the spans: ');
-        expect(retryLog).toContain('HTTP 403');
-      });
-
-      it('schedules a retry when the record has no spans to send', async () => {
-        const uploadTraceData = jest.fn();
-        const client = makeClient({ createTrace: createTrace(), uploadTraceData });
-
-        await uploadOne(makeRecord({ id: 'row-s3-no-spans' }), client, new BatchingWriter());
-
-        expect(uploadTraceData).not.toHaveBeenCalled();
-        expect(await readPending()).toHaveLength(1);
-        const logContents = readFileSync(getDaemonLogPath(), 'utf8');
-        expect(logContents).toContain(notWritten);
-        expect(logContents).toContain('the spans were not sent to the tracking server');
       });
     });
 

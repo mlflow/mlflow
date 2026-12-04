@@ -1,5 +1,4 @@
 import {
-  formatNoSpanDataInBackgroundMessage,
   formatNoSpanDataMessage,
   getS3TraceArtifactLocation,
   getUnwritableTraceArtifactLocation,
@@ -16,6 +15,8 @@ describe('getUnwritableTraceArtifactLocation', () => {
   it.each([
     'gs://bucket/mlflow/1/traces/tr-1/artifacts',
     'wasbs://container@account.blob.core.windows.net/1/traces/tr-1/artifacts',
+    // Only the synchronous exporter writes s3:// locations, and it checks for them first.
+    's3://bucket/mlflow/1/traces/tr-1/artifacts',
   ])('returns %s for a non-Databricks tracking URI', (location) => {
     expect(
       getUnwritableTraceArtifactLocation('http://localhost:5000', traceInfoWithLocation(location)),
@@ -23,7 +24,6 @@ describe('getUnwritableTraceArtifactLocation', () => {
   });
 
   it.each([
-    's3://bucket/mlflow/1/traces/tr-1/artifacts',
     'mlflow-artifacts:/1/traces/tr-1/artifacts',
     'mlflow-artifacts://host:5000/1/traces/tr-1/artifacts',
     '/tmp/mlruns/1/traces/tr-1/artifacts',
@@ -89,7 +89,8 @@ describe('formatNoSpanDataMessage', () => {
   it('names the unsupported location', () => {
     expect(formatNoSpanDataMessage('tr-1', 'gs://b/p', 'the spans were not sent')).toBe(
       'Trace tr-1 has no span data: the SDK cannot write trace data to the artifact location ' +
-        '"gs://b/p" (it supports only local paths, mlflow-artifacts: URIs, and s3: URIs), ' +
+        '"gs://b/p" (it supports only local paths and mlflow-artifacts: URIs, and s3: URIs ' +
+        'when background trace logging is off), ' +
         'and the spans were not sent.',
     );
   });
@@ -100,16 +101,6 @@ describe('formatNoSpanDataMessage', () => {
     ).toBe(
       'Trace tr-1 has no span data: writing trace data to the artifact location "s3://b/p" ' +
         'failed (AccessDenied: no), and the spans were not sent.',
-    );
-  });
-});
-
-describe('formatNoSpanDataInBackgroundMessage', () => {
-  it('names background trace logging and the setting that turns it off', () => {
-    expect(formatNoSpanDataInBackgroundMessage('tr-1', 's3://b/p', 'the spans were not sent')).toBe(
-      'Trace tr-1 has no span data: background trace logging does not write trace data to the ' +
-        'artifact location "s3://b/p" (set MLFLOW_ENABLE_ASYNC_TRACE_LOGGING=false to write it ' +
-        'with the synchronous export), and the spans were not sent.',
     );
   });
 });

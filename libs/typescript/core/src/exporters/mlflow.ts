@@ -246,14 +246,15 @@ export class MlflowSpanExporter implements SpanExporter {
     try {
       // Step 1: Create trace metadata in backend
       const traceInfo = await this._client.createTrace(trace.info);
-      const unwritableLocation = getUnwritableTraceArtifactLocation(this._trackingUri, traceInfo);
-      if (unwritableLocation !== undefined) {
-        await this.exportSpansWithoutArtifact(traceInfo, trace, unwritableLocation);
-        return;
-      }
+      // Check for S3 first: getUnwritableTraceArtifactLocation returns `s3:` locations too.
       const s3Location = getS3TraceArtifactLocation(this._trackingUri, traceInfo);
       if (s3Location !== undefined) {
         await this.exportWithS3Artifact(traceInfo, trace, s3Location);
+        return;
+      }
+      const unwritableLocation = getUnwritableTraceArtifactLocation(this._trackingUri, traceInfo);
+      if (unwritableLocation !== undefined) {
+        await this.exportSpansWithoutArtifact(traceInfo, trace, unwritableLocation);
         return;
       }
       const [upload] = await Promise.allSettled([
