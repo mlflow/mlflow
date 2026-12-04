@@ -182,6 +182,12 @@ def test_import_reuses_endpoint_only_by_id(store):
         ({"member_skills": [{**MEMBER, "name": 123}]}, "name must be a string"),
         ({"member_skills": [{**MEMBER, "subpath": "../escape"}]}, "Subpath .* is invalid"),
         ({"member_skills": [{**MEMBER, "digest": "invalid"}]}, "digest must be"),
+        ({"member_skills": [{**MEMBER, "digest": "A" * 64}]}, "digest must be"),
+        ({"member_skills": [{**MEMBER, "digest": 1}]}, "digest must be"),
+        (
+            {"member_skills": [{**MEMBER, "subpath": "/".join(["a" * 200] * 11)}]},
+            "at most 2048 characters",
+        ),
         (
             {"member_skills": [{**MEMBER, "keywords": ["ignored"]}]},
             "Invalid member Skill definition",

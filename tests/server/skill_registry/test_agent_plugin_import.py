@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import tarfile
 from threading import Thread
 from unittest import mock
@@ -113,6 +114,51 @@ def import_stored_package(request, client, artifact_root):
         )
 
     return register
+
+
+def test_import_with_store_exposing_only_public_method(import_stored_package, store, monkeypatch):
+    custom_store = mock.Mock(
+        spec_set=["import_agent_plugin"],
+        import_agent_plugin=mock.Mock(wraps=store.import_agent_plugin),
+    )
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: custom_store)
+    response = import_stored_package()
+    assert response.status_code == 200
+    custom_store.import_agent_plugin.assert_called_once()
+    assert response.json()["member_skill_versions"][0]["name"] == MEMBER["name"]
+    assert store.get_skill_version(MEMBER["name"], 1).digest is not None
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"name": ""}, "name"),
+        ({"subpath": ""}, "subpath is required"),
+        ({"subpath": "../escape"}, "Subpath .* is invalid"),
+        ({"subpath": "/".join(["a" * 200] * 11)}, "at most 2048 characters"),
+        ({"digest": "a" * 63}, "digest must be"),
+        ({"digest": "A" * 64}, "digest must be"),
+        ({"digest": "g" * 64}, "digest must be"),
+    ],
+)
+def test_invalid_members_are_rejected_before_custom_store(
+    client, store, monkeypatch, changes, message
+):
+    custom_store = mock.Mock(spec_set=["import_agent_plugin"])
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: custom_store)
+    response = client.post(
+        f"{PREFIX}/import",
+        json={
+            **METADATA,
+            "source": "https://example.com/plugin.git",
+            "member_skills": [MEMBER | changes],
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert re.search(message, response.json()["message"])
+    custom_store.import_agent_plugin.assert_not_called()
+    _assert_empty(store)
 
 
 @pytest.fixture
@@ -480,6 +526,87 @@ def test_existing_artifact_import_does_not_upload_or_claim_cleanup(
     assert version.source.subpath == "/".join(filter(None, [subpath, MEMBER["subpath"]]))
 
 
+@pytest.mark.parametrize("limit", ["bytes", "entries"])
+@pytest.mark.parametrize("workspace", [None, "team-a"])
+@pytest.mark.parametrize("path", ["external/package", f"agent-plugins/plugin/{'a' * 32}"])
+def test_existing_package_limits_apply_only_to_selected_subpath(
+    client, store, artifact_root, db_uri, monkeypatch, limit, workspace, path
+):
+    if workspace:
+        monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+        store = WorkspaceAwareSqlAlchemyStore(db_uri, artifact_root.as_uri())
+        monkeypatch.setattr(handlers, "_get_tracking_store", lambda: store)
+    scoped = f"workspaces/{workspace}/{path}" if workspace else path
+    base = artifact_root / scoped
+    subpath = "nested/plugin"
+    package = base / subpath
+    for relative, content in FILES.items():
+        target = package / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    (base / "unrelated.bin").write_bytes(b"x" * 4096)
+    if limit == "bytes":
+        monkeypatch.setattr(agent_plugin_import, "get_max_decompressed_size", lambda: 1024)
+    else:
+        monkeypatch.setattr(
+            agent_plugin_import, "MAX_ARCHIVE_ENTRIES", len(list(package.rglob("*")))
+        )
+    source = f"mlflow-artifacts:/{path}"
+    with (
+        WorkspaceContext(workspace or "default"),
+        mock.patch.object(
+            LocalArtifactRepository,
+            "download_artifacts",
+            autospec=True,
+            side_effect=LocalArtifactRepository.download_artifacts,
+        ) as download,
+    ):
+        response = client.post(
+            f"{PREFIX}/import", json=METADATA | {"source": source, "subpath": subpath}
+        )
+        assert response.status_code == 200
+        download.assert_called_once()
+        assert download.call_args.args[1] == f"{scoped}/{subpath}"
+        plugin = store.get_agent_plugin_version("plugin", "1.0.0")
+        skill = store.get_skill_version(MEMBER["name"], 1)
+    assert plugin.source.artifact_path == skill.source.artifact_path == source
+    assert plugin.source.subpath == subpath
+    assert skill.source.subpath == f"{subpath}/{MEMBER['subpath']}"
+    assert (base / "unrelated.bin").read_bytes() == b"x" * 4096
+
+
+@pytest.mark.parametrize("subpath", ["../outside", "/outside", "nested/../../outside"])
+def test_existing_package_subpath_cannot_escape_base(client, store, artifact_root, subpath):
+    with mock.patch.object(agent_plugin_import, "_download_existing_package") as download:
+        response = client.post(
+            f"{PREFIX}/import",
+            json=METADATA | {"source": "mlflow-artifacts:/external/package", "subpath": subpath},
+        )
+        download.assert_not_called()
+    assert response.status_code == 400
+    _assert_empty(store)
+
+
+def test_existing_package_subpath_cannot_traverse_link(client, store, artifact_root):
+    base = artifact_root / "external/package"
+    target = base / "actual"
+    target.mkdir(parents=True)
+    for relative, content in FILES.items():
+        file = target / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+    (base / "link").symlink_to(target, target_is_directory=True)
+    with mock.patch.object(LocalArtifactRepository, "download_artifacts") as download:
+        response = client.post(
+            f"{PREFIX}/import",
+            json=METADATA | {"source": "mlflow-artifacts:/external/package", "subpath": "link"},
+        )
+        download.assert_not_called()
+    assert response.status_code == 400
+    assert "symbolic link" in response.json()["message"]
+    _assert_empty(store)
+
+
 @pytest.mark.parametrize("organization", ["", "acme"])
 @pytest.mark.parametrize("subpath", [None, "nested/plugin"])
 def test_owned_package_references_preserve_upload_root(
@@ -735,20 +862,21 @@ def test_archive_size_limits(client, store, artifact_root, monkeypatch, kind):
 
 
 @pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("subpath", [None, "nested/plugin"])
 def test_existing_package_symlink_is_rejected_before_reading(
-    client, store, artifact_root, tmp_path, directory
+    client, store, artifact_root, tmp_path, directory, subpath
 ):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret").write_text("secret")
-    package = artifact_root / "external"
+    package = artifact_root / "external" / (subpath or "")
     for path, content in FILES.items():
         target = package / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
     link = package / "link"
     link.symlink_to(outside if directory else outside / "secret", target_is_directory=directory)
-    metadata = {**METADATA, "source": "mlflow-artifacts:/external"}
+    metadata = {**METADATA, "source": "mlflow-artifacts:/external", "subpath": subpath}
     with mock.patch.object(LocalArtifactRepository, "download_artifacts") as download:
         response = client.post(f"{PREFIX}/import", json=metadata)
         download.assert_not_called()

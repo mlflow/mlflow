@@ -69,7 +69,7 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
         path_version=None,
     )
     fields["plugin_json"] = manifest
-    fields["member_skills"] = validate_member_skills(store, fields["member_skills"])
+    fields["member_skills"] = validate_member_skills(fields["member_skills"])
     if content is not None:
         if any(fields.get(key) is not None for key in ("source", "source_type", "ref", "subpath")):
             raise MlflowException.invalid_parameter_value(
@@ -130,9 +130,10 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
         if path.split("/", 1)[0].lower() == AGENT_PLUGIN_UPLOAD_ROOT:
             validate_agent_plugin_upload_source(package.source)
         with tempfile.TemporaryDirectory(prefix="mlflow-plugin-reference-") as tmp:
-            tree = _download_existing_package(path, Path(tmp))
-            root = resolve_contained(tree, package.subpath)
-            _validate_package_tree(root, manifest, fields["member_skills"])
+            # Only fetch the selected package, retaining its base pointer for lifecycle cleanup.
+            selected_path = f"{path}/{package.subpath}" if package.subpath else path
+            tree = _download_existing_package(selected_path, Path(tmp))
+            _validate_package_tree(tree, manifest, fields["member_skills"])
     return store.import_agent_plugin(**fields)
 
 

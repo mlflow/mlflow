@@ -16,13 +16,17 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlSkill,
     SqlSkillVersion,
 )
+from mlflow.store.tracking.skill_registry.constants import (
+    SKILL_VERSION_DIGEST_LENGTH,
+    SKILL_VERSION_SOURCE_MAX_LENGTH,
+)
 from mlflow.store.tracking.skill_registry_search_text import build_skill_search_text
 from mlflow.utils.skill_uris import ParsedSkillUri, format_skill_uri
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.validation import _validate_skill_name
 
 
-def validate_member_skills(store, member_skills):
+def validate_member_skills(member_skills):
     if member_skills is None:
         return []
     if not isinstance(member_skills, list):
@@ -50,12 +54,26 @@ def validate_member_skills(store, member_skills):
         description = member.get("description")
         if description is not None and not isinstance(description, str):
             raise MlflowException.invalid_parameter_value("Member description must be a string.")
-        store._validate_skill_version_source(None, None, None, subpath, member.get("digest"))
+        if len(subpath) > SKILL_VERSION_SOURCE_MAX_LENGTH:
+            raise MlflowException.invalid_parameter_value(
+                "Skill version subpath must be a string of at most "
+                f"{SKILL_VERSION_SOURCE_MAX_LENGTH} characters."
+            )
+        digest = member.get("digest")
+        if digest is not None and (
+            not isinstance(digest, str)
+            or len(digest) != SKILL_VERSION_DIGEST_LENGTH
+            or any(character not in "0123456789abcdef" for character in digest)
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "Skill version digest must be a "
+                f"{SKILL_VERSION_DIGEST_LENGTH}-character lowercase hexadecimal string."
+            )
         result.append({
             "name": name,
             "subpath": subpath,
             "description": description,
-            "digest": member.get("digest"),
+            "digest": digest,
         })
     return result
 
@@ -77,7 +95,7 @@ def import_agent_plugin(
     status_reason=None,
     created_by=None,
 ):
-    definitions = validate_member_skills(store, member_skills)
+    definitions = validate_member_skills(member_skills)
     status = store._validate_skill_version_status(status)
     store._validate_agent_plugin_status_reason(status_reason)
     if status == "active" and status_reason is not None:
