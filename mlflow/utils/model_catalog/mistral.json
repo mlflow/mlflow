@@ -1054,7 +1054,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-30",
+      "last_updated_at": "2026-12-04"
     },
     "mistral-medium-3": {
       "mode": "chat",
@@ -1136,7 +1137,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-30",
+      "last_updated_at": "2026-12-04"
     },
     "mistral-medium-latest": {
       "mode": "chat",

@@ -14940,17 +14940,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 8.0,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8,
-            "output_per_million_tokens": 30.0
+            "input_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0,
+            "output_per_million_tokens": 45.0
           }
         ]
       },
@@ -14961,7 +14961,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-28"
+      "last_updated_at": "2026-12-04"
     },
     "global.openai.gpt-5.6-terra": {
       "mode": "chat",
@@ -24800,17 +24800,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.4,
-        "output_per_million_tokens": 22.0,
-        "cache_read_per_million_tokens": 0.44,
-        "cache_write_per_million_tokens": 5.5,
+        "input_per_million_tokens": 5.5,
+        "output_per_million_tokens": 33.0,
+        "cache_read_per_million_tokens": 0.55,
+        "cache_write_per_million_tokens": 6.875,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 8.8,
-            "cache_write_per_million_tokens": 11.0,
-            "cache_read_per_million_tokens": 0.88,
-            "output_per_million_tokens": 33.0
+            "input_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 13.75,
+            "cache_read_per_million_tokens": 1.1,
+            "output_per_million_tokens": 49.5
           }
         ]
       },
@@ -24821,7 +24821,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-28"
+      "last_updated_at": "2026-12-04"
     },
     "us.openai.gpt-5.6-terra": {
       "mode": "chat",
