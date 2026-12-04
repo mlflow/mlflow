@@ -40,6 +40,8 @@ interface IssueDetectionModalProps {
 
 const QUICK_SELECT_TRACE_COUNT = 50;
 const MIN_RECOMMENDED_TRACE_COUNT = 10;
+// The most traces `DetectIssues` takes in one request: `_MAX_DETECTION_TRACE_IDS` on the server.
+const MAX_TRACE_COUNT = 500;
 
 const MISSING_API_KEY_ERROR_FRAGMENT = 'No API key available';
 
@@ -101,6 +103,9 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
 
   const hasNoTraces = selectedTraceIds.length === 0 && availableTraceIds.length === 0;
   const showLowTraceWarning = selectedTraceIds.length > 0 && selectedTraceIds.length < MIN_RECOMMENDED_TRACE_COUNT;
+  // A selection made in the traces table arrives here uncapped, so it can exceed what the server
+  // takes. The run is blocked with the reason shown, instead of failing once it is submitted.
+  const exceedsMaxTraceCount = selectedTraceIds.length > MAX_TRACE_COUNT;
   const estimatedCost = estimateIssueDetectionCostUsd(selectedTraceIds.length);
 
   const {
@@ -128,6 +133,7 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
 
   const isFormValid =
     selectedTraceIds.length > 0 &&
+    !exceedsMaxTraceCount &&
     Boolean(
       selection && (selection.mode === 'endpoint' ? selection.endpointName : selection.provider && selection.model),
     );
@@ -200,6 +206,17 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
       backgroundColor: theme.colors.actionTertiaryBackgroundHover,
       borderColor: theme.colors.actionDefaultBorderHover,
     },
+  } as const;
+
+  const warningBoxCss = {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
+    padding: theme.spacing.sm,
+    backgroundColor: theme.colors.backgroundWarning,
+    border: `1px solid ${theme.colors.borderWarning}`,
+    borderRadius: theme.borders.borderRadiusMd,
   } as const;
 
   const renderMainView = () => (
@@ -306,20 +323,20 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
           closable={false}
         />
       )}
+      {exceedsMaxTraceCount && (
+        <div data-testid="too-many-traces-warning" css={warningBoxCss}>
+          <LightbulbIcon css={{ color: theme.colors.textValidationWarning, marginTop: 2 }} />
+          <Typography.Text>
+            <FormattedMessage
+              defaultMessage="You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue."
+              description="Warning shown when more traces are selected than one issue detection run accepts"
+              values={{ count: selectedTraceIds.length, max: MAX_TRACE_COUNT }}
+            />
+          </Typography.Text>
+        </div>
+      )}
       {showLowTraceWarning && (
-        <div
-          data-testid="low-trace-warning"
-          css={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: theme.spacing.sm,
-            marginTop: theme.spacing.md,
-            padding: theme.spacing.sm,
-            backgroundColor: theme.colors.backgroundWarning,
-            border: `1px solid ${theme.colors.borderWarning}`,
-            borderRadius: theme.borders.borderRadiusMd,
-          }}
-        >
+        <div data-testid="low-trace-warning" css={warningBoxCss}>
           <LightbulbIcon css={{ color: theme.colors.textValidationWarning, marginTop: 2 }} />
           <Typography.Text>
             <FormattedMessage
@@ -406,7 +423,13 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
       <Tooltip
         componentId="mlflow.traces.issue-detection-modal.submit.tooltip"
         content={
-          isFormValid ? null : hasNoTraces ? (
+          isFormValid ? null : exceedsMaxTraceCount ? (
+            <FormattedMessage
+              defaultMessage="Select at most {max} traces."
+              description="Tooltip on the disabled Run button when more traces are selected than one run accepts"
+              values={{ max: MAX_TRACE_COUNT }}
+            />
+          ) : hasNoTraces ? (
             <FormattedMessage
               defaultMessage="No traces to analyze. Log traces to this experiment first."
               description="Tooltip on the disabled Run button when the experiment has no traces"
@@ -479,6 +502,7 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
               setIsSelectTracesModalOpen(false);
             }}
             initialTraceIdsSelected={selectedTraceIds}
+            maxTraceCount={MAX_TRACE_COUNT}
             defaultGroupBySession={defaultGroupBySession}
           />
         )}

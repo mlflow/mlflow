@@ -11575,6 +11575,10 @@
     "defaultMessage": "Save",
     "description": "Save-changes button on the dataset record drawer footer"
   },
+  "YMP608": {
+    "defaultMessage": "Select at most {max} traces.",
+    "description": "Tooltip on the disabled Run button when more traces are selected than one run accepts"
+  },
   "YNcXIi": {
     "defaultMessage": "Run",
     "description": "Run label column in a trace comparison"
@@ -18522,6 +18526,10 @@
   "tcQ02J": {
     "defaultMessage": "Delete",
     "description": "Confirm button label on the delete-custom-view modal"
+  },
+  "tcoDj8": {
+    "defaultMessage": "You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue.",
+    "description": "Warning shown when more traces are selected than one issue detection run accepts"
   },
   "tez9iz": {
     "defaultMessage": "About",

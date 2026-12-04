@@ -93,6 +93,26 @@ describe('useInvokeIssueDetection', () => {
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith([LATEST_ISSUE_DETECTION_QUERY_KEY]));
   });
 
+  test('a failed job lookup still resolves, since the run has already started', async () => {
+    mockFetchAPI.mockImplementation(((url: string) =>
+      url.startsWith('ajax-api/3.0/mlflow/issues/detect')
+        ? Promise.resolve({ issue_detection_run: { run_id: 'run-1', status: 'running' } })
+        : Promise.reject(new Error('Network error'))) as unknown as typeof fetchAPI);
+    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+    const { result } = render();
+
+    const response = await result.current.mutateAsync({
+      experimentId: 'exp-1',
+      traceIds: ['tr-1'],
+      provider: 'openai',
+      model: 'gpt-5',
+    });
+
+    expect(response).toEqual({ job_id: undefined, run_id: 'run-1' });
+    expect(mockFetchAPI).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith([LATEST_ISSUE_DETECTION_QUERY_KEY]));
+  });
+
   test('fails when the server returns no run', async () => {
     givenStartedRun(undefined);
     const { result } = render();

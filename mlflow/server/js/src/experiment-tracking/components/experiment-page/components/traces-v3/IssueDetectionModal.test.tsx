@@ -30,14 +30,17 @@ jest.mock('../../../SelectTracesModal', () => ({
   SelectTracesModal: ({
     onClose,
     onSuccess,
+    maxTraceCount,
     defaultGroupBySession,
   }: {
     onClose: () => void;
     onSuccess: (traceIds: string[]) => void;
+    maxTraceCount?: number;
     defaultGroupBySession?: boolean;
   }) => (
     <div data-testid="select-traces-modal">
       <div data-testid="default-group-by-session">{String(defaultGroupBySession)}</div>
+      <div data-testid="max-trace-count">{String(maxTraceCount)}</div>
       <button data-testid="select-traces-cancel" onClick={onClose}>
         Cancel
       </button>
@@ -332,6 +335,38 @@ describe('IssueDetectionModal', () => {
     renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={ids} />);
 
     expect(screen.queryByTestId('low-trace-warning')).not.toBeInTheDocument();
+  });
+
+  test('a selection over the DetectIssues limit cannot be run, and says why', async () => {
+    const ids = Array.from({ length: 501 }, (_, i) => `trace-${i}`);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={ids} />);
+
+    expect(screen.getByTestId('too-many-traces-warning')).toHaveTextContent(
+      'You selected 501 traces. A run analyzes at most 500, so select fewer traces to continue.',
+    );
+    const runButton = screen.getByText('Run Analysis').closest('button')!;
+    expect(runButton).toBeDisabled();
+    await userEvent.click(runButton);
+    expect(mockInvokeIssueDetection).not.toHaveBeenCalled();
+  });
+
+  test('a selection at the DetectIssues limit can be run', async () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `trace-${i}`);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={ids} />);
+
+    expect(screen.queryByTestId('too-many-traces-warning')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Run Analysis').closest('button')!);
+
+    await waitFor(() => expect(mockInvokeIssueDetection).toHaveBeenCalled());
+    expect((mockInvokeIssueDetection.mock.calls[0][0] as { traceIds: string[] }).traceIds).toHaveLength(500);
+  });
+
+  test('trace selection is capped at the DetectIssues limit', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
+
+    await userEvent.click(screen.getByTestId('traces-card'));
+
+    expect(screen.getByTestId('max-trace-count')).toHaveTextContent('500');
   });
 
   test('records submitted background job when form is submitted', async () => {
