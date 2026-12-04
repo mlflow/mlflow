@@ -503,8 +503,9 @@ from mlflow.utils.validation import (
     _validate_experiment_id,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
-    _validate_judge_inference_params,
-    _validate_third_party_scorer_data,
+    _validate_model_identifier,
+    _validate_prompt_optimizer_config,
+    _validate_scorer_destination_options,
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
     invalid_value,
@@ -7063,9 +7064,10 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
     `MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS`; the check is recursive, so a decorator nested inside an
     ensemble is caught too (see `custom_scorer_execution_blocked`). Decorator scorers with empty
     source code, which can never run, are rejected too. Third-party scorer kwargs and judge
-    inference params that would steer the judge's outbound requests are always rejected,
-    independent of that flag. Applied to caller payloads and to registered scorers fetched from
-    the store, since rows written before these checks existed can carry the same fields.
+    inference params that would steer the judge's outbound requests, and model identifiers
+    anywhere in the scorer that are URLs, are always rejected, independent of that flag. Applied
+    to caller payloads and to registered scorers fetched from the store, since rows written
+    before these checks existed can carry the same fields.
     """
     try:
         serialized_data = json.loads(serialized_scorer)
@@ -7080,8 +7082,7 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
         raise MlflowException.invalid_parameter_value(
             custom_scorer_without_source_error_message(name)
         )
-    _validate_third_party_scorer_data(serialized_data)
-    _validate_judge_inference_params(serialized_data)
+    _validate_scorer_destination_options(serialized_data)
 
 
 @catch_mlflow_exception
@@ -7691,6 +7692,7 @@ def _create_gateway_model_definition():
             "created_by": [_assert_string],
         },
     )
+    _validate_model_identifier(request_message.model_name, "model_name")
     model_definition = _get_tracking_store().create_gateway_model_definition(
         name=request_message.name,
         secret_id=request_message.secret_id,
@@ -7756,6 +7758,7 @@ def _update_gateway_model_definition():
             "provider": [_assert_string],
         },
     )
+    _validate_model_identifier(request_message.model_name, "model_name")
     model_definition = _get_tracking_store().update_gateway_model_definition(
         model_definition_id=request_message.model_definition_id,
         name=request_message.name or None,
@@ -9435,6 +9438,7 @@ def _create_prompt_optimization_job():
                 f"Invalid JSON in optimizer_config_json: {e}",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        _validate_prompt_optimizer_config(optimizer_config)
 
     # Create MLflow run upfront so run_id is immediately available
     # The job will resume this run when it starts executing

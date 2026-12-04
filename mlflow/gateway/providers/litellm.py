@@ -11,7 +11,11 @@ from mlflow.gateway.providers.base import BaseProvider, PassthroughAction, Provi
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.tracing.constant import TokenUsageKey
-from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEYS
+from mlflow.utils.validation import (
+    GATEWAY_DESTINATION_KEYS,
+    GATEWAY_REGION_KEYS,
+    _validate_model_identifier,
+)
 
 # Credential selectors can take precedence over configured keys or select credentials from
 # the server's filesystem. They belong to endpoint configuration, never inference payloads.
@@ -27,6 +31,18 @@ _LITELLM_CREDENTIAL_KEYS = frozenset({
     "aws_session_tags",
     "vertex_credentials",
     "vertex_ai_credentials",
+    "oci_key",
+    "oci_key_file",
+    "chatgpt_auth_file",
+    "cert_file_path",
+    "key_file_path",
+    "cert_str",
+    "key_str",
+    "client_secret",
+    "profile",
+    "apikey",
+    "token",
+    "zen_api_key",
 })
 
 
@@ -152,15 +168,37 @@ class LiteLLMProvider(BaseProvider):
         - When upstream protection is on, the stored configuration may choose the upstream
           only through ``api_base`` (``base_url`` is folded in, since litellm prefers it),
           which is resolved and checked. The remaining destination keys are refused because
-          only ``api_base`` is validated on write.
+          only ``api_base`` is validated on write. For SAP AI Core, the token and API URLs in the
+          service key built from the stored ``auth_url`` and ``api_base`` are resolved and
+          checked the same way.
+        - For endpoints the server builds from the tracking store, the model name is never a
+          URL. LiteLLM sends some providers' requests to a model that is an ``http(s)://`` URL,
+          and rows stored before model names were checked on write can still hold one. This
+          runs per call, so with fallbacks or a traffic split only the model being called fails
+          and the others still serve. A streaming response has already sent HTTP 200 by then, so
+          there the rejection reaches the client as an SSE error chunk.
         """
         from fastapi import HTTPException
 
         from mlflow.gateway.ssrf import (
             GatewaySSRFProtectionError,
             assert_public_upstream_host,
+            stored_model_name_check,
             upstream_protection_enabled,
         )
+
+        if stored_model_name_check.get():
+            try:
+                _validate_model_identifier(
+                    self.adapter_class._get_litellm_model_name(self.config),
+                    "The endpoint's model name",
+                )
+                _validate_model_identifier(
+                    (self.litellm_config.litellm_auth_config or {}).get("model"),
+                    "The endpoint's secret model",
+                )
+            except MlflowException as e:
+                raise HTTPException(status_code=502, detail=e.message) from None
 
         if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
             raise HTTPException(
@@ -185,12 +223,36 @@ class LiteLLMProvider(BaseProvider):
                 detail=f"The endpoint's secret sets {', '.join(map(repr, stored_keys))}, which "
                 "is not supported: only 'api_base' may choose the upstream.",
             )
-        if api_base := kwargs.get("api_base"):
+        for url in [kwargs.get("api_base"), *self._sap_service_key_urls(kwargs)]:
+            if not url:
+                continue
             try:
-                await assert_public_upstream_host(api_base)
+                await assert_public_upstream_host(url)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         return kwargs
+
+    def _sap_service_key_urls(self, kwargs: dict[str, Any]) -> list[str]:
+        """The token and API URLs inside the SAP AI Core service key passed as ``api_key``.
+
+        ``_build_endpoint_config`` in ``mlflow.server.gateway_api`` packs the stored
+        ``auth_url`` and ``api_base`` into this service key, which LiteLLM reads instead of
+        ``api_base``, so the hosts in it are checked here like ``api_base``.
+        """
+        if self.litellm_config.litellm_provider != "sap":
+            return []
+        try:
+            service_key = json.loads(kwargs.get("api_key") or "")
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(service_key, dict):
+            return []
+        service_urls = service_key.get("serviceurls")
+        urls = [
+            service_key.get("url"),
+            service_urls.get("AI_API_URL") if isinstance(service_urls, dict) else None,
+        ]
+        return [url for url in urls if isinstance(url, str) and url]
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         import litellm

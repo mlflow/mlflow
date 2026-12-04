@@ -72,7 +72,7 @@ from mlflow.gateway.providers.base import (
 )
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings, models
-from mlflow.gateway.ssrf import upstream_ssrf_protection
+from mlflow.gateway.ssrf import stored_model_name_check, upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
     aggregate_anthropic_messages_stream_chunks,
     aggregate_chat_stream_chunks,
@@ -800,6 +800,9 @@ def _create_provider_from_endpoint_name(
     endpoint_config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
     _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
     _enable_upstream_ssrf_protection(endpoint_config)
+    # Checked when a route is called rather than here, so that a stored URL model on one
+    # fallback or traffic-split model does not take down the endpoint's other models.
+    stored_model_name_check.set(True)
     return _create_provider(
         endpoint_config, endpoint_type, enable_tracing=enable_tracing
     ), endpoint_config

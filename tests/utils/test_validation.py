@@ -39,6 +39,7 @@ from mlflow.utils.validation import (
     _validate_model_name,
     _validate_model_renaming,
     _validate_param_name,
+    _validate_prompt_optimizer_config,
     _validate_public_https_url,
     _validate_run_id,
     _validate_scorer_destination_options,
@@ -1065,6 +1066,14 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "aws_bedrock_control_plane_endpoint",
+        "token_exchange_endpoint",
+        "url",
+        "wx_credentials",
+        "watsonx_credentials",
+        "cert_url",
+        "deployment_url",
+        "service_key",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1086,6 +1095,15 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "aws_bedrock_control_plane_endpoint",
+        "token_exchange_endpoint",
+        "url",
+        "wx_credentials",
+        "watsonx_credentials",
+        "auth_url",
+        "cert_url",
+        "deployment_url",
+        "service_key",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
@@ -1304,6 +1322,46 @@ def test_validate_third_party_scorer_data_rejects_non_object_kwargs():
 )
 def test_find_destination_keys_handles_pair_lists_at_root(value, expected):
     assert _find_destination_keys(value) == expected
+
+
+_URL_PROPERTY_SCHEMA = {
+    "type": "object",
+    "properties": {"url": {"type": "string"}, "api_base": {"type": "string"}},
+}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "r", "schema": _URL_PROPERTY_SCHEMA},
+            }
+        },
+        {
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "fetch", "parameters": _URL_PROPERTY_SCHEMA},
+                }
+            ]
+        },
+        {"functions": [{"name": "fetch", "parameters": _URL_PROPERTY_SCHEMA}]},
+        {"completion_kwargs": [["response_format", _URL_PROPERTY_SCHEMA]]},
+    ],
+)
+def test_find_destination_keys_skips_json_schemas(value):
+    # Schema property names are request data, not LiteLLM options.
+    assert _find_destination_keys(value) == set()
+
+
+def test_find_destination_keys_reads_options_next_to_json_schemas():
+    value = {
+        "response_format": {"type": "json_schema", "json_schema": {"schema": _URL_PROPERTY_SCHEMA}},
+        "extra_body": {"url": "http://localhost:8001/v1"},
+    }
+    assert _find_destination_keys(value) == {"url"}
 
 
 def test_validate_third_party_scorer_data_rejects_pair_list_in_nested_options():
@@ -1534,10 +1592,191 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
         {"name": "builtin", "builtin_scorer_class": "Safety"},
         {"name": "not-a-dict", "instructions_judge_pydantic_data": "x"},
         _trulens_scorer({"threshold": 0.7}),
+        _instructions_judge({
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "r", "schema": _URL_PROPERTY_SCHEMA},
+            }
+        }),
     ],
 )
 def test_validate_judge_inference_params_accepts_benign_payloads(serialized_scorer):
     _validate_judge_inference_params(serialized_scorer)
+
+
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        {
+            "name": "j",
+            "instructions_judge_pydantic_data": {"model": "oobabooga:/http://127.0.0.1/x"},
+        },
+        {"name": "j", "instructions_judge_pydantic_data": {"model": "huggingface:/https://h/x"}},
+        {"name": "c", "builtin_scorer_pydantic_data": {"model": "https://169.254.169.254/x"}},
+        {"name": "t", "third_party_scorer_data": {"kwargs": {"model": "oobabooga/http://h/x"}}},
+        {
+            "name": "memalign",
+            "memory_augmented_judge_data": {
+                "base_judge": _instructions_judge(None),
+                "embedding_model": "huggingface:/http://127.0.0.1/embed",
+            },
+        },
+        {
+            "name": "ensemble",
+            "ensemble_scorer_data": {
+                "scorers": [{"name": "j", "builtin_scorer_pydantic_data": {"model": "a:/b://c"}}]
+            },
+        },
+    ],
+)
+def test_validate_scorer_destination_options_rejects_url_model(serialized_scorer):
+    with pytest.raises(MlflowException, match="must be a model name, not a URL") as exc:
+        _validate_scorer_destination_options(serialized_scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "gateway:/<name>" in exc.value.message
+
+
+@pytest.mark.parametrize(
+    "model", ["openai:/gpt-4o", "gateway:/my-endpoint", "endpoints:/my-endpoint", "databricks"]
+)
+def test_validate_scorer_destination_options_accepts_model_names(model):
+    _validate_scorer_destination_options({
+        "name": "j",
+        "instructions_judge_pydantic_data": {"model": model},
+    })
+
+
+@pytest.mark.parametrize(
+    "inference_params",
+    [
+        {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "r",
+                    "schema": {
+                        "type": "object",
+                        "examples": [{"model": "https://huggingface.co/org/model"}],
+                    },
+                },
+            }
+        },
+        {
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "lookup",
+                        "parameters": {"type": "object", "default": {"model": "http://h/x"}},
+                    },
+                }
+            ]
+        },
+    ],
+)
+def test_validate_scorer_destination_options_ignores_models_in_json_schemas(inference_params):
+    # Schema data is request content, not the model the judge calls.
+    _validate_scorer_destination_options({
+        "name": "j",
+        "instructions_judge_pydantic_data": {
+            "model": "openai:/gpt-4o",
+            "inference_params": inference_params,
+        },
+    })
+
+
+@pytest.mark.parametrize(
+    ("optimizer_config", "match"),
+    [
+        ({"reflection_model": "oobabooga:/http://h/x"}, "'reflection_model' must be a model name"),
+        ({"gepa_kwargs": {"task_lm": "openai/gpt-4o"}}, "must not contain 'task_lm'"),
+        (
+            {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}},
+            "must not contain 'mlflow_tracking_uri'",
+        ),
+        (
+            {"gepa_kwargs": {"use_wandb": True, "wandb_init_kwargs": {}}},
+            "must not contain 'use_wandb', 'wandb_init_kwargs'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}},
+            "optimizer_config.gepa_kwargs must not contain 'api_base'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"model": "huggingface/https://h/x"}}},
+            "optimizer_config.gepa_kwargs 'model' must be a model name, not a URL",
+        ),
+        ({"lm_kwargs": {"base_url": "http://h/"}}, "lm_kwargs must not contain 'base_url'"),
+        ({"lm_kwargs": {"url": "http://h/"}}, "lm_kwargs must not contain 'url'"),
+        (
+            {"lm_kwargs": {"model": "oobabooga/http://h/x"}},
+            "lm_kwargs 'model' must be a model name, not a URL",
+        ),
+        ({"lm_kwargs": {"aws_region_name": "evil.example/#"}}, "must contain only lowercase"),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"aws_region_name": "evil.example/#"}}},
+            "gepa_kwargs.reflection_lm_kwargs 'aws_region_name' must contain only lowercase",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"vertex_location": "us.example.com"}}},
+            "gepa_kwargs.reflection_lm_kwargs 'vertex_location' must contain only lowercase",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"vertex_credentials": "/etc/hosts"}}},
+            "gepa_kwargs.reflection_lm_kwargs 'vertex_credentials'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": [["temperature", 0.5]]}},
+            "gepa_kwargs.reflection_lm_kwargs must be a JSON object",
+        ),
+        ({"lm_kwargs": [["api_base", "http://h/"]]}, "lm_kwargs must be a JSON object"),
+        ({"gepa_kwargs": "use_wandb"}, "gepa_kwargs must be a JSON object"),
+    ],
+)
+def test_validate_prompt_optimizer_config_rejects_destination_options(optimizer_config, match):
+    with pytest.raises(MlflowException, match=match) as exc:
+        _validate_prompt_optimizer_config({"reflection_model": "openai:/gpt-4o"} | optimizer_config)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "optimizer_config",
+    [
+        None,
+        {},
+        {"reflection_model": "openai:/gpt-4o", "max_metric_calls": 10},
+        {"reflection_model": "gateway:/my-endpoint", "lm_kwargs": {"temperature": 1.0}},
+        {
+            "reflection_model": "openai:/gpt-4o",
+            "gepa_kwargs": {
+                "reflection_lm_kwargs": {
+                    "temperature": 0.5,
+                    "max_tokens": 4096,
+                    "aws_region_name": "us-east-1",
+                },
+                "seed": 1,
+                "use_merge": True,
+                "use_mlflow": True,
+            },
+        },
+    ],
+)
+def test_validate_prompt_optimizer_config_accepts_tuning_options(optimizer_config):
+    _validate_prompt_optimizer_config(optimizer_config)
+
+
+def test_validate_scorer_destination_options_rejects_url_model_next_to_json_schema():
+    with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+        _validate_scorer_destination_options({
+            "name": "j",
+            "instructions_judge_pydantic_data": {
+                "model": "openai:/gpt-4o",
+                "inference_params": {
+                    "response_format": {"type": "json_object"},
+                    "model": "oobabooga/http://127.0.0.1/x",
+                },
+            },
+        })
 
 
 @pytest.mark.parametrize(
@@ -1649,6 +1888,17 @@ def test_validate_gateway_secret_auth_config_rejects_private_auth_url():
             _validate_gateway_secret_auth_config({
                 "auth_url": "https://auth.internal/oauth/token",
             })
+
+
+def test_validate_gateway_secret_auth_config_accepts_public_auth_url():
+    # SAP AI Core keeps its token URL in auth_config, where it is validated like api_base.
+    auth_config = {"client_id": "id", "auth_url": "https://auth.example.com/oauth/token"}
+    with patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        side_effect=_mock_getaddrinfo("8.8.8.8"),
+    ) as mock_getaddrinfo:
+        assert _validate_gateway_secret_auth_config(auth_config) == auth_config
+    mock_getaddrinfo.assert_called_once()
 
 
 def test_validate_gateway_secret_auth_config_accepts_public_api_base():

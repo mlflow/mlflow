@@ -45,6 +45,7 @@ from mlflow.gateway.config import (
     VertexAIConfig,
 )
 from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATEWAY_OVERHEAD_HEADER
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.guardrails import _SANITIZE_BYPASS_HEADER, JudgeGuardrail
 from mlflow.gateway.providers.anthropic import AnthropicProvider
 from mlflow.gateway.providers.base import (
@@ -59,7 +60,11 @@ from mlflow.gateway.providers.openai import OpenAIProvider
 from mlflow.gateway.providers.portkey import PortkeyProvider
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings
-from mlflow.gateway.ssrf import assert_public_upstream_url, upstream_ssrf_protection
+from mlflow.gateway.ssrf import (
+    assert_public_upstream_url,
+    stored_model_name_check,
+    upstream_ssrf_protection,
+)
 from mlflow.server.fastapi_app import add_gateway_timing_middleware
 from mlflow.server.gateway_api import (
     _build_endpoint_config,
@@ -775,9 +780,210 @@ def test_create_provider_from_endpoint_name_litellm_with_api_base(store: SqlAlch
 
 @pytest.fixture(autouse=True)
 def reset_upstream_ssrf_protection():
-    # Provider creation sets the request-scoped flag; tests share one context, so clear it.
+    # Provider creation sets the request-scoped flags; tests share one context, so clear them.
     yield
     upstream_ssrf_protection.set(False)
+    stored_model_name_check.set(False)
+
+
+def _litellm_chat_response(model):
+    message = mock.MagicMock(role="assistant", content="hi", tool_calls=None)
+    choice = mock.MagicMock(index=0, message=message, finish_reason="stop")
+    usage = mock.MagicMock(
+        prompt_tokens=1, completion_tokens=1, total_tokens=2, prompt_tokens_details=None
+    )
+    return mock.MagicMock(
+        id="id", object="chat.completion", created=0, model=model, choices=[choice], usage=usage
+    )
+
+
+def _create_endpoint_with_models(store, name, model_names, **endpoint_kwargs):
+    # Rows written straight to the store, like ones stored before model names were checked.
+    secret = store.create_gateway_secret(
+        secret_name=f"{name}-key", secret_value={"api_key": "k"}, provider="oobabooga"
+    )
+    model_configs = []
+    for i, (linkage_type, model_name) in enumerate(model_names):
+        model_def = store.create_gateway_model_definition(
+            name=f"{name}-model-{i}",
+            secret_id=secret.secret_id,
+            provider="oobabooga",
+            model_name=model_name,
+        )
+        model_configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=linkage_type,
+                weight=1.0,
+                fallback_order=i if linkage_type == GatewayModelLinkageType.FALLBACK else None,
+            )
+        )
+    return store.create_gateway_endpoint(name=name, model_configs=model_configs, **endpoint_kwargs)
+
+
+_FALLBACK_KWARGS = {
+    "fallback_config": FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+}
+
+
+@pytest.mark.parametrize(
+    ("models", "served_model"),
+    [
+        (
+            [
+                (GatewayModelLinkageType.PRIMARY, "llama"),
+                (GatewayModelLinkageType.FALLBACK, "http://127.0.0.1:9999/internal"),
+            ],
+            "oobabooga/llama",
+        ),
+        (
+            [
+                (GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/internal"),
+                (GatewayModelLinkageType.FALLBACK, "llama"),
+            ],
+            "oobabooga/llama",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_stored_url_model_fails_only_its_own_route(store, models, served_model):
+    endpoint = _create_endpoint_with_models(store, "url-fallback", models, **_FALLBACK_KWARGS)
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with mock.patch(
+        "litellm.acompletion", return_value=_litellm_chat_response(served_model)
+    ) as mock_completion:
+        response = await provider.chat(
+            chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}])
+        )
+
+    assert response.choices[0].message.content == "hi"
+    mock_completion.assert_called_once()
+    assert mock_completion.call_args.kwargs["model"] == served_model
+
+
+@pytest.mark.asyncio
+async def test_stored_url_model_on_every_route_returns_502(store):
+    endpoint = _create_endpoint_with_models(
+        store,
+        "url-only",
+        [
+            (GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/a"),
+            (GatewayModelLinkageType.FALLBACK, "https://127.0.0.1:9999/b"),
+        ],
+        **_FALLBACK_KWARGS,
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with mock.patch("litellm.acompletion") as mock_completion:
+        with pytest.raises(AIGatewayException, match="must be a model name, not a URL") as exc:
+            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
+
+
+def test_traffic_split_with_stored_url_model_builds(store):
+    endpoint = _create_endpoint_with_models(
+        store,
+        "url-split",
+        [
+            (GatewayModelLinkageType.PRIMARY, "llama"),
+            (GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/internal"),
+        ],
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+
+    assert isinstance(provider, TrafficRouteProvider)
+    assert stored_model_name_check.get() is True
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_chat_completions_with_stored_url_model_over_http(store, stream):
+    # Streaming responses send their headers before the provider runs, so the rejection
+    # arrives as an SSE error chunk under HTTP 200 rather than as a 502.
+    _create_endpoint_with_models(
+        store, "url-http", [(GatewayModelLinkageType.PRIMARY, "http://127.0.0.1:9999/internal")]
+    )
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        patch("mlflow.server.gateway_api._get_store", return_value=store),
+        patch("mlflow.server.gateway_api.get_request_workspace", return_value=None),
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
+        patch("litellm.acompletion") as mock_completion,
+    ):
+        response = TestClient(app).post(
+            "/gateway/mlflow/v1/chat/completions",
+            json={
+                "model": "url-http",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "stream": stream,
+            },
+        )
+
+    if stream:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert "must be a model name, not a URL" in response.text
+    else:
+        assert response.status_code == 502
+        assert "must be a model name, not a URL" in response.json()["detail"]
+    assert "127.0.0.1" not in response.text
+    mock_completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stored_sap_connection_with_private_auth_url_returns_502(store):
+    # Written straight to the store, like a connection saved before its host resolved
+    # privately; the token URL is only checked again at request time.
+    secret = store.create_gateway_secret(
+        secret_name="sap-key",
+        secret_value={"client_secret": "secret"},
+        provider="sap",
+        auth_config={
+            "client_id": "id",
+            "auth_url": "https://10.0.0.1/oauth/token",
+            "api_base": "https://api.example.com",
+        },
+    )
+    model_def = store.create_gateway_model_definition(
+        name="sap-model", secret_id=secret.secret_id, provider="sap", model_name="gpt-4o"
+    )
+    store.create_gateway_endpoint(
+        name="sap-private-auth",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, "sap-private-auth", EndpointType.LLM_V1_CHAT, enable_tracing=False
+    )
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo",
+            mock.AsyncMock(return_value=[(None, None, None, None, ("8.8.8.8", 0))]),
+        ),
+    ):
+        with pytest.raises(HTTPException, match="not a public IP address") as exc:
+            await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hi"}]))
+
+    assert exc.value.status_code == 502
+    mock_completion.assert_not_called()
 
 
 def _create_endpoint(
@@ -842,6 +1048,8 @@ def test_upstream_ssrf_protection_enabled_for_stored_base_url_alias(store: SqlAl
     [
         ("gigachat", {"gigachat_auth_url": "https://oauth.example.com/token"}),
         ("sagemaker", {"sagemaker_base_url": "http://10.0.0.1/invocations"}),
+        ("watsonx", {"url": "http://10.0.0.1/"}),
+        ("sap", {"auth_url": "http://10.0.0.1/oauth/token"}),
     ],
 )
 def test_upstream_ssrf_protection_enabled_for_stored_provider_destination(

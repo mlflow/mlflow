@@ -65,6 +65,24 @@ def test_invoke_scorer_job_restores_registered_version():
     assert result == {}
 
 
+def test_invoke_scorer_job_rejects_url_model_scorer():
+    # A job queued before the submit handler checked model names runs with its stored payload.
+    serialized = json.dumps({
+        "name": "judge",
+        "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
+    })
+    with (
+        mock.patch("mlflow.genai.scorers.job.Scorer.model_validate_json") as model_validate_json,
+        mock.patch("mlflow.genai.scorers.job._run_single_turn_scorer_batch") as run_batch,
+    ):
+        with pytest.raises(MlflowException, match="must be a model name, not a URL"):
+            invoke_scorer_job(
+                experiment_id="exp-123", serialized_scorer=serialized, trace_ids=["trace-1"]
+            )
+    model_validate_json.assert_not_called()
+    run_batch.assert_not_called()
+
+
 def test_run_session_scorer_warns_once_for_session_level():
     @scorer(session_level="episode")
     def session_scorer(session):
