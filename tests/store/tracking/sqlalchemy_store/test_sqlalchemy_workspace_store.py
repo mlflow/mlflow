@@ -2432,6 +2432,51 @@ def test_endpoints_are_workspace_scoped(gateway_workspace_store):
         assert endpoints[0].endpoint_id == endpoint_a.endpoint_id
 
 
+def test_endpoint_experiment_must_be_in_same_workspace(gateway_workspace_store):
+    store = gateway_workspace_store
+    with WorkspaceContext("team-exp-b"):
+        foreign_experiment_id = store.create_experiment("exp-b")
+
+    with WorkspaceContext("team-exp-a"):
+        local_experiment_id = store.create_experiment("exp-a")
+        secret = store.create_gateway_secret(secret_name="secret-a", secret_value={"api_key": "a"})
+        model_def = store.create_gateway_model_definition(
+            name="def-a", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+        )
+        model_configs = [
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                weight=1.0,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+            )
+        ]
+
+        with pytest.raises(MlflowException, match="No Experiment with id=") as excinfo:
+            store.create_gateway_endpoint(
+                name="foreign-exp-endpoint",
+                model_configs=model_configs,
+                experiment_id=foreign_experiment_id,
+            )
+        assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+        endpoint = store.create_gateway_endpoint(
+            name="local-exp-endpoint",
+            model_configs=model_configs,
+            experiment_id=local_experiment_id,
+        )
+        assert endpoint.experiment_id == local_experiment_id
+
+        with pytest.raises(MlflowException, match="No Experiment with id=") as excinfo:
+            store.update_gateway_endpoint(
+                endpoint_id=endpoint.endpoint_id, experiment_id=foreign_experiment_id
+            )
+        assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+        assert (
+            store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).experiment_id
+            == local_experiment_id
+        )
+
+
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):
     store = gateway_workspace_store
     with WorkspaceContext("team-budget-a"):

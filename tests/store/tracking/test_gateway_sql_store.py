@@ -1,5 +1,6 @@
 import json
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
@@ -693,16 +694,45 @@ def test_gateway_endpoint_rejects_non_numeric_experiment_id(
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
-@pytest.mark.parametrize("experiment_id", ["0", 0])
-def test_create_gateway_endpoint_accepts_zero_experiment_id(store: SqlAlchemyStore, experiment_id):
-    model_def = _create_gateway_test_model_definition(store, "zero-exp")
+def test_gateway_endpoint_rejects_nonexistent_experiment_id(store: SqlAlchemyStore):
+    model_def = _create_gateway_test_model_definition(store, "missing-exp")
+
+    with pytest.raises(MlflowException, match="No Experiment with id=999999 exists") as exc:
+        store.create_gateway_endpoint(
+            name=f"missing-create-exp-endpoint-{uuid.uuid4().hex}",
+            model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+            experiment_id="999999",
+        )
+
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
     endpoint = store.create_gateway_endpoint(
-        name=f"zero-exp-endpoint-{uuid.uuid4().hex}",
+        name=f"missing-update-exp-endpoint-{uuid.uuid4().hex}",
         model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
-        experiment_id=experiment_id,
-        usage_tracking=True,
+        usage_tracking=False,
     )
+
+    with pytest.raises(MlflowException, match="No Experiment with id=999999 exists") as exc:
+        store.update_gateway_endpoint(endpoint.endpoint_id, experiment_id="999999")
+
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).experiment_id is None
+
+
+@pytest.mark.parametrize("experiment_id", ["0", 0])
+def test_create_gateway_endpoint_accepts_zero_experiment_id(
+    store: SqlAlchemyStore, workspaces_enabled, experiment_id
+):
+    # The default experiment (ID 0) lives in the default workspace.
+    with WorkspaceContext(DEFAULT_WORKSPACE_NAME) if workspaces_enabled else nullcontext():
+        model_def = _create_gateway_test_model_definition(store, "zero-exp")
+
+        endpoint = store.create_gateway_endpoint(
+            name=f"zero-exp-endpoint-{uuid.uuid4().hex}",
+            model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+            experiment_id=experiment_id,
+            usage_tracking=True,
+        )
 
     assert endpoint.experiment_id == "0"
 

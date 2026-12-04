@@ -19,6 +19,7 @@ from mlflow.entities import (
     GatewayModelDefinition,
     GatewaySecretInfo,
     RoutingStrategy,
+    ViewType,
 )
 from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.entities.gateway_budget_policy import (
@@ -180,6 +181,17 @@ class SqlAlchemyGatewayStoreMixin:
                 if experiment is not None:
                     return experiment.experiment_id
             raise
+
+    def _resolve_endpoint_experiment_id(self, session, experiment_id: str) -> int:
+        """Parse an endpoint's experiment ID and verify the experiment is visible to the caller.
+
+        The experiment lookup is workspace-scoped, so an experiment that lives in another
+        workspace is reported as nonexistent rather than linked to the endpoint.
+        """
+        experiment_id_int = _parse_experiment_id(experiment_id)
+        # The class that inherits from this mixin must implement the _get_experiment method
+        self._get_experiment(session, experiment_id_int, ViewType.ALL)
+        return experiment_id_int
 
     def _get_cache_key(self, resource_type: str, resource_id: str) -> str:
         """Generate cache key for resource endpoint configs."""
@@ -709,7 +721,7 @@ class SqlAlchemyGatewayStoreMixin:
                     last_updated_by=created_by,
                     routing_strategy=routing_strategy.value if routing_strategy else None,
                     fallback_config_json=fallback_config_json,
-                    experiment_id=_parse_experiment_id(experiment_id)
+                    experiment_id=self._resolve_endpoint_experiment_id(session, experiment_id)
                     if experiment_id is not None
                     else None,
                     usage_tracking=usage_tracking,
@@ -823,7 +835,9 @@ class SqlAlchemyGatewayStoreMixin:
                 )
 
             if experiment_id is not None:
-                sql_endpoint.experiment_id = _parse_experiment_id(experiment_id)
+                sql_endpoint.experiment_id = self._resolve_endpoint_experiment_id(
+                    session, experiment_id
+                )
 
             if routing_strategy is not None:
                 sql_endpoint.routing_strategy = routing_strategy.value
