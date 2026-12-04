@@ -244,7 +244,15 @@ def run(args: argparse.Namespace) -> None:
             for line in (out / "codex-stream.jsonl").read_text().splitlines()
             if line.strip()
         ]
-        if any(e.get("type") in {"turn.failed", "error"} for e in stream_events):
+        outcome = next(
+            (
+                event["type"]
+                for event in reversed(stream_events)
+                if event.get("type") in {"turn.completed", "turn.failed"}
+            ),
+            None,
+        )
+        if outcome != "turn.completed":
             raise RuntimeError("Codex did not complete its review; see codex-stream.jsonl")
         response = (out / "codex.json").read_text()
         payload = json.loads(response)
