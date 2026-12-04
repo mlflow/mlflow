@@ -4,11 +4,6 @@ description: Review a pull request's code, verify the affected behavior at runti
 disable-model-invocation: true
 argument-hint: "<trusted_checkout> <pr_checkout> <tmp_dir>"
 arguments: [trusted_checkout, pr_checkout, tmp_dir]
-hooks:
-  Stop:
-    - hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/stop.sh"'
 ---
 
 # Review and verify a PR
