@@ -1621,13 +1621,15 @@ def test_main_stops_a_backend_whose_start_failed(monkeypatch):
         "mlflow.server.jobs.utils._start_watcher_to_kill_job_runner_if_mlflow_server_dies",
         lambda: None,
     )
-    monkeypatch.setattr(
-        "mlflow.server.jobs.utils._launch_periodic_tasks_consumer_if_enabled", lambda: None
-    )
-
-    with mock.patch.object(runner.os, "_exit") as exit_:
+    with (
+        mock.patch(
+            "mlflow.server.jobs.utils._launch_periodic_tasks_consumer_if_enabled"
+        ) as launch_periodic_tasks,
+        mock.patch.object(runner.os, "_exit") as exit_,
+    ):
         runner.main()
 
+    launch_periodic_tasks.assert_called_once()
     ok.stop_executor.assert_called_once()
     broken.stop_executor.assert_called_once()
     exit_.assert_called_once_with(EXECUTOR_JOB_RUNNER_FATAL_EXIT_CODE)
