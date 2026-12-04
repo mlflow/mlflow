@@ -1634,6 +1634,24 @@ MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES = _EnvironmentVariable(
     "MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES", _split_strip, []
 )
 
+#: Object-store artifact locations (``s3``, ``gs``, ``wasbs``, ``abfss``, ``r2``, ``b2``) outside
+#: the server's ``--default-artifact-root``, ``--artifacts-destination`` and workspace artifact
+#: roots that the tracking server accepts for experiments and writes to with its own credentials,
+#: as a comma-separated list. Each entry is either a location prefix such as
+#: ``s3://team-bucket`` or ``s3://shared-bucket/mlflow``, or a bare scheme such as ``s3`` that
+#: allows every location of that scheme. ``abfss``, ``r2`` and ``b2`` locations must also pass
+#: the host policy: a location on a host other than the server's configured artifact storage
+#: also requires its scheme in ``MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES``, and allowing a
+#: scheme there does not exempt its locations from this policy. The policy also applies to
+#: uploads for runs and logged models already stored at a location outside these roots, for
+#: example experiments created before upgrading, before ``--default-artifact-root`` was changed,
+#: or moved by ``mlflow db move-resources`` from a workspace with a different artifact root. List
+#: those locations here to keep uploading to them. Listing and downloading existing artifacts is
+#: not restricted. (default: none)
+MLFLOW_ALLOWED_ARTIFACT_LOCATIONS = _EnvironmentVariable(
+    "MLFLOW_ALLOWED_ARTIFACT_LOCATIONS", _split_strip, []
+)
+
 #: Whether an AI Gateway secret's ``api_base`` may target private, loopback or link-local
 #: addresses (e.g. cloud metadata at ``169.254.169.254``). When false, such values are
 #: rejected on write and again at connect time, on the raw proxy route as well. Set to true
