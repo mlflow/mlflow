@@ -1,6 +1,7 @@
 import { jest, describe, beforeEach, test, expect } from '@jest/globals';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
+import { ServiceUnavailableError } from '@databricks/web-shared/errors';
 import { useFetchJobStatus, JobStatus } from './useFetchJobStatus';
 import { fetchAPI } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 
@@ -39,6 +40,7 @@ describe('useFetchJobStatus', () => {
     test('fetches job status successfully with object result', async () => {
       const mockResponse = {
         status: JobStatus.SUCCEEDED,
+        last_update_time: 12345,
         result: { issues: 5, summary: 'Test summary' },
       };
       jest.mocked(fetchAPI).mockResolvedValue(mockResponse);
@@ -47,6 +49,7 @@ describe('useFetchJobStatus', () => {
 
       await waitFor(() => {
         expect(result.current.status).toBe(JobStatus.SUCCEEDED);
+        expect(result.current.lastUpdateTimeMs).toBe(12345);
         expect(result.current.result).toEqual({ issues: 5, summary: 'Test summary' });
         expect(result.current.isLoading).toBe(false);
       });
@@ -72,16 +75,30 @@ describe('useFetchJobStatus', () => {
       });
     });
 
-    test('handles fetch error', async () => {
-      const mockError = new Error('Network error');
-      jest.mocked(fetchAPI).mockRejectedValue(mockError);
+    test('keeps polling after a transient fetch error', async () => {
+      jest.useFakeTimers();
+      const mockError = new ServiceUnavailableError({ status: 503 });
+      jest
+        .mocked(fetchAPI)
+        .mockRejectedValueOnce(mockError)
+        .mockResolvedValue({ status: JobStatus.SUCCEEDED, result: { issues: 2 } });
 
-      const { result } = renderHook(() => useFetchJobStatus({ jobId: 'job-error' }), { wrapper });
+      const { result, unmount } = renderHook(() => useFetchJobStatus({ jobId: 'job-error' }), { wrapper });
 
-      await waitFor(() => {
-        expect(result.current.error).toEqual(mockError);
-        expect(result.current.isLoading).toBe(false);
-      });
+      try {
+        await waitFor(() => {
+          expect(result.current.error).toEqual(mockError);
+          expect(result.current.isLoading).toBe(false);
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(3000);
+        });
+        await waitFor(() => expect(result.current.status).toBe(JobStatus.SUCCEEDED));
+        expect(fetchAPI).toHaveBeenCalledTimes(2);
+      } finally {
+        unmount();
+        jest.useRealTimers();
+      }
     });
 
     test('does not fetch when enabled is false', () => {

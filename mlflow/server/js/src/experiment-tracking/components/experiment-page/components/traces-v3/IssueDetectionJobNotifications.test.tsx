@@ -1,6 +1,6 @@
 import { describe, test, expect, jest, beforeEach } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
-import { NotFoundError } from '@databricks/web-shared/errors';
+import { NotFoundError, ServiceUnavailableError } from '@databricks/web-shared/errors';
 import { act, renderWithDesignSystem, screen, waitFor } from '../../../../../common/utils/TestUtils.react18';
 import {
   clearSubmittedIssueDetectionJob,
@@ -128,12 +128,14 @@ describe('IssueDetectionJobNotifications', () => {
   });
 
   test('an observed remote job toasts once when it ends, with its start time and server error', async () => {
-    mockJobStatus(JobStatus.RUNNING);
+    mockJobError(new ServiceUnavailableError({ status: 503 }));
     const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
     const job = { ...submittedJob, startTimeMs: Date.UTC(2026, 10, 24, 10, 30) };
     const observe = () => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
     act(observe);
     expect(screen.queryByText('Issue detection started')).not.toBeInTheDocument();
+    mockJobStatus(JobStatus.RUNNING);
+    rerender(<IssueDetectionJobNotifications />);
     mockJobStatuses[job.jobId] = { ...createMockJobStatus(JobStatus.FAILED), errorMessage: 'Provider unavailable' };
     rerender(<IssueDetectionJobNotifications />);
     expect(await screen.findByText('Provider unavailable')).toBeInTheDocument();
@@ -166,16 +168,22 @@ describe('IssueDetectionJobNotifications', () => {
     },
   );
 
-  test('does not announce an already failed observed job, including after remount', async () => {
+  test.each([undefined, -1, 1])('checks terminal timing on observation and remount (offset: %s)', async (offset) => {
+    const observedAtMs = Date.now();
+    let job = { ...submittedJob, submittedAtMs: observedAtMs };
     mockJobStatus(JobStatus.FAILED);
-    const observe = () =>
-      window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: submittedJob }));
+    mockJobStatuses[job.jobId] = {
+      ...createMockJobStatus(JobStatus.FAILED),
+      lastUpdateTimeMs: offset === undefined ? undefined : observedAtMs + offset,
+    };
+    const observe = () => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
     const first = renderWithDesignSystem(<IssueDetectionJobNotifications />);
     await act(async () => {
       observe();
     });
-    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+    expect(screen.queryAllByText('Issue detection failed')).toHaveLength(offset === 1 ? 1 : 0);
     first.unmount();
+    job = { ...job, submittedAtMs: observedAtMs + 2 };
     renderWithDesignSystem(<IssueDetectionJobNotifications />);
     await act(async () => {
       observe();

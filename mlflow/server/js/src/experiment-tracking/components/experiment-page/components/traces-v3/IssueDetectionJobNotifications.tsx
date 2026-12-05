@@ -6,7 +6,12 @@ import { useNavigate, useSearchParams } from '../../../../../common/utils/Routin
 import LocalStorageUtils from '../../../../../common/utils/LocalStorageUtils';
 import Routes from '../../../../routes';
 import { ExperimentPageTabName } from '../../../../constants';
-import { JobStatus, isJobComplete, useFetchJobStatus } from '../../../run-page/hooks/useFetchJobStatus';
+import {
+  JobStatus,
+  isJobComplete,
+  isJobStatusErrorPermanent,
+  useFetchJobStatus,
+} from '../../../run-page/hooks/useFetchJobStatus';
 import { getPreservedQueryString } from '../../../../pages/experiment-page-tabs/side-nav/utils';
 import { useActiveWorkspace } from '../../../../../workspaces/utils/WorkspaceUtils';
 
@@ -261,7 +266,7 @@ const TrackedIssueDetectionJobNotification = ({
 }) => {
   const workspace = useActiveWorkspace();
   const sawActiveStatus = useRef(false);
-  const { status, result, error, errorMessage } = useFetchJobStatus({
+  const { status, result, error, errorMessage, lastUpdateTimeMs } = useFetchJobStatus({
     jobId: job.jobId,
     enabled: job.workspace === undefined || job.workspace === workspace,
   });
@@ -269,7 +274,8 @@ const TrackedIssueDetectionJobNotification = ({
   useEffect(() => {
     if (
       error instanceof NotFoundError ||
-      (job.observedOnly && (error || (job.workspace !== undefined && job.workspace !== workspace)))
+      (job.observedOnly &&
+        (isJobStatusErrorPermanent(error) || (job.workspace !== undefined && job.workspace !== workspace)))
     ) {
       onStopTracking(job);
     }
@@ -292,11 +298,17 @@ const TrackedIssueDetectionJobNotification = ({
     if (status === JobStatus.PENDING || status === JobStatus.RUNNING) {
       sawActiveStatus.current = true;
     } else if (status && isJobComplete(status)) {
-      // A stale RUNNING run can point to an already-ended job; it must not re-announce on reload.
-      if (job.observedOnly && !sawActiveStatus.current) onStopTracking(job);
+      // Observed jobs use the discovery request's start as submittedAtMs. Assuming aligned clocks,
+      // a terminal update since then covers jobs that finish before the first status response.
+      const finishedSinceObservation =
+        typeof lastUpdateTimeMs === 'number' &&
+        Number.isFinite(lastUpdateTimeMs) &&
+        lastUpdateTimeMs >= job.submittedAtMs;
+      // Older terminal jobs (or those without timing) behind stale RUNNING rows stay quiet on reload.
+      if (job.observedOnly && !sawActiveStatus.current && !finishedSinceObservation) onStopTracking(job);
       else onTerminalStatus(job, status, result, errorMessage);
     }
-  }, [job, onTerminalStatus, onStopTracking, result, status, errorMessage]);
+  }, [job, onTerminalStatus, onStopTracking, result, status, errorMessage, lastUpdateTimeMs]);
 
   return null;
 };

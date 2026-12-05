@@ -6096,6 +6096,7 @@ def _get_job(job_id):
     job = get_job(job_id)
     return jsonify({
         "status": str(job.status),
+        "last_update_time": job.last_update_time,
         "result": job.parsed_result,
         "error_message": job.error_message,
         "status_details": job.status_details,

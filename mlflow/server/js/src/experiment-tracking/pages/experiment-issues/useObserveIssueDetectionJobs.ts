@@ -6,7 +6,7 @@ import { MlflowService } from '../../sdk/MlflowService';
 import type { RunEntity } from '../../types';
 import { MLFLOW_ISSUE_DETECTION_JOB_ID_TAG } from '../../constants';
 import { ISSUE_DETECTION_JOB_OBSERVED_EVENT } from '../../components/experiment-page/components/traces-v3/IssueDetectionJobNotifications';
-import { DETECTION_RUN_FILTER, RUNNING_POLL_INTERVAL_MS } from './detectionRunHistory';
+import { DETECTION_RUN_FILTER, EMPTY_HISTORY_POLL_INTERVAL_MS, RUNNING_POLL_INTERVAL_MS } from './detectionRunHistory';
 
 export const useObserveIssueDetectionJobs = (experimentId: string) => {
   const workspace = useActiveWorkspace();
@@ -17,6 +17,7 @@ export const useObserveIssueDetectionJobs = (experimentId: string) => {
   const { data } = useQuery({
     queryKey: ['ACTIVE_ISSUE_DETECTION_JOBS', workspace, experimentId],
     queryFn: async () => {
+      const observedAtMs = Date.now();
       const runs: RunEntity[] = [];
       let pageToken: string | undefined;
       do {
@@ -30,15 +31,18 @@ export const useObserveIssueDetectionJobs = (experimentId: string) => {
         runs.push(...(page.runs ?? []));
         pageToken = page.next_page_token;
       } while (pageToken);
-      return runs;
+      return { runs, observedAtMs };
     },
+    // Re-entering an experiment must discover again rather than replay an old observation time.
+    cacheTime: 0,
     retry: false,
     enabled: shouldEnableIssueDetection(),
-    refetchInterval: RUNNING_POLL_INTERVAL_MS,
+    refetchInterval: (page) => (page?.runs.length ? RUNNING_POLL_INTERVAL_MS : EMPTY_HISTORY_POLL_INTERVAL_MS),
   });
 
   useEffect(() => {
-    for (const run of data ?? []) {
+    if (!data) return;
+    for (const run of data.runs) {
       const jobId = run.data?.tags?.find((tag) => tag.key === MLFLOW_ISSUE_DETECTION_JOB_ID_TAG)?.value;
       const key = JSON.stringify([workspace, experimentId, jobId]);
       if (!jobId || !run.info?.runUuid || observed.current.has(key)) continue;
@@ -51,7 +55,7 @@ export const useObserveIssueDetectionJobs = (experimentId: string) => {
             jobId,
             runId: run.info.runUuid,
             traceCount: 0,
-            submittedAtMs: Date.now(),
+            submittedAtMs: data.observedAtMs,
             startTimeMs: run.info.startTime ?? 0,
           },
         }),

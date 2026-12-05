@@ -12121,6 +12121,7 @@ def test_get_job_success(mock_job_store):
         assert json_response["result"]["summary"] == "Found 3 issues"
         assert json_response["result"]["issues"] == 3
         assert json_response["result"]["total_traces_analyzed"] == 10
+        assert json_response["last_update_time"] == 1234567900000
         assert json_response["status_details"] is None
         assert json_response["error_message"] is None
         assert json_response["status_message"] is None

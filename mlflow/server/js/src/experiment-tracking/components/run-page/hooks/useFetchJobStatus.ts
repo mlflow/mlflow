@@ -1,4 +1,5 @@
 import { useQuery } from '@databricks/web-shared/query-client';
+import { BadRequestError, NotFoundError, PermissionError, UnauthorizedError } from '@databricks/web-shared/errors';
 import { fetchAPI, getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 
 export const FETCH_JOB_STATUS_QUERY_KEY = 'FETCH_JOB_STATUS';
@@ -14,6 +15,7 @@ export enum JobStatus {
 
 export interface FetchJobStatusResponse {
   status: JobStatus;
+  last_update_time?: number;
   result?: unknown;
   error_message?: string;
   status_details?: {
@@ -22,6 +24,12 @@ export interface FetchJobStatusResponse {
 }
 
 const POLLING_INTERVAL_MS = 3000;
+
+export const isJobStatusErrorPermanent = (error: Error | null) =>
+  error instanceof BadRequestError ||
+  error instanceof NotFoundError ||
+  error instanceof PermissionError ||
+  error instanceof UnauthorizedError;
 
 export const isJobComplete = (status: JobStatus | undefined): boolean => {
   return (
@@ -34,6 +42,7 @@ export const isJobComplete = (status: JobStatus | undefined): boolean => {
 
 export interface UseFetchJobStatusResult {
   status: JobStatus | undefined;
+  lastUpdateTimeMs?: number;
   result: unknown;
   errorMessage?: string;
   status_details?: {
@@ -65,7 +74,7 @@ export const useFetchJobStatus = ({
     retry: false,
     enabled: enabled && Boolean(jobId),
     refetchInterval: (data, query) => {
-      if (isJobComplete(data?.status) || query.state.error) {
+      if (isJobComplete(data?.status) || isJobStatusErrorPermanent(query.state.error)) {
         return false;
       }
       return POLLING_INTERVAL_MS;
@@ -74,6 +83,7 @@ export const useFetchJobStatus = ({
 
   return {
     status: data?.status,
+    lastUpdateTimeMs: data?.last_update_time,
     result: data?.result,
     errorMessage: data?.error_message,
     status_details: data?.status_details,
