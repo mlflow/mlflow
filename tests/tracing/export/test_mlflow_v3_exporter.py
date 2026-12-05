@@ -209,6 +209,32 @@ def test_async_logging_disabled_in_databricks_notebook(monkeypatch):
         assert exporter._is_async_enabled
 
 
+def test_async_logging_disabled_in_spark_python_worker(monkeypatch):
+    with mock.patch(
+        "mlflow.tracing.export.mlflow_v3._is_in_spark_python_worker", return_value=True
+    ) as mock_is_in_worker:
+        monkeypatch.delenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", raising=False)
+        exporter = MlflowV3SpanExporter()
+        assert not exporter._is_async_enabled
+        assert not hasattr(exporter, "_async_queue")
+        mock_is_in_worker.assert_called_once()
+
+        # If the env var is set explicitly, we should respect that
+        monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "True")
+        exporter = MlflowV3SpanExporter()
+        assert exporter._is_async_enabled
+
+
+def test_async_logging_enabled_by_default_outside_spark_python_worker(monkeypatch):
+    monkeypatch.delenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", raising=False)
+    with mock.patch(
+        "mlflow.tracing.export.mlflow_v3._is_in_spark_python_worker", return_value=False
+    ) as mock_is_in_worker:
+        exporter = MlflowV3SpanExporter()
+        assert exporter._is_async_enabled
+        mock_is_in_worker.assert_called_once()
+
+
 @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
 def test_export_catch_failure(is_async, monkeypatch):
     monkeypatch.setenv("DATABRICKS_HOST", "dummy-host")
