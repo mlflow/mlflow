@@ -10,6 +10,7 @@ import type {
 import {
   buildModelTraceComparisonForest,
   getDefaultActiveTab,
+  getSpanExceptionCount,
   parseModelTraceToTreeWithMultipleRoots,
 } from './ModelTraceExplorer.utils';
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
@@ -278,20 +279,25 @@ export const ModelTraceExplorerViewStateProvider = ({
     previousSelectedNodeRef.current = selectedNode;
     const explicitTabNode = explicitTabNodeRef.current;
     explicitTabNodeRef.current = null;
-    // Refreshing the same span must keep the tab, including the nodeMap-driven re-selection above.
-    if (
+    // Refreshing the same span keeps its tab while the right pane can still render it.
+    const preserveTab =
       explicitTabNode?.node === selectedNode ||
       (selectedNode &&
         selectedNode.key === previousSelectedNode?.key &&
-        selectedNode.traceId === previousSelectedNode?.traceId)
-    ) {
-      return;
-    }
+        selectedNode.traceId === previousSelectedNode?.traceId);
+    const spans = [selectedNode, selectedComparisonNode];
+    // Match the right pane: events and content include the comparison span; links do not.
+    const availableTabs = {
+      content: spans.some((node) => node && getDefaultActiveTab({ ...node, events: [] }) === 'content'),
+      attributes: true,
+      events: spans.some((node) => node && ((node.events?.length ?? 0) > 0 || getSpanExceptionCount(node) > 0)),
+      links: (selectedNode?.links?.length ?? 0) > 0,
+    };
     const defaultActiveTab = getDefaultActiveTab(selectedNode);
     setActiveTab((currentTab) =>
-      currentTab === 'links' && (selectedNode?.links?.length ?? 0) > 0 ? currentTab : defaultActiveTab,
+      availableTabs[currentTab] && (preserveTab || currentTab === 'links') ? currentTab : defaultActiveTab,
     );
-  }, [selectedNode]);
+  }, [selectedNode, selectedComparisonNode]);
 
   const value = useMemo(
     () => ({
