@@ -261,26 +261,17 @@ const TrackedIssueDetectionJobNotification = ({
 }) => {
   const workspace = useActiveWorkspace();
   const sawActiveStatus = useRef(false);
-  const {
-    status,
-    result,
-    error,
-    errorMessage,
-    isFetching,
-    lastUpdateTimeMs,
-    serverTimeMs,
-    receivedAtMs,
-  } = useFetchJobStatus({
-    jobId: job.jobId,
-    enabled: job.workspace === undefined || job.workspace === workspace,
-  });
+  const { status, result, error, errorMessage, isFetching, lastUpdateTimeMs, serverTimeMs, receivedAtMs } =
+    useFetchJobStatus({
+      jobId: job.jobId,
+      enabled: job.workspace === undefined || job.workspace === workspace,
+    });
 
   useEffect(() => {
     // Query errors settle after bounded recovery; do not retain an observed watcher once it gives up.
     if (
       error instanceof NotFoundError ||
-      (job.observedOnly &&
-        ((error && !isFetching) || (job.workspace !== undefined && job.workspace !== workspace)))
+      (job.observedOnly && ((error && !isFetching) || (job.workspace !== undefined && job.workspace !== workspace)))
     ) {
       onStopTracking(job);
     }
