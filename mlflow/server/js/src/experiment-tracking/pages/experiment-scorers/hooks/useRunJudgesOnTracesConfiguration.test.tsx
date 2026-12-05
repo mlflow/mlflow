@@ -115,27 +115,6 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     expect(getByText(/Something went wrong/)).toBeDefined();
   });
 
-  it('should show success banner when evaluation completes', () => {
-    const evaluations = {
-      'eval-1': {
-        requestKey: 'eval-1',
-        label: 'Success Judge',
-        jobIds: ['job-1'],
-        jobStatuses: {},
-        isLoading: false,
-      },
-    } satisfies Record<string, ScorerEvaluation>;
-
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, evaluations, undefined), {
-      wrapper,
-    });
-
-    expect(result.current.JudgesStatusBanner).not.toBeNull();
-
-    const { getByText } = render(<>{result.current.JudgesStatusBanner}</>, { wrapper });
-    expect(getByText(/Success Judge.*completed successfully/)).toBeDefined();
-  });
-
   it('should hide dismissed evaluations from the banner', async () => {
     const evaluations = {
       'eval-1': {

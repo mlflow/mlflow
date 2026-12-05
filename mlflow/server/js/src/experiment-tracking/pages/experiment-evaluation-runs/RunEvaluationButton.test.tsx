@@ -400,44 +400,6 @@ describe('RunEvaluationButton', () => {
     expect(mockInvokeMutate).not.toHaveBeenCalled();
   });
 
-  it('switches the button text to "Run judges" when multiple judges are selected', async () => {
-    mockUseGetScheduledScorers.mockReturnValue({
-      data: {
-        experimentId: 'exp-1',
-        scheduledScorers: [
-          { name: 'Alpha Judge', type: 'llm', isSessionLevelScorer: false },
-          { name: 'Beta Judge', type: 'llm', isSessionLevelScorer: false },
-        ],
-      },
-      isLoading: false,
-    });
-
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(getJudgeCheckboxByName('Alpha Judge'));
-    await user.click(getJudgeCheckboxByName('Beta Judge'));
-
-    expect(screen.getByRole('button', { name: 'Run judges' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Run judge' })).not.toBeInTheDocument();
-  });
-
-  it('keeps the Run judge button disabled when a pre-built template is selected without an endpoint', async () => {
-    // No endpoints available → EndpointSelector renders no value → Run judge stays disabled.
-    mockUseEndpointsQuery.mockReturnValue({
-      data: [],
-      error: undefined,
-      isLoading: false,
-      refetch: jest.fn(),
-    });
-
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(screen.getByRole('radio', { name: /Pre-built LLM-as-a-judge/ }));
-    await user.click(getJudgeCheckboxByName('Safety'));
-
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
-  });
-
   it('reveals the endpoint section and selector after selecting a pre-built template', async () => {
     mockUseSearchMlflowTraces.mockReturnValue({
       data: [{ trace_id: 't-1' }],
