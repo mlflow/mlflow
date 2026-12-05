@@ -149,6 +149,9 @@ export const ReviewQueueList = ({
   onManageQueue,
   onDeleteQueue,
   onGoToTraces,
+  getItemKey = (item) => item.item_id,
+  getSourceLabel,
+  sourceFilter,
 }: {
   items: ReviewQueueItem[];
   /** Queue name shown in the header, next to the question count + gear menu. */
@@ -176,6 +179,14 @@ export const ReviewQueueList = ({
   onManageQueue?: () => void;
   onDeleteQueue?: () => void;
   onGoToTraces?: () => void;
+  /** Stable row key when the same trace appears in more than one source queue. */
+  getItemKey?: (item: ReviewQueueItem) => string;
+  getSourceLabel?: (item: ReviewQueueItem) => string | undefined;
+  sourceFilter?: {
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  };
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -288,6 +299,7 @@ export const ReviewQueueList = ({
   }, []);
 
   const renderRow = (item: ReviewQueueItem) => {
+    const itemKey = getItemKey(item);
     const hasNewQuestions =
       item.status === 'COMPLETE' &&
       item.completed_time_ms != null &&
@@ -296,7 +308,7 @@ export const ReviewQueueList = ({
     const previews = previewsById.get(item.item_id);
     return (
       <TableRow
-        key={item.item_id}
+        key={itemKey}
         onClick={() => onOpen(item)}
         css={{ cursor: 'pointer', '&:hover': { backgroundColor: theme.colors.actionDefaultBackgroundHover } }}
       >
@@ -335,6 +347,11 @@ export const ReviewQueueList = ({
         <TableCell css={{ flex: colFlex.get('creation_time_ms') }}>
           {formatAgo(item.creation_time_ms, nowMs, intl)}
         </TableCell>
+        {getSourceLabel && (
+          <TableCell css={{ flex: 1 }}>
+            <Typography.Text ellipsis>{getSourceLabel(item)}</Typography.Text>
+          </TableCell>
+        )}
       </TableRow>
     );
   };
@@ -391,6 +408,29 @@ export const ReviewQueueList = ({
               </Typography.Text>
             )}
           </div>
+          {sourceFilter && (
+            <DropdownMenu.Root modal={false}>
+              <DropdownMenu.Trigger asChild>
+                <Button componentId={`${CID}.source-filter`}>
+                  {sourceFilter.options.find((option) => option.value === sourceFilter.value)?.label ??
+                    sourceFilter.options[0]?.label}
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="start">
+                {sourceFilter.options.map((option) => (
+                  <DropdownMenu.CheckboxItem
+                    key={option.value}
+                    componentId={`${CID}.source-filter.option`}
+                    checked={option.value === sourceFilter.value}
+                    onCheckedChange={() => sourceFilter.onChange(option.value)}
+                  >
+                    <DropdownMenu.ItemIndicator />
+                    {option.label}
+                  </DropdownMenu.CheckboxItem>
+                ))}
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          )}
           <div css={{ flex: 1 }} />
           {toDo.length > 0 && (
             <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>
@@ -542,6 +582,11 @@ export const ReviewQueueList = ({
                     {col.label}
                   </TableHeader>
                 ))}
+                {getSourceLabel && (
+                  <TableHeader componentId={`${CID}.source-header`} css={{ flex: 1 }}>
+                    <FormattedMessage defaultMessage="Source" description="Personal review queue source column" />
+                  </TableHeader>
+                )}
               </TableRow>
 
               {filteredItems.length === 0 ? (

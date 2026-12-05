@@ -16,8 +16,9 @@ import { FormattedMessage, useIntl } from 'react-intl';
 
 import { useIsAuthAvailable } from '../../../account/hooks';
 import { buildReviewQueueItemsQuery } from './hooks/useListReviewQueueItemsQuery';
+import { MY_REVIEWS_QUEUE_ID, MY_REVIEWS_VIEW } from './hooks/useReviewQueueSearchParams';
 import { displayUser } from './hooks/useReviewer';
-import { canInspectQueue, isQueueOwner } from './queuePermissions';
+import { canInspectQueue, isQueueMember, isQueueOwner, sameUser } from './queuePermissions';
 import type { ReviewQueueItem, ReviewQueue } from './types';
 
 const CID = 'mlflow.experiment-review-queue.sidebar';
@@ -160,6 +161,8 @@ export const ReviewQueueSidebar = ({
   canCreateQueue,
   reviewer,
   onSelect,
+  myReviewsSelected = false,
+  onSelectMyReviews,
   onNewQueue,
   onManageQuestions,
 }: {
@@ -170,6 +173,8 @@ export const ReviewQueueSidebar = ({
   canCreateQueue: boolean;
   reviewer: string;
   onSelect: (queueId: string) => void;
+  myReviewsSelected?: boolean;
+  onSelectMyReviews?: () => void;
   onNewQueue: () => void;
   onManageQuestions: () => void;
 }) => {
@@ -202,6 +207,27 @@ export const ReviewQueueSidebar = ({
       pendingByQueueId.set(q.queue_id, items.filter((i) => i.status === 'PENDING').length);
     }
   });
+
+  const ownsUserQueue = queues.some((queue) => queue.queue_type === 'USER' && sameUser(queue.name, reviewer));
+  const personalQueues = ownsUserQueue
+    ? []
+    : queues.filter((queue) => queue.queue_type === 'CUSTOM' && isQueueMember(queue, reviewer));
+  const virtualPersonalQueue: ReviewQueue | undefined = personalQueues.length
+    ? {
+        queue_id: MY_REVIEWS_QUEUE_ID,
+        experiment_id: personalQueues[0].experiment_id,
+        name: reviewer,
+        queue_type: 'USER',
+        created_by: reviewer,
+        users: [reviewer],
+        creation_time_ms: 0,
+        last_update_time_ms: Math.max(...personalQueues.map((queue) => queue.last_update_time_ms)),
+      }
+    : undefined;
+  const personalPending = personalQueues.map((queue) => pendingByQueueId.get(queue.queue_id));
+  if (virtualPersonalQueue && personalPending.every((count) => count !== undefined)) {
+    pendingByQueueId.set(MY_REVIEWS_QUEUE_ID, personalPending.reduce<number>((sum, count) => sum + (count ?? 0), 0));
+  }
 
   const labelOf = (q: ReviewQueue) => (q.queue_type === 'USER' ? displayUser(q.name, intl) : q.name);
   const ownerOf = (q: ReviewQueue) => q.created_by ?? '';
@@ -237,8 +263,11 @@ export const ReviewQueueSidebar = ({
   // Ignore a stale `mineOnly` once the filter is hidden (can't get stuck filtered),
   // and always keep the selected queue visible even when it isn't owned.
   const effectiveMineOnly = showFilter && mineOnly;
+  const queueRows = virtualPersonalQueue ? [...queues, virtualPersonalQueue] : queues;
   const visible = (
-    effectiveMineOnly ? queues.filter((q) => isQueueOwner(q, reviewer) || q.queue_id === selectedQueueId) : queues
+    effectiveMineOnly
+      ? queueRows.filter((q) => isQueueOwner(q, reviewer) || q.queue_id === selectedQueueId)
+      : queueRows
   )
     .slice()
     .sort(compare);
@@ -342,14 +371,14 @@ export const ReviewQueueSidebar = ({
         <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
           {visible.map((queue) => (
             <QueueRow
-              key={queue.queue_id}
+              key={queue.queue_id || MY_REVIEWS_VIEW}
               label={labelOf(queue)}
               owner={ownerOf(queue)}
               showOwner={showOwner}
               pending={pendingByQueueId.get(queue.queue_id)}
               inspectable={inspectable(queue)}
-              selected={queue.queue_id === selectedQueueId}
-              onSelect={() => onSelect(queue.queue_id)}
+              selected={queue.queue_id ? queue.queue_id === selectedQueueId : myReviewsSelected}
+              onSelect={() => (queue.queue_id ? onSelect(queue.queue_id) : onSelectMyReviews?.())}
             />
           ))}
         </div>
