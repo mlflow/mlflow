@@ -23,7 +23,7 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import Any, Awaitable, Callable, Literal
@@ -495,6 +495,12 @@ from mlflow.server.mcp_server_api import (
 )
 from mlflow.server.mcp_server_api import (
     update_mcp_server as _update_mcp_server_endpoint,
+)
+from mlflow.server.otel_api import (
+    OTLP_EXPORT_REQUEST_STATE_KEY,
+    get_otlp_media_type,
+    get_otlp_request_trace_ids,
+    parse_otlp_export_request,
 )
 from mlflow.server.skill_registry_api import is_skill_registry_api_path
 from mlflow.server.workspace_helpers import (
@@ -4705,6 +4711,38 @@ def _authorize_trace(trace_id: str, action: str) -> bool:
     )
 
 
+def _authorize_trace_ingestion_as(
+    username: str, experiment_id: str, trace_ids: Callable[[], Iterable[str]]
+) -> bool:
+    """Whether ingestion may write the submitted traces, on top of the create check.
+
+    The store merges spans and tags into a trace whose ID already exists, so for such an ID
+    ingestion is an update of that trace, which the trace tier may refuse even where it lets
+    the caller create traces. ``trace_ids`` is only called when the caller cannot update traces
+    in the experiment, so the common case needs no trace lookups.
+    """
+    experiment = (RESOURCE_TYPE_EXPERIMENT, experiment_id)
+    if authorize(
+        username,
+        experiment,
+        [
+            Requirement(RESOURCE_TYPE_EXPERIMENT, experiment_id, "read"),
+            Requirement(RESOURCE_TYPE_TRACE, "*", "update", fallback_if_no_grant=(experiment,)),
+        ],
+    ):
+        return True
+    store = _get_tracking_store()
+    # Not scoped to the experiment, so an ID that exists in another experiment also counts.
+    match list(trace_ids()):
+        case []:
+            return True
+        case [trace_id]:
+            # FileStore implements get_trace_info but not batch_get_trace_infos.
+            return _fetch_or_none(store.get_trace_info, trace_id) is None
+        case ids:
+            return not store.batch_get_trace_infos(ids)
+
+
 def validate_can_update_trace_by_trace_id():
     return _authorize_trace(_get_request_param("trace_id"), "update")
 
@@ -4941,7 +4979,12 @@ def validate_can_start_trace_v3():
         if message.trace.trace_info.assessments
         else ()
     )
-    return _authorize_create_in_experiment(experiment_id, RESOURCE_TYPE_TRACE, extra)
+    if not _authorize_create_in_experiment(experiment_id, RESOURCE_TYPE_TRACE, extra):
+        return False
+    trace_id = message.trace.trace_info.trace_id
+    return _authorize_trace_ingestion_as(
+        authenticate_request().username, experiment_id, lambda: [trace_id] if trace_id else []
+    )
 
 
 def validate_can_link_traces_to_run():
@@ -9721,6 +9764,28 @@ def _get_otel_validator(
         # The handler persists the submitted spans, so this is a trace create and carries the
         # same veto as StartTrace / StartTraceV3.
         if not _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE):
+            return False
+        body = await request.body()
+
+        def submitted_trace_ids() -> set[str]:
+            try:
+                parsed_request = parse_otlp_export_request(
+                    body,
+                    get_otlp_media_type(request.headers.get("content-type")),
+                    request.headers.get("content-encoding"),
+                )
+            except FastAPIHTTPException:
+                # The handler rejects the same body with this error, in its own response
+                # format, before writing anything.
+                return set()
+            setattr(request.state, OTLP_EXPORT_REQUEST_STATE_KEY, parsed_request)
+            return get_otlp_request_trace_ids(parsed_request)
+
+        # Parsing the body and looking up its trace IDs is blocking work, so keep it off the
+        # event loop.
+        if not await asyncio.to_thread(
+            _authorize_trace_ingestion_as, username, experiment_id, submitted_trace_ids
+        ):
             return False
         # The handler also links the ingested traces to this run, which LinkTracesToRun gates on
         # UPDATE on the run.
