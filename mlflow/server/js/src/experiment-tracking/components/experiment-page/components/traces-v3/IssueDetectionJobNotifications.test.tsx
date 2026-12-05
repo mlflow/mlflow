@@ -129,6 +129,7 @@ describe('IssueDetectionJobNotifications', () => {
 
   test('an observed remote job toasts once when it ends, with its start time and server error', async () => {
     mockJobError(new ServiceUnavailableError({ status: 503 }));
+    mockJobStatuses[submittedJob.jobId].isFetching = true;
     const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
     const job = { ...submittedJob, startTimeMs: Date.UTC(2026, 10, 24, 10, 30) };
     const observe = () => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
@@ -143,6 +144,19 @@ describe('IssueDetectionJobNotifications', () => {
     act(observe);
     rerender(<IssueDetectionJobNotifications />);
     expect(screen.getAllByText('Issue detection failed')).toHaveLength(1);
+  });
+
+  test('releases an observed job when status recovery gives up', () => {
+    mockJobStatus(JobStatus.RUNNING);
+    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    act(() => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: submittedJob })));
+    mockJobError(new ServiceUnavailableError({ status: 503 }));
+    rerender(<IssueDetectionJobNotifications />);
+    jest.mocked(useFetchJobStatus).mockClear();
+    mockJobStatus(JobStatus.SUCCEEDED, undefined, { issues: 2 });
+    rerender(<IssueDetectionJobNotifications />);
+    expect(useFetchJobStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
   });
 
   test.each([true, false])(

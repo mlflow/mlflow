@@ -1,8 +1,8 @@
 import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
-import { ServiceUnavailableError } from '@databricks/web-shared/errors';
-import { useFetchJobStatus, JobStatus } from './useFetchJobStatus';
+import { NotFoundError, ServiceUnavailableError } from '@databricks/web-shared/errors';
+import { useFetchJobStatus, JobStatus, FETCH_JOB_STATUS_QUERY_KEY } from './useFetchJobStatus';
 import { fetchAPI } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 
 jest.mock('@mlflow/mlflow/src/common/utils/FetchUtils', () => ({
@@ -87,26 +87,78 @@ describe('useFetchJobStatus', () => {
       });
     });
 
-    test('keeps polling after a transient fetch error', async () => {
+    test('recovers from short outages and resets the failure budget on success', async () => {
       jest.useFakeTimers();
       const mockError = new ServiceUnavailableError({ status: 503 });
       jest
         .mocked(fetchAPI)
         .mockRejectedValueOnce(mockError)
+        .mockResolvedValueOnce({ status: JobStatus.RUNNING })
+        .mockRejectedValueOnce(mockError)
         .mockResolvedValue({ status: JobStatus.SUCCEEDED, result: { issues: 2 } });
 
       const { result, unmount } = renderHook(() => useFetchJobStatus({ jobId: 'job-error' }), { wrapper });
+      const queryKey = [FETCH_JOB_STATUS_QUERY_KEY, 'job-error'];
 
       try {
         await waitFor(() => {
-          expect(result.current.error).toEqual(mockError);
-          expect(result.current.isLoading).toBe(false);
+          expect(queryClient.getQueryState(queryKey)?.fetchFailureCount).toBe(1);
         });
+        expect(result.current.error).toBeNull();
+        await act(async () => {
+          jest.advanceTimersByTime(3000);
+        });
+        await waitFor(() => expect(result.current.status).toBe(JobStatus.RUNNING));
+        expect(queryClient.getQueryState(queryKey)?.fetchFailureCount).toBe(0);
+        await act(async () => {
+          jest.advanceTimersByTime(3000);
+        });
+        await waitFor(() => expect(queryClient.getQueryState(queryKey)?.fetchFailureCount).toBe(1));
         await act(async () => {
           jest.advanceTimersByTime(3000);
         });
         await waitFor(() => expect(result.current.status).toBe(JobStatus.SUCCEEDED));
-        expect(fetchAPI).toHaveBeenCalledTimes(2);
+        expect(queryClient.getQueryState(queryKey)?.fetchFailureCount).toBe(0);
+        expect(fetchAPI).toHaveBeenCalledTimes(4);
+      } finally {
+        unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    test.each([
+      {
+        name: 'persistent 503',
+        error: new ServiceUnavailableError({ status: 503 }),
+        waits: [3000, 6000, 12000, 24000, 30000],
+      },
+      { name: 'permanent 404', error: new NotFoundError({ status: 404 }), waits: [] },
+    ])('bounds status recovery for $name', async ({ error, waits }) => {
+      jest.useFakeTimers();
+      jest.mocked(fetchAPI).mockRejectedValue(error);
+      const { result, unmount } = renderHook(() => useFetchJobStatus({ jobId: 'job-unavailable' }), { wrapper });
+      try {
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(fetchAPI).toHaveBeenCalledTimes(1);
+        for (const delay of waits) {
+          const attempts = jest.mocked(fetchAPI).mock.calls.length;
+          await act(async () => {
+            jest.advanceTimersByTime(delay - 1);
+          });
+          expect(fetchAPI).toHaveBeenCalledTimes(attempts);
+          await act(async () => {
+            jest.advanceTimersByTime(1);
+          });
+          expect(fetchAPI).toHaveBeenCalledTimes(attempts + 1);
+        }
+        await waitFor(() => expect(result.current.error).toBe(error));
+        expect(result.current.isFetching).toBe(false);
+        await act(async () => {
+          jest.advanceTimersByTime(10 * 60 * 1000);
+        });
+        expect(fetchAPI).toHaveBeenCalledTimes(waits.length + 1);
       } finally {
         unmount();
         jest.useRealTimers();

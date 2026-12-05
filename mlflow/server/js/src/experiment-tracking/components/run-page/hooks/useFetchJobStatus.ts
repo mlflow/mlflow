@@ -29,6 +29,9 @@ interface TimedJobStatusResponse extends FetchJobStatusResponse {
 }
 
 const POLLING_INTERVAL_MS = 3000;
+// Five retries span 75 seconds of waits: start at the status cadence and cap at React Query's 30s default.
+const MAX_TRANSIENT_RETRIES = 5;
+const MAX_RETRY_DELAY_MS = 30_000;
 
 export const isJobStatusErrorPermanent = (error: Error | null) =>
   error instanceof BadRequestError ||
@@ -80,10 +83,12 @@ export const useFetchJobStatus = ({
     },
     cacheTime: 0,
     refetchOnWindowFocus: false,
-    retry: false,
+    retry: (failureCount, error) => !isJobStatusErrorPermanent(error) && failureCount < MAX_TRANSIENT_RETRIES,
+    retryDelay: (failureCount) => Math.min(POLLING_INTERVAL_MS * 2 ** failureCount, MAX_RETRY_DELAY_MS),
     enabled: enabled && Boolean(jobId),
     refetchInterval: (data, query) => {
-      if (isJobComplete(data?.status) || isJobStatusErrorPermanent(query.state.error)) {
+      // An error is final only after the retry sequence gives up; stop automatic polling there.
+      if (isJobComplete(data?.status) || query.state.error) {
         return false;
       }
       return POLLING_INTERVAL_MS;

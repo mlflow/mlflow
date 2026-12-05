@@ -6,12 +6,7 @@ import { useNavigate, useSearchParams } from '../../../../../common/utils/Routin
 import LocalStorageUtils from '../../../../../common/utils/LocalStorageUtils';
 import Routes from '../../../../routes';
 import { ExperimentPageTabName } from '../../../../constants';
-import {
-  JobStatus,
-  isJobComplete,
-  isJobStatusErrorPermanent,
-  useFetchJobStatus,
-} from '../../../run-page/hooks/useFetchJobStatus';
+import { JobStatus, isJobComplete, useFetchJobStatus } from '../../../run-page/hooks/useFetchJobStatus';
 import { getPreservedQueryString } from '../../../../pages/experiment-page-tabs/side-nav/utils';
 import { useActiveWorkspace } from '../../../../../workspaces/utils/WorkspaceUtils';
 
@@ -266,20 +261,30 @@ const TrackedIssueDetectionJobNotification = ({
 }) => {
   const workspace = useActiveWorkspace();
   const sawActiveStatus = useRef(false);
-  const { status, result, error, errorMessage, lastUpdateTimeMs, serverTimeMs, receivedAtMs } = useFetchJobStatus({
+  const {
+    status,
+    result,
+    error,
+    errorMessage,
+    isFetching,
+    lastUpdateTimeMs,
+    serverTimeMs,
+    receivedAtMs,
+  } = useFetchJobStatus({
     jobId: job.jobId,
     enabled: job.workspace === undefined || job.workspace === workspace,
   });
 
   useEffect(() => {
+    // Query errors settle after bounded recovery; do not retain an observed watcher once it gives up.
     if (
       error instanceof NotFoundError ||
       (job.observedOnly &&
-        (isJobStatusErrorPermanent(error) || (job.workspace !== undefined && job.workspace !== workspace)))
+        ((error && !isFetching) || (job.workspace !== undefined && job.workspace !== workspace)))
     ) {
       onStopTracking(job);
     }
-  }, [error, job, onStopTracking, workspace]);
+  }, [error, isFetching, job, onStopTracking, workspace]);
 
   useEffect(() => {
     // Observed jobs are live server work, not session submissions subject to the recovery TTL.
