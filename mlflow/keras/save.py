@@ -19,6 +19,7 @@ from mlflow.models import (
     ModelSignature,
     infer_pip_requirements,
 )
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -112,6 +113,7 @@ def save_model(
     extra_pip_requirements=None,
     save_model_kwargs=None,
     metadata=None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Save a Keras model along with metadata.
@@ -136,6 +138,7 @@ def save_model(
         save_model_kwargs: A dict of kwargs to pass to `keras.Model.save`
             method.
         metadata: {{ metadata }}
+        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -152,6 +155,7 @@ def save_model(
             mlflow.keras.save_model(model, "./model")
     """
 
+    mlflow_model = _set_inference(mlflow_model, inference)
     import keras
 
     if signature is None:
@@ -291,6 +295,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Keras model along with metadata to MLflow.
@@ -327,6 +332,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -362,4 +368,5 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
     )

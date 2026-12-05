@@ -35,6 +35,7 @@ from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -197,6 +198,7 @@ def save_model(
     metadata=None,
     skops_trusted_types=None,
     extra_files=None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Save a scikit-learn model to a path on the local file system. Produces a MLflow Model
@@ -234,6 +236,7 @@ def save_model(
         skops_trusted_types: A list of trusted types when loading model that is saved as
             the ``mlflow.sklearn.SERIALIZATION_FORMAT_SKOPS`` format.
         extra_files: {{ extra_files }}
+        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -264,6 +267,7 @@ def save_model(
             serialization_format=mlflow.sklearn.SERIALIZATION_FORMAT_PICKLE,
         )
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import sklearn
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -413,6 +417,7 @@ def log_model(
     model_id: str | None = None,
     name: str | None = None,
     skops_trusted_types: list[str] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -461,6 +466,7 @@ def log_model(
         name: {{ name }}
         skops_trusted_types: A list of trusted types when loading model that is saved as
             the ``mlflow.sklearn.SERIALIZATION_FORMAT_SKOPS`` format.
+        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
 
     Returns:
@@ -518,6 +524,7 @@ def log_model(
         model_id=model_id,
         skops_trusted_types=skops_trusted_types,
         **kwargs,
+        inference=inference,
     )
 
 

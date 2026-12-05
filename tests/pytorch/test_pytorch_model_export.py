@@ -36,6 +36,8 @@ from mlflow.utils.file_utils import TempDir
 from mlflow.utils.model_utils import _get_flavor_configuration
 
 from tests.helper_functions import (
+    INFERENCE_ARGUMENT_CASES,
+    INVALID_INFERENCE_ARGUMENTS,
     _assert_pip_requirements,
     _compare_conda_env_requirements,
     _compare_logged_code_paths,
@@ -43,6 +45,8 @@ from tests.helper_functions import (
     _is_importable,
     _mlflow_major_version_string,
     assert_array_almost_equal,
+    assert_inference_recorded,
+    assert_inference_rejected,
     assert_register_model_called_with_local_model_path,
 )
 
@@ -1750,3 +1754,34 @@ def test_exported_model_with_small_batch_size_input_example(tmp_path, batch_size
         other_actual = loaded_model(torch.from_numpy(other_input))
     assert tuple(other_actual.shape) == (other_batch, 1)
     assert loaded_pyfunc.predict(other_input).shape == (other_batch, 1)
+
+
+@pytest.mark.parametrize("scripted_model", [False])
+@pytest.mark.parametrize(("inference", "expected"), INFERENCE_ARGUMENT_CASES)
+def test_save_and_log_model_with_inference(sequential_model, tmp_path, inference, expected):
+    assert_inference_recorded(
+        lambda path, inference: mlflow.pytorch.save_model(
+            sequential_model, path=path, serialization_format="pickle", inference=inference
+        ),
+        lambda inference: mlflow.pytorch.log_model(
+            sequential_model, name="model", serialization_format="pickle", inference=inference
+        ),
+        tmp_path,
+        inference,
+        expected,
+    )
+
+
+@pytest.mark.parametrize("scripted_model", [False])
+@pytest.mark.parametrize("inference", INVALID_INFERENCE_ARGUMENTS)
+def test_save_and_log_model_reject_invalid_inference(sequential_model, tmp_path, inference):
+    assert_inference_rejected(
+        lambda path, inference: mlflow.pytorch.save_model(
+            sequential_model, path=path, serialization_format="pickle", inference=inference
+        ),
+        lambda inference: mlflow.pytorch.log_model(
+            sequential_model, name="model", serialization_format="pickle", inference=inference
+        ),
+        tmp_path,
+        inference,
+    )

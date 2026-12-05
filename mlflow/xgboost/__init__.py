@@ -38,6 +38,7 @@ from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_signature
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -125,6 +126,7 @@ def save_model(
     model_format="ubj",
     metadata=None,
     extra_files=None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """Save an XGBoost model to a path on the local file system.
@@ -145,8 +147,10 @@ def save_model(
             compatibility. Also supports "json" and "xgb" formats.
         metadata: {{ metadata }}
         extra_files: {{ extra_files }}
+        inference: {{ inference }}
         kwargs: {{ kwargs }}
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import xgboost as xgb
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -254,6 +258,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """Log an XGBoost model as an MLflow artifact for the current run.
@@ -285,6 +290,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: kwargs to pass to `xgboost.Booster.save_model`_ method.
 
     Returns
@@ -313,6 +319,7 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )
 
 

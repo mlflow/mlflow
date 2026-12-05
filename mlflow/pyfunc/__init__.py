@@ -444,6 +444,7 @@ from mlflow.models.dependencies_schemas import (
     _get_dependencies_schemas,
 )
 from mlflow.models.flavor_backend_registry import get_flavor_backend
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import (
     _DATABRICKS_FS_LOADER_MODULE,
     MLMODEL_FILE_NAME,
@@ -2909,6 +2910,7 @@ def save_model(
     uv_project_path: str | Path | None = None,
     uv_groups: list[str] | None = None,
     uv_extras: list[str] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -3118,6 +3120,7 @@ def save_model(
 
             .. Note:: Experimental: This parameter may change or be removed in a future
                                     release without warning.
+        inference: {{ inference }}
         kwargs: Extra keyword arguments.
     """
     if (
@@ -3136,6 +3139,8 @@ def save_model(
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
     _validate_pyfunc_model_config(model_config)
+    mlflow_model = kwargs.pop("model", mlflow_model)
+    mlflow_model = _set_inference(mlflow_model, inference)
     _validate_and_prepare_target_save_path(path)
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -3164,7 +3169,6 @@ def save_model(
                     "`pip_requirements`, or `extra_pip_requirements` must be specified."
                 )
 
-    mlflow_model = kwargs.pop("model", mlflow_model)
     if len(kwargs) > 0:
         raise TypeError(f"save_model() got unexpected keyword arguments: {kwargs}")
 
@@ -3504,6 +3508,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Pyfunc model with custom inference logic and optional data dependencies as an MLflow
@@ -3732,6 +3737,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
 
     Returns:
         A :py:class:`ModelInfo <mlflow.models.model.ModelInfo>` instance that contains the
@@ -3769,6 +3775,7 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
         # only used for checking python model type
         flavor_name=flavor_name,
     )

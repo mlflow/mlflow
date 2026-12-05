@@ -14,6 +14,7 @@ from mlflow import pyfunc
 from mlflow.entities.model_registry.prompt import Prompt
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_pip_requirements
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -129,6 +130,7 @@ def save_model(
     conda_env=None,
     metadata: dict[str, Any] | None = None,
     extra_files=None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ) -> None:
     """
@@ -170,8 +172,10 @@ def save_model(
         conda_env: {{ conda_env }}
         metadata: {{ metadata }}
         extra_files: {{ extra_files }}
+        inference: {{ inference }}
         kwargs: {{ kwargs }}
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import sentence_transformers
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -324,6 +328,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -399,6 +404,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
     """
     if task is not None:
@@ -427,6 +433,7 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )
 
 

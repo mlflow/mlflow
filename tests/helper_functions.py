@@ -19,9 +19,12 @@ from unittest import mock
 
 import pytest
 import requests
+import yaml
 
 import mlflow
 from mlflow.entities.logged_model import LoggedModel
+from mlflow.exceptions import MlflowException
+from mlflow.models import Model
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.utils.os import is_windows
@@ -866,3 +869,50 @@ def service_account_key(**overrides):
         "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/sa",
         **overrides,
     })
+
+
+# Cases for flavor tests of the `inference` argument of `log_model` / `save_model`:
+# (argument, expected `inference` section in the MLmodel file).
+INFERENCE_ARGUMENT_CASES = [
+    ({"batchable": True}, {"batchable": {"value": True, "source": "user"}}),
+    ({"batchable": False}, {"batchable": {"value": False, "source": "user"}}),
+    (None, None),
+    ({}, None),
+]
+INVALID_INFERENCE_ARGUMENTS = [
+    {"batchable": 1},
+    {"batchable": "true"},
+    {"batchable": None},
+    {"batch": True},
+    [True],
+]
+
+
+def assert_inference_recorded(save_model, log_model, tmp_path, inference, expected):
+    """
+    `save_model(path, inference)` and `log_model(inference)` call a flavor's API. Checks that both
+    record the same `inference` section, and that `None` or `{}` record nothing.
+    """
+    save_path = tmp_path / "saved_model"
+    save_model(save_path, inference)
+    mlmodel = yaml.safe_load((save_path / "MLmodel").read_text())
+    assert mlmodel.get("inference") == expected
+    assert ("inference" in mlmodel) == (expected is not None)
+    assert Model.load(save_path).inference == expected
+
+    with mlflow.start_run():
+        model_info = log_model(inference)
+    assert model_info.inference == expected
+    assert Model.load(model_info.model_uri).inference == expected
+
+
+def assert_inference_rejected(save_model, log_model, tmp_path, inference):
+    """Checks that both APIs reject `inference` before `save_model` writes anything."""
+    save_path = tmp_path / "saved_model"
+    with pytest.raises(MlflowException, match="inference") as exc_info:
+        save_model(save_path, inference)
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert not save_path.exists()
+
+    with mlflow.start_run(), pytest.raises(MlflowException, match="inference"):
+        log_model(inference)
