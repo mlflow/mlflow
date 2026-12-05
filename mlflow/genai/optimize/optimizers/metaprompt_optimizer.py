@@ -8,7 +8,11 @@ import mlflow
 from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GatewayCaller
-from mlflow.genai.optimize.optimizers.base import BasePromptOptimizer, _EvalFunc
+from mlflow.genai.optimize.optimizers.base import (
+    BasePromptOptimizer,
+    _EvalFunc,
+    _reflection_error_code,
+)
 from mlflow.genai.optimize.types import EvaluationResultRecord, PromptOptimizerOutput
 
 _logger = logging.getLogger(__name__)
@@ -263,27 +267,20 @@ class MetaPromptOptimizer(BasePromptOptimizer):
 
         meta_prompt = self._build_zero_shot_meta_prompt(target_prompts, template_variables)
 
-        try:
-            improved_prompts = self._call_reflection_model(meta_prompt, enable_tracking)
+        # A failure raises an error. If the original prompts were returned instead, the caller
+        # would register them as optimized prompts.
+        improved_prompts = self._call_reflection_model(meta_prompt, enable_tracking)
 
-            self._validate_prompt_names(target_prompts, improved_prompts)
-            self._validate_template_variables(target_prompts, improved_prompts)
+        self._validate_prompt_names(target_prompts, improved_prompts)
+        self._validate_template_variables(target_prompts, improved_prompts)
 
-            _logger.info("Successfully generated improved prompts")
+        _logger.info("Successfully generated improved prompts")
 
-            return PromptOptimizerOutput(
-                optimized_prompts=improved_prompts,
-                initial_eval_score=None,  # No evaluation in zero-shot mode
-                final_eval_score=None,
-            )
-
-        except Exception as e:
-            _logger.warning(f"Zero-shot optimization failed: {e}. Returning original prompts.")
-            return PromptOptimizerOutput(
-                optimized_prompts=target_prompts,
-                initial_eval_score=None,
-                final_eval_score=None,
-            )
+        return PromptOptimizerOutput(
+            optimized_prompts=improved_prompts,
+            initial_eval_score=None,  # No evaluation in zero-shot mode
+            final_eval_score=None,
+        )
 
     def _optimize_few_shot(
         self,
@@ -321,24 +318,14 @@ class MetaPromptOptimizer(BasePromptOptimizer):
             template_variables,
             baseline_results,
         )
-        # Call LLM to generate improved prompts
-        try:
-            improved_prompts = self._call_reflection_model(meta_prompt, enable_tracking)
+        # Call LLM to generate improved prompts. A failure raises an error. If the original
+        # prompts were returned instead, the caller would register them as optimized prompts.
+        improved_prompts = self._call_reflection_model(meta_prompt, enable_tracking)
 
-            self._validate_prompt_names(target_prompts, improved_prompts)
-            self._validate_template_variables(target_prompts, improved_prompts)
+        self._validate_prompt_names(target_prompts, improved_prompts)
+        self._validate_template_variables(target_prompts, improved_prompts)
 
-            _logger.info("Successfully generated optimized prompts")
-
-        except Exception as e:
-            _logger.warning(f"Few-shot optimization failed: {e}. Returning original prompts.")
-            return PromptOptimizerOutput(
-                optimized_prompts=target_prompts,
-                initial_eval_score=initial_eval_score,
-                final_eval_score=None,
-                initial_eval_score_per_scorer=initial_eval_score_per_scorer,
-                final_eval_score_per_scorer={},
-            )
+        _logger.info("Successfully generated optimized prompts")
 
         final_eval_score = None
         final_eval_score_per_scorer: dict[str, float] = {}
@@ -650,7 +637,8 @@ improve the prompt's effectiveness."""
                 ) from e
             except Exception as e:
                 raise MlflowException(
-                    f"Failed to call reflection model {self.reflection_model}: {e}"
+                    f"Failed to call reflection model {self.reflection_model}: {e}",
+                    error_code=_reflection_error_code(e),
                 ) from e
 
     def _compute_aggregate_score(self, results: list[EvaluationResultRecord]) -> float | None:
