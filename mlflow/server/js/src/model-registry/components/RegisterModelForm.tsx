@@ -61,7 +61,13 @@ function ModelCombobox({
   );
   const [items, setItems] = React.useState(allItems);
 
-  React.useEffect(() => setItems(allItems), [allItems]);
+  const handleModelChange = (selectedModel: string | null) => {
+    // The older combobox invokes this callback from its reducer, so update the form after render.
+    Promise.resolve().then(() => {
+      onChange?.(selectedModel);
+      onModelSelectChange(selectedModel);
+    });
+  };
 
   const comboboxState = useComboboxState<string | null>({
     componentId: 'mlflow.register_model_form.model',
@@ -71,15 +77,23 @@ function ModelCombobox({
     itemToString: modelOptionLabel,
     matcher: (modelName, query) => modelOptionLabel(modelName).toLowerCase().includes(query),
     formValue: value ?? null,
-    formOnChange: (selectedModel) => {
-      // The older combobox invokes this callback from its reducer, so update the form after render.
-      Promise.resolve().then(() => {
-        onChange?.(selectedModel);
-        onModelSelectChange(selectedModel);
-      });
-    },
-    onIsOpenChange: ({ isOpen }) => {
-      if (isOpen) setItems(allItems);
+    formOnChange: handleModelChange,
+    onIsOpenChange: ({ isOpen, type }) => {
+      if (isOpen) {
+        // Opening by typing must preserve the first keystroke and its filtered results.
+        if (type !== TypeaheadComboboxStateChangeTypes.InputChange) {
+          comboboxState.setInputValue('');
+          setItems(allItems);
+        }
+      } else {
+        onSearchRegisteredModels('');
+        if (
+          type !== TypeaheadComboboxStateChangeTypes.ItemClick &&
+          type !== TypeaheadComboboxStateChangeTypes.InputKeyDownEnter
+        ) {
+          comboboxState.setInputValue(modelOptionLabel(value ?? null));
+        }
+      }
     },
     onStateChange: (change) => {
       if (change.type === TypeaheadComboboxStateChangeTypes.InputChange && change.inputValue !== undefined) {
@@ -96,6 +110,7 @@ function ModelCombobox({
   return (
     <TypeaheadComboboxRoot
       comboboxState={comboboxState}
+      aria-label={inputLabel}
       onClick={(event) => {
         if (event.target === event.currentTarget) comboboxState.toggleMenu();
       }}
@@ -105,7 +120,7 @@ function ModelCombobox({
         aria-label={inputLabel}
         placeholder="Select a model"
         comboboxState={comboboxState}
-        clearInputValueOnFocus
+        formOnChange={handleModelChange}
         showComboboxToggleButton
       />
       <TypeaheadComboboxMenu comboboxState={comboboxState} matchTriggerWidth maxHeight={280}>

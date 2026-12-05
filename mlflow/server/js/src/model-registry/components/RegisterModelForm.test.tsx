@@ -22,7 +22,7 @@ describe('RegisterModelForm', () => {
     await userEvent.click(screen.getByRole('combobox'));
   };
 
-  test('restores the selected model when search text loses focus', async () => {
+  test('preserves keyboard search and restores the selected model on blur', async () => {
     const innerRef = React.createRef<any>();
     renderForm({
       ...minimalProps,
@@ -33,12 +33,38 @@ describe('RegisterModelForm', () => {
     await userEvent.click(screen.getByRole('option', { name: 'Model A' }));
 
     const modelInput = screen.getByRole('textbox', { name: 'Model' });
-    await userEvent.click(modelInput);
-    await userEvent.paste('Model B');
+    await userEvent.tab();
+    await userEvent.tab({ shift: true });
+    expect(modelInput).toHaveFocus();
+    await userEvent.keyboard('x');
+
+    expect(modelInput).toHaveValue('Model Ax');
+    expect(minimalProps.onSearchRegisteredModels).toHaveBeenLastCalledWith('Model Ax');
     await userEvent.tab();
 
     expect(modelInput).toHaveValue('Model A');
     expect(innerRef.current.getFieldValue(SELECTED_MODEL_FIELD)).toBe('Model A');
+  });
+
+  test('clears the selected model and requires a new selection', async () => {
+    const innerRef = React.createRef<any>();
+    renderForm({
+      ...minimalProps,
+      innerRef,
+      modelByName: { 'Model A': mockRegisteredModelDetailed('Model A', []) },
+    });
+    await openModelSelect();
+    await userEvent.click(screen.getByRole('option', { name: 'Model A' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+
+    expect(screen.getByRole('textbox', { name: 'Model' })).toHaveValue('');
+    expect(innerRef.current.getFieldValue(SELECTED_MODEL_FIELD)).toBeNull();
+    await act(async () => {
+      await expect(innerRef.current.validateFields()).rejects.toMatchObject({
+        errorFields: [{ name: [SELECTED_MODEL_FIELD], errors: ['Please select a model or create a new one.'] }],
+      });
+    });
   });
 
   test('clears the selected model after the form is reset', async () => {
