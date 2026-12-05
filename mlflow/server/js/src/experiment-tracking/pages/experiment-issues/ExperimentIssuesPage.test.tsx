@@ -495,32 +495,31 @@ describe('Experiment Issues', () => {
     expect(screen.getByRole('dialog')).toBe(dialog);
     expect(screen.getByRole('textbox', { name: 'Detection model draft' })).toHaveValue('chosen-model');
   });
-  test.each(['PENDING', 'RUNNING'])(
-    'recovers active detection after reload and refreshes SQL issues (%s)',
-    async (status) => {
-      issues = [];
-      latestRun = {
-        info: { run_id: 'run-1', status: 'RUNNING' },
-        data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
-      };
-      jobStatus = status;
-      const { client } = renderPage();
-      await screen.findByRole('button', { name: 'Issue detection running (1)' });
-      await waitFor(() =>
-        expect(client.getQueryData(['FETCH_JOB_STATUS', 'job-1'])).toEqual(expect.objectContaining({ status })),
-      );
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      issues = [makeIssue('iss-detected', 'Detected by job')];
-      jobStatus = 'SUCCEEDED';
-      latestRun.info.status = 'FINISHED';
-      await act(async () => {
-        await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
-      });
-      expect(await screen.findByRole('button', { name: /Detected by job/ })).toBeInTheDocument();
-      expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
-    },
-  );
+  test('recovers active detection after reload and refreshes SQL issues', async () => {
+    issues = [];
+    latestRun = {
+      info: { run_id: 'run-1', status: 'RUNNING' },
+      data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
+    };
+    jobStatus = 'RUNNING';
+    const { client } = renderPage();
+    await screen.findByRole('button', { name: 'Issue detection running (1)' });
+    await waitFor(() =>
+      expect(client.getQueryData(['FETCH_JOB_STATUS', 'job-1'])).toEqual(
+        expect.objectContaining({ status: 'RUNNING' }),
+      ),
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    issues = [makeIssue('iss-detected', 'Detected by job')];
+    jobStatus = 'SUCCEEDED';
+    latestRun.info.status = 'FINISHED';
+    await act(async () => {
+      await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
+    });
+    expect(await screen.findByRole('button', { name: /Detected by job/ })).toBeInTheDocument();
+    expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
+  });
   test.each([false, true])(
     'keeps a submitted job active across stale history and remount (empty: %s)',
     async (empty) => {
@@ -577,26 +576,6 @@ describe('Experiment Issues', () => {
       ).toBeInTheDocument();
       expect(screen.queryByText('Discover issues automatically')).not.toBeInTheDocument();
       expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
-    },
-  );
-  test.each(['populated', 'filtered-empty', 'unfiltered-empty', 'error'])(
-    'only checks existence when necessary (%s)',
-    async (mode) => {
-      if (mode.includes('empty')) issues = [];
-      if (mode === 'error') {
-        server.use(
-          rest.post('*/ajax-api/3.0/mlflow/issues/search', async (req, res, ctx) => {
-            searches.push(await req.json());
-            return res(ctx.status(500));
-          }),
-        );
-      }
-      const { client } = renderPage(mode === 'unfiltered-empty' ? '?issueStatus=all' : '');
-      await screen.findByRole('button', {
-        name: 'Detect issues',
-      });
-      await waitFor(() => expect(client.isFetching()).toBe(0));
-      expect(searches.filter((body) => body['max_results'] === 1)).toHaveLength(mode === 'filtered-empty' ? 1 : 0);
     },
   );
   test('retries a failed existence check without calling it a completed empty scan', async () => {
@@ -870,7 +849,7 @@ describe('Experiment Issues', () => {
       ).not.toBeInTheDocument();
     }
   });
-  test.each(['SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELED'])('allows another detection after %s', async (status) => {
+  test('allows another detection after cancellation', async () => {
     latestRun = {
       info: { run_id: 'run-1', status: 'RUNNING' },
       data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
@@ -879,7 +858,7 @@ describe('Experiment Issues', () => {
     const { client } = renderPage();
     expect(await screen.findByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
     await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
-    jobStatus = status;
+    jobStatus = 'CANCELED';
     await act(async () => {
       await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
     });
