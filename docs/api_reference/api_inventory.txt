@@ -1771,6 +1771,7 @@ mlflow.models.Resource
 mlflow.models.Resource.from_dict
 mlflow.models.Resource.to_dict
 mlflow.models.ResourceType
+mlflow.models.UvConfig
 mlflow.models.add_libraries_to_model
 mlflow.models.build_docker
 mlflow.models.convert_input_example_to_serving_input
@@ -2254,6 +2255,7 @@ mlflow.update_workspace
 mlflow.utils.async_logging.run_operations.RunOperations
 mlflow.utils.async_logging.run_operations.RunOperations.wait
 mlflow.utils.async_logging.run_operations.get_combined_run_operations
+mlflow.utils.uv_utils.UvConfig
 mlflow.validate_evaluation_results
 mlflow.webhooks.ModelVersionAliasCreatedPayload
 mlflow.webhooks.ModelVersionAliasCreatedPayload.example
