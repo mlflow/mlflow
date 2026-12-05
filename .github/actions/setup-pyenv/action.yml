@@ -1,5 +1,13 @@
 name: "setup-pyenv"
 description: "Setup pyenv"
+inputs:
+  link-setup-python:
+    description: >-
+      Register the interpreter installed by `setup-python` with pyenv, so that
+      `pyenv install --skip-existing` for that version is a no-op instead of a CPython build
+      (which pytest-xdist workers would otherwise run at the same time).
+    required: false
+    default: "false"
 runs:
   using: "composite"
   steps:
@@ -51,6 +59,12 @@ runs:
       shell: bash
       run: |
         pyenv --version
+    - name: Register the setup-python interpreter with pyenv
+      if: runner.os == 'Linux' && inputs.link-setup-python == 'true'
+      shell: bash
+      run: |
+        mkdir -p "$PYENV_ROOT/versions"
+        ln -s "$pythonLocation" "$PYENV_ROOT/versions/$(python -c 'import platform; print(platform.python_version())')"
 
     ########## Windows ##########
     - name: Install pyenv
