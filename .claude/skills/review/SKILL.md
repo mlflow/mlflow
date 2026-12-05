@@ -68,11 +68,14 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
   are the only rules for this angle. Leave lint and formatter rules to CI. Cite the rule and
   a fix for each violation.
 
-### Launch the finders
+### Investigate with finders when useful
 
-For each listed review angle, make a separate `Agent` tool call and assign that finder exactly
-one angle. Launch the finders in parallel. Skip the repository-style finder when no style
-skill covers any changed file.
+Cover each applicable angle yourself or with a finder.
+Review straightforward changes yourself. Delegate an angle when the diff raises a specific
+question worth tracing.
+Skip repository style if no style skill covers the changed files.
+
+Launch one `Agent` per delegated angle, in parallel when there are several.
 Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
 `isolation` to use the prepared checkouts.
 
@@ -96,8 +99,9 @@ prompt: |
 
 ## 3. Plan the checks
 
-After all finders report, inspect the code they cite. Merge candidates with a common cause,
-retaining distinct consequences and evidence. Set aside candidates the source rules out.
+Wait for **every launched finder** to return its final report before planning checks.
+Inspect each candidate against the source. Drop those the source rules out. Merge those
+with a common cause, preserving distinct consequences and evidence.
 Setup such as installing dependencies can start earlier, but run no check until the plan
 covers every candidate.
 
