@@ -2776,6 +2776,46 @@ def test_pyfunc_model_schema_enforcement_nested_array(data, schema):
     pd.testing.assert_frame_equal(prediction, df)
 
 
+def test_enforce_array_of_strings_and_booleans_keeps_missing_values():
+    df = pd.DataFrame({"tags": [["hello", "world"], ["mlflow", None]], "flags": [[True], [None]]})
+    schema = Schema([
+        ColSpec(Array(DataType.string), name="tags"),
+        ColSpec(Array(DataType.boolean), name="flags"),
+    ])
+
+    enforced = _enforce_schema(df, schema)
+
+    assert enforced["tags"].tolist() == [["hello", "world"], ["mlflow", None]]
+    assert enforced["flags"].tolist() == [[True], [None]]
+
+
+def test_enforce_array_of_binary_keeps_missing_values():
+    df = pd.DataFrame({"blobs": [[b"hello", b"world"], [b"mlflow", None]]})
+    schema = Schema([ColSpec(Array(DataType.binary), name="blobs")])
+
+    enforced = _enforce_schema(df, schema)
+
+    assert enforced["blobs"].tolist() == [[b"hello", b"world"], [b"mlflow", None]]
+
+
+@pytest.mark.parametrize(
+    ("dtype", "values", "expected"),
+    [
+        (DataType.string, ["hello", 123, None], ["hello", "123", None]),
+        (DataType.string, ["hello", False, None], ["hello", "False", None]),
+        (DataType.boolean, [True, 1, None], [True, True, None]),
+        (DataType.binary, [b"hello", "world", None], [b"hello", b"world", None]),
+    ],
+)
+def test_enforce_array_converts_other_elements_when_values_are_missing(dtype, values, expected):
+    schema = Schema([ColSpec(Array(dtype), name="col")])
+
+    enforced = _enforce_schema(pd.DataFrame({"col": [values]}), schema)["col"].iloc[0]
+
+    assert enforced == expected
+    assert [type(x) for x in enforced] == [type(x) for x in expected]
+
+
 @pytest.mark.parametrize(
     ("complex_type", "values"),
     [

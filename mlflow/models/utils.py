@@ -1379,6 +1379,19 @@ def _enforce_datatype(data: Any, dtype: DataType, required=True):
     return pd_series[0]
 
 
+def _enforce_array_of_datatype(data, dtype: DataType) -> np.ndarray:
+    enforced = _enforce_mlflow_datatype("", pd.Series(data), dtype)
+    # NumPy string and bool dtypes cannot hold missing values, so casting to them would turn None
+    # into "None" or False (and truncate every string to one character on pandas 3).
+    # Cast only the other elements, so they are converted as when nothing is missing.
+    if dtype in (DataType.string, DataType.boolean, DataType.binary) and enforced.isna().any():
+        result = enforced.to_numpy(dtype=object, na_value=None)
+        present = enforced.notna().to_numpy()
+        result[present] = enforced[present].to_numpy(dtype=dtype.to_numpy()).tolist()
+        return result
+    return enforced.to_numpy(dtype=dtype.to_numpy())
+
+
 def _enforce_array(data: Any, arr: Array, required: bool = True):
     """
     Enforce data against an Array type.
@@ -1395,15 +1408,7 @@ def _enforce_array(data: Any, arr: Array, required: bool = True):
     if isinstance(arr.dtype, DataType):
         # TODO: this is still significantly slower than direct np.asarray dtype conversion
         # pd.Series conversion can be removed once we support direct validation on the numpy array
-        if len(data) > 0:
-            values = _enforce_mlflow_datatype("", pd.Series(data), arr.dtype)
-            if isinstance(values.dtype, pd.StringDtype):
-                # pandas 3 infers StringDtype for string data, and its to_numpy(dtype=str)
-                # truncates every element to one character when a missing value is present.
-                values = pd.Series(data, dtype=object)
-            data_enforced = values.to_numpy(dtype=arr.dtype.to_numpy())
-        else:
-            data_enforced = data
+        data_enforced = _enforce_array_of_datatype(data, arr.dtype) if len(data) > 0 else data
     else:
         data_enforced = [_enforce_type(x, arr.dtype, required=required) for x in data]
 
