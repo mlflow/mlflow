@@ -1106,8 +1106,6 @@ module.exports = {
   "mlflow.experiment-evaluation-monitoring.trace-info-hover-request-time": "",
 
   // -- mlflow.experiment-issues --
-  "mlflow.experiment-issues.action-bar.run-history": "",
-  "mlflow.experiment-issues.cancel-detection": "",
   "mlflow.experiment-issues.detail.category": "",
   "mlflow.experiment-issues.detail.proposed-fix.copy": "",
   "mlflow.experiment-issues.detail.proposed-fix.toggle": "",
@@ -1115,13 +1113,8 @@ module.exports = {
   "mlflow.experiment-issues.detail.status.reject": "",
   "mlflow.experiment-issues.detail.status.reopen": "",
   "mlflow.experiment-issues.detail.status.resolve": "",
-  "mlflow.experiment-issues.detect": "",
   "mlflow.experiment-issues.detection-error": "",
-  "mlflow.experiment-issues.detection-progress.cancel": "",
-  "mlflow.experiment-issues.detection-progress.go-to-traces": "",
   "mlflow.experiment-issues.empty-state.learn-how": "",
-  "mlflow.experiment-issues.empty-state.run-detection": "",
-  "mlflow.experiment-issues.empty-state.run-history": "",
   "mlflow.experiment-issues.evidence.expand-toggle": "",
   "mlflow.experiment-issues.evidence.load-error": "",
   "mlflow.experiment-issues.evidence.page-error": "",
@@ -1753,6 +1746,15 @@ module.exports = {
   "mlflow.home.workspaces_table.header.description": "",
   "mlflow.home.workspaces_table.header.manage": "",
   "mlflow.home.workspaces_table.header.name": "",
+
+  // -- mlflow.issue-detection --
+  "mlflow.issue-detection.history.load-more": "",
+  "mlflow.issue-detection.history.run": "",
+  "mlflow.issue-detection.history.start": "",
+  "mlflow.issue-detection.run-control": "",
+  "mlflow.issue-detection.run-details": "",
+  "mlflow.issue-detection.run-details.cancel": "",
+  "mlflow.issue-detection.run-details.issues": "",
 
   // -- mlflow.issue-detection-settings --
   "mlflow.issue-detection-settings.custom-category.remove": "",
@@ -2480,7 +2482,6 @@ module.exports = {
   "mlflow.traces-v4.assessment-cell.error": "",
   "mlflow.traces-v4.bulk-delete-confirm-modal": "",
   "mlflow.traces-v4.bulk-delete-error": "",
-  "mlflow.traces-v4.cancel-issue-detection-button": "",
   "mlflow.traces-v4.column-selector.item.cost": "",
   "mlflow.traces-v4.column-selector.item.duration": "",
   "mlflow.traces-v4.column-selector.item.input": "",
@@ -2501,11 +2502,9 @@ module.exports = {
   "mlflow.traces-v4.date-selector.end-date-picker": "",
   "mlflow.traces-v4.date-selector.start-date-picker": "",
   "mlflow.traces-v4.date-selector.trigger": "",
-  "mlflow.traces-v4.detect-issues-button": "",
   "mlflow.traces-v4.empty.view-all": "",
   "mlflow.traces-v4.group-by-session": "",
   "mlflow.traces-v4.group-by-session.tooltip": "",
-  "mlflow.traces-v4.issue-detection-run-history": "",
   "mlflow.traces-v4.notifications.close": "",
   "mlflow.traces-v4.pairwise-review.card": "",
   "mlflow.traces-v4.pairwise-review.question": "",

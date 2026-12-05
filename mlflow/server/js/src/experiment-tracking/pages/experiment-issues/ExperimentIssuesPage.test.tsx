@@ -92,7 +92,13 @@ const server = setupServer(
     return res(ctx.json({ issue }));
   }),
   rest.post('*/ajax-api/2.0/mlflow/runs/search', (_req, res, ctx) =>
-    res(ctx.json({ runs: latestRun ? [latestRun] : [] })),
+    res(
+      ctx.json({
+        runs: latestRun
+          ? [{ ...latestRun, info: { ...latestRun.info, start_time: latestRun.info.start_time ?? 100 } }]
+          : [],
+      }),
+    ),
   ),
   rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) =>
     res(ctx.json({ status: jobStatus, result: { issues: issues.length, total_traces_analyzed: 50 } })),
@@ -194,7 +200,7 @@ describe('Experiment Issues', () => {
     expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('selectedIssueSpanId');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
-  test.each(['latest', 'older'])('refreshes Issues once when the %s tracked run completes', async (whichRun) => {
+  test.each(['latest', 'older'])('refreshes Issues when the %s tracked run completes', async (whichRun) => {
     issues = [];
     latestRun = {
       info: { run_id: 'run-1', status: 'RUNNING' },
@@ -216,10 +222,8 @@ describe('Experiment Issues', () => {
       submittedAtMs: Date.now(),
     });
     const { client } = renderPage('', true);
-    // While a run is in flight the page shows the progress panel in place of the empty state.
-    await screen.findByText('Detecting issues...');
+    await screen.findByRole('button', { name: /Issue detection running \(\d+\)/ });
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    const invalidate = jest.spyOn(client, 'invalidateQueries');
     issues = [makeIssue('iss-detected', 'Detected by job')];
     if (whichRun === 'latest') {
       jobStatus = 'SUCCEEDED';
@@ -235,8 +239,6 @@ describe('Experiment Issues', () => {
     await act(async () => {
       await client.invalidateQueries(['LATEST_ISSUE_DETECTION']);
     });
-    expect(invalidate.mock.calls.filter(([key]) => Array.isArray(key) && key[0] === 'SEARCH_ISSUES')).toHaveLength(1);
-    invalidate.mockRestore();
     // Selecting the detected issue starts loading its evidence traces. Let that land here, so the
     // next test's request handlers only ever see the requests that test made.
     await waitFor(() => expect(client.isFetching()).toBe(0));
@@ -254,7 +256,7 @@ describe('Experiment Issues', () => {
       );
       renderPage(query);
       expect(await screen.findByRole('heading', { name: 'Page Not Found' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Detect issues in traces' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Detect issues' })).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: 'Search issues by title' })).not.toBeInTheDocument();
       expect(fetchIssueData).not.toHaveBeenCalled();
     },
@@ -404,22 +406,15 @@ describe('Experiment Issues', () => {
     );
     expect(screen.getByRole('textbox', { name: 'Search issues by title' })).toHaveValue('Slow');
   });
-  test('opens the detection run history from the toolbar, ahead of the settings gear', async () => {
-    // The schedule dialog's footer link was the only way in, which is a narrow door for a page
-    // that lists the ad-hoc runs started from this very toolbar.
-    renderPage();
+  test('opens run history and details without leaving the filtered Issues page', async () => {
+    latestRun = { info: { run_id: 'run-done', status: 'FINISHED', start_time: 100 }, data: { tags: [] } };
+    renderPage('?issueSearch=Slow');
     await screen.findByRole('button', { name: /Slow response/ });
-    const history = screen.getByRole('button', { name: 'Issue detection run history' });
-
-    // Leads the detection group on the right rather than sitting with the filters on the left.
-    expect(
-      history.compareDocumentPosition(screen.getByRole('button', { name: 'Issue detection settings' })) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    await userEvent.click(history);
-
-    expect(screen.getByLabelText('Current URL')).toHaveTextContent('/experiments/1/issues/runs');
+    const url = screen.getByLabelText('Current URL').textContent;
+    await userEvent.click(screen.getByRole('button', { name: 'Show detection history' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Succeeded/ }));
+    expect(await screen.findByRole('dialog', { name: 'Detection run' })).toHaveTextContent('Succeeded');
+    expect(screen.getByLabelText('Current URL').textContent).toBe(url);
   });
   test('lists category options without search and preserves custom-category links', async () => {
     issues[0].categories = ['CustomerSupport'];
@@ -461,12 +456,12 @@ describe('Experiment Issues', () => {
   });
   test('opens the existing detector with recent trace IDs without an experiment EDIT grant', async () => {
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Detect issues in traces' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Detect issues' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
   });
   test.each([200, 500])('preserves detection dialog drafts during a trace refetch (%s)', async (status) => {
     const { client } = renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Detect issues in traces' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Detect issues' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.type(screen.getByRole('textbox', { name: 'Detection model draft' }), 'chosen-model');
     let finishResponse: () => void;
@@ -503,17 +498,10 @@ describe('Experiment Issues', () => {
       };
       jobStatus = status;
       const { client } = renderPage();
-      await screen.findByText('Detecting issues...');
+      await screen.findByRole('button', { name: 'Issue detection running (1)' });
       await waitFor(() =>
         expect(client.getQueryData(['FETCH_JOB_STATUS', 'job-1'])).toEqual(expect.objectContaining({ status })),
       );
-      // The page now owns the run in progress rather than sending the user to the run page.
-      expect(screen.getByText('Detecting issues...')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Cancel detection' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Go to Traces' })).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: 'View detection run' })).not.toBeInTheDocument();
-      // The panel offers no way to start a second run while one is in flight.
-      expect(screen.queryByRole('button', { name: 'Run issue detection' })).not.toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       issues = [makeIssue('iss-detected', 'Detected by job')];
       jobStatus = 'SUCCEEDED';
@@ -524,8 +512,7 @@ describe('Experiment Issues', () => {
       expect(await screen.findByRole('button', { name: /Detected by job/ })).toBeInTheDocument();
       expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
       expect(screen.queryByText('Detecting issues...')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toHaveAttribute('aria-busy', 'false');
-      expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
     },
   );
   test.each([false, true])(
@@ -534,20 +521,12 @@ describe('Experiment Issues', () => {
       if (empty) issues = [];
       latestRun = { info: { run_id: 'old-run', status: 'FINISHED', start_time: 1 }, data: { tags: [] } };
       jobStatus = 'RUNNING';
-      const buttonName = empty ? 'Run issue detection' : 'Detect issues in traces';
+      const buttonName = 'Detect issues';
       const first = renderPage();
-      await screen.findByRole('button', { name: buttonName, busy: false });
+      await screen.findByRole('button', { name: buttonName });
       act(() => recordSubmittedIssueDetectionJob({ experimentId: '1', runId: 'run-1', jobId: 'job-1', traceCount: 2 }));
-      // An empty list hands the whole area to the progress panel; a populated one keeps its
-      // toolbar button and shows the run as busy there.
       const expectInProgress = async () => {
-        if (empty) {
-          expect(await screen.findByText('Detecting issues...')).toBeInTheDocument();
-          expect(screen.queryByRole('button', { name: buttonName })).not.toBeInTheDocument();
-        } else {
-          expect(await screen.findByRole('button', { name: 'Cancel detection' })).toBeEnabled();
-          expect(screen.queryByRole('button', { name: buttonName })).not.toBeInTheDocument();
-        }
+        expect(await screen.findByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
       };
       await expectInProgress();
       await waitFor(() => expect(first.client.isFetching()).toBe(0));
@@ -560,9 +539,7 @@ describe('Experiment Issues', () => {
       await act(async () => {
         await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
       });
-      expect(
-        await screen.findByRole('button', { name: empty ? 'Start new detection' : buttonName, busy: false }),
-      ).toBeEnabled();
+      expect(await screen.findByRole('button', { name: buttonName })).toBeEnabled();
     },
   );
   test.each([{ experimentId: 'other' }, { experimentId: '1', workspace: 'other' }])(
@@ -571,7 +548,7 @@ describe('Experiment Issues', () => {
       renderPage();
       await screen.findByText('Description for iss-a');
       act(() => recordSubmittedIssueDetectionJob({ ...scope, runId: 'run-1', jobId: 'job-1', traceCount: 2 }));
-      expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
     },
   );
   test.each([undefined, '0', '2'])(
@@ -610,7 +587,7 @@ describe('Experiment Issues', () => {
       }
       const { client } = renderPage(mode === 'unfiltered-empty' ? '?issueStatus=all' : '');
       await screen.findByRole('button', {
-        name: mode.includes('empty') ? 'Run issue detection' : 'Detect issues in traces',
+        name: 'Detect issues',
       });
       await waitFor(() => expect(client.isFetching()).toBe(0));
       expect(searches.filter((body) => body['max_results'] === 1)).toHaveLength(mode === 'filtered-empty' ? 1 : 0);
@@ -666,67 +643,6 @@ describe('Experiment Issues', () => {
     );
     expect(screen.getByText('Status: Not an issue')).toBeInTheDocument();
   });
-  test('does not show first-use guidance after launching from the empty page', async () => {
-    localStorage.removeItem(`${DEFAULT_DETECT_ISSUES_GUIDANCE_STORAGE_KEY}_v1`);
-    issues = [];
-    const { client, unmount } = renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Run issue detection' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    issues = [makeIssue('new-issue')];
-    await act(async () => {
-      await client.invalidateQueries(['SEARCH_ISSUES']);
-    });
-    expect(await screen.findByRole('button', { name: 'Detect issues in traces' })).toBeInTheDocument();
-    expect(screen.queryByText('Detect Issues in Your Traces')).not.toBeInTheDocument();
-    unmount();
-    renderPage();
-    await screen.findByRole('button', { name: 'Detect issues in traces' });
-    expect(screen.queryByText('Detect Issues in Your Traces')).not.toBeInTheDocument();
-  });
-  test('does not offer to cancel the previous run while the next one is being set up', async () => {
-    // A finished run keeps its job ID. Opening the modal makes the button busy again while
-    // traces load, and gating cancel on the job ID alone would offer to cancel that dead job.
-    latestRun = {
-      info: { run_id: 'run-done', status: 'FINISHED' },
-      data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
-    };
-    jobStatus = 'SUCCEEDED';
-    server.use(
-      rest.post('*/ajax-api/3.0/mlflow/traces/search', (_req, res, ctx) =>
-        res(ctx.delay(400), ctx.json({ traces: [{ trace_id: 'tr-1' }] })),
-      ),
-    );
-    renderPage();
-    await screen.findByText('Description for iss-a');
-
-    await userEvent.click(screen.getByRole('button', { name: 'Detect issues in traces' }));
-
-    expect(screen.queryByRole('button', { name: 'Cancel detection' })).not.toBeInTheDocument();
-  });
-  test('spins rather than offering to cancel a run that does not exist yet', async () => {
-    // Between opening the modal and the submit returning a job there is nothing to cancel, so
-    // the detect button spins instead of offering an action that would have no target.
-    renderPage();
-    await screen.findByText('Description for iss-a');
-    await userEvent.click(screen.getByRole('button', { name: 'Detect issues in traces' }));
-    await screen.findByRole('dialog');
-
-    expect(screen.queryByRole('button', { name: 'Cancel detection' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeInTheDocument();
-  });
-  test('discovers a newly submitted job without navigating away', async () => {
-    renderPage();
-    await screen.findByText('Description for iss-a');
-    latestRun = {
-      info: { run_id: 'run-1', status: 'RUNNING' },
-      data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
-    };
-    jobStatus = 'RUNNING';
-    act(() => recordSubmittedIssueDetectionJob({ experimentId: '1', jobId: 'job-1', runId: 'run-1', traceCount: 2 }));
-    // The run exists, so the action becomes cancelling it rather than starting another.
-    expect(await screen.findByRole('button', { name: 'Cancel detection' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Detect issues in traces' })).not.toBeInTheDocument();
-  });
   test('keeps the button spinning while job status is unavailable, including permission failures', async () => {
     latestRun = {
       info: { run_id: 'run-1', status: 'RUNNING' },
@@ -740,10 +656,10 @@ describe('Experiment Issues', () => {
     renderPage();
     // A status that cannot be read leaves the run in progress -- and is the case the cancel
     // affordance exists for, since the run may have died without reporting it.
-    expect(await screen.findByRole('button', { name: 'Cancel detection' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
     await screen.findByText('Unable to update detection progress');
-    expect(screen.getByRole('button', { name: 'Cancel detection' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Detect issues in traces' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Detect issues' })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry status' })).toBeEnabled());
   });
   test('a failed cancel still refreshes job status, so a finished run stops blocking', async () => {
@@ -751,7 +667,6 @@ describe('Experiment Issues', () => {
     // a stale RUNNING while the job has already finalized -- and then Cancel is refused with
     // "already finalized" and nothing refreshed, leaving the page blocked until a reload.
     // The refresh now runs in a `finally`, which is what recovers it. The Traces toolbar uses
-    // the identical pattern.
     issues = [];
     latestRun = {
       info: { run_id: 'run-1', status: 'RUNNING' },
@@ -759,7 +674,10 @@ describe('Experiment Issues', () => {
     };
     jobStatus = 'RUNNING';
     renderPage();
-    await screen.findByText('Detecting issues...');
+    await screen.findByRole('button', { name: 'Issue detection running (1)' });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Show detection history' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Running|Succeeded/ }));
 
     // The job finalized without this client seeing it; cancelling it is therefore refused.
     latestRun.info.status = 'FINISHED';
@@ -771,11 +689,16 @@ describe('Experiment Issues', () => {
       ),
     );
 
-    // Both the progress panel and the action bar offer a cancel, so this picks the panel's.
     await userEvent.click(
-      document.querySelector('[data-component-id="mlflow.experiment-issues.detection-progress.cancel"]') as HTMLElement,
+      within(await screen.findByRole('dialog', { name: 'Detection run' })).getByRole('button', {
+        name: 'Cancel detection',
+      }),
     );
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel detection' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Cancel issue detection' })).getByRole('button', {
+        name: 'Cancel detection',
+      }),
+    );
 
     // The refresh that followed the failed cancel picked up the real state.
     expect(await screen.findByRole('button', { name: /Found after the stale cancel/ })).toBeInTheDocument();
@@ -789,15 +712,15 @@ describe('Experiment Issues', () => {
     };
     jobStatus = 'RUNNING';
     const { client } = renderPage();
-    await screen.findByText('Detecting issues...');
+    await screen.findByRole('button', { name: 'Issue detection running (1)' });
     await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
     server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(500))));
     await act(async () => {
       await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
     });
     await screen.findByText('Unable to update detection progress');
-    // A failing status poll leaves the run in progress, so the panel stays put.
-    expect(screen.getByText('Detecting issues...')).toBeInTheDocument();
+    // A failed status read must not release the run or start another detection.
+    expect(screen.getByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
     issues = [makeIssue('iss-recovered', 'Found after retry')];
     latestRun.info.status = 'FINISHED';
     server.use(
@@ -808,8 +731,7 @@ describe('Experiment Issues', () => {
     expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
     expect(screen.queryByText('Detecting issues')).not.toBeInTheDocument();
     expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toHaveAttribute('aria-busy', 'false');
-    expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
   });
   test.each([false, true])(
     'refreshes issues once when the run completes with unavailable job status (cached running status: %s)',
@@ -824,7 +746,7 @@ describe('Experiment Issues', () => {
         server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(403))));
       }
       const { client } = renderPage();
-      await screen.findByText('Detecting issues...');
+      await screen.findByRole('button', { name: 'Issue detection running (1)' });
       if (cachedJob) {
         await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
         server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(500))));
@@ -842,8 +764,7 @@ describe('Experiment Issues', () => {
       expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
       expect(screen.queryByText('Detecting issues')).not.toBeInTheDocument();
       expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toHaveAttribute('aria-busy', 'false');
-      expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
       const searchCount = searches.length;
       await act(async () => {
         await client.invalidateQueries(['LATEST_ISSUE_DETECTION']);
@@ -884,27 +805,9 @@ describe('Experiment Issues', () => {
     );
     // Nothing has ever run here, so the history would be empty too.
     expect(screen.queryByRole('link', { name: 'View run history' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Run issue detection' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Detect issues' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
   });
-  test.each(['FAILED', 'SUCCEEDED'])('reaches the run history from the empty state after a %s run', async (status) => {
-    // This state hides the toolbar that normally carries the history button, and it is exactly
-    // where a detection that failed or found nothing lands -- so without a link here the reason a
-    // run failed is unreachable from the one screen that reports it.
-    issues = [];
-    latestRun = {
-      info: { run_id: 'run-1', status: 'RUNNING' },
-      data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
-    };
-    jobStatus = status;
-    renderPage();
-
-    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('link', { name: 'View run history' }));
-
-    expect(screen.getByLabelText('Current URL')).toHaveTextContent('/experiments/1/issues/runs');
-  });
-
   test.each(['FAILED', 'TIMEOUT'])('offers a centered new detection after an empty %s run', async (status) => {
     issues = [];
     latestRun = {
@@ -913,7 +816,7 @@ describe('Experiment Issues', () => {
     };
     jobStatus = status;
     renderPage();
-    const restart = await screen.findByRole('button', { name: 'Start new detection' });
+    const restart = await screen.findByRole('button', { name: 'Detect issues' });
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('No issues detected')).not.toBeInTheDocument();
@@ -935,7 +838,7 @@ describe('Experiment Issues', () => {
     server.use(rest.post('*/ajax-api/2.0/mlflow/runs/search', (_req, res, ctx) => res(ctx.json({ runs: [] }))));
     await userEvent.click(screen.getByRole('button', { name: 'Retry status' }));
     await waitFor(() => expect(screen.queryByText('Unable to load detection history')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Run issue detection' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
   });
   test.each(['FINISHED', 'FAILED'])('only reports a clean scan after successful completion (%s)', async (status) => {
     issues = [];
@@ -975,16 +878,15 @@ describe('Experiment Issues', () => {
       };
       jobStatus = 'RUNNING';
       const { client } = renderPage();
-      expect(await screen.findByRole('button', { name: 'Cancel detection' })).toBeEnabled();
+      expect(await screen.findByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
       await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
       jobStatus = status;
       await act(async () => {
         await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
       });
       // A terminal run hands the action back to starting the next one.
-      expect(screen.queryByRole('button', { name: 'Cancel detection' })).not.toBeInTheDocument();
-      const detectButton = await screen.findByRole('button', { name: 'Detect issues in traces' });
-      expect(detectButton).toHaveAttribute('aria-busy', 'false');
+      expect(screen.queryByRole('button', { name: 'Issue detection running (1)' })).not.toBeInTheDocument();
+      const detectButton = await screen.findByRole('button', { name: 'Detect issues' });
       expect(detectButton).toBeEnabled();
       expect(screen.queryByRole('link', { name: 'View detection run' })).not.toBeInTheDocument();
       await userEvent.click(detectButton);

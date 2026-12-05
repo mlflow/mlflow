@@ -11,7 +11,7 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
-import { DetectIssuesButton, shouldEnableSessionGrouping } from '@databricks/web-shared/genai-traces-table';
+import { shouldEnableSessionGrouping } from '@databricks/web-shared/genai-traces-table';
 import {
   TraceFilterButton,
   type TraceFilterButtonProps,
@@ -26,8 +26,7 @@ import {
   shouldEnableExperimentIssuesTab,
   shouldEnableIssueDetection,
 } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
-import { CancelIssueDetectionButton } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-issues/CancelIssueDetectionButton';
-import { IssueDetectionRunHistoryButton } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-issues/IssueDetectionRunHistoryButton';
+import { IssueDetectionRunControl } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-issues/IssueDetectionRunControl';
 import { type TracesV4AssessmentColumns } from '../hooks/useTracesV4AssessmentColumns';
 import { type TracesV4CustomColumns } from '../hooks/useTracesV4CustomColumns';
 import { type TracesV4Density } from '../hooks/useTracesV4Density';
@@ -77,12 +76,8 @@ export interface TracesV4ToolbarParams {
   selectedTraceInfos: ModelTraceInfoV3[];
   /** Opens the AI issue-detection modal (seeded with the current selection). Omit to hide the button. */
   onDetectIssues?: () => void;
-  /**
-   * A detection already in flight, which the button offers to cancel rather than starting a
-   * second one. Omit when none is running. `isStarting` covers the gap before the run exists:
-   * the button spins, since there is nothing to cancel yet.
-   */
-  inProgressIssueDetection?: { isStarting: boolean; onCancel?: () => Promise<void> };
+  /** Launch is still creating the run; history handles existing runs. */
+  isStartingIssueDetection?: boolean;
   /** The "Views" saved-views dropdown, rendered far left (before the date selector). Omit to hide it. */
   savedViewsButton?: React.ReactNode;
   /**
@@ -201,7 +196,7 @@ export const useTracesV4ToolbarSlots = ({
   actions,
   selectedTraceInfos,
   onDetectIssues,
-  inProgressIssueDetection,
+  isStartingIssueDetection,
   savedViewsButton,
   hideFilterButton = false,
   traces,
@@ -504,25 +499,12 @@ export const useTracesV4ToolbarSlots = ({
         <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
           <TracesV4RefreshButton isFetching={isRefreshing} />
           {shouldEnableExperimentIssuesTab() && (
-            <IssueDetectionRunHistoryButton
+            <IssueDetectionRunControl
               experimentId={experimentId}
-              componentId="mlflow.traces-v4.issue-detection-run-history"
+              onStart={issueDetectionEnabled ? onDetectIssues : undefined}
+              isStarting={isStartingIssueDetection}
             />
           )}
-          {issueDetectionEnabled &&
-            onDetectIssues &&
-            (inProgressIssueDetection && !inProgressIssueDetection.isStarting ? (
-              <CancelIssueDetectionButton
-                componentId="mlflow.traces-v4.cancel-issue-detection-button"
-                onCancel={inProgressIssueDetection.onCancel}
-              />
-            ) : (
-              <DetectIssuesButton
-                componentId="mlflow.traces-v4.detect-issues-button"
-                onClick={onDetectIssues}
-                loading={Boolean(inProgressIssueDetection?.isStarting)}
-              />
-            ))}
         </div>
       </>
     ),

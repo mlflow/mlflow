@@ -559,6 +559,10 @@
     "defaultMessage": "{totalTokens} total tokens",
     "description": "Experiment page > artifact compare view > results table > total number of evaluated tokens"
   },
+  "/oHDfS": {
+    "defaultMessage": "Show detection history",
+    "description": "Issue detection control > History menu button"
+  },
   "/pO3oR": {
     "defaultMessage": "Failed to save question: {error}",
     "description": "Review question modal: error toast shown when saving a question fails"
@@ -1255,10 +1259,6 @@
     "defaultMessage": "Aliases allow you to assign a mutable, named reference to a particular model version. <link>Learn more</link>",
     "description": "Explanation of registered model aliases"
   },
-  "2GG56d": {
-    "defaultMessage": "Go to Traces",
-    "description": "Experiment issues tab > In-progress issue detection action to go to the traces tab"
-  },
   "2Hf+yU": {
     "defaultMessage": "Time (wall)",
     "description": "Label for a radio button that configures the x-axis on a line chart. This option is for the absolute time that the metrics were logged."
@@ -1663,6 +1663,10 @@
     "defaultMessage": "Use",
     "description": "Header for the use-skill action column in the Skill Registry table"
   },
+  "3QOYST": {
+    "defaultMessage": "Detect issues",
+    "description": "Issue detection control > Start detection label"
+  },
   "3Rb4sG": {
     "defaultMessage": "Delete",
     "description": "String for the delete button to delete a particular experiment run"
@@ -1682,6 +1686,10 @@
   "3VcYyV": {
     "defaultMessage": "Views",
     "description": "Label for the saved views dropdown button in the experiment header"
+  },
+  "3WSmIe": {
+    "defaultMessage": "No detection runs yet",
+    "description": "Issue detection history > Empty state"
   },
   "3X52Jw": {
     "defaultMessage": "This tab displays all the traces logged to this logged model. MLflow supports automatic tracing for many popular generative AI frameworks. Follow the steps below to log your first trace. For more information about MLflow Tracing, visit the <a>MLflow documentation</a>.",
@@ -2486,6 +2494,10 @@
   "62puUb": {
     "defaultMessage": "Run your application and traces will appear here automatically. For more information, visit the <a>MLflow Tracing documentation</a>.",
     "description": "Step 3 description for traces onboarding"
+  },
+  "63ynsi": {
+    "defaultMessage": "{minutes} min {seconds} sec",
+    "description": "Issue detection run details > Elapsed time"
   },
   "64SfR8": {
     "defaultMessage": "enter a model identifier",
@@ -3531,6 +3543,10 @@
     "defaultMessage": "Instructions (optional)",
     "description": "Review question instruction input"
   },
+  "98i86S": {
+    "defaultMessage": "Starting detection…",
+    "description": "Issue detection control > Starting label"
+  },
   "98v9a0": {
     "defaultMessage": "The guidelines LLM judge determines whether the response adheres to the guidelines provided. All responses must adhere to guidelines.",
     "description": "Evaluation results > known type of evaluation result assessment > guidelines judge."
@@ -4302,6 +4318,10 @@
   "BRfxyC": {
     "defaultMessage": "See less",
     "description": "Toggle that collapses a long JSON code block on the playground page"
+  },
+  "BSwarH": {
+    "defaultMessage": "Analysis can take 15–20 minutes. You can close this page.",
+    "description": "Issue detection run details > Background analysis guidance"
   },
   "BTAzqb": {
     "defaultMessage": "Toggle visibility of rows",
@@ -5359,6 +5379,10 @@
     "defaultMessage": "No evaluation datasets found",
     "description": "Empty state for the evaluation datasets page"
   },
+  "F4q2ar": {
+    "defaultMessage": "{status, select, RUNNING {Running} SCHEDULED {Queued} FINISHED {Succeeded} FAILED {Failed} KILLED {Canceled} other {Status unavailable}}",
+    "description": "Issue detection history and details > Run status"
+  },
   "F5+bEE": {
     "defaultMessage": "{dimension}: {value}",
     "description": "Experiment issues tab > Active filter chip showing a dimension and its selected value"
@@ -5731,10 +5755,6 @@
     "defaultMessage": "Reset to defaults",
     "description": "Menu item that resets the traces table column visibility to defaults"
   },
-  "GCLJQD": {
-    "defaultMessage": "View run history",
-    "description": "Experiment issues tab > Empty state link to the detection run history"
-  },
   "GDenB3": {
     "defaultMessage": "Metrics",
     "description": "Field name text for metrics table in the model comparison page"
@@ -5950,10 +5970,6 @@
   "Gs+blV": {
     "defaultMessage": "Last modified",
     "description": "Column title for last modified timestamp for a model in the registered model page"
-  },
-  "GsoLRR": {
-    "defaultMessage": "Scanning your traces for issues. This can take a while.",
-    "description": "Experiment issues tab > In-progress issue detection state description"
   },
   "Gxl8pl": {
     "defaultMessage": "Version",
@@ -7551,6 +7567,10 @@
     "defaultMessage": "Save",
     "description": "Button label for saving an edit to an assessment"
   },
+  "M/6/Sl": {
+    "defaultMessage": "Started",
+    "description": "Issue detection run details > Start time label"
+  },
   "M/SGM4": {
     "defaultMessage": "No models match your filters",
     "description": "Empty state message"
@@ -7882,6 +7902,10 @@
   "MylJBR": {
     "defaultMessage": "Custom category",
     "description": "Issue detection settings modal > Custom category field label"
+  },
+  "Mzf0Ge": {
+    "defaultMessage": "View detected issues →",
+    "description": "Issue detection run details > Link to experiment issues"
   },
   "N/Svk+": {
     "defaultMessage": "Guidelines",
@@ -10259,6 +10283,10 @@
     "defaultMessage": "Tags",
     "description": "Label for the experiment tags setting"
   },
+  "UNtiDS": {
+    "defaultMessage": "Status",
+    "description": "Issue detection run details > Status label"
+  },
   "UOhcg0": {
     "defaultMessage": "{count, number} traces scored",
     "description": "Hover summary of how many traces a high-cardinality numeric scorer evaluated"
@@ -10751,6 +10779,10 @@
     "defaultMessage": "Collapse session comparison {sessionId}",
     "description": "Collapse the run rows within a matched session comparison"
   },
+  "VokckV": {
+    "defaultMessage": "Could not load detection status.",
+    "description": "Issue detection history > Read error"
+  },
   "VpFZR/": {
     "defaultMessage": "Cancel",
     "description": "A label for the cancel button in the delete prompt version modal"
@@ -10922,10 +10954,6 @@
   "WHwU2F": {
     "defaultMessage": "Tokens per Request",
     "description": "Title for the token stats chart in gateway"
-  },
-  "WI6Pdv": {
-    "defaultMessage": "Start new detection",
-    "description": "Experiment issues tab > Empty state action after issue detection failed or timed out"
   },
   "WIl5iN": {
     "defaultMessage": "Shown in Connect tab. Click to hide.",
@@ -11106,6 +11134,10 @@
   "Ws58cc": {
     "defaultMessage": "Groundedness",
     "description": "Evaluation results > known type of evaluation result assessment > groundedness assessment. Used to indicate if the result is grounded in context of LLMs evaluation. Label displayed if user provided custom value, e.g. \"Groundedness: moderately grounded\""
+  },
+  "WtN/Go": {
+    "defaultMessage": "Detection run",
+    "description": "Issue detection run details > Modal title"
   },
   "WtTgz+": {
     "defaultMessage": "Tool",
@@ -11735,6 +11767,10 @@
     "defaultMessage": "Choose experiment type",
     "description": "A title for the modal displayed when the experiment type could not be inferred"
   },
+  "YqZUXg": {
+    "defaultMessage": "Detection history",
+    "description": "Issue detection control > History without launch permission"
+  },
   "YrYgo5": {
     "defaultMessage": "Select an endpoint to view logs",
     "description": "No endpoint selected message for logs tab"
@@ -11810,10 +11846,6 @@
   "Z6kodo": {
     "defaultMessage": "Move down",
     "description": "Experiment page > compare runs tab > chart header > move down option"
-  },
-  "Z7NXJF": {
-    "defaultMessage": "If it has stopped making progress, cancel to start a new detection.",
-    "description": "Experiment issues tab > In-progress issue detection guidance on when to cancel"
   },
   "ZAqdq9": {
     "defaultMessage": "Edit API key",
@@ -12195,6 +12227,10 @@
     "defaultMessage": "{timeSince, plural, =1 {1 hour} other {# hours}} ago",
     "description": "Text for time in hours since given date for MLflow views"
   },
+  "aOwIB6": {
+    "defaultMessage": "Could not load detection status.",
+    "description": "Issue detection run details > Status read error"
+  },
   "aQxQIF": {
     "defaultMessage": "(empty)",
     "description": "Experiment page > artifact compare view > results table > no result (empty cell)"
@@ -12322,6 +12358,10 @@
   "an4yfn": {
     "defaultMessage": "Your changes will be lost if you leave this panel without saving.",
     "description": "Body text for the discard-unsaved-changes prompt on the dataset record side panel"
+  },
+  "anGD8d": {
+    "defaultMessage": "{loading, select, true {Loading older runs…} other {Load older runs}}",
+    "description": "Issue detection history > Pagination"
   },
   "ap/pp3": {
     "defaultMessage": "Up to {max} options.",
@@ -15183,10 +15223,6 @@
     "defaultMessage": "Save aliases",
     "description": "Alias editor > Confirm change of aliases"
   },
-  "j5NkP3": {
-    "defaultMessage": "Run issue detection",
-    "description": "Experiment issues tab > Empty state action to run issue detection"
-  },
   "j6buGr": {
     "defaultMessage": "Start tracing your agent with one command to send traces to MLflow.",
     "description": "Tracing quick setup explanation"
@@ -15226,10 +15262,6 @@
   "jEOQQ/": {
     "defaultMessage": "Session",
     "description": "Title for the session conversation pane"
-  },
-  "jEsL5g": {
-    "defaultMessage": "Detecting issues...",
-    "description": "Experiment issues tab > In-progress issue detection state title"
   },
   "jFk49l": {
     "defaultMessage": "Quick-start with a popular model below, or create an endpoint from 60+ providers and all their supported models.",
@@ -15771,6 +15803,10 @@
     "defaultMessage": "Description",
     "description": "SKILL.md description field label"
   },
+  "kqivFv": {
+    "defaultMessage": "{label}; new detection updates",
+    "description": "Issue detection control > Unread updates"
+  },
   "krNsnQ": {
     "defaultMessage": "Trace name",
     "description": "Traces table trace-name column name"
@@ -15802,6 +15838,10 @@
   "l/+0SR": {
     "defaultMessage": "Last modified",
     "description": "Header for the last modified column in the experiments table"
+  },
+  "l/oHLM": {
+    "defaultMessage": "Duration",
+    "description": "Issue detection run details > Duration label"
   },
   "l119W9": {
     "defaultMessage": "No matching questions",
@@ -15950,10 +15990,6 @@
   "lTrmPI": {
     "defaultMessage": "No matching data found for the available runs.",
     "description": "Experiment tracking > runs charts > parallel coordinates chart preview > no data found description"
-  },
-  "lUy8rP": {
-    "defaultMessage": "Detection runs on the server, so you can leave this page and return later.",
-    "description": "Experiment issues tab > In-progress issue detection guidance about leaving the page"
   },
   "lVtl/C": {
     "defaultMessage": "Copy SKILL.md",
@@ -17243,6 +17279,10 @@
     "defaultMessage": "Endpoint",
     "description": "Eval run detail: evaluated endpoint"
   },
+  "pZQlMB": {
+    "defaultMessage": "Issue detection running ({count})",
+    "description": "Issue detection control > Active run count"
+  },
   "paQ2Wc": {
     "defaultMessage": "Stage (deprecated)",
     "description": "Label name for the deprecated stage metadata in model version page"
@@ -17447,10 +17487,6 @@
     "defaultMessage": "Off",
     "description": "Experiment issues tab > Scheduled detection option that disables automatic runs"
   },
-  "qFknHl": {
-    "defaultMessage": "Issue detection run history",
-    "description": "Accessible label for the button opening issue detection run history"
-  },
   "qFo+/P": {
     "defaultMessage": "Session",
     "description": "Traces table session column name"
@@ -17462,6 +17498,10 @@
   "qGal7m": {
     "defaultMessage": "About the content digest",
     "description": "Aria label for the skill version content digest info icon"
+  },
+  "qGkOR3": {
+    "defaultMessage": "Ended at",
+    "description": "Issue detection run details > End time label"
   },
   "qGqURi": {
     "defaultMessage": "Manage",
@@ -17658,6 +17698,10 @@
   "qwSqlQ": {
     "defaultMessage": "Rationale (optional)",
     "description": "Review question preview free-form rationale placeholder"
+  },
+  "qwsMLL": {
+    "defaultMessage": "Start new detection",
+    "description": "Issue detection history > Start action"
   },
   "qxd0ag": {
     "defaultMessage": "Cancel",
@@ -19003,10 +19047,6 @@
     "defaultMessage": "Add to datasets",
     "description": "Aria label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
   },
-  "vJSV78": {
-    "defaultMessage": "Issue detection run history",
-    "description": "Experiment issues tab > Tooltip on the toolbar button opening the detection run history"
-  },
   "vK1v9d": {
     "defaultMessage": "datasets used",
     "description": "Text for dataset count in the experiment run dataset drawer"
@@ -19566,6 +19606,10 @@
   "wxq/qM": {
     "defaultMessage": "Set as baseline",
     "description": "In the run data difference comparison table, the label for an option to set particular experiment run as a baseline one - meaning other runs will be compared to it."
+  },
+  "wzaVs5": {
+    "defaultMessage": "Loading runs…",
+    "description": "Issue detection history > Loading state"
   },
   "x+e1xE": {
     "defaultMessage": "Is tool usage efficient throughout the conversation?",

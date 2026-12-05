@@ -1,17 +1,15 @@
 import { type CSSObject } from '@emotion/react';
+import type { ReactNode } from 'react';
 import {
   BracketsErrorIcon,
-  Button,
   DollarIcon,
   Empty,
   RobotIcon,
-  SparkleIcon,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { FormattedMessage, useIntl } from 'react-intl';
+import { FormattedMessage } from 'react-intl';
 
-import { Link } from '../../../common/utils/RoutingUtils';
 import { IssueDetectionIllustration } from './IssueDetectionIllustration';
 
 const IssueDetectionExampleBubbles = () => {
@@ -144,18 +142,7 @@ export interface ExperimentIssuesEmptyStateProps {
   isCleanScan?: boolean;
   hasTimedOutDetectionRun: boolean;
   hasFailedDetectionRun: boolean;
-  isDetecting: boolean;
-  detectionEnabled: boolean;
-  onRunIssueDetection: () => void;
-  /**
-   * Route of the detection run history, when there is any to read.
-   *
-   * This state is where a detection that failed or found nothing lands, and the toolbar that
-   * normally carries the history button is not rendered behind it -- so without a link here the
-   * reason a run failed would be unreachable from the one screen that reports it. Absent on an
-   * experiment where nothing has ever run, since the page would be empty too.
-   */
-  runHistoryRoute?: string;
+  detectionControl: ReactNode;
 }
 
 export const ExperimentIssuesEmptyState = ({
@@ -163,13 +150,9 @@ export const ExperimentIssuesEmptyState = ({
   isCleanScan = false,
   hasTimedOutDetectionRun,
   hasFailedDetectionRun,
-  isDetecting,
-  detectionEnabled,
-  onRunIssueDetection,
-  runHistoryRoute,
+  detectionControl,
 }: ExperimentIssuesEmptyStateProps) => {
   const { theme } = useDesignSystemTheme();
-  const intl = useIntl();
   const secondaryLinkCss = {
     '&&, &&:focus, &&:hover, &&:active': {
       color: theme.colors.textSecondary,
@@ -178,16 +161,6 @@ export const ExperimentIssuesEmptyState = ({
       },
     },
   } as const;
-  const buttonText =
-    hasTimedOutDetectionRun || hasFailedDetectionRun
-      ? intl.formatMessage({
-          defaultMessage: 'Start new detection',
-          description: 'Experiment issues tab > Empty state action after issue detection failed or timed out',
-        })
-      : intl.formatMessage({
-          defaultMessage: 'Run issue detection',
-          description: 'Experiment issues tab > Empty state action to run issue detection',
-        });
 
   return (
     <Empty
@@ -243,35 +216,8 @@ export const ExperimentIssuesEmptyState = ({
       }
       button={
         <div css={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: theme.spacing.sm }}>
-          {detectionEnabled && (
-            <Button
-              componentId="mlflow.experiment-issues.empty-state.run-detection"
-              type="primary"
-              icon={<SparkleIcon />}
-              loading={isDetecting}
-              disabled={isDetecting}
-              aria-busy={isDetecting}
-              aria-label={buttonText}
-              onClick={onRunIssueDetection}
-            >
-              {buttonText}
-            </Button>
-          )}
-          {/* On one line so the stack stays two rows tall, and in the same muted grey, so neither
-              link competes with the action above them. */}
+          {detectionControl}
           <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.md }}>
-            {runHistoryRoute && (
-              <Link
-                componentId="mlflow.experiment-issues.empty-state.run-history"
-                to={runHistoryRoute}
-                css={secondaryLinkCss}
-              >
-                <FormattedMessage
-                  defaultMessage="View run history"
-                  description="Experiment issues tab > Empty state link to the detection run history"
-                />
-              </Link>
-            )}
             <Typography.Link
               componentId="mlflow.experiment-issues.empty-state.learn-how"
               href="https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/"

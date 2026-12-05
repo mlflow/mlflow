@@ -7,9 +7,11 @@
  * is testable without a server.
  */
 
+import type { IntlShape } from 'react-intl';
 import type { RunEntity } from '../../types';
 import {
   MLFLOW_ISSUE_DETECTION_ERROR_TAG,
+  MLFLOW_ISSUE_DETECTION_JOB_ID_TAG,
   MLFLOW_ISSUE_DETECTION_TRIGGER_TAG,
   MLFLOW_ISSUE_DETECTION_TRIGGER_VALUE_SCHEDULE,
   MLFLOW_ISSUE_DETECTION_WINDOW_END_TAG,
@@ -38,6 +40,7 @@ export type DetectionRunTrigger = 'schedule' | 'adhoc';
 
 export interface DetectionRunRow {
   runId: string;
+  jobId?: string;
   /** When the job created the run, which is when it began work. */
   createdAtMs: number;
   /** Absent while the run is still going. */
@@ -119,6 +122,16 @@ const SETTLED_RUN_STATUSES = ['FINISHED', 'FAILED', 'KILLED'];
 export const isDetectionRunSettled = (status: string | undefined): boolean =>
   SETTLED_RUN_STATUSES.includes(status ?? '');
 
+export const formatDetectionRunStatus = (status: string, intl: IntlShape): string =>
+  intl.formatMessage(
+    {
+      defaultMessage:
+        '{status, select, RUNNING {Running} SCHEDULED {Queued} FINISHED {Succeeded} FAILED {Failed} KILLED {Canceled} other {Status unavailable}}',
+      description: 'Issue detection history and details > Run status',
+    },
+    { status },
+  );
+
 /**
  * How often an unfinished run is checked.
  *
@@ -167,6 +180,7 @@ export const toDetectionRunRow = (run: RunEntity): DetectionRunRow | undefined =
   }
   return {
     runId,
+    jobId: readTag(run, MLFLOW_ISSUE_DETECTION_JOB_ID_TAG),
     createdAtMs,
     endedAtMs: liveTimestamp(run.info?.endTime),
     status: run.info?.status ?? '',
