@@ -9,14 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: "Pull request number to verify"
+        description: "Pull request number to review"
         required: true
         type: number
       model:
-        description: "AI Gateway Claude model"
+        description: "Claude Code review model (Codex uses Sol/high)"
         required: false
         type: choice
-        default: databricks-claude-opus-5-5
+        default: databricks-claude-sonnet-5-5
         options:
           - databricks-claude-opus-5-5
           - databricks-claude-sonnet-5-5
@@ -25,7 +25,7 @@ on:
         description: "Reasoning effort"
         required: false
         type: choice
-        default: medium
+        default: high
         options: [low, medium, high, xhigh, max]
       dry_run:
         description: "Preview without posting a review or uploading media"
@@ -34,7 +34,7 @@ on:
         default: true
 
 concurrency:
-  # Queue verification per PR; give unrelated events unique groups so they don't delay it.
+  # Queue reviews per PR; give unrelated events unique groups so they don't delay them.
   # Examples:
   # - verify-12345: workflow dispatch or /review on PR #12345
   # - verify-ignored-123456789: unrelated event with run ID 123456789
@@ -42,7 +42,8 @@ concurrency:
     ${{ format('verify-{0}',
       github.event_name == 'workflow_dispatch' && inputs.pr_number ||
       github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
-      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+      (contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) ||
+       (github.event.comment.user.login == 'mlflow-app[bot]' && github.event.comment.user.type == 'Bot')) &&
       startsWith(github.event.comment.body, '/review') && github.event.issue.number ||
       format('ignored-{0}', github.run_id)) }}
   cancel-in-progress: false
@@ -61,25 +62,30 @@ jobs:
       github.repository == 'mlflow/mlflow' && vars.VERIFY_DISABLED != 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
-        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+        (contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) ||
+         (github.event.comment.user.login == 'mlflow-app[bot]' && github.event.comment.user.type == 'Bot')) &&
         startsWith(github.event.comment.body, '/review')))
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
       head: ${{ steps.pr.outputs.head }}
+      base: ${{ steps.pr.outputs.base }}
+      cache_hit: ${{ steps.pr.outputs.cache_hit }}
     steps:
       # The job-level author_association check is only a prefilter: it admits any collaborator
-      # or org member, and dispatch skips it.
+      # or org member, plus the triage bot. Dispatch skips it.
       - name: Check user permission
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           REQUESTER: ${{ github.event.comment.user.login || github.triggering_actor }}
+          REQUESTER_TYPE: ${{ github.event.comment.user.type }}
         run: |
           echo "$GITHUB_SERVER_URL/$REPO/pull/$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
           check_role() {
@@ -91,11 +97,19 @@ jobs:
               *) echo "::error::$1 needs the admin or maintain role (has $role)"; exit 1 ;;
             esac
           }
-          check_role "$REQUESTER"
-          IFS=$'\t' read -r author type head_repo head_ref < <(
-            gh api "repos/$REPO/pulls/$PR_NUMBER" \
-              --jq '[.user.login, .user.type, .head.repo.full_name // "", .head.ref] | @tsv'
-          )
+          pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          IFS=$'\t' read -r author type head_repo head_ref <<< "$(
+            jq -r '[.user.login, .user.type, .head.repo.full_name // "", .head.ref] | @tsv' <<< "$pr"
+          )"
+          if [[ "$REQUESTER" == 'mlflow-app[bot]' && "$REQUESTER_TYPE" == Bot ]]; then
+            if [[ "$type:$author" != 'Bot:mlflow-app[bot]' ||
+                  "$head_repo" != "$REPO" || "$head_ref" != triage/issue-* ]]; then
+              echo '::error::mlflow-app may request reviews only on its own same-repo triage/issue-* PRs.'
+              exit 1
+            fi
+          else
+            check_role "$REQUESTER"
+          fi
           case "$type:$author" in
             Bot:Copilot) echo "Allowing Copilot PR" ;;
             # Triage PRs only; triage.yml limits their patches to an allowlist.
@@ -108,6 +122,35 @@ jobs:
             User:*) check_role "$author" ;;
             *) echo "::error::PR author $author ($type) is not trusted"; exit 1 ;;
           esac
+      - name: Enforce daily limit on bot-requested reviews
+        if: github.event.comment.user.login == 'mlflow-app[bot]' && github.event.comment.user.type == 'Bot'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          LIMIT: 50
+        run: |
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(
+            gh api -X GET "repos/$REPO/actions/workflows/review.yml/runs" \
+              -f actor='mlflow-app[bot]' -f event=issue_comment -f created=">=$since" -f per_page=100 \
+              --paginate --slurp \
+              | jq -r --argjson current "$GITHUB_RUN_ID" \
+                '.[] | .workflow_runs[] | select(.id != $current and .conclusion != "skipped") | .id'
+          )
+          # Count successful gates even if generation later fails; rejected requests do not count.
+          count=0
+          for run in $runs; do
+            passed=$(gh api "repos/$REPO/actions/runs/$run/jobs" --paginate --slurp \
+              | jq '[.[] | .jobs[]] | any(.name == "gate" and .conclusion == "success")')
+            if [ "$passed" = true ]; then
+              count=$((count + 1))
+            fi
+          done
+          if [ "$count" -ge "$LIMIT" ]; then
+            echo "::error::Bot-requested reviews hit the daily limit ($count of $LIMIT in 24 hours)."
+            exit 1
+          fi
+          echo "Bot-requested reviews in the last 24 hours: $count of $LIMIT"
       # The workflow ref is the default branch for /review and the selected ref for dispatch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +180,7 @@ jobs:
           marker="<!-- verify-run:$GITHUB_RUN_ID -->"
           body=$(gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq .body)
           if [[ "$body" != *"$marker"* ]]; then
-            body=$(printf '%s\n\n---\n\n[Verification run](%s) %s' "$body" "$RUN_URL" "$marker")
+            body=$(printf '%s\n\n---\n\n[Review run](%s) %s' "$body" "$RUN_URL" "$marker")
             gh api "repos/$REPO/issues/comments/$COMMENT_ID" -X PATCH -f body="$body" > /dev/null
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,12 +193,14 @@ jobs:
           retention-days: 1
 
   verify:
+    name: Review
     needs: gate
-    if: needs.gate.outputs.allowed == 'true'
+    if: needs.gate.outputs.allowed == 'true' && needs.gate.outputs.cache_hit != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
       VERIFY_TMP_DIR: /tmp/verify
+      CODEX_HOME: /tmp/verify/out/codex-session
     permissions:
       actions: read
       contents: read
@@ -188,32 +233,59 @@ jobs:
       - name: Prepare PR diff
         env:
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          BASE_SHA: ${{ needs.gate.outputs.base }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
         working-directory: pr
         run: |
-          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]; then
-            echo '::error::PR head changed before checkout; run /review again.'
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ] || [ "$(git rev-parse HEAD^1)" != "$BASE_SHA" ]; then
+            echo '::error::PR head or base changed before checkout; run /review again.'
             exit 1
           fi
           gh pr diff "$PR_NUMBER" --repo "$REPO" \
             | "$GITHUB_WORKSPACE/trusted/.claude/scripts/mask-diff.sh" > "$VERIFY_TMP_DIR/in/pr.diff"
           pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
-          if ! jq -e --arg head "$HEAD_SHA" '.head.sha == $head' <<< "$pr" > /dev/null; then
-            echo '::error::PR head changed while fetching the diff; run /review again.'
+          if ! jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" \
+            '.head.sha == $head and .base.sha == $base' <<< "$pr" > /dev/null; then
+            echo '::error::PR head or base changed while fetching the diff; run /review again.'
             exit 1
           fi
-      - name: Install agent tools
+      - name: Install reviewers and browser tools
         run: |
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           trusted/.claude/scripts/install-claude.sh
+          npm install --prefix trusted/.claude/skills/review --package-lock-only \
+            --min-release-age=7 --ignore-scripts \
+            '@openai/codex@>=0.171.0 <1' '@mlflow/codex@>=0.4.0 <1' \
+            '@mlflow/core@>=0.4.0 <1' '@opentelemetry/api@>=1.9.0 <2'
+          npm ci --prefix trusted/.claude/skills/review --min-release-age=7 --ignore-scripts
+          echo "$GITHUB_WORKSPACE/trusted/.claude/skills/review/node_modules/.bin" >> "$GITHUB_PATH"
+          mkdir -p "$CODEX_HOME"
+          cat > "$CODEX_HOME/config.toml" <<'EOF'
+          model_provider = "mlflow_review_gateway"
+          project_doc_max_bytes = 0
+          notify = ["sh", "-c", "printf '%s' \"$1\" > \"$CODEX_NOTIFY_FILE\"", "codex-notify"]
+          [shell_environment_policy]
+          inherit = "none"
+          [features]
+          memories = false
+          apps = false
+          plugins = false
+          [model_providers.mlflow_review_gateway]
+          name = "MLflow review gateway"
+          base_url = "http://127.0.0.1:8080/codex/v1"
+          wire_api = "responses"
+          env_key = "ANTHROPIC_AUTH_TOKEN"
+          EOF
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          trusted/.claude/scripts/install-ffmpeg.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
@@ -226,6 +298,8 @@ jobs:
         env:
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+          GATEWAY_PROVIDERS: anthropic,codex
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
@@ -252,7 +326,7 @@ jobs:
       # to the <catalog>.<schema>.<table_prefix> of a UC-linked experiment to enable export.
       - id: telemetry
         name: Mint telemetry token
-        if: vars.VERIFY_MLFLOW_TRACE_LOCATION != ''
+        if: vars.REVIEW_MLFLOW_TRACE_LOCATION != ''
         uses: ./trusted/.github/actions/mint-telemetry-token
         with:
           host: ${{ secrets.DATABRICKS_HOST }}
@@ -264,8 +338,14 @@ jobs:
         env:
           TELEMETRY_TOKEN: ${{ steps.telemetry.outputs.token }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          TRACE_LOCATION: ${{ vars.VERIFY_MLFLOW_TRACE_LOCATION }}
+          TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
         run: |
+          request=$(jq -cn --arg location "$TRACE_LOCATION" \
+            '{filter: ("tags.mlflow.experiment.databricksTraceDestinationPath = '\''" + $location + "'\''"), max_results: 1}')
+          experiment_id=$(curl -fsS "$DATABRICKS_HOST/api/2.0/mlflow/experiments/search" \
+            -H "Authorization: Bearer $TELEMETRY_TOKEN" -H 'Content-Type: application/json' \
+            -d "$request" | jq -er '.experiments[0].experiment_id // error("No experiment linked to the review trace location")')
+          echo "experiment-id=$experiment_id" >> "$GITHUB_OUTPUT"
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
@@ -292,7 +372,7 @@ jobs:
         name: Generate session ID
         run: |
           echo "id=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
-      - name: Review code and verify PR behavior
+      - name: Review with Claude Code Sonnet and Codex Sol
         working-directory: trusted
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -301,9 +381,14 @@ jobs:
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
           ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
-          MODEL: ${{ inputs.model || 'databricks-claude-opus-5-5' }}
-          EFFORT: ${{ inputs.effort || 'medium' }}
+          MODEL: ${{ inputs.model || 'databricks-claude-sonnet-5-5' }}
+          EFFORT: ${{ inputs.effort || 'high' }}
           SESSION_ID: ${{ steps.session.outputs.id }}
+          MLFLOW_ENABLE_TRACING: ${{ steps.telemetry.outcome == 'success' && 'true' || 'false' }}
+          MLFLOW_TRACKING_URI: databricks
+          MLFLOW_EXPERIMENT_ID: ${{ steps.telemetry-proxy.outputs.experiment-id }}
+          MLFLOW_TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
+          MLFLOW_TRACKING_TOKEN: ${{ steps.telemetry-proxy.outputs.placeholder-token }}
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           OTEL_TRACES_EXPORTER: ${{ steps.telemetry.outcome == 'success' && 'otlp' || 'none' }}
@@ -328,43 +413,26 @@ jobs:
           fi
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
+          trap 'echo "::$token::"' EXIT
           timeout --kill-after=10s 60m setsid bash -o pipefail -c '
             echo "$$" > "$RUNNER_TEMP/verify-agent.pgid"
-            printf -v skill_inputs "\"%s\" \"%s\" \"%s\"" \
+            node "$GITHUB_WORKSPACE/trusted/.claude/skills/review/scripts/review.ts" \
               "$GITHUB_WORKSPACE/trusted" \
               "$GITHUB_WORKSPACE/pr" \
               "$VERIFY_TMP_DIR"
-            claude \
-              --model "$MODEL" \
-              --effort "$EFFORT" \
-              --session-id "$SESSION_ID" \
-              --max-budget-usd 5 \
-              --permission-mode auto \
-              --disallowed-tools "WebSearch,WebFetch" \
-              --print \
-              --verbose \
-              --output-format stream-json \
-              "/review $skill_inputs" | "$GITHUB_WORKSPACE/trusted/.claude/scripts/stream.sh" "$RUNNER_TEMP/stream.jsonl"
-          ' || { echo "::$token::"; exit 1; }
-          echo "::$token::"
+          '
       - name: Stop agent processes
         if: always()
         run: |
-          if [ -s "$RUNNER_TEMP/verify-agent.pgid" ]; then
-            pgid=$(cat "$RUNNER_TEMP/verify-agent.pgid")
-            if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
-              kill -KILL -- "-$pgid" 2>/dev/null || true
+          for file in "$VERIFY_TMP_DIR/reviewer.pgids" "$RUNNER_TEMP/verify-agent.pgid"; do
+            if [ -s "$file" ]; then
+              while IFS= read -r pgid; do
+                if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
+                  kill -KILL -- "-$pgid" 2>/dev/null || true
+                fi
+              done < "$file"
             fi
-          fi
-      - name: Upload agent stream
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verify-stream-${{ github.run_id }}
-          path: ${{ runner.temp }}/stream.jsonl
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 7
+          done
       - name: Reset trusted checkout
         if: always() && steps.trusted.outcome == 'success'
         working-directory: trusted
@@ -382,12 +450,13 @@ jobs:
             --payload "$VERIFY_TMP_DIR/out/payload.json" --media-dir "$VERIFY_TMP_DIR/out/media" \
             --diff "$VERIFY_TMP_DIR/in/pr.diff"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: verify-out-${{ github.run_id }}
           path: ${{ env.VERIFY_TMP_DIR }}/out/
           overwrite: true
-          if-no-files-found: error
-          retention-days: 1
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Stop proxies
         if: always()
         run: |
@@ -408,9 +477,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Keep absolute media references from the verification payload valid on this runner.
+    # Keep absolute media references from the review payload valid on this runner.
     env:
       VERIFY_TMP_DIR: /tmp/verify
+      MLFLOW_ASSESSMENTS_ENABLED: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION != '' }}
     steps:
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -449,23 +519,44 @@ jobs:
           owner: mlflow
           repositories: mlflow
           permission-pull-requests: write
-      # Runs even when verification failed, so it relies on the runner's Python rather than uv.
+          permission-issues: write
+      # Runs even when review generation failed, so it uses the runner's Python rather than uv.
       - name: Publish or preview review
+        id: publication
         if: always()
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          BASE_SHA: ${{ needs.gate.outputs.base }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           REVIEW_READY: ${{ needs.verify.result == 'success' && steps.validate.outcome == 'success' && (github.event_name == 'workflow_dispatch' && inputs.dry_run || steps.embed.outcome == 'success') }}
+          CACHED: ${{ needs.gate.outputs.cache_hit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
-          args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$RUN_URL")
-          if [ "$REVIEW_READY" = true ]; then
-            args+=(--payload "$VERIFY_TMP_DIR/out/payload.json")
+          args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --run-url "$RUN_URL")
+          if [ "$CACHED" = true ]; then
+            args+=(--cached)
+          elif [ "$REVIEW_READY" = true ]; then
+            args+=(--payload "$VERIFY_TMP_DIR/out/payload.json" --posting-result "$VERIFY_TMP_DIR/out/posting.json")
           fi
           if [ "$DRY_RUN" != true ]; then
             args+=(--no-dry-run)
           fi
           python3 .claude/skills/review/scripts/cli.py publish "${args[@]}"
+      - name: Record review assessments
+        if: >-
+          steps.publication.outcome == 'success' && needs.verify.result == 'success' &&
+          env.MLFLOW_ASSESSMENTS_ENABLED == 'true' &&
+          (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+        env:
+          MLFLOW_TRACKING_URI: databricks
+          MLFLOW_TRACE_LOCATION: ${{ vars.REVIEW_MLFLOW_TRACE_LOCATION }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+        run: |
+          uv run --no-project --exclude-newer P7D --python 3.11 --script .claude/skills/review/scripts/assessments.py \
+            --usage "$VERIFY_TMP_DIR/out/usage.json" \
+            --posting-result "$VERIFY_TMP_DIR/out/posting.json"

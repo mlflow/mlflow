@@ -1,0 +1,36 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["mlflow-tracing>=3.18"]
+# ///
+"""Attach the publisher's actual outcome to the completed review trace."""
+
+import argparse
+import json
+import logging
+from pathlib import Path
+
+import mlflow
+from mlflow.entities import AssessmentSource
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--usage", type=Path, required=True)
+    parser.add_argument("--posting-result", type=Path, required=True)
+    args = parser.parse_args()
+    usage = json.loads(args.usage.read_text())
+    if not usage.get("trace_id") or not args.posting_result.exists():
+        return
+    outcome = json.loads(args.posting_result.read_text())
+    source = AssessmentSource(source_type="CODE", source_id="mlflow-review")
+    try:
+        for name in ("approved", "comments_posted"):
+            mlflow.log_feedback(
+                trace_id=usage["trace_id"], name=name, value=outcome[name], source=source
+            )
+    except Exception:
+        logging.exception("Could not record the posting outcome; the GitHub review is retained")
+
+
+if __name__ == "__main__":
+    main()

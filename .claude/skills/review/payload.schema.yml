@@ -4,6 +4,10 @@ description: |
   Write the review payload as a JSON object matching this schema. Do not request changes,
   create a review, or approve the PR yourself. Avoid @-mentions.
 
+  Claude Code writes the final payload, including all findings returned by Codex.
+  Its event can be APPROVE only when no material findings remain.
+  The publisher may downgrade that event using current PR feedback and approval restrictions.
+
   Save screenshots or recordings in the supplied temporary directory's out/media folder.
   When they support a finding or verification gap, cite their absolute paths in that inline
   comment, for example:
@@ -27,6 +31,12 @@ allOf:
         comments:
           maxItems: 0
 properties:
+  body_concerns:
+    description: Findings without an inline anchor, tracked separately for feedback.
+    type: array
+    items:
+      type: string
+      minLength: 1
   event:
     description: >-
       Choose APPROVE after reviewing the code and exercising at least one affected entry point,
@@ -71,7 +81,6 @@ properties:
       ```
     type: string
     minLength: 1
-    maxLength: 3000
     pattern: \S
   commit_id:
     description: Optional PR head SHA.
@@ -84,7 +93,6 @@ properties:
       responsible and identify the caller. Include source or runtime evidence. Prioritize distinct
       findings by impact. Use an empty array when there is nothing new to anchor.
     type: array
-    maxItems: 10
     items:
       $ref: "#/$defs/comment"
 $defs:
@@ -129,7 +137,6 @@ $defs:
           Use Mermaid when helpful. Prefer code permalinks over `<path>:<line>` references.
         type: string
         minLength: 1
-        maxLength: 3000
         pattern: \S
       line:
         description: Last line of the comment, inside a diff hunk on the chosen side.

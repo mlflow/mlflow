@@ -13,6 +13,7 @@ APP = "mlflow-app[bot]"
 APP_ID = 191841109
 COPILOT = "copilot-pull-request-reviewer[bot]"
 NAILAOPUS = "nailaopus[bot]"
+MLFLOW_REVIEW = "mlflow-review[bot]"
 MAX_ROUNDS = 5
 COMMIT_PLACEHOLDER = re.compile(r"\{\{[ \t]*commit[ \t]*\}\}")
 PATCH_PATHS = Path(__file__).resolve().parents[2] / "patch-paths.txt"
@@ -101,7 +102,7 @@ def collect(repo: str, number: str, review_id: str, context_path: Path) -> None:
         if role not in {"write", "maintain", "admin"}:
             summary("The reviewer lacks write access.")
             return
-    elif reviewer not in {COPILOT, NAILAOPUS}:
+    elif reviewer not in {COPILOT, NAILAOPUS, MLFLOW_REVIEW}:
         summary("This bot reviewer is outside the resolver's scope.")
         return
 
@@ -432,7 +433,7 @@ def publish(repo: str, number: str, review_id: str, context_path: Path, out_dir:
     # NaiLaOpus reviews every pushed fix, whoever asked for it. After a NaiLaOpus round
     # that only answered its threads, it re-checks them so it can approve. It can't be
     # requested as a reviewer, so a `/review` comment starts it.
-    if tree or (reviewer == NAILAOPUS and review["state"] != "APPROVED"):
+    if tree or (reviewer in {NAILAOPUS, MLFLOW_REVIEW} and review["state"] != "APPROVED"):
         note = marker(reviewer, review_id, "review-request")
         if not any(
             app_comment(comment) and note in comment["body"]
@@ -441,7 +442,7 @@ def publish(repo: str, number: str, review_id: str, context_path: Path, out_dir:
             api(issue_comments, data={"body": f"/review\n\n{note}"})
             summary("Requested a NaiLaOpus review.")
     # Approvers need no re-request, and NaiLaOpus uses the comment above.
-    if review["state"] == "APPROVED" or reviewer == NAILAOPUS:
+    if review["state"] == "APPROVED" or reviewer in {NAILAOPUS, MLFLOW_REVIEW}:
         return
     requested = api(f"{endpoint}/requested_reviewers")["users"]
     reviews = list_items(f"{endpoint}/reviews")
