@@ -362,7 +362,7 @@ describe('Experiment Issues', () => {
     const statusButton = await screen.findByRole('button', { name: 'Close' });
     await userEvent.click(statusButton);
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
-    expect(await screen.findByRole('button', { name: 'Reopen' })).toBeDisabled();
+    expect(statusButton).toBeDisabled();
     rejectPatch();
     expect(await screen.findByText('Unable to update issue')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Close' })).toBeEnabled();
