@@ -70,6 +70,7 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ### Investigate with finders when useful
 
+Cover each applicable angle yourself or with a finder.
 Review straightforward changes yourself. Delegate an angle when the diff raises a specific
 question worth tracing.
 Skip repository style if no style skill covers the changed files.
