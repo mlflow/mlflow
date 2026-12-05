@@ -74,6 +74,44 @@ describe('useModelTraceSearch content updates', () => {
     expect(result.current.matchData.match?.span).toBe(child);
   });
 
+  it('keeps current spans, selection and filters visible while polling restarts collection', () => {
+    const child = { ...createNode('no match'), key: 'child' };
+    const root = { ...createNode('needle needle'), children: [child] };
+    const { result, rerender } = renderSearch(root);
+    act(() => result.current.setSearchFilter('needle'));
+    act(() => result.current.handleNextSearchMatch());
+    jest.useFakeTimers();
+    let clock = 0;
+    jest.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
+    let refreshed = root;
+
+    for (const key of ['new1', 'new2', 'new3']) {
+      refreshed = {
+        ...root,
+        children: [...refreshed.children, { ...createNode('no match'), key, type: ModelSpanType.TOOL }],
+      };
+      rerender({ treeNodes: [refreshed] });
+      expect(result.current.filteredTreeNodes[0].children?.map((node) => node.key)).toEqual(
+        refreshed.children.map((node) => node.key),
+      );
+      expect(result.current.matchData.currentMatchIndex).toBe(1);
+      expect(result.current.matchData.match?.span).toBe(refreshed);
+      expect(result.current.selectedNode).toBe(refreshed);
+    }
+
+    act(() =>
+      result.current.setSpanFilterState({
+        ...result.current.spanFilterState,
+        spanTypeDisplayState: { [ModelSpanType.CHAIN]: true, [ModelSpanType.TOOL]: false },
+      }),
+    );
+    expect(result.current.filteredTreeNodes[0].children?.map((node) => node.key)).toEqual(['child']);
+    expect(result.current.searchFilter).toBe('needle');
+    expect(result.current.matchData.totalMatches).toBe(2);
+    act(() => jest.runAllTimers());
+    expect(result.current.matchData.totalMatches).toBe(2);
+  });
+
   it('shows the current trace with only span filters while its payload search is collecting', () => {
     const { result, rerender } = renderSearch(createNode('needle'));
     act(() => result.current.setSearchFilter('needle'));

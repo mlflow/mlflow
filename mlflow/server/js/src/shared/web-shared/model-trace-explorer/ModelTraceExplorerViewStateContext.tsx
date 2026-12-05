@@ -167,7 +167,14 @@ export const ModelTraceExplorerViewStateProvider = ({
   const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode | undefined, tab: ModelTraceExplorerTab) => {
     explicitTabNodeRef.current = { node };
     setSelectedNode(node);
-    setActiveTab(tab);
+    // v1 always renders Events and Links; only Chat and Inputs / Outputs depend on span payloads.
+    const tabAvailable =
+      tab === 'chat'
+        ? Boolean(node?.chatMessages)
+        : tab === 'content'
+          ? !isNil(node?.inputs) || !isNil(node?.outputs)
+          : true;
+    setActiveTab(tabAvailable ? tab : getDefaultActiveTab(node));
   }, []);
   const [showGraph, setShowGraph] = useState(Boolean(rootNode));
   const [showTimelineTreeGantt, setShowTimelineTreeGantt] = useState(false);

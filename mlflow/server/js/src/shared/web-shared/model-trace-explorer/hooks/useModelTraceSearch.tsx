@@ -226,18 +226,27 @@ export const useModelTraceSearch = ({
   const reusableResult =
     lastCompletedResult.current.traceId === traceId ? lastCompletedResult.current.result : undefined;
   const pendingResult = useMemo(() => {
-    if (completedResult || reusableResult) return EMPTY_SEARCH_RESULT;
-    // A new trace stays visible while payload matching is pending, with only span filters applied.
+    if (completedResult) return EMPTY_SEARCH_RESULT;
+    // Polling must not freeze topology or span filters while payload collection keeps restarting.
+    const filteredTreeNodes = treeNodes.flatMap((root) => searchTree(root, '', spanFilterState).filteredTreeNodes);
+    const cachedMatches = new Map<string | number, SearchMatch[]>();
+    for (const match of reusableResult?.matches ?? []) {
+      const spanMatches = cachedMatches.get(match.span.key);
+      if (spanMatches) spanMatches.push(match);
+      else cachedMatches.set(match.span.key, [match]);
+    }
     return {
-      ...EMPTY_SEARCH_RESULT,
-      filteredTreeNodes: treeNodes.flatMap((root) => searchTree(root, '', spanFilterState).filteredTreeNodes),
+      filteredTreeNodes,
+      // Keep the displayed query paired with its cached occurrences, rebound to current visible spans.
+      matches: getTimelineTreeNodesList<ModelTraceSpanNode>(filteredTreeNodes).flatMap((span) =>
+        (cachedMatches.get(span.key) ?? [])
+          .filter((match) => match.span.traceId === span.traceId)
+          .map((match) => ({ ...match, span })),
+      ),
+      filter: reusableResult?.filter ?? '',
     };
   }, [completedResult, reusableResult, treeNodes, spanFilterState]);
-  const {
-    filteredTreeNodes,
-    matches,
-    filter: displayedFilter,
-  } = completedResult ?? reusableResult ?? pendingResult;
+  const { filteredTreeNodes, matches, filter: displayedFilter } = completedResult ?? pendingResult;
 
   const nodeMap = useMemo(() => {
     return getTimelineTreeNodesMap(filteredTreeNodes);
