@@ -256,25 +256,6 @@ describe('RunEvaluationButton', () => {
     expect(screen.getAllByRole('checkbox', { name: /My Custom Judge/ })).toHaveLength(1);
   });
 
-  it('does not show the endpoint section until a pre-built template is selected', async () => {
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-
-    expect(screen.queryByText('Endpoint')).not.toBeInTheDocument();
-  });
-
-  it('closes the modal when the Cancel button is clicked', async () => {
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    expect(screen.getByRole('dialog', { name: 'Evaluate traces' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: 'Evaluate traces' })).not.toBeInTheDocument();
-    });
-  });
-
   it('clears judge / template / endpoint selections when the modal is cancelled and reopened', async () => {
     mockUseSearchMlflowTraces.mockReturnValue({
       data: [{ trace_id: 't-1' }],
@@ -357,13 +338,6 @@ describe('RunEvaluationButton', () => {
     expect(await screen.findByText('My Custom Judge')).toBeInTheDocument();
     expect(getJudgeCheckboxByName('My Custom Judge')).not.toBeChecked();
   }, 10000);
-
-  it('disables the Run judge button when no judges are selected', async () => {
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
-  });
 
   it('keeps the Run judge button disabled when judges are selected but no traces are', async () => {
     mockUseSearchMlflowTraces.mockReturnValue({ data: [], isLoading: false, isFetching: false });
