@@ -14,6 +14,7 @@ from mlflow.assistant.providers.tool_executor import (
     _execute_file_tool_in_sandbox,
     execute_tool,
     set_remote_caller,
+    set_tool_workspace,
 )
 from mlflow.server.sandbox import SandboxResult, SandboxUnavailableError
 
@@ -862,6 +863,34 @@ def test_execute_bash_in_sandbox_forwards_config_not_secrets(monkeypatch):
     # Non-secret config is forwarded (and loopback-rewritten); host credentials are not.
     assert env["MLFLOW_REGISTRY_URI"] == "http://host.docker.internal:5000"
     assert "DATABRICKS_TOKEN" not in env
+
+
+async def _bash_env(sandbox: bool, workspace: str | None) -> dict[str, str]:
+    set_tool_workspace(workspace)
+    if sandbox:
+        with mock.patch(
+            "mlflow.server.sandbox.run_in_sandbox",
+            return_value=SandboxResult(exit_code=0, output="ok"),
+        ) as run:
+            await _execute_bash_in_sandbox("mlflow --version", None, "http://localhost:5000")
+        run.assert_called_once()
+        return run.call_args.kwargs["environment"]
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, b"ok", b""),
+    ) as run:
+        await _execute_bash_on_host("mlflow --version", None, "http://localhost:5000", False)
+    run.assert_called_once()
+    return run.call_args.kwargs["env"]
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("workspace", ["team-a", None])
+def test_execute_bash_forwards_turn_workspace(monkeypatch, sandbox, workspace):
+    # The server's own MLFLOW_WORKSPACE never reaches the tool, even when no workspace is bound.
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")
+    env = _run(_bash_env(sandbox, workspace))
+    assert env.get("MLFLOW_WORKSPACE") == workspace
 
 
 # The credential portion is assembled from parts so no literal connection string is committed to
