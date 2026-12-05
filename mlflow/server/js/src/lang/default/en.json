@@ -907,6 +907,10 @@
     "defaultMessage": "User",
     "description": "Label for the user id section"
   },
+  "12RlVs": {
+    "defaultMessage": "Close",
+    "description": "Experiment issue detail > Button that opens the menu to resolve an issue or mark it not an issue"
+  },
   "13uH6N": {
     "defaultMessage": "Complete or remove unsupported filters before applying.",
     "description": "Invalid or incomplete comparison trace filter"

@@ -1,18 +1,20 @@
 import {
   Alert,
   Button,
+  CheckCircleIcon,
   ChevronDownIcon,
   DropdownMenu,
   Typography,
+  UndoIcon,
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import { GenAIMarkdownRenderer } from '../../../shared/web-shared/genai-markdown-renderer';
 import { FormattedMessage, useIntl } from 'react-intl';
 import Utils from '../../../common/utils/Utils';
 import type { Issue, IssueStatus } from '../../components/run-page/hooks/useSearchIssuesQuery';
-import { IssueCompletionIcon, IssueStatusMarker } from './ExperimentIssueRow';
+import { IssueCompletionIcon } from './ExperimentIssueRow';
 import { IssueCategoryTag } from './IssueCategoryTag';
-import { SEVERITY_LABELS, STATUS_LABELS } from './issueLabels';
+import { SEVERITY_LABELS } from './issueLabels';
 import { IssueDetailSectionTitle } from './IssueDetailSectionTitle';
 import { IssueDetailColumn } from './IssueDetailColumn';
 import { useTriageExperimentIssue } from './useExperimentIssues';
@@ -57,49 +59,50 @@ export const ExperimentIssueDetailHeader = ({
           </div>
         </div>
         <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs, flexShrink: 0 }}>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <Button
-                componentId="mlflow.experiment-issues.detail.status"
-                size="small"
-                endIcon={<ChevronDownIcon />}
-                loading={isUpdatingStatus}
-              >
-                <span css={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing.xs }}>
-                  <IssueStatusMarker status={issue.status} />
-                  {intl.formatMessage(STATUS_LABELS[issue.status])}
-                </span>
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              {issue.status === 'pending' ? (
-                <>
-                  <DropdownMenu.Item
-                    componentId="mlflow.experiment-issues.detail.status.resolve"
-                    disabled={isUpdatingStatus}
-                    onClick={() => onUpdateStatus('resolved')}
-                  >
-                    <FormattedMessage defaultMessage="Mark resolved" description="Experiment issue resolve action" />
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    componentId="mlflow.experiment-issues.detail.status.reject"
-                    disabled={isUpdatingStatus}
-                    onClick={() => onUpdateStatus('rejected')}
-                  >
-                    <FormattedMessage defaultMessage="Not an issue" description="Experiment issue reject action" />
-                  </DropdownMenu.Item>
-                </>
-              ) : (
-                <DropdownMenu.Item
-                  componentId="mlflow.experiment-issues.detail.status.reopen"
-                  disabled={isUpdatingStatus}
-                  onClick={() => onUpdateStatus('pending')}
+          {issue.status === 'pending' ? (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button
+                  componentId="mlflow.experiment-issues.detail.status"
+                  size="small"
+                  icon={<CheckCircleIcon />}
+                  endIcon={<ChevronDownIcon />}
+                  loading={isUpdatingStatus}
                 >
-                  <FormattedMessage defaultMessage="Reopen" description="Experiment issue reopen action" />
+                  <FormattedMessage
+                    defaultMessage="Close"
+                    description="Experiment issue detail > Button that opens the menu to resolve an issue or mark it not an issue"
+                  />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-issues.detail.status.resolve"
+                  disabled={isUpdatingStatus}
+                  onClick={() => onUpdateStatus('resolved')}
+                >
+                  <FormattedMessage defaultMessage="Mark resolved" description="Experiment issue resolve action" />
                 </DropdownMenu.Item>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-issues.detail.status.reject"
+                  disabled={isUpdatingStatus}
+                  onClick={() => onUpdateStatus('rejected')}
+                >
+                  <FormattedMessage defaultMessage="Not an issue" description="Experiment issue reject action" />
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          ) : (
+            <Button
+              componentId="mlflow.experiment-issues.detail.status.reopen"
+              size="small"
+              icon={<UndoIcon />}
+              loading={isUpdatingStatus}
+              onClick={() => onUpdateStatus('pending')}
+            >
+              <FormattedMessage defaultMessage="Reopen" description="Experiment issue reopen action" />
+            </Button>
+          )}
         </div>
       </div>
       <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: theme.spacing.sm }}>
