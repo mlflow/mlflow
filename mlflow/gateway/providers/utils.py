@@ -3,7 +3,7 @@ import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, AsyncGenerator
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
@@ -253,6 +253,26 @@ def proxy_root_url(base_url: str) -> str:
 _STREAMING_CONTENT_TYPES = frozenset({"text/event-stream", "application/x-ndjson"})
 
 
+def _has_dot_segment(path: str) -> bool:
+    # aiohttp builds the request URL with yarl, which percent-decodes the path and resolves
+    # "." and ".." segments, so they would move the request above the base URL's path.
+    # yarl also drops tab, CR and LF characters before parsing, as urllib.parse.urlsplit does.
+    path = re.sub(r"[\t\r\n]", "", path)
+    path_only = re.split(r"[?#]", path, maxsplit=1)[0]
+    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators.
+    return any(segment in (".", "..") for segment in unquote(path_only).split("/"))
+
+
+def validate_proxy_path(path: str) -> None:
+    from fastapi import HTTPException
+
+    if _has_dot_segment(path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid proxy path {path!r}: '.' and '..' segments are not allowed.",
+        )
+
+
 async def send_proxy_request(
     headers: dict[str, str],
     base_url: str,
@@ -273,6 +293,8 @@ async def send_proxy_request(
     """
     import aiohttp
     from fastapi import HTTPException
+
+    validate_proxy_path(path)
 
     start = time.perf_counter()
     try:
