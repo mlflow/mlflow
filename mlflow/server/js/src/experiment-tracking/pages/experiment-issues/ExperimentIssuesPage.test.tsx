@@ -155,7 +155,7 @@ describe('Experiment Issues', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
     expect(await screen.findByText('Run result C')).toBeInTheDocument();
     expect(screen.queryByText('Run result B')).not.toBeInTheDocument();
-    expect(searches.filter((body) => body.page_token)).toEqual([
+    expect(searches.filter((body) => body['page_token'])).toEqual([
       expect.objectContaining({ filter_string: "source_run_id = 'run-first'", page_token: '1' }),
     ]);
 
@@ -185,7 +185,7 @@ describe('Experiment Issues', () => {
     async (runId) => {
       renderPage(`?issueDetectionRun=${encodeURIComponent(runId)}`);
       expect(await screen.findByText('2 results')).toBeInTheDocument();
-      expect(searches.every((body) => !body.filter_string)).toBe(true);
+      expect(searches.every((body) => !body['filter_string'])).toBe(true);
       expect(screen.queryByText(/^Run: /)).not.toBeInTheDocument();
     },
   );
