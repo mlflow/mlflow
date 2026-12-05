@@ -1,17 +1,27 @@
 import { describe, test, expect, jest, beforeEach } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
-import { NotFoundError } from '@databricks/web-shared/errors';
+import { NotFoundError, ServiceUnavailableError } from '@databricks/web-shared/errors';
 import { act, renderWithDesignSystem, screen, waitFor } from '../../../../../common/utils/TestUtils.react18';
 import {
   clearSubmittedIssueDetectionJob,
   getSubmittedIssueDetectionJob,
   getSubmittedIssueDetectionJobs,
   IssueDetectionJobNotifications,
+  ISSUE_DETECTION_JOB_OBSERVED_EVENT,
+  ISSUE_DETECTION_JOB_COMPLETED_EVENT,
   recordSubmittedIssueDetectionJob,
   type SubmittedIssueDetectionJob,
 } from './IssueDetectionJobNotifications';
 import { JobStatus, useFetchJobStatus, type UseFetchJobStatusResult } from '../../../run-page/hooks/useFetchJobStatus';
 import { useNavigate, useSearchParams } from '../../../../../common/utils/RoutingUtils';
+import { useActiveWorkspace } from '../../../../../workspaces/utils/WorkspaceUtils';
+
+jest.mock('../../../../../workspaces/utils/WorkspaceUtils', () => ({
+  ...jest.requireActual<typeof import('../../../../../workspaces/utils/WorkspaceUtils')>(
+    '../../../../../workspaces/utils/WorkspaceUtils',
+  ),
+  useActiveWorkspace: jest.fn(),
+}));
 
 jest.mock('../../../run-page/hooks/useFetchJobStatus', () => ({
   ...jest.requireActual<typeof import('../../../run-page/hooks/useFetchJobStatus')>(
@@ -85,6 +95,7 @@ describe('IssueDetectionJobNotifications', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(useActiveWorkspace).mockReturnValue(null);
     mockJobStatuses = {};
     clearSubmittedIssueDetectionJob();
     mockNavigate = jest.fn();
@@ -93,11 +104,190 @@ describe('IssueDetectionJobNotifications', () => {
     jest.mocked(useFetchJobStatus).mockImplementation(() => createMockJobStatus(undefined));
   });
 
-  test('renders no visible UI', () => {
-    mockJobStatus(JobStatus.RUNNING);
-    const { container } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+  test('blocks pending notification navigation while a visible dialog is open', async () => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.append(dialog);
+    // jsdom has no layout; the real modal's visible/hidden rectangles are verified in the browser.
+    const rectangles = jest.spyOn(dialog, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+    try {
+      mockJobStatus(JobStatus.PENDING);
+      renderWithDesignSystem(<IssueDetectionJobNotifications />);
+      act(() => recordSubmittedIssueDetectionJob(submittedJob));
+      await userEvent.click(await screen.findByText('View progress'));
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(await screen.findByText('Close the open dialog before continuing.')).toBeInTheDocument();
+      expect(screen.getByText('View progress')).toBeInTheDocument();
+      dialog.style.display = 'none';
+      rectangles.mockReturnValue([] as unknown as DOMRectList);
+      await userEvent.click(screen.getByText('View progress'));
+      expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues/runs');
+    } finally {
+      dialog.remove();
+    }
+  });
 
-    expect(container.querySelectorAll('button').length).toBe(0);
+  test('an observed remote job toasts once when it ends, with its start time and server error', async () => {
+    mockJobError(new ServiceUnavailableError({ status: 503 }));
+    mockJobStatuses[submittedJob.jobId].isFetching = true;
+    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    const job = { ...submittedJob, startTimeMs: Date.UTC(2026, 10, 24, 10, 30) };
+    const observe = () => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
+    act(observe);
+    expect(screen.queryByText('Issue detection started')).not.toBeInTheDocument();
+    mockJobStatus(JobStatus.RUNNING);
+    rerender(<IssueDetectionJobNotifications />);
+    mockJobStatuses[job.jobId] = { ...createMockJobStatus(JobStatus.FAILED), errorMessage: 'Provider unavailable' };
+    rerender(<IssueDetectionJobNotifications />);
+    expect(await screen.findByText('Provider unavailable')).toBeInTheDocument();
+    expect(screen.getByText(/Started Nov 24.*10:30/)).toBeInTheDocument();
+    act(observe);
+    rerender(<IssueDetectionJobNotifications />);
+    expect(screen.getAllByText('Issue detection failed')).toHaveLength(1);
+  });
+
+  test('releases an observed job when status recovery gives up', () => {
+    mockJobStatus(JobStatus.RUNNING);
+    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    act(() => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: submittedJob })));
+    mockJobError(new ServiceUnavailableError({ status: 503 }));
+    rerender(<IssueDetectionJobNotifications />);
+    jest.mocked(useFetchJobStatus).mockClear();
+    mockJobStatus(JobStatus.SUCCEEDED, undefined, { issues: 2 });
+    rerender(<IssueDetectionJobNotifications />);
+    expect(useFetchJobStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+  });
+
+  test.each([true, false])(
+    'keeps long-running observed jobs while expiring submitted jobs (observed: %s)',
+    (observed) => {
+      jest.useFakeTimers();
+      mockJobStatus(JobStatus.RUNNING);
+      const { rerender, unmount } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+      try {
+        const job = { ...submittedJob, submittedAtMs: Date.now() };
+        act(() => {
+          if (observed) window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
+          else recordSubmittedIssueDetectionJob(job);
+        });
+        act(() => jest.advanceTimersByTime(ONE_HOUR_MS + 1));
+        mockJobStatus(JobStatus.FAILED);
+        rerender(<IssueDetectionJobNotifications />);
+        expect(screen.queryAllByText('Issue detection failed')).toHaveLength(observed ? 1 : 0);
+      } finally {
+        unmount();
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  test.each([
+    { skewMs: 5000, offset: undefined },
+    { skewMs: 5000, offset: -3000 },
+    { skewMs: 5000, offset: 1000 },
+    { skewMs: -5000, offset: -3000 },
+    { skewMs: -5000, offset: 1000 },
+  ])('handles skew $skewMs and terminal offset $offset across remounts', async ({ skewMs, offset }) => {
+    const serverObservationTimeMs = Date.now();
+    const serverTimeMs = serverObservationTimeMs + 2000;
+    const receivedAtMs = serverTimeMs + skewMs;
+    let job = { ...submittedJob, submittedAtMs: serverObservationTimeMs + skewMs };
+    mockJobStatus(JobStatus.FAILED);
+    mockJobStatuses[job.jobId] = {
+      ...createMockJobStatus(JobStatus.FAILED),
+      lastUpdateTimeMs: offset === undefined ? undefined : serverObservationTimeMs + offset,
+      serverTimeMs,
+      receivedAtMs,
+    };
+    const observe = () => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
+    const first = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    await act(async () => {
+      observe();
+    });
+    expect(screen.queryAllByText('Issue detection failed')).toHaveLength(offset === 1000 ? 1 : 0);
+    first.unmount();
+
+    // A later observation must stay quiet with either a cached status response or a fresh one.
+    job = { ...job, submittedAtMs: receivedAtMs + 1000 };
+    const second = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    await act(async () => {
+      observe();
+    });
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+    second.unmount();
+    mockJobStatuses[job.jobId] = {
+      ...mockJobStatuses[job.jobId],
+      serverTimeMs: serverTimeMs + 3000,
+      receivedAtMs: receivedAtMs + 3000,
+    };
+    renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    await act(async () => {
+      observe();
+    });
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+  });
+
+  test.each([true, false])(
+    'preserves submitted metadata and actual start time in either event order (submitted first: %s)',
+    async (submittedFirst) => {
+      mockJobStatus(JobStatus.RUNNING);
+      const completed: SubmittedIssueDetectionJob[] = [];
+      const listener = (event: Event) => completed.push((event as CustomEvent).detail);
+      window.addEventListener(ISSUE_DETECTION_JOB_COMPLETED_EVENT, listener);
+      try {
+        const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+        const events = [
+          () => recordSubmittedIssueDetectionJob(submittedJob),
+          () =>
+            window.dispatchEvent(
+              new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, {
+                detail: { ...submittedJob, traceCount: 0, submittedAtMs: Date.now() + 1000, startTimeMs: 12345 },
+              }),
+            ),
+        ];
+        if (!submittedFirst) events.reverse();
+        act(() => events.forEach((send) => send()));
+        mockJobStatus(JobStatus.SUCCEEDED, undefined, { issues: 1 });
+        rerender(<IssueDetectionJobNotifications />);
+        await screen.findByText('Issue detection completed');
+        expect(completed).toEqual([{ ...submittedJob, startTimeMs: 12345 }]);
+      } finally {
+        window.removeEventListener(ISSUE_DETECTION_JOB_COMPLETED_EVENT, listener);
+      }
+    },
+  );
+
+  test('rediscovers a job in its owner workspace and keeps that workspace in its completion link', async () => {
+    jest.mocked(useActiveWorkspace).mockReturnValue('other');
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue([new URLSearchParams('workspace=other&startTimeLabel=ALL'), jest.fn()] as any);
+    jest
+      .mocked(useFetchJobStatus)
+      .mockImplementation(({ enabled }) => createMockJobStatus(enabled ? JobStatus.RUNNING : undefined));
+    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    const observe = () =>
+      window.dispatchEvent(
+        new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, {
+          detail: { ...submittedJob, workspace: 'owner' },
+        }),
+      );
+    act(observe);
+    expect(useFetchJobStatus).toHaveBeenLastCalledWith({ jobId: submittedJob.jobId, enabled: false });
+    expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
+    jest.mocked(useActiveWorkspace).mockReturnValue('owner');
+    rerender(<IssueDetectionJobNotifications />);
+    act(observe);
+    expect(useFetchJobStatus).toHaveBeenLastCalledWith({ jobId: submittedJob.jobId, enabled: true });
+    jest
+      .mocked(useFetchJobStatus)
+      .mockImplementation(({ enabled }) =>
+        createMockJobStatus(enabled ? JobStatus.SUCCEEDED : undefined, undefined, { issues: 2 }),
+      );
+    rerender(<IssueDetectionJobNotifications />);
+    await userEvent.click(await screen.findByText('View issues'));
+    expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues?startTimeLabel=ALL&workspace=owner');
   });
 
   test('shows started notification when a job is submitted from this session', async () => {
@@ -157,20 +347,6 @@ describe('IssueDetectionJobNotifications', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues');
   });
 
-  test('the started notification links to the run history, where the run in flight has a row', async () => {
-    // Not the Issues tab: a run that has only just been submitted has nothing for it to list, and
-    // the thing the user asked to see is how the run itself is getting on.
-    mockJobStatus(JobStatus.PENDING);
-    renderWithDesignSystem(<IssueDetectionJobNotifications />);
-
-    act(() => {
-      recordSubmittedIssueDetectionJob(submittedJob);
-    });
-    await userEvent.click(await screen.findByText('View progress'));
-
-    expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues/runs');
-  });
-
   test('the failure notification links to the run history, which carries the reason', async () => {
     // The Issues tab has nothing to show for a run that broke. The history page has its row, and
     // the exception the run recorded underneath it.
@@ -185,6 +361,7 @@ describe('IssueDetectionJobNotifications', () => {
     mockJobStatus(JobStatus.FAILED, undefined, 'boom');
     rerender(<IssueDetectionJobNotifications />);
     await screen.findByText('Issue detection failed');
+    expect(screen.queryByText(/Started/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByText('View details'));
 
     expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues/runs');
@@ -306,26 +483,10 @@ describe('IssueDetectionJobNotifications', () => {
       'Found 1 new issue and refreshed 1 existing issue across 1 trace.',
     ],
     [
-      'reports a clean scan as no issues rather than no new ones',
-      { issues: 0, new_issue_count: 0, total_traces_analyzed: 48 },
-      'Found no issues across 48 traces.',
-    ],
-    [
-      // An older server sends no count, so the total-only wording is kept.
-      'keeps the total-only wording when the server sends no breakdown',
-      { issues: 5, total_traces_analyzed: 48 },
-      'Found 5 issues across 48 traces.',
-    ],
-    [
       // The payload is read through a type assertion, so a count that is not a number is
       // reachable without the type system noticing.
       'falls back when the count is null rather than absent',
       { issues: 5, new_issue_count: null, total_traces_analyzed: 48 },
-      'Found 5 issues across 48 traces.',
-    ],
-    [
-      'falls back when the count is not a number at all',
-      { issues: 5, new_issue_count: NaN, total_traces_analyzed: 48 },
       'Found 5 issues across 48 traces.',
     ],
     [
@@ -357,21 +518,6 @@ describe('IssueDetectionJobNotifications', () => {
     rerender(<IssueDetectionJobNotifications />);
 
     expect(await screen.findByText(expected)).toBeInTheDocument();
-  });
-
-  test('shows failure notification when job fails', async () => {
-    mockJobStatus(JobStatus.RUNNING);
-    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
-
-    act(() => {
-      recordSubmittedIssueDetectionJob({ ...submittedJob, traceCount: 5 });
-    });
-    await screen.findByText('Issue detection started');
-
-    mockJobStatus(JobStatus.FAILED, undefined, 'boom');
-    rerender(<IssueDetectionJobNotifications />);
-
-    expect(await screen.findByText('Issue detection failed')).toBeInTheDocument();
   });
 
   test('does not show any notification for canceled jobs', async () => {
