@@ -4,8 +4,8 @@ description: |
   Write the review payload as a JSON object matching this schema. Do not request changes,
   create a review, or approve the PR yourself. Avoid @-mentions.
 
-  Claude Code and Codex each return this shape. The combined payload preserves both bodies;
-  its event can be APPROVE only when both reviewers chose APPROVE and there are no findings.
+  Claude Code writes the final payload, including all findings returned by Codex.
+  Its event can be APPROVE only when no material findings remain.
   The publisher may downgrade that event using current PR feedback and approval restrictions.
 
   Save screenshots or recordings in the supplied temporary directory's out/media folder.
@@ -32,7 +32,7 @@ allOf:
           maxItems: 0
 properties:
   body_concerns:
-    description: Body-only concerns retained separately by the review launcher for feedback tracking.
+    description: Findings without an inline anchor, tracked separately for feedback.
     type: array
     items:
       type: string

@@ -200,6 +200,7 @@ jobs:
     timeout-minutes: 75
     env:
       VERIFY_TMP_DIR: /tmp/verify
+      CODEX_HOME: /tmp/verify/out/codex-session
     permissions:
       actions: read
       contents: read
@@ -261,6 +262,23 @@ jobs:
             '@mlflow/core@>=0.4.0 <1' '@opentelemetry/api@>=1.9.0 <2'
           npm ci --prefix trusted/.claude/skills/review --min-release-age=7 --ignore-scripts
           echo "$GITHUB_WORKSPACE/trusted/.claude/skills/review/node_modules/.bin" >> "$GITHUB_PATH"
+          mkdir -p "$CODEX_HOME"
+          cat > "$CODEX_HOME/config.toml" <<'EOF'
+          model_provider = "mlflow_review_gateway"
+          project_doc_max_bytes = 0
+          notify = ["sh", "-c", "printf '%s' \"$1\" > \"$CODEX_NOTIFY_FILE\"", "codex-notify"]
+          [shell_environment_policy]
+          inherit = "none"
+          [features]
+          memories = false
+          apps = false
+          plugins = false
+          [model_providers.mlflow_review_gateway]
+          name = "MLflow review gateway"
+          base_url = "http://127.0.0.1:8080/codex/v1"
+          wire_api = "responses"
+          env_key = "ANTHROPIC_AUTH_TOKEN"
+          EOF
           trusted/.claude/scripts/install-agent-browser.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg

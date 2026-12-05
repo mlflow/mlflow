@@ -288,7 +288,7 @@ def publish(args: argparse.Namespace) -> int:
     )
     body_concerns = [
         concern
-        for concern in dict.fromkeys(body_concerns)
+        for concern in body_concerns
         if not any(
             policy.matches({"path": "", "body": concern}, t) and (t["resolved"] or t["bot"])
             for t in threads

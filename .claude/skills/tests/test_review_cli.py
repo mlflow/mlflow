@@ -192,22 +192,3 @@ def test_maintainers_can_dismiss_bot_pr_fallbacks(
     assert threads[0]["resolved"] is expected
     command.assert_called_once()
     assert api.call_count == len(responses)
-
-
-def test_invalid_codex_anchor_becomes_a_tracked_body_concern() -> None:
-    codex = load("codex")
-    payload: dict[str, Any] = {
-        "event": "COMMENT",
-        "body": "Review",
-        "comments": [
-            {"path": "a.py", "line": 1, "side": "RIGHT", "body": "Valid finding"},
-            {"path": "other.py", "line": 99, "side": "RIGHT", "body": "Unanchorable finding"},
-        ],
-    }
-    diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+new\n"
-    codex.fix_anchors(payload, diff)
-    assert len(payload["comments"]) == 1
-    assert payload["comments"][0]["body"] == "Valid finding"
-    assert "Unanchorable finding" in payload["body"]
-    assert len(payload["body_concerns"]) == 1
-    assert "other.py:99" in payload["body_concerns"][0]
