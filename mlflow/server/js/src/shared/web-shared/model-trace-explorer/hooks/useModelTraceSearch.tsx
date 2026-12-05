@@ -223,12 +223,21 @@ export const useModelTraceSearch = ({
   useLayoutEffect(() => {
     if (completedResult) lastCompletedResult.current = { traceId, result: completedResult };
   }, [completedResult, traceId]);
+  const reusableResult =
+    lastCompletedResult.current.traceId === traceId ? lastCompletedResult.current.result : undefined;
+  const pendingResult = useMemo(() => {
+    if (completedResult || reusableResult) return EMPTY_SEARCH_RESULT;
+    // A new trace stays visible while payload matching is pending, with only span filters applied.
+    return {
+      ...EMPTY_SEARCH_RESULT,
+      filteredTreeNodes: treeNodes.flatMap((root) => searchTree(root, '', spanFilterState).filteredTreeNodes),
+    };
+  }, [completedResult, reusableResult, treeNodes, spanFilterState]);
   const {
     filteredTreeNodes,
     matches,
     filter: displayedFilter,
-  } = completedResult ??
-  (lastCompletedResult.current.traceId === traceId ? lastCompletedResult.current.result : EMPTY_SEARCH_RESULT);
+  } = completedResult ?? reusableResult ?? pendingResult;
 
   const nodeMap = useMemo(() => {
     return getTimelineTreeNodesMap(filteredTreeNodes);

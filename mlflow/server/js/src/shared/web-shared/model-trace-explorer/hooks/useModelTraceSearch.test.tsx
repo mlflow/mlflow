@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
+import { useState } from 'react';
 
 import { ModelSpanType, type ModelTraceSpanNode } from '../ModelTrace.types';
 import { useModelTraceSearch } from './useModelTraceSearch';
@@ -17,10 +18,20 @@ const createNode = (value: string): ModelTraceSpanNode => ({
 });
 
 const renderSearch = (root: ModelTraceSpanNode) => {
-  const callbacks = { setSelectedNode: () => {}, setSelectedNodeAndTab: () => {}, setExpandedKeys: () => {} };
+  const callbacks = { setExpandedKeys: () => {} };
   return renderHook(
-    ({ treeNodes }: { treeNodes: ModelTraceSpanNode[] }) =>
-      useModelTraceSearch({ ...callbacks, treeNodes, selectedNode: root, modelTraceInfo: null }),
+    ({ treeNodes }: { treeNodes: ModelTraceSpanNode[] }) => {
+      const [selectedNode, setSelectedNode] = useState(root);
+      const search = useModelTraceSearch({
+        ...callbacks,
+        treeNodes,
+        selectedNode,
+        setSelectedNode,
+        setSelectedNodeAndTab: setSelectedNode,
+        modelTraceInfo: null,
+      });
+      return { ...search, selectedNode };
+    },
     { initialProps: { treeNodes: [root] } },
   );
 };
@@ -63,22 +74,36 @@ describe('useModelTraceSearch content updates', () => {
     expect(result.current.matchData.match?.span).toBe(child);
   });
 
-  it('does not show another trace while its replacement is collecting', () => {
+  it('shows the current trace with only span filters while its payload search is collecting', () => {
     const { result, rerender } = renderSearch(createNode('needle'));
     act(() => result.current.setSearchFilter('needle'));
     expect(result.current.matchData.totalMatches).toBe(1);
+    act(() =>
+      result.current.setSpanFilterState({
+        ...result.current.spanFilterState,
+        spanTypeDisplayState: { [ModelSpanType.CHAIN]: true, [ModelSpanType.TOOL]: false },
+      }),
+    );
     jest.useFakeTimers();
     let clock = 0;
     jest.spyOn(performance, 'now').mockImplementation(() => (clock += 100));
     const other = {
       ...createNode('needle'),
       traceId: 'other-trace',
-      children: [{ ...createNode('needle'), key: 'child', traceId: 'other-trace' }],
+      children: [
+        { ...createNode('needle'), key: 'child', traceId: 'other-trace' },
+        { ...createNode('needle'), key: 'hidden', type: ModelSpanType.TOOL, traceId: 'other-trace' },
+      ],
     };
 
     rerender({ treeNodes: [other] });
     expect(result.current.matchData.totalMatches).toBe(0);
-    expect(result.current.filteredTreeNodes).toEqual([]);
+    expect(result.current.matchData.match).toBeNull();
+    expect(result.current.searchFilter).toBe('');
+    expect(result.current.filteredTreeNodes).toMatchObject([
+      { traceId: 'other-trace', children: [{ key: 'child', traceId: 'other-trace' }] },
+    ]);
+    expect(result.current.selectedNode.traceId).toBe('other-trace');
     act(() => jest.runAllTimers());
     expect(result.current.matchData.totalMatches).toBe(2);
     expect(result.current.matchData.match?.span.traceId).toBe('other-trace');
