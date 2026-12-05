@@ -37,7 +37,6 @@ from werkzeug.exceptions import RequestedRangeNotSatisfiable
 from werkzeug.http import quote_header_value
 from werkzeug.wsgi import wrap_file
 
-import mlflow
 from mlflow.client import MlflowClient
 from mlflow.entities import (
     Assessment,
@@ -5828,104 +5827,6 @@ def _validate_trace_ids_in_experiment(
     return trace_infos
 
 
-@catch_mlflow_exception
-@_disable_if_artifacts_only
-def _invoke_issue_detection_handler():
-    """
-    Invoke issue detection on traces asynchronously.
-
-    This is a UI-only AJAX endpoint, which the Issues tab's dialog used before it moved to
-    ``DetectIssues``. The run it starts can overlap the experiment's other detection runs, ad-hoc
-    or scheduled, as on Databricks.
-    """
-    from mlflow.genai.discovery.job import _fetch_provider_credentials, invoke_issue_detection_job
-    from mlflow.server.jobs import submit_job
-
-    _validate_content_type(request, ["application/json"])
-
-    request_json = _get_validated_flask_request_json(
-        schema={
-            "experiment_id": [_assert_required, _assert_string],
-            "trace_ids": [_assert_required, _assert_array, _assert_item_type_string],
-            "categories": [_assert_required, _assert_array],
-            "instructions": [_assert_string],
-            "provider": [_assert_required, _assert_string],
-            "model": [_assert_string],
-            "secret_id": [_assert_string],
-            "endpoint_name": [_assert_string],
-        }
-    )
-
-    experiment_id = request_json.get("experiment_id")
-    # Deduplicate while preserving order so a repeated trace_id is not fetched or analyzed twice.
-    trace_ids = list(dict.fromkeys(request_json.get("trace_ids", [])))
-    categories = request_json.get("categories", [])
-    instructions = request_json.get("instructions")
-    provider = request_json.get("provider")
-    model = request_json.get("model")
-    secret_id = request_json.get("secret_id")
-    endpoint_name = request_json.get("endpoint_name")
-    provider_name = provider.lower() if provider else provider
-
-    if not trace_ids:
-        raise MlflowException(
-            "Please select at least one trace to analyze.",
-            error_code=INVALID_PARAMETER_VALUE,
-        )
-    if not endpoint_name and not (provider and model):
-        raise MlflowException(
-            "Either 'endpoint_name' or both 'provider' and 'model' must be provided"
-        )
-
-    # Fail fast when no credential source exists, instead of submitting a job doomed to fail
-    if not endpoint_name and not secret_id:
-        _require_server_provider_credentials(provider)
-
-    store = _get_tracking_store()
-    _validate_trace_ids_in_experiment(store, trace_ids, experiment_id)
-
-    # Fetch credentials required for executing the job
-    if secret_id:
-        credentials = _fetch_provider_credentials(store, provider_name, secret_id)
-    else:
-        credentials = None
-
-    # Create the run upfront so we can return run_id immediately
-    model_name = f"gateway:/{endpoint_name}" if endpoint_name else f"{provider_name}:/{model}"
-    tags = {
-        MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION,
-        "categories": ",".join(categories),
-        "model": model_name,
-        "total_traces": len(trace_ids),
-    }
-    if endpoint_name:
-        tags["endpoint_name"] = endpoint_name
-    run = mlflow.start_run(
-        experiment_id=experiment_id,
-        tags=tags,
-    )
-    run_id = run.info.run_id
-
-    job = submit_job(
-        function=invoke_issue_detection_job,
-        params={
-            "experiment_id": experiment_id,
-            "trace_ids": trace_ids,
-            "categories": categories,
-            "run_id": run_id,
-            "model": model_name,
-            "instructions": instructions,
-            "username": _get_request_username(),
-        },
-        extra_envs=credentials,
-    )
-    # Tag the run with job ID for later retrieval
-    mlflow.set_tag(MLFLOW_ISSUE_DETECTION_JOB_ID, job.job_id)
-    mlflow.end_run(RunStatus.to_string(RunStatus.RUNNING))
-
-    return jsonify({"job_id": job.job_id, "run_id": run_id})
-
-
 def _require_server_provider_credentials(provider: str) -> None:
     """
     Fail unless the MLflow server holds an API key for ``provider`` in its environment.
@@ -6022,8 +5923,8 @@ def _resolve_issue_detection_model(
             credentials = _stored_provider_credentials(store, provider, secret_id)
         elif provider != "gateway":
             _require_server_provider_credentials(provider)
-        # Rebuilt with the provider lowercased, as `issues/invoke` does, so the run's tag and its
-        # job see the same URI however the caller cased it.
+        # Rebuilt with the provider lowercased, so the run's tag and its job see the same URI
+        # however the caller cased it.
         return f"{provider}:/{model_name}", credentials
 
     saved = _saved_detection_model(experiment)
@@ -6089,15 +5990,14 @@ def _detect_issues():
     """
     A request handler for `POST /mlflow/issues/detect` to start an issue detection run.
 
-    The SDK and the Issues tab's dialog both start their runs through it; the dialog used the
-    UI-only ``issues/invoke`` before. It takes either the traces the caller picked or a trace
-    filter whose matching traces the run samples, and it analyzes them with the categories and
-    instructions saved on the experiment. Like ``issues/invoke``, it starts a run while others of
-    the experiment's runs are in progress, ad-hoc or scheduled, as on Databricks, so callers can
-    run detection over different traces at once. Runs that overlap can refresh the same issues,
-    and, since neither sees the issues the other files, can each file one for the same finding:
-    cross-run matching is best effort. A request with the ``idempotency_token`` of an earlier one
-    from the same caller returns the run that request started.
+    The SDK and the Issues tab's dialog both start their runs through it. It takes either the
+    traces the caller picked or a trace filter whose matching traces the run samples, and it
+    analyzes them with the categories and instructions saved on the experiment. It starts a run
+    while others of the experiment's runs are in progress, ad-hoc or scheduled, as on Databricks,
+    so callers can run detection over different traces at once. Runs that overlap can refresh the
+    same issues, and, since neither sees the issues the other files, can each file one for the
+    same finding: cross-run matching is best effort. A request with the ``idempotency_token`` of
+    an earlier one from the same caller returns the run that request started.
     """
     from mlflow.genai.discovery.job import _record_failure, invoke_issue_detection_job
     from mlflow.server.jobs import submit_job
@@ -8876,11 +8776,6 @@ def get_gateway_endpoints():
 
 def get_issues_detection_endpoints():
     return [
-        (
-            _get_ajax_path("/mlflow/issues/invoke", version=3),
-            _invoke_issue_detection_handler,
-            ["POST"],
-        ),
         (
             _get_ajax_path("/mlflow/issues/schedule/state", version=3),
             _sync_issue_detection_schedule_state_handler,

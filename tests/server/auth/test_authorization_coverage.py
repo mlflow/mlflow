@@ -200,10 +200,6 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ("mlflow/store/tracking/sqlalchemy_store.py", "<module>"): (),
     ("mlflow/store/tracking/sqlalchemy_store.py", "_get_decrypted_secret"): (),
     ("mlflow/genai/discovery/job.py", "_fetch_provider_credentials"): (),
-    # ``secret_id`` from the request body.
-    ("mlflow/server/handlers.py", "_invoke_issue_detection_handler"): (
-        "validate_can_invoke_issue_detection",
-    ),
     # ``secret_id`` from a DetectIssues request, or the schedule tag's ``secretId`` when the
     # request names no ``model``.
     ("mlflow/server/handlers.py", "_stored_provider_credentials"): ("validate_can_detect_issues",),
@@ -330,10 +326,10 @@ def test_unknown_issue_subpath_fails_closed():
     v = a._find_validator(_Req("/api/3.0/mlflow/issues/i-1/comments", "POST"))
     assert v is not None
     assert v() is False
-    # The invoke route is exempt from that hard-deny: it either has its own validator or is
-    # still tracked in the debt list, never the fail-closed fallback.
-    invoke = "/ajax-api/3.0/mlflow/issues/invoke"
-    assert a._is_known_ungated_route(invoke) or (invoke, "POST") in a.BEFORE_REQUEST_VALIDATORS
+    # The schedule state route is exempt from that hard-deny: it either has its own validator or
+    # is still tracked in the debt list, never the fail-closed fallback.
+    state = "/ajax-api/3.0/mlflow/issues/schedule/state"
+    assert a._is_known_ungated_route(state) or (state, "POST") in a.BEFORE_REQUEST_VALIDATORS
 
 
 def _fastapi_native_routes(basic_auth_app):
