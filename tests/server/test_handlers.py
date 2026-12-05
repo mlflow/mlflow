@@ -8171,6 +8171,37 @@ def test_skill_content_cannot_be_mutated_through_flask_artifact_handlers(
     get_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("enable_workspaces", [False, True])
+@pytest.mark.parametrize("path", [".", "%2E", "./", "./."])
+def test_delete_artifact_mlflow_artifacts_rejects_artifact_root(
+    enable_serve_artifacts, monkeypatch, enable_workspaces, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(enable_workspaces).lower())
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext(DEFAULT_WORKSPACE_NAME),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert json.loads(response.get_data())["message"] == "Cannot delete the artifact root."
+    get_repo.assert_not_called()
+
+
+def test_delete_artifact_mlflow_artifacts_allows_workspace_root(
+    enable_serve_artifacts, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext("team-a"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(".")
+    assert response.status_code == 200
+    get_repo.return_value.delete_artifacts.assert_called_once_with("workspaces/team-a")
+
+
 @pytest.mark.parametrize(
     "handler",
     [
@@ -9305,6 +9336,36 @@ def test_get_workspace_scoped_repo_path_if_enabled_prefix_ignores_case(
             _get_workspace_scoped_repo_path_if_enabled(f"{prefix}/{workspace}/data.txt")
             == f"{prefix}/{workspace}/data.txt"
         )
+
+
+@pytest.mark.parametrize("workspace", [DEFAULT_WORKSPACE_NAME, "team-a"])
+@pytest.mark.parametrize(
+    "path",
+    ["./workspaces/team-b/data.txt", ".//workspaces/team-b/data.txt", "workspaces/./team-b/x"],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_resolves_dot_segments(
+    monkeypatch, workspace, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        with pytest.raises(MlflowException, match="targets workspace 'team-b'"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
+        assert (
+            _get_workspace_scoped_repo_path_if_enabled(f"./workspaces/{workspace}/data.txt")
+            == f"workspaces/{workspace}/data.txt"
+        )
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces", "WORKSPACES/"])
+def test_get_workspace_scoped_repo_path_if_enabled_default_rejects_workspaces_root(
+    monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
+        with pytest.raises(MlflowException, match="must include a workspace name"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
 
 
 def test_get_workspace_scoped_repo_path_if_enabled_requires_active_workspace(monkeypatch):

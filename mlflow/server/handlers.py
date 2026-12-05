@@ -4119,7 +4119,13 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
             "Ensure X-MLFLOW-WORKSPACE is set or call mlflow.set_workspace()."
         )
 
-    normalized = artifact_path.lstrip("/") if artifact_path else ""
+    # The artifact store resolves `.` segments, so `./workspaces/<ws>` names the same directory
+    # as `workspaces/<ws>`. Drop them before matching the reserved prefix.
+    normalized = (
+        "/".join(segment for segment in artifact_path.split("/") if segment != ".").lstrip("/")
+        if artifact_path
+        else ""
+    )
     base = posixpath.join("workspaces", workspace)
 
     if not normalized:
@@ -4129,7 +4135,7 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
 
     # Case-insensitive because a case-insensitive local store serves ``WORKSPACES/`` as
     # ``workspaces/``.
-    if workspace == DEFAULT_WORKSPACE_NAME and not normalized.lower().startswith("workspaces/"):
+    if workspace == DEFAULT_WORKSPACE_NAME and normalized.split("/", 1)[0].lower() != "workspaces":
         # Legacy default-workspace artifacts never had the workspace prefix; allow them to be served
         # without rewriting as long as the path isn't trying to opt into the reserved namespace.
         return artifact_path
@@ -4245,6 +4251,9 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     artifact_path = validate_path_is_safe(artifact_path)
     _reject_skill_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
+    # The root holds every experiment's artifacts, every workspace and the Skill uploads.
+    if all(segment in ("", ".") for segment in artifact_path.split("/")):
+        raise MlflowException.invalid_parameter_value("Cannot delete the artifact root.")
     _get_request_message(DeleteArtifact())
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     artifact_repo.delete_artifacts(artifact_path)
