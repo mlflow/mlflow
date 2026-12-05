@@ -56,7 +56,8 @@ describe('useModelTraceSearch content updates', () => {
 
   it('keeps displayed results and highlighting paired until the latest collection completes', () => {
     const child = { ...createNode('needle replacement replacement replacement replacement'), key: 'child' };
-    const root = { ...createNode('needle needle other'), children: [child] };
+    const miss = { ...createNode('nothing'), key: 'miss' };
+    const root = { ...createNode('needle needle other'), children: [child, miss] };
     const { result } = renderSearch(root);
     act(() => result.current.setSearchFilter('needle'));
     expect(result.current.matchData.totalMatches).toBe(3);
@@ -68,6 +69,7 @@ describe('useModelTraceSearch content updates', () => {
     act(() => result.current.setSearchFilter('replacement'));
     expect(result.current.searchFilter).toBe('needle');
     expect(result.current.matchData.totalMatches).toBe(3);
+    expect(result.current.filteredTreeNodes[0].children?.map((node) => node.key)).toEqual(['child']);
     act(() => jest.runAllTimers());
     expect(result.current.searchFilter).toBe('replacement');
     expect(result.current.matchData.totalMatches).toBe(4);
@@ -75,8 +77,9 @@ describe('useModelTraceSearch content updates', () => {
   });
 
   it('keeps current spans, selection and filters visible while polling restarts collection', () => {
-    const child = { ...createNode('no match'), key: 'child' };
-    const root = { ...createNode('needle needle'), children: [child] };
+    const child = { ...createNode('needle'), key: 'hit' };
+    const miss = { ...createNode('nothing'), key: 'miss' };
+    const root = { ...createNode('needle needle'), children: [child, miss] };
     const { result, rerender } = renderSearch(root);
     act(() => result.current.setSearchFilter('needle'));
     act(() => result.current.handleNextSearchMatch());
@@ -88,15 +91,18 @@ describe('useModelTraceSearch content updates', () => {
     for (const key of ['new1', 'new2', 'new3']) {
       refreshed = {
         ...root,
-        children: [...refreshed.children, { ...createNode('no match'), key, type: ModelSpanType.TOOL }],
+        children: [
+          ...refreshed.children,
+          { ...createNode('no match'), key, title: `needle ${key}`, type: ModelSpanType.TOOL },
+        ],
       };
       rerender({ treeNodes: [refreshed] });
       expect(result.current.filteredTreeNodes[0].children?.map((node) => node.key)).toEqual(
-        refreshed.children.map((node) => node.key),
+        refreshed.children.filter((node) => node.key !== 'miss').map((node) => node.key),
       );
       expect(result.current.matchData.currentMatchIndex).toBe(1);
-      expect(result.current.matchData.match?.span).toBe(refreshed);
-      expect(result.current.selectedNode).toBe(refreshed);
+      expect(result.current.matchData.match?.span).toBe(result.current.filteredTreeNodes[0]);
+      expect(result.current.selectedNode).toBe(result.current.filteredTreeNodes[0]);
     }
 
     act(() =>
@@ -105,11 +111,11 @@ describe('useModelTraceSearch content updates', () => {
         spanTypeDisplayState: { [ModelSpanType.CHAIN]: true, [ModelSpanType.TOOL]: false },
       }),
     );
-    expect(result.current.filteredTreeNodes[0].children?.map((node) => node.key)).toEqual(['child']);
+    expect(result.current.filteredTreeNodes[0].children?.map((node) => node.key)).toEqual(['hit']);
     expect(result.current.searchFilter).toBe('needle');
-    expect(result.current.matchData.totalMatches).toBe(2);
+    expect(result.current.matchData.totalMatches).toBe(3);
     act(() => jest.runAllTimers());
-    expect(result.current.matchData.totalMatches).toBe(2);
+    expect(result.current.matchData.totalMatches).toBe(3);
   });
 
   it('shows the current trace with only span filters while its payload search is collecting', () => {

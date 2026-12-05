@@ -227,23 +227,26 @@ export const useModelTraceSearch = ({
     lastCompletedResult.current.traceId === traceId ? lastCompletedResult.current.result : undefined;
   const pendingResult = useMemo(() => {
     if (completedResult) return EMPTY_SEARCH_RESULT;
-    // Polling must not freeze topology or span filters while payload collection keeps restarting.
-    const filteredTreeNodes = treeNodes.flatMap((root) => searchTree(root, '', spanFilterState).filteredTreeNodes);
     const cachedMatches = new Map<string | number, SearchMatch[]>();
     for (const match of reusableResult?.matches ?? []) {
       const spanMatches = cachedMatches.get(match.span.key);
       if (spanMatches) spanMatches.push(match);
       else cachedMatches.set(match.span.key, [match]);
     }
+    const displayed = reusableResult?.filter ?? '';
+    const getCachedMatchesForSpan = (span: ModelTraceSpanNode) =>
+      (cachedMatches.get(span.key) ?? []).filter((match) => match.span.traceId === span.traceId);
+    // Keep current topology and span filters under the displayed query while collection restarts.
+    const filteredTreeNodes = treeNodes.flatMap(
+      (root) => searchTree(root, displayed, spanFilterState, getCachedMatchesForSpan).filteredTreeNodes,
+    );
     return {
       filteredTreeNodes,
       // Keep the displayed query paired with its cached occurrences, rebound to current visible spans.
       matches: getTimelineTreeNodesList<ModelTraceSpanNode>(filteredTreeNodes).flatMap((span) =>
-        (cachedMatches.get(span.key) ?? [])
-          .filter((match) => match.span.traceId === span.traceId)
-          .map((match) => ({ ...match, span })),
+        getCachedMatchesForSpan(span).map((match) => ({ ...match, span })),
       ),
-      filter: reusableResult?.filter ?? '',
+      filter: displayed,
     };
   }, [completedResult, reusableResult, treeNodes, spanFilterState]);
   const { filteredTreeNodes, matches, filter: displayedFilter } = completedResult ?? pendingResult;
