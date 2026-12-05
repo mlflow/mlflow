@@ -41,20 +41,32 @@ describe('useFetchJobStatus', () => {
       const mockResponse = {
         status: JobStatus.SUCCEEDED,
         last_update_time: 12345,
+        server_time_ms: 12350,
         result: { issues: 5, summary: 'Test summary' },
       };
       jest.mocked(fetchAPI).mockResolvedValue(mockResponse);
 
-      const { result } = renderHook(() => useFetchJobStatus({ jobId: 'job-123' }), { wrapper });
+      const { result, rerender } = renderHook(() => useFetchJobStatus({ jobId: 'job-123' }), { wrapper });
 
       await waitFor(() => {
         expect(result.current.status).toBe(JobStatus.SUCCEEDED);
         expect(result.current.lastUpdateTimeMs).toBe(12345);
+        expect(result.current.serverTimeMs).toBe(12350);
+        expect(result.current.receivedAtMs).toEqual(expect.any(Number));
         expect(result.current.result).toEqual({ issues: 5, summary: 'Test summary' });
         expect(result.current.isLoading).toBe(false);
       });
 
       expect(fetchAPI).toHaveBeenCalledWith('ajax-api/3.0/mlflow/jobs/job-123');
+      const receivedAtMs = result.current.receivedAtMs;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+      try {
+        rerender();
+        expect(result.current.receivedAtMs).toBe(receivedAtMs);
+        expect(fetchAPI).toHaveBeenCalledTimes(1);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     test('fetches job status with string result (error message)', async () => {

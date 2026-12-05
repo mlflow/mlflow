@@ -266,7 +266,7 @@ const TrackedIssueDetectionJobNotification = ({
 }) => {
   const workspace = useActiveWorkspace();
   const sawActiveStatus = useRef(false);
-  const { status, result, error, errorMessage, lastUpdateTimeMs } = useFetchJobStatus({
+  const { status, result, error, errorMessage, lastUpdateTimeMs, serverTimeMs, receivedAtMs } = useFetchJobStatus({
     jobId: job.jobId,
     enabled: job.workspace === undefined || job.workspace === workspace,
   });
@@ -298,17 +298,33 @@ const TrackedIssueDetectionJobNotification = ({
     if (status === JobStatus.PENDING || status === JobStatus.RUNNING) {
       sawActiveStatus.current = true;
     } else if (status && isJobComplete(status)) {
-      // Observed jobs use the discovery request's start as submittedAtMs. Assuming aligned clocks,
-      // a terminal update since then covers jobs that finish before the first status response.
+      // Compare durations measured on each clock, using the response's original browser capture.
+      // Response transit leaves boundary uncertainty, but no clock-skew tolerance is added.
       const finishedSinceObservation =
         typeof lastUpdateTimeMs === 'number' &&
         Number.isFinite(lastUpdateTimeMs) &&
-        lastUpdateTimeMs >= job.submittedAtMs;
+        typeof serverTimeMs === 'number' &&
+        Number.isFinite(serverTimeMs) &&
+        typeof receivedAtMs === 'number' &&
+        Number.isFinite(receivedAtMs) &&
+        lastUpdateTimeMs <= serverTimeMs &&
+        receivedAtMs >= job.submittedAtMs &&
+        serverTimeMs - lastUpdateTimeMs <= receivedAtMs - job.submittedAtMs;
       // Older terminal jobs (or those without timing) behind stale RUNNING rows stay quiet on reload.
       if (job.observedOnly && !sawActiveStatus.current && !finishedSinceObservation) onStopTracking(job);
       else onTerminalStatus(job, status, result, errorMessage);
     }
-  }, [job, onTerminalStatus, onStopTracking, result, status, errorMessage, lastUpdateTimeMs]);
+  }, [
+    job,
+    onTerminalStatus,
+    onStopTracking,
+    result,
+    status,
+    errorMessage,
+    lastUpdateTimeMs,
+    serverTimeMs,
+    receivedAtMs,
+  ]);
 
   return null;
 };

@@ -168,22 +168,45 @@ describe('IssueDetectionJobNotifications', () => {
     },
   );
 
-  test.each([undefined, -1, 1])('checks terminal timing on observation and remount (offset: %s)', async (offset) => {
-    const observedAtMs = Date.now();
-    let job = { ...submittedJob, submittedAtMs: observedAtMs };
+  test.each([
+    { skewMs: 5000, offset: undefined },
+    { skewMs: 5000, offset: -3000 },
+    { skewMs: 5000, offset: 1000 },
+    { skewMs: -5000, offset: -3000 },
+    { skewMs: -5000, offset: 1000 },
+  ])('handles skew $skewMs and terminal offset $offset across remounts', async ({ skewMs, offset }) => {
+    const serverObservationTimeMs = Date.now();
+    const serverTimeMs = serverObservationTimeMs + 2000;
+    const receivedAtMs = serverTimeMs + skewMs;
+    let job = { ...submittedJob, submittedAtMs: serverObservationTimeMs + skewMs };
     mockJobStatus(JobStatus.FAILED);
     mockJobStatuses[job.jobId] = {
       ...createMockJobStatus(JobStatus.FAILED),
-      lastUpdateTimeMs: offset === undefined ? undefined : observedAtMs + offset,
+      lastUpdateTimeMs: offset === undefined ? undefined : serverObservationTimeMs + offset,
+      serverTimeMs,
+      receivedAtMs,
     };
     const observe = () => window.dispatchEvent(new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, { detail: job }));
     const first = renderWithDesignSystem(<IssueDetectionJobNotifications />);
     await act(async () => {
       observe();
     });
-    expect(screen.queryAllByText('Issue detection failed')).toHaveLength(offset === 1 ? 1 : 0);
+    expect(screen.queryAllByText('Issue detection failed')).toHaveLength(offset === 1000 ? 1 : 0);
     first.unmount();
-    job = { ...job, submittedAtMs: observedAtMs + 2 };
+
+    // A later observation must stay quiet with either a cached status response or a fresh one.
+    job = { ...job, submittedAtMs: receivedAtMs + 1000 };
+    const second = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    await act(async () => {
+      observe();
+    });
+    expect(screen.queryByText(/Issue detection (completed|failed)/)).not.toBeInTheDocument();
+    second.unmount();
+    mockJobStatuses[job.jobId] = {
+      ...mockJobStatuses[job.jobId],
+      serverTimeMs: serverTimeMs + 3000,
+      receivedAtMs: receivedAtMs + 3000,
+    };
     renderWithDesignSystem(<IssueDetectionJobNotifications />);
     await act(async () => {
       observe();
