@@ -13,6 +13,8 @@ import pandas as pd
 import pydantic
 import pytest
 import sklearn.linear_model as logreg_module
+from fastapi.testclient import TestClient
+from opentelemetry.sdk._logs import LoggerProvider
 from packaging.version import Version
 from sklearn import datasets
 
@@ -198,6 +200,27 @@ def keras_model():
 @pytest.fixture
 def model_path(tmp_path):
     return os.path.join(tmp_path, "model")
+
+
+def test_scoring_server_ping_with_keyword_only_otel_get_logger(
+    sklearn_model, model_path, monkeypatch
+):
+    # Mimics the keyword-only signature introduced in opentelemetry-api 1.46.0
+    def get_logger(name, *, version=None, logger_provider=None, schema_url=None, attributes=None):
+        pass
+
+    # `init` sets this env var; setenv makes monkeypatch restore its original state after the test
+    monkeypatch.setenv("_MLFLOW_IS_IN_SERVING_ENVIRONMENT", "false")
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+    model = mlflow.pyfunc.load_model(model_path)
+    with (
+        mock.patch("opentelemetry._logs.get_logger_provider", return_value=LoggerProvider()),
+        mock.patch("opentelemetry._logs.get_logger", autospec=get_logger) as mock_get_logger,
+    ):
+        app = pyfunc_scoring_server.init(model)
+        response = TestClient(app).get("/ping")
+    assert response.status_code == 200
+    mock_get_logger.assert_not_called()
 
 
 def test_scoring_server_responds_to_malformed_json_input_with_error_code_and_message(
