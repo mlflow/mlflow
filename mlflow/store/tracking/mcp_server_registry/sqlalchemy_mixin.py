@@ -6,7 +6,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import contains_eager, subqueryload
+from sqlalchemy.orm import contains_eager, joinedload, subqueryload
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.mcp_server import (
@@ -712,7 +712,16 @@ class SqlAlchemyMCPServerRegistryMixin:
                     SqlMCPServerVersion.version == resolved_targets.c.resolved_version,
                 ),
             )
-            .options(contains_eager(SqlMCPAccessEndpoint.resolved_version_rel))
+            .options(
+                # to_mlflow_entity() reads the resolved version's tags and its
+                # server's aliases: load them for all endpoints, not per endpoint
+                contains_eager(SqlMCPAccessEndpoint.resolved_version_rel).subqueryload(
+                    SqlMCPServerVersion.version_tags
+                ),
+                contains_eager(SqlMCPAccessEndpoint.resolved_version_rel)
+                .joinedload(SqlMCPServerVersion.server)
+                .subqueryload(SqlMCPServer.server_aliases),
+            )
         )
 
     def get_mcp_access_endpoint(self, server_name: str, endpoint_id: str) -> MCPAccessEndpoint:

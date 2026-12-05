@@ -1,6 +1,7 @@
 from unittest import mock
 
 import pytest
+import sqlalchemy
 
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPStatus, MCPTool
 from mlflow.entities.mcp_server_version import ConnectOptionSettings
@@ -1437,6 +1438,35 @@ def test_search_mcp_access_endpoints_all(store):
     )
     result = store.search_mcp_access_endpoints()
     assert len(result) == 2
+
+
+def test_search_mcp_access_endpoints_query_count_does_not_grow_with_endpoints(store):
+    def count_selects():
+        statements = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture)
+        try:
+            endpoints = store.search_mcp_access_endpoints()
+        finally:
+            sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture)
+        assert all(e.resolved_version is not None for e in endpoints)
+        return len(endpoints), len(statements)
+
+    for i in range(4):
+        name = f"io.github.test/server{i}"
+        _setup_server(store, name, aliases={"prod": "1.0.0"})
+        store.create_mcp_access_endpoint(name, f"https://{i}.example.com", server_version="1.0.0")
+        if i == 0:
+            one = count_selects()
+
+    assert one[0] == 1
+    four = count_selects()
+    assert four[0] == 4
+    assert four[1] == one[1]
 
 
 def test_search_mcp_access_endpoints_by_server(store):
