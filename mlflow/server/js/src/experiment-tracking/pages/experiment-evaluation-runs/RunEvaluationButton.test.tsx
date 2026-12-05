@@ -409,7 +409,9 @@ describe('RunEvaluationButton', () => {
     mockUseSearchMlflowTraces.mockReturnValue({ data: [{ trace_id: 't-1' }], isLoading: false });
     mockUseGetScheduledScorers.mockReturnValue({
       data: {
-        scheduledScorers: [{ name: 'Saved judge', type: 'llm', model: 'gateway:/judge', instructions: 'Check the answer' }],
+        scheduledScorers: [
+          { name: 'Saved judge', type: 'llm', model: 'gateway:/judge', instructions: 'Check the answer' },
+        ],
       },
       isLoading: false,
     });
@@ -717,9 +719,7 @@ describe('RunEvaluationButton', () => {
       expect(mockInvokeMutate).not.toHaveBeenCalled();
 
       await user.click(getJudgeCheckboxByName('Broken Judge'));
-      expect(
-        screen.queryByText('Instructions are required for instructions-based LLM scorers'),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText('Instructions are required for instructions-based LLM scorers')).not.toBeInTheDocument();
     });
   });
 });
