@@ -651,6 +651,14 @@ MLFLOW_GATEWAY_URI = _EnvironmentVariable("MLFLOW_GATEWAY_URI", str, None)
 #: (default: ``None``)
 MLFLOW_DEPLOYMENTS_TARGET = _EnvironmentVariable("MLFLOW_DEPLOYMENTS_TARGET", str, None)
 
+#: Timeout in seconds for requests that the MLflow server proxies to the deployments target
+#: (``MLFLOW_DEPLOYMENTS_TARGET``). Keep it at least as long as the gateway's own route timeout
+#: (``MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS``) so slow but valid requests are not cut off.
+#: (default: ``300``)
+MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS = _EnvironmentVariable(
+    "MLFLOW_DEPLOYMENTS_PROXY_TIMEOUT_SECONDS", int, 300
+)
+
 #: Specifies the path of the config file for MLflow AI Gateway.
 #: (default: ``None``)
 MLFLOW_GATEWAY_CONFIG = _EnvironmentVariable("MLFLOW_GATEWAY_CONFIG", str, None)
