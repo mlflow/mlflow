@@ -4152,9 +4152,19 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
                 f"Artifact path targets workspace '{requested_workspace}' "
                 f"but the workspace specified in the request is '{workspace}'."
             )
-        return normalized
+        # Keep everything after the prefix as sent: object stores such as S3 keep `.` segments in
+        # keys, so resolving them would address a different object than the one uploaded.
+        segments = artifact_path.split("/")
+        index = 0
+        # Skip to `workspaces`, then past it to the workspace name.
+        while segments[index] in ("", "."):
+            index += 1
+        index += 1
+        while segments[index] == ".":
+            index += 1
+        return "/".join([leading_segments[0], requested_workspace, *segments[index + 1 :]])
 
-    return posixpath.join(base, normalized)
+    return posixpath.join(base, artifact_path.lstrip("/"))
 
 
 @catch_mlflow_exception
@@ -4251,9 +4261,12 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     artifact_path = validate_path_is_safe(artifact_path)
     _reject_skill_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
-    # The root holds every experiment's artifacts, every workspace and the Skill uploads.
-    if all(segment in ("", ".") for segment in artifact_path.split("/")):
-        raise MlflowException.invalid_parameter_value("Cannot delete the artifact root.")
+    # The artifact root and each workspace root hold Skill uploads, which must not be deleted.
+    segments = [segment for segment in artifact_path.split("/") if segment not in ("", ".")]
+    if not segments or (len(segments) == 2 and segments[0].lower() == "workspaces"):
+        raise MlflowException.invalid_parameter_value(
+            "Cannot delete the artifact root or a workspace root."
+        )
     _get_request_message(DeleteArtifact())
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     artifact_repo.delete_artifacts(artifact_path)
