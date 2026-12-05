@@ -1,9 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
-import {
-  aggregateEvalRunSidebarTraceStats,
-  aggregateEvalRunConfigurationTraces,
-} from './evalRunConfigurationData';
+import { aggregateEvalRunSidebarTraceStats, aggregateEvalRunConfigurationTraces } from './evalRunConfigurationData';
 
 const createTrace = (
   runUuid: string,
