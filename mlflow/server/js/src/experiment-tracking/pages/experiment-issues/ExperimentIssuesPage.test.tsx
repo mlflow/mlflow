@@ -359,22 +359,21 @@ describe('Experiment Issues', () => {
       }),
     );
     renderPage('?selectedIssueId=iss-a');
-    const statusButton = await screen.findByRole('button', { name: 'Open' });
+    const statusButton = await screen.findByRole('button', { name: 'Close' });
     await userEvent.click(statusButton);
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
-    await waitFor(() => expect(statusButton).toHaveTextContent('Resolved'));
+    expect(await screen.findByRole('button', { name: 'Reopen' })).toBeDisabled();
     rejectPatch();
     expect(await screen.findByText('Unable to update issue')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Open' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Close' })).toBeEnabled();
     expect(issues[0].status).toBe('pending');
   });
   test('resolves and reopens a linked issue even when its row is filtered out', async () => {
     renderPage('?selectedIssueId=iss-a');
-    await userEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
     await waitFor(() => expect(issues[0].status).toBe('resolved'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Resolved' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Reopen' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reopen' }));
     await waitFor(() => expect(issues[0].status).toBe('pending'));
     expect(await screen.findByText('Description for iss-a')).toBeInTheDocument();
   });
@@ -454,10 +453,10 @@ describe('Experiment Issues', () => {
     await userEvent.keyboard('{Enter}');
     await screen.findByText('Description for iss-b');
     expect(row).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Not an issue' }));
     await waitFor(() => expect(issues[1].status).toBe('rejected'));
-    expect(await screen.findByRole('button', { name: 'Not an issue' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Reopen' })).toBeInTheDocument();
   });
   test('opens the existing detector with recent trace IDs without an experiment EDIT grant', async () => {
     renderPage();
