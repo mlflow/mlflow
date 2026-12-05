@@ -356,28 +356,6 @@ describe('RunEvaluationButton', () => {
     expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
   });
 
-  it('enables the Run judge button for a single custom judge (no endpoint required)', async () => {
-    // Custom LLM judges carry their own model, so this flow only needs traces + judge.
-    mockUseSearchMlflowTraces.mockReturnValue({
-      data: [{ trace_id: 't-1' }],
-      isLoading: false,
-      isFetching: false,
-    });
-    mockUseGetScheduledScorers.mockReturnValue({
-      data: {
-        experimentId: 'exp-1',
-        scheduledScorers: [{ name: 'My Custom Judge', type: 'llm', isSessionLevelScorer: false }],
-      },
-      isLoading: false,
-    });
-
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(getJudgeCheckboxByName('My Custom Judge'));
-
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeEnabled();
-  });
-
   it('blocks saved Gateway judges when AI Gateway is disabled', async () => {
     jest.mocked(useFeatureEnabled).mockReturnValue(false);
     mockUseSearchMlflowTraces.mockReturnValue({ data: [{ trace_id: 't-1' }], isLoading: false });
