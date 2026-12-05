@@ -29,6 +29,7 @@ import {
  * such tag, which is exactly the ad-hoc case.
  */
 export const DETECTION_RUN_FILTER = `tags.\`${MLFLOW_RUN_TYPE_TAG}\` = '${MLFLOW_RUN_TYPE_VALUE_ISSUE_DETECTION}'`;
+export const ISSUE_DETECTION_RUN_HISTORY_QUERY_KEY = 'ISSUE_DETECTION_RUN_HISTORY';
 
 /**
  * How the run was started.

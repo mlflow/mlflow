@@ -13,6 +13,7 @@ import {
 import { SEARCH_ISSUES_QUERY_KEY } from '../../components/run-page/hooks/useSearchIssuesQuery';
 import { GET_ISSUE_QUERY_KEY } from '../../components/run-page/hooks/useGetIssueQuery';
 import { ISSUE_EVIDENCE_TRACES_QUERY_KEY } from './useIssueEvidenceTraces';
+import { ISSUE_DETECTION_RUN_HISTORY_QUERY_KEY } from './detectionRunHistory';
 import { JobStatus, isJobComplete, useFetchJobStatus } from '../../components/run-page/hooks/useFetchJobStatus';
 import {
   MLFLOW_ISSUE_DETECTION_JOB_ID_TAG,
@@ -58,6 +59,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
         completedRuns.current.add(runId);
         queryClient.invalidateQueries([SEARCH_ISSUES_QUERY_KEY]);
         queryClient.invalidateQueries([LATEST_ISSUE_DETECTION_QUERY_KEY]);
+        queryClient.invalidateQueries([ISSUE_DETECTION_RUN_HISTORY_QUERY_KEY, workspace, experimentId]);
         // The list alone is not enough once a run can match its findings to an existing issue:
         // that issue's row count grows while the open detail pane and its evidence stay cached,
         // so the pane shows one affected trace next to a count of two.
@@ -65,7 +67,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
         queryClient.invalidateQueries([ISSUE_EVIDENCE_TRACES_QUERY_KEY]);
       }
     },
-    [queryClient],
+    [queryClient, workspace, experimentId],
   );
   const latest = useQuery<{ runs?: DetectionRun[] }, Error>({
     queryKey: [LATEST_ISSUE_DETECTION_QUERY_KEY, workspace, experimentId],

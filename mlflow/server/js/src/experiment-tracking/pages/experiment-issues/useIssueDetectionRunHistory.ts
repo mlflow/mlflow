@@ -22,15 +22,15 @@ import {
   type DetectionRunRow,
   isDetectionRunSettled,
   toDetectionRunRow,
+  ISSUE_DETECTION_RUN_HISTORY_QUERY_KEY,
 } from './detectionRunHistory';
 import { DETECTION_RUNS_QUERY_KEY } from './useDetectionRuns';
 import { ISSUE_EVIDENCE_TRACES_QUERY_KEY } from './useIssueEvidenceTraces';
 
-export const ISSUE_DETECTION_RUN_HISTORY_QUERY_KEY = 'ISSUE_DETECTION_RUN_HISTORY';
-
 export const useIssueDetectionRunHistory = (experimentId: string) => {
   const workspace = useActiveWorkspace();
   const client = useQueryClient();
+  const metadataKey = (runId: string) => ['ISSUE_DETECTION_RUN_METADATA', workspace, experimentId, runId];
   const [submitted, setSubmitted] = useState(getSubmittedIssueDetectionJobs);
   const query = useInfiniteQuery<SearchRunsApiResponse, Error>({
     queryKey: [ISSUE_DETECTION_RUN_HISTORY_QUERY_KEY, workspace, experimentId],
@@ -72,13 +72,35 @@ export const useIssueDetectionRunHistory = (experimentId: string) => {
       queryKey: [FETCH_JOB_STATUS_QUERY_KEY, row.jobId],
       queryFn: ({ signal }: { signal?: AbortSignal }): Promise<FetchJobStatusResponse> =>
         fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/jobs/${encodeURIComponent(row.jobId ?? '')}`), { signal }),
-      enabled: Boolean(row.jobId) && !isDetectionRunSettled(row.status),
+      enabled:
+        Boolean(row.jobId) &&
+        !isDetectionRunSettled(row.status) &&
+        !isDetectionRunSettled(client.getQueryData<DetectionRunRow>(metadataKey(row.runId))?.status),
       refetchInterval: (data: FetchJobStatusResponse | undefined) => (isJobComplete(data?.status) ? false : 10_000),
       refetchOnWindowFocus: false,
       retry: false,
     })),
   });
-  const runs = rows.map((row, index) => {
+  // Shared runs remain readable when a job is private to its submitter.
+  const metadata = useQueries({
+    queries: rows.map((row, index) => ({
+      queryKey: metadataKey(row.runId),
+      queryFn: async () => toDetectionRunRow((await MlflowService.getRun({ run_id: row.runId })).run),
+      enabled: !isDetectionRunSettled(row.status) && Boolean(statuses[index].error),
+      refetchInterval: (data: DetectionRunRow | undefined, query: { state: { error: unknown } }) =>
+        !query.state.error && !isDetectionRunSettled(data?.status ?? row.status) ? 10_000 : false,
+      refetchOnWindowFocus: false,
+      retry: false,
+    })),
+  });
+  const runs = rows.map((listed, index) => {
+    const refreshed = metadata[index].data;
+    const row =
+      !isDetectionRunSettled(listed.status) &&
+      refreshed &&
+      (statuses[index].error || isDetectionRunSettled(refreshed.status))
+        ? refreshed
+        : listed;
     const job = statuses[index];
     const status = job.data?.status;
     return {

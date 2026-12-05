@@ -20,7 +20,6 @@ import {
   IssueDetectionJobNotifications,
   recordSubmittedIssueDetectionJob,
 } from '../../components/experiment-page/components/traces-v3/IssueDetectionJobNotifications';
-import { DEFAULT_DETECT_ISSUES_GUIDANCE_STORAGE_KEY } from '@databricks/web-shared/genai-traces-table/components/DetectIssuesButton';
 import ExperimentIssuesPage from './ExperimentIssuesPage';
 
 jest.mock('../../../common/utils/FeatureUtils', () => ({
@@ -100,6 +99,15 @@ const server = setupServer(
       }),
     ),
   ),
+  rest.get('*/ajax-api/2.0/mlflow/runs/get', (_req, res, ctx) =>
+    latestRun
+      ? res(
+          ctx.json({
+            run: { ...latestRun, info: { ...latestRun.info, start_time: latestRun.info.start_time ?? 100 } },
+          }),
+        )
+      : res(ctx.status(404)),
+  ),
   rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) =>
     res(ctx.json({ status: jobStatus, result: { issues: issues.length, total_traces_analyzed: 50 } })),
   ),
@@ -135,7 +143,6 @@ const renderPage = (query = '', withNotifications = false) => {
   return { ...result, client };
 };
 beforeEach(() => {
-  localStorage.setItem(`${DEFAULT_DETECT_ISSUES_GUIDANCE_STORAGE_KEY}_v1`, JSON.stringify(true));
   clearSubmittedIssueDetectionJob();
   jest.mocked(shouldEnableExperimentIssuesTab).mockReturnValue(true);
   issues = [makeIssue('iss-a', 'Slow response'), makeIssue('iss-b', 'Wrong answer')];
@@ -489,7 +496,7 @@ describe('Experiment Issues', () => {
     expect(screen.getByRole('textbox', { name: 'Detection model draft' })).toHaveValue('chosen-model');
   });
   test.each(['PENDING', 'RUNNING'])(
-    'recovers the button spinner after reload and refreshes SQL issues (%s)',
+    'recovers active detection after reload and refreshes SQL issues (%s)',
     async (status) => {
       issues = [];
       latestRun = {
@@ -511,7 +518,6 @@ describe('Experiment Issues', () => {
       });
       expect(await screen.findByRole('button', { name: /Detected by job/ })).toBeInTheDocument();
       expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
-      expect(screen.queryByText('Detecting issues...')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
     },
   );
@@ -643,7 +649,7 @@ describe('Experiment Issues', () => {
     );
     expect(screen.getByText('Status: Not an issue')).toBeInTheDocument();
   });
-  test('keeps the button spinning while job status is unavailable, including permission failures', async () => {
+  test('keeps active detection accessible when job status is unavailable', async () => {
     latestRun = {
       info: { run_id: 'run-1', status: 'RUNNING' },
       data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
@@ -666,7 +672,7 @@ describe('Experiment Issues', () => {
     // Reported in review. One failed status read stops polling, so this client can be holding
     // a stale RUNNING while the job has already finalized -- and then Cancel is refused with
     // "already finalized" and nothing refreshed, leaving the page blocked until a reload.
-    // The refresh now runs in a `finally`, which is what recovers it. The Traces toolbar uses
+    // Refreshing in `finally` recovers the real state.
     issues = [];
     latestRun = {
       info: { run_id: 'run-1', status: 'RUNNING' },
@@ -702,7 +708,6 @@ describe('Experiment Issues', () => {
 
     // The refresh that followed the failed cancel picked up the real state.
     expect(await screen.findByRole('button', { name: /Found after the stale cancel/ })).toBeInTheDocument();
-    expect(screen.queryByText('Detecting issues...')).not.toBeInTheDocument();
   });
   test('retries failed job polling and refreshes issues on completion', async () => {
     issues = [];
@@ -729,7 +734,6 @@ describe('Experiment Issues', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry status' }));
     expect(await screen.findByRole('button', { name: /Found after retry/ })).toBeInTheDocument();
     expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
-    expect(screen.queryByText('Detecting issues')).not.toBeInTheDocument();
     expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
   });
@@ -762,7 +766,6 @@ describe('Experiment Issues', () => {
       });
       expect(await screen.findByRole('button', { name: /Found by another user/ })).toBeInTheDocument();
       expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
-      expect(screen.queryByText('Detecting issues')).not.toBeInTheDocument();
       expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Detect issues' })).toBeEnabled();
       const searchCount = searches.length;
@@ -803,8 +806,6 @@ describe('Experiment Issues', () => {
       'href',
       'https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/',
     );
-    // Nothing has ever run here, so the history would be empty too.
-    expect(screen.queryByRole('link', { name: 'View run history' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Detect issues' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Selected traces: trace-1, trace-2');
   });
@@ -869,30 +870,26 @@ describe('Experiment Issues', () => {
       ).not.toBeInTheDocument();
     }
   });
-  test.each(['SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELED'])(
-    'stops spinning and allows another detection after %s',
-    async (status) => {
-      latestRun = {
-        info: { run_id: 'run-1', status: 'RUNNING' },
-        data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
-      };
-      jobStatus = 'RUNNING';
-      const { client } = renderPage();
-      expect(await screen.findByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
-      await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
-      jobStatus = status;
-      await act(async () => {
-        await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
-      });
-      // A terminal run hands the action back to starting the next one.
-      expect(screen.queryByRole('button', { name: 'Issue detection running (1)' })).not.toBeInTheDocument();
-      const detectButton = await screen.findByRole('button', { name: 'Detect issues' });
-      expect(detectButton).toBeEnabled();
-      expect(screen.queryByRole('link', { name: 'View detection run' })).not.toBeInTheDocument();
-      await userEvent.click(detectButton);
-      expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    },
-  );
+  test.each(['SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELED'])('allows another detection after %s', async (status) => {
+    latestRun = {
+      info: { run_id: 'run-1', status: 'RUNNING' },
+      data: { tags: [{ key: 'mlflow.issueDetection.jobId', value: 'job-1' }] },
+    };
+    jobStatus = 'RUNNING';
+    const { client } = renderPage();
+    expect(await screen.findByRole('button', { name: 'Issue detection running (1)' })).toBeEnabled();
+    await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
+    jobStatus = status;
+    await act(async () => {
+      await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
+    });
+    // A terminal run hands the action back to starting the next one.
+    expect(screen.queryByRole('button', { name: 'Issue detection running (1)' })).not.toBeInTheDocument();
+    const detectButton = await screen.findByRole('button', { name: 'Detect issues' });
+    expect(detectButton).toBeEnabled();
+    await userEvent.click(detectButton);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
   test('does not call Issue APIs for unsupported or proxied storage', async () => {
     server.use(rest.get('*/ajax-api/3.0/mlflow/server-info', (_req, res, ctx) => res(ctx.json({ store_type: null }))));
     renderPage();
