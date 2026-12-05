@@ -143,6 +143,8 @@ export const ReviewQueueList = ({
   onOpen,
   nowMs,
   latestQuestionCreatedAtMs,
+  latestQuestionCreatedAtMsByQueueId,
+  unavailableSourceNames,
   onRemoveItems,
   isRemovingItems,
   onCopyLink,
@@ -162,6 +164,10 @@ export const ReviewQueueList = ({
   nowMs: number;
   /** Newest question's creation time; flags completed traces reviewed before it. */
   latestQuestionCreatedAtMs?: number;
+  /** Per-source equivalent for a personal view spanning multiple queues. */
+  latestQuestionCreatedAtMsByQueueId?: Map<string, number>;
+  /** Sources omitted because their items could not be loaded. */
+  unavailableSourceNames?: string[];
   /** When provided, rows become checkbox-selectable and a delete action appears
    *  so the queue's manager can remove traces from this view. The returned promise
    *  MUST reject if the removal fails: on rejection the list keeps the selection so
@@ -300,11 +306,13 @@ export const ReviewQueueList = ({
 
   const renderRow = (item: ReviewQueueItem) => {
     const itemKey = getItemKey(item);
+    const itemLatestQuestionCreatedAtMs =
+      latestQuestionCreatedAtMsByQueueId?.get(item.queue_id) ?? latestQuestionCreatedAtMs;
     const hasNewQuestions =
       item.status === 'COMPLETE' &&
       item.completed_time_ms != null &&
-      latestQuestionCreatedAtMs != null &&
-      latestQuestionCreatedAtMs > item.completed_time_ms;
+      itemLatestQuestionCreatedAtMs != null &&
+      itemLatestQuestionCreatedAtMs > item.completed_time_ms;
     const previews = previewsById.get(item.item_id);
     return (
       <TableRow
@@ -495,6 +503,16 @@ export const ReviewQueueList = ({
             </Tooltip>
           )}
         </div>
+      )}
+
+      {unavailableSourceNames && unavailableSourceNames.length > 0 && (
+        <Typography.Text color="error" aria-live="polite">
+          <FormattedMessage
+            defaultMessage="Could not load reviews from: {sources}"
+            description="Personal review list: source queues whose items could not be loaded"
+            values={{ sources: unavailableSourceNames.join(', ') }}
+          />
+        </Typography.Text>
       )}
 
       {items.length === 0 ? (

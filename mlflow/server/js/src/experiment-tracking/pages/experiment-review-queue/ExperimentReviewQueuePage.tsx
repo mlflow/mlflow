@@ -285,7 +285,9 @@ const ExperimentReviewQueuePage = () => {
       return;
     }
     const firstToDo = orderedTraces.find((t) => t.status === 'PENDING');
-    consumeStartReview(firstToDo ? (myReviewsSelected ? getPersonalReviewItemKey(firstToDo) : firstToDo.item_id) : null);
+    consumeStartReview(
+      firstToDo ? (myReviewsSelected ? getPersonalReviewItemKey(firstToDo) : firstToDo.item_id) : null,
+    );
   }, [startReviewRequested, selectedQueue, myReviewsSelected, activeItemsLoading, orderedTraces, consumeStartReview]);
 
   // A user queue inherits all of the experiment's schemas; a custom queue uses
@@ -293,7 +295,12 @@ const ExperimentReviewQueuePage = () => {
   const questionSchemas = useMemo(() => {
     if (myReviewsSelected) {
       const openQueue = openItemId ? personalRowsByKey.get(openItemId)?.queue : undefined;
-      const schemaIds = new Set((openQueue ? [openQueue] : personalReview.sourceQueues).flatMap((q) => q.schema_ids ?? []));
+      const sourceQueues = openQueue
+        ? [openQueue]
+        : effectiveReviewSource === ALL_REVIEW_SOURCES
+          ? personalReview.sourceQueues
+          : personalReview.sourceQueues.filter((queue) => queue.queue_id === effectiveReviewSource);
+      const schemaIds = new Set(sourceQueues.flatMap((queue) => queue.schema_ids ?? []));
       return labelSchemas.filter((schema) => schemaIds.has(schema.schema_id));
     }
     if (!selectedQueue) {
@@ -304,13 +311,39 @@ const ExperimentReviewQueuePage = () => {
     }
     const ids = new Set(selectedQueue.schema_ids ?? []);
     return labelSchemas.filter((s) => ids.has(s.schema_id));
-  }, [myReviewsSelected, openItemId, personalRowsByKey, personalReview.sourceQueues, selectedQueue, labelSchemas]);
+  }, [
+    effectiveReviewSource,
+    labelSchemas,
+    myReviewsSelected,
+    openItemId,
+    personalReview.sourceQueues,
+    personalRowsByKey,
+    selectedQueue,
+  ]);
   const latestQuestionCreatedAtMs = questionSchemas.reduce((max, s) => Math.max(max, s.created_at ?? 0), 0);
+  const latestQuestionCreatedAtMsByQueueId = useMemo(
+    () =>
+      new Map(
+        personalReview.sourceQueues.map((queue) => {
+          const schemaIds = new Set(queue.schema_ids ?? []);
+          return [
+            queue.queue_id,
+            labelSchemas.reduce(
+              (max, schema) => (schemaIds.has(schema.schema_id) ? Math.max(max, schema.created_at ?? 0) : max),
+              0,
+            ),
+          ] as const;
+        }),
+      ),
+    [labelSchemas, personalReview.sourceQueues],
+  );
 
   const openItem = useMemo(
     () =>
       myReviewsSelected
-        ? (openItemId ? (personalRowsByKey.get(openItemId)?.item ?? null) : null)
+        ? openItemId
+          ? (personalRowsByKey.get(openItemId)?.item ?? null)
+          : null
         : (traces.find((t) => t.item_id === openItemId) ?? null),
     [myReviewsSelected, openItemId, personalRowsByKey, traces],
   );
@@ -519,6 +552,8 @@ const ExperimentReviewQueuePage = () => {
         onOpen={(item) => setOpenItemId(myReviewsSelected ? getPersonalReviewItemKey(item) : item.item_id)}
         nowMs={nowMs}
         latestQuestionCreatedAtMs={latestQuestionCreatedAtMs}
+        latestQuestionCreatedAtMsByQueueId={myReviewsSelected ? latestQuestionCreatedAtMsByQueueId : undefined}
+        unavailableSourceNames={myReviewsSelected ? personalReview.failedSourceNames : undefined}
         onRemoveItems={
           selectedQueue && canRemoveItemsFromSelectedQueue
             ? async (itemIds) => {
@@ -572,7 +607,13 @@ const ExperimentReviewQueuePage = () => {
             ? {
                 value: effectiveReviewSource,
                 options: [
-                  { value: ALL_REVIEW_SOURCES, label: intl.formatMessage({ defaultMessage: 'All queues' }) },
+                  {
+                    value: ALL_REVIEW_SOURCES,
+                    label: intl.formatMessage({
+                      defaultMessage: 'All queues',
+                      description: 'Personal review source filter: option for showing reviews from every queue',
+                    }),
+                  },
                   ...personalReview.sourceQueues.map((queue) => ({ value: queue.queue_id, label: queue.name })),
                 ],
                 onChange: setReviewSource,

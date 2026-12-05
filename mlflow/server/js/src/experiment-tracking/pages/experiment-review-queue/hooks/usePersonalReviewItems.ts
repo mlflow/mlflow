@@ -47,5 +47,6 @@ export const usePersonalReviewItems = ({
     sourceQueues,
     rows,
     isLoading: queries.some((query) => query.isLoading),
+    failedSourceNames: sourceQueues.flatMap((queue, index) => (queries[index]?.isError ? [queue.name] : [])),
   };
 };

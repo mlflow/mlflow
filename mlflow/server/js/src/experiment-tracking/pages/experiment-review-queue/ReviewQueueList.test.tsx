@@ -298,6 +298,27 @@ describe('ReviewQueueList', () => {
     expect(row2).toBeChecked();
   });
 
+  it('checks new questions against each personal source queue', () => {
+    const completedTime = 100;
+    renderWithProviders(
+      <ReviewQueueList
+        items={[
+          { ...item('tr-1', 'COMPLETE'), queue_id: 'rq-1', completed_time_ms: completedTime },
+          { ...item('tr-2', 'COMPLETE'), queue_id: 'rq-2', completed_time_ms: completedTime },
+        ]}
+        onOpen={jest.fn()}
+        nowMs={NOW}
+        latestQuestionCreatedAtMsByQueueId={
+          new Map([
+            ['rq-1', completedTime - 1],
+            ['rq-2', completedTime + 1],
+          ])
+        }
+      />,
+    );
+    expect(screen.getAllByText('New questions')).toHaveLength(1);
+  });
+
   it('offers copy-link menu items in the share dropdown', async () => {
     const onCopyLink = jest.fn();
     renderWithProviders(

@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 import type { ModelTraceExplorerDisplayMode } from '@databricks/web-shared/model-trace-explorer';
+import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 
 import ExperimentReviewQueuePage from './ExperimentReviewQueuePage';
 import type { ReviewQueue, ReviewQueueItem } from './types';
@@ -122,13 +123,15 @@ jest.mock('./FocusedReview', () => ({
 const renderPage = (search = '?selectedQueueId=rq-1&selectedItemId=tr-1') =>
   render(
     <IntlProvider locale="en">
-      <DesignSystemProvider>
-        <MemoryRouter initialEntries={[`/experiments/exp-1/review-queues${search}`]}>
-          <Routes>
-            <Route path="/experiments/:experimentId/*" element={<ExperimentReviewQueuePage />} />
-          </Routes>
-        </MemoryRouter>
-      </DesignSystemProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <DesignSystemProvider>
+          <MemoryRouter initialEntries={[`/experiments/exp-1/review-queues${search}`]}>
+            <Routes>
+              <Route path="/experiments/:experimentId/*" element={<ExperimentReviewQueuePage />} />
+            </Routes>
+          </MemoryRouter>
+        </DesignSystemProvider>
+      </QueryClientProvider>
     </IntlProvider>,
   );
 

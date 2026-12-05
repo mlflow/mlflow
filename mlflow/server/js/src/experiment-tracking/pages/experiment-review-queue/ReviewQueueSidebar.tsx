@@ -16,7 +16,7 @@ import { FormattedMessage, useIntl } from 'react-intl';
 
 import { useIsAuthAvailable } from '../../../account/hooks';
 import { buildReviewQueueItemsQuery } from './hooks/useListReviewQueueItemsQuery';
-import { MY_REVIEWS_QUEUE_ID, MY_REVIEWS_VIEW } from './hooks/useReviewQueueSearchParams';
+import { MY_REVIEWS_QUEUE_ID } from './hooks/useReviewQueueSearchParams';
 import { displayUser } from './hooks/useReviewer';
 import { canInspectQueue, isQueueMember, isQueueOwner, sameUser } from './queuePermissions';
 import type { ReviewQueueItem, ReviewQueue } from './types';
@@ -226,7 +226,10 @@ export const ReviewQueueSidebar = ({
     : undefined;
   const personalPending = personalQueues.map((queue) => pendingByQueueId.get(queue.queue_id));
   if (virtualPersonalQueue && personalPending.every((count) => count !== undefined)) {
-    pendingByQueueId.set(MY_REVIEWS_QUEUE_ID, personalPending.reduce<number>((sum, count) => sum + (count ?? 0), 0));
+    pendingByQueueId.set(
+      MY_REVIEWS_QUEUE_ID,
+      personalPending.reduce<number>((sum, count) => sum + (count ?? 0), 0),
+    );
   }
 
   const labelOf = (q: ReviewQueue) => (q.queue_type === 'USER' ? displayUser(q.name, intl) : q.name);
@@ -265,9 +268,7 @@ export const ReviewQueueSidebar = ({
   const effectiveMineOnly = showFilter && mineOnly;
   const queueRows = virtualPersonalQueue ? [...queues, virtualPersonalQueue] : queues;
   const visible = (
-    effectiveMineOnly
-      ? queueRows.filter((q) => isQueueOwner(q, reviewer) || q.queue_id === selectedQueueId)
-      : queueRows
+    effectiveMineOnly ? queueRows.filter((q) => isQueueOwner(q, reviewer) || q.queue_id === selectedQueueId) : queueRows
   )
     .slice()
     .sort(compare);
@@ -371,7 +372,7 @@ export const ReviewQueueSidebar = ({
         <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
           {visible.map((queue) => (
             <QueueRow
-              key={queue.queue_id || MY_REVIEWS_VIEW}
+              key={queue.queue_id}
               label={labelOf(queue)}
               owner={ownerOf(queue)}
               showOwner={showOwner}
