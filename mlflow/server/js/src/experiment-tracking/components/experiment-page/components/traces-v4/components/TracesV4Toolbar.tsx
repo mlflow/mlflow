@@ -74,9 +74,8 @@ export interface TracesV4ToolbarParams {
   /** Opens the AI issue-detection modal (seeded with the current selection). Omit to hide the button. */
   onDetectIssues?: () => void;
   /**
-   * A detection already in flight, which the button offers to cancel rather than starting a
-   * second one. Omit when none is running. `isStarting` covers the gap before the run exists:
-   * the button spins, since there is nothing to cancel yet.
+   * The latest detection in flight, which the primary control offers to cancel. A selected-trace
+   * action can start a concurrent run. `isStarting` covers the gap before the run exists.
    */
   inProgressIssueDetection?: { isStarting: boolean; onCancel?: () => Promise<void> };
   /** The "Views" saved-views dropdown, rendered far left (before the date selector). Omit to hide it. */
@@ -486,6 +485,13 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
+        {hasSelection &&
+          shouldEnableIssueDetection() &&
+          onDetectIssues &&
+          inProgressIssueDetection &&
+          !inProgressIssueDetection.isStarting && (
+            <DetectIssuesButton componentId="mlflow.traces-v4.detect-selected-issues-button" onClick={onDetectIssues} />
+          )}
         {hasSelection && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
