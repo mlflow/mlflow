@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from typing import Any
 
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload
 
 from mlflow.entities import (
     FallbackConfig,
@@ -101,6 +102,8 @@ from mlflow.utils.search_utils import SearchUtils
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.validation import _parse_experiment_id
 
+_logger = logging.getLogger(__name__)
+
 
 def _validate_one_of(
     param1_name: str, param1_value: Any, param2_name: str, param2_value: Any
@@ -161,25 +164,101 @@ class SqlAlchemyGatewayStoreMixin:
             self._secret_cache = SecretCache(ttl_seconds=ttl, max_size=max_size)
         return self._secret_cache
 
-    def _get_or_create_experiment_id(self, experiment_name: str, tags=None) -> str:
-        """Get an existing experiment ID or create a new experiment if it doesn't exist.
+    def _create_usage_tracking_experiment(self, endpoint_name: str, endpoint_id: str) -> str:
+        """Create a new usage-tracking experiment for a gateway endpoint.
+
+        An existing experiment is never reused: anyone allowed to create experiments can create
+        one named ``gateway/<endpoint name>`` in advance, and reusing it would send the endpoint's
+        traces to an experiment they own. On a name collision, a random suffix is appended.
 
         Args:
-            experiment_name: Name of the experiment to get or create.
-            tags: Optional list of ExperimentTag instances to set on the experiment.
+            endpoint_name: Name of the endpoint the experiment tracks.
+            endpoint_id: ID of the endpoint the experiment tracks.
 
         Returns:
             The experiment ID.
         """
+        experiment_name = f"gateway/{endpoint_name}"
+        tags = [
+            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
+            ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
+            ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
+        ]
         try:
             # The class that inherits from this mixin must implement the create_experiment method
             return self.create_experiment(experiment_name, tags=tags)
         except MlflowException as e:
-            if e.error_code == ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
-                experiment = self.get_experiment_by_name(experiment_name)
-                if experiment is not None:
-                    return experiment.experiment_id
+            if e.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
+                raise
+        return self.create_experiment(f"{experiment_name}-{uuid.uuid4().hex[:8]}", tags=tags)
+
+    def _delete_usage_tracking_experiment(self, experiment_id: str) -> None:
+        # Hard-delete so the orphaned experiment doesn't keep occupying its name.
+        try:
+            self.delete_experiment(experiment_id)
+            self._hard_delete_experiment(experiment_id)
+        except Exception:
+            _logger.warning(
+                "Failed to delete orphaned usage-tracking experiment %s",
+                experiment_id,
+                exc_info=True,
+            )
+
+    def _raise_if_endpoint_name_exists(
+        self, session: Session, name: str | None, exclude_endpoint_id: str | None = None
+    ) -> None:
+        # Checked before the usage-tracking experiment is created, because that experiment is
+        # committed in its own session and would be left behind if the endpoint insert failed.
+        if name is None:
+            # The unique constraint on name allows multiple NULLs.
+            return
+        query = self._get_query(session, SqlGatewayEndpoint).filter_by(name=name)
+        if exclude_endpoint_id is not None:
+            # Case-insensitive collations (e.g. MySQL) would otherwise match the endpoint's own
+            # row on a case-only rename.
+            query = query.filter(SqlGatewayEndpoint.endpoint_id != exclude_endpoint_id)
+        if query.first() is not None:
+            raise MlflowException(
+                f"Endpoint with name '{name}' already exists",
+                error_code=RESOURCE_ALREADY_EXISTS,
+            )
+
+    def _flush_endpoint_or_cleanup(
+        self,
+        session: Session,
+        name: str | None,
+        created_experiment_id: str | None,
+        exclude_endpoint_id: str | None = None,
+    ) -> None:
+        try:
+            session.flush()
+        except IntegrityError:
+            # Roll back first so the experiment cleanup's separate session isn't blocked by
+            # this session's locks.
+            session.rollback()
+            if created_experiment_id is not None:
+                self._delete_usage_tracking_experiment(created_experiment_id)
+            # A concurrent request may have taken the name after the pre-check passed. Any other
+            # constraint violation is re-raised as is.
+            self._raise_if_endpoint_name_exists(
+                session, name, exclude_endpoint_id=exclude_endpoint_id
+            )
             raise
+
+    @staticmethod
+    def _validate_unique_model_linkages(model_configs: list[GatewayEndpointModelConfig]) -> None:
+        # Rejected up front because a duplicate violates the unique index on
+        # endpoint_model_mappings only at flush time, after the usage-tracking experiment exists.
+        seen = set()
+        for config in model_configs:
+            key = (config.model_definition_id, config.linkage_type)
+            if key in seen:
+                raise MlflowException(
+                    f"Model definition '{config.model_definition_id}' is listed more than once "
+                    f"with linkage type '{config.linkage_type.value}'",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+            seen.add(key)
 
     def _get_cache_key(self, resource_type: str, resource_id: str) -> str:
         """Generate cache key for resource endpoint configs."""
@@ -634,8 +713,9 @@ class SqlAlchemyGatewayStoreMixin:
             fallback_config: Fallback configuration (includes strategy and max_attempts).
             experiment_id: ID of the MLflow experiment where traces are logged.
                           Only used when usage_tracking is True. If not provided
-                          and usage_tracking is True, an experiment will be auto-created
-                          with name 'gateway/{endpoint_name}'.
+                          and usage_tracking is True, a new experiment will be auto-created
+                          with name 'gateway/{endpoint_name}', or
+                          'gateway/{endpoint_name}-<random suffix>' if that name is taken.
             usage_tracking: Whether to enable usage tracking for this endpoint.
                            When True, traces will be logged for endpoint invocations.
 
@@ -644,13 +724,15 @@ class SqlAlchemyGatewayStoreMixin:
 
         Raises:
             MlflowException: If model_configs list is empty (INVALID_PARAMETER_VALUE),
-                or if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
+                if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST),
+                or if an endpoint with the same name already exists (RESOURCE_ALREADY_EXISTS).
         """
         if not model_configs:
             raise MlflowException(
                 "Endpoint must have at least one model configuration",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        self._validate_unique_model_linkages(model_configs)
 
         with self.ManagedSessionMaker(read_only=False) as session:
             # Validate all model definitions exist
@@ -669,19 +751,16 @@ class SqlAlchemyGatewayStoreMixin:
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
 
+            self._raise_if_endpoint_name_exists(session, name)
+
             endpoint_id = f"e-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
 
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
+            created_experiment_id = None
             if usage_tracking and experiment_id is None:
-                experiment_id = self._get_or_create_experiment_id(
-                    f"gateway/{name}",
-                    tags=[
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
-                        ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
-                    ],
-                )
+                experiment_id = self._create_usage_tracking_experiment(name, endpoint_id)
+                created_experiment_id = experiment_id
 
             # Build fallback_config_json if fallback_config provided or fallback models exist
             fallback_model_def_ids = [
@@ -732,7 +811,7 @@ class SqlAlchemyGatewayStoreMixin:
                 )
                 session.add(sql_mapping)
 
-            session.flush()
+            self._flush_endpoint_or_cleanup(session, name, created_experiment_id)
             session.refresh(sql_endpoint)
 
             return sql_endpoint.to_mlflow_entity()
@@ -803,34 +882,12 @@ class SqlAlchemyGatewayStoreMixin:
                 session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
             )
 
-            if name is not None:
-                sql_endpoint.name = name
-
-            # Handle usage_tracking update
-            if usage_tracking is not None:
-                sql_endpoint.usage_tracking = usage_tracking
-
-            # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
-            if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
-                endpoint_name = name if name is not None else sql_endpoint.name
-                experiment_id = self._get_or_create_experiment_id(
-                    f"gateway/{endpoint_name}",
-                    tags=[
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_TYPE, "GATEWAY"),
-                        ExperimentTag(MLFLOW_EXPERIMENT_SOURCE_ID, endpoint_id),
-                        ExperimentTag(MLFLOW_EXPERIMENT_IS_GATEWAY, "true"),
-                    ],
-                )
-
-            if experiment_id is not None:
-                sql_endpoint.experiment_id = _parse_experiment_id(experiment_id)
-
-            if routing_strategy is not None:
-                sql_endpoint.routing_strategy = routing_strategy.value
-
-            # Replace model linkages if model_configs provided
+            # Validate model definitions before auto-creating an experiment below, which is
+            # committed in a separate session and would be orphaned if validation failed.
+            # Run this before mutating sql_endpoint so autoflush doesn't take a write lock
+            # that blocks the experiment's separate session.
             if model_configs is not None:
-                # Validate all model definitions exist
+                self._validate_unique_model_linkages(model_configs)
                 all_model_def_ids = {config.model_definition_id for config in model_configs}
                 for model_def_id in all_model_def_ids:
                     self._get_entity_or_raise(
@@ -840,6 +897,32 @@ class SqlAlchemyGatewayStoreMixin:
                         "GatewayModelDefinition",
                     )
 
+            if name is not None:
+                if name != sql_endpoint.name:
+                    self._raise_if_endpoint_name_exists(
+                        session, name, exclude_endpoint_id=endpoint_id
+                    )
+                sql_endpoint.name = name
+
+            # Handle usage_tracking update
+            if usage_tracking is not None:
+                sql_endpoint.usage_tracking = usage_tracking
+
+            # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
+            created_experiment_id = None
+            if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
+                endpoint_name = name if name is not None else sql_endpoint.name
+                experiment_id = self._create_usage_tracking_experiment(endpoint_name, endpoint_id)
+                created_experiment_id = experiment_id
+
+            if experiment_id is not None:
+                sql_endpoint.experiment_id = _parse_experiment_id(experiment_id)
+
+            if routing_strategy is not None:
+                sql_endpoint.routing_strategy = routing_strategy.value
+
+            # Replace model linkages if model_configs provided
+            if model_configs is not None:
                 # Delete all existing linkages
                 session.query(SqlGatewayEndpointModelMapping).filter(
                     SqlGatewayEndpointModelMapping.endpoint_id == endpoint_id,
@@ -893,7 +976,9 @@ class SqlAlchemyGatewayStoreMixin:
             if updated_by:
                 sql_endpoint.last_updated_by = updated_by
 
-            session.flush()
+            self._flush_endpoint_or_cleanup(
+                session, name, created_experiment_id, exclude_endpoint_id=endpoint_id
+            )
             session.refresh(sql_endpoint)
 
             self._invalidate_secret_cache()
