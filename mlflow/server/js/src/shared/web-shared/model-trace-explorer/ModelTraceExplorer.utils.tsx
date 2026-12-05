@@ -364,7 +364,7 @@ export function searchTree(
 
     // check if the span passes the text, type, and log-level filters
     const nodeMatchesSearch = spanMatches.length > 0 || spanName.includes(searchFilterLowercased);
-    const spanTypeIsDisplayed = node.type ? spanFilterState.spanTypeDisplayState[node.type] : true;
+    const spanTypeIsDisplayed = node.type ? (spanFilterState.spanTypeDisplayState[node.type] ?? true) : true;
     const spanPassesLogLevel = getSpanLogLevel(node) >= spanFilterState.minLogLevel;
     const nodePassesSpanFilters = nodeMatchesSearch && spanTypeIsDisplayed && spanPassesLogLevel;
 
