@@ -22,11 +22,13 @@ const leaf = span('leaf', 'parent');
 const trace = (spans: ModelTraceSpanV2[]): ModelTrace => ({ ...MOCK_TRACE, data: { spans } });
 
 function Selection() {
-  const { selectedNode, setSelectedNode, nodeMap } = useModelTraceExplorerViewState();
+  const { selectedNode, setSelectedNode, nodeMap, activeTab, setActiveTab } = useModelTraceExplorerViewState();
   return (
     <>
       <output aria-label="selected span">{selectedNode?.key ?? 'none'}</output>
       <output aria-label="selected title">{selectedNode?.title}</output>
+      <output aria-label="active tab">{activeTab}</output>
+      <button onClick={() => setActiveTab('attributes')}>show attributes</button>
       {Object.entries(nodeMap).map(([id, node]) => (
         <button key={id} onClick={() => setSelectedNode(node)}>
           select {id}
@@ -64,14 +66,18 @@ describe('trace span selection across content updates', () => {
     expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
   });
 
-  it('preserves a user selection after the deep link has been adopted', () => {
+  it('preserves the selected span and tab on refresh after the deep link has been adopted', () => {
     const { rerender } = render(explorer([root, parent]));
     rerender(explorer([root, parent, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
     fireEvent.click(screen.getByRole('button', { name: 'select parent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'show attributes' }));
     rerender(explorer([root, { ...parent, name: 'updated parent' }, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('parent');
     expect(screen.getByLabelText('selected title')).toHaveTextContent('updated parent');
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('attributes');
+    fireEvent.click(screen.getByRole('button', { name: 'select leaf' }));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('content');
   });
 
   it('does not re-adopt a linked span after it disappears and returns', () => {

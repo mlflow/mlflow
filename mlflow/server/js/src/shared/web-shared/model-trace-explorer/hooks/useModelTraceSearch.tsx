@@ -206,7 +206,7 @@ export const useModelTraceSearch = ({
       matches: merged.flatMap((r) => r.matches),
       filter: normalizedFilter,
     };
-    // Metadata refreshes also refresh selection without resetting the active occurrence.
+    // modelTraceInfo is an extra dependency so metadata-only refreshes also refresh selection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     treeNodes,

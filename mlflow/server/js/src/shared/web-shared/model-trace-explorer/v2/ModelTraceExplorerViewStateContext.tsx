@@ -201,6 +201,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
   const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(defaultActiveTab);
   const explicitTabNodeRef = useRef<{ node: ModelTraceSpanNode | undefined } | null>(null);
+  const previousSelectedNodeRef = useRef(selectedNode);
   const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode | undefined, tab: ModelTraceExplorerTab) => {
     explicitTabNodeRef.current = { node };
     setSelectedNode(node);
@@ -273,9 +274,17 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
+    const previousSelectedNode = previousSelectedNodeRef.current;
+    previousSelectedNodeRef.current = selectedNode;
     const explicitTabNode = explicitTabNodeRef.current;
     explicitTabNodeRef.current = null;
-    if (explicitTabNode?.node === selectedNode) {
+    // Refreshing the same span must keep the tab, including the nodeMap-driven re-selection above.
+    if (
+      explicitTabNode?.node === selectedNode ||
+      (selectedNode &&
+        selectedNode.key === previousSelectedNode?.key &&
+        selectedNode.traceId === previousSelectedNode?.traceId)
+    ) {
       return;
     }
     const defaultActiveTab = getDefaultActiveTab(selectedNode);
