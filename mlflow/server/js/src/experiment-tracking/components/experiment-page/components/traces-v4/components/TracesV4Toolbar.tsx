@@ -486,6 +486,16 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
+        {hasSelection &&
+          shouldEnableIssueDetection() &&
+          onDetectIssues &&
+          inProgressIssueDetection &&
+          !inProgressIssueDetection.isStarting && (
+            <DetectIssuesButton
+              componentId="mlflow.traces-v4.detect-selected-issues-button"
+              onClick={onDetectIssues}
+            />
+          )}
         {hasSelection && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
