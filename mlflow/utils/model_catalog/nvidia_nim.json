@@ -196,14 +196,18 @@
     },
     "minimaxai/minimax-m3.1-flash": {
       "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 65536
+      },
       "capabilities": {
         "function_calling": true,
-        "vision": false,
-        "reasoning": false,
+        "vision": true,
+        "reasoning": true,
         "prompt_caching": false,
-        "response_schema": false
+        "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-02"
     },
     "mistralai/mistral-large-4-1t-a52b": {
       "mode": "chat",
@@ -218,6 +222,17 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-18"
+    },
+    "moonshotai/kimi-k3.1-pro": {
+      "mode": "chat",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-11-25"
     },
     "nv-mistralai/mistral-nemo-12b-instruct": {
       "mode": "chat",
@@ -531,6 +546,21 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-18"
+    },
+    "thinkingmachines/inkling-2-small": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-04"
     },
     "writer/palmyra-creative-122b": {
       "mode": "chat",

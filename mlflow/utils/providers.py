@@ -126,6 +126,7 @@ class ModelInfo(TypedDict, total=False):
     cache_read_input_token_cost: float
     cache_creation_input_token_cost: float
     cache_creation_input_token_cost_above_1hr: float
+    regional_endpoint_uplift_multiplier: float
     modality: dict[str, CatalogPricingModality]
     deprecation_date: str
     last_updated_at: str
@@ -158,6 +159,7 @@ class ModelDict(TypedDict):
 
 
 class CatalogPricing(CatalogPricingTier, total=False):
+    regional_endpoint_uplift_multiplier: float
     service_tiers: dict[str, CatalogPricingTier]
     long_context: list[CatalogLongContextTier]
     modality: dict[str, CatalogPricingModality]
@@ -208,6 +210,8 @@ def _flatten_catalog_entry(entry: CatalogModelEntry) -> ModelInfo:
             info["cache_creation_input_token_cost"] = v / 1_000_000
         if (v := pricing.get("cache_write_1hr_per_million_tokens")) is not None:
             info["cache_creation_input_token_cost_above_1hr"] = v / 1_000_000
+        if (v := pricing.get("regional_endpoint_uplift_multiplier")) is not None:
+            info["regional_endpoint_uplift_multiplier"] = v
         if modality := pricing.get("modality"):
             info["modality"] = modality
 
@@ -333,18 +337,31 @@ def _load_provider(provider: str) -> dict[str, ModelInfo]:
     return _load_bundled_provider(provider)
 
 
+def _get_catalog_entry(models: dict[str, ModelInfo], model: str) -> ModelInfo | None:
+    # Strip a leading provider prefix (e.g. "openai/gpt-4o"), then fall back to the full name
+    # for catalog keys that carry a publisher prefix (e.g. Vertex AI's "zai-org/glm-5.2-maas").
+    return models.get(model.split("/", 1)[-1]) or models.get(model)
+
+
 def _lookup_model_info(model: str, custom_llm_provider: str | None = None) -> ModelInfo | None:
     """Look up model cost info, loading only the relevant provider file."""
-    bare_model = model.split("/", 1)[-1]
-
     if custom_llm_provider:
-        return _load_provider(custom_llm_provider).get(bare_model)
+        return _get_catalog_entry(_load_provider(custom_llm_provider), model)
 
     # No provider given — scan bundled providers only (no remote fetch)
-    # to avoid O(N) network requests across all providers.
+    # to avoid O(N) network requests across all providers. Match the stripped name across
+    # every provider before trying the full name, so a provider that keys the full name
+    # (e.g. "meta-llama/...") can't shadow another provider that keys the stripped name.
+    for name in dict.fromkeys([model.split("/", 1)[-1], model]):
+        if info := _scan_bundled_providers(name):
+            return info
+    return None
+
+
+def _scan_bundled_providers(name: str) -> ModelInfo | None:
     fallback = None
     for provider in _list_provider_names():
-        if info := _load_bundled_provider(provider).get(bare_model):
+        if info := _load_bundled_provider(provider).get(name):
             if info.get("input_cost_per_token"):
                 return info
             if fallback is None:
@@ -360,6 +377,7 @@ def cost_per_token(
     cache_read_input_tokens: int | None = None,
     cache_creation_input_tokens: int | None = None,
     cache_creation_input_tokens_above_1hr: int | None = None,
+    vertex_location: str | None = None,
 ) -> tuple[float, float] | None:
     """Calculate cost per token using the bundled model price data.
 
@@ -377,6 +395,12 @@ def cost_per_token(
             cache-creation rate otherwise; the remaining cache-creation tokens use the standard
             (5-minute) rate. A single request may mix both TTLs.
 
+        vertex_location: Vertex AI endpoint location. None, an empty string, and ``global``
+            (case-insensitive) retain the base price. Every other non-empty string applies
+            the model's regional endpoint uplift to all token costs, including multi-region
+            endpoints such as ``eu``. Location names are not validated. Non-string values
+            are treated as missing locations.
+
     Returns:
         A tuple of (input_cost, output_cost) in USD, or None if the model is not found.
     """
@@ -390,6 +414,7 @@ def cost_per_token(
         cache_read_input_tokens,
         cache_creation_input_tokens,
         cache_creation_input_tokens_above_1hr,
+        vertex_location,
     )
 
 
@@ -401,6 +426,7 @@ def _cost_per_token_from_custom_catalog(
     cache_read_input_tokens: int | None = None,
     cache_creation_input_tokens: int | None = None,
     cache_creation_input_tokens_above_1hr: int | None = None,
+    vertex_location: str | None = None,
 ) -> tuple[float, float] | None:
     """Price a model only from a catalog the user configured with ``MLFLOW_MODEL_CATALOG_URI``.
 
@@ -413,7 +439,7 @@ def _cost_per_token_from_custom_catalog(
         return None
     if not (models := _fetch_remote_provider(provider)):
         return None
-    info = models.get(model.split("/", 1)[-1])
+    info = _get_catalog_entry(models, model)
     if info is None or not ({"input_cost_per_token", "output_cost_per_token"} & info.keys()):
         return None
     return _cost_from_model_info(
@@ -423,6 +449,7 @@ def _cost_per_token_from_custom_catalog(
         cache_read_input_tokens,
         cache_creation_input_tokens,
         cache_creation_input_tokens_above_1hr,
+        vertex_location,
     )
 
 
@@ -433,6 +460,7 @@ def _cost_from_model_info(
     cache_read_input_tokens: int | None,
     cache_creation_input_tokens: int | None,
     cache_creation_input_tokens_above_1hr: int | None,
+    vertex_location: str | None = None,
 ) -> tuple[float, float]:
     input_cost_per_token = info.get("input_cost_per_token", 0.0)
     output_cost_per_token = info.get("output_cost_per_token", 0.0)
@@ -462,7 +490,12 @@ def _cost_from_model_info(
         input_cost += cache_creation_1hr * cache_creation_1hr_rate
     output_cost = completion_tokens * output_cost_per_token
 
-    return input_cost, output_cost
+    multiplier = (
+        info.get("regional_endpoint_uplift_multiplier", 1.0)
+        if isinstance(vertex_location, str) and vertex_location.lower() not in ("", "global")
+        else 1.0
+    )
+    return input_cost * multiplier, output_cost * multiplier
 
 
 # Auth modes for providers with multiple authentication options.

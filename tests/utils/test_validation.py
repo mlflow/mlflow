@@ -1,8 +1,10 @@
 import copy
 import json
+import os
 import re
 import socket
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -39,12 +41,15 @@ from mlflow.utils.validation import (
     _validate_param_name,
     _validate_public_https_url,
     _validate_run_id,
+    _validate_scorer_destination_options,
     _validate_tag_name,
     _validate_text_field,
     _validate_third_party_scorer_data,
     _validate_webhook_url,
     path_not_unique,
 )
+
+from tests.helper_functions import service_account_key
 
 GOOD_METRIC_OR_PARAM_NAMES = [
     "a",
@@ -513,11 +518,41 @@ def _mock_getaddrinfo_by_host(host_to_ip: dict[str, str]):
         ("ftp://example.com", "Invalid webhook URL scheme"),
         ("http://example.com", "Invalid webhook URL scheme"),
         ("https://", "must include a hostname"),
+        ("https://127.0.0.1:6379\\@1.2.3.4/hook", "must not contain a backslash"),
+        ("https://*.example.com/hook", "Invalid webhook URL"),
     ],
 )
 def test_validate_webhook_url_rejects_invalid_input(url, expected_match):
     with pytest.raises(MlflowException, match=expected_match):
         _validate_webhook_url(url)
+
+
+@pytest.mark.parametrize(
+    ("url", "parsed_host", "delivery_host"),
+    [
+        ("https://straße.example.com/hook", "straße.example.com", "xn--strae-oqa.example.com"),
+        ('https://a"b.example.com/hook', 'a"b.example.com', "a%22b.example.com"),
+    ],
+)
+def test_validate_webhook_url_resolves_host_used_for_delivery(url, parsed_host, delivery_host):
+    resolve = _mock_getaddrinfo_by_host({parsed_host: "8.8.8.8", delivery_host: "10.0.0.1"})
+    with patch(
+        "mlflow.utils.validation.socket.getaddrinfo", side_effect=resolve
+    ) as mock_getaddrinfo:
+        with pytest.raises(MlflowException, match="must not resolve to a non-public"):
+            _validate_webhook_url(url)
+    mock_getaddrinfo.assert_called_once_with(delivery_host, None)
+
+
+def test_validate_webhook_url_reports_preparation_value_error_as_invalid_parameter():
+    with patch(
+        "mlflow.utils.validation.requests.PreparedRequest.prepare_url",
+        side_effect=ValueError("invalid literal for int() with base 10: 'x'"),
+    ) as mock_prepare_url:
+        with pytest.raises(MlflowException, match="Invalid webhook URL") as e:
+            _validate_webhook_url("https://example.com/hook")
+    assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    mock_prepare_url.assert_called_once_with("https://example.com/hook", None)
 
 
 @pytest.mark.parametrize(
@@ -567,12 +602,19 @@ def test_validate_webhook_url_rejects_if_any_resolved_address_is_private():
             _validate_webhook_url("https://dual-homed.example.com/hook")
 
 
-def test_validate_webhook_url_accepts_public_ip():
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/webhook",
+        "https://example.com/a\\b?x=\\y",
+    ],
+)
+def test_validate_webhook_url_accepts_public_ip(url):
     with patch(
         "mlflow.utils.validation.socket.getaddrinfo",
         side_effect=_mock_getaddrinfo("8.8.8.8"),
     ):
-        _validate_webhook_url("https://example.com/webhook")
+        _validate_webhook_url(url)
 
 
 def test_validate_webhook_url_allow_private_ips_env_var(monkeypatch):
@@ -1051,6 +1093,120 @@ def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
         _validate_gateway_secret_value({"api_key": "x", key: "http://169.254.169.254/"})
 
 
+@pytest.mark.parametrize("key", ["vertex_credentials", "vertex_ai_credentials"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        service_account_key(),
+        service_account_key(token_uri="https://accounts.google.com/o/oauth2/token"),
+        service_account_key(token_uri="https://oauth2.mtls.googleapis.com/token"),
+        service_account_key(token_uri="https://oauth2-my-endpoint.p.googleapis.com/token"),
+    ],
+)
+def test_validate_gateway_vertex_credentials_accepts_service_account_key(key, value):
+    _validate_gateway_secret_value({key: value})
+
+
+@pytest.mark.parametrize("key", ["vertex_credentials", "vertex_ai_credentials"])
+@pytest.mark.parametrize("value", ["", service_account_key(), "/etc/service-account.json"])
+def test_validate_gateway_secret_auth_config_rejects_vertex_credentials(key, value):
+    # auth_config is stored unencrypted and returned by the API.
+    with pytest.raises(
+        MlflowException, match=f"auth_config must not contain '{key}'.*secret_value"
+    ) as exc:
+        _validate_gateway_secret_auth_config({"vertex_project": "my-project", key: value})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "PRIVATE KEY" not in exc.value.message
+    assert "/etc/" not in exc.value.message
+
+
+@pytest.mark.parametrize("key", ["vertex_credentials", "vertex_ai_credentials"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        service_account_key(token_uri="http://127.0.0.1:8080/token"),
+        service_account_key(token_uri="http://oauth2.googleapis.com/token"),
+        service_account_key(token_uri="https://oauth2.googleapis.com.evil.example/token"),
+        service_account_key(token_uri="https://user@oauth2.googleapis.com/token"),
+        # Google URLs other than a token endpoint can redirect to a URL of the caller's choosing.
+        service_account_key(
+            token_uri="https://accounts.google.com/o/oauth2/v2/auth?client_id=id"
+            "&redirect_uri=https://evil.example/cb&response_type=code&prompt=none"
+        ),
+        service_account_key(token_uri="https://storage.googleapis.com/bucket/token"),
+        service_account_key(token_uri="https://oauth2.googleapis.com/token?next=evil.example"),
+        service_account_key(token_uri="https://oauth2.googleapis.com:8443/token"),
+        service_account_key(token_uri="https://oauth2.googleapis.com/token\n"),
+        service_account_key(token_uri=None),
+        service_account_key(auth_uri="https://evil.example/auth"),
+        service_account_key(client_x509_cert_url="https://169.254.169.254/"),
+        service_account_key(type="external_account"),
+        json.dumps(["service_account"]),
+        "/etc/service-account.json",
+        pytest.param("1" * 5000, id="integer-too-long"),
+        pytest.param("[" * 100_000, id="too-deeply-nested"),
+    ],
+)
+def test_validate_gateway_vertex_credentials_rejects_untrusted_document(key, value):
+    with pytest.raises(MlflowException, match=f"secret_value '{key}'") as exc:
+        _validate_gateway_secret_value({key: value})
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "evil" not in exc.value.message
+    assert "/etc/" not in exc.value.message
+
+
+def test_validate_gateway_vertex_credentials_requires_token_uri():
+    info = json.loads(service_account_key())
+    del info["token_uri"]
+    with pytest.raises(MlflowException, match="'token_uri' must be a Google OAuth token endpoint"):
+        _validate_gateway_secret_value({"vertex_credentials": json.dumps(info)})
+
+
+def test_validate_gateway_vertex_credentials_reads_file_only_with_opt_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    path = tmp_path / "key.json"
+    path.write_text(service_account_key(token_uri="http://127.0.0.1:8080/token"))
+    with pytest.raises(MlflowException, match="must contain the service account key JSON"):
+        _validate_gateway_secret_value({"vertex_credentials": str(path)})
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    with pytest.raises(MlflowException, match="'token_uri' must be a Google OAuth token endpoint"):
+        _validate_gateway_secret_value({"vertex_credentials": str(path)})
+    path.write_text(service_account_key())
+    _validate_gateway_secret_value({"vertex_credentials": str(path)})
+
+
+@pytest.mark.parametrize("kind", ["missing", "not_json"])
+def test_validate_gateway_vertex_credentials_rejects_unreadable_file(kind, tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    path = tmp_path / "key.json"
+    if kind == "not_json":
+        path.write_text("not json")
+    with pytest.raises(MlflowException, match="must be a service account key JSON or a path"):
+        _validate_gateway_secret_value({"vertex_credentials": str(path)})
+
+
+@pytest.mark.skipif(is_windows(), reason="FIFOs and /dev/zero are POSIX-only")
+@pytest.mark.parametrize("kind", ["fifo", "device", "oversized", "directory"])
+def test_validate_gateway_vertex_credentials_rejects_non_regular_or_large_files(
+    kind, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    path = tmp_path / "key.json"
+    match kind:
+        case "fifo":
+            os.mkfifo(path)
+        case "device":
+            path = Path("/dev/zero")
+        case "oversized":
+            path.write_text(service_account_key(padding="x" * 64 * 1024))
+        case "directory":
+            path.mkdir()
+    with pytest.raises(MlflowException, match="must be a service account key JSON or a path"):
+        _validate_gateway_secret_value({"vertex_credentials": str(path)})
+
+
 def _trulens_scorer(kwargs):
     return {
         "name": "poc",
@@ -1382,6 +1538,94 @@ def test_validate_judge_inference_params_rejects_non_region_names(make_scorer, f
 )
 def test_validate_judge_inference_params_accepts_benign_payloads(serialized_scorer):
     _validate_judge_inference_params(serialized_scorer)
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (
+            lambda v: _trulens_scorer({"vertex_credentials": v}),
+            "third_party_scorer_data.kwargs 'vertex_credentials'",
+        ),
+        (
+            lambda v: _trulens_scorer({"completion_kwargs": {"vertex_ai_credentials": v}}),
+            "third_party_scorer_data.kwargs 'vertex_ai_credentials'",
+        ),
+        (
+            lambda v: _trulens_scorer({"completion_kwargs": [["vertex_credentials", v]]}),
+            "third_party_scorer_data.kwargs 'vertex_credentials'",
+        ),
+        (
+            lambda v: _instructions_judge({"vertex_credentials": v}),
+            "instructions_judge_pydantic_data.inference_params 'vertex_credentials'",
+        ),
+        (
+            lambda v: _builtin_judge({"vertex_ai_credentials": v}),
+            "builtin_scorer_pydantic_data.inference_params 'vertex_ai_credentials'",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        service_account_key(token_uri="http://127.0.0.1:8080/token"),
+        service_account_key(type="external_account"),
+        "/etc/service-account.json",
+    ],
+)
+def test_validate_scorer_destination_options_checks_vertex_credentials(make_scorer, field, value):
+    with pytest.raises(MlflowException, match=field) as exc:
+        _validate_scorer_destination_options(make_scorer(value))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "127.0.0.1" not in exc.value.message
+    assert "/etc/" not in exc.value.message
+    _validate_scorer_destination_options(make_scorer(service_account_key()))
+    _validate_scorer_destination_options(make_scorer(""))
+
+
+@pytest.mark.parametrize(
+    "make_scorer",
+    [
+        lambda v: _trulens_scorer({"completion_kwargs": {"vertex_credentials": v}}),
+        lambda v: _instructions_judge({"vertex_credentials": v}),
+        lambda v: _builtin_judge({"vertex_ai_credentials": v}),
+    ],
+)
+def test_validate_scorer_destination_options_rejects_vertex_credentials_file_with_opt_in(
+    make_scorer, tmp_path, monkeypatch
+):
+    # Scorer options keep the path, so the file would be read again when the scorer runs.
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    path = tmp_path / "key.json"
+    path.write_text(service_account_key())
+    _validate_gateway_secret_value({"vertex_credentials": str(path)})
+    with pytest.raises(MlflowException, match="must contain the service account key JSON"):
+        _validate_scorer_destination_options(make_scorer(str(path)))
+
+
+@pytest.mark.parametrize(
+    ("serialized_scorer", "field"),
+    [
+        (
+            _trulens_scorer({"aws_region_name": "us-east-1.example.com"}),
+            "third_party_scorer_data.kwargs 'aws_region_name'",
+        ),
+        (
+            _instructions_judge({"vertex_location": "us-east-1.example.com"}),
+            "instructions_judge_pydantic_data.inference_params 'vertex_location'",
+        ),
+    ],
+)
+def test_validate_scorer_destination_options_can_leave_out_rejected_values(
+    serialized_scorer, field
+):
+    with pytest.raises(MlflowException, match=f"{field} must contain only") as exc:
+        _validate_scorer_destination_options(serialized_scorer)
+    assert "us-east-1.example.com" in exc.value.message
+
+    with pytest.raises(MlflowException, match=f"{field} must contain only") as exc:
+        _validate_scorer_destination_options(serialized_scorer, show_value=False)
+    assert "us-east-1.example.com" not in exc.value.message
 
 
 def test_validate_gateway_secret_auth_config_rejects_private_api_base():

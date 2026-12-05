@@ -60,7 +60,7 @@ from mlflow.genai.optimize.optimizers import GepaPromptOptimizer
 from mlflow.genai.scorers import Correctness
 from mlflow.genai.simulators import ConversationSimulator
 
-# Gateway endpoints are served by the MLflow tracking server.
+# Gateway endpoints are served by the MLflow server.
 mlflow.set_tracking_uri("http://localhost:5000")
 model = "gateway:/my-endpoint"
 

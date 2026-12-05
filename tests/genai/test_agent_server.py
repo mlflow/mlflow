@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.sdk._logs import LoggerProvider
 
 from mlflow.genai.agent_server import (
     AgentServer,
@@ -440,6 +441,21 @@ def test_health_endpoint_returns_status():
     assert response.status_code == 200
     response_json = response.json()
     assert response_json["status"] == "healthy"
+
+
+def test_health_endpoint_with_keyword_only_otel_get_logger():
+    # Mimics the keyword-only signature introduced in opentelemetry-api 1.46.0
+    def get_logger(name, *, version=None, logger_provider=None, schema_url=None, attributes=None):
+        pass
+
+    with (
+        patch("opentelemetry._logs.get_logger_provider", return_value=LoggerProvider()),
+        patch("opentelemetry._logs.get_logger", autospec=get_logger) as mock_get_logger,
+    ):
+        server = AgentServer()
+        response = TestClient(server.app).get("/health")
+    assert response.status_code == 200
+    mock_get_logger.assert_not_called()
 
 
 def test_request_headers_isolation():

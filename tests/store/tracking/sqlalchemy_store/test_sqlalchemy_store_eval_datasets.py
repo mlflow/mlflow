@@ -711,6 +711,34 @@ def test_dataset_delete_records(store):
     assert len(final_records) == 0
 
 
+def test_dataset_delete_records_updates_digest(store):
+    exp_ids = _create_experiments(store, ["test_delete_records_digest_exp"])
+    dataset = store.create_dataset(
+        name="test_delete_records_digest_dataset", experiment_ids=exp_ids
+    )
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [{"inputs": {"q": "2+2?"}}, {"inputs": {"q": "3+3?"}}],
+    )
+    before = store.get_dataset(dataset.dataset_id)
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+        return_value=before.last_update_time + 1000,
+    ) as mock_time:
+        assert store.delete_dataset_records(dataset.dataset_id, [records[0].dataset_record_id]) == 1
+    mock_time.assert_called_once()
+
+    after = store.get_dataset(dataset.dataset_id)
+    assert after.digest != before.digest
+    assert after.last_update_time == before.last_update_time + 1000
+    assert json.loads(after.profile) == {"num_records": 1}
+
+    assert store.delete_dataset_records(dataset.dataset_id, [records[0].dataset_record_id]) == 0
+    assert store.get_dataset(dataset.dataset_id).digest == after.digest
+
+
 def test_dataset_delete_records_idempotent(store):
     test_prefix = "test_delete_idempotent_"
     exp_ids = _create_experiments(store, [f"{test_prefix}exp"])

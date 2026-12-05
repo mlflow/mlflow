@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import inspect
 import json
@@ -29,6 +30,7 @@ from mlflow.genai.evaluation.harness import (
     AUTO_INITIAL_RPS,
     NoOpRateLimiter,
     _get_new_expectations,
+    _log_assessments,
     _run_predict,
     _run_score,
     _ScoreSubmitter,
@@ -861,6 +863,111 @@ def test_evaluate_warns_when_eval_request_id_tag_is_missing(server_config, caplo
     assert "no trace tagged with mlflow.eval.requestId was found for this item" in caplog.text
     assert f"inputs={{'question': '{question}'}}" in caplog.text
     assert "NoneType" not in caplog.text
+
+
+def test_evaluate_warns_with_store_error_when_tagged_trace_cannot_be_read(server_config, caplog):
+    caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
+
+    trace_ids = []
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        trace_ids.append(mlflow.get_active_trace_id())
+        return f"answer: {question}"
+
+    with mock.patch(
+        "mlflow.tracing.client.TracingClient.get_trace",
+        side_effect=MlflowException("The request result is too large to return."),
+    ) as mock_get_trace:
+        result = mlflow.genai.evaluate(
+            predict_fn=predict_fn,
+            data=[{"inputs": {"question": "What is MLflow?"}}],
+            scorers=[has_trace],
+        )
+
+    # The last call is the evaluation row; earlier calls come from input validation.
+    trace_id = trace_ids[-1]
+    mock_get_trace.assert_called_once_with(trace_id)
+    assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
+    assert "The request result is too large to return." in caplog.text
+    assert "no trace tagged with" not in caplog.text
+    assert result.metrics == {"has_trace/mean": 0.0, "assessment_logging_error_count": 1}
+
+
+def test_evaluate_logs_store_error_when_predict_fn_also_fails(server_config, caplog):
+    caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
+
+    trace_ids = []
+
+    @mlflow.trace
+    def predict_fn(question: str) -> str:
+        trace_ids.append(mlflow.get_active_trace_id())
+        # Let input validation pass so the evaluation row is the one that fails.
+        if len(trace_ids) > 1:
+            raise ValueError("predict exploded")
+        return f"answer: {question}"
+
+    with mock.patch(
+        "mlflow.tracing.client.TracingClient.get_trace",
+        side_effect=MlflowException("The request result is too large to return."),
+    ) as mock_get_trace:
+        mlflow.genai.evaluate(
+            predict_fn=predict_fn,
+            data=[{"inputs": {"question": "What is MLflow?"}}],
+            scorers=[has_trace],
+        )
+
+    assert len(trace_ids) == 2
+    trace_id = trace_ids[-1]
+    mock_get_trace.assert_called_once_with(trace_id)
+    assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
+    assert "The request result is too large to return." in caplog.text
+    assert "predict exploded" in caplog.text
+
+
+@pytest.mark.parametrize("trace_read_fails", [False, True], ids=["untagged", "read_fails"])
+def test_evaluate_does_not_score_dataset_trace_when_predict_fn_trace_is_missing(
+    server_config, trace_read_fails
+):
+    @mlflow.trace
+    def dataset_agent(question: str) -> str:
+        return "old answer"
+
+    dataset_agent("What is MLflow?")
+    dataset_trace = mlflow.get_trace(mlflow.get_last_active_trace_id(), flush=True)
+
+    @mlflow.trace
+    def agent(question: str) -> str:
+        return f"answer: {question}"
+
+    def predict_fn(question: str) -> str:
+        if trace_read_fails:
+            return agent(question)
+        # The pool thread lacks the evaluation context, so the agent's trace isn't tagged.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="untagged-agent") as executor:
+            return executor.submit(agent, question).result()
+
+    scored_traces = []
+
+    @scorer
+    def record_trace(trace):
+        scored_traces.append(trace)
+        return True
+
+    read_error = MlflowException("The request result is too large to return.")
+    with (
+        mock.patch("mlflow.tracing.client.TracingClient.get_trace", side_effect=read_error)
+        if trace_read_fails
+        else contextlib.nullcontext()
+    ):
+        mlflow.genai.evaluate(
+            predict_fn=predict_fn,
+            data=[{"inputs": {"question": "What is MLflow?"}, "trace": dataset_trace}],
+            scorers=[record_trace],
+        )
+
+    assert scored_traces == [None]
+    assert mlflow.get_trace(dataset_trace.info.trace_id).info.assessments == []
 
 
 def test_evaluate_keeps_untagged_run_traces_when_eval_request_id_is_missing(server_config):
@@ -2483,6 +2590,126 @@ def test_backpressure_limits_in_flight_items(monkeypatch):
     # The semaphore bounds in-flight items. Without backpressure all
     # num_items would pile up.
     assert observed_max == buffer
+
+
+def test_evaluate_logs_assessment_logging_error_count(caplog):
+    caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
+
+    def fail_for_q0(*, trace, **kwargs):
+        if json.loads(trace.data.request) == {"q": "q0"}:
+            raise MlflowException("boom")
+        return _log_assessments(trace=trace, **kwargs)
+
+    data = [{"inputs": {"q": f"q{i}"}, "outputs": f"a{i}"} for i in range(3)]
+    with mock.patch(
+        "mlflow.genai.evaluation.harness._log_assessments", side_effect=fail_for_q0
+    ) as mock_log:
+        result = mlflow.genai.evaluate(data=data, scorers=[always_pass])
+
+    assert mock_log.call_count == 3
+    assert result.metrics == {"always_pass/mean": 1.0, "assessment_logging_error_count": 1}
+    assert mlflow.get_run(result.run_id).data.metrics["assessment_logging_error_count"] == 1
+    assert result.passed
+    assert "Assessments were not logged to MLflow for 1 of 3 rows" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "failing_call",
+    [
+        "mlflow.genai.evaluation.harness._log_assessments",
+        "mlflow.tracing.client.TracingClient.get_trace",
+    ],
+)
+def test_evaluate_does_not_count_predict_errors_as_assessment_logging_errors(failing_call):
+    def predict_fn(q):
+        if q == "boom":
+            raise ValueError("predict exploded")
+        return q
+
+    data = [
+        {"inputs": {"q": "hello"}},
+        {"inputs": {"q": "boom"}, "expectations": {"expected": "BOOM"}},
+    ]
+    with mock.patch(failing_call, side_effect=MlflowException("boom")) as mock_failing_call:
+        result = mlflow.genai.evaluate(data=data, scorers=[always_pass], predict_fn=predict_fn)
+
+    assert mock_failing_call.call_count == 2
+    assert result.metrics == {
+        "always_pass/mean": 1.0,
+        "predict_error_count": 1,
+        "assessment_logging_error_count": 1,
+    }
+
+
+def test_evaluate_counts_a_session_with_unlogged_scores_as_one_row():
+    traces = [_create_trace_with_session(q, s) for s in ["s1", "s2"] for q in ["q1", "q2"]]
+    with mock.patch(
+        "mlflow.genai.evaluation.harness._log_assessments", side_effect=MlflowException("boom")
+    ) as mock_log:
+        result = mlflow.genai.evaluate(data=traces, scorers=[WorkingSessionScorer()])
+
+    assert mock_log.call_count == 6
+    assert result.metrics["assessment_logging_error_count"] == 2
+
+
+def test_evaluate_skips_scorers_on_rows_where_predict_fn_raised():
+    scored = []
+
+    def predict_fn(q):
+        if q == "boom":
+            raise ValueError("predict exploded")
+        return q.upper()
+
+    @scorer
+    def ok(outputs):
+        scored.append(("ok", outputs))
+        return outputs in ("HELLO", "WORLD")
+
+    @scorer
+    def ignores_outputs(inputs):
+        scored.append(("ignores_outputs", inputs["q"]))
+        return True
+
+    data = [
+        {"inputs": {"q": "hello"}},
+        {"inputs": {"q": "boom"}, "expectations": {"expected": "BOOM"}},
+        {"inputs": {"q": "world"}},
+    ]
+    with mock.patch("mlflow.genai.evaluation.harness.emit_metric_usage_event") as mock_emit:
+        result = mlflow.genai.evaluate(
+            data=data, scorers=[ok, ignores_outputs], predict_fn=predict_fn
+        )
+
+    assert mock_emit.call_args.args[1] == 3
+    assert mock_emit.call_args.kwargs["scored_trace_count"] == 2
+    assert sorted(scored) == [
+        ("ignores_outputs", "hello"),
+        ("ignores_outputs", "world"),
+        ("ok", "HELLO"),
+        ("ok", "WORLD"),
+    ]
+    assert result.metrics == {"ok/mean": 1.0, "ignores_outputs/mean": 1.0, "predict_error_count": 1}
+    assert mlflow.get_run(result.run_id).data.metrics["predict_error_count"] == 1
+    assert not result.passed
+    assert result.reason == "predict_fn raised for 1 row(s), which were not scored"
+
+    traces = mlflow.search_traces(run_id=result.run_id, return_type="list")
+    failed = next(t for t in traces if json.loads(t.data.request) == {"q": "boom"})
+    assert failed.info.state == "ERROR"
+    assert [(a.name, a.value) for a in failed.info.assessments] == [("expected", "BOOM")]
+
+
+def test_evaluate_scores_rows_where_predict_fn_returned_none():
+    @scorer
+    def is_none(outputs):
+        return outputs is None
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "hello"}}], scorers=[is_none], predict_fn=lambda q: None
+    )
+
+    assert result.metrics == {"is_none/mean": 1.0}
+    assert result.passed, result.reason
 
 
 def test_evaluate_logs_scorer_failure_summary():

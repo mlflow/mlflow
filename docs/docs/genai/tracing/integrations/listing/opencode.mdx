@@ -31,7 +31,7 @@ OpenCode tracing is configured using the `@mlflow/opencode` plugin and environme
 - [OpenCode CLI](https://opencode.ai) installed
 - Node.js runtime (for the plugin)
 - The `@mlflow/opencode` npm package
-- An MLflow tracking server running
+- An MLflow server running
 
 ### Step 1: Install the Plugin
 
@@ -92,11 +92,11 @@ Traces will be automatically created when your OpenCode session becomes idle (af
 
 The plugin is configured entirely via environment variables:
 
-| Environment Variable    | Required | Description                                                |
-| ----------------------- | -------- | ---------------------------------------------------------- |
-| `MLFLOW_TRACKING_URI`   | Yes      | MLflow tracking server URI (e.g., `http://localhost:5000`) |
-| `MLFLOW_EXPERIMENT_ID`  | Yes      | Experiment ID to log traces to                             |
-| `MLFLOW_OPENCODE_DEBUG` | No       | Set to `true` to enable debug logging to stderr            |
+| Environment Variable    | Required | Description                                       |
+| ----------------------- | -------- | ------------------------------------------------- |
+| `MLFLOW_TRACKING_URI`   | Yes      | MLflow server URI (e.g., `http://localhost:5000`) |
+| `MLFLOW_EXPERIMENT_ID`  | Yes      | Experiment ID to log traces to                    |
+| `MLFLOW_OPENCODE_DEBUG` | No       | Set to `true` to enable debug logging to stderr   |
 
 ### Configuration Examples
 

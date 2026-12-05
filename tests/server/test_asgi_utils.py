@@ -1,7 +1,23 @@
 import pytest
 from starlette.requests import Request
 
-from mlflow.server.asgi_utils import get_server_base_url, get_server_self_url
+from mlflow.server.asgi_utils import get_route_path, get_server_base_url, get_server_self_url
+
+
+@pytest.mark.parametrize(
+    ("path", "root_path", "expected"),
+    [
+        ("/gateway/x", "", "/gateway/x"),
+        ("/proxy/gateway/x", "/proxy", "/gateway/x"),
+        ("/proxy//gateway/x", "/proxy/", "/gateway/x"),
+        ("/proxy/gateway/x", "/proxy/", "/proxy/gateway/x"),
+        ("/proxy2/gateway/x", "/proxy", "/proxy2/gateway/x"),
+        ("/gateway/x", "/proxy", "/gateway/x"),
+        ("/proxy", "/proxy", "/proxy"),
+    ],
+)
+def test_get_route_path(path, root_path, expected):
+    assert get_route_path({"path": path, "root_path": root_path}) == expected
 
 
 def _request(server, host_header=b"10.attacker.example:8080"):
