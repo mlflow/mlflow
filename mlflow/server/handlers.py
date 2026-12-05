@@ -134,6 +134,7 @@ from mlflow.genai.scorers.scorer_utils import (
     custom_scorer_execution_blocked,
     custom_scorer_without_source_error_message,
     find_custom_scorer_without_source,
+    get_episodic_trace_ids,
 )
 from mlflow.genai.skill_content.archive import MAX_ARCHIVE_ENTRIES, get_max_decompressed_size
 from mlflow.metrics.genai.model_utils import _parse_model_uri as _parse_llm_model_uri
@@ -5828,6 +5829,19 @@ def _validate_trace_ids_in_experiment(
     return trace_infos
 
 
+def _validate_episodic_trace_ids_in_experiment(
+    tracking_store: AbstractTrackingStore, serialized_scorer: str, experiment_id: str
+) -> None:
+    """
+    Reject a scorer whose MemAlign episodic memory references a trace that exists in an
+    experiment other than ``experiment_id``. The job that runs the scorer fetches these traces
+    from the backend store without any permission check, so they need the same binding to the
+    authorized experiment as the request's ``trace_ids``.
+    """
+    if trace_ids := get_episodic_trace_ids(json.loads(serialized_scorer)):
+        _validate_trace_ids_in_experiment(tracking_store, trace_ids, experiment_id)
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _invoke_issue_detection_handler():
@@ -6631,6 +6645,7 @@ def _invoke_genai_evaluate_handler():
     # resolved from the store) before a run is created.
     for serialized_scorer in serialized_scorers:
         _validate_serialized_scorer_payload(serialized_scorer)
+        _validate_episodic_trace_ids_in_experiment(tracking_store, serialized_scorer, experiment_id)
 
     # Create the run upfront so we can return run_id immediately, so the run
     # shows up on /evaluation-runs even before the job has produced artifacts.
@@ -8695,6 +8710,7 @@ def _invoke_scorer_handler():
         serialized_scorer = registered_scorer._serialized_scorer
         scorer_version = registered_scorer.scorer_version
         _validate_serialized_scorer_payload(serialized_scorer)
+    _validate_episodic_trace_ids_in_experiment(tracking_store, serialized_scorer, experiment_id)
 
     scorer = Scorer.model_validate_json(serialized_scorer)
 

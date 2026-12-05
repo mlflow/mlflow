@@ -17,15 +17,18 @@ from mlflow.genai.prompts import load_prompt
 from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.scorers.builtin_scorers import _get_builtin_scorer_class
 from mlflow.genai.scorers.registry import get_scorer
+from mlflow.genai.scorers.scorer_utils import get_episodic_trace_ids
 from mlflow.protos.prompt_optimization_pb2 import (
     OPTIMIZER_TYPE_GEPA,
     OPTIMIZER_TYPE_METAPROMPT,
     OPTIMIZER_TYPE_UNSPECIFIED,
 )
 from mlflow.protos.prompt_optimization_pb2 import OptimizerType as ProtoOptimizerType
+from mlflow.server.handlers import _validate_trace_ids_in_experiment
 from mlflow.server.jobs import job
 from mlflow.telemetry.events import OptimizePromptsJobEvent
 from mlflow.telemetry.track import record_usage_event
+from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
@@ -228,6 +231,10 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
         serialized = scorer.model_dump()
         _validate_third_party_scorer_data(serialized)
         _validate_judge_inference_params(serialized)
+        # A MemAlign judge reads its episodic memory traces from the backend store, so they are
+        # bound to the job's experiment like the traces the scorer invoke handler accepts.
+        if trace_ids := get_episodic_trace_ids(serialized):
+            _validate_trace_ids_in_experiment(_get_store(), trace_ids, experiment_id)
         scorers.append(scorer)
 
     return scorers

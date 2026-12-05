@@ -194,6 +194,36 @@ def test_load_scorers_rejects_registered_third_party_destination_kwargs():
     get_scorer.assert_called_once_with(name="coherence", experiment_id="exp-123")
 
 
+def test_load_scorers_rejects_registered_memalign_judge_with_foreign_episodic_traces():
+    trace_ids = {}
+    experiment_ids = {}
+    for name in ["own", "foreign"]:
+        experiment_ids[name] = mlflow.set_experiment(
+            f"test_load_scorers_episodic_{name}"
+        ).experiment_id
+        with mlflow.start_span(name=name) as span:
+            span.set_outputs("x")
+        trace_ids[name] = span.trace_id
+
+    def load(episodic_trace_ids):
+        registered = mock.Mock(**{
+            "model_dump.return_value": {
+                "name": "judge",
+                "memory_augmented_judge_data": {
+                    "base_judge": {"name": "judge"},
+                    "episodic_trace_ids": episodic_trace_ids,
+                },
+            }
+        })
+        with mock.patch("mlflow.genai.optimize.job.get_scorer", return_value=registered):
+            return _load_scorers(["judge"], experiment_ids["own"])
+
+    assert len(load([])) == 1
+    assert len(load([trace_ids["own"]])) == 1
+    with pytest.raises(MlflowException, match="Not all requested traces could be accessed"):
+        load([trace_ids["own"], trace_ids["foreign"]])
+
+
 def test_build_predict_fn_success():
     mock_prompt = mock.MagicMock()
     mock_prompt.model_config = {"provider": "openai", "model_name": "gpt-4o"}
