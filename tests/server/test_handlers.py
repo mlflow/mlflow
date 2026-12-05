@@ -8191,6 +8191,24 @@ def test_delete_artifact_mlflow_artifacts_rejects_artifact_root(
     get_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces/", "Workspaces", "workspaces/team-a"])
+def test_delete_artifact_mlflow_artifacts_rejects_workspaces_dir_without_workspaces(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    with (
+        app.test_request_context(method="DELETE"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
 @pytest.mark.parametrize("path", [".", "./", "workspaces/team-a", "./workspaces/team-a/."])
 def test_delete_artifact_mlflow_artifacts_rejects_workspace_root(
     enable_serve_artifacts, monkeypatch, path

@@ -4261,9 +4261,10 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     artifact_path = validate_path_is_safe(artifact_path)
     _reject_skill_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
-    # The artifact root and each workspace root hold Skill uploads, which must not be deleted.
+    # The artifact root, the shared `workspaces` directory and each workspace root hold Skill
+    # uploads, which must not be deleted.
     segments = [segment for segment in artifact_path.split("/") if segment not in ("", ".")]
-    if not segments or (len(segments) == 2 and segments[0].lower() == "workspaces"):
+    if not segments or (len(segments) <= 2 and segments[0].lower() == "workspaces"):
         raise MlflowException.invalid_parameter_value(
             "Cannot delete the artifact root or a workspace root."
         )
