@@ -35,7 +35,13 @@ export interface NotifyPayload {
  */
 export interface RolloutLine {
   timestamp: string;
-  type: 'session_meta' | 'response_item' | 'event_msg' | 'turn_context' | 'compacted';
+  type:
+    | 'session_meta'
+    | 'response_item'
+    | 'event_msg'
+    | 'turn_context'
+    | 'compacted'
+    | 'token_usage_record';
   payload: SessionMetaPayload | ResponseItemPayload | EventMsgPayload | Record<string, unknown>;
 }
 
@@ -79,6 +85,7 @@ export interface TokenUsage {
   output_tokens: number;
   total_tokens: number;
   cached_input_tokens?: number;
+  cache_write_input_tokens?: number;
   reasoning_output_tokens?: number;
 }
 

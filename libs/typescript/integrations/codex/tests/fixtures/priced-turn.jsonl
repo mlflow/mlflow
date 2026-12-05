@@ -1,0 +1,13 @@
+{"timestamp":"2026-04-05T10:00:00Z","type":"session_meta","payload":{"id":"priced-thread","model":"priced-model"}}
+{"timestamp":"2026-04-05T10:00:00Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-04-05T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"list files"}]}}
+{"timestamp":"2026-04-05T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"one","arguments":"{\"cmd\":\"pwd\"}"}}
+{"timestamp":"2026-04-05T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"two","arguments":"{\"cmd\":\"ls\"}"}}
+{"timestamp":"2026-04-05T10:00:01Z","type":"token_usage_record","payload":{"response_id":"r1","usage":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100,"cached_input_tokens":400}}}
+{"timestamp":"2026-04-05T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"/tmp"}}
+{"timestamp":"2026-04-05T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"two","output":"a.py"}}
+{"timestamp":"2026-04-05T10:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100},"total_token_usage":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100}}}}
+{"timestamp":"2026-04-05T10:00:02Z","type":"token_usage_record","payload":{"response_id":"r1","usage":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100,"cached_input_tokens":400}}}
+{"timestamp":"2026-04-05T10:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"One file: a.py"}]}}
+{"timestamp":"2026-04-05T10:00:03Z","type":"token_usage_record","payload":{"response_id":"r2","usage":{"input_tokens":2000,"output_tokens":300,"total_tokens":2300,"cached_input_tokens":800,"cache_write_input_tokens":100}}}
+{"timestamp":"2026-04-05T10:00:04Z","type":"event_msg","payload":{"type":"task_complete"}}
