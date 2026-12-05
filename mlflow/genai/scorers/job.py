@@ -252,6 +252,9 @@ def invoke_scorer_job(
         if internal_token := _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
             os.environ["MLFLOW_TRACKING_PASSWORD"] = internal_token
 
+    # Jobs queued before the submit handler ran the current checks are re-enqueued as stored,
+    # so the payload is checked again before it is deserialized.
+    _validate_scorer_destination_options(json.loads(serialized_scorer), show_value=False)
     # Deserialize scorer. Reconstructing a custom scorer executes its code, which is permitted
     # only in the executor (never in the tracking server process).
     with _job_executor_scorer_context():

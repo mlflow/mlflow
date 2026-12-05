@@ -46,11 +46,12 @@ def load_guardrails(
                 )
             )
         except UnsupportedGuardrailScorerError:
-            # A custom-scorer guardrail can never run in the server, so this is a lasting
-            # configuration error rather than a transient load failure. Fail the request instead
-            # of skipping, so the endpoint does not keep serving traffic without the guardrail.
+            # A guardrail whose scorer is a custom scorer, or sets where its LLM requests go, can
+            # never run in the server, so this is a lasting configuration error rather than a
+            # transient load failure. Fail the request instead of skipping, so the endpoint does
+            # not keep serving traffic without the guardrail.
             _logger.error(
-                "Guardrail %s on endpoint %s uses an unsupported custom scorer; failing request",
+                "Guardrail %s on endpoint %s uses an unsupported scorer; failing request",
                 config.guardrail_id,
                 endpoint_config.endpoint_id,
             )

@@ -137,6 +137,7 @@ from mlflow.protos.service_pb2 import (
     CalculateTraceFilterCorrelation,
     CreateExperiment,
     CreateGatewayEndpoint,
+    CreateGatewayModelDefinition,
     CreateGatewaySecret,
     CreatePresignedUploadUrl,
     DeleteScorer,
@@ -164,6 +165,7 @@ from mlflow.protos.service_pb2 import (
     StartTraceV3,
     TraceLocation,
     TraceTag,
+    UpdateGatewayModelDefinition,
     UpdateGatewaySecret,
 )
 from mlflow.protos.service_pb2 import (
@@ -197,6 +199,7 @@ from mlflow.server.handlers import (
     _create_artifact_file_response,
     _create_dataset_handler,
     _create_experiment,
+    _create_gateway_model_definition,
     _create_gateway_secret,
     _create_issue,
     _create_model_version,
@@ -276,6 +279,7 @@ from mlflow.server.handlers import (
     _set_trace_tag_v3,
     _start_trace_v3,
     _transition_stage,
+    _update_gateway_model_definition,
     _update_gateway_secret,
     _update_issue,
     _update_model_version,
@@ -8667,6 +8671,78 @@ def test_create_prompt_optimization_job_invalid_optimizer_config_json(mock_track
         assert "Invalid JSON in optimizer_config_json" in json_response["message"]
 
 
+def test_create_prompt_optimization_job_rejects_url_reflection_model(mock_tracking_store):
+    with (
+        app.test_request_context(
+            method="POST",
+            json={
+                "experiment_id": "exp-123",
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": {
+                    "optimizer_type": 1,
+                    "dataset_id": "dataset-123",
+                    "scorers": ["Correctness"],
+                    "optimizer_config_json": json.dumps({
+                        "reflection_model": "oobabooga:/https://host/path"
+                    }),
+                },
+            },
+        ),
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+    ):
+        response = _create_prompt_optimization_job()
+
+    assert response.status_code == 400
+    json_response = json.loads(response.get_data())
+    assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "'reflection_model' must be a model name, not a URL" in json_response["message"]
+    assert "gateway:/<name>" in json_response["message"]
+    mock_tracking_store.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("optimizer_config", "match"),
+    [
+        (
+            {"gepa_kwargs": {"mlflow_tracking_uri": "http://h/"}},
+            "optimizer_config.gepa_kwargs must not contain 'mlflow_tracking_uri'",
+        ),
+        (
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://h/"}}},
+            "optimizer_config.gepa_kwargs must not contain 'api_base'",
+        ),
+    ],
+)
+def test_create_prompt_optimization_job_rejects_destination_options(
+    mock_tracking_store, optimizer_config, match
+):
+    with (
+        app.test_request_context(
+            method="POST",
+            json={
+                "experiment_id": "exp-123",
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": {
+                    "optimizer_type": 1,
+                    "dataset_id": "dataset-123",
+                    "scorers": ["Correctness"],
+                    "optimizer_config_json": json.dumps(
+                        {"reflection_model": "openai:/gpt-4o"} | optimizer_config
+                    ),
+                },
+            },
+        ),
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+    ):
+        response = _create_prompt_optimization_job()
+
+    assert response.status_code == 400
+    assert match in json.loads(response.get_data())["message"]
+    mock_tracking_store.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
 def test_create_prompt_optimization_job_missing_experiment_id(mock_tracking_store):
     with app.test_request_context(
         method="POST",
@@ -14114,6 +14190,40 @@ def test_gateway_secret_handlers_skip_api_base_validation_when_unset(
 
     assert response.status_code == 200
     mock_getaddrinfo.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("handler", "request_message"),
+    [
+        (
+            _create_gateway_model_definition,
+            CreateGatewayModelDefinition(
+                name="m",
+                secret_id="s-123",
+                provider="oobabooga",
+                model_name="http://127.0.0.1:9999/internal",
+            ),
+        ),
+        (
+            _update_gateway_model_definition,
+            UpdateGatewayModelDefinition(
+                model_definition_id="d-123", model_name="https://169.254.169.254/latest"
+            ),
+        ),
+    ],
+)
+def test_gateway_model_definition_handlers_reject_url_model_name(
+    mock_get_request_message, mock_tracking_store, handler, request_message
+):
+    mock_get_request_message.return_value = request_message
+    response = handler()
+
+    assert response.status_code == 400
+    message = json.loads(response.get_data())["message"]
+    assert "model_name must be a model name, not a URL" in message
+    assert "'api_base' of a gateway secret" in message
+    mock_tracking_store.create_gateway_model_definition.assert_not_called()
+    mock_tracking_store.update_gateway_model_definition.assert_not_called()
 
 
 def test_create_gateway_secret_rejects_api_base_in_secret_value(
