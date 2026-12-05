@@ -1,5 +1,9 @@
 import { ATTRIBUTE_COLUMN_LABELS, COLUMN_TYPES } from '../../../constants';
-import type { RunsChartsLineCardConfig, SerializedRunsChartsCardConfigCard } from '../../runs-charts/runs-charts.types';
+import type {
+  RunsChartsImageCardConfig,
+  RunsChartsLineCardConfig,
+  SerializedRunsChartsCardConfigCard,
+} from '../../runs-charts/runs-charts.types';
 import { makeCanonicalSortKey } from '../utils/experimentPage.common-utils';
 import type { ChartSectionConfig } from '@mlflow/mlflow/src/experiment-tracking/types';
 import type { RunsGroupByConfig } from '../utils/experimentPage.group-row-utils';
@@ -25,6 +29,7 @@ export const EXPERIMENT_PAGE_UI_STATE_FIELDS = [
   'useGroupedValuesInCharts',
   'hideEmptyCharts',
   'globalLineChartConfig',
+  'globalImageChartConfig',
   'chartsSearchFilter',
 ];
 
@@ -66,6 +71,8 @@ export type RunsChartsGlobalLineChartConfig = Partial<
   Pick<RunsChartsLineCardConfig, 'selectedXAxisMetricKey' | 'xAxisKey' | 'lineSmoothness'>
 >;
 
+export type RunsChartsGlobalImageChartConfig = Partial<Pick<RunsChartsImageCardConfig, 'showRunParams'>>;
+
 /**
  * An interface describing serializable, persistable configuration for charts displaying
  * experiment run data: metrics, parameters etc. Used in experiment page's runs compare view and
@@ -95,6 +102,11 @@ export interface ExperimentRunsChartsUIConfiguration {
    * Global line chart settings that are applied to all line charts
    */
   globalLineChartConfig?: RunsChartsGlobalLineChartConfig;
+
+  /**
+   * Global image chart settings that are applied to all image charts that don't have their own
+   */
+  globalImageChartConfig?: RunsChartsGlobalImageChartConfig;
 
   /**
    * Regex string used to filter visible charts
