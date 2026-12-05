@@ -449,6 +449,40 @@ describe('searchTreeBySpanId', () => {
 });
 
 describe('getMatchesFromSpan', () => {
+  it('preserves section order, key highlights and value occurrences', () => {
+    const span: ModelTraceSpanNode = {
+      key: 'root',
+      title: 'root',
+      start: 0,
+      end: 1,
+      assessments: [],
+      traceId: 'trace',
+      inputs: { needle: 'needle needle' },
+      outputs: ['needle'],
+      events: [{ name: 'event', time_unix_nano: 0, attributes: { needle: ['needle', 'needle'] } }],
+      links: [{ trace_id: 'other', span_id: 'linked', attributes: { needle: { needle: 'needle' } } }],
+    };
+    expect(
+      getMatchesFromSpan(span, 'needle').map(({ section, key, isKeyMatch, matchIndex }) => [
+        section,
+        key,
+        isKeyMatch,
+        matchIndex,
+      ]),
+    ).toEqual([
+      ['inputs', 'needle', true, 0],
+      ['inputs', 'needle', false, 0],
+      ['inputs', 'needle', false, 1],
+      ['outputs', '', false, 0],
+      ['events', 'event-0-needle', true, 0],
+      ['events', 'event-0-needle', false, 0],
+      ['events', 'event-0-needle', false, 1],
+      ['links', 'link-0-needle', true, 0],
+      ['links', 'link-0-needle', false, 0],
+      ['links', 'link-0-needle', false, 1],
+    ]);
+  });
+
   it('should not crash if a span has any undefined fields', () => {
     const spanNode: ModelTraceSpanNode = {
       key: 'test',
@@ -457,6 +491,8 @@ describe('getMatchesFromSpan', () => {
       inputs: undefined,
       outputs: undefined,
       attributes: undefined,
+      events: [{ name: 'event', time_unix_nano: 0, attributes: { value: undefined } }],
+      links: [{ trace_id: 'other', span_id: 'linked', attributes: { value: undefined } }],
       start: 0,
       end: 1,
       type: ModelSpanType.UNKNOWN,

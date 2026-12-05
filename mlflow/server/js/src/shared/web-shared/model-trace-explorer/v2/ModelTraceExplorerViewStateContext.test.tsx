@@ -22,11 +22,17 @@ const leaf = span('leaf', 'parent');
 const trace = (spans: ModelTraceSpanV2[]): ModelTrace => ({ ...MOCK_TRACE, data: { spans } });
 
 function Selection() {
-  const { selectedNode, setSelectedNode, nodeMap } = useModelTraceExplorerViewState();
+  const { selectedNode, setSelectedNode, nodeMap, activeTab, setActiveTab } = useModelTraceExplorerViewState();
   return (
     <>
       <output aria-label="selected span">{selectedNode?.key ?? 'none'}</output>
       <output aria-label="selected title">{selectedNode?.title}</output>
+      <output aria-label="active tab">{activeTab}</output>
+      {(['attributes', 'events', 'links'] as const).map((tab) => (
+        <button key={tab} onClick={() => setActiveTab(tab)}>
+          show {tab}
+        </button>
+      ))}
       {Object.entries(nodeMap).map(([id, node]) => (
         <button key={id} onClick={() => setSelectedNode(node)}>
           select {id}
@@ -36,9 +42,11 @@ function Selection() {
   );
 }
 
-const explorer = (spans: ModelTraceSpanV2[], linkedSpan = 'leaf') => (
+const explorer = (spans: ModelTraceSpanV2[], linkedSpan = 'leaf', comparisonSpans?: ModelTraceSpanV2[]) => (
   <ModelTraceExplorerViewStateProvider
     modelTrace={trace(spans)}
+    comparisonModelTrace={comparisonSpans ? trace(comparisonSpans) : undefined}
+    comparisonRole={comparisonSpans ? 'baseline' : undefined}
     selectedSpanIdOnRender={linkedSpan}
     assessmentsPaneEnabled={false}
   >
@@ -64,14 +72,43 @@ describe('trace span selection across content updates', () => {
     expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
   });
 
-  it('preserves a user selection after the deep link has been adopted', () => {
+  it('preserves the selected span and tab on refresh after the deep link has been adopted', () => {
     const { rerender } = render(explorer([root, parent]));
     rerender(explorer([root, parent, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
     fireEvent.click(screen.getByRole('button', { name: 'select parent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'show attributes' }));
     rerender(explorer([root, { ...parent, name: 'updated parent' }, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('parent');
     expect(screen.getByLabelText('selected title')).toHaveTextContent('updated parent');
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('attributes');
+    fireEvent.click(screen.getByRole('button', { name: 'select leaf' }));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('content');
+  });
+
+  it.each([
+    { tab: 'events', comparison: false },
+    { tab: 'links', comparison: false },
+    { tab: 'events', comparison: true },
+    { tab: 'links', comparison: true },
+  ] as const)('keeps $tab only while available on refresh (comparison: $comparison)', ({ tab, comparison }) => {
+    const populated = {
+      ...root,
+      events: [{ name: 'event' }],
+      links: [{ trace_id: 'other-trace', span_id: 'linked-span' }],
+    };
+    const comparisonSpans = comparison ? [populated] : undefined;
+    const { rerender } = render(explorer([populated], 'root', comparisonSpans));
+    fireEvent.click(screen.getByRole('button', { name: `show ${tab}` }));
+    rerender(explorer([{ ...populated }], 'root', comparisonSpans));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent(tab);
+
+    rerender(explorer([root], 'root', comparisonSpans));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent(
+      comparison && tab === 'events' ? 'events' : 'content',
+    );
+    rerender(explorer([root], 'root', comparison ? [root] : undefined));
+    expect(screen.getByLabelText('active tab')).toHaveTextContent('content');
   });
 
   it('does not re-adopt a linked span after it disappears and returns', () => {

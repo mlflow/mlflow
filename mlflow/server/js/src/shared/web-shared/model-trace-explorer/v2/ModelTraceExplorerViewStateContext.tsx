@@ -10,6 +10,8 @@ import type {
 import {
   buildModelTraceComparisonForest,
   getDefaultActiveTab,
+  getSpanExceptionCount,
+  hasSpanContent,
   parseModelTraceToTreeWithMultipleRoots,
 } from './ModelTraceExplorer.utils';
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
@@ -41,6 +43,7 @@ export type ModelTraceExplorerViewState = {
   setActiveView: (view: ModelTraceExplorerView) => void;
   selectedNode: ModelTraceSpanNode | undefined;
   setSelectedNode: (node: ModelTraceSpanNode | undefined) => void;
+  setSelectedNodeAndTab: (node: ModelTraceSpanNode | undefined, tab: ModelTraceExplorerTab) => void;
   activeTab: ModelTraceExplorerTab;
   setActiveTab: (tab: ModelTraceExplorerTab) => void;
   showGraph: boolean;
@@ -78,6 +81,7 @@ export const ModelTraceExplorerViewStateContext: React.Context<ModelTraceExplore
     setActiveView: () => {},
     selectedNode: undefined,
     setSelectedNode: () => {},
+    setSelectedNodeAndTab: () => {},
     activeTab: 'content',
     setActiveTab: () => {},
     showGraph: false,
@@ -198,6 +202,13 @@ export const ModelTraceExplorerViewStateProvider = ({
   const selectedNodeComparisonRole = selectedNode ? comparisonNodeRoleMap[String(selectedNode.key)] : undefined;
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
   const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(defaultActiveTab);
+  const explicitTabNodeRef = useRef<{ node: ModelTraceSpanNode | undefined } | null>(null);
+  const previousSelectedNodeRef = useRef(selectedNode);
+  const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode | undefined, tab: ModelTraceExplorerTab) => {
+    explicitTabNodeRef.current = { node };
+    setSelectedNode(node);
+    setActiveTab(tab);
+  }, []);
   const [showGraph, setShowGraph] = useState(false);
   const [showTimelineTreeGantt, setShowTimelineTreeGantt] = useState(initialShowTimelineTreeGantt);
   const adoptedSpanIdRef = useRef(selectedSpanOnRender ? selectedSpanIdOnRender : undefined);
@@ -265,11 +276,29 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
+    const previousSelectedNode = previousSelectedNodeRef.current;
+    previousSelectedNodeRef.current = selectedNode;
+    const explicitTabNode = explicitTabNodeRef.current;
+    explicitTabNodeRef.current = null;
+    // Refreshing the same span keeps its tab while the right pane can still render it.
+    const preserveTab =
+      explicitTabNode?.node === selectedNode ||
+      (selectedNode &&
+        selectedNode.key === previousSelectedNode?.key &&
+        selectedNode.traceId === previousSelectedNode?.traceId);
+    const spans = [selectedNode, selectedComparisonNode];
+    // Match the right pane: events and content include the comparison span; links do not.
+    const availableTabs = {
+      content: spans.some((node) => node && hasSpanContent(node)),
+      attributes: true,
+      events: spans.some((node) => node && ((node.events?.length ?? 0) > 0 || getSpanExceptionCount(node) > 0)),
+      links: (selectedNode?.links?.length ?? 0) > 0,
+    };
     const defaultActiveTab = getDefaultActiveTab(selectedNode);
     setActiveTab((currentTab) =>
-      currentTab === 'links' && (selectedNode?.links?.length ?? 0) > 0 ? currentTab : defaultActiveTab,
+      availableTabs[currentTab] && (preserveTab || currentTab === 'links') ? currentTab : defaultActiveTab,
     );
-  }, [selectedNode]);
+  }, [selectedNode, selectedComparisonNode]);
 
   const value = useMemo(
     () => ({
@@ -281,6 +310,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       setActiveTab,
       selectedNode,
       setSelectedNode,
+      setSelectedNodeAndTab,
       showGraph,
       setShowGraph,
       showTimelineTreeGantt,
@@ -312,6 +342,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       activeTab,
       rootNode,
       selectedNode,
+      setSelectedNodeAndTab,
       showGraph,
       showTimelineTreeGantt,
       setShowTimelineTreeGantt,

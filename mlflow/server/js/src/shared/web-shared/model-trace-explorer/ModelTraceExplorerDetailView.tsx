@@ -1,6 +1,6 @@
 import { Global } from '@emotion/react';
-import { clamp, values, isString } from 'lodash';
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { clamp, isString } from 'lodash';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { useResizeObserver } from '@databricks/web-shared/hooks';
@@ -12,15 +12,11 @@ import ModelTraceExplorerResizablePane from './ModelTraceExplorerResizablePane';
 import ModelTraceExplorerSearchBox from './ModelTraceExplorerSearchBox';
 import { useModelTraceExplorerViewState } from './ModelTraceExplorerViewStateContext';
 import { useModelTraceSearch } from './hooks/useModelTraceSearch';
+import { useModelTraceExpansion } from './hooks/useModelTraceExpansion';
 import { ModelTraceExplorerRightPaneTabs, RIGHT_PANE_MIN_WIDTH } from './right-pane/ModelTraceExplorerRightPaneTabs';
 import { TimelineTree } from './timeline-tree/TimelineTree';
 import { getModelTraceTimelineRange } from './ModelTraceExplorer.utils';
-import {
-  DEFAULT_EXPAND_DEPTH,
-  getMaxModelTraceSpanNodeDepth,
-  getTimelineTreeNodesMap,
-  SPAN_INDENT_WIDTH,
-} from './timeline-tree/TimelineTree.utils';
+import { getMaxModelTraceSpanNodeDepth, SPAN_INDENT_WIDTH } from './timeline-tree/TimelineTree.utils';
 import { DEFAULT_WORKFLOW_LAYOUT_CONFIG, EXPANDED_WORKFLOW_LAYOUT_CONFIG } from './graph-view/GraphView.types';
 import { computeWorkflowPathToRoot } from './graph-view/GraphView.utils';
 import { computeWorkflowLayout } from './graph-view/GraphView.workflow';
@@ -261,6 +257,11 @@ export const ModelTraceExplorerDetailView = ({
     [selectedWorkflowNode, sortedSpans, handleNavigateSpan, setSelectedNode],
   );
 
+  const setSearchSelectedNode = useCallback(
+    (node: ModelTraceSpanNode) => setSelectedNodeAndTab(node, activeTab),
+    [setSelectedNodeAndTab, activeTab],
+  );
+
   const {
     matchData,
     searchFilter,
@@ -273,7 +274,7 @@ export const ModelTraceExplorerDetailView = ({
   } = useModelTraceSearch({
     treeNodes: topLevelNodes,
     selectedNode,
-    setSelectedNode,
+    setSelectedNode: setSearchSelectedNode,
     setSelectedNodeAndTab,
     setExpandedKeys,
     modelTraceInfo,
@@ -286,10 +287,7 @@ export const ModelTraceExplorerDetailView = ({
     }
   };
 
-  useLayoutEffect(() => {
-    const list = values(getTimelineTreeNodesMap(filteredTreeNodes, DEFAULT_EXPAND_DEPTH)).map((node) => node.key);
-    setExpandedKeys(new Set(list));
-  }, [filteredTreeNodes, setExpandedKeys]);
+  useModelTraceExpansion(filteredTreeNodes, topLevelNodes[0]?.traceId, searchFilter, spanFilterState, setExpandedKeys);
 
   const leftPaneMinWidth = useMemo(() => {
     const minWidthForSpans =
