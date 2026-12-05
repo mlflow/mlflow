@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { escapeRegExp } from 'lodash';
 import { useIntl, type IntlShape } from 'react-intl';
 import {
   FilterOp,
@@ -339,6 +340,24 @@ const compileSpanTextClause = (field: string, operator: FilterOp, value: string)
 };
 
 /**
+ * The Source column shows only the last `/` segment, so equality operators match that segment as
+ * well as the full source name. A value containing `/` can only be the full name. Servers without
+ * regex support retain exact comparisons.
+ */
+const compileSourceClause = (operator: FilterOp, value: string, sourceRegexSupported: boolean): string => {
+  const field = 'request_metadata."mlflow.source.name"';
+  if (sourceRegexSupported && !value.includes('/')) {
+    const escaped = escapeFilterValue(escapeRegExp(value));
+    if (operator === FilterOp.EQUALS) return `${field} RLIKE '(^|/)${escaped}$'`;
+    if (operator === FilterOp.NOT_EQUALS) {
+      // The search grammar has no `NOT RLIKE` or `OR`, so negate both forms inside one supported regex.
+      return `${field} RLIKE '^(?!(?:.*/)?${escaped}$).*'`;
+    }
+  }
+  return compileContainsAwareClause(field, operator, value);
+};
+
+/**
  * The `tags.<key>` field reference, backticked only when the key contains a `.` or a space (matching
  * the shared `createMlflowSearchFilter` tag clause), so dotted/spaced keys survive.
  */
@@ -386,6 +405,7 @@ const compileClause = (
   clause: FilterClause,
   enhanced: boolean,
   numericAssessmentKeys: ReadonlySet<string>,
+  sourceRegexSupported: boolean,
 ): string | undefined => {
   if (!isClauseComplete(clause)) {
     return undefined;
@@ -419,7 +439,7 @@ const compileClause = (
     case 'run_name':
       return `attributes.run_id = '${v}'`;
     case 'source':
-      return compileContainsAwareClause('request_metadata."mlflow.source.name"', operator, value);
+      return compileSourceClause(operator, value, sourceRegexSupported);
     case 'input':
       return `span.content ILIKE '%${v}%'`;
     case 'output':
@@ -476,10 +496,11 @@ export const compileFilterModel = (
    * compare as numbers with the new evaluation runs UI.
    */
   numericAssessmentKeys: ReadonlySet<string> = NO_NUMERIC_ASSESSMENT_KEYS,
+  sourceRegexSupported = false,
 ): string[] => {
   const enhanced = shouldEnableNewEvalRunsUi();
   return model
-    .map((clause) => compileClause(clause, enhanced, numericAssessmentKeys))
+    .map((clause) => compileClause(clause, enhanced, numericAssessmentKeys, sourceRegexSupported))
     .filter((clause): clause is string => clause !== undefined);
 };
 
