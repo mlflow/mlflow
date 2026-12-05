@@ -14,3 +14,9 @@ export const getEvaluationDatasetId = (source: string | null | undefined): strin
     ? parsedSource.dataset_id || undefined
     : undefined;
 };
+
+/** Prefer the first MLflow-stored evaluation dataset, falling back to the first logged input. */
+export const getDisplayedEvalRunDatasetInput = <T extends { dataset?: { source?: string | null } | null }>(
+  datasetInputs: T[] | null | undefined,
+): T | undefined =>
+  datasetInputs?.find(({ dataset }) => getEvaluationDatasetId(dataset?.source) !== undefined) ?? datasetInputs?.[0];

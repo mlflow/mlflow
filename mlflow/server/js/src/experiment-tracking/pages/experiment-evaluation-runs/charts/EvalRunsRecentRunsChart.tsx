@@ -21,6 +21,7 @@ import { defineMessage, FormattedMessage, useIntl } from 'react-intl';
 import { Bar, BarChart, Cell, Legend, ReferenceArea, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import type { NumberDomain } from 'recharts';
 import { getDefaultChartMetricKeys } from './getDefaultChartMetricKeys';
+import { getDisplayedEvalRunDatasetInput } from '../../eval-run-details/datasetLineage';
 import { EvalRunsMetricTimelineChart, type EvalRunsMetricTimelinePoint } from './EvalRunsMetricTimelineChart';
 import type { RunEntity } from '../../../types';
 import { RUNS_COLOR_PALETTE } from '../../../../common/color-palette';
@@ -74,7 +75,8 @@ export const formatEvalRunsXAxisTick = (name: string, chartWidth: number, catego
   return name.length > characterLimit ? `${name.slice(0, characterLimit - 1)}…` : name;
 };
 
-const getDatasetName = (run: RunEntity): string | undefined => run.inputs?.datasetInputs?.[0]?.dataset?.name;
+const getDatasetName = (run: RunEntity): string | undefined =>
+  getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset?.name;
 
 // Shared by the bar tooltip and its accessible bar label so the no-value state is consistent.
 const NO_VALUE_MESSAGE = defineMessage({
