@@ -719,7 +719,9 @@ describe('RunEvaluationButton', () => {
       expect(mockInvokeMutate).not.toHaveBeenCalled();
 
       await user.click(getJudgeCheckboxByName('Broken Judge'));
-      expect(screen.queryByText('Instructions are required for instructions-based LLM scorers')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Instructions are required for instructions-based LLM scorers'),
+      ).not.toBeInTheDocument();
     });
   });
 });
