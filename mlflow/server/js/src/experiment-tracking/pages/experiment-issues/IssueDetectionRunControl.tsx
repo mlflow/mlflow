@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DropdownMenu, SparkleIcon, SplitButton, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
+import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import { getLocalStorageItem, setLocalStorageItem } from '../../../shared/web-shared/hooks/useLocalStorage';
 import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import Utils from '../../../common/utils/Utils';
@@ -24,24 +25,33 @@ export const IssueDetectionRunControl = ({
   const workspace = useActiveWorkspace();
   const history = useIssueDetectionRunHistory(experimentId);
   const storageKey = `mlflow.issueDetection.historyViewedAt.${workspace ?? ''}.${experimentId}`;
-  const [lastViewedAt, setLastViewedAt] = useState(() => getLocalStorageItem(storageKey, 1, true, Date.now()));
+  const client = useQueryClient();
+  const viewedKey = ['ISSUE_DETECTION_HISTORY_VIEWED', workspace, experimentId];
+  const readViewedAt = () => {
+    const saved = getLocalStorageItem(storageKey, 1, true, Date.now());
+    return Number.isSafeInteger(saved) && saved > 0 ? saved : Date.now();
+  };
+  const { data: lastViewedAt = Date.now() } = useQuery({
+    queryKey: viewedKey,
+    queryFn: readViewedAt,
+    initialData: readViewedAt,
+    enabled: false,
+    staleTime: Infinity,
+  });
   const [highlightSince, setHighlightSince] = useState<number>();
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [selected, setSelected] = useState<DetectionRunRow>();
   useEffect(() => {
-    const saved = getLocalStorageItem(storageKey, 1, true, Date.now());
-    const time = Number.isSafeInteger(saved) && saved > 0 ? saved : Date.now();
-    setLastViewedAt(time);
-    setLocalStorageItem(storageKey, 1, true, time);
     setOpen(false);
     setSelected(undefined);
     setHighlightSince(undefined);
   }, [storageKey]);
+  useEffect(() => {
+    setLocalStorageItem(storageKey, 1, true, lastViewedAt);
+  }, [storageKey, lastViewedAt]);
   const markViewed = () => {
-    const now = Date.now();
-    setLastViewedAt(now);
-    setLocalStorageItem(storageKey, 1, true, now);
+    client.setQueryData(viewedKey, Date.now());
   };
   const onOpenChange = (next: boolean) => {
     if (next && !open) {
