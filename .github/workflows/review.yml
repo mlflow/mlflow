@@ -216,13 +216,13 @@ jobs:
               ref: ${{ github.sha }}
               path: trusted
               persist-credentials: false
-          - name: Checkout PR history
+          - name: Checkout PR merge
             uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             with:
               ref: refs/pull/${{ github.event.issue.number || inputs.pr_number }}/merge
               path: pr
               persist-credentials: false
-              fetch-depth: 0
+              fetch-depth: 2
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verify-in-${{ github.run_id }}
@@ -239,9 +239,10 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
         working-directory: pr
         run: |
-          git checkout --detach "$BASE_SHA"
-          git -c user.name=mlflow-review -c 'user.email=mlflow-review[bot]@users.noreply.github.com' \
-            merge --no-ff --no-edit --signoff "$HEAD_SHA"
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ] || [ "$(git rev-parse HEAD^1)" != "$BASE_SHA" ]; then
+            echo '::error::PR head or base changed before checkout; run /review again.'
+            exit 1
+          fi
           gh pr diff "$PR_NUMBER" --repo "$REPO" \
             | "$GITHUB_WORKSPACE/trusted/.claude/scripts/mask-diff.sh" > "$VERIFY_TMP_DIR/in/pr.diff"
           pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
