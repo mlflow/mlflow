@@ -11,6 +11,7 @@ import {
   buildModelTraceComparisonForest,
   getDefaultActiveTab,
   getSpanExceptionCount,
+  hasSpanContent,
   parseModelTraceToTreeWithMultipleRoots,
 } from './ModelTraceExplorer.utils';
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
@@ -288,7 +289,7 @@ export const ModelTraceExplorerViewStateProvider = ({
     const spans = [selectedNode, selectedComparisonNode];
     // Match the right pane: events and content include the comparison span; links do not.
     const availableTabs = {
-      content: spans.some((node) => node && getDefaultActiveTab({ ...node, events: [] }) === 'content'),
+      content: spans.some((node) => node && hasSpanContent(node)),
       attributes: true,
       events: spans.some((node) => node && ((node.events?.length ?? 0) > 0 || getSpanExceptionCount(node) > 0)),
       links: (selectedNode?.links?.length ?? 0) > 0,
