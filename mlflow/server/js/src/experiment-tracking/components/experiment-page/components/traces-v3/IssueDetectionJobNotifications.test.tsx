@@ -213,7 +213,8 @@ describe('IssueDetectionJobNotifications', () => {
     },
   );
 
-  test('pauses a job outside its workspace and keeps the owner workspace in its completion link', async () => {
+  test('rediscovers a job in its owner workspace and keeps that workspace in its completion link', async () => {
+    jest.mocked(useActiveWorkspace).mockReturnValue('other');
     jest
       .mocked(useSearchParams)
       .mockReturnValue([new URLSearchParams('workspace=other&startTimeLabel=ALL'), jest.fn()] as any);
@@ -221,17 +222,19 @@ describe('IssueDetectionJobNotifications', () => {
       .mocked(useFetchJobStatus)
       .mockImplementation(({ enabled }) => createMockJobStatus(enabled ? JobStatus.RUNNING : undefined));
     const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
-    act(() =>
+    const observe = () =>
       window.dispatchEvent(
         new CustomEvent(ISSUE_DETECTION_JOB_OBSERVED_EVENT, {
           detail: { ...submittedJob, workspace: 'owner' },
         }),
-      ),
-    );
+      );
+    act(observe);
     expect(useFetchJobStatus).toHaveBeenLastCalledWith({ jobId: submittedJob.jobId, enabled: false });
     expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
     jest.mocked(useActiveWorkspace).mockReturnValue('owner');
     rerender(<IssueDetectionJobNotifications />);
+    act(observe);
+    expect(useFetchJobStatus).toHaveBeenLastCalledWith({ jobId: submittedJob.jobId, enabled: true });
     jest
       .mocked(useFetchJobStatus)
       .mockImplementation(({ enabled }) =>
