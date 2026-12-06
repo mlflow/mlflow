@@ -6956,7 +6956,18 @@ class SqlAlchemyStore(
             return []
 
         with self.ManagedSessionMaker() as session:
-            sql_trace_infos = self._query_trace_infos_in_batches(session, trace_ids, experiment_ids)
+            # Eager-load the relationships `to_mlflow_entity` reads, so converting the rows takes
+            # one query per relationship rather than three per trace.
+            sql_trace_infos = self._query_trace_infos_in_batches(
+                session,
+                trace_ids,
+                experiment_ids,
+                query_options=[
+                    selectinload(SqlTraceInfo.tags),
+                    selectinload(SqlTraceInfo.request_metadata),
+                    selectinload(SqlTraceInfo.assessments),
+                ],
+            )
 
             return [sql_trace_info.to_mlflow_entity() for sql_trace_info in sql_trace_infos]
 

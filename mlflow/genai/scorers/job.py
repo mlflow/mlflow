@@ -45,8 +45,12 @@ from mlflow.genai.scorers.scorer_utils import (
     container_scoring_enabled,
     custom_scorer_execution_blocked,
 )
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, PERMISSION_DENIED, ErrorCode
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
-from mlflow.server.handlers import _get_tracking_store
+from mlflow.server.handlers import (
+    _get_tracking_store,
+    _validate_episodic_trace_ids_in_experiment,
+)
 from mlflow.server.jobs import job, submit_job
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.tracing.client import TracingClient
@@ -88,7 +92,15 @@ def _extract_failures_from_feedbacks(feedbacks: list[Any]) -> list[ScorerFailure
     ]
 
 
-def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list[OnlineScorer]:
+_INVALID_SCORER_ERROR_CODES = {
+    ErrorCode.Name(INVALID_PARAMETER_VALUE),
+    ErrorCode.Name(PERMISSION_DENIED),
+}
+
+
+def _online_scorers_this_job_can_run(
+    online_scorers: list[OnlineScorer], experiment_id: str, tracking_store: AbstractStore
+) -> list[OnlineScorer]:
     """Drop the scorers that this online scoring job must not run.
 
     Online scoring runs custom scorers only in job containers, never in the job's own process, and
@@ -96,7 +108,8 @@ def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list
     but a job can run on a job runner whose settings differ from the ones it was submitted with.
     Scorers whose options set where their LLM client sends requests are dropped as well: the
     register and invoke handlers reject those options, but scorers stored before those checks
-    existed can still carry them.
+    existed can still carry them. So are MemAlign judges whose episodic memory references a trace
+    from another experiment, which this job would otherwise read from the backend store.
     """
     runnable = []
     for online_scorer in online_scorers:
@@ -104,7 +117,14 @@ def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list
         try:
             # The error is logged, so the stored values it rejects are left out of it.
             _validate_scorer_destination_options(serialized_data, show_value=False)
+            _validate_episodic_trace_ids_in_experiment(
+                tracking_store, online_scorer.serialized_scorer, experiment_id
+            )
         except MlflowException as e:
+            # Store failures in the episodic trace lookup are not a verdict on the scorer. Raising
+            # fails the job before the processor advances the checkpoint, so the traces are retried.
+            if e.error_code not in _INVALID_SCORER_ERROR_CODES:
+                raise
             _logger.warning(f"Skipping scorer '{online_scorer.name}': {e.message}")
             continue
         if not _serialized_scorer_is_custom_code(serialized_data):
@@ -158,7 +178,12 @@ def run_online_trace_scorer_job(
     # functions when imported.
     from mlflow.genai.scorers.online.container_scoring import OnlineContainerScorer
 
-    scorer_objects = _online_scorers_this_job_can_run(scorer_objects)
+    tracking_store = _get_tracking_store()
+    scorer_objects = _online_scorers_this_job_can_run(scorer_objects, experiment_id, tracking_store)
+    if not scorer_objects:
+        # Leave the checkpoint where it is, so the traces received while no scorer could run are
+        # still scored, within the lookback window, once one can.
+        return
     # Custom scorers run only in job containers, so their code is never loaded in this process.
     container_scorer = (
         OnlineContainerScorer(experiment_id, ONLINE_TRACE_SCORER_JOB_NAME)
@@ -166,7 +191,7 @@ def run_online_trace_scorer_job(
         else None
     )
     processor = OnlineTraceScoringProcessor.create(
-        experiment_id, scorer_objects, _get_tracking_store(), container_scorer=container_scorer
+        experiment_id, scorer_objects, tracking_store, container_scorer=container_scorer
     )
     processor.process_traces()
 
@@ -204,7 +229,11 @@ def run_online_session_scorer_job(
     # Lazy import: see run_online_trace_scorer_job.
     from mlflow.genai.scorers.online.container_scoring import OnlineContainerScorer
 
-    scorer_objects = _online_scorers_this_job_can_run(scorer_objects)
+    tracking_store = _get_tracking_store()
+    scorer_objects = _online_scorers_this_job_can_run(scorer_objects, experiment_id, tracking_store)
+    if not scorer_objects:
+        # See run_online_trace_scorer_job.
+        return
     # Custom scorers run only in job containers, so their code is never loaded in this process.
     container_scorer = (
         OnlineContainerScorer(experiment_id, ONLINE_SESSION_SCORER_JOB_NAME)
@@ -212,7 +241,7 @@ def run_online_session_scorer_job(
         else None
     )
     processor = OnlineSessionScoringProcessor.create(
-        experiment_id, scorer_objects, _get_tracking_store(), container_scorer=container_scorer
+        experiment_id, scorer_objects, tracking_store, container_scorer=container_scorer
     )
     processor.process_sessions()
 
