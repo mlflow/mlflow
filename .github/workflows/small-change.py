@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Small-change classifier helper: mechanical signals, one gateway call, one
 MLflow trace, and assessment logging for reaction feedback.
 
@@ -10,6 +9,7 @@ Trace and assessment writes need DATABRICKS_HOST and DATABRICKS_TOKEN (a
 short-lived token minted from the workflow's service principal); without them,
 labeling still works and feedback is skipped with a reason.
 """
+
 import argparse
 import json
 import os
@@ -59,10 +59,20 @@ SURFACES = {
     "CI": [re.compile(r"^\.github/")],
 }
 AREAS = [
-    "store", "tracking", "tracing", "evaluation", "models", "deployments",
-    "projects", "gateway", "server", "system_metrics", "utils", "entities",
+    "store",
+    "tracking",
+    "tracing",
+    "evaluation",
+    "models",
+    "deployments",
+    "projects",
+    "gateway",
+    "server",
+    "system_metrics",
+    "utils",
+    "entities",
 ]
-CRITICAL_RE = re.compile(r"- \[x\] (?:yes \()?this PR (?:will be|is critical)", re.I)
+CRITICAL_RE = re.compile(r"- \[x\] (?:yes \()?this PR (?:will be|is critical)", re.IGNORECASE)
 
 PROMPT = """You are classifying whether an MLflow pull request is a SMALL CHANGE \
 — one a maintainer could blindly stamp as safe.
@@ -123,24 +133,23 @@ def gh(endpoint, token, repo, method="GET", json_data=None):
 
 def population_ok(pr):
     user = pr.get("user") or {}
-    return (
-        pr.get("author_association") in MAINTAINER_ASSOCIATIONS
-        or (user.get("type") == "Bot" and user.get("login") in BOT_AUTHORS)
+    return pr.get("author_association") in MAINTAINER_ASSOCIATIONS or (
+        user.get("type") == "Bot" and user.get("login") in BOT_AUTHORS
     )
 
 
 def compute_signals(pr, diff):
-    paths = sorted({m for m in re.findall(r"^diff --git a/\S+ b/(\S+)$", diff, re.M)})
-    added = len(re.findall(r"^\+(?!\+\+)", diff, re.M))
-    deleted = len(re.findall(r"^-(?!--)", diff, re.M))
+    paths = sorted(set(re.findall(r"^diff --git a/\S+ b/(\S+)$", diff, re.MULTILINE)))
+    added = len(re.findall(r"^\+(?!\+\+)", diff, re.MULTILINE))
+    deleted = len(re.findall(r"^-(?!--)", diff, re.MULTILINE))
     floors = sorted(
-        name for name, pats in FLOORS.items()
-        if any(p.search(path) for p in pats for path in paths)
+        name for name, pats in FLOORS.items() if any(p.search(path) for p in pats for path in paths)
     )
     # Hard floor: sandbox/security-control removal from agent jobs.
     if re.search(
         r"^-(?!-).*(srt --settings|bubblewrap|sandbox-runtime|denyWrite|deny_write)",
-        diff, re.M,
+        diff,
+        re.MULTILINE,
     ) and any(p.startswith(".github/workflows/") for p in paths):
         floors = sorted(set(floors + ["security-posture-removal"]))
     return {
@@ -150,11 +159,11 @@ def compute_signals(pr, diff):
         "changed_files": len(paths),
         "non_generated_lines": added + deleted,
         "surfaces_touched": sorted(
-            s for s, pats in SURFACES.items()
-            if any(p.search(path) for p in pats for path in paths)
+            s for s, pats in SURFACES.items() if any(p.search(path) for p in pats for path in paths)
         ),
         "product_areas": sorted(
-            a for a in AREAS
+            a
+            for a in AREAS
             if any(p.startswith(f"mlflow/{a}/") or f"mlflow/{a}.py" == p for p in paths)
         ),
         "floors_hit": floors,
@@ -169,32 +178,39 @@ def classify_call(signals, body, diff, model):
         "max_tokens": 700,
         "messages": [
             {"role": "system", "content": PROMPT},
-            {"role": "user", "content": json.dumps({
-                "request": {
-                    "title": signals["title"],
-                    "body": (body or "")[:3000],
-                    "diff": diff[:60000],
-                    "signals": signals,
-                }
-            })},
+            {
+                "role": "user",
+                "content": json.dumps({
+                    "request": {
+                        "title": signals["title"],
+                        "body": (body or "")[:3000],
+                        "diff": diff[:60000],
+                        "signals": signals,
+                    }
+                }),
+            },
         ],
-        "response_format": {"type": "json_schema", "json_schema": {
-            "name": "small_change_verdict", "strict": True,
-            "schema": {
-                "type": "object", "additionalProperties": False,
-                "required": ["small_change", "borderline", "rationale"],
-                "properties": {
-                    "small_change": {"type": "boolean"},
-                    "borderline": {"type": "boolean"},
-                    "rationale": {"type": "string", "maxLength": 1000},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "small_change_verdict",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["small_change", "borderline", "rationale"],
+                    "properties": {
+                        "small_change": {"type": "boolean"},
+                        "borderline": {"type": "boolean"},
+                        "rationale": {"type": "string", "maxLength": 1000},
+                    },
                 },
             },
-        }},
+        },
     }).encode()
     headers = {"Content-Type": "application/json"}
     # setup-gateway emits a single "Name: value" header line, not JSON.
-    custom = os.environ.get("GATEWAY_CUSTOM_HEADERS")
-    if custom:
+    if custom := os.environ.get("GATEWAY_CUSTOM_HEADERS"):
         name, _, value = custom.partition(":")
         if value:
             headers[name.strip()] = value.strip()
@@ -273,16 +289,18 @@ def log_feedback(trace_id, value, login, rationale, extra):
     )
 
 
-MARKER_RE = re.compile(
-    r"<!-- small-change:head=([0-9a-f]+)\|trace=([^|> ]*)\|done=([0-9,]*) -->"
-)
+MARKER_RE = re.compile(r"<!-- small-change:head=([0-9a-f]+)\|trace=([^|> ]*)\|done=([0-9,]*) -->")
 
 
 def find_marker_comment(pr_number):
-    comments = gh(
-        f"issues/{pr_number}/comments?per_page=100",
-        os.environ["GH_TOKEN"], os.environ["GH_REPO"],
-    ) or []
+    comments = (
+        gh(
+            f"issues/{pr_number}/comments?per_page=100",
+            os.environ["GH_TOKEN"],
+            os.environ["GH_REPO"],
+        )
+        or []
+    )
     for c in reversed(comments):
         m = MARKER_RE.search(c.get("body") or "")
         if m and (c.get("user") or {}).get("login") == "github-actions[bot]":
@@ -291,18 +309,20 @@ def find_marker_comment(pr_number):
 
 
 def cmd_classify(args):
-    pr = json.load(open(args.pr_json))
+    with open(args.pr_json) as f:
+        pr = json.load(f)
     if not population_ok(pr):
-        print(json.dumps({"skipped": "author not in classifier population"}))
+        sys.stdout.write(json.dumps({"skipped": "author not in classifier population"}) + "\n")
         return
-    diff = open(args.diff).read()
+    with open(args.diff) as f:
+        diff = f.read()
     signals = compute_signals(pr, diff)
     verdict = classify_call(signals, pr.get("body"), diff, args.model)
     try:
         trace_id = trace_classify(pr, signals, verdict, args.model)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         # Tracing must never block labeling; feedback is disabled for this PR.
-        print(f"trace write failed: {e}", file=sys.stderr)
+        sys.stderr.write(f"trace write failed: {e}\n")
         trace_id = None
     result = {
         "verdict": "small" if verdict["small_change"] else "not-small",
@@ -313,7 +333,7 @@ def cmd_classify(args):
         "pr_number": pr["number"],
         "floors_hit": signals["floors_hit"],
     }
-    print(json.dumps(result))
+    sys.stdout.write(json.dumps(result) + "\n")
     if args.dry_run:
         with open(os.environ.get("GITHUB_STEP_SUMMARY", "/dev/null"), "a") as f:
             f.write(
@@ -325,7 +345,9 @@ def cmd_classify(args):
 
 def cmd_sweep(args):
     if not (os.environ.get("DATABRICKS_TOKEN") and os.environ.get("DATABRICKS_HOST")):
-        print(json.dumps({"ok": False, "reason": "trace credentials not configured"}))
+        sys.stdout.write(
+            json.dumps({"ok": False, "reason": "trace credentials not configured"}) + "\n"
+        )
         return
     token = os.environ["GH_TOKEN"]
     repo = os.environ["GH_REPO"]
@@ -334,8 +356,7 @@ def cmd_sweep(args):
         prs = gh("pulls?state=open&per_page=100", token, repo) or []
         label_names = set(LABELS.values()) | {BORDERLINE_LABEL}
         numbers = [
-            p["number"] for p in prs
-            if label_names & {l["name"] for l in (p.get("labels") or [])}
+            p["number"] for p in prs if label_names & {l["name"] for l in (p.get("labels") or [])}
         ]
     numbers = list(dict.fromkeys(numbers))  # borderline PRs carry two labels
     role_cache = {}
@@ -367,12 +388,15 @@ def cmd_sweep(args):
                     continue
                 try:
                     log_feedback(
-                        trace_id, value, login, f"reaction on #{num}",
+                        trace_id,
+                        value,
+                        login,
+                        f"reaction on #{num}",
                         {"pr_number": str(num), "via": "reaction"},
                     )
                     processed.append(f"#{num}:{login}:{value}")
-                except Exception as e:  # noqa: BLE001
-                    print(f"#{num}: assessment failed: {str(e)[:150]}", file=sys.stderr)
+                except Exception as e:
+                    sys.stderr.write(f"#{num}: assessment failed: {str(e)[:150]}\n")
                     continue  # leave unprocessed; retried next sweep
                 new_done.append(rid)
                 changed = True
@@ -383,13 +407,16 @@ def cmd_sweep(args):
                     comment["body"],
                 )
                 gh(
-                    f"issues/comments/{comment['id']}", token, repo,
-                    method="PATCH", json_data={"body": body},
+                    f"issues/comments/{comment['id']}",
+                    token,
+                    repo,
+                    method="PATCH",
+                    json_data={"body": body},
                 )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             # One PR's API failure must not abort the remaining sweeps.
-            print(f"#{num}: sweep failed: {str(e)[:150]}", file=sys.stderr)
-    print(json.dumps({"ok": True, "assessments": processed, "prs": len(numbers)}))
+            sys.stderr.write(f"#{num}: sweep failed: {str(e)[:150]}\n")
+    sys.stdout.write(json.dumps({"ok": True, "assessments": processed, "prs": len(numbers)}) + "\n")
 
 
 def main():
