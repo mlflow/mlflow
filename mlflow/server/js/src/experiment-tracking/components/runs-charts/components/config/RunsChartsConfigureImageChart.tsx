@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type { RunsChartsCardConfig, RunsChartsImageCardConfig } from '../../runs-charts.types';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { RunsChartsConfigureField } from './RunsChartsConfigure.common';
 import {
   DialogCombobox,
@@ -8,11 +8,17 @@ import {
   DialogComboboxOptionList,
   DialogComboboxOptionListCheckboxItem,
   DialogComboboxTrigger,
+  Radio,
   Switch,
 } from '@databricks/design-system';
 import { useImageSliderStepMarks } from '../../hooks/useImageSliderStepMarks';
 import type { RunsChartsRunData } from '../RunsCharts.common';
 import { LineSmoothSlider } from '@mlflow/mlflow/src/experiment-tracking/components/LineSmoothSlider';
+import {
+  getImageChartShowRunParams,
+  isImageChartUsingGlobalShowRunParams,
+  useRunsChartsGlobalImageChartConfig,
+} from '../../hooks/useImageChartShowRunParams';
 
 export const RunsChartsConfigureImageChart = ({
   previewData,
@@ -48,6 +54,24 @@ export const RunsChartsConfigureImageChart = ({
       });
     },
     [onStateChange],
+  );
+
+  const globalImageChartConfig = useRunsChartsGlobalImageChartConfig();
+  const useGlobalShowRunParams = isImageChartUsingGlobalShowRunParams(state);
+
+  const updateUseGlobalShowRunParams = useCallback(
+    (useGlobal: boolean) => {
+      onStateChange((current) => {
+        const currentConfig = current as RunsChartsImageCardConfig;
+        return {
+          ...currentConfig,
+          useGlobalShowRunParams: useGlobal,
+          // A chart switched to its own setting starts from what it shows now
+          showRunParams: getImageChartShowRunParams(currentConfig, globalImageChartConfig),
+        };
+      });
+    },
+    [onStateChange, globalImageChartConfig],
   );
 
   const updateShowRunParams = useCallback(
@@ -128,9 +152,29 @@ export const RunsChartsConfigureImageChart = ({
           description: 'Runs charts > components > config > RunsChartsConfigureImageGrid > Run details section',
         })}
       >
+        <Radio.Group
+          componentId="mlflow.charts.image_grid_configure.use_global_show_run_params"
+          name="use-global-show-run-params"
+          value={useGlobalShowRunParams}
+          onChange={({ target }) => updateUseGlobalShowRunParams(target.value === true)}
+        >
+          <Radio value>
+            <FormattedMessage
+              defaultMessage="Use workspace settings"
+              description="Runs charts > components > config > RunsChartsConfigureImageGrid > Option to follow the global setting for showing run params"
+            />
+          </Radio>
+          <Radio value={false}>
+            <FormattedMessage
+              defaultMessage="Custom"
+              description="Runs charts > components > config > RunsChartsConfigureImageGrid > Option to set showing run params for this chart only"
+            />
+          </Radio>
+        </Radio.Group>
         <Switch
           componentId="mlflow.charts.image_grid_configure.show_run_params"
-          checked={state.showRunParams !== false}
+          checked={getImageChartShowRunParams(state, globalImageChartConfig)}
+          disabled={useGlobalShowRunParams}
           onChange={updateShowRunParams}
           label={formatMessage({
             defaultMessage: 'Show run parameters',
