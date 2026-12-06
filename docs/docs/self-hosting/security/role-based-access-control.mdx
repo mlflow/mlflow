@@ -184,6 +184,17 @@ container check, so a `run` grant alone is enough to edit runs. Set
 `default_permission = NO_PERMISSIONS`, or run in multi-workspace mode where an
 absent grant is a denial rather than a default, and the same grant is refused.
 
+:::warning Trace tier `READ` blocks SDK tracing
+OTLP ingestion (`POST /v1/traces`) and `StartTraceV3` merge into a trace whose
+ID already exists, so for an existing ID they require edit permission on the
+trace tier. `(experiment, 42, EDIT)` + `(trace, *, READ)` can create a trace,
+but nothing more can be written to it once it exists, including by its
+creator. The MLflow Python SDK and autologging export a trace's spans over
+OTLP and then call `StartTraceV3` with the same ID, so for such a user that
+second call returns 403 and the trace is stored without its metadata. Users
+who log traces need trace tier `EDIT` or higher, or no trace tier grant.
+:::
+
 [Permission resolution](#permission-resolution) below gives the full ordering these
 rows follow.
 
