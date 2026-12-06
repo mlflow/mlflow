@@ -1281,3 +1281,59 @@ def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparat
     assert "COLLATE" in sql
     # The OPENJSON subquery is correlated with the outer assessments table
     assert sql.count("FROM assessments") == 1
+
+
+def test_filter_and_sort_preserve_non_attribute_keys_matching_attribute_aliases():
+    run_a = Run(
+        run_info=RunInfo(
+            run_id="run-a",
+            experiment_id="0",
+            user_id="user-id",
+            status=RunStatus.to_string(RunStatus.FINISHED),
+            start_time=20,
+            end_time=21,
+            lifecycle_stage=LifecycleStage.ACTIVE,
+        ),
+        run_data=RunData(
+            metrics=[Metric("created", 1.0, 1, 0), Metric("start_time", -1.0, 1, 0)],
+            params=[Param("created", "yes"), Param("start_time", "no")],
+            tags=[RunTag("created", "yes"), RunTag("start_time", "no")],
+        ),
+    )
+    run_b = Run(
+        run_info=RunInfo(
+            run_id="run-b",
+            experiment_id="0",
+            user_id="user-id",
+            status=RunStatus.to_string(RunStatus.FINISHED),
+            start_time=10,
+            end_time=11,
+            lifecycle_stage=LifecycleStage.ACTIVE,
+        ),
+        run_data=RunData(
+            metrics=[Metric("created", -1.0, 1, 0), Metric("start_time", 1.0, 1, 0)],
+            params=[Param("created", "no"), Param("start_time", "yes")],
+            tags=[RunTag("created", "no"), RunTag("start_time", "yes")],
+        ),
+    )
+
+    assert [r.info.run_id for r in SearchUtils.filter([run_a, run_b], "metrics.created > 0")] == [
+        "run-a"
+    ]
+    assert [
+        r.info.run_id for r in SearchUtils.filter([run_a, run_b], "params.created = 'yes'")
+    ] == ["run-a"]
+    assert [r.info.run_id for r in SearchUtils.filter([run_a, run_b], "tags.created = 'yes'")] == [
+        "run-a"
+    ]
+    assert [
+        r.info.run_id for r in SearchUtils.filter([run_a, run_b], "attributes.created > 15")
+    ] == ["run-a"]
+    assert [r.info.run_id for r in SearchUtils.sort([run_a, run_b], ["metrics.created ASC"])] == [
+        "run-b",
+        "run-a",
+    ]
+    assert [
+        r.info.run_id for r in SearchUtils.sort([run_a, run_b], ["attributes.created ASC"])
+    ] == ["run-b", "run-a"]
+    assert SearchUtils.translate_key_alias("created") == "start_time"

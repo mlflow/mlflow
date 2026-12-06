@@ -377,8 +377,10 @@ class SearchUtils:
 
         return mysql_safe_func
 
-    @staticmethod
-    def translate_key_alias(key):
+    @classmethod
+    def translate_key_alias(cls, key, key_type=None):
+        if key_type is not None and key_type != cls._ATTRIBUTE_IDENTIFIER:
+            return key
         if key in ["created", "Created"]:
             return "start_time"
         if key in ["run name", "Run name", "Run Name"]:
@@ -755,7 +757,7 @@ class SearchUtils:
         value = sed.get("value")
         comparator = sed.get("comparator").upper()
 
-        key = SearchUtils.translate_key_alias(key)
+        key = cls.translate_key_alias(key, key_type=key_type)
 
         if cls.is_metric(key_type, comparator):
             lhs = run.data.metrics.get(key, None)
@@ -804,7 +806,7 @@ class SearchUtils:
         value = sed.get("value")
         comparator = sed.get("comparator").upper()
 
-        key = SearchUtils.translate_key_alias(key)
+        key = cls.translate_key_alias(key, key_type=key_type)
 
         if cls.is_metric(key_type, comparator):
             matching_metrics = [metric for metric in model.metrics if metric.key == key]
@@ -927,7 +929,7 @@ class SearchUtils:
     def _get_value_for_sort(cls, run, key_type, key, ascending):
         """Returns a tuple suitable to be used as a sort key for runs."""
         sort_value = None
-        key = SearchUtils.translate_key_alias(key)
+        key = cls.translate_key_alias(key, key_type=key_type)
         if key_type == cls._METRIC_IDENTIFIER:
             sort_value = run.data.metrics.get(key)
         elif key_type == cls._PARAM_IDENTIFIER:
@@ -959,7 +961,7 @@ class SearchUtils:
     def _get_model_value_for_sort(cls, model, key_type, key, ascending):
         """Returns a tuple suitable to be used as a sort key for models."""
         sort_value = None
-        key = SearchUtils.translate_key_alias(key)
+        key = cls.translate_key_alias(key, key_type=key_type)
         if key_type == cls._METRIC_IDENTIFIER:
             matching_metrics = [metric for metric in model.metrics if metric.key == key]
             sort_value = float(matching_metrics[0].value) if matching_metrics else None
@@ -2683,7 +2685,7 @@ class SearchLoggedModelsUtils(SearchUtils):
         value = condition.get("value")
         comparator = condition.get("comparator").upper()
 
-        key = SearchUtils.translate_key_alias(key)
+        key = cls.translate_key_alias(key, key_type=key_type)
 
         if cls.is_metric(key_type, comparator):
             matching_metrics = [metric for metric in model.metrics if metric.key == key]
