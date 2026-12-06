@@ -246,6 +246,11 @@ jobs:
   # marker, which doubles as the dedupe state. Off while drafting, like the
   # automatic classification.
   sweep:
+    # Shared across triggers so a manual and a scheduled sweep never read the
+    # same done= marker at once.
+    concurrency:
+      group: small-change-feedback-sweep
+      cancel-in-progress: false
     if: >-
       github.repository == 'mlflow/mlflow' &&
       ((github.event_name == 'schedule' && vars.SMALL_CHANGE_AUTO_CLASSIFY == 'true') ||
