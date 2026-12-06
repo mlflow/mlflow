@@ -6961,12 +6961,12 @@ def filter_search_model_versions(resp: Response):
 def _fill_readable_model_versions(response_message, request_message, can_read) -> None:
     """
     Drop the versions ``can_read`` rejects from a ``SearchModelVersions`` response, then refill
-    the page from the store. ``next_page_token`` comes from the last fetch, so neither the rows
-    nor the token show whether versions the caller cannot read matched the filter.
+    the page from the store until it is full or the backend is exhausted. ``next_page_token``
+    is the backend token from the last fetch and may still reflect unreadable matches.
     """
-    for mv in list(response_message.model_versions):
-        if not can_read(mv):
-            response_message.model_versions.remove(mv)
+    readable = [mv for mv in response_message.model_versions if can_read(mv)]
+    del response_message.model_versions[:]
+    response_message.model_versions.extend(readable)
 
     visited_tokens = set()
     while (

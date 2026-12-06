@@ -1776,7 +1776,13 @@ def test_graphql_search_model_versions_page_token_ignores_unreadable_versions(cl
     """
 
     def search(filter_string, page_token=None):
-        variables = {"input": {"filter": filter_string, "maxResults": "1"}}
+        variables = {
+            "input": {
+                "filter": filter_string,
+                "maxResults": "1",
+                "orderBy": ["name ASC", "version_number ASC"],
+            }
+        }
         if page_token:
             variables["input"]["pageToken"] = page_token
         response = _graphql_query(
@@ -1794,11 +1800,12 @@ def test_graphql_search_model_versions_page_token_ignores_unreadable_versions(cl
     seen = []
     page = search("name LIKE 'gql_token_%'")
     while True:
+        assert len(page["modelVersions"]) == 1
         seen.extend((mv["name"], mv["version"]) for mv in page["modelVersions"])
         if not page["nextPageToken"]:
             break
         page = search("name LIKE 'gql_token_%'", page["nextPageToken"])
-    assert sorted(seen) == [("gql_token_visible", "1"), ("gql_token_visible", "2")]
+    assert seen == [("gql_token_visible", "1"), ("gql_token_visible", "2")]
 
 
 @pytest.mark.parametrize(
