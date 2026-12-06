@@ -299,7 +299,9 @@ jobs:
           numbers=$(echo $found | tr ' ' '\n' | sort -un | paste -sd, -)
           echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
       - name: Sweep reactions into assessments
-        if: steps.candidates.outputs.numbers != '' && steps.trace-token.outcome == 'success'
+        if: >-
+          (inputs.pr_numbers != '' || steps.candidates.outputs.numbers != '') &&
+          steps.trace-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
