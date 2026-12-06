@@ -134,3 +134,19 @@ def test_load_exported_model_refused_when_model_code_execution_disallowed(tmp_pa
     ):
         mlflow.keras.load_model(str(model_path))
     mock_load.assert_not_called()
+
+
+def test_save_exported_model_includes_tensorflow_when_model_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    if keras.backend.backend() == "torch":
+        pytest.skip("Keras model exporting is not supported in torch backend.")
+
+    model = _get_keras_model()
+    signature = ModelSignature(inputs=Schema([TensorSpec(np.dtype(np.float32), (-1, 28, 28, 3))]))
+    model_path = tmp_path / "model"
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    mlflow.keras.save_model(model, model_path, save_exported_model=True, signature=signature)
+
+    requirements = (model_path / "requirements.txt").read_text().splitlines()
+    assert any(req.startswith("tensorflow==") for req in requirements)

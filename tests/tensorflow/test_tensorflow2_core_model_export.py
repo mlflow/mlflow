@@ -158,6 +158,23 @@ def test_load_tf2_module_refused_when_model_code_execution_disallowed(
     assert not marker.exists()
 
 
+def test_infer_requirements_refuses_tf2_module_when_model_code_execution_disallowed(
+    tmp_path, tf2_toy_model, monkeypatch
+):
+    marker = tmp_path / "marker.txt"
+    tf2_toy_model.model.resource = _WriteFileOnLoad(str(marker))
+    model_path = tmp_path / "model"
+    mlflow.tensorflow.save_model(tf2_toy_model.model, model_path)
+    marker.unlink(missing_ok=True)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    # Pip requirement inference loads the model in a process that skips the PyFunc load check.
+    monkeypatch.setenv("MLFLOW_IN_CAPTURE_MODULE_PROCESS", "true")
+    with pytest.raises(MlflowException, match="Loading a TensorFlow SavedModel is disallowed"):
+        mlflow.pyfunc.load_model(str(model_path))
+    assert not marker.exists()
+
+
 @pytest.mark.parametrize("model_type", ["tf1-estimator", None])
 def test_load_tf1_estimator_refused_when_model_code_execution_disallowed(
     tmp_path, model_type, monkeypatch

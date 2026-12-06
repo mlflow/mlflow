@@ -801,6 +801,9 @@ def _load_pyfunc(path):
             path, keras_module=keras_module, save_format=save_format, compile=should_compile
         )
         return _KerasModelWrapper(m, model_meta.signature)
+    if model_type in (_MODEL_TYPE_TF1_ESTIMATOR, _MODEL_TYPE_TF2_MODULE):
+        # Pip requirement inference skips the PyFunc load check, so check here too.
+        _check_model_code_loading_allowed("a TensorFlow SavedModel")
     if model_type == _MODEL_TYPE_TF1_ESTIMATOR:
         flavor_conf = _get_flavor_configuration(path, FLAVOR_NAME)
 
