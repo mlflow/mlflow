@@ -119,6 +119,7 @@ export interface TracesPageQueryResult {
    */
   isPreviousData: boolean;
   error: unknown;
+  /** Refetches the visible page and marks every other cached page of this result set stale. */
   refetch: () => void;
   /** ms-since-epoch of the last successful resolution, or 0 if never. Drives a refresh label. */
   dataUpdatedAt: number;
@@ -147,7 +148,8 @@ export interface TracesPageQueryResult {
  *
  * Query key reuses `SEARCH_MLFLOW_TRACES_QUERY_KEY` (so the shared refresh/invalidation path also
  * refetches this) with a `'paged'` discriminator. `keepPreviousData` keeps the prior page's rows
- * mounted during a transition (no skeleton flash).
+ * mounted during a transition (no skeleton flash). Visited pages stay fresh until a refresh,
+ * `refetch`, or a trace mutation invalidates them, so moving back to one never re-queries.
  */
 export const useTracesPageQuery = ({
   identity,
@@ -181,10 +183,8 @@ export const useTracesPageQuery = ({
 
   const pageToken = tokenCache.getTokenForPage(pageIndex);
 
-  const queryKey = useMemo(
-    () => [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'paged', cacheKey, pageIndex] as const,
-    [cacheKey, pageIndex],
-  );
+  const resultSetQueryKey = useMemo(() => [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'paged', cacheKey] as const, [cacheKey]);
+  const queryKey = useMemo(() => [...resultSetQueryKey, pageIndex] as const, [resultSetQueryKey, pageIndex]);
 
   // Explicitly cancel the *previous* query as soon as the key changes (new search/filter/sort/page).
   // React Query already aborts a superseded query when it removes the old observer, which cancels the
@@ -205,12 +205,11 @@ export const useTracesPageQuery = ({
     enabled,
     keepPreviousData: true,
     refetchOnWindowFocus: false,
-    // Finite, non-zero stale time: server-side-filtered pages don't need to re-fetch the instant
-    // the user pages back to a cached page (First/Prev must be instant), but they shouldn't be
-    // cached forever either — an explicit refresh (which bumps the shared query cache) still
-    // refetches. 30s balances snappy back-navigation against staleness.
-    staleTime: 30_000,
-    cacheTime: 5 * 60_000,
+    // A page search can take seconds, and any time-based staleness turned Prev/Next back onto a
+    // visited page into a full reload. Pages change only through refresh, `refetch`, or a trace
+    // mutation, and all of those invalidate this key.
+    staleTime: Infinity,
+    cacheTime: Infinity,
   });
 
   // Record the resolved page's next-token so the following page becomes reachable. Reading
@@ -234,6 +233,12 @@ export const useTracesPageQuery = ({
 
   const traces = useMemo(() => query.data?.trace_infos ?? [], [query.data]);
 
+  // A deleted or new trace shifts every later page, and cached pages never go stale on their own,
+  // so refetching only the visible page would leave the others showing the old result set.
+  const refetch = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: resultSetQueryKey });
+  }, [queryClient, resultSetQueryKey]);
+
   // Prev/Next only: the target is always adjacent to the resolved current page, so its cursor is
   // already recorded (page 1 needs none; page N+1's token came from page N's response). No walk.
   const goToPage = useCallback(
@@ -252,7 +257,7 @@ export const useTracesPageQuery = ({
     isFetching: query.isFetching,
     isPreviousData: query.isPreviousData,
     error: query.error,
-    refetch: query.refetch,
+    refetch,
     dataUpdatedAt: query.dataUpdatedAt,
     hasNext: tokenCache.hasNext(pageIndex),
     hasPrev: tokenCache.hasPrev(pageIndex),
