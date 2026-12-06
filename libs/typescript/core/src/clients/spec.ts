@@ -8,6 +8,7 @@
 import type { TraceInfo } from '../core/entities/trace_info';
 import type { SerializedAssessment } from '../core/entities/assessment';
 import type { SerializedTraceLocation } from '../core/entities/trace_location';
+import type { OtelProtoJsonSpan } from '../core/utils/otel_proto_json';
 import { ArtifactCredentialType } from './artifacts/databricks';
 
 /**
@@ -60,6 +61,44 @@ export namespace SearchTracesV3 {
   export interface Response {
     traces?: Parameters<typeof TraceInfo.fromJson>[0][];
     next_page_token?: string;
+  }
+}
+
+/**
+ * A complete trace as the tracking server returns it: the TraceInfo and the spans, which are
+ * OpenTelemetry `Span` protos in protobuf JSON form rather than the `traces.json` format.
+ */
+export interface TraceProtoJson {
+  trace_info: Parameters<typeof TraceInfo.fromJson>[0];
+  spans?: OtelProtoJsonSpan[];
+}
+
+/**
+ * Get a trace with its spans from the tracking store. Only for OSS tracking servers.
+ * Endpoint: GET /api/3.0/mlflow/traces/get?trace_id={trace_id}
+ */
+export namespace GetTraceV3 {
+  export const getEndpoint = (host: string, traceId: string) =>
+    `${host}/api/3.0/mlflow/traces/get?trace_id=${encodeURIComponent(traceId)}`;
+
+  export interface Response {
+    trace?: TraceProtoJson;
+  }
+}
+
+/**
+ * Get complete traces with their spans from the tracking store. Traces that do not exist or
+ * whose spans are not fully logged yet are left out. Only for OSS tracking servers.
+ * Endpoint: GET /api/3.0/mlflow/traces/batchGet?trace_ids={id}&trace_ids={id}
+ */
+export namespace BatchGetTracesV3 {
+  export const getEndpoint = (host: string, traceIds: string[]) => {
+    const params = new URLSearchParams(traceIds.map((traceId) => ['trace_ids', traceId]));
+    return `${host}/api/3.0/mlflow/traces/batchGet?${params.toString()}`;
+  };
+
+  export interface Response {
+    traces?: TraceProtoJson[];
   }
 }
 

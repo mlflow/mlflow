@@ -1,6 +1,7 @@
 import { TraceInfo } from '../core/entities/trace_info';
 import { Trace } from '../core/entities/trace';
 import {
+  BatchGetTracesV3,
   CreateAssessment,
   CreateExperiment,
   CreateTraceInfoV4,
@@ -10,8 +11,10 @@ import {
   GetExperiment,
   GetExperimentByName,
   GetTraceInfoV3,
+  GetTraceV3,
   SearchTracesV3,
   StartTraceV3,
+  type TraceProtoJson,
 } from './spec';
 import {
   AssessmentSourceType,
@@ -27,7 +30,13 @@ import { makeRawRequest, makeRequest, MlflowHttpError } from './utils';
 import { TraceData } from '../core/entities/trace_data';
 import { ArtifactsClient, getArtifactsClient } from './artifacts';
 import { AuthProvider, HeadersProvider } from '../auth';
-import { DATABRICKS_UC_TABLE_HEADER, MLFLOW_EXPERIMENT_ID_HEADER } from '../core/constants';
+import {
+  DATABRICKS_UC_TABLE_HEADER,
+  MLFLOW_EXPERIMENT_ID_HEADER,
+  SpansLocation,
+  TraceTagKey,
+} from '../core/constants';
+import { otelProtoJsonToSerializedSpan } from '../core/utils/otel_proto_json';
 import { serializeTraceLocation, type TraceLocation } from '../core/entities/trace_location';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import type { ReadableSpan as OTelReadableSpan } from '@opentelemetry/sdk-trace-base';
@@ -57,6 +66,9 @@ export interface SearchTracesResult {
   nextPageToken?: string;
 }
 
+/** Maximum number of traces to request in a single BatchGetTraces call, as in the Python SDK. */
+const BATCH_GET_TRACES_MAX_BATCH_SIZE = 10;
+
 /**
  * Client for MLflow tracing operations.
  *
@@ -74,6 +86,9 @@ export class MlflowClient {
   /** Host URL for API requests */
   private hostUrl: string;
 
+  /** Whether the tracking URI points to Databricks rather than an OSS tracking server */
+  private isDatabricks: boolean;
+
   /**
    * Creates a new MlflowClient.
    *
@@ -83,6 +98,7 @@ export class MlflowClient {
   constructor(options: { trackingUri: string; authProvider: AuthProvider }) {
     this.headersProvider = options.authProvider.getHeadersProvider();
     this.hostUrl = options.authProvider.getHost();
+    this.isDatabricks = options.trackingUri.startsWith('databricks');
 
     this.artifactsClient = getArtifactsClient({
       trackingUri: options.trackingUri,
@@ -219,11 +235,78 @@ export class MlflowClient {
    * Get a single trace by ID
    * Fetches both trace info and trace data from backend
    * Corresponds to Python: client.get_trace()
+   *
+   * The spans are read from the tracking server when it stores them (see
+   * {@link TraceTagKey.SPANS_LOCATION}), and from the `traces.json` artifact otherwise.
    */
   async getTrace(traceId: string): Promise<Trace> {
     const traceInfo = await this.getTraceInfo(traceId);
+    if (this.isServedByTrackingServer(traceInfo)) {
+      return this.getTraceFromTrackingServer(traceId);
+    }
     const traceData = await this.artifactsClient.downloadTraceData(traceInfo);
     return new Trace(traceInfo, traceData);
+  }
+
+  /**
+   * Whether the trace's spans must be fetched from the tracking server because they are in
+   * its tracking store or archive, not in the `traces.json` artifact. Databricks does not
+   * serve the endpoints used for that, so its traces are always read from the artifact.
+   */
+  private isServedByTrackingServer(traceInfo: TraceInfo): boolean {
+    const spansLocation = traceInfo.tags[TraceTagKey.SPANS_LOCATION];
+    return (
+      !this.isDatabricks &&
+      (spansLocation === SpansLocation.TRACKING_STORE ||
+        spansLocation === SpansLocation.ARCHIVE_REPO)
+    );
+  }
+
+  /**
+   * Get a trace and its spans from the tracking server.
+   * Endpoint: GET /api/3.0/mlflow/traces/get
+   */
+  private async getTraceFromTrackingServer(traceId: string): Promise<Trace> {
+    try {
+      const url = GetTraceV3.getEndpoint(this.hostUrl, traceId);
+      const response = await makeRequest<GetTraceV3.Response>('GET', url, this.headersProvider);
+      if (!response.trace?.trace_info) {
+        throw new Error('Invalid response format: missing trace_info');
+      }
+      return traceFromProtoJson(response.trace);
+    } catch (error) {
+      if (!isGetTraceUnsupportedError(error)) {
+        throw error;
+      }
+    }
+
+    const [trace] = await this.batchGetTraces([traceId]);
+    if (!trace) {
+      throw new Error(`Trace with ID ${traceId} is not found.`);
+    }
+    return trace;
+  }
+
+  /**
+   * Get complete traces with their spans from the tracking server. Traces that do not exist
+   * or whose spans are not fully logged yet are missing from the result.
+   * Endpoint: GET /api/3.0/mlflow/traces/batchGet
+   */
+  private async batchGetTraces(traceIds: string[]): Promise<Trace[]> {
+    const batches: string[][] = [];
+    for (let i = 0; i < traceIds.length; i += BATCH_GET_TRACES_MAX_BATCH_SIZE) {
+      batches.push(traceIds.slice(i, i + BATCH_GET_TRACES_MAX_BATCH_SIZE));
+    }
+    const responses = await Promise.all(
+      batches.map((batch) =>
+        makeRequest<BatchGetTracesV3.Response>(
+          'GET',
+          BatchGetTracesV3.getEndpoint(this.hostUrl, batch),
+          this.headersProvider,
+        ),
+      ),
+    );
+    return responses.flatMap((response) => (response.traces ?? []).map(traceFromProtoJson));
   }
 
   /**
@@ -246,8 +329,10 @@ export class MlflowClient {
    * Search for traces that match the given search criteria.
    * Corresponding to the Python SDK's search_traces() method.
    *
-   * By default the span data of each matching trace is fetched with one
-   * download per trace; traces whose span data cannot be downloaded are
+   * By default the span data of each matching trace is fetched as well: from
+   * the tracking server in batches for traces whose spans it stores, and with
+   * one artifact download per trace otherwise. Traces whose span data cannot
+   * be downloaded, or is not fully logged to the tracking server yet, are
    * skipped, matching the Python SDK's behavior. Pass `includeSpans: false`
    * to return trace metadata only, with empty span data.
    *
@@ -296,20 +381,47 @@ export class MlflowClient {
     );
     const traceInfos = (response.traces ?? []).map((trace) => TraceInfo.fromJson(trace));
 
-    let traces: Trace[];
-    if (includeSpans) {
-      const results = await Promise.all(
-        traceInfos.map((traceInfo) => this.downloadTraceDataForSearch(traceInfo)),
-      );
-      traces = results.filter((trace): trace is Trace => trace !== undefined);
-    } else {
-      traces = traceInfos.map((traceInfo) => new Trace(traceInfo, new TraceData()));
-    }
+    const traces = includeSpans
+      ? await this.loadTracesForSearch(traceInfos)
+      : traceInfos.map((traceInfo) => new Trace(traceInfo, new TraceData()));
 
     return {
       traces,
       nextPageToken: response.next_page_token || undefined,
     };
+  }
+
+  /**
+   * Fetch span data for search results, keeping the order of `traceInfos` and leaving out
+   * the traces whose span data is unavailable.
+   */
+  private async loadTracesForSearch(traceInfos: TraceInfo[]): Promise<Trace[]> {
+    const serverTraceIds: string[] = [];
+    const artifactTraceInfos: TraceInfo[] = [];
+    for (const traceInfo of traceInfos) {
+      if (this.isServedByTrackingServer(traceInfo)) {
+        serverTraceIds.push(traceInfo.traceId);
+      } else {
+        artifactTraceInfos.push(traceInfo);
+      }
+    }
+
+    const [serverTraces, artifactTraces] = await Promise.all([
+      this.batchGetTraces(serverTraceIds),
+      Promise.all(
+        artifactTraceInfos.map((traceInfo) => this.downloadTraceDataForSearch(traceInfo)),
+      ),
+    ]);
+
+    const tracesById = new Map<string, Trace>();
+    for (const trace of [...serverTraces, ...artifactTraces]) {
+      if (trace) {
+        tracesById.set(trace.info.traceId, trace);
+      }
+    }
+    return traceInfos
+      .map((traceInfo) => tracesById.get(traceInfo.traceId))
+      .filter((trace): trace is Trace => trace !== undefined);
   }
 
   /**
@@ -468,4 +580,21 @@ export class MlflowClient {
     const payload: DeleteExperiment.Request = { experiment_id: experimentId };
     await makeRequest<void>('POST', url, this.headersProvider, payload);
   }
+}
+
+function traceFromProtoJson(trace: TraceProtoJson): Trace {
+  const spans = (trace.spans ?? []).map(otelProtoJsonToSerializedSpan);
+  return new Trace(TraceInfo.fromJson(trace.trace_info), TraceData.fromJson({ spans }));
+}
+
+/**
+ * Whether a GetTrace request failed because the tracking server predates the endpoint. Such
+ * a server routes `/mlflow/traces/get` to GetTraceInfo and looks up a trace with ID "get".
+ */
+function isGetTraceUnsupportedError(error: unknown): boolean {
+  return (
+    error instanceof MlflowHttpError &&
+    error.errorCode === 'RESOURCE_DOES_NOT_EXIST' &&
+    error.body.includes("Trace with ID 'get' not found")
+  );
 }
