@@ -5835,9 +5835,9 @@ def _invoke_issue_detection_handler():
     """
     Invoke issue detection on traces asynchronously.
 
-    This is a UI-only AJAX endpoint for running issue detection from the frontend. The run it
-    starts can overlap the experiment's other detection runs, ad-hoc or scheduled, as on
-    Databricks.
+    This is a UI-only AJAX endpoint, which the Issues tab's dialog used before it moved to
+    ``DetectIssues``. The run it starts can overlap the experiment's other detection runs, ad-hoc
+    or scheduled, as on Databricks.
     """
     from mlflow.genai.discovery.job import _fetch_provider_credentials, invoke_issue_detection_job
     from mlflow.server.jobs import submit_job
@@ -5950,6 +5950,26 @@ def _require_server_provider_credentials(provider: str) -> None:
         )
 
 
+def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[str, str | None]:
+    """
+    The credentials the stored secret ``secret_id`` holds for ``provider``, as the run's job takes
+    them.
+
+    An unsupported provider is refused here as an invalid request, as it is for a run on the
+    server's own key, and without decrypting the secret. ``_fetch_provider_credentials`` itself
+    refuses a secret that is missing its credential. An empty result is valid: a Bedrock secret
+    that uses the server's own AWS identity adds nothing to the job's environment.
+    """
+    from mlflow.genai.discovery.job import _fetch_provider_credentials
+
+    if provider_credential_env_vars(provider) is None:
+        raise MlflowException.invalid_parameter_value(
+            f"Unsupported provider '{provider}'. Choose a supported provider or "
+            "AI Gateway endpoint."
+        )
+    return _fetch_provider_credentials(store, provider, secret_id)
+
+
 # The `flask.g` attribute carrying the detection schedule model the auth plugin checked.
 _AUTHORIZED_DETECTION_MODEL_ATTR = "mlflow_issue_detection_authorized_model"
 
@@ -5983,27 +6003,29 @@ def _saved_detection_model(experiment) -> ScheduleModel | None:
 
 
 def _resolve_issue_detection_model(
-    store, experiment, model: str | None
+    store, experiment, model: str | None, secret_id: str | None = None
 ) -> tuple[str, dict[str, str] | None]:
     """
     The model URI a DetectIssues run analyzes with, and the credentials its job needs.
 
-    An explicit ``model`` runs on the server's own keys or, for ``gateway:/<endpoint>``, on the
-    endpoint's. Without one, the run uses the model saved in the experiment's detection schedule,
-    including the stored secret a direct provider selection records, so a caller can run
-    detection the way the experiment is configured. The auth plugin requires USE on that secret,
-    and the run uses the schedule model it checked.
+    An explicit ``model`` runs on the stored secret ``secret_id`` names, the server's own keys
+    or, for ``gateway:/<endpoint>``, on the endpoint's. The auth plugin requires USE on a secret
+    named in the request. Without a ``model``, the run uses the model saved in the experiment's
+    detection schedule, including the stored secret a direct provider selection records, so a
+    caller can run detection the way the experiment is configured. The auth plugin requires USE
+    on that secret too, and the run uses the schedule model it checked.
     """
-    from mlflow.genai.discovery.job import _fetch_provider_credentials
-
     if model:
         provider, model_name = _parse_llm_model_uri(model)
         provider = provider.lower()
-        if provider != "gateway":
+        credentials = None
+        if secret_id:
+            credentials = _stored_provider_credentials(store, provider, secret_id)
+        elif provider != "gateway":
             _require_server_provider_credentials(provider)
         # Rebuilt with the provider lowercased, as `issues/invoke` does, so the run's tag and its
         # job see the same URI however the caller cased it.
-        return f"{provider}:/{model_name}", None
+        return f"{provider}:/{model_name}", credentials
 
     saved = _saved_detection_model(experiment)
     if saved is None:
@@ -6013,7 +6035,7 @@ def _resolve_issue_detection_model(
     if saved.endpoint_name:
         return saved.to_model_uri(), None
     if saved.secret_id:
-        credentials = _fetch_provider_credentials(store, saved.provider.lower(), saved.secret_id)
+        credentials = _stored_provider_credentials(store, saved.provider.lower(), saved.secret_id)
         return saved.to_model_uri(), credentials
     _require_server_provider_credentials(saved.provider)
     return saved.to_model_uri(), None
@@ -6068,15 +6090,15 @@ def _detect_issues():
     """
     A request handler for `POST /mlflow/issues/detect` to start an issue detection run.
 
-    The public counterpart of the Issues tab's ``issues/invoke``. It takes either the traces the
-    caller picked or a trace filter whose matching traces the run samples, and it analyzes them
-    with the categories and instructions saved on the experiment. Like ``issues/invoke``, it
-    starts a run while others of the experiment's runs are in progress, ad-hoc or scheduled, as
-    on Databricks, so callers can run detection over different traces at once. Runs that overlap
-    can refresh the same issues, and, since neither sees the issues the other files, can each
-    file one for the same finding: cross-run matching is best effort. A request with the
-    ``idempotency_token`` of an earlier one from the same caller returns the run that request
-    started.
+    The SDK and the Issues tab's dialog both start their runs through it; the dialog used the
+    UI-only ``issues/invoke`` before. It takes either the traces the caller picked or a trace
+    filter whose matching traces the run samples, and it analyzes them with the categories and
+    instructions saved on the experiment. Like ``issues/invoke``, it starts a run while others of
+    the experiment's runs are in progress, ad-hoc or scheduled, as on Databricks, so callers can
+    run detection over different traces at once. Runs that overlap can refresh the same issues,
+    and, since neither sees the issues the other files, can each file one for the same finding:
+    cross-run matching is best effort. A request with the ``idempotency_token`` of an earlier one
+    from the same caller returns the run that request started.
     """
     from mlflow.genai.discovery.job import _record_failure, invoke_issue_detection_job
     from mlflow.server.jobs import submit_job
@@ -6089,6 +6111,7 @@ def _detect_issues():
             "model": [_assert_string],
             "trace_ids": [_assert_array, _assert_item_type_string],
             "idempotency_token": [_assert_string],
+            "secret_id": [_assert_string],
         },
     )
     experiment_id = request_message.experiment_id
@@ -6100,6 +6123,15 @@ def _detect_issues():
     if filter_string and trace_ids:
         raise MlflowException.invalid_parameter_value(
             "Set at most one of `filter_string` and `trace_ids`."
+        )
+    secret_id = request_message.secret_id or None
+    # Checked before any read, as the model's own parse is: a secret means nothing without a
+    # provider model to call, and a gateway endpoint carries its own credential.
+    if secret_id and (
+        not request_message.model or request_message.model.lower().startswith("gateway:/")
+    ):
+        raise MlflowException.invalid_parameter_value(
+            "`secret_id` needs a `model` of the form '<provider>:/<model>'."
         )
     if len(trace_ids) > _MAX_DETECTION_TRACE_IDS:
         raise MlflowException.invalid_parameter_value(
@@ -6143,7 +6175,7 @@ def _detect_issues():
                 f"{len(missing)} of `trace_ids` not found in experiment {experiment_id}: {shown}"
             )
     model, credentials = _resolve_issue_detection_model(
-        store, experiment, request_message.model or None
+        store, experiment, request_message.model or None, secret_id
     )
 
     settings = read_detection_settings(experiment)
