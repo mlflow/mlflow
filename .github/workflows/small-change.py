@@ -223,9 +223,13 @@ def trace_classify(pr, signals, verdict, model):
 
     mlflow.set_tracking_uri("databricks")
     client = mlflow.tracking.MlflowClient()
+    # Prime the UC trace location: without set_experiment, start_trace returns
+    # a workspace-scoped id that log_assessment cannot resolve.
+    exp_id = os.environ["SMALL_CHANGE_MLFLOW_EXPERIMENT_ID"]
+    mlflow.set_experiment(client.get_experiment(exp_id).name)
     t = client.start_trace(
         name=f"small-change-pr-{pr['number']}",
-        experiment_id=os.environ["SMALL_CHANGE_MLFLOW_EXPERIMENT_ID"],
+        experiment_id=exp_id,
         tags={
             "pr_number": str(pr["number"]),
             "pr_url": pr.get("html_url", ""),
