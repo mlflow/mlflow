@@ -20,9 +20,9 @@ index before driving MLflow, then use the matching feature file as the recipe.
 - Run browser actions through `$browser`, the feature-verify skill's `scripts/browser.sh`. It
   supplies the verify session, human input mode, and the init script, so a recipe names only the
   action.
-- Keep the map like code: whatever every recipe would repeat is factored into these conventions
-  or into a script the skill ships, and recipes only call it. Harness details never go inline in
-  an entry.
+- Generalized tool use is abstracted: how the harness is invoked — its sessions, flags, and init
+  scripts — lives in these conventions or in a script the skill ships, and recipes only call it.
+  Feature-specific detail stays in the recipe even when it repeats.
 - Write each step as a shell command, so any agent can run it.
 - Treat every command as literal. Keep quoted names and flags unchanged.
 
