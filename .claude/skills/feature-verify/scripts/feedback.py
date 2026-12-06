@@ -62,11 +62,11 @@ def parse_marker(body: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def reasons(repo: str, pr: int, since: str) -> dict[str, str]:
+def reasons(repo: str, pr: int, since: str, until: str) -> dict[str, str]:
     latest: dict[str, str] = {}
     for comment in gh_api(f"repos/{repo}/issues/{pr}/comments?since={since}&per_page=100"):
         body = comment["body"].strip()
-        if comment["created_at"] >= since and body.startswith(REASON_COMMAND):
+        if since <= comment["created_at"] < until and body.startswith(REASON_COMMAND):
             latest[comment["user"]["login"]] = body.removeprefix(REASON_COMMAND).strip()
     return latest
 
@@ -74,7 +74,7 @@ def reasons(repo: str, pr: int, since: str) -> dict[str, str]:
 def collect(repo: str, since: str) -> list[dict[str, Any]]:
     # shortcut: listing by `since` only finds reports created or edited in the window, so votes
     # cast after it are missed. Widen --days if reports stay open longer.
-    feedback = []
+    reports = []
     for comment in gh_api(f"repos/{repo}/issues/comments?since={since}&per_page=100"):
         if (marker := parse_marker(comment["body"])) is None:
             continue
@@ -85,23 +85,29 @@ def collect(repo: str, since: str) -> list[dict[str, Any]]:
             vote = VOTES.get(reaction["content"])
             if vote and login != author and role(repo, login) in VOTING_ROLES:
                 votes[vote].append(login)
-        pr = int(comment["issue_url"].rsplit("/", 1)[1])
-        down_reasons = reasons(repo, pr, comment["created_at"])
-        feedback.append({
+        reports.append({
             "comment_id": str(comment["id"]),
+            "created_at": comment["created_at"],
             "url": comment["html_url"],
-            "pr": pr,
+            "pr": int(comment["issue_url"].rsplit("/", 1)[1]),
             "author": author,
             "head": marker.get("head"),
             "report_verdict": marker.get("verdict"),
             "features": marker.get("features", []),
             "up": sorted(votes["up"]),
             "down": sorted(votes["down"]),
-            "reasons": {
-                login: down_reasons[login] for login in votes["down"] if login in down_reasons
-            },
         })
-    return feedback
+    # A reply explains the report it follows, so it must not reach earlier reports on the same PR.
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for report in reports:
+        later = [
+            r["created_at"]
+            for r in reports
+            if r["pr"] == report["pr"] and r["created_at"] > report["created_at"]
+        ]
+        found = reasons(repo, report["pr"], report["created_at"], min(later) if later else now)
+        report["reasons"] = {login: found[login] for login in report["down"] if login in found}
+    return reports
 
 
 def log(client: Any, feedback: list[dict[str, Any]], experiment_id: str) -> None:
@@ -115,6 +121,8 @@ def log(client: Any, feedback: list[dict[str, Any]], experiment_id: str) -> None
         else:
             run_name = f"pr-{item['pr']}-{comment_id}"
             run_id = client.create_run(experiment_id, run_name=run_name).info.run_id
+            # Tags and metrics still update a finished run; left as created, it stays Running.
+            client.set_terminated(run_id)
         tags = {
             "comment_id": comment_id,
             "url": item["url"],
@@ -125,7 +133,8 @@ def log(client: Any, feedback: list[dict[str, Any]], experiment_id: str) -> None
             "features": ",".join(item["features"]),
             "up_voters": ",".join(item["up"]),
             "down_voters": ",".join(item["down"]),
-            "down_reasons": json.dumps(item["reasons"]),
+            # Truncating each reason keeps the JSON parseable under the tag length limit.
+            "down_reasons": json.dumps({k: v[:500] for k, v in item["reasons"].items()}),
         }
         for key, value in tags.items():
             client.set_tag(run_id, key, value[:MAX_TAG_LENGTH])
