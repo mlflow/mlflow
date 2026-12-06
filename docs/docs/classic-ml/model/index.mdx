@@ -80,6 +80,36 @@ the following fields:
 - `input_example`: reference to an artifact with [input example](/ml/model/signatures).
 - `databricks_runtime`: Databricks runtime version and type, if the model was trained in a Databricks notebook or job.
 - `mlflow_version`: The version of MLflow that was used to log the model.
+- `inference`: Facts about the model that MLflow records for the serving system, set with the
+  `inference` argument of `log_model` and `save_model`. It is currently used only by Databricks
+  Model Serving. See [Inference section](#inference-section).
+
+### Inference section
+
+The optional `inference` section records facts about the saved model that the serving system reads,
+not the model itself. Today it has one entry, `batchable`, which says whether each row's outputs
+depend only on that row, so that the serving system may group several requests into one batch along
+the first dimension of every input and output. It is currently used only by Databricks Model Serving.
+
+```python
+mlflow.pytorch.log_model(model, name="model", input_example=x, inference={"batchable": True})
+```
+
+```yaml
+inference:
+  batchable:
+    value: true # true | false | unknown
+    source: user # user | detected
+```
+
+`inference` accepts `{"batchable": True}` or `{"batchable": False}`. Every built-in flavor's
+`log_model` and `save_model` accept it. If you don't pass it, nothing is recorded,
+and the model is treated as not batchable. Read it back with `Model.load(model_uri).inference` or
+`ModelInfo.inference`.
+
+`inference` is different from `model_config`, which holds settings that the model reads at runtime
+and that can be overridden when the model is loaded. It is also separate from `metadata`, which is
+free-form user data that MLflow doesn't interpret.
 
 ### Additional Logged Files
 

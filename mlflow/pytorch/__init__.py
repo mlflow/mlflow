@@ -35,6 +35,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.ml_package_versions import _ML_PACKAGE_VERSIONS
 from mlflow.models import Model, ModelSignature
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import ModelInputExample, _save_example
@@ -180,6 +181,7 @@ def log_model(
     model_id: str | None = None,
     export_model: bool = False,
     serialization_format: Literal["pickle", "pt2"] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -246,6 +248,7 @@ def log_model(
             virtually executing model.forward) and only supports Numpy array / Tensor or a list
             of Numpy arrays / Tensors as inputs. For details, see
             https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export/pt2_archive.html.
+        inference: {{ inference }}
         kwargs: kwargs to pass to ``torch.save`` method.
 
     Returns:
@@ -347,6 +350,7 @@ def log_model(
         export_model=export_model,
         serialization_format=serialization_format,
         **kwargs,
+        inference=inference,
     )
 
 
@@ -366,6 +370,7 @@ def save_model(
     metadata=None,
     export_model: bool = False,
     serialization_format: Literal["pickle", "pt2"] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -413,6 +418,7 @@ def save_model(
             virtually executing model.forward) and only supports Numpy array / Tensor or a list
             of Numpy arrays / Tensors as inputs. For details, see
             https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export/pt2_archive.html.
+        inference: {{ inference }}
         kwargs: kwargs to pass to ``torch.save`` method.
 
     .. code-block:: python
@@ -467,6 +473,7 @@ def save_model(
         predict X: 30.0, y_pred: 60.13
 
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import torch
     from torch.export import Dim as ExportDim
 

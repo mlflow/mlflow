@@ -68,9 +68,13 @@ from mlflow.utils.requirements_utils import _get_installed_version
 
 import tests
 from tests.helper_functions import (
+    INFERENCE_ARGUMENT_CASES,
+    INVALID_INFERENCE_ARGUMENTS,
     _assert_pip_requirements,
     _compare_conda_env_requirements,
     _mlflow_major_version_string,
+    assert_inference_recorded,
+    assert_inference_rejected,
     assert_register_model_called_with_local_model_path,
     pyfunc_serve_and_score_model,
 )
@@ -2950,3 +2954,32 @@ def test_load_context_with_input_example(input_example, expected_result):
             input_example=input_example,
         )
         assert any(msg in call.args[0] for call in mock_warning.call_args_list) == expected_result
+
+
+@pytest.mark.parametrize(("inference", "expected"), INFERENCE_ARGUMENT_CASES)
+def test_save_and_log_model_with_inference(tmp_path, inference, expected):
+    assert_inference_recorded(
+        lambda path, inference: mlflow.pyfunc.save_model(
+            path=path, python_model=mlflow.pyfunc.model.PythonModel(), inference=inference
+        ),
+        lambda inference: mlflow.pyfunc.log_model(
+            name="model", python_model=mlflow.pyfunc.model.PythonModel(), inference=inference
+        ),
+        tmp_path,
+        inference,
+        expected,
+    )
+
+
+@pytest.mark.parametrize("inference", INVALID_INFERENCE_ARGUMENTS)
+def test_save_and_log_model_reject_invalid_inference(tmp_path, inference):
+    assert_inference_rejected(
+        lambda path, inference: mlflow.pyfunc.save_model(
+            path=path, python_model=mlflow.pyfunc.model.PythonModel(), inference=inference
+        ),
+        lambda inference: mlflow.pyfunc.log_model(
+            name="model", python_model=mlflow.pyfunc.model.PythonModel(), inference=inference
+        ),
+        tmp_path,
+        inference,
+    )

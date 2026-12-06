@@ -41,6 +41,7 @@ from mlflow.models import (
     ModelInputExample,
     ModelSignature,
 )
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.protos.databricks_pb2 import (
@@ -303,6 +304,7 @@ def save_model(
     prompt_template: str | None = None,
     save_pretrained: bool = True,
     base_model_path: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,  # pylint: disable=unused-argument
 ) -> None:
     """
@@ -521,9 +523,11 @@ def save_model(
                         base_model_path=base_path,
                     )
 
+        inference: {{ inference }}
         kwargs: Optional additional configurations for transformers serialization.
 
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import transformers
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -880,6 +884,7 @@ def log_model(
     step: int = 0,
     model_id: str | None = None,
     base_model_path: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -1085,6 +1090,7 @@ def log_model(
             weights for PEFT models. When provided, only the PEFT adapter weights are
             saved and the base model weights are referenced by this path instead of
             being saved to the MLflow artifact. See :py:func:`save_model` for details.
+        inference: {{ inference }}
         kwargs: Additional arguments for :py:class:`mlflow.models.model.Model`
     """
     return Model.log(
@@ -1122,6 +1128,7 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )
 
 

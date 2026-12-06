@@ -30,6 +30,7 @@ from mlflow.entities import LoggedModelInput
 from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_signature
+from mlflow.models.inference import _set_inference
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -166,6 +167,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -227,6 +229,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
 
     Returns
@@ -258,6 +261,7 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )
 
 
@@ -306,6 +310,7 @@ def save_model(
     keras_model_kwargs=None,
     metadata=None,
     extra_files=None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Save a TF2 core model (inheriting tf.Module) or Keras model in MLflow Model format to a path on
@@ -356,7 +361,9 @@ def save_model(
             to be saved is a keras model.
         metadata: {{ metadata }}
         extra_files: {{ extra_files }}
+        inference: {{ inference }}
     """
+    mlflow_model = _set_inference(mlflow_model, inference)
     import tensorflow as tf
     from tensorflow.keras.models import Model as KerasModel
 

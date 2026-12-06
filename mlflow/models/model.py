@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.models.auth_policy import AuthPolicy
+from mlflow.models.inference import _build_inference_section, _validate_inference_section
 from mlflow.models.resources import Resource, ResourceType, _ResourceBuilder
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
@@ -135,6 +137,7 @@ class ModelInfo:
         env_vars: list[str] | None = None,
         prompts: list[str] | None = None,
         logged_model: LoggedModel | None = None,
+        inference: dict[str, Any] | None = None,
     ):
         self._artifact_path = artifact_path
         self._flavors = flavors
@@ -150,6 +153,7 @@ class ModelInfo:
         self._registered_model_version = registered_model_version
         self._env_vars = env_vars
         self._logged_model = logged_model
+        self._inference = inference
 
     @property
     def artifact_path(self) -> str:
@@ -281,6 +285,20 @@ class ModelInfo:
         if value and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
             raise TypeError(f"env_vars must be a list of strings. Got: {value}")
         self._env_vars = value
+
+    @property
+    def inference(self) -> dict[str, Any] | None:
+        """
+        Facts about the model artifact that MLflow recorded for serving systems, from the
+        ``inference`` section of the MLmodel file. For example,
+        ``{"batchable": {"value": True, "source": "user"}}``. ``None`` if the model was logged
+        without the ``inference`` argument. See :py:attr:`Model.inference
+        <mlflow.models.Model.inference>`.
+
+        :getter: Gets the ``inference`` section of the logged model
+        :type: Optional[Dict[str, Any]]
+        """
+        return self._inference
 
     @property
     def metadata(self) -> dict[str, Any] | None:
@@ -422,6 +440,7 @@ class Model:
         auth_policy: AuthPolicy | None = None,
         model_id: str | None = None,
         prompts: list[str] | None = None,
+        inference: dict[str, Any] | None = None,
         **kwargs,
     ):
         # store model id instead of run_id and path to avoid confusion when model gets exported
@@ -444,6 +463,7 @@ class Model:
         self.env_vars = env_vars
         self.auth_policy = auth_policy
         self.model_id = model_id
+        self.inference = inference
         self.__dict__.update(kwargs)
 
     def __eq__(self, other):
@@ -676,6 +696,48 @@ class Model:
             raise TypeError(f"env_vars must be a list of strings. Got: {value}")
         self._env_vars = value
 
+    @property
+    def inference(self) -> dict[str, Any] | None:
+        """
+        The ``inference`` section of the MLmodel file: facts about the saved model artifact that
+        MLflow records and that the serving system, not the model, reads. It is currently used
+        only by Databricks Model Serving.
+
+        Today it has one entry, ``batchable``, which says whether each row's outputs depend only
+        on that row, so that a serving system may group several requests into one batch:
+
+        .. code-block:: yaml
+
+            inference:
+              batchable:
+                value: true     # true | false | unknown
+                source: user    # user | detected
+
+        A model may be batched only if ``inference["batchable"]["value"]`` is ``True``. Anything
+        else, including ``None`` for models logged without it, means "do not batch".
+
+        This is different from ``model_config``, which holds settings that the model itself reads
+        at runtime and that can be overridden when the model is loaded, and from ``metadata``,
+        which is free-form user data. To record it, pass ``inference={"batchable": True}`` (or
+        ``False``) to ``log_model`` or ``save_model``.
+
+        :getter: Gets a copy of the ``inference`` section, or ``None`` if the model doesn't have
+            a valid one. When a model is loaded, a section that doesn't validate (for example,
+            one written by a newer MLflow version) never makes the model unloadable: it is logged
+            as a warning, reads as ``None``, and is written back unchanged when the model is saved.
+        :setter: Validates and sets the ``inference`` section. Unknown keys are kept as they are.
+        :type: Optional[Dict[str, Any]]
+
+        .. Note:: Experimental: This property may change or be removed in a future release
+            without warning.
+        """
+        return copy.deepcopy(self._inference)
+
+    @inference.setter
+    def inference(self, value: dict[str, Any] | None) -> None:
+        self._inference = _validate_inference_section(value)
+        self._unvalidated_inference = None
+
     def _is_signature_from_type_hint(self):
         return self.signature._is_signature_from_type_hint if self.signature is not None else False
 
@@ -707,6 +769,7 @@ class Model:
             prompts=self.prompts,
             env_vars=self.env_vars,
             logged_model=logged_model,
+            inference=self.inference,
         )
 
     def get_tags_dict(self) -> dict[str, Any]:
@@ -760,6 +823,10 @@ class Model:
             res.pop("run_id", None)
         if self.env_vars is not None:
             res["env_vars"] = self.env_vars
+        if self._inference is not None:
+            res["inference"] = copy.deepcopy(self._inference)
+        elif self._unvalidated_inference is not None:
+            res["inference"] = copy.deepcopy(self._unvalidated_inference)
         return res
 
     def to_yaml(self, stream=None) -> str:
@@ -845,7 +912,26 @@ class Model:
 
         if _MLFLOW_VERSION_KEY not in model_dict:
             model_dict[_MLFLOW_VERSION_KEY] = None
-        return cls(**model_dict)
+
+        inference = model_dict.pop("inference", None)
+        model = cls(**model_dict)
+        model._load_inference_section(inference)
+        return model
+
+    def _load_inference_section(self, section: Any) -> None:
+        # The section is advisory: a value this version can't validate (written by a newer
+        # MLflow, or by other tooling under the same key) must not make the model unloadable.
+        # It reads as None, which consumers treat as "do not batch", and is kept unchanged so
+        # that saving the model again preserves it.
+        try:
+            self.inference = section
+        except MlflowException as e:
+            _logger.warning(
+                "Ignoring the `inference` section of the MLmodel file, which this MLflow version "
+                "can't validate: %s The section is kept unchanged when the model is saved.",
+                e.message,
+            )
+            self._unvalidated_inference = copy.deepcopy(section)
 
     # MLflow 2.x log_model API. Only spark flavors uses this API.
     # https://github.com/mlflow/mlflow/blob/fd2d9861fa52eeca178825c871d5d29fbb3b95c4/mlflow/models/model.py#L773-L982
@@ -1080,6 +1166,7 @@ class Model:
         tags: dict[str, Any] | None = None,
         step: int = 0,
         model_id: str | None = None,
+        inference: dict[str, Any] | None = None,
         **kwargs,
     ) -> ModelInfo:
         """
@@ -1109,6 +1196,7 @@ class Model:
             tags: {{ tags }}
             step: {{ step }}
             model_id: {{ model_id }}
+            inference: {{ inference }}
             kwargs: Extra args passed to the model flavor.
 
         Returns:
@@ -1150,6 +1238,9 @@ class Model:
 
         if resources is not None and auth_policy is not None:
             raise ValueError("Only one of `resources`, and `auth_policy` can be specified.")
+
+        # Validate before creating the logged model so that a bad argument leaves nothing behind.
+        inference_section = _build_inference_section(inference)
 
         registered_model = None
         with TempDir() as tmp:
@@ -1225,6 +1316,7 @@ class Model:
                     auth_policy=auth_policy,
                     prompts=prompts,
                     model_id=model.model_id,
+                    inference=inference_section,
                 )
                 flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
 

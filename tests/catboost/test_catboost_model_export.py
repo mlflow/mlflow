@@ -26,11 +26,15 @@ from mlflow.utils.environment import _mlflow_conda_env
 from mlflow.utils.model_utils import _get_flavor_configuration
 
 from tests.helper_functions import (
+    INFERENCE_ARGUMENT_CASES,
+    INVALID_INFERENCE_ARGUMENTS,
     _assert_pip_requirements,
     _compare_conda_env_requirements,
     _compare_logged_code_paths,
     _is_available_on_pypi,
     _mlflow_major_version_string,
+    assert_inference_recorded,
+    assert_inference_rejected,
     assert_register_model_called_with_local_model_path,
     pyfunc_serve_and_score_model,
 )
@@ -536,3 +540,32 @@ def test_model_log_with_signature_inference(cb_model):
         # when the model output is a higher dimensional numpy array, it remains a `TensorSpec`
         Schema([TensorSpec(np.dtype("int64"), (-1, 1))]),
     ]
+
+
+@pytest.mark.parametrize(("inference", "expected"), INFERENCE_ARGUMENT_CASES)
+def test_save_and_log_model_with_inference(cb_model, tmp_path, inference, expected):
+    assert_inference_recorded(
+        lambda path, inference: mlflow.catboost.save_model(
+            cb_model.model, path=path, inference=inference
+        ),
+        lambda inference: mlflow.catboost.log_model(
+            cb_model.model, name="model", inference=inference
+        ),
+        tmp_path,
+        inference,
+        expected,
+    )
+
+
+@pytest.mark.parametrize("inference", INVALID_INFERENCE_ARGUMENTS)
+def test_save_and_log_model_reject_invalid_inference(cb_model, tmp_path, inference):
+    assert_inference_rejected(
+        lambda path, inference: mlflow.catboost.save_model(
+            cb_model.model, path=path, inference=inference
+        ),
+        lambda inference: mlflow.catboost.log_model(
+            cb_model.model, name="model", inference=inference
+        ),
+        tmp_path,
+        inference,
+    )
