@@ -95,6 +95,12 @@ def test_unknown_commit_is_reported(feature_map: ModuleType, features_dir: Path)
             "search-runs.md: path mlflow/not-a-path does not exist",
         ),
         (
+            "mlflow/server/js/src\n",
+            "./mlflow/server/js/src\n",
+            "search-runs.md: path ./mlflow/server/js/src must be a normalized "
+            "repository-relative path",
+        ),
+        (
             "## Gotchas",
             "## Notes",
             "search-runs.md: H2 sections must be exactly, in order: Sub-features, "

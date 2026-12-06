@@ -2,7 +2,10 @@
 last_proven: "4fbfdcb20a5f61cb7a111f08b516f849a34cd8d1"
 paths:
   - mlflow/server/js/src/experiment-tracking/pages/experiment-settings
+  - mlflow/server/js/src/experiment-tracking/sdk/MlflowService.ts
   - mlflow/server/handlers.py
+  - mlflow/store/tracking/sqlalchemy_store.py
+  - mlflow/store/tracking/file_store.py
 ---
 
 # Experiment rename
@@ -43,7 +46,7 @@ curl -sS -X POST http://localhost:5000/api/2.0/mlflow/experiments/create \
 - An empty name is refused, not ignored. `experiments/update` with `"new_name":""` returns HTTP 400 `INVALID_PARAMETER_VALUE` ("Missing value for required parameter 'new_name'"), so a 400 means the rename was not stored.
 - A broken rename can fail silently: `experiments/update` still returns `200 {}`, and the Settings field keeps the typed text with no error. Only the breadcrumb or the `experiments/get` read-back shows whether the name was stored.
 - `$browser find label "Experiment name" fill ...` also reaches this field, but the steps above use the snapshot ref.
-- The name is trimmed before it is saved, so leading or trailing spaces do not change the stored name.
+- The Settings field trims the name before it saves it, so leading or trailing spaces typed there do not change the stored name. REST `experiments/update` stores the name as sent, spaces included.
 - A browser session that already has the same hash URL open keeps the old page, with the old name. After the backend is restarted, close the session with `$browser close` before you open the Settings URL.
 - The experiment page's `⋯` menu has no "Edit experiment" item while the Settings page is enabled, which is the default. Use the Settings tab for a UI rename.
 - The REST route is `experiments/update`. There is no `experiments/rename` route.
