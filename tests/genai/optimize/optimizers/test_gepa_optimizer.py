@@ -1,5 +1,8 @@
 import json
 import sys
+import weakref
+from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -7,8 +10,14 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 import mlflow
-from mlflow.genai.optimize.optimizers.gepa_optimizer import GepaPromptOptimizer
+from mlflow.exceptions import MlflowException
+from mlflow.genai.optimize.optimizers.gepa_optimizer import (
+    GepaPromptOptimizer,
+    _ReflectionCallTracker,
+    _TrackedReflectionStrategy,
+)
 from mlflow.genai.optimize.types import EvaluationResultRecord, PromptOptimizerOutput
+from mlflow.protos.databricks_pb2 import REQUEST_LIMIT_EXCEEDED
 
 
 @pytest.fixture
@@ -98,10 +107,12 @@ def test_gepa_optimizer_optimize(
     mock_eval_fn: Any,
 ):
     mock_gepa_module = MagicMock()
+    mock_lm_module = MagicMock()
     mock_modules = {
         "gepa": mock_gepa_module,
         "gepa.core": MagicMock(),
         "gepa.core.adapter": MagicMock(),
+        "gepa.lm": mock_lm_module,
     }
     mock_result = Mock()
     mock_result.best_candidate = {
@@ -147,7 +158,9 @@ def test_gepa_optimizer_optimize(
     assert call_kwargs["seed_candidate"] == sample_target_prompts
     assert call_kwargs["adapter"] is not None
     assert call_kwargs["max_metric_calls"] == 50
-    assert call_kwargs["reflection_lm"] == "openai/gpt-4o-mini"
+    mock_lm_module.LM.assert_called_once_with("openai/gpt-4o-mini")
+    mock_lm_module.LM.return_value.return_value = "Improved instruction"
+    assert call_kwargs["reflection_lm"]("Reflect on these examples") == "Improved instruction"
     assert call_kwargs["display_progress_bar"] is True
     assert len(call_kwargs["trainset"]) == 4
 
@@ -158,10 +171,12 @@ def test_gepa_optimizer_optimize_with_custom_reflection_model(
     mock_eval_fn: Any,
 ):
     mock_gepa_module = MagicMock()
+    mock_lm_module = MagicMock()
     mock_modules = {
         "gepa": mock_gepa_module,
         "gepa.core": MagicMock(),
         "gepa.core.adapter": MagicMock(),
+        "gepa.lm": mock_lm_module,
     }
     mock_result = Mock()
     mock_result.best_candidate = sample_target_prompts
@@ -181,8 +196,7 @@ def test_gepa_optimizer_optimize_with_custom_reflection_model(
             target_prompts=sample_target_prompts,
         )
 
-    call_kwargs = mock_gepa_module.optimize.call_args.kwargs
-    assert call_kwargs["reflection_lm"] == "anthropic/claude-3-5-sonnet-20241022"
+    mock_lm_module.LM.assert_called_once_with("anthropic/claude-3-5-sonnet-20241022")
 
 
 def test_gepa_optimizer_optimize_with_custom_gepa_params(
@@ -224,10 +238,12 @@ def test_gepa_optimizer_optimize_model_name_parsing(
     mock_eval_fn: Any,
 ):
     mock_gepa_module = MagicMock()
+    mock_lm_module = MagicMock()
     mock_modules = {
         "gepa": mock_gepa_module,
         "gepa.core": MagicMock(),
         "gepa.core.adapter": MagicMock(),
+        "gepa.lm": mock_lm_module,
     }
     mock_result = Mock()
     mock_result.best_candidate = sample_target_prompts
@@ -245,8 +261,7 @@ def test_gepa_optimizer_optimize_model_name_parsing(
             target_prompts=sample_target_prompts,
         )
 
-    call_kwargs = mock_gepa_module.optimize.call_args.kwargs
-    assert call_kwargs["reflection_lm"] == "openai/gpt-4o"
+    mock_lm_module.LM.assert_called_once_with("openai/gpt-4o")
 
 
 def test_gepa_optimizer_import_error(
@@ -712,3 +727,554 @@ def test_gepa_optimizer_routes_gateway_reflection_model_through_the_gateway(
         "inference_params": {"temperature": 0.2},
         "gateway_caller": GatewayCaller.PROMPT_OPTIMIZATION,
     }
+
+
+def _run_gepa(
+    sample_train_data,
+    sample_target_prompts,
+    mock_eval_fn,
+    call_llm,
+    *,
+    reflection_model="gateway:/my-endpoint",
+    best_candidate=None,
+    iterations=2,
+    gepa_kwargs=None,
+    extra_modules=None,
+):
+    mock_gepa_module = MagicMock()
+    mock_result = Mock()
+    mock_result.best_candidate = best_candidate or sample_target_prompts
+    mock_result.val_aggregate_scores = []
+    mock_result.val_aggregate_subscores = None
+    gepa_kwargs = gepa_kwargs or {}
+    # With `module_selector="all"`, GEPA reflects on all prompts in one reflection.
+    if gepa_kwargs.get("module_selector") == "all":
+        components = list(sample_target_prompts)
+    else:
+        components = list(sample_target_prompts)[:1]
+
+    def fake_optimize(**kwargs):
+        # Like GEPA: check the stop callbacks before each iteration. Log a failed reflection
+        # and reflect again once in the same iteration. Evaluate the new candidate of a
+        # reflection. A `reflection_strategy` or a `custom_candidate_proposer` replaces the
+        # reflection model, and GEPA continues with the strategy that each reflection returns.
+        strategy = kwargs.get("reflection_strategy")
+        proposer = kwargs.get("custom_candidate_proposer")
+
+        def reflect():
+            nonlocal strategy
+            if strategy is not None:
+                proposal, strategy = strategy.reflect(sample_target_prompts, {}, components)
+                return proposal.new_texts
+            if proposer is not None:
+                return proposer(sample_target_prompts, {}, components)
+            return {
+                name: kwargs["reflection_lm"]("Reflect on these examples") for name in components
+            }
+
+        for _ in range(iterations):
+            if any(stop(None) for stop in kwargs.get("stop_callbacks", [])):
+                break
+            for _attempt in range(2):
+                try:
+                    new_texts = reflect()
+                except Exception:
+                    continue
+                kwargs["adapter"].evaluate(sample_train_data[:1], sample_target_prompts | new_texts)
+                break
+        return mock_result
+
+    mock_gepa_module.optimize.side_effect = fake_optimize
+    mock_gepa_module.EvaluationBatch = MagicMock()
+    # The real adapter records each new candidate, so it must not be a mock.
+    mock_gepa_module.GEPAAdapter = object
+    mock_modules = {
+        "gepa": mock_gepa_module,
+        "gepa.core": MagicMock(),
+        "gepa.core.adapter": MagicMock(),
+        **(extra_modules or {}),
+    }
+    optimizer = GepaPromptOptimizer(reflection_model=reflection_model, gepa_kwargs=gepa_kwargs)
+    with (
+        patch.dict(sys.modules, mock_modules),
+        patch("mlflow.genai.utils.llm_utils._call_llm", side_effect=call_llm),
+    ):
+        result = optimizer.optimize(
+            eval_fn=mock_eval_fn,
+            train_data=sample_train_data,
+            target_prompts=sample_target_prompts,
+        )
+    return result, mock_gepa_module
+
+
+def _reflection_response(content):
+    response = Mock()
+    response.choices = [Mock()]
+    response.choices[0].message.content = content
+    return response
+
+
+_BUDGET_REJECTION = MlflowException(
+    "Budget limit exceeded. Request rejected.", error_code=REQUEST_LIMIT_EXCEEDED
+)
+
+
+def test_gepa_optimizer_raises_when_no_gateway_reflection_call_succeeds(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    with pytest.raises(MlflowException, match="GEPA made no new prompt") as exc_info:
+        _run_gepa(
+            sample_train_data, sample_target_prompts, mock_eval_fn, call_llm=_BUDGET_REJECTION
+        )
+
+    assert "the reflection model 'gateway:/my-endpoint' failed" in str(exc_info.value)
+    assert "Budget limit exceeded" in str(exc_info.value)
+    assert exc_info.value.error_code == "REQUEST_LIMIT_EXCEEDED"
+
+
+def test_gepa_optimizer_keeps_the_http_status_of_a_litellm_rejection(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    # Like `litellm.RateLimitError`, which LiteLLM raises when the gateway rejects a request.
+    class RateLimitError(Exception):
+        status_code = 429
+
+    with pytest.raises(MlflowException, match="GEPA made no new prompt") as exc_info:
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=RateLimitError("Budget limit exceeded. Request rejected."),
+        )
+
+    assert exc_info.value.get_http_status_code() == 429
+
+
+@pytest.mark.parametrize(
+    "choices",
+    [[], [Mock(message=Mock(content=None))], [Mock(message=Mock(content="\n"))]],
+)
+def test_gepa_optimizer_raises_when_gateway_reflection_returns_no_content(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+    choices: list[Any],
+):
+    response = Mock()
+    response.choices = choices
+
+    with pytest.raises(MlflowException, match="returned no content"):
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=lambda *a, **k: response,
+        )
+
+
+def test_gepa_optimizer_tolerates_some_failed_gateway_reflection_calls(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    call_llm = Mock(
+        side_effect=[
+            MlflowException("Temporarily unavailable"),
+            _reflection_response("Improved instruction"),
+        ]
+    )
+
+    result, _ = _run_gepa(
+        sample_train_data, sample_target_prompts, mock_eval_fn, call_llm=call_llm, iterations=1
+    )
+
+    assert call_llm.call_count == 2
+    assert result.optimized_prompts == sample_target_prompts
+
+
+def test_gepa_optimizer_raises_when_every_reflection_has_a_failed_call(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    # The call for the first prompt succeeds, and the call for the second prompt fails, so
+    # GEPA drops each proposal.
+    call_llm = Mock(side_effect=[_reflection_response("Improved"), _BUDGET_REJECTION] * 10)
+
+    with pytest.raises(MlflowException, match="GEPA made no new prompt"):
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=call_llm,
+            iterations=10,
+            gepa_kwargs={"module_selector": "all"},
+        )
+
+    # 2 reflections in each of 2 iterations, then the stop callback stops GEPA.
+    assert call_llm.call_count == 8
+
+
+def test_gepa_optimizer_keeps_resumed_candidates_when_gateway_reflection_fails(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    resumed_best = {
+        name: f"{template} Be concise." for name, template in sample_target_prompts.items()
+    }
+
+    result, _ = _run_gepa(
+        sample_train_data,
+        sample_target_prompts,
+        mock_eval_fn,
+        call_llm=_BUDGET_REJECTION,
+        best_candidate=resumed_best,
+    )
+
+    assert result.optimized_prompts == resumed_best
+
+
+def test_gepa_optimizer_stops_gepa_when_reflections_fail_before_a_new_candidate(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    call_llm = Mock(side_effect=_BUDGET_REJECTION)
+
+    with pytest.raises(MlflowException, match="GEPA made no new prompt"):
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=call_llm,
+            iterations=10,
+        )
+
+    # 2 failed calls in each of 2 iterations, then the stop callback stops GEPA.
+    assert call_llm.call_count == 4
+
+
+def test_gepa_optimizer_does_not_stop_gepa_after_a_new_candidate(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    call_llm = Mock(
+        side_effect=[_reflection_response("Improved instruction")] + [_BUDGET_REJECTION] * 18
+    )
+
+    result, _ = _run_gepa(
+        sample_train_data,
+        sample_target_prompts,
+        mock_eval_fn,
+        call_llm=call_llm,
+        iterations=10,
+    )
+
+    # A run that made a new candidate can return a better prompt, so all 10 iterations run.
+    assert call_llm.call_count == 19
+    assert result.optimized_prompts == sample_target_prompts
+
+
+@pytest.mark.parametrize("make_stop_callbacks", [lambda s: s, lambda s: deque([s])])
+def test_gepa_optimizer_keeps_the_stop_callbacks_from_gepa_kwargs(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+    make_stop_callbacks: Callable[[Any], Any],
+):
+    user_stopper = Mock(return_value=False)
+
+    _, mock_gepa_module = _run_gepa(
+        sample_train_data,
+        sample_target_prompts,
+        mock_eval_fn,
+        call_llm=lambda *a, **k: _reflection_response("Improved instruction"),
+        gepa_kwargs={"stop_callbacks": make_stop_callbacks(user_stopper)},
+    )
+
+    stop_callbacks = mock_gepa_module.optimize.call_args.kwargs["stop_callbacks"]
+    assert stop_callbacks[0] is user_stopper
+    assert len(stop_callbacks) == 2
+    user_stopper.assert_called()
+
+
+def test_gepa_optimizer_raises_when_no_direct_reflection_call_succeeds(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    mock_lm_module = MagicMock()
+    mock_lm_module.LM.return_value.side_effect = RuntimeError("Invalid API key")
+    call_llm = Mock()
+
+    with pytest.raises(MlflowException, match="GEPA made no new prompt") as exc_info:
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=call_llm,
+            reflection_model="openai:/gpt-4o",
+            gepa_kwargs={"reflection_lm_kwargs": {"temperature": 0.2}},
+            extra_modules={"gepa.lm": mock_lm_module},
+        )
+
+    assert "the reflection model 'openai:/gpt-4o' failed" in str(exc_info.value)
+    assert "Invalid API key" in str(exc_info.value)
+    mock_lm_module.LM.assert_called_once_with("openai/gpt-4o", temperature=0.2)
+    call_llm.assert_not_called()
+
+
+def test_gepa_optimizer_raises_when_no_direct_reflection_call_succeeds_with_older_gepa(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    # A `None` entry makes `import gepa.lm` fail, like GEPA before 0.1.2, even when the real
+    # `gepa.lm` was imported earlier in the session.
+    with patch("litellm.completion", side_effect=RuntimeError("Invalid API key")) as completion:
+        with pytest.raises(MlflowException, match="Invalid API key"):
+            _run_gepa(
+                sample_train_data,
+                sample_target_prompts,
+                mock_eval_fn,
+                call_llm=Mock(),
+                reflection_model="openai:/gpt-4o",
+                gepa_kwargs={"reflection_lm_kwargs": {"temperature": 0.2}},
+                extra_modules={"gepa.lm": None},
+            )
+
+    completion.assert_called_with(
+        model="openai/gpt-4o",
+        messages=[{"role": "user", "content": "Reflect on these examples"}],
+        num_retries=3,
+        temperature=0.2,
+    )
+
+
+def test_reflection_call_tracker_exposes_the_cost_of_a_gepa_lm():
+    gepa_lm = Mock(return_value="Improved instruction", total_cost=1.5)
+
+    assert _ReflectionCallTracker("openai:/gpt-4o", gepa_lm).total_cost == 1.5
+    # GEPA wraps a reflection model without `total_cost` to estimate its tokens.
+    assert not hasattr(
+        _ReflectionCallTracker("gateway:/x", lambda prompt: "Improved"), "total_cost"
+    )
+
+
+def test_reflection_call_tracker_records_batched_reflection_calls():
+    gepa_lm = Mock(total_cost=0.0)
+    error = RuntimeError("Invalid API key")
+    gepa_lm.batch_complete.side_effect = error
+    tracker = _ReflectionCallTracker("openai:/gpt-4o", gepa_lm)
+    messages_list = [[{"role": "user", "content": "Reflect on these examples"}]] * 2
+
+    with pytest.raises(RuntimeError, match="Invalid API key"):
+        tracker.batch_complete(messages_list)
+    assert tracker.failures == 1
+    assert tracker.first_error is error
+
+    gepa_lm.batch_complete.side_effect = None
+    gepa_lm.batch_complete.return_value = ["Improved", "Improved"]
+    assert tracker.batch_complete(messages_list) == ["Improved", "Improved"]
+    assert tracker.failures == 1
+    # GEPA sends one prompt at a time to a reflection model without `batch_complete`.
+    assert not hasattr(
+        _ReflectionCallTracker("gateway:/x", lambda prompt: "Improved"), "batch_complete"
+    )
+
+
+@pytest.mark.parametrize("contents", [["", "  "], ["", "Improved"]])
+def test_reflection_call_tracker_fails_a_batch_with_an_empty_reflection(contents):
+    gepa_lm = Mock(total_cost=0.0)
+    gepa_lm.batch_complete.return_value = contents
+    tracker = _ReflectionCallTracker("openai:/gpt-4o", gepa_lm)
+
+    # GEPA would make an empty prompt from an empty reflection. After the error, GEPA reflects
+    # again once for each candidate.
+    with pytest.raises(MlflowException, match="returned no content"):
+        tracker.batch_complete([[{"role": "user", "content": "Reflect"}]] * 2)
+    assert tracker.failures == 1
+
+
+def test_reflection_call_tracker_reports_the_request_error_of_a_failed_batch():
+    # `litellm.batch_completion` returns a failed request as an exception, and GEPA's `LM`
+    # then fails when it reads `choices` from it.
+    request_error = RuntimeError("Connection error")
+    gepa_lm = Mock(total_cost=0.0)
+    gepa_lm.batch_complete.side_effect = AttributeError(
+        "'RuntimeError' object has no attribute 'choices'", name="choices", obj=request_error
+    )
+    tracker = _ReflectionCallTracker("openai:/gpt-4o", gepa_lm)
+
+    with pytest.raises(RuntimeError, match="Connection error"):
+        tracker.batch_complete([[{"role": "user", "content": "Reflect"}]] * 2)
+    assert tracker.first_error is request_error
+
+
+def _stateful_strategy(outcomes):
+    """
+    A reflection strategy that returns a new strategy after each reflection, like GEPA's
+    stateful reflectors. Each strategy reflects with the next outcome.
+    """
+    strategy = Mock(spec=["reflect"])
+
+    def reflect(candidate, reflective_dataset, components_to_update):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome, _stateful_strategy(outcomes)
+
+    strategy.reflect.side_effect = reflect
+    return strategy
+
+
+def test_tracked_reflection_strategy_records_the_strategies_that_it_returns():
+    tracker = _ReflectionCallTracker("gateway:/my-endpoint", Mock())
+    proposal = Mock()
+    strategy = _TrackedReflectionStrategy(
+        _stateful_strategy([proposal, RuntimeError("Invalid API key")]), tracker
+    )
+
+    result, next_strategy = strategy.reflect({}, {}, [])
+    assert result is proposal
+    assert tracker.failures == 0
+
+    # GEPA reflects next with the returned strategy. Its failure must be recorded too.
+    with pytest.raises(RuntimeError, match="Invalid API key"):
+        next_strategy.reflect({}, {}, [])
+    assert tracker.failures == 1
+    assert str(tracker.first_error) == "Invalid API key"
+    assert not hasattr(strategy, "reflect_many")
+
+
+def test_tracked_reflection_strategy_records_batched_reflections():
+    tracker = _ReflectionCallTracker("gateway:/my-endpoint", Mock())
+    returned_strategy = Mock(spec=["reflect"])
+    batch_strategy = Mock(spec=["reflect", "reflect_many"])
+    batch_strategy.reflect_many.side_effect = [
+        RuntimeError("Invalid API key"),
+        [(Mock(), returned_strategy)],
+    ]
+    strategy = _TrackedReflectionStrategy(batch_strategy, tracker)
+
+    with pytest.raises(RuntimeError, match="Invalid API key"):
+        strategy.reflect_many([])
+    assert tracker.failures == 1
+
+    [(_, next_strategy)] = strategy.reflect_many([])
+    assert isinstance(next_strategy, _TrackedReflectionStrategy)
+
+
+def test_gepa_optimizer_raises_when_no_reflection_strategy_call_succeeds(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    rejection = RuntimeError("Invalid API key")
+    strategy = _stateful_strategy([rejection] * 4)
+
+    with pytest.raises(MlflowException, match="Invalid API key") as exc_info:
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=Mock(),
+            gepa_kwargs={"reflection_strategy": strategy},
+        )
+
+    assert "the `reflection_strategy` in `gepa_kwargs` failed" in str(exc_info.value)
+    assert strategy.reflect.call_count == 4
+
+
+def test_gepa_optimizer_keeps_the_result_of_a_reflection_strategy_that_works(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    name = next(iter(sample_target_prompts))
+    proposal = Mock(new_texts={name: "Improved instruction"})
+    strategy = _stateful_strategy([RuntimeError("Invalid API key"), proposal])
+
+    result, _ = _run_gepa(
+        sample_train_data,
+        sample_target_prompts,
+        mock_eval_fn,
+        call_llm=Mock(),
+        iterations=1,
+        gepa_kwargs={"reflection_strategy": strategy},
+    )
+
+    assert result.optimized_prompts == sample_target_prompts
+
+
+def test_gepa_optimizer_raises_when_no_custom_candidate_proposer_call_succeeds(
+    sample_train_data: list[dict[str, Any]],
+    sample_target_prompts: dict[str, str],
+    mock_eval_fn: Any,
+):
+    proposer = Mock(side_effect=RuntimeError("Invalid API key"))
+
+    with pytest.raises(MlflowException, match="Invalid API key") as exc_info:
+        _run_gepa(
+            sample_train_data,
+            sample_target_prompts,
+            mock_eval_fn,
+            call_llm=Mock(),
+            gepa_kwargs={"custom_candidate_proposer": proposer},
+        )
+
+    assert "the `custom_candidate_proposer` in `gepa_kwargs` failed" in str(exc_info.value)
+    assert proposer.call_count == 4
+
+
+def test_reflection_call_tracker_releases_the_local_variables_of_the_first_error():
+    class Payload:
+        pass
+
+    payload_refs = []
+
+    def failing_reflection_lm(prompt):
+        payload = Payload()
+        payload_refs.append(weakref.ref(payload))
+        raise RuntimeError("Budget limit exceeded")
+
+    tracker = _ReflectionCallTracker("gateway:/my-endpoint", failing_reflection_lm)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="Budget limit exceeded"):
+            tracker("Reflect on these examples")
+
+    assert payload_refs[0]() is None
+    assert tracker.first_error.__traceback__ is not None
+
+
+def test_reflection_call_tracker_releases_the_local_variables_of_a_chained_error():
+    class Payload:
+        pass
+
+    payload_refs = []
+
+    def send_request(prompt):
+        payload = Payload()
+        payload_refs.append(weakref.ref(payload))
+        raise ConnectionError("Connection reset")
+
+    def failing_reflection_lm(prompt):
+        # Like LiteLLM, raise a client error from the error of the request.
+        try:
+            send_request(prompt)
+        except ConnectionError as e:
+            raise RuntimeError("Budget limit exceeded") from e
+
+    tracker = _ReflectionCallTracker("gateway:/my-endpoint", failing_reflection_lm)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="Budget limit exceeded"):
+            tracker("Reflect on these examples")
+
+    assert payload_refs[0]() is None
+    assert tracker.first_error.__cause__.__traceback__ is not None
