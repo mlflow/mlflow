@@ -3,7 +3,10 @@ last_proven: "4fbfdcb20a5f61cb7a111f08b516f849a34cd8d1"
 paths:
   - mlflow/server/js/src/experiment-tracking/components/run-page/overview
   - mlflow/server/js/src/common/hooks/useEditKeyValueTagsModal.tsx
+  - mlflow/server/js/src/experiment-tracking/sdk/MlflowService.ts
   - mlflow/server/handlers.py
+  - mlflow/store/tracking/sqlalchemy_store.py
+  - mlflow/store/tracking/file_store.py
 ---
 
 # Run tags
