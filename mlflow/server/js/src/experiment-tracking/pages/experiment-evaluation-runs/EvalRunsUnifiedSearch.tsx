@@ -19,6 +19,7 @@ import {
   quoteFilterValue,
 } from './evalRunsFilterFields';
 import { useEvalRunsFilterLabels } from './hooks/useEvalRunsFilterLabels';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
 
 const MAX_OPTIONS = 5;
 const MAX_RECENT_OPTIONS = 2;
@@ -162,7 +163,7 @@ const buildObservedExamples = (runs: RunEntity[], fields: EvalRunsFilterFieldDef
         value: String(run.info.startTime),
       });
     }
-    const datasetName = run.inputs?.datasetInputs?.[0]?.dataset?.name;
+    const datasetName = getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset?.name;
     if (datasetName) {
       add({
         field: 'dataset.name',

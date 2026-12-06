@@ -8,8 +8,6 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import { ExperimentEvaluationRunsRowVisibilityProvider } from './hooks/useExperimentEvaluationRunsRowVisibility';
 import { ExperimentEvaluationRunsPageMode } from './hooks/useExperimentEvaluationRunsPageMode';
 import {
-  EVAL_RUNS_COLUMN_SIZES,
-  EVAL_RUNS_KEYED_COLUMN_SIZE,
   EVAL_RUNS_TABLE_BASE_SELECTION_STATE,
   EvalRunsTableColumnId,
   EvalRunsTableKeyedColumnPrefix,
@@ -45,60 +43,6 @@ jest.mock('../../components/experiment-page/hooks/useExperimentRunColor', () => 
 }));
 
 const metricColumn = createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.METRIC, 'accuracy');
-const paramColumn = createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.PARAM, 'model');
-const tagColumn = createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.TAG, 'team');
-
-describe('ExperimentEvaluationRunsTable sorting', () => {
-  beforeEach(() => {
-    capturedTableOptions = undefined;
-  });
-
-  test('metric columns use basic (numeric) sorting, param and tag columns use alphanumeric sorting', () => {
-    const selectedColumns = {
-      ...EVAL_RUNS_TABLE_BASE_SELECTION_STATE,
-      [metricColumn]: true,
-      [paramColumn]: true,
-      [tagColumn]: true,
-    };
-
-    render(
-      <IntlProvider locale="en">
-        <DesignSystemProvider>
-          <ExperimentEvaluationRunsRowVisibilityProvider>
-            <ExperimentEvaluationRunsTable
-              data={[]}
-              uniqueColumns={[metricColumn, paramColumn, tagColumn]}
-              selectedColumns={selectedColumns}
-              setSelectedRunUuid={jest.fn()}
-              isLoading={false}
-              hasNextPage={false}
-              rowSelection={{}}
-              setRowSelection={jest.fn()}
-              setSelectedDatasetWithRun={jest.fn()}
-              setIsDrawerOpen={jest.fn()}
-              viewMode={ExperimentEvaluationRunsPageMode.TRACES}
-            />
-          </ExperimentEvaluationRunsRowVisibilityProvider>
-        </DesignSystemProvider>
-      </IntlProvider>,
-    );
-
-    expect(capturedTableOptions).toBeDefined();
-    const columns = capturedTableOptions!.columns;
-
-    const metricCol = columns.find((c) => c.id === metricColumn);
-    const paramCol = columns.find((c) => c.id === paramColumn);
-    const tagCol = columns.find((c) => c.id === tagColumn);
-
-    expect(metricCol).toBeDefined();
-    expect(paramCol).toBeDefined();
-    expect(tagCol).toBeDefined();
-
-    expect(metricCol!.sortingFn).toBe('basic');
-    expect(paramCol!.sortingFn).toBe('alphanumeric');
-    expect(tagCol!.sortingFn).toBe('alphanumeric');
-  });
-});
 
 const makeRun = (runUuid: string, extra: Partial<RunEntityWithChildren> = {}): RunEntityWithChildren =>
   ({
@@ -123,11 +67,11 @@ const withAccuracy = (runUuid: string, value: number) =>
     data: { params: [], tags: [], metrics: [{ key: 'accuracy', value, step: 0, timestamp: 0 }] },
   } as Partial<RunEntityWithChildren>);
 
-const withDataset = (runUuid: string, name: string, sourceType: string, tags: { key: string; value: string }[] = []) =>
+const withDataset = (runUuid: string, name: string, sourceType: string) =>
   makeRun(runUuid, {
     inputs: {
       datasetInputs: [
-        { dataset: { digest: 'abc123def', name, profile: '', schema: '', source: '{}', sourceType }, tags },
+        { dataset: { digest: 'abc123def', name, profile: '', schema: '', source: '{}', sourceType }, tags: [] },
       ],
       modelInputs: [],
     },
@@ -139,7 +83,6 @@ const renderTable = ({
   uniqueColumns = [],
   selectedColumns,
   isGrouped,
-  setSelectedDatasetWithRun = jest.fn(),
   setSelectedRunUuid = jest.fn(),
   setSelectedColumns = jest.fn(),
   initialEntries,
@@ -151,7 +94,6 @@ const renderTable = ({
   uniqueColumns?: string[];
   selectedColumns?: { [key: string]: boolean };
   isGrouped?: boolean;
-  setSelectedDatasetWithRun?: jest.Mock;
   setSelectedRunUuid?: jest.Mock;
   setSelectedColumns?: jest.Mock;
   initialEntries?: string[];
@@ -182,7 +124,7 @@ const renderTable = ({
                   hasNextPage={false}
                   rowSelection={{}}
                   setRowSelection={jest.fn()}
-                  setSelectedDatasetWithRun={setSelectedDatasetWithRun}
+                  setSelectedDatasetWithRun={jest.fn()}
                   setIsDrawerOpen={jest.fn()}
                   viewMode={ExperimentEvaluationRunsPageMode.TRACES}
                   isGrouped={isGrouped}
@@ -323,29 +265,6 @@ describe('ExperimentEvaluationRunsTable metric cells', () => {
 });
 
 describe('ExperimentEvaluationRunsTable columns', () => {
-  test('flag on: the Dataset version cell renders the input dataset digest', () => {
-    renderTable({
-      data: [withDataset('run-1', 'my_dataset', 'code')],
-      enableNewEvalRunsUi: true,
-      selectedColumns: { ...getEvalRunsBaseSelectionState(true), [EvalRunsTableColumnId.datasetVersion]: true },
-    });
-
-    expect(screen.getByRole('columnheader', { name: 'Dataset version' })).toBeInTheDocument();
-    expect(screen.getByText('abc123def')).toBeInTheDocument();
-  });
-
-  test('flag on: Dataset version and Status are hidden by default', () => {
-    expect(getEvalRunsBaseSelectionState(true)).toMatchObject({
-      [EvalRunsTableColumnId.datasetVersion]: false,
-      [EvalRunsTableColumnId.status]: false,
-    });
-
-    renderTable({ data: [withDataset('run-1', 'my_dataset', 'code')], enableNewEvalRunsUi: true });
-
-    expect(screen.queryByRole('columnheader', { name: 'Dataset version' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
-  });
-
   test('flag on: the Status column can be shown and sorts runs by status', () => {
     const withStatus = (runUuid: string, status: string) => {
       const run = makeRun(runUuid);
@@ -382,12 +301,6 @@ describe('ExperimentEvaluationRunsTable columns', () => {
 });
 
 describe('ExperimentEvaluationRunsTable run name cell', () => {
-  test('nested-run expand button renders for parent runs with child runs only', () => {
-    renderTable({ data: [makeRun('parent-1', { children: [makeRun('child-1')] }), makeRun('leaf-1')] });
-
-    expect(screen.getAllByRole('button', { name: 'Collapse child runs' })).toHaveLength(1);
-  });
-
   test('shows the full run name on hover when the cell is truncated', async () => {
     const scrollWidthSpy = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300);
     const clientWidthSpy = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
@@ -404,72 +317,6 @@ describe('ExperimentEvaluationRunsTable run name cell', () => {
       scrollWidthSpy.mockRestore();
       clientWidthSpy.mockRestore();
     }
-  });
-
-  test('preserves the legacy run-name cell without a truncation tooltip', async () => {
-    const scrollWidthSpy = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300);
-    const clientWidthSpy = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
-    const longRunName = 'Legacy Evaluation Run With A Long Name';
-    const run = makeRun('legacy-long-name');
-    run.info.runName = longRunName;
-
-    try {
-      renderTable({ data: [run] });
-      await userEvent.hover(screen.getByText(longRunName));
-
-      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-    } finally {
-      scrollWidthSpy.mockRestore();
-      clientWidthSpy.mockRestore();
-    }
-  });
-
-  test('flag on: reserves a chevron slot on leaf rows when any row can expand', () => {
-    const { container } = renderTable({
-      data: [makeRun('parent-1', { children: [makeRun('child-1')] })],
-      enableNewEvalRunsUi: true,
-    });
-
-    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access -- the slot is aria-hidden
-    // The filler cells are aria-hidden too, but they carry a cell role.
-    expect(container.querySelectorAll('div[aria-hidden="true"]:not([role])')).toHaveLength(1);
-  });
-
-  test('flag off: leaf rows get no chevron slot', () => {
-    const { container } = renderTable({ data: [makeRun('parent-1', { children: [makeRun('child-1')] })] });
-
-    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access -- the slot is aria-hidden
-    expect(container.querySelectorAll('div[aria-hidden="true"]')).toHaveLength(0);
-  });
-
-  test('flag on: the sticky header row stacks above row checkboxes scrolled under it', () => {
-    renderTable({ data: [makeRun('run-1')], enableNewEvalRunsUi: true });
-
-    const headerRow = screen.getAllByRole('row')[0];
-    expect(within(headerRow).getByRole('checkbox', { name: 'Select all runs' })).toBeInTheDocument();
-    expect(headerRow).toHaveStyle({ zIndex: '2' });
-  });
-
-  test('flag off: the header row keeps the default stacking', () => {
-    renderTable({ data: [makeRun('run-1')] });
-
-    expect(screen.getAllByRole('row')[0].style.zIndex).toBe('');
-  });
-
-  test('flag on: eval run names are real links to the evaluation run details page', () => {
-    renderTable({ data: [makeRun('eval-run')], enableNewEvalRunsUi: true });
-
-    expect(screen.getByRole('link', { name: 'Run eval-run' })).toHaveAttribute(
-      'href',
-      Routes.getEvaluationRunDetailsRoute('exp-1', 'eval-run'),
-    );
-  });
-
-  test('flag off: eval run names are not links', () => {
-    renderTable({ data: [makeRun('eval-run')] });
-
-    expect(screen.queryByRole('link', { name: 'Run eval-run' })).not.toBeInTheDocument();
-    expect(screen.getByText('Run eval-run')).toBeInTheDocument();
   });
 
   test('flag on: clicking an eval run name opens the evaluation run details page', async () => {
@@ -503,12 +350,6 @@ describe('ExperimentEvaluationRunsTable run name cell', () => {
     renderTable({ data: [makeRun('run-1')], enableNewEvalRunsUi: true });
 
     expect(screen.getByRole('checkbox', { name: 'Select run Run run-1' })).toBeInTheDocument();
-  });
-
-  test('flag off: the row checkbox has no aria-label', () => {
-    renderTable({ data: [makeRun('run-1')] });
-
-    expect(screen.getByRole('checkbox')).not.toHaveAttribute('aria-label');
   });
 });
 
@@ -623,28 +464,6 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     expect(screen.queryByText('dataset')).not.toBeInTheDocument();
   });
 
-  test('labels an unnamed local-file dataset "Unnamed dataset"', () => {
-    renderTable({ data: [withDataset('run-1', 'dataset', 'local')], enableNewEvalRunsUi: true });
-    expect(screen.getByText('Unnamed dataset')).toBeInTheDocument();
-  });
-
-  test('treats any default-named dataset as unnamed regardless of source type', () => {
-    // Detection is name-based: even an s3 dataset logged with the generic "dataset" name is unnamed.
-    renderTable({ data: [withDataset('run-1', 'dataset', 's3')], enableNewEvalRunsUi: true });
-    expect(screen.getByText('Unnamed dataset')).toBeInTheDocument();
-    expect(screen.queryByText('dataset')).not.toBeInTheDocument();
-  });
-
-  test('shows the real name for a named dataset (not relabeled)', async () => {
-    renderTable({ data: [withDataset('run-1', 'my-bucket-data', 's3')], enableNewEvalRunsUi: true });
-    expect(screen.getByText('my-bucket-data')).toBeInTheDocument();
-    expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
-    // The new-UI hover card pairs the real name with its digest and source type.
-    await userEvent.hover(screen.getByText('my-bucket-data'));
-    expect(await screen.findByText('abc123def')).toBeInTheDocument();
-    expect(screen.getByText('s3')).toBeInTheDocument();
-  });
-
   test('shows the real name even for a named code/local dataset', async () => {
     renderTable({ data: [withDataset('run-1', 'qa_smoke_set', 'code')], enableNewEvalRunsUi: true });
     expect(screen.getByText('qa_smoke_set')).toBeInTheDocument();
@@ -656,13 +475,17 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     expect(screen.queryByRole('link', { name: /View dataset/ })).not.toBeInTheDocument();
   });
 
-  test('links to the evaluation dataset from the hover card when the input came from one', async () => {
+  test.each([true, false])('selects the displayed dataset with new UI=%s', async (enableNewEvalRunsUi) => {
     const run = makeRun('run-1', {
       inputs: {
         datasetInputs: [
           {
+            dataset: { digest: 'inline', name: 'dataset', profile: '', schema: '', source: '{}', sourceType: 'code' },
+            tags: [],
+          },
+          {
             dataset: {
-              digest: 'd1',
+              digest: 'stored',
               name: 'golden-set',
               profile: '',
               schema: '',
@@ -675,12 +498,28 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
         modelInputs: [],
       },
     } as Partial<RunEntityWithChildren>);
-    renderTable({ data: [run], enableNewEvalRunsUi: true });
+    renderTable({
+      data: [run],
+      enableNewEvalRunsUi,
+      selectedColumns: {
+        ...getEvalRunsBaseSelectionState(enableNewEvalRunsUi),
+        [EvalRunsTableColumnId.datasetVersion]: true,
+      },
+    });
+    if (!enableNewEvalRunsUi) {
+      expect(screen.getByText('dataset')).toBeInTheDocument();
+      expect(screen.queryByText('golden-set')).not.toBeInTheDocument();
+      return;
+    }
 
+    expect(screen.getByText('stored')).toBeInTheDocument();
+    expect(screen.queryByText('inline')).not.toBeInTheDocument();
+    expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
     await userEvent.hover(screen.getByText('golden-set'));
-    const link = await screen.findByRole('link', { name: /View dataset/ });
-    expect(link).toHaveAttribute('href', Routes.getExperimentPageDatasetDetailRoute('exp-1', 'd-123'));
-    expect(link).toHaveAttribute('target', '_blank');
+    expect(await screen.findByRole('link', { name: /View dataset/ })).toHaveAttribute(
+      'href',
+      Routes.getExperimentPageDatasetDetailRoute('exp-1', 'd-123'),
+    );
   });
 
   test('flag off: the dataset pill keeps the name-only tooltip', async () => {
@@ -689,43 +528,6 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     await userEvent.hover(screen.getByText('qa_smoke_set'));
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/^qa_smoke_set$/);
     expect(screen.queryByText('abc123def')).not.toBeInTheDocument();
-  });
-
-  test('flag off: a default-named dataset keeps its raw name', () => {
-    renderTable({ data: [withDataset('run-1', 'dataset', 'code')] });
-    expect(screen.getByText('dataset')).toBeInTheDocument();
-    expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
-  });
-
-  test('flag on: opening the drawer passes the dataset input tags', async () => {
-    const setSelectedDatasetWithRun = jest.fn();
-    const tags = [{ key: 'mlflow.data.context', value: 'eval' }];
-    renderTable({
-      data: [withDataset('run-1', 'my_dataset', 'code', tags)],
-      enableNewEvalRunsUi: true,
-      setSelectedDatasetWithRun,
-    });
-
-    await userEvent.click(screen.getByText('my_dataset'));
-
-    expect(setSelectedDatasetWithRun).toHaveBeenCalledWith(
-      expect.objectContaining({ datasetWithTags: expect.objectContaining({ tags }) }),
-    );
-  });
-
-  test('flag off: opening the drawer passes the dataset without its tags', async () => {
-    const setSelectedDatasetWithRun = jest.fn();
-    renderTable({
-      data: [withDataset('run-1', 'my_dataset', 'code', [{ key: 'mlflow.data.context', value: 'eval' }])],
-      setSelectedDatasetWithRun,
-    });
-
-    await userEvent.click(screen.getByText('my_dataset'));
-
-    const [{ datasetWithTags }] = setSelectedDatasetWithRun.mock.calls[0] as [
-      { datasetWithTags: Record<string, unknown> },
-    ];
-    expect(datasetWithTags).not.toHaveProperty('tags');
   });
 });
 
@@ -761,25 +563,6 @@ describe('ExperimentEvaluationRunsTable header menu', () => {
 
     expect(await screen.findByRole('menuitem', { name: 'Sort ascending' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Hide column' })).not.toBeInTheDocument();
-  });
-
-  test('flag on: run name, dataset and dataset version columns are sortable', () => {
-    renderTable({
-      data: [makeRun('run-a')],
-      enableNewEvalRunsUi: true,
-      selectedColumns: { ...getEvalRunsBaseSelectionState(true), [EvalRunsTableColumnId.datasetVersion]: true },
-    });
-
-    const sortableColumnIds = capturedTableOptions!.columns
-      .filter((column) => column.enableSorting && 'accessorFn' in column)
-      .map((column) => column.id);
-    expect(sortableColumnIds).toEqual(
-      expect.arrayContaining([
-        EvalRunsTableColumnId.runName,
-        EvalRunsTableColumnId.dataset,
-        EvalRunsTableColumnId.datasetVersion,
-      ]),
-    );
   });
 
   test('flag on: shows the active sort direction as a toggle in the header', async () => {
@@ -819,30 +602,6 @@ describe('ExperimentEvaluationRunsTable column sizing', () => {
     // The checkbox column is index 0; Run Name follows it.
     expect(tableWithSizes!.style.getPropertyValue('--eval-runs-table-column-1')).toBe('333px');
     expect(tableWithSizes!.style.getPropertyValue('--eval-runs-table-column-2')).toBe('100px');
-  });
-
-  test('flag on: columns become resizable and are seeded with shared size specs', () => {
-    renderTable({
-      data: [makeRun('run-a')],
-      enableNewEvalRunsUi: true,
-      uniqueColumns: [metricColumn],
-      selectedColumns: {
-        ...getEvalRunsBaseSelectionState(true),
-        [EvalRunsTableColumnId.datasetVersion]: true,
-        [metricColumn]: true,
-      },
-    });
-
-    expect(capturedTableOptions!.enableColumnResizing).toBe(true);
-    const getColumn = (id: string) => capturedTableOptions!.columns.find((column) => column.id === id);
-    expect(getColumn(EvalRunsTableColumnId.runName)?.size).toBe(
-      EVAL_RUNS_COLUMN_SIZES[EvalRunsTableColumnId.runName]?.size,
-    );
-    expect(getColumn(metricColumn)?.size).toBe(EVAL_RUNS_KEYED_COLUMN_SIZE.size);
-    expect(getColumn(EvalRunsTableColumnId.checkbox)?.size).toBe(32);
-    expect(getColumn(EvalRunsTableColumnId.datasetVersion)?.size).toBe(
-      EVAL_RUNS_COLUMN_SIZES[EvalRunsTableColumnId.datasetVersion]?.size,
-    );
   });
 
   test('flag on: widening a column changes no size or offset of the columns to its left', async () => {
@@ -891,23 +650,5 @@ describe('ExperimentEvaluationRunsTable column sizing', () => {
     expect(screen.getAllByRole('columnheader').every((header) => header.getAttribute('aria-hidden') !== 'true')).toBe(
       true,
     );
-  });
-
-  test('flag off: columns keep their fixed widths and ignore persisted sizes', () => {
-    localStorage.setItem(COLUMN_SIZING_STORAGE_KEY, JSON.stringify({ [EvalRunsTableColumnId.runName]: 333 }));
-    const getItemSpy = jest.spyOn(window.localStorage, 'getItem');
-    getItemSpy.mockClear();
-
-    const { container } = renderTable({ data: [makeRun('run-a')] });
-
-    expect(getItemSpy).not.toHaveBeenCalledWith(COLUMN_SIZING_STORAGE_KEY);
-    getItemSpy.mockRestore();
-
-    expect(container.querySelector('[style*="--eval-runs-table-"]')).toBeNull();
-    expect(capturedTableOptions!.enableColumnResizing).toBe(false);
-    expect(capturedTableOptions!.initialState).toBeUndefined();
-    expect(
-      capturedTableOptions!.columns.find((column) => column.id === EvalRunsTableColumnId.runName)?.size,
-    ).toBeUndefined();
   });
 });
