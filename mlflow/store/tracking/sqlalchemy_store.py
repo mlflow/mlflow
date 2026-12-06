@@ -390,7 +390,11 @@ def _get_search_traces_timeout_seconds() -> float | None:
 
 def _stringify_trace_value(value: Any) -> str | None:
     # Match `TraceInfo.to_proto()`, which stringifies tag and metadata values on the REST path.
-    return None if value is None else str(value)
+    # Pass `str` subclasses (e.g. `(str, Enum)` members) through as-is, because `str()` on them
+    # returns the member name (`Cls.MEMBER`) rather than the underlying value.
+    if value is None or isinstance(value, str):
+        return value
+    return str(value)
 
 
 class SqlAlchemyStore(
