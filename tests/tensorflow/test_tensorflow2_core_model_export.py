@@ -7,6 +7,7 @@ import pytest
 import tensorflow as tf
 
 import mlflow.tensorflow
+from mlflow.exceptions import MlflowException
 from mlflow.models import Model, infer_signature
 
 
@@ -127,3 +128,55 @@ def test_load_with_options(tmp_path, tf2_toy_model):
     with mock.patch("tensorflow.saved_model.load") as mock_load:
         mlflow.tensorflow.load_model(model_path, saved_model_kwargs=saved_model_kwargs)
         mock_load.assert_called_once_with(mock.ANY, **saved_model_kwargs)
+
+
+class _WriteFileOnLoad(tf.saved_model.experimental.TrackableResource):
+    def __init__(self, path):
+        super().__init__()
+        self._path = path
+
+    def _create_resource(self):
+        return tf.constant(1.0)
+
+    def _initialize(self):
+        with tf.control_dependencies([tf.io.write_file(self._path, "initialized")]):
+            return tf.identity(1.0)
+
+
+def test_load_tf2_module_refused_when_model_code_execution_disallowed(
+    tmp_path, tf2_toy_model, monkeypatch
+):
+    marker = tmp_path / "marker.txt"
+    tf2_toy_model.model.resource = _WriteFileOnLoad(str(marker))
+    model_path = tmp_path / "model"
+    mlflow.tensorflow.save_model(tf2_toy_model.model, model_path)
+    marker.unlink(missing_ok=True)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="Loading a TensorFlow SavedModel is disallowed"):
+        mlflow.tensorflow.load_model(str(model_path))
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("model_type", ["tf1-estimator", None])
+def test_load_tf1_estimator_refused_when_model_code_execution_disallowed(
+    tmp_path, model_type, monkeypatch
+):
+    flavor_conf = {
+        "saved_model_dir": "tfmodel",
+        "meta_graph_tags": ["serve"],
+        "signature_def_key": "predict",
+    }
+    if model_type is not None:
+        flavor_conf["model_type"] = model_type
+    model = Model()
+    model.add_flavor("tensorflow", **flavor_conf)
+    model.save(tmp_path / "MLmodel")
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("tensorflow.saved_model.load") as mock_load,
+        pytest.raises(MlflowException, match="Loading a TensorFlow SavedModel is disallowed"),
+    ):
+        mlflow.tensorflow.load_model(str(tmp_path))
+    mock_load.assert_not_called()
