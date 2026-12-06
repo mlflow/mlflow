@@ -67,6 +67,7 @@ from mlflow.utils.environment import (
 from mlflow.utils.file_utils import TempDir, get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_model_code_loading_allowed,
     _copy_extra_files,
     _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
@@ -703,6 +704,9 @@ def load_model(model_uri, dst_path=None, saved_model_kwargs=None, keras_model_kw
             save_format=save_format,
             **keras_model_kwargs,
         )
+    if model_type in (_MODEL_TYPE_TF1_ESTIMATOR, _MODEL_TYPE_TF2_MODULE):
+        # `tf.saved_model.load` runs the initializers and init ops stored in the SavedModel.
+        _check_model_code_loading_allowed("a TensorFlow SavedModel")
     if model_type == _MODEL_TYPE_TF1_ESTIMATOR:
         tf_saved_model_dir = os.path.join(local_model_path, flavor_conf["saved_model_dir"])
         tf_meta_graph_tags = flavor_conf["meta_graph_tags"]
@@ -797,6 +801,9 @@ def _load_pyfunc(path):
             path, keras_module=keras_module, save_format=save_format, compile=should_compile
         )
         return _KerasModelWrapper(m, model_meta.signature)
+    if model_type in (_MODEL_TYPE_TF1_ESTIMATOR, _MODEL_TYPE_TF2_MODULE):
+        # Pip requirement inference skips the PyFunc load check, so check here too.
+        _check_model_code_loading_allowed("a TensorFlow SavedModel")
     if model_type == _MODEL_TYPE_TF1_ESTIMATOR:
         flavor_conf = _get_flavor_configuration(path, FLAVOR_NAME)
 
