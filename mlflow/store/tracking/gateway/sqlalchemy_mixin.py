@@ -99,7 +99,7 @@ from mlflow.utils.mlflow_tags import (
 )
 from mlflow.utils.search_utils import SearchUtils
 from mlflow.utils.time import get_current_time_millis
-from mlflow.utils.validation import _parse_experiment_id
+from mlflow.utils.validation import _parse_experiment_id, _validate_scorer_destination_options
 
 
 def _validate_one_of(
@@ -1498,6 +1498,18 @@ class SqlAlchemyGatewayStoreMixin:
                     "decorator. Use a built-in scorer or a judge created with make_judge.",
                     INVALID_PARAMETER_VALUE,
                 )
+            # Scorer versions registered before the server checked scorer payloads can still set
+            # where the judge sends requests, for example through a URL model name.
+            try:
+                _validate_scorer_destination_options(
+                    json.loads(scorer_version_row.serialized_scorer), show_value=False
+                )
+            except MlflowException as e:
+                raise MlflowException(
+                    f"Scorer version {scorer_version} cannot be used as a gateway guardrail: "
+                    f"{e.message} Register a new version of the scorer without these options.",
+                    INVALID_PARAMETER_VALUE,
+                ) from None
 
             guardrail_id = f"gr-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
