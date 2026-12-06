@@ -1107,11 +1107,10 @@ class UcModelRegistryStore(BaseRestStore):
                 source=source,
             )
         except Exception:
-            # The version row already exists but its files never landed, so it can never be
-            # finalized and stays in PENDING_REGISTRATION forever unless deleted here. Best
-            # effort: the original upload failure is still raised after cleanup.
-            try:
-                self._call_endpoint(
+            self._delete_model_version_after_failed_upload(
+                full_name=full_name,
+                version=model_version.version,
+                delete=lambda: self._call_endpoint(
                     DeleteModelVersionRequest,
                     message_to_json(
                         DeleteModelVersionRequest(
@@ -1119,18 +1118,27 @@ class UcModelRegistryStore(BaseRestStore):
                         )
                     ),
                     extra_headers=extra_headers,
-                )
-            except Exception as cleanup_error:
-                _logger.warning(
-                    "Failed to delete model version %s version %s after its artifact upload "
-                    "failed (%s). Delete the version manually before re-registering the model.",
-                    full_name,
-                    model_version.version,
-                    cleanup_error,
-                )
+                ),
+            )
             raise
         finalized_mv = self._finalize_model_version(name=full_name, version=model_version.version)
         return model_version_from_uc_proto(finalized_mv)
+
+    @staticmethod
+    def _delete_model_version_after_failed_upload(*, full_name, version, delete):
+        # The version row already exists but its files never landed, so it can never be
+        # finalized and stays in PENDING_REGISTRATION forever unless deleted here. Best effort:
+        # the caller still raises the original upload failure after cleanup.
+        try:
+            delete()
+        except Exception as cleanup_error:
+            _logger.warning(
+                "Failed to delete model version %s version %s after its artifact upload "
+                "failed (%s). Delete the version manually before re-registering the model.",
+                full_name,
+                version,
+                cleanup_error,
+            )
 
     def _upload_model_version_files(self, *, full_name, version, store, local_model_dir, source):
         """Upload the model's files to a PENDING_REGISTRATION version so it can be finalized.
