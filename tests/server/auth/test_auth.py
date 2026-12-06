@@ -1753,6 +1753,59 @@ def test_graphql_search_model_versions(client, monkeypatch):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
+def test_graphql_search_model_versions_page_token_ignores_unreadable_versions(client, monkeypatch):
+    owner, owner_password = create_user(client.tracking_uri)
+    reader, reader_password = create_user(client.tracking_uri)
+
+    with User(owner, owner_password, monkeypatch):
+        for name in ("gql_token_hidden", "gql_token_visible"):
+            client.create_registered_model(name)
+            for _ in range(2):
+                client.create_model_version(name, "s3://bucket/path")
+    grant_role_permission(
+        client.tracking_uri, reader, "registered_model", "gql_token_visible", "READ"
+    )
+
+    query = """
+    query SearchModelVersions($input: MlflowSearchModelVersionsInput){
+      mlflowSearchModelVersions(input: $input){
+        modelVersions { name version }
+        nextPageToken
+      }
+    }
+    """
+
+    def search(filter_string, page_token=None):
+        variables = {"input": {"filter": filter_string, "maxResults": "1"}}
+        if page_token:
+            variables["input"]["pageToken"] = page_token
+        response = _graphql_query(
+            client.tracking_uri, query, variables=variables, auth=(reader, reader_password)
+        )
+        response.raise_for_status()
+        payload = response.json()
+        assert payload.get("errors") in (None, [])
+        return payload["data"]["mlflowSearchModelVersions"]
+
+    # Matching only unreadable versions looks the same as matching nothing.
+    assert search("name = 'gql_token_hidden'") == {"modelVersions": [], "nextPageToken": ""}
+
+    # Pagination over a mix still walks every readable version and ends with an empty token.
+    seen = []
+    page = search("name LIKE 'gql_token_%'")
+    while True:
+        seen.extend((mv["name"], mv["version"]) for mv in page["modelVersions"])
+        if not page["nextPageToken"]:
+            break
+        page = search("name LIKE 'gql_token_%'", page["nextPageToken"])
+    assert sorted(seen) == [("gql_token_visible", "1"), ("gql_token_visible", "2")]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_graphql_search_model_versions_judges_prompts_by_prompt_grants(client, monkeypatch):
     owner, owner_password = create_user(client.tracking_uri)
     prompt_reader, prompt_reader_password = create_user(client.tracking_uri)
