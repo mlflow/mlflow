@@ -81,7 +81,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          # setup-python reads .python-version and pyproject.toml from the root.
           sparse-checkout: |
+            /.python-version
+            /pyproject.toml
             .github/workflows/small-change.py
             .github/actions/setup-python
             .github/actions/setup-gateway
@@ -264,7 +268,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.python-version
+            /pyproject.toml
             .github/workflows/small-change.py
             .github/actions/setup-python
             .github/actions/mint-telemetry-token
