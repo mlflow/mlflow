@@ -161,8 +161,11 @@ def test_save_exported_model_does_not_add_tensorflow_when_inference_succeeds(tmp
     model_path = tmp_path / "model"
     with mock.patch(
         "mlflow.keras.save.infer_pip_requirements", return_value=["tensorflow-cpu==2.0.0"]
-    ):
+    ) as mock_infer:
         mlflow.keras.save_model(model, model_path, save_exported_model=True, signature=signature)
+
+    mock_infer.assert_called_once_with(model_path, "keras", fallback=mock.ANY)
+    assert any(req.startswith("tensorflow==") for req in mock_infer.call_args.kwargs["fallback"])
 
     requirements = (model_path / "requirements.txt").read_text().splitlines()
     assert "tensorflow-cpu==2.0.0" in requirements
