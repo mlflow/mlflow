@@ -267,6 +267,9 @@ def trace_classify(pr, signals, verdict, model):
             "non_generated_lines": str(signals["non_generated_lines"]),
         },
     )
+    # start_trace returns a NoOpSpan instead of raising when span creation fails.
+    if isinstance(t, mlflow.entities.NoOpSpan):
+        return None
     client.end_trace(t.trace_id, status="OK")
     return t.trace_id
 
