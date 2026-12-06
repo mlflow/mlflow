@@ -284,7 +284,8 @@ jobs:
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       # Cheap pre-check: skip the uv install when no PR carries our labels.
-      - id: candidates
+      - name: Find PRs with classifier labels
+        id: candidates
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
