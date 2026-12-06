@@ -2071,6 +2071,10 @@
     "defaultMessage": "Copy code",
     "description": "Aria label for copying a code block in a rendered skill markdown file"
   },
+  "4fp+RB": {
+    "defaultMessage": "{error} Contact your experiment or API key admin for access.",
+    "description": "Issue detection permission error with guidance for requesting access"
+  },
   "4g2H7S": {
     "defaultMessage": "Prompt content is required",
     "description": "A validation state for the chat prompt content in the prompt creation modal"
