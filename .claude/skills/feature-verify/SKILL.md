@@ -41,12 +41,16 @@ Follow [Servers](../review/references/servers.md), and for UI checks also
 
 ```bash
 pr_checkout=$trusted_checkout
+browser="$trusted_checkout/.claude/skills/feature-verify/scripts/browser.sh"
 tmp_dir=$(mktemp -d)
 mkdir -p "$tmp_dir/out/media" "$tmp_dir/work"
 ```
 
 For UI checks, use the agent-browser version CI installs. Compare `agent-browser --version` with
 `VERSION` in `.claude/scripts/install-agent-browser.sh`, and install that release if they differ.
+Recipes drive the UI through `$browser`. The wrapper passes `--session verify --input-mode human`
+and the repository's `browser-init.js` to every `agent-browser` action, so a recipe names only
+the action.
 
 ## 3. Doctor
 
