@@ -205,6 +205,20 @@ def test_evaluation_dataset_name_in_filter():
     ]
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "comparator", "value"),
+    [
+        ("name in ('dataset-a', 'dataset-b')", "IN", ("dataset-a", "dataset-b")),
+        ("name like 'dataset-%'", "LIKE", "dataset-%"),
+        ("name ilike 'DATASET-%'", "ILIKE", "DATASET-%"),
+    ],
+)
+def test_evaluation_dataset_filter_normalizes_comparator_case(filter_string, comparator, value):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(filter_string) == [
+        {"type": "attribute", "key": "name", "comparator": comparator, "value": value}
+    ]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_evaluation_dataset_name_list_requires_in(comparator, names):
