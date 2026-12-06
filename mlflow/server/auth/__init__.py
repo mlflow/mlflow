@@ -6948,14 +6948,26 @@ def filter_search_model_versions(resp: Response):
     parse_dict(resp.json, response_message)
 
     username = authenticate_request().username
-    can_read = _rm_or_prompt_version_read_predicate(username)
+    _fill_readable_model_versions(
+        response_message,
+        _get_request_message(SearchModelVersions()),
+        _rm_or_prompt_version_read_predicate(username),
+    )
+    # A version the caller may read can still carry a denied run's or model's content.
+    _withhold_denied_version_siblings(response_message.model_versions, username)
+    resp.data = message_to_json(response_message)
 
-    # filter out model versions whose parent model is unreadable
-    for mv in list(response_message.model_versions):
-        if not can_read(mv):
-            response_message.model_versions.remove(mv)
 
-    request_message = _get_request_message(SearchModelVersions())
+def _fill_readable_model_versions(response_message, request_message, can_read) -> None:
+    """
+    Drop the versions ``can_read`` rejects from a ``SearchModelVersions`` response, then refill
+    the page from the store until it is full or the backend is exhausted. ``next_page_token``
+    is the backend token from the last fetch and may still reflect unreadable matches.
+    """
+    readable = [mv for mv in response_message.model_versions if can_read(mv)]
+    del response_message.model_versions[:]
+    response_message.model_versions.extend(readable)
+
     visited_tokens = set()
     while (
         len(response_message.model_versions) < request_message.max_results
@@ -6975,12 +6987,6 @@ def filter_search_model_versions(resp: Response):
             version.to_proto() for version in refetched if can_read(version)
         )
         response_message.next_page_token = refetched.token or ""
-
-    # A version the caller may read can still carry a denied run's or model's content.
-    _withhold_denied_version_siblings(
-        response_message.model_versions, authenticate_request().username
-    )
-    resp.data = message_to_json(response_message)
 
 
 def rename_registered_model_permission(resp: Response):
@@ -8696,7 +8702,9 @@ class GraphQLAuthorizationMiddleware:
             return None
 
         result = next(root, info, **args)
-        return self._post_resolve(field_name, result, username) if result is not None else None
+        if result is None:
+            return None
+        return self._post_resolve(field_name, result, username, args)
 
     def _check_authorization(self, field_name: str, args: dict[str, Any], username: str) -> bool:
         """
@@ -8757,10 +8765,10 @@ class GraphQLAuthorizationMiddleware:
 
         return True
 
-    def _post_resolve(self, field_name: str, result, username: str):
+    def _post_resolve(self, field_name: str, result, username: str, args: dict[str, Any]):
         """Apply post-resolution filtering on GraphQL results."""
         if field_name == "mlflowSearchModelVersions":
-            return self._filter_model_versions_result(result, username)
+            return self._filter_model_versions_result(result, username, args.get("input"))
         # A bare field-name match is enough here: ``resolve`` only lets ``modelVersions``
         # through when its parent type is listed in ``PROTECTED_NESTED_FIELDS``.
         if field_name == "modelVersions":
@@ -8787,16 +8795,19 @@ class GraphQLAuthorizationMiddleware:
             predicates[username] = _rm_or_prompt_version_read_predicate(username)
         return predicates[username]
 
-    def _filter_model_versions_result(self, result, username: str):
+    def _filter_model_versions_result(self, result, username: str, input_obj):
         """Filter model versions the user doesn't have read access to."""
-        can_read = self._model_version_read_predicate(username)
-        if hasattr(result, "model_versions") and result.model_versions is not None:
-            filtered = [mv for mv in result.model_versions if can_read(mv)]
-            del result.model_versions[:]
-            result.model_versions.extend(filtered)
-            # A retained version can still carry a denied run's or model's content, exactly as
-            # in REST's ``filter_search_model_versions``.
-            _withhold_denied_version_siblings(result.model_versions, username)
+        # Rebuild the request the resolver ran, so the page is refilled and its token
+        # recomputed exactly as in REST's ``filter_search_model_versions``.
+        request_message = SearchModelVersions()
+        if input_obj is not None:
+            parse_dict(vars(input_obj), request_message)
+        _fill_readable_model_versions(
+            result, request_message, self._model_version_read_predicate(username)
+        )
+        # A retained version can still carry a denied run's or model's content, exactly as
+        # in REST's ``filter_search_model_versions``.
+        _withhold_denied_version_siblings(result.model_versions, username)
         return result
 
 
