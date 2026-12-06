@@ -39,7 +39,7 @@ FLOORS = {
         re.compile(r"^mlflow/exceptions"),
     ],
     "auth/security": [
-        re.compile(r"^mlflow/server/handlers/"),
+        re.compile(r"^mlflow/server/handlers\.py$"),
         re.compile(r"^mlflow/server/auth/"),
         re.compile(r"rest_utils"),
     ],
