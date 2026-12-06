@@ -1097,14 +1097,38 @@ class UcModelRegistryStore(BaseRestStore):
             CreateModelVersionRequest, req_body, extra_headers=extra_headers
         ).model_version
 
-        store = self._get_artifact_repo(model_version, full_name)
-        self._upload_model_version_files(
-            full_name=full_name,
-            version=model_version.version,
-            store=store,
-            local_model_dir=local_model_dir,
-            source=source,
-        )
+        try:
+            store = self._get_artifact_repo(model_version, full_name)
+            self._upload_model_version_files(
+                full_name=full_name,
+                version=model_version.version,
+                store=store,
+                local_model_dir=local_model_dir,
+                source=source,
+            )
+        except Exception:
+            # The version row already exists but its files never landed, so it can never be
+            # finalized and stays in PENDING_REGISTRATION forever unless deleted here. Best
+            # effort: the original upload failure is still raised after cleanup.
+            try:
+                self._call_endpoint(
+                    DeleteModelVersionRequest,
+                    message_to_json(
+                        DeleteModelVersionRequest(
+                            name=full_name, version=str(model_version.version)
+                        )
+                    ),
+                    extra_headers=extra_headers,
+                )
+            except Exception as cleanup_error:
+                _logger.warning(
+                    "Failed to delete model version %s version %s after its artifact upload "
+                    "failed (%s). Delete the version manually before re-registering the model.",
+                    full_name,
+                    model_version.version,
+                    cleanup_error,
+                )
+            raise
         finalized_mv = self._finalize_model_version(name=full_name, version=model_version.version)
         return model_version_from_uc_proto(finalized_mv)
 
