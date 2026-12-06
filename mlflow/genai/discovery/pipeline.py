@@ -73,7 +73,7 @@ from mlflow.genai.discovery.utils import (
 from mlflow.genai.judges.make_judge import make_judge
 from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.utils.llm_utils import _call_llm, _TokenCounter
-from mlflow.protos.databricks_pb2 import ErrorCode, PERMISSION_DENIED
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, ErrorCode
 from mlflow.telemetry.events import DiscoverIssuesEvent
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
@@ -265,9 +265,8 @@ def _annotate_issue_traces(
         try:
             _log(evidence)
         except Exception as error:
-            if (
-                isinstance(error, MlflowException)
-                and error.error_code == ErrorCode.Name(PERMISSION_DENIED)
+            if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
+                PERMISSION_DENIED
             ):
                 write_denied.set()
                 raise
@@ -290,9 +289,8 @@ def _annotate_issue_traces(
             try:
                 _log(None)
             except Exception as error:
-                if (
-                    isinstance(error, MlflowException)
-                    and error.error_code == ErrorCode.Name(PERMISSION_DENIED)
+                if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
+                    PERMISSION_DENIED
                 ):
                     write_denied.set()
                     raise
