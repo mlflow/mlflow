@@ -30,6 +30,7 @@ import userEvent from '@testing-library/user-event';
 import { RunsChartsLineChartXAxisType } from '../runs-charts/components/RunsCharts.common';
 import { useState } from 'react';
 import { DesignSystemProvider } from '@databricks/design-system';
+import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
 
 // eslint-disable-next-line no-restricted-syntax -- TODO(FEINF-4392)
 jest.setTimeout(30000); // Larger timeout for integration testing
@@ -245,7 +246,9 @@ describe.each(testCases)('RunsCompare $description', ({ setup: testCaseSetup }) 
             },
           }}
         >
-          <TestComponent />
+          <QueryClientProvider client={new QueryClient()}>
+            <TestComponent />
+          </QueryClientProvider>
         </MockedReduxStoreProvider>
       </DesignSystemProvider>,
     );
