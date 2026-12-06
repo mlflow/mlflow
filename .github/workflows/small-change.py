@@ -133,8 +133,10 @@ def population_ok(pr):
 
 def compute_signals(pr, diff):
     paths = sorted(set(re.findall(r"^diff --git a/\S+ b/(\S+)$", diff, re.MULTILINE)))
-    added = len(re.findall(r"^\+(?!\+\+)", diff, re.MULTILINE))
-    deleted = len(re.findall(r"^-(?!--)", diff, re.MULTILINE))
+    # Skip only the file-header forms (+++ b/…, --- a/…); real content lines can
+    # start with -- (YAML/Markdown separators) or ++.
+    added = len(re.findall(r"^\+(?!\+\+ (?:b/|/dev/null))", diff, re.MULTILINE))
+    deleted = len(re.findall(r"^-(?!-- (?:a/|/dev/null))", diff, re.MULTILINE))
     floors = sorted(
         name for name, pats in FLOORS.items() if any(p.search(path) for p in pats for path in paths)
     )
