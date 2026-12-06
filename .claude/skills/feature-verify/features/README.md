@@ -1,0 +1,82 @@
+# MLflow feature map
+
+This directory is the maintained source for verifying MLflow's user-facing behavior. Read this
+index before driving MLflow, then use the matching feature file as the recipe.
+
+## Baseline preconditions
+
+- Start servers from the checkout under test as described in
+  [Servers](../../review/references/servers.md), with a disposable data directory per run.
+- Drive the UI with `agent-browser` as described in
+  [Browser checks and evidence](../../review/references/browser.md).
+- Never drive a server or browser session that this run did not start.
+
+## Driving conventions
+
+- Start every recipe from a fresh server unless its preconditions say otherwise.
+- Create data through the public SDK, REST API, or UI, never by writing to the database.
+- Prefer accessible roles and names over CSS selectors or DOM position.
+- Write each step as a shell command, so any agent can run it.
+- Treat every command as literal. Keep quoted names and flags unchanged.
+
+## Proof and skip reporting
+
+- Exercise the real user path, not internal setters or test-only endpoints.
+- Capture the action and the resulting state, not only the final screen.
+- Confirm a mutation with a second, read-only view of the stored value.
+- Report an unreachable path with the command you tried and the unmet precondition.
+- Never report a skipped entry point as verified through a different path.
+
+## Feature entry contract
+
+Each feature file is named `<feature-id>.md`, using lowercase words joined by hyphens. It starts
+with YAML front matter:
+
+```yaml
+---
+last_proven: "<40-character commit SHA on master where every check last passed>"
+paths:
+  - <repository path prefix whose changes affect this feature>
+---
+```
+
+Then an H1 title and one paragraph describing the user-visible behavior, followed by exactly
+these four H2 sections in this order:
+
+1. `Sub-features` lists one `` - `sub-feature-id` description `` bullet per behavior.
+2. `How to get to it (user POV)` lists every user entry point.
+3. `Driving it with <harness>` starts with a line that is exactly `Preconditions:`, followed by
+   the shared setup, then has one bullet per
+   sub-feature that starts with its id in backticks, `` - `sub-feature-id`: ``, and pairs a user
+   action with an exact command and the observable result.
+4. `Gotchas` lists traps that can waste or invalidate a verification run.
+
+Keep implementation details out of the map. Name only user paths, stable handles, required
+state, commands, and observable proof.
+
+## Changing the map
+
+Only two skills change this directory: `create-verification` seeds the map once, and the weekly
+maintenance pass keeps it correct and adds the features it lacks. Don't edit the map by hand or as
+part of another change. When an entry is wrong or missing, say so in your verification report's
+learnings.
+
+The maintenance pass is planned and not built yet. Until it lands, a maintainer changes the map in
+a dedicated PR that follows the rules below.
+
+One exception: a change that moves or deletes a mapped path updates that entry's `paths` in the
+same PR, because `validate` fails until it does.
+
+Each change proves every new or changed check live on master, sets `last_proven` to that commit,
+and passes `uv run .claude/skills/feature-verify/scripts/feature_map.py validate`. `last_proven`
+vouches for every check in the file, so an entry leaves out any sub-feature that couldn't be
+proven.
+
+An incident check tags its sub-feature with the issue,
+`` - `sub-feature-id` (incident: https://github.com/mlflow/mlflow/issues/<number>) description ``,
+and has a driving bullet that walks the path that failed. Incident checks are re-proven on every
+maintenance pass and are never removed without a maintainer's approval.
+
+## Features
+
+The map has no features yet.
