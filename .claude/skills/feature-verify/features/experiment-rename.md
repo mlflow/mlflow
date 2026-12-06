@@ -14,7 +14,7 @@ typing. The REST `experiments/update` endpoint stores the same change.
 
 ## Sub-features
 
-- `rename-experiment-ui` renaming the experiment in the Settings tab's "Experiment name" field saves the trimmed name without an error.
+- `rename-experiment-ui` renaming the experiment in the Settings tab's "Experiment name" field saves the new name without an error.
 - `rename-experiment-rest` `POST /api/2.0/mlflow/experiments/update` with `new_name` stores the name that `experiments/get` returns.
 
 ## How to get to it (user POV)
