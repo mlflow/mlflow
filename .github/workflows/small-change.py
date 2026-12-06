@@ -427,7 +427,7 @@ def main():
     c.add_argument("--diff", required=True)
     c.add_argument(
         "--model",
-        default=os.environ.get("SMALL_CHANGE_MODEL", "system.ai.claude-sonnet-5-5"),
+        default=os.environ.get("SMALL_CHANGE_MODEL") or "system.ai.claude-sonnet-5-5",
     )
     c.add_argument("--dry-run", action="store_true")
     c.set_defaults(func=cmd_classify)
