@@ -388,6 +388,11 @@ def _get_search_traces_timeout_seconds() -> float | None:
     return timeout_seconds
 
 
+def _stringify_trace_value(value: Any) -> str | None:
+    # Match `TraceInfo.to_proto()`, which stringifies tag and metadata values on the REST path.
+    return None if value is None else str(value)
+
+
 class SqlAlchemyStore(
     SqlAlchemySkillRegistryMixin,
     SqlAlchemyMCPServerRegistryMixin,
@@ -4147,7 +4152,7 @@ class SqlAlchemyStore(
             )
 
             tags = [
-                SqlTraceTag(request_id=trace_id, key=k, value=v)
+                SqlTraceTag(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                 for k, v in trace_info.tags.items()
                 if k != TraceTagKey.TRACE_NAME
             ] + [self._get_trace_artifact_location_tag(experiment, trace_id)]
@@ -4187,7 +4192,7 @@ class SqlAlchemyStore(
                 # trace_request_metadata PK-index locks in a consistent order across
                 # transactions and cannot deadlock.
                 sql_trace_info.request_metadata = [
-                    SqlTraceMetadata(request_id=trace_id, key=k, value=v)
+                    SqlTraceMetadata(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                     for k, v in sorted(request_metadata.items())
                 ]
                 session.add(sql_trace_info)
@@ -4343,7 +4348,11 @@ class SqlAlchemyStore(
                 # Merge in sorted key order to keep PK-index lock acquisition consistent
                 # across transactions and avoid deadlocks.
                 for k, v in sorted(request_metadata.items()):
-                    session.merge(SqlTraceMetadata(request_id=trace_id, key=k, value=v))
+                    session.merge(
+                        SqlTraceMetadata(
+                            request_id=trace_id, key=k, value=_stringify_trace_value(v)
+                        )
+                    )
                 session.query(SqlSpan).filter(SqlSpan.trace_id == trace_id).update(
                     {SqlSpan.experiment_id: int(trace_info.experiment_id)},
                     synchronize_session=False,
