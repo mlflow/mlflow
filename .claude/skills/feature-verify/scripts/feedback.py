@@ -30,6 +30,7 @@ VOTES = {"+1": "up", "-1": "down"}
 VOTING_ROLES = {"admin", "maintain", "write"}
 # MLflow rejects tag values longer than 8,000 characters.
 MAX_TAG_LENGTH = 8000
+MAX_REASON_LENGTH = 500
 
 
 def gh_api(path: str) -> list[Any]:
@@ -43,11 +44,27 @@ def role(repo: str, login: str) -> str:
         output = subprocess.check_output(
             ["gh", "api", f"repos/{repo}/collaborators/{login}/permission", "--jq", ".role_name"],
             text=True,
+            stderr=subprocess.PIPE,
         )
-    except subprocess.CalledProcessError:
-        # A deleted or renamed account has no role, so its vote doesn't count.
+    except subprocess.CalledProcessError as error:
+        # A deleted or renamed account has no role. Anything else must fail the pass: dropping
+        # its votes would overwrite good data on the next log().
+        if "HTTP 404" not in (error.stderr or ""):
+            raise
         return "none"
     return output.strip()
+
+
+def reasons_tag(reasons: dict[str, str]) -> str:
+    # A per-reason cap plus ensure_ascii keeps the JSON parseable under the tag length limit.
+    # shortcut: with many long reasons the longest are dropped to fit; switch to log_dict if
+    # that ever loses data.
+    short = {login: reason[:MAX_REASON_LENGTH] for login, reason in reasons.items()}
+    dumped = json.dumps(short, ensure_ascii=False)
+    while len(dumped) > MAX_TAG_LENGTH and short:
+        del short[max(short, key=lambda login: len(short[login]))]
+        dumped = json.dumps(short, ensure_ascii=False)
+    return dumped
 
 
 def parse_marker(body: str) -> dict[str, Any] | None:
@@ -133,8 +150,7 @@ def log(client: Any, feedback: list[dict[str, Any]], experiment_id: str) -> None
             "features": ",".join(item["features"]),
             "up_voters": ",".join(item["up"]),
             "down_voters": ",".join(item["down"]),
-            # Truncating each reason keeps the JSON parseable under the tag length limit.
-            "down_reasons": json.dumps({k: v[:500] for k, v in item["reasons"].items()}),
+            "down_reasons": reasons_tag(item["reasons"]),
         }
         for key, value in tags.items():
             client.set_tag(run_id, key, value[:MAX_TAG_LENGTH])
