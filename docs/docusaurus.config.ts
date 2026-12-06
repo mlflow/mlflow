@@ -49,17 +49,6 @@ const config: Config = {
     locales: ['en'],
   },
 
-  // NB: docusaurus does not automatically prepend the
-  // baseURL to relative paths in script srcs. please
-  // make sure to append this yourself.
-  scripts: [
-    {
-      // runllm
-      src: baseUrl + 'js/runllm.js',
-      defer: true,
-    },
-  ],
-
   themes: ['@docusaurus/theme-mermaid', '@signalwire/docusaurus-theme-llms-txt'],
   markdown: {
     mermaid: true,
