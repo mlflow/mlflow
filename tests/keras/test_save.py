@@ -150,3 +150,20 @@ def test_save_exported_model_includes_tensorflow_when_model_code_execution_disal
 
     requirements = (model_path / "requirements.txt").read_text().splitlines()
     assert any(req.startswith("tensorflow==") for req in requirements)
+
+
+def test_save_exported_model_does_not_add_tensorflow_when_inference_succeeds(tmp_path):
+    if keras.backend.backend() == "torch":
+        pytest.skip("Keras model exporting is not supported in torch backend.")
+
+    model = _get_keras_model()
+    signature = ModelSignature(inputs=Schema([TensorSpec(np.dtype(np.float32), (-1, 28, 28, 3))]))
+    model_path = tmp_path / "model"
+    with mock.patch(
+        "mlflow.keras.save.infer_pip_requirements", return_value=["tensorflow-cpu==2.0.0"]
+    ):
+        mlflow.keras.save_model(model, model_path, save_exported_model=True, signature=signature)
+
+    requirements = (model_path / "requirements.txt").read_text().splitlines()
+    assert "tensorflow-cpu==2.0.0" in requirements
+    assert not any(req.startswith("tensorflow==") for req in requirements)
