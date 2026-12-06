@@ -1,0 +1,21 @@
+{
+  "models": {
+    "priced-model": {
+      "pricing": {
+        "input_per_million_tokens": 2,
+        "output_per_million_tokens": 10,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 4,
+            "output_per_million_tokens": 15,
+            "cache_read_per_million_tokens": 0.4,
+            "cache_write_per_million_tokens": 5
+          }
+        ]
+      }
+    }
+  }
+}
