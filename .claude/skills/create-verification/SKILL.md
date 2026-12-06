@@ -36,7 +36,9 @@ observe:
 
 Write one `<feature-id>.md` per feature following the feature entry contract, and list each under
 Features in the map's README as `- [<Title>](./<feature-id>.md): <one line>`. Use real commands,
-routes, and accessible names from this repository, never placeholders. For an incident check, follow
+routes, and accessible names from this repository, never placeholders. Keep the map like code:
+whatever every entry would repeat — tool flags, sessions, setup — belongs in the map's Driving
+conventions or in a script the skill ships, and entries call it, never inline. For an incident check, follow
 the incident format under "Changing the map" in the README.
 
 ## 4. Prove every entry on master
