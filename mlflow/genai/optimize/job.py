@@ -29,7 +29,10 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
+    GATEWAY_CREDENTIAL_KEYS,
+    _iter_key_values,
     _validate_judge_inference_params,
+    _validate_llm_client_kwargs,
     _validate_third_party_scorer_data,
 )
 
@@ -59,6 +62,114 @@ def _validate_dataset_inputs(df: Any) -> None:
     # records into scored output strings instead of failing the job.
     for inputs in df.get("inputs", []):
         _validate_no_format_options(inputs)
+
+
+# `gepa.optimize` options a job may set. Others, such as `run_dir` (gepa unpickles saved state
+# from it), the experiment tracker settings and `use_cloudpickle`, are not accepted from a job.
+_ALLOWED_JOB_GEPA_KWARGS = frozenset({
+    "acceptance_criterion",
+    "batch_sampler",
+    "cache_evaluation",
+    "candidate_selection_strategy",
+    "frontier_type",
+    "max_merge_invocations",
+    "max_reflection_cost",
+    "merge_val_overlap_floor",
+    "module_selector",
+    "perfect_score",
+    "raise_on_exception",
+    "reflection_lm_kwargs",
+    "reflection_minibatch_size",
+    "reflection_prompt_template",
+    "seed",
+    "skip_perfect_score",
+    "track_best_outputs",
+    "use_merge",
+    "val_evaluation_policy",
+})
+
+
+# LLM client kwargs and request headers that carry secrets. A job must not set them, since its
+# optimizer config is logged as a readable run parameter.
+_JOB_LLM_SECRET_KEYS = frozenset({"api_key", "azure_ad_token", "azure_password", "client_secret"})
+_JOB_LLM_AUTH_HEADERS = frozenset({
+    "api-key",
+    "authorization",
+    "x-api-key",
+    "x-goog-api-key",
+    "x-mlflow-authorization",
+    "x-portkey-api-key",
+})
+
+
+def _validate_job_llm_kwargs(params: Any, field_name: str) -> None:
+    _validate_llm_client_kwargs(
+        params,
+        field_name,
+        client="the reflection model's LLM client",
+        endpoint="the reflection model's endpoint",
+    )
+    # The LLM clients apply these after the model they resolve from `reflection_model`, so a
+    # `model` key would call a model or gateway endpoint other than the one authorized at
+    # submission. LiteLLM merges `extra_body` into the request body last, so its `model` would
+    # select another gateway endpoint while keeping the worker's authentication.
+    match params:
+        case {"model": _} | {"extra_body": {"model": _}}:
+            raise MlflowException.invalid_parameter_value(
+                f"{field_name} must not contain 'model'. Set the model with 'reflection_model'."
+            )
+    # The worker runs with the server's credentials, and the job's optimizer config is logged
+    # as a run parameter that anyone who can read the run can see.
+    credential_keys = {
+        key for key, _ in _iter_key_values(params, GATEWAY_CREDENTIAL_KEYS | _JOB_LLM_SECRET_KEYS)
+    }
+    for header_field, headers in _iter_key_values(params, frozenset({"extra_headers", "headers"})):
+        if headers is None:
+            continue
+        if not isinstance(headers, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{field_name}.{header_field} must be a JSON object, got {type(headers).__name__}."
+            )
+        credential_keys.update(key for key in headers if key.lower() in _JOB_LLM_AUTH_HEADERS)
+    if found := sorted(credential_keys):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must not contain {', '.join(map(repr, found))}: provider "
+            "credentials for the reflection model must be configured on the server, for example "
+            "through a gateway endpoint ('gateway:/<name>') or the provider's environment "
+            "variables."
+        )
+
+
+def _validate_job_gepa_kwargs(gepa_kwargs: Any) -> None:
+    if gepa_kwargs is None:
+        return
+    if not isinstance(gepa_kwargs, dict):
+        raise MlflowException.invalid_parameter_value(
+            f"gepa_kwargs must be a JSON object, got {type(gepa_kwargs).__name__}."
+        )
+    if unsupported := sorted(set(gepa_kwargs) - _ALLOWED_JOB_GEPA_KWARGS):
+        raise MlflowException.invalid_parameter_value(
+            f"Unsupported gepa_kwargs: {unsupported}. Supported keys for prompt optimization "
+            f"jobs: {sorted(_ALLOWED_JOB_GEPA_KWARGS)}"
+        )
+    _validate_job_llm_kwargs(
+        gepa_kwargs.get("reflection_lm_kwargs"), "gepa_kwargs.reflection_lm_kwargs"
+    )
+
+
+def _validate_job_optimizer_config(optimizer_type: str, optimizer_config: Any) -> None:
+    """Validate the options a prompt optimization job passes to the optimizer's LLM clients."""
+    if optimizer_config is None:
+        return
+    if not isinstance(optimizer_config, dict):
+        raise MlflowException.invalid_parameter_value(
+            f"optimizer_config must be a JSON object, got {type(optimizer_config).__name__}."
+        )
+    optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
+    if optimizer_type_lower == OptimizerType.GEPA:
+        _validate_job_gepa_kwargs(optimizer_config.get("gepa_kwargs"))
+    elif optimizer_type_lower == OptimizerType.METAPROMPT:
+        _validate_job_llm_kwargs(optimizer_config.get("lm_kwargs"), "lm_kwargs")
 
 
 class OptimizerType(str, Enum):
@@ -144,6 +255,7 @@ def _create_optimizer(
     Raises:
         MlflowException: If optimizer type is not supported.
     """
+    _validate_job_optimizer_config(optimizer_type, optimizer_config)
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
 
@@ -325,12 +437,14 @@ def optimize_prompts_job(
 
     dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
     predict_fn = _build_predict_fn(prompt_uri)
-    optimizer = _create_optimizer(optimizer_type, optimizer_config)
     loaded_scorers = _load_scorers(scorer_names, experiment_id)
     source_prompt = load_prompt(prompt_uri)
 
     # Resume the given run ID. Params have already been logged by the handler
     with start_run(run_id=run_id):
+        # Inside the run so that a config the submission check would now reject, such as one
+        # queued before that check existed, marks the run as failed instead of leaving it RUNNING.
+        optimizer = _create_optimizer(optimizer_type, optimizer_config)
         # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
         # every record for MLflow-backed datasets. Doing it inside the run marks the run as
         # failed if loading or validation raises.

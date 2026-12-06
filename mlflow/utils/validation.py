@@ -1212,6 +1212,23 @@ _GATEWAY_AUTH_CONFIG_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS - {"api_base"}
 _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 
 
+# Credential selectors can take precedence over configured keys or select credentials from
+# the server's filesystem. They belong to endpoint configuration, never inference payloads.
+GATEWAY_CREDENTIAL_KEYS = frozenset({
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "aws_session_name",
+    "aws_profile_name",
+    "aws_role_name",
+    "aws_web_identity_token",
+    "aws_external_id",
+    "aws_session_tags",
+    "vertex_credentials",
+    "vertex_ai_credentials",
+})
+
+
 # Keys whose value becomes part of a provider's request host, such as
 # ``bedrock-runtime.{aws_region_name}.amazonaws.com``. The native providers and LiteLLM both build
 # hosts this way, so each value must be a bare region name.
@@ -1553,6 +1570,35 @@ def _iter_judge_pydantic_data(value: Any) -> Iterator[tuple[str, dict[str, Any]]
             yield from _iter_judge_pydantic_data(nested)
 
 
+def _validate_llm_client_kwargs(
+    params: Any, field_name: str, *, client: str, endpoint: str, show_value: bool = True
+) -> None:
+    """Reject LLM client kwargs from a request that set where the client sends requests.
+
+    The clients merge these kwargs into their completion calls as given, so ``params`` must be
+    a JSON object (or null) without gateway destination keys at any nesting depth. Region keys
+    must be bare region names, and Vertex AI service account keys must pass
+    ``_load_gateway_vertex_credentials`` without a file path, since the kwargs are used as
+    stored. ``client`` and ``endpoint`` name what the error message refers to, and
+    ``show_value=False`` leaves a rejected region value out of it.
+    """
+    # The clients apply these with `dict.update`, which also accepts a list of key/value
+    # pairs, so only a mapping (or null) is a valid shape.
+    if params is not None and not isinstance(params, dict):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must be a JSON object, got {type(params).__name__}."
+        )
+    if found := sorted(_find_destination_keys(params)):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} must not contain {', '.join(map(repr, found))}: these options "
+            f"choose where {client} sends requests. Configure {endpoint} on the server "
+            "instead, for example through a gateway endpoint ('gateway:/<name>') or the "
+            "provider's environment variables."
+        )
+    _validate_gateway_region_keys(params, field_name, show_value=show_value)
+    _validate_gateway_vertex_credentials(params, field_name, allow_file=False)
+
+
 def _validate_judge_inference_params(
     serialized_scorer: dict[str, Any], *, show_value: bool = True
 ) -> None:
@@ -1568,23 +1614,13 @@ def _validate_judge_inference_params(
     out of the error message.
     """
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
-        params = data.get("inference_params")
-        # The adapter applies these with `dict.update`, which also accepts a list of key/value
-        # pairs, so only a mapping (or null) is a valid shape.
-        if params is not None and not isinstance(params, dict):
-            raise MlflowException.invalid_parameter_value(
-                f"{field}.inference_params must be a JSON object, got {type(params).__name__}."
-            )
-        if found := sorted(_find_destination_keys(params)):
-            raise MlflowException.invalid_parameter_value(
-                f"{field}.inference_params must not contain {', '.join(map(repr, found))}: "
-                "these options choose where the judge's LLM client sends requests. Configure "
-                "the judge endpoint on the server instead, for example through a gateway "
-                "endpoint ('gateway:/<name>') or the provider's environment variables."
-            )
-        _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
-        # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
-        _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_llm_client_kwargs(
+            data.get("inference_params"),
+            f"{field}.inference_params",
+            client="the judge's LLM client",
+            endpoint="the judge endpoint",
+            show_value=show_value,
+        )
 
 
 def _validate_scorer_destination_options(
