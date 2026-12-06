@@ -7091,7 +7091,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-14",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-4.1-mini": {
       "mode": "chat",
@@ -7111,7 +7112,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-14",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-4o": {
       "mode": "chat",
@@ -7131,7 +7133,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-14",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-4o-2024-05-13": {
       "mode": "chat",
@@ -7212,7 +7215,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-07-13",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-5.6-luna": {
       "mode": "chat",
@@ -7361,7 +7365,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-04"
+      "deprecation_date": "2027-04-15",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/text-embedding-3-small": {
       "mode": "embedding",
@@ -7379,7 +7384,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-04"
+      "deprecation_date": "2027-04-15",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/text-embedding-ada-002": {
       "mode": "embedding",
@@ -7397,7 +7403,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-15",
+      "last_updated_at": "2026-12-06"
     },
     "us/codex-mini": {
       "mode": "responses",
