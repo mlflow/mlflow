@@ -87,6 +87,7 @@ def test_collect_counts_only_writers_and_keeps_their_latest_reason(feedback: Mod
     assert result == [
         {
             "comment_id": "11",
+            "created_at": REPORT["created_at"],
             "url": REPORT["html_url"],
             "pr": 7,
             "author": "author",
@@ -143,6 +144,7 @@ def test_log_creates_a_run_for_a_new_report(feedback: ModuleType) -> None:
     }
     feedback.log(client, [item], "5")
     client.create_run.assert_called_once_with("5", run_name="pr-8-12")
+    client.set_terminated.assert_called_once_with("r2")
     client.set_tag.assert_any_call("r2", "comment_id", "12")
 
 
@@ -150,3 +152,69 @@ def test_role_is_none_when_lookup_fails(feedback: ModuleType) -> None:
     error = subprocess.CalledProcessError(1, ["gh"])
     with mock.patch.object(feedback.subprocess, "check_output", side_effect=error):
         assert feedback.role(REPO, "ghost") == "none"
+
+
+def test_collect_attaches_a_reply_only_to_the_report_it_follows(
+    feedback: ModuleType,
+) -> None:
+    later_report = {
+        **REPORT,
+        "id": 13,
+        "created_at": "2026-11-04T00:00:00Z",
+        "html_url": "https://github.com/mlflow/mlflow/pull/7#issuecomment-13",
+    }
+    down = [{"content": "-1", "user": {"login": "writer"}}]
+    replies = [
+        {
+            "user": {"login": "writer"},
+            "created_at": "2026-11-05T00:00:00Z",
+            "body": "/verification B",
+        },
+    ]
+
+    def api(path: str) -> list[Any]:
+        if path.startswith(f"repos/{REPO}/issues/comments?"):
+            return [REPORT, later_report]
+        if path in (
+            f"repos/{REPO}/issues/comments/11/reactions",
+            f"repos/{REPO}/issues/comments/13/reactions",
+        ):
+            return down
+        if path.startswith(f"repos/{REPO}/issues/7/comments?since={REPORT['created_at']}"):
+            return replies
+        if path.startswith(f"repos/{REPO}/issues/7/comments?since={later_report['created_at']}"):
+            return replies
+        raise AssertionError(path)
+
+    with (
+        mock.patch.object(feedback, "gh_api", side_effect=api),
+        mock.patch.object(feedback, "role", side_effect=lambda _repo, login: ROLES[login]),
+    ):
+        result = feedback.collect(REPO, SINCE)
+    by_id = {item["comment_id"]: item for item in result}
+    assert by_id["11"]["reasons"] == {}
+    assert by_id["13"]["reasons"] == {"writer": "B"}
+
+
+def test_log_truncates_long_reasons_to_parseable_json(feedback: ModuleType) -> None:
+    item = {
+        "comment_id": "11",
+        "created_at": REPORT["created_at"],
+        "url": "u",
+        "pr": 7,
+        "author": "author",
+        "head": "h",
+        "report_verdict": "fail",
+        "features": [],
+        "up": [],
+        "down": ["writer"],
+        "reasons": {"writer": "x" * 900},
+    }
+    client = mock.MagicMock()
+    client.search_runs.return_value = [mock.Mock(info=mock.Mock(run_id="r1"))]
+    feedback.log(client, [item], "5")
+    written = next(
+        call.args[2] for call in client.set_tag.call_args_list if call.args[1] == "down_reasons"
+    )
+    assert len(written) <= 8000
+    assert json.loads(written) == {"writer": "x" * 500}
