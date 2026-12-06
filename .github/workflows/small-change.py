@@ -3,11 +3,11 @@ MLflow trace, and assessment logging for reaction feedback.
 
 Subcommands (run via uv; see small-change.yml):
   classify  --pr-json FILE --diff FILE [--dry-run]
-  sweep     [--pr-numbers 1,2,3]
+  sweep     --pr-numbers 1,2,3
 
-Trace and assessment writes need DATABRICKS_HOST and DATABRICKS_TOKEN (a
-short-lived token minted from the workflow's service principal); without them,
-labeling still works and feedback is skipped with a reason.
+Trace and assessment writes need DATABRICKS_HOST, DATABRICKS_TOKEN, and
+SMALL_CHANGE_MLFLOW_EXPERIMENT_ID; without them, labeling still works and
+feedback is skipped with a reason.
 """
 
 import argparse
@@ -19,17 +19,7 @@ import urllib.request
 
 BOT_AUTHORS = {"Copilot", "mlflow-app[bot]", "mlflow-review[bot]"}
 MAINTAINER_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
-LABELS = {"small": "small-change", "not-small": "not-small-change"}
-BORDERLINE_LABEL = "borderline-classifier"
 
-GENERATED = [
-    re.compile(r"^mlflow/protos/.*\.pyi$"),
-    re.compile(r"_pb2(_grpc)?\.py$"),
-    re.compile(r"^uv\.lock$"),
-    re.compile(r"package-lock\.json$"),
-    re.compile(r"yarn\.lock$"),
-    re.compile(r"^docs/api_reference/source/rest-api\.rst$"),
-]
 FLOORS = {
     "storage-layer": [re.compile(r"^mlflow/store/")],
     "migrations": [re.compile(r"/migrations/")],
@@ -39,11 +29,14 @@ FLOORS = {
         re.compile(r"^mlflow/exceptions"),
     ],
     "auth/security": [
-        re.compile(r"^mlflow/server/handlers\.py$"),
+        re.compile(r"^mlflow/server/handlers(\.py$|/)"),
         re.compile(r"^mlflow/server/auth/"),
         re.compile(r"rest_utils"),
     ],
-    "ci/pipeline": [re.compile(r"^\.github/(workflows|actions)/")],
+    "ci/pipeline": [
+        re.compile(r"^\.github/(workflows|actions)/"),
+        re.compile(r"^\.claude/sandbox/"),
+    ],
     # test-requirements pins are exempt: test-only, CI catches regressions.
     "dependencies": [
         re.compile(r"^pyproject\.toml"),
@@ -145,19 +138,20 @@ def compute_signals(pr, diff):
     floors = sorted(
         name for name, pats in FLOORS.items() if any(p.search(path) for p in pats for path in paths)
     )
-    # Hard floor: sandbox/security-control removal from agent jobs.
+    # Hard floor: sandbox/security-control removal from agent jobs (the deny keys
+    # are srt.json's camelCase JSON keys).
     if re.search(
-        r"^-(?!-).*(srt --settings|bubblewrap|sandbox-runtime|denyWrite|deny_write)",
+        r"^-(?!-).*(srt --settings|bubblewrap|sandbox-runtime|denyRead|denyWrite)",
         diff,
         re.MULTILINE,
-    ) and any(p.startswith(".github/workflows/") for p in paths):
+    ) and any(p.startswith((".github/workflows/", ".claude/sandbox/")) for p in paths):
         floors = sorted(set(floors + ["security-posture-removal"]))
     return {
         "title": pr.get("title", ""),
         "author": (pr.get("user") or {}).get("login"),
         "author_type": (pr.get("user") or {}).get("type"),
         "changed_files": len(paths),
-        "non_generated_lines": added + deleted,
+        "changed_lines": added + deleted,
         "surfaces_touched": sorted(
             s for s, pats in SURFACES.items() if any(p.search(path) for p in pats for path in paths)
         ),
@@ -173,6 +167,14 @@ def compute_signals(pr, diff):
 
 
 def classify_call(signals, body, diff, model):
+    # A truncated diff cannot support a small verdict; do not even call the model.
+    if len(diff) > 60000:
+        return {
+            "small_change": False,
+            "borderline": True,
+            "rationale": f"Diff is {len(diff)} characters, beyond the 60000-character "
+            "review limit; the omitted portion was not reviewed.",
+        }
     payload = json.dumps({
         "model": model,
         "max_tokens": 700,
@@ -184,7 +186,7 @@ def classify_call(signals, body, diff, model):
                     "request": {
                         "title": signals["title"],
                         "body": (body or "")[:3000],
-                        "diff": diff[:60000],
+                        "diff": diff,
                         "signals": signals,
                     }
                 }),
@@ -233,7 +235,11 @@ def classify_call(signals, body, diff, model):
 
 
 def trace_classify(pr, signals, verdict, model):
-    if not (os.environ.get("DATABRICKS_TOKEN") and os.environ.get("DATABRICKS_HOST")):
+    if not (
+        os.environ.get("DATABRICKS_TOKEN")
+        and os.environ.get("DATABRICKS_HOST")
+        and os.environ.get("SMALL_CHANGE_MLFLOW_EXPERIMENT_ID")
+    ):
         return None
     import mlflow
 
@@ -252,6 +258,7 @@ def trace_classify(pr, signals, verdict, model):
             "author": signals["author"] or "unknown",
             "author_type": signals["author_type"] or "unknown",
             "head_sha": pr["head"]["sha"],
+            "run_id": os.environ.get("GITHUB_RUN_ID", ""),
             "model": model,
             "rubric": "v2",
             "source": "small-change-workflow",
@@ -264,14 +271,17 @@ def trace_classify(pr, signals, verdict, model):
             "surfaces_touched": ",".join(signals["surfaces_touched"]),
             "product_areas": ",".join(signals["product_areas"]),
             "changed_files": str(signals["changed_files"]),
-            "non_generated_lines": str(signals["non_generated_lines"]),
+            "changed_lines": str(signals["changed_lines"]),
         },
     )
     # start_trace returns a NoOpSpan instead of raising when span creation fails.
     if isinstance(t, mlflow.entities.NoOpSpan):
         return None
     client.end_trace(t.trace_id, status="OK")
-    return t.trace_id
+    tid = t.trace_id
+    # Assessments need UC-form ids; anything else (no-op tracing, workspace-local
+    # experiments) would fail at feedback time, so treat it as "no trace".
+    return tid if tid and tid.startswith("trace:/") else None
 
 
 def log_feedback(trace_id, value, login, rationale, extra):
@@ -292,23 +302,52 @@ def log_feedback(trace_id, value, login, rationale, extra):
     )
 
 
-MARKER_RE = re.compile(r"<!-- small-change:head=([0-9a-f]+)\|trace=([^|> ]*)\|done=([0-9,]*) -->")
+MARKER_RE = re.compile(r"<!-- small-change:head=([0-9a-f]+)\|trace=([0-9a-f]*)\|done=([0-9,]*) -->")
 
 
-def find_marker_comment(pr_number):
-    comments = (
-        gh(
-            f"issues/{pr_number}/comments?per_page=100",
-            os.environ["GH_TOKEN"],
-            os.environ["GH_REPO"],
-        )
-        or []
+def trace_id_from_uuid(uuid):
+    """Rebuild the full UC trace id; comments publish only its opaque uuid part.
+
+    Search-based resolution needs a SQL warehouse, which the trace workspace
+    does not have, so the location is resolved from the experiment instead.
+    """
+    if not uuid:
+        return None
+    import mlflow
+
+    mlflow.set_tracking_uri("databricks")
+    loc = (
+        mlflow.tracking
+        .MlflowClient()
+        .get_experiment(os.environ["SMALL_CHANGE_MLFLOW_EXPERIMENT_ID"])
+        .trace_location
     )
-    for c in reversed(comments):
+    return f"trace:/{loc.full_table_prefix}/{uuid}" if loc else None
+
+
+def gh_all(endpoint, token, repo):
+    """All items across pages; our newest comments sit on the last page of busy PRs."""
+    items = []
+    page = 1
+    while True:
+        batch = gh(f"{endpoint}&page={page}", token, repo) or []
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
+def marker_comments(pr_number):
+    comments = gh_all(
+        f"issues/{pr_number}/comments?per_page=100",
+        os.environ["GH_TOKEN"],
+        os.environ["GH_REPO"],
+    )
+    # Every verdict comment is swept: each carries its own trace marker and dedupe state.
+    for c in comments:
         m = MARKER_RE.search(c.get("body") or "")
         if m and (c.get("user") or {}).get("login") == "github-actions[bot]":
-            return c, m
-    return None, None
+            yield c, m
 
 
 def cmd_classify(args):
@@ -347,7 +386,11 @@ def cmd_classify(args):
 
 
 def cmd_sweep(args):
-    if not (os.environ.get("DATABRICKS_TOKEN") and os.environ.get("DATABRICKS_HOST")):
+    if not (
+        os.environ.get("DATABRICKS_TOKEN")
+        and os.environ.get("DATABRICKS_HOST")
+        and os.environ.get("SMALL_CHANGE_MLFLOW_EXPERIMENT_ID")
+    ):
         sys.stdout.write(
             json.dumps({"ok": False, "reason": "trace credentials not configured"}) + "\n"
         )
@@ -355,67 +398,59 @@ def cmd_sweep(args):
     token = os.environ["GH_TOKEN"]
     repo = os.environ["GH_REPO"]
     numbers = [int(n) for n in args.pr_numbers.split(",") if n.strip()]
-    if not numbers:
-        prs = gh("pulls?state=open&per_page=100", token, repo) or []
-        label_names = set(LABELS.values()) | {BORDERLINE_LABEL}
-        numbers = [
-            p["number"] for p in prs if label_names & {l["name"] for l in (p.get("labels") or [])}
-        ]
     numbers = list(dict.fromkeys(numbers))  # borderline PRs carry two labels
     role_cache = {}
     processed = []
     for num in numbers:
         try:
-            comment, marker = find_marker_comment(num)
-            if not marker or not marker.group(2):
-                continue
-            trace_id = marker.group(2)
-            if trace_id == "null":
-                continue  # classified without tracing; feedback impossible
-            done = {x for x in marker.group(3).split(",") if x}
-            reactions = gh(f"issues/comments/{comment['id']}/reactions", token, repo) or []
-            new_done = list(done)
-            changed = False
-            for r in reactions:
-                rid = str(r["id"])
-                if rid in done:
-                    continue
-                value = {"+1": "agree", "-1": "disagree"}.get(r.get("content"))
-                login = (r.get("user") or {}).get("login", "unknown")
-                if value and login not in role_cache:
-                    perm = gh(f"collaborators/{login}/permission", token, repo) or {}
-                    role_cache[login] = perm.get("permission")
-                if not value or role_cache.get(login) not in ("admin", "maintain", "write"):
+            for comment, marker in marker_comments(num):
+                trace_id = trace_id_from_uuid(marker.group(2))
+                if not trace_id:
+                    continue  # classification ran without tracing; feedback impossible
+                done = {x for x in marker.group(3).split(",") if x}
+                reactions = gh(f"issues/comments/{comment['id']}/reactions", token, repo) or []
+                new_done = list(done)
+                changed = False
+                for r in reactions:
+                    rid = str(r["id"])
+                    if rid in done:
+                        continue
+                    value = {"+1": "agree", "-1": "disagree"}.get(r.get("content"))
+                    login = (r.get("user") or {}).get("login", "unknown")
+                    if value and login not in role_cache:
+                        perm = gh(f"collaborators/{login}/permission", token, repo) or {}
+                        role_cache[login] = perm.get("permission")
+                    if not value or role_cache.get(login) not in ("admin", "maintain", "write"):
+                        new_done.append(rid)
+                        changed = True
+                        continue
+                    try:
+                        log_feedback(
+                            trace_id,
+                            value,
+                            login,
+                            f"reaction on #{num}",
+                            {"pr_number": str(num), "via": "reaction"},
+                        )
+                        processed.append(f"#{num}:{login}:{value}")
+                    except Exception as e:
+                        sys.stderr.write(f"#{num}: assessment failed: {str(e)[:150]}\n")
+                        continue  # leave unprocessed; retried next sweep
                     new_done.append(rid)
                     changed = True
-                    continue
-                try:
-                    log_feedback(
-                        trace_id,
-                        value,
-                        login,
-                        f"reaction on #{num}",
-                        {"pr_number": str(num), "via": "reaction"},
+                if changed:
+                    body = MARKER_RE.sub(
+                        f"<!-- small-change:head={marker.group(1)}|trace={marker.group(2)}"
+                        f"|done={','.join(new_done)} -->",
+                        comment["body"],
                     )
-                    processed.append(f"#{num}:{login}:{value}")
-                except Exception as e:
-                    sys.stderr.write(f"#{num}: assessment failed: {str(e)[:150]}\n")
-                    continue  # leave unprocessed; retried next sweep
-                new_done.append(rid)
-                changed = True
-            if changed:
-                body = MARKER_RE.sub(
-                    f"<!-- small-change:head={marker.group(1)}|trace={trace_id}"
-                    f"|done={','.join(new_done)} -->",
-                    comment["body"],
-                )
-                gh(
-                    f"issues/comments/{comment['id']}",
-                    token,
-                    repo,
-                    method="PATCH",
-                    json_data={"body": body},
-                )
+                    gh(
+                        f"issues/comments/{comment['id']}",
+                        token,
+                        repo,
+                        method="PATCH",
+                        json_data={"body": body},
+                    )
         except Exception as e:
             # One PR's API failure must not abort the remaining sweeps.
             sys.stderr.write(f"#{num}: sweep failed: {str(e)[:150]}\n")
@@ -435,7 +470,7 @@ def main():
     c.add_argument("--dry-run", action="store_true")
     c.set_defaults(func=cmd_classify)
     s = sub.add_parser("sweep")
-    s.add_argument("--pr-numbers", default="")
+    s.add_argument("--pr-numbers", required=True)
     s.set_defaults(func=cmd_sweep)
     args = ap.parse_args()
     args.func(args)

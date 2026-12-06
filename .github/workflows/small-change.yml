@@ -1,9 +1,11 @@
 # Small-change classifier: label PRs from maintainers/collaborators and the
 # mlflow bots (Copilot, mlflow-app[bot], mlflow-review[bot]) as small-change,
-# not-small-change, or borderline-classifier, posting the verdict, rationale,
-# and MLflow trace link as a comment. Maintainers feed back with a 👍/👎
-# reaction on the comment; the sweep job logs each reaction as a human
-# assessment on the trace.
+# not-small-change, or borderline-classifier, posting the verdict and rationale
+# as a comment. Maintainers feed back with a 👍/👎 reaction on the comment; the
+# sweep job logs each reaction as a human assessment on the classification's
+# MLflow trace, rebuilt from the comment's opaque trace uuid and the
+# experiment's trace location — no catalog, schema, or full trace ID is ever
+# published in a comment.
 #
 # Draft-safe: automatic classification and the sweep are off until the repo
 # variable SMALL_CHANGE_AUTO_CLASSIFY is "true"; manual workflow_dispatch
@@ -81,8 +83,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Cone mode off: the list targets individual files; setup-python reads
+          # the root .python-version.
           sparse-checkout-cone-mode: false
-          # setup-python reads .python-version and pyproject.toml from the root.
           sparse-checkout: |
             /.python-version
             /pyproject.toml
@@ -106,11 +109,11 @@ jobs:
         continue-on-error: true
         with:
           task: small-change-classifier
-          host: ${{ secrets.DATABRICKS_GATEWAY_HOST }}
-          client-id: ${{ secrets.DATABRICKS_GATEWAY_CLIENT_ID }}
-          client-secret: ${{ secrets.DATABRICKS_GATEWAY_CLIENT_SECRET }}
-      # Tracing and feedback use a separate service principal on the workspace
-      # that hosts the MLflow experiment; the token is minted per run.
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      # Same principal as triage/review's gateway, minting an all-apis token for
+      # MLflow trace and assessment writes.
       - id: trace-token
         uses: ./.github/actions/mint-telemetry-token
         continue-on-error: true
@@ -129,6 +132,7 @@ jobs:
           SMALL_CHANGE_MLFLOW_EXPERIMENT_ID: ${{ vars.SMALL_CHANGE_MLFLOW_EXPERIMENT_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
@@ -226,24 +230,23 @@ jobs:
           RESULT: ${{ runner.temp }}/verdict.json
         run: |
           sha=$(jq -r .head_sha "$RESULT")
+          # Publish only the trace's opaque uuid (no catalog/schema); its presence
+          # toggles the feedback line, and the sweep rebuilds the full id from
+          # the experiment's trace location.
           trace=$(jq -r '.trace_id // ""' "$RESULT")
+          uuid=${trace##*/}
           rationale=$(jq -r .rationale "$RESULT")
           verdict=$(jq -r .verdict "$RESULT")
           borderline=$(jq -r .borderline "$RESULT")
-          marker="<!-- small-change:head=$sha|trace=$trace|done= -->"
+          marker="<!-- small-change:head=$sha|trace=$uuid|done= -->"
           feedback="React 👍 if you agree with the verdict, 👎 if not."
           [ -n "$trace" ] || feedback="Tracing is not configured on this repository; feedback reactions are disabled."
           body=$(jq -rn --arg v "$verdict" --arg b "$borderline" --arg r "$rationale" \
             --arg f "$feedback" --arg m "$marker" \
             '"### Small-change classifier: **\($v)**\(if $b == "true" then " · borderline" else "" end)\n\n<pre>\($r | @html)</pre>\n\n\($f)\n\n\($m)"')
-          # Replace our previous comment when the head is unchanged; post new otherwise.
-          comment_id=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"small-change:head=$sha\"))) | .id" | head -1)
-          if [ -n "$comment_id" ]; then
-            gh api "repos/$REPO/issues/comments/$comment_id" -X PATCH -f body="$body" >/dev/null
-          else
-            gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$body" >/dev/null
-          fi
+          # One comment per classification: reactions stay attached to the exact
+          # verdict they were cast on.
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$body" >/dev/null
 
   # Scheduled sweep: turn new 👍/👎 reactions on classifier comments into human
   # assessments. Processed reaction IDs are recorded in the comment's hidden
@@ -291,9 +294,15 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           found=""
+          cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
           for l in small-change not-small-change borderline-classifier; do
             ids=$(gh pr list --repo "$REPO" --state open --label "$l" --limit 500 \
               --json number --jq '.[].number' || true)
+            found="$found $ids"
+            # Recently closed/merged PRs can still carry unlogged reactions (a
+            # merge can beat the 20-minute sweep); older ones drop out.
+            ids=$(gh pr list --repo "$REPO" --state closed --label "$l" --limit 100 \
+              --json number,updatedAt --jq ".[] | select(.updatedAt > \"$cutoff\") | .number" || true)
             found="$found $ids"
           done
           # Borderline PRs carry two labels; unique, sorted, comma-joined.
