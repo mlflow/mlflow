@@ -6,6 +6,11 @@ import { RoutePaths } from '../../../routes';
 export const SELECTED_QUEUE_ID_QUERY_PARAM_KEY = 'selectedQueueId';
 export const SELECTED_ITEM_ID_QUERY_PARAM_KEY = 'selectedItemId';
 export const START_REVIEW_QUERY_PARAM_KEY = 'startReview';
+export const REVIEW_VIEW_QUERY_PARAM_KEY = 'reviewView';
+export const REVIEW_SOURCE_QUERY_PARAM_KEY = 'reviewSource';
+export const MY_REVIEWS_VIEW = 'my-reviews';
+export const MY_REVIEWS_QUEUE_ID = '';
+export const ALL_REVIEW_SOURCES = 'all';
 
 /**
  * Build the in-app route to the Review tab, optionally deep-linking to a
@@ -18,11 +23,13 @@ export const START_REVIEW_QUERY_PARAM_KEY = 'startReview';
 export const getReviewQueuePageRoute = (
   experimentId: string,
   queueId?: string,
-  { startReview = false }: { startReview?: boolean } = {},
+  { startReview = false, myReviews = false }: { startReview?: boolean; myReviews?: boolean } = {},
 ) => {
   const path = generatePath(RoutePaths.experimentPageTabReviewQueue, { experimentId });
   const params = new URLSearchParams();
-  if (queueId) {
+  if (myReviews) {
+    params.set(REVIEW_VIEW_QUERY_PARAM_KEY, MY_REVIEWS_VIEW);
+  } else if (queueId) {
     params.set(SELECTED_QUEUE_ID_QUERY_PARAM_KEY, queueId);
   }
   if (startReview) {
@@ -45,8 +52,10 @@ export const getReviewQueuePageRoute = (
 export const useReviewQueueSearchParams = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedQueueId = searchParams.get(SELECTED_QUEUE_ID_QUERY_PARAM_KEY) ?? undefined;
+  const myReviewsRequested = !selectedQueueId && searchParams.get(REVIEW_VIEW_QUERY_PARAM_KEY) === MY_REVIEWS_VIEW;
   const openItemId = searchParams.get(SELECTED_ITEM_ID_QUERY_PARAM_KEY);
   const startReviewRequested = searchParams.has(START_REVIEW_QUERY_PARAM_KEY);
+  const reviewSource = searchParams.get(REVIEW_SOURCE_QUERY_PARAM_KEY) ?? ALL_REVIEW_SOURCES;
 
   const selectQueue = useCallback(
     (queueId: string | undefined, { preserveStartReview = false }: { preserveStartReview?: boolean } = {}) => {
@@ -57,6 +66,8 @@ export const useReviewQueueSearchParams = () => {
           } else {
             params.delete(SELECTED_QUEUE_ID_QUERY_PARAM_KEY);
           }
+          params.delete(REVIEW_VIEW_QUERY_PARAM_KEY);
+          params.delete(REVIEW_SOURCE_QUERY_PARAM_KEY);
           // Switching queues closes any focused trace; an explicit user
           // selection also voids a pending start-review intent (auto-select
           // preserves it so a bare `?startReview=true` link can resolve the
@@ -65,6 +76,38 @@ export const useReviewQueueSearchParams = () => {
           if (!preserveStartReview) {
             params.delete(START_REVIEW_QUERY_PARAM_KEY);
           }
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const selectMyReviews = useCallback(() => {
+    setSearchParams(
+      (params) => {
+        params.delete(SELECTED_QUEUE_ID_QUERY_PARAM_KEY);
+        params.set(REVIEW_VIEW_QUERY_PARAM_KEY, MY_REVIEWS_VIEW);
+        params.delete(REVIEW_SOURCE_QUERY_PARAM_KEY);
+        params.delete(SELECTED_ITEM_ID_QUERY_PARAM_KEY);
+        params.delete(START_REVIEW_QUERY_PARAM_KEY);
+        return params;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  const setReviewSource = useCallback(
+    (source: string) => {
+      setSearchParams(
+        (params) => {
+          if (source === ALL_REVIEW_SOURCES) {
+            params.delete(REVIEW_SOURCE_QUERY_PARAM_KEY);
+          } else {
+            params.set(REVIEW_SOURCE_QUERY_PARAM_KEY, source);
+          }
+          params.delete(SELECTED_ITEM_ID_QUERY_PARAM_KEY);
           return params;
         },
         { replace: true },
@@ -106,5 +149,16 @@ export const useReviewQueueSearchParams = () => {
     [setSearchParams],
   );
 
-  return { selectedQueueId, openItemId, startReviewRequested, selectQueue, setOpenItemId, consumeStartReview };
+  return {
+    selectedQueueId,
+    myReviewsRequested,
+    openItemId,
+    startReviewRequested,
+    reviewSource,
+    selectQueue,
+    selectMyReviews,
+    setReviewSource,
+    setOpenItemId,
+    consumeStartReview,
+  };
 };

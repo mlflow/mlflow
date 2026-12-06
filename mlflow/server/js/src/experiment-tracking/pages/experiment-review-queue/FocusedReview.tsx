@@ -159,6 +159,7 @@ export const FocusedReview = ({
   onBack,
   onSelect,
   onSetStatus,
+  getItemKey = (value) => value.item_id,
 }: {
   item: ReviewQueueItem;
   items: ReviewQueueItem[];
@@ -181,6 +182,8 @@ export const FocusedReview = ({
   onBack: () => void;
   onSelect: (itemId: string) => void;
   onSetStatus: (status: ReviewStatus) => Promise<void>;
+  /** Stable navigation key; personal review uses queue + trace because a trace can be in multiple queues. */
+  getItemKey?: (item: ReviewQueueItem) => string;
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -277,10 +280,11 @@ export const FocusedReview = ({
   );
 
   // Position in the queue + adjacent traces for prev/next navigation.
-  const currentIndex = items.findIndex((i) => i.item_id === item.item_id);
-  const prevItemId = currentIndex > 0 ? items[currentIndex - 1].item_id : undefined;
+  const currentKey = getItemKey(item);
+  const currentIndex = items.findIndex((candidate) => getItemKey(candidate) === currentKey);
+  const prevItemId = currentIndex > 0 ? getItemKey(items[currentIndex - 1]) : undefined;
   const nextItemId =
-    currentIndex !== -1 && currentIndex < items.length - 1 ? items[currentIndex + 1].item_id : undefined;
+    currentIndex !== -1 && currentIndex < items.length - 1 ? getItemKey(items[currentIndex + 1]) : undefined;
 
   // Progress across the queue: terminal (complete/declined) traces are reviewed.
   const reviewedCount = items.filter((i) => i.status === 'COMPLETE' || i.status === 'DECLINED').length;
@@ -299,10 +303,11 @@ export const FocusedReview = ({
   });
 
   // The next still-pending trace after the current one, wrapping around.
-  const nextPendingItemId = items
+  const nextPendingItem = items
     .slice(currentIndex + 1)
     .concat(items.slice(0, Math.max(currentIndex, 0)))
-    .find((i) => i.item_id !== item.item_id && i.status === 'PENDING')?.item_id;
+    .find((candidate) => getItemKey(candidate) !== currentKey && candidate.status === 'PENDING');
+  const nextPendingItemId = nextPendingItem ? getItemKey(nextPendingItem) : undefined;
 
   const showSubmitError = (e: unknown) =>
     Utils.displayGlobalErrorNotification(

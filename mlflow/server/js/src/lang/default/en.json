@@ -3719,6 +3719,10 @@
     "defaultMessage": "{filtered, number} of {total, plural, one {# record} other {# records}}",
     "description": "Record count shown in the V2 dataset records toolbar when a search filter is active. {filtered} is the count matching the search; {total} is the dataset's full record count."
   },
+  "9erUkU": {
+    "defaultMessage": "Source",
+    "description": "Personal review queue source column"
+  },
   "9fVZg8": {
     "defaultMessage": "Delete",
     "description": "Text for disabled delete button due to active versions on model view page header"
@@ -5767,6 +5771,10 @@
     "defaultMessage": "All assessments",
     "description": "Eval-runs chart: metric picker option for charting every assessment column"
   },
+  "GIPA5r": {
+    "defaultMessage": "Could not load reviews from: {sources}",
+    "description": "Personal review list: source queues whose items could not be loaded"
+  },
   "GJWVBA": {
     "defaultMessage": "Inputs",
     "description": "Table subtitle for schema inputs in the model comparison page"
@@ -6654,6 +6662,10 @@
   "J2Lytp": {
     "defaultMessage": "{provider} needs an API key. Paste it once and MLflow saves it securely in AI Gateway, where every scheduled run reads it.",
     "description": "Experiment issues tab > Schedule modal explanation of the API key step"
+  },
+  "J2Wp3p": {
+    "defaultMessage": "All queues",
+    "description": "Personal review source filter: option for showing reviews from every queue"
   },
   "J2XCE/": {
     "defaultMessage": "Specify sequences that signal the model to stop generating text.",
