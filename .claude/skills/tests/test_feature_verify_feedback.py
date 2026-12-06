@@ -148,10 +148,26 @@ def test_log_creates_a_run_for_a_new_report(feedback: ModuleType) -> None:
     client.set_tag.assert_any_call("r2", "comment_id", "12")
 
 
-def test_role_is_none_when_lookup_fails(feedback: ModuleType) -> None:
-    error = subprocess.CalledProcessError(1, ["gh"])
+@pytest.mark.parametrize(
+    ("stderr", "expected"),
+    [
+        ("gh: Not Found (HTTP 404)", "none"),
+        ("gh: Forbidden (HTTP 403)", subprocess.CalledProcessError),
+        ("gh: Server Error (HTTP 500)", subprocess.CalledProcessError),
+    ],
+)
+def test_role_treats_only_a_missing_account_as_roleless(
+    feedback: ModuleType, stderr: str, expected: str | type[Exception]
+) -> None:
+    # role() caches its result, so each case needs its own login.
+    login = f"ghost-{stderr[-3:]}"
+    error = subprocess.CalledProcessError(1, ["gh"], stderr=stderr)
     with mock.patch.object(feedback.subprocess, "check_output", side_effect=error):
-        assert feedback.role(REPO, "ghost") == "none"
+        if isinstance(expected, str):
+            assert feedback.role(REPO, login) == expected
+        else:
+            with pytest.raises(expected):
+                feedback.role(REPO, login)
 
 
 def test_collect_attaches_a_reply_only_to_the_report_it_follows(
@@ -218,3 +234,17 @@ def test_log_truncates_long_reasons_to_parseable_json(feedback: ModuleType) -> N
     )
     assert len(written) <= 8000
     assert json.loads(written) == {"writer": "x" * 500}
+
+
+def test_reasons_tag_counts_real_characters(feedback: ModuleType) -> None:
+    dumped = feedback.reasons_tag({"a": "理由" * 300, "b": "x" * 900})
+    assert len(dumped) <= 8000
+    assert json.loads(dumped) == {"a": "理由" * 250, "b": "x" * 500}
+
+
+def test_reasons_tag_drops_the_longest_when_it_still_overflows(feedback: ModuleType) -> None:
+    dumped = feedback.reasons_tag({f"voter{i}": "y" * 500 for i in range(20)})
+    assert len(dumped) <= 8000
+    kept = json.loads(dumped)
+    assert len(kept) < 20
+    assert all(reason == "y" * 500 for reason in kept.values())
