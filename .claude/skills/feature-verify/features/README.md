@@ -7,8 +7,9 @@ index before driving MLflow, then use the matching feature file as the recipe.
 
 - Start servers from the checkout under test as described in
   [Servers](../../review/references/servers.md), with a disposable data directory per run.
-- Drive the UI with `agent-browser` as described in
-  [Browser checks and evidence](../../review/references/browser.md).
+- Drive the UI as described in
+  [Browser checks and evidence](../../review/references/browser.md), through the skill's
+  `scripts/browser.sh` wrapper.
 - Never drive a server or browser session that this run did not start.
 
 ## Driving conventions
@@ -16,6 +17,12 @@ index before driving MLflow, then use the matching feature file as the recipe.
 - Start every recipe from a fresh server unless its preconditions say otherwise.
 - Create data through the public SDK, REST API, or UI, never by writing to the database.
 - Prefer accessible roles and names over CSS selectors or DOM position.
+- Run browser actions through `$browser`, the feature-verify skill's `scripts/browser.sh`. It
+  supplies the verify session, human input mode, and the init script, so a recipe names only the
+  action.
+- Keep the map like code: whatever every recipe would repeat is factored into these conventions
+  or into a script the skill ships, and recipes only call it. Harness details never go inline in
+  an entry.
 - Write each step as a shell command, so any agent can run it.
 - Treat every command as literal. Keep quoted names and flags unchanged.
 
@@ -48,7 +55,8 @@ these four H2 sections in this order:
 3. `Driving it with <harness>` starts with a line that is exactly `Preconditions:`, followed by
    the shared setup, then has one bullet per
    sub-feature that starts with its id in backticks, `` - `sub-feature-id`: ``, and pairs a user
-   action with an exact command and the observable result.
+   action with an exact command, written through the harness these conventions name rather than
+   raw tool invocations, and the observable result.
 4. `Gotchas` lists traps that can waste or invalidate a verification run.
 
 Keep implementation details out of the map. Name only user paths, stable handles, required
@@ -62,7 +70,9 @@ part of another change. When an entry is wrong or missing, say so in your verifi
 learnings.
 
 The maintenance pass is planned and not built yet. Until it lands, a maintainer changes the map in
-a dedicated PR that follows the rules below.
+a dedicated PR that follows the rules below. Whoever changes the map also keeps these conventions
+and the skill's harness scripts in step with the app and its tools, so a tool change is a
+one-file fix rather than a rewrite of every recipe.
 
 One exception: a change that moves or deletes a mapped path updates that entry's `paths` in the
 same PR, because `validate` fails until it does.
