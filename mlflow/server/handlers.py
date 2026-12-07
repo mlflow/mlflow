@@ -1294,6 +1294,10 @@ def _get_request_message(request_message, flask_request=request, schema=None):
                 request_json[field.name] = value
     else:
         request_json = _get_normalized_request_json(flask_request)
+        # A non-object body carries no fields. Treat it as empty, as the authorization
+        # layer does, so both layers act on the same (empty) request.
+        if not isinstance(request_json, dict):
+            request_json = {}
 
     _reject_conflicting_field_aliases(request_json, request_message.DESCRIPTOR)
     proto_parsing_succeeded = True
