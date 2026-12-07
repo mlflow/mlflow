@@ -99,8 +99,10 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which checko
 
 ## Prepare the review
 
-Keep the source reviewer running until it returns or fails. Verify any findings it returns against
-the code. If it fails, continue with your own evidence.
+Keep the source reviewer running until it returns or fails. If it fails, continue with your own evidence.
+Check its findings against the code. For a concern that could change the verdict, identify a
+triggering input or state and trace what the caller would observe. If the code leaves the outcome
+unclear, try that case through the affected entry point or explain what prevented the check.
 
 Combine findings with a common cause. If a thread already covers a finding, summarize its
 current status in the body.
