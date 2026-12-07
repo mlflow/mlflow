@@ -625,3 +625,163 @@ def test_embeddings_autolog():
         "input_tokens": 7,
         "total_tokens": 7,
     }
+
+
+def _async_client(handler):
+    return groq.AsyncGroq(
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), max_retries=0
+    )
+
+
+def _async_streaming_client(chunks):
+    def handler(request):
+        body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body.encode()
+        )
+
+    return _async_client(handler)
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_autolog():
+    mlflow.groq.autolog()
+    client = _async_client(
+        lambda request: httpx.Response(200, json=DUMMY_CHAT_COMPLETION_RESPONSE.to_dict())
+    )
+
+    response = await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST)
+    assert response.choices[0].message.content == "test response"
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    assert len(traces[0].data.spans) == 1
+    span = traces[0].data.spans[0]
+    assert span.name == "AsyncCompletions"
+    assert span.span_type == SpanType.CHAT_MODEL
+    assert span.inputs == DUMMY_CHAT_COMPLETION_REQUEST
+    assert span.outputs == response.to_dict(exclude_unset=False)
+    assert span.model_name == "test_model"
+    assert span.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "groq"
+    assert traces[0].info.token_usage == {
+        "input_tokens": 20,
+        "output_tokens": 648,
+        "total_tokens": 668,
+    }
+
+    mlflow.groq.autolog(disable=True)
+    await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST)
+    assert len(get_traces()) == 1
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_autolog_error():
+    mlflow.groq.autolog()
+    client = _async_client(
+        lambda request: httpx.Response(
+            400, json={"error": {"message": "bad request", "type": "invalid_request_error"}}
+        )
+    )
+
+    with pytest.raises(groq.BadRequestError, match="bad request"):
+        await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    span = traces[0].data.spans[0]
+    assert span.status.status_code == "ERROR"
+    assert span.events[0].name == "exception"
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_streaming_autolog():
+    mlflow.groq.autolog()
+    client = _async_streaming_client(DUMMY_STREAM_CHUNKS)
+
+    stream = await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST, stream=True)
+    content = "".join([chunk.choices[0].delta.content or "" async for chunk in stream])
+    assert content == "test response"
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.name == "AsyncCompletions"
+    assert span.span_type == SpanType.CHAT_MODEL
+    assert span.inputs == {**DUMMY_CHAT_COMPLETION_REQUEST, "stream": True}
+    assert span.outputs["choices"] == [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "test response"},
+            "finish_reason": "stop",
+        }
+    ]
+    assert traces[0].info.token_usage == {
+        "input_tokens": 20,
+        "output_tokens": 3,
+        "total_tokens": 23,
+    }
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_streaming_autolog_closed_early():
+    mlflow.groq.autolog()
+    client = _async_streaming_client(DUMMY_STREAM_CHUNKS)
+
+    stream = await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST, stream=True)
+    async with stream:
+        await stream.__anext__()
+        await stream.__anext__()
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.outputs["choices"][0]["message"]["content"] == "test"
+    assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) is None
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_streaming_autolog_error():
+    mlflow.groq.autolog()
+    client = _async_streaming_client([
+        DUMMY_STREAM_CHUNKS[0],
+        {"error": {"message": "stream failed", "type": "server_error"}},
+    ])
+
+    stream = await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST, stream=True)
+    with pytest.raises(groq.APIError, match="stream failed"):
+        async for _ in stream:
+            pass
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    span = traces[0].data.spans[0]
+    assert span.status.status_code == "ERROR"
+    assert span.events[0].name == "exception"
+
+
+@pytest.mark.asyncio
+async def test_async_embeddings_autolog():
+    mlflow.groq.autolog()
+    client = _async_client(
+        lambda request: httpx.Response(200, json=DUMMY_EMBEDDING_RESPONSE.to_dict())
+    )
+
+    await client.embeddings.create(**DUMMY_EMBEDDING_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.name == "AsyncEmbeddings"
+    assert span.span_type == SpanType.EMBEDDING
+    assert span.inputs == DUMMY_EMBEDDING_REQUEST
+    assert span.model_name == "nomic-embed-text-v1_5"
+    assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) == {
+        "input_tokens": 7,
+        "total_tokens": 7,
+    }
