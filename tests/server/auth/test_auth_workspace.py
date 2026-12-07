@@ -11923,6 +11923,50 @@ def test_mcp_server_create_clears_grants_left_on_the_name(
     ) == (None if is_admin else MANAGE)
 
 
+def test_failed_mcp_server_version_create_clears_grants_on_the_committed_parent(
+    workspace_permission_setup, monkeypatch
+):
+    store = workspace_permission_setup["store"]
+    creator = store.get_user(workspace_permission_setup["username"])
+    previous = store.create_user("bob", "supersecurepassword", is_admin=False)
+    store.grant_user_permission(previous.username, "mcp_server", "com.test/srv", MANAGE.name)
+    monkeypatch.setattr(auth_module, "_authenticate_fastapi_request", lambda _: creator)
+    monkeypatch.setattr(
+        auth_module,
+        "resolve_workspace_for_request_if_enabled",
+        lambda *_: SimpleNamespace(name="team-a"),
+    )
+    servers = {}
+
+    def get_mcp_server(name):
+        if name not in servers:
+            raise MlflowException("not found", RESOURCE_DOES_NOT_EXIST)
+        return servers[name]
+
+    def create_version(name: str, request: StarletteRequest):
+        # The handler commits the auto-created parent, then rejects the version.
+        assert request.state.mcp_server_parent_auto_created
+        servers[name] = SimpleNamespace(name=name, workspace="team-a", created_by=creator.username)
+        return PlainTextResponse("invalid status", status_code=400)
+
+    monkeypatch.setattr(auth_module._get_tracking_store(), "get_mcp_server", get_mcp_server)
+    app = FastAPI()
+    app.post("/api/3.0/mlflow/mcp-servers/{name:path}/versions")(create_version)
+    auth_module.add_fastapi_permission_middleware(app)
+
+    response = TestClient(app).post("/api/3.0/mlflow/mcp-servers/com.test/srv/versions", json={})
+
+    assert response.status_code == 400
+    assert (
+        store.get_role_permission_for_resource(previous.id, "mcp_server", "com.test/srv", "team-a")
+        is None
+    )
+    assert (
+        store.get_role_permission_for_resource(creator.id, "mcp_server", "com.test/srv", "team-a")
+        == MANAGE
+    )
+
+
 @pytest.mark.parametrize(
     ("server_path", "status_code"),
     [("com.test/Srv", 400), ("com.test/srv", 200), ("com.test/srv/versions/1", 200)],

@@ -9609,10 +9609,15 @@ async def _note_skill_parents_missing(path: str, request: StarletteRequest) -> N
     if route is None or _SKILL_ROUTE_OPERATIONS.get(route.endpoint) != "register":
         return
     targets = await _skill_registration_targets(request, route.endpoint, path_params)
+    if not targets:
+        return
+    targets = sorted(set(targets))
+    parents = _get_tracking_store().search_skills(
+        max_results=len(targets), include_skill_identities=targets
+    )
+    existing = {(parent.organization, parent.name) for parent in parents}
     request.state.skill_missing_parents = [
-        (organization, name)
-        for organization, name in targets or ()
-        if not _skill_exists_for_auth(organization, name)
+        identity for identity in targets if identity not in existing
     ]
 
 
@@ -10257,7 +10262,12 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
 
         response = await call_next(request)
 
-        if after_handler is not None and response.status_code < 400:
+        # A version create commits an auto-created parent before validating the version, so
+        # the parent can exist even when the request fails. Its grants must still be reset.
+        parent_committed = after_handler is _mcp_server_after_create and getattr(
+            request.state, "mcp_server_parent_auto_created", False
+        )
+        if after_handler is not None and (response.status_code < 400 or parent_committed):
             # After-handlers such as ``_mcp_server_after_delete`` use
             # workspace-scoped grant sweeps; re-bind the workspace that was
             # cleared before ``call_next`` (inner middleware uses a copied

@@ -398,6 +398,48 @@ def test_creating_a_skill_clears_grants_left_on_its_name(
     ) == (None if is_admin else MANAGE)
 
 
+def test_admin_bulk_register_clears_grants_only_on_new_skills(workspace_registry, monkeypatch):
+    client, auth_store, tracking_store, _ = workspace_registry
+    admin = auth_store.create_user("admin", "strong-password", is_admin=True)
+    monkeypatch.setattr(auth, "_authenticate_fastapi_request", lambda request: admin)
+    tracking_store.create_skill("reviewer", created_by=admin.username)
+    collaborator = auth_store.create_user("collaborator", "strong-password")
+    for name in ("reviewer", "writer"):
+        auth_store.grant_user_permission(collaborator.username, "skill", name, MANAGE.name)
+
+    def register(registration, **kwargs):
+        if registration.name == "writer":
+            tracking_store.create_skill(registration.name, created_by=registration.created_by)
+        return SkillVersion(name=registration.name, version=1, status=SkillStatus.ACTIVE)
+
+    monkeypatch.setattr(
+        skill_registry_api,
+        "bulk_register_skill_versions",
+        lambda registrations, **kwargs: [register(r) for r in registrations],
+    )
+    version = {"source_type": "git", "source": "https://github.com/acme/skills.git"}
+    with mock.patch.object(tracking_store, "get_skill", wraps=tracking_store.get_skill) as get:
+        response = client.post(
+            "/api/3.0/mlflow/skills/bulk-register",
+            json={
+                "skills": [
+                    {"name": name, "digest": "a" * 64, **version} for name in ("reviewer", "writer")
+                ]
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    get.assert_not_called()
+    assert (
+        auth_store.get_role_permission_for_resource(collaborator.id, "skill", "reviewer", "default")
+        == MANAGE
+    )
+    assert (
+        auth_store.get_role_permission_for_resource(collaborator.id, "skill", "writer", "default")
+        is None
+    )
+
+
 @pytest.mark.parametrize("admin_delete", [False, True])
 def test_permission_cleanup_failure_is_logged_after_committed_delete(
     workspace_registry, monkeypatch, caplog, admin_delete
