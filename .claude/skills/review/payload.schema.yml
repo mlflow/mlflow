@@ -46,8 +46,9 @@ properties:
     description: |
       Open with the verdict and the change it covers. Use at most three short sentences and
       80 words for the summary. Include findings and runtime limitations, including findings
-      already covered by a thread or without a relevant diff line. When cases have different
-      outcomes, put each input next to its result in Evidence and keep the summary at feature level.
+      already covered by a thread or without a relevant diff line. Summarize the feature when cases
+      differ. In Evidence, pair each input with its result. Group inputs only if every combination
+      you imply is supported.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that shows a

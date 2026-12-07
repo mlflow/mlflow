@@ -97,9 +97,9 @@ Verify the subagent's findings against the code. Compare your findings and check
 Check resolved and outdated threads against the current code. Use read-only `gh` for linked issues,
 PRs, or Actions logs when needed. Combine findings with a common cause and account for existing threads.
 
-Write `$tmp_dir/out/payload.json` following the schema. For each finding, explain the trigger and
-consequence. Trace the proposed fix through its callers, including those outside the diff, to check
-that it preserves their inputs and intended behavior.
+Write `$tmp_dir/out/payload.json` following the schema. Explain what the patch introduces or
+worsens. Check the exact fix you plan to suggest against existing callers and supported inputs,
+including those outside the diff. If you can verify only the problem, describe what a fix must preserve.
 
 Anchor each new inline comment to the changed code responsible. Double-check its path, side, and
 line against the intended code in the numbered diff. For a range, match both `start_side`/`start_line`
