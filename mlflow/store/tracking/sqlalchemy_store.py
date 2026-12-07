@@ -1331,22 +1331,23 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
-            if run_status is not None:
-                run.status = RunStatus.to_string(run_status)
-            if end_time is not None:
-                run.end_time = end_time
-            if run_name:
-                run.name = run_name
-                run_name_tag = self._try_get_run_tag(session, run_id, MLFLOW_RUN_NAME)
-                if run_name_tag is None:
-                    run.tags.append(SqlTag(key=MLFLOW_RUN_NAME, value=run_name))
-                else:
-                    run_name_tag.value = run_name
+            return self._update_run_info(session, run, run_status, end_time, run_name)
 
-            session.add(run)
-            run = run.to_mlflow_entity()
+    def _update_run_info(self, session, run, run_status, end_time, run_name):
+        if run_status is not None:
+            run.status = RunStatus.to_string(run_status)
+        if end_time is not None:
+            run.end_time = end_time
+        if run_name:
+            run.name = run_name
+            run_name_tag = self._try_get_run_tag(session, run.run_uuid, MLFLOW_RUN_NAME)
+            if run_name_tag is None:
+                run.tags.append(SqlTag(key=MLFLOW_RUN_NAME, value=run_name))
+            else:
+                run_name_tag.value = run_name
 
-            return run.info
+        session.add(run)
+        return run.to_mlflow_entity().info
 
     def _try_get_run_tag(self, session, run_id, tagKey, eager=False):
         query_options = self._get_eager_run_query_options() if eager else []
@@ -2278,8 +2279,7 @@ class SqlAlchemyStore(
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
             if tag.key == MLFLOW_RUN_NAME:
-                run_status = RunStatus.from_string(run.status)
-                self.update_run_info(run_id, run_status, run.end_time, tag.value)
+                self._update_run_info(session, run, None, None, tag.value)
             else:
                 # NB: Updating the run_info will set the tag. No need to do it twice.
                 session.merge(SqlTag(run_uuid=run_id, key=tag.key, value=tag.value))
@@ -2318,9 +2318,9 @@ class SqlAlchemyStore(
                     for tag in tags:
                         # NB: If the run name tag is explicitly set, update the run info attribute
                         # and do not resubmit the tag for overwrite as the tag will be set within
-                        # `set_tag()` with a call to `update_run_info()`
+                        # `_update_run_info()`
                         if tag.key == MLFLOW_RUN_NAME:
-                            self.set_tag(run_id, tag)
+                            self._update_run_info(session, run, None, None, tag.value)
                         else:
                             current_tag = current_tags.get(tag.key)
                             new_tag = new_tag_dict.get(tag.key)
@@ -2549,12 +2549,13 @@ class SqlAlchemyStore(
             run = self._get_run(run_uuid=run_id, session=session)
             experiment_id = run.experiment_id
             self._check_run_is_active(run)
-            try:
-                self._log_inputs_impl(experiment_id, run_id, datasets, models)
-            except MlflowException as e:
-                raise e
-            except Exception as e:
-                raise MlflowException(e, INTERNAL_ERROR)
+        # `_log_inputs_impl` owns its transaction, so release the validation connection first.
+        try:
+            self._log_inputs_impl(experiment_id, run_id, datasets, models)
+        except MlflowException as e:
+            raise e
+        except Exception as e:
+            raise MlflowException(e, INTERNAL_ERROR)
 
     def _log_inputs_impl(
         self,
