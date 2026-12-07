@@ -494,6 +494,31 @@ def test_delete_registered_model_tag(store):
     assert exception_context.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
+@pytest.mark.parametrize("key", ["MLFLOW.PROMPT.IS_PROMPT", "mlflow.prompt.is_prompt "])
+def test_registered_model_tag_rejects_key_matching_prompt_marker(store, key):
+    name = "CollationMatchedPromptMarker"
+    _rm_maker(store, name, [RegisteredModelTag(IS_PROMPT_TAG_KEY, "true")])
+    get_tag = store._get_registered_model_tag
+
+    # Emulate a collation that ignores case and trailing spaces, as on MySQL or SQL Server
+    def collation_matched_tag(session, name, key):
+        return get_tag(session, name, key.rstrip().lower())
+
+    with mock.patch.object(store, "_get_registered_model_tag", side_effect=collation_matched_tag):
+        with pytest.raises(MlflowException, match="marks an entity as a prompt") as e:
+            store.set_registered_model_tag(name, RegisteredModelTag(key, "false"))
+        assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+        with pytest.raises(MlflowException, match="marks an entity as a prompt") as e:
+            store.delete_registered_model_tag(name, key)
+        assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+        store.set_registered_model_tag(name, RegisteredModelTag("other", "value"))
+        assert store.get_registered_model(name).tags["other"] == "value"
+        store.delete_registered_model_tag(name, "other")
+
+    assert store.get_registered_model(name)._tags == {IS_PROMPT_TAG_KEY: "true"}
+
+
 def test_create_model_version(store):
     name = "test_for_update_MV"
     _rm_maker(store, name)
