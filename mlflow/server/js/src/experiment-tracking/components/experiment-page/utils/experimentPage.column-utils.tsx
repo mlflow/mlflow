@@ -577,7 +577,6 @@ export const useRunsColumnDefinitions = ({
 export const EXPERIMENTS_DEFAULT_COLUMN_SETUP = {
   initialWidth: 100,
   autoSizePadding: 0,
-  headerComponentParams: { menuIcon: 'fa-bars' },
   resizable: true,
   filter: true,
   suppressMenu: true,

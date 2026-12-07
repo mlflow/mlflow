@@ -5,7 +5,7 @@ import { AutoSizer, Grid } from 'react-virtualized';
 import { Link } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import Routes from '@mlflow/mlflow/src/experiment-tracking/routes';
 import Utils from '@mlflow/mlflow/src/common/utils/Utils';
-import { Tooltip, useDesignSystemTheme } from '@databricks/design-system';
+import { ChartLineIcon, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
 
 export type CompareRunMetricTableRef = {
   setScrollLeft: (scrollLeft: number) => void;
@@ -243,7 +243,7 @@ function CompareRunMetricTableHeaderCell({
         title="Plot chart"
       >
         {metricRowKey}
-        <i className="fa fa-chart-line" css={{ paddingLeft: '6px' }} />
+        <ChartLineIcon css={{ paddingLeft: '6px' }} />
       </Link>
     </div>
   );
