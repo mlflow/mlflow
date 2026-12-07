@@ -119,7 +119,7 @@ def test_periodic_job_insert_holds_lease_row_lock(scheduler_stores, monkeypatch)
         MYSQL: ("SET SESSION innodb_lock_wait_timeout = 1", "Lock wait timeout exceeded"),
         MSSQL: ("SET LOCK_TIMEOUT 1000", "Lock request time out period exceeded"),
     }[follower_store.db_type]
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-job-insert") as pool:
         submission = pool.submit(_enqueue, leader_store, old_lease)
         try:
             assert validated.wait(timeout=10)
@@ -158,7 +158,7 @@ def test_mysql_renewal_refuses_lease_that_expires_while_waiting(scheduler_stores
         "WHERE ID <> CONNECTION_ID() AND LOCATE(:lease_key, INFO) > 0"
     )
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-lease-renewal") as pool:
         with follower_store.engine.begin() as blocker:
             blocker.execute(
                 select(SqlSchedulerLease.lease_key)
@@ -254,12 +254,14 @@ def test_postgresql_only_successor_publishes_after_takeover(postgresql_job_runne
         )
         return submit(_scheduler_leadership_test_job, {"value": 7})
 
-    leader_started, follower_started = Future(), Future()
-    leader_stop, follower_stop = threading.Event(), threading.Event()
+    leader_started = Future()
+    follower_started = Future()
+    leader_stop = threading.Event()
+    follower_stop = threading.Event()
     first, first_consumer = coordinator(leader, leader_started, leader_stop)
     second, second_consumer = coordinator(follower, follower_started, follower_stop)
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="scheduler-takeover") as pool:
             # Run just the first ownership cycle so the old replica cannot reacquire the lease.
             first_cycle = pool.submit(first._run_as_leader, old_lease)
             try:

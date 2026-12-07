@@ -196,7 +196,9 @@ def test_renew_scheduler_lease_fails_when_no_lease_exists(lock_mgr: JobLockManag
     ],
     ids=["different_key", "different_acquired_at", "different_ttl", "different_owner"],
 )
-def test_renew_scheduler_lease_refused(lock_mgr: JobLockManager, changes: dict) -> None:
+def test_renew_scheduler_lease_refused(
+    lock_mgr: JobLockManager, changes: dict[str, str | int]
+) -> None:
     patch_time_lock_mgr = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
     with mock.patch(patch_time_lock_mgr, return_value=0) as mock_time:
         existing_lease = lock_mgr.acquire_scheduler_lease("lease-key", 10)
