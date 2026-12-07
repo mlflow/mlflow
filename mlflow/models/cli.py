@@ -114,15 +114,33 @@ class KeyValueType(click.ParamType):
         return value.split("=", 1)
 
 
-# Split on commas that start a new requirement, keeping version ranges (`x>=1,<2`)
-# and extras (`x[a,b]`) intact.
-_REQUIREMENT_SEPARATOR = re.compile(r",(?!\s*[<>=!~])(?![^\[\]]*\])")
+_VERSION_OPERATOR = re.compile(r"\s*[<>=!~]")
 
 
 def _split_pip_requirements(value: str | None) -> list[str] | None:
     if value is None:
         return None
-    return [req for r in _REQUIREMENT_SEPARATOR.split(value) if (req := r.strip())]
+    # Split on commas that start a new requirement, keeping version ranges (`x>=1,<2`),
+    # extras (`x[a,b]`), and quoted marker values (`x; platform_machine in "a,b"`) intact.
+    parts = []
+    start = 0
+    depth = 0
+    quote = None
+    for i, char in enumerate(value):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth = max(depth - 1, 0)
+        elif char == "," and depth == 0 and not _VERSION_OPERATOR.match(value, i + 1):
+            parts.append(value[start:i])
+            start = i + 1
+    parts.append(value[start:])
+    return [req for part in parts if (req := part.strip())]
 
 
 @commands.command("predict")

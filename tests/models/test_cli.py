@@ -821,6 +821,11 @@ def test_build_docker_python_api_rejects_uv_before_backend_selection():
         ("x==1.0, z==2.0,", ["x==1.0", "z==2.0"]),
         ("x>=1,<2,z==2.0", ["x>=1,<2", "z==2.0"]),
         ("x[a,b]==1.0,z", ["x[a,b]==1.0", "z"]),
+        (
+            'numpy; platform_machine in "x86_64,aarch64",packaging',
+            ['numpy; platform_machine in "x86_64,aarch64"', "packaging"],
+        ),
+        ("x; sys_platform in 'linux,darwin',z", ["x; sys_platform in 'linux,darwin'", "z"]),
     ],
 )
 def test_predict_splits_pip_requirements_override(value, expected):
