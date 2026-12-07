@@ -352,28 +352,30 @@ def test_exited_periodic_consumer_restarts_while_leadership_is_held():
 
 def test_only_one_coordinator_starts_periodic_consumer(db_uri):
     stop_events = [threading.Event(), threading.Event()]
-    acquisition_attempted = [threading.Event(), threading.Event()]
-    consumer_started = threading.Event()
+    outcome_observed = [threading.Event(), threading.Event()]
     started_by = []
     coordinators = []
 
-    for replica, (stop_event, attempted) in enumerate(
-        zip(stop_events, acquisition_attempted, strict=True)
+    for replica, (stop_event, observed) in enumerate(
+        zip(stop_events, outcome_observed, strict=True)
     ):
         real_lock_manager = JobLockManager(SqlAlchemyJobStore(db_uri))
-        lock_manager = mock.Mock(wraps=real_lock_manager)
 
-        def acquire(*args, _attempted=attempted, _manager=real_lock_manager, **kwargs):
-            _attempted.set()
-            return _manager.acquire_scheduler_lease(*args, **kwargs)
+        def acquire(lease_key, *, ttl_seconds, _observed=observed, _manager=real_lock_manager):
+            lease = _manager.acquire_scheduler_lease(lease_key, ttl_seconds=ttl_seconds)
+            if lease is None:
+                _observed.set()
+            return lease
 
-        lock_manager.acquire_scheduler_lease.side_effect = acquire
+        lock_manager = mock.Mock(
+            wraps=real_lock_manager, acquire_scheduler_lease=mock.Mock(side_effect=acquire)
+        )
 
-        def start_consumer(lease, _replica=replica):
-            started_by.append(_replica)
-            consumer_started.set()
+        def start_consumer(lease, _replica=replica, _observed=observed):
             consumer = mock.Mock()
             consumer.poll.return_value = None
+            started_by.append(_replica)
+            _observed.set()
             return consumer
 
         coordinators.append(_coordinator(lock_manager, start_consumer, stop_event))
@@ -386,9 +388,8 @@ def test_only_one_coordinator_starts_periodic_consumer(db_uri):
         thread.start()
 
     try:
-        assert all(attempted.wait(timeout=5) for attempted in acquisition_attempted)
-        assert consumer_started.wait(timeout=5)
-        assert len(started_by) == 1
+        # A granted lease is not observed until the consumer starts: shutdown could prevent it.
+        assert all(observed.wait(timeout=5) for observed in outcome_observed)
     finally:
         for stop_event in stop_events:
             stop_event.set()
@@ -396,6 +397,7 @@ def test_only_one_coordinator_starts_periodic_consumer(db_uri):
             thread.join(timeout=5)
 
     assert all(not thread.is_alive() for thread in threads)
+    assert len(started_by) == 1
 
 
 def test_follower_takes_over_expired_lease_and_stale_leader_stops(db_uri):
