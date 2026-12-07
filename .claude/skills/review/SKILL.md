@@ -34,7 +34,7 @@ $tmp_dir/
 
 Keep the session rooted in `$trusted_checkout` without `/cd`. Load the skill, references, scripts,
 and hooks from that checkout. Access the prepared PR merge with
-`git -C "$pr_checkout" ...` or `cd "$pr_checkout" && ...` in a shell.
+`git -C "$pr_checkout" ...` or `cd "$pr_checkout" && ...` in a shell. You can use `gh` throughout the review.
 
 ## Understand the change
 
@@ -99,7 +99,6 @@ the code. If it fails, continue with your own evidence.
 Before writing the payload, compare your findings with `jq '.timeline' "$tmp_dir/in/pr_context.json"`.
 Recheck resolved and outdated threads against the current code. If a thread already covers a
 finding, summarize its current status in the body. Combine findings with a common cause.
-Use read-only `gh` for linked issues, PRs, or Actions logs when needed.
 
 Write `$tmp_dir/out/payload.json` following the schema. Explain what the patch introduces or
 worsens. Check the exact fix you plan to suggest against existing callers and supported inputs,

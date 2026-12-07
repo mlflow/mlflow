@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: PR Code Review and Runtime Verification
 description: |
-  Write the verdict and comments to the JSON payload. Keep GitHub access read-only and avoid @-mentions.
+  Write the verdict and comments only to the JSON payload. Avoid @-mentions.
 
   Check each claim in the summary and inline comments against its source or command output.
   Name the entry point and distinguish inputs with different outcomes. Attribute results from
