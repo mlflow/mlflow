@@ -26,8 +26,7 @@ pass `"dark"` as the caption theme on dark pages.
 Capture every finding you reproduce in the browser and cite it in its inline comment. Before
 choosing a screenshot, ask: would a reviewer who sees only this image understand why the state
 is wrong? If the answer depends on something done earlier (a selection, a search, a page
-change, a Back press), record a short video instead. For a regression, capture the same steps
-on the base and the PR.
+change, a Back press), record a short video instead. If comparing with the base, capture the same steps on both builds.
 
 ## Screenshots
 
