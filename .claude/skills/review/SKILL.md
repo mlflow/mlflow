@@ -38,10 +38,16 @@ and hooks from that checkout. Access the prepared PR merge with
 
 ## Understand the change
 
-Read the [payload schema](payload.schema.yml). Use the title and body in `$tmp_dir/in/pr_context.json`
-to understand the intent. Read `$tmp_dir/in/pr.diff` alongside the enclosing code in `$pr_checkout`,
-including generated files whose hunks were omitted. Identify the affected entry points, the intended
-change, and the behavior existing callers rely on.
+Read the [payload schema](payload.schema.yml). Start with the author's description and the diff.
+
+```bash
+jq '{title, body}' "$tmp_dir/in/pr_context.json"
+cat "$tmp_dir/in/pr.diff"
+```
+
+Read the enclosing code in `$pr_checkout`, including generated files whose hunks were omitted.
+Identify the affected entry points, the intended change, and the behavior existing callers rely on.
+Form your own findings before reading the review history.
 
 ## Review the changes
 
@@ -58,10 +64,9 @@ change, and the behavior existing callers rely on.
 
 ## Exercise affected behavior
 
-Exercise the affected entry point in the PR checkout where practical. A focused test works if it
-invokes that entry point and checks the outcome. Compare the expected and observed result for the
-chosen input. If a check stops at a helper or mock, identify which part of the caller's behavior
-still rests on source.
+Exercise the affected entry point in this PR checkout where practical. A focused test works if it
+passes the triggering input through that entry point and checks the outcome. If a check stops at a
+helper or mock, identify which part of the caller's behavior still rests on source.
 
 Workflow-installed tools such as `buf` are in `$trusted_checkout/bin`. Run the documented setup
 before citing a missing dependency as a runtime limitation. If setup fails, record the command and
@@ -82,9 +87,9 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which build 
 
 ## Prepare the review
 
-Reconcile findings with the timeline in `pr_context.json`. Check resolved and outdated threads
-against the current code. Use read-only `gh` for linked issues, PRs, or Actions logs when needed.
-Combine findings with a common cause and account for existing threads in the verdict and body.
+Compare your findings and check results with `jq '.timeline' "$tmp_dir/in/pr_context.json"`.
+Check resolved and outdated threads against the current code. Use read-only `gh` for linked issues,
+PRs, or Actions logs when needed. Combine findings with a common cause and account for existing threads.
 
 Write `$tmp_dir/out/payload.json` following the schema. For each finding, explain the trigger and
 consequence. Trace the proposed fix through its callers, including those outside the diff, to check
@@ -98,7 +103,7 @@ and `side`/`line` to the first and last intended lines in the same hunk.
 "$trusted_checkout/.claude/scripts/number-diff.sh" < "$tmp_dir/in/pr.diff"
 ```
 
-Validate the payload and fix any errors before handing it to the publisher.
+Validate the payload and fix any errors.
 
 ```bash
 uv run --no-project python "$trusted_checkout/.claude/skills/review/scripts/cli.py" validate \

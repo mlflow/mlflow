@@ -33,11 +33,11 @@ allOf:
 properties:
   event:
     description: >-
-      Choose APPROVE when the evidence establishes the intended behavior and no material finding
-      remains. A source-only approval must explain what could not be exercised at runtime, why,
-      and what in the source supports approval. Choose COMMENT for a material finding (including
-      unnecessary work established from source) or a verification gap that leaves the verdict
-      uncertain. Account for findings already covered by review threads.
+      Choose the verdict after identifying the findings. Use COMMENT for a fix the author should
+      make or a gap that leaves the verdict uncertain. Use APPROVE when the evidence supports
+      the change. Keep concrete non-blocking improvements in the approval body, including
+      unnecessary work with correct output. A source-only approval must say what prevented a
+      runtime check and what code supports the verdict.
     type: string
     enum:
       - APPROVE
@@ -46,10 +46,9 @@ properties:
     description: |
       Above the Evidence section, summarize in at most three short sentences and 80 words. Don't
       join clauses with semicolons or colons to fit more in. Open with the verdict and the entry
-      points it covers, not with what you ran (avoid "I ran ..."). Then report only what needs
-      attention: material findings, regressions, and verification gaps. Cover behavior that
-      matched expectations in one clause. Include runtime limitations and actionable non-blocking notes here.
-      Mention findings already covered by a thread or without a relevant diff line in the body.
+      points it covers, not with what you ran (avoid "I ran ..."). Briefly cover findings and
+      runtime limitations. Mention findings already covered by a thread or without a relevant
+      diff line here.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that shows a
