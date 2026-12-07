@@ -73,8 +73,8 @@ properties:
   comments:
     description: >-
       For COMMENT, use inline comments for required fixes and verification gaps that prevent approval.
-      Anchor each to the relevant diff line. If the affected caller is outside the diff, name the
-      caller and anchor the comment to the responsible line. Include source or runtime evidence.
+      Anchor each to the responsible diff line. If the effect occurs outside the diff, name the
+      affected code. Include source or runtime evidence.
       Prioritize distinct findings by impact. Use an empty array when there is nothing new to anchor.
     type: array
     maxItems: 10

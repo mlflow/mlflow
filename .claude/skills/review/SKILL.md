@@ -47,25 +47,24 @@ cat "$tmp_dir/in/pr.diff"
 ```
 
 Read the enclosing code in `$pr_checkout`, including generated files whose hunks were omitted.
-Identify the affected entry points, the intended behavior, and what existing callers rely on.
+Identify the affected entry points and the intended change in behavior.
 
 ## Review the code
 
 - **Changed behavior.** Trace inputs, state transitions, and error paths that could produce a wrong result.
-- **Callers and compatibility.** Follow changed assumptions through callers and wrappers.
+- **Compatibility.** Follow changed assumptions through callers and wrappers.
   Check public APIs, serialized data, and existing clients.
 - **Missing changes.** Check sibling implementations, docs, and tests that the PR should also update.
   Identify the changed line they should mirror.
-- **Code quality.** Look for copies, repeated I/O, duplicate logic, and redundant state. Check
-  whether existing values already meet the next caller's needs, even when the outputs are correct.
+- **Code quality.** Even when the output is correct, look for copies, repeated I/O, duplicate
+  logic, and redundant state. Check whether the code already has the value it needs.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
 Use one read-only `Explore` subagent as the independent source reviewer while you check the behavior.
 Give the source reviewer the trust boundary, the diff and checkout paths, and the intended behavior.
-Have it review the PR from all the angles above, trace the changed code through its callers, and
-look for unnecessary work repeated for each item. Ask it to return the responsible lines,
-supporting evidence, and any fix it can verify.
+Have it review all five angles above, including unnecessary work repeated for each item.
+Ask it to return the responsible lines, supporting evidence, and any fix it can verify.
 
 After your own first pass through the code, read the review history with
 `jq '.timeline' "$tmp_dir/in/pr_context.json"`. Check resolved and outdated threads against the
@@ -101,7 +100,7 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which checko
 
 Keep the source reviewer running until it returns or fails. If it fails, continue with your own evidence.
 Check its findings against the code. For a concern that could change the verdict, identify a
-triggering input or state and trace what the caller would observe. If the code leaves the outcome
+triggering input or state and trace its observable effect. If the code leaves the outcome
 unclear, try that case through the affected entry point or explain what prevented the check.
 
 Combine findings with a common cause. If a thread already covers a finding, summarize its
@@ -109,8 +108,8 @@ current status in the body.
 
 Write `$tmp_dir/out/payload.json` following the schema. For each required fix, explain how the PR
 introduces or worsens the problem, or why the failing case is part of the intended change.
-For each fix you suggest, including alternatives and optional improvements, check what existing
-callers would observe for supported inputs. Follow callers outside the diff when needed.
+For each suggested fix, including alternatives and optional improvements, trace how it would
+handle supported inputs from end to end. Follow the relevant path beyond the diff when needed.
 If you cannot verify a fix, describe the behavior it must preserve.
 
 Anchor each new inline comment to the changed code responsible. Double-check its path, side, and
