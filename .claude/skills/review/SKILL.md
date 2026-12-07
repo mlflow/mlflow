@@ -78,9 +78,10 @@ checkout. Use the project's configured implementation or template and inspect th
 change yourself. Use relevant tests as supporting evidence. If a direct check is impractical,
 explain why and distinguish what you exercised from what you inferred from source code.
 
-Run the documented setup before reporting that a missing dependency prevented a runtime check.
-If setup fails, record the command and error. Mock unavailable providers at their boundary when
-the local behavior can still be exercised.
+If a Python check needs a missing package, run it with `uv run --with <package> <command>` in
+the PR checkout. For missing MLflow UI dependencies, run `yarn install --immutable` in
+`$pr_checkout/mlflow/server/js`. If installation fails, record the command and error. Mock
+unavailable providers at their boundary when you can still exercise the local behavior.
 
 For a direct HTTP or UI check, read [Servers](references/servers.md). Send the request to the
 running endpoint or exercise the affected flow in the browser.
