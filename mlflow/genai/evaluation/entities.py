@@ -241,6 +241,9 @@ class EvalResult:
     eval_error: str | None = None
     """Statistics for each scorer that ran on this eval item."""
     scorer_stats: dict[str, ScorerStat] = field(default_factory=dict)
+    """Name of the scorer that produced each feedback, keyed by feedback name. A scorer can name
+    its feedback differently from itself, so this links a feedback back to its scorer."""
+    scorer_names_by_feedback: dict[str, str] = field(default_factory=dict)
 
     def to_pd_series(self) -> pd.Series:
         """Converts the EvalResult to a flattened pd.Series."""
