@@ -36,10 +36,15 @@ def test_successful_run_has_no_failure_reason():
 
 def test_failure_reason_logging_does_not_mask_original_error():
     error = ValueError("training failed")
-    with mock.patch.object(MlflowClient, "set_tag", side_effect=RuntimeError("unavailable")):
+    with mock.patch.object(
+        MlflowClient, "set_tag", side_effect=RuntimeError("unavailable")
+    ) as set_tag_mock:
         with pytest.raises(ValueError, match="training failed") as raised:
             with mlflow.start_run() as run:
                 raise error
+        set_tag_mock.assert_called_once_with(
+            run.info.run_id, MLFLOW_RUN_ERROR, "ValueError: training failed", synchronous=True
+        )
     assert raised.value is error
     assert MlflowClient().get_run(run.info.run_id).info.status == "FAILED"
     assert mlflow.active_run() is None
@@ -82,14 +87,19 @@ def test_resumed_run_clears_previous_failure_reason(status):
     assert MLFLOW_RUN_ERROR not in stored.data.tags
 
 
-def test_resume_failure_to_clear_reason_preserves_failed_status():
+def test_resume_failure_to_clear_reason_does_not_prevent_resumption(caplog):
     with pytest.raises(ValueError, match="first attempt"):
         with mlflow.start_run() as run:
             raise ValueError("first attempt")
-    with mock.patch.object(MlflowClient, "delete_tag", side_effect=RuntimeError("unavailable")):
-        with pytest.raises(RuntimeError, match="unavailable"):
-            mlflow.start_run(run_id=run.info.run_id)
+    with mock.patch.object(
+        MlflowClient, "delete_tag", side_effect=RuntimeError("unavailable")
+    ) as delete_tag_mock:
+        with mlflow.start_run(run_id=run.info.run_id) as resumed:
+            assert mlflow.active_run().info.run_id == run.info.run_id
+            assert mlflow.get_run(resumed.info.run_id).info.status == "RUNNING"
+        delete_tag_mock.assert_called_once_with(run.info.run_id, MLFLOW_RUN_ERROR)
     stored = mlflow.get_run(run.info.run_id)
-    assert stored.info.status == "FAILED"
+    assert stored.info.status == "FINISHED"
     assert stored.data.tags[MLFLOW_RUN_ERROR] == "ValueError: first attempt"
+    assert "Failed to clear the previous run failure reason" in caplog.text
     assert mlflow.active_run() is None

@@ -485,7 +485,9 @@ def start_run(
 
     When an exception escapes a run context, its type and message are saved in the
     ``mlflow.runError`` tag on a best-effort basis. Exception messages are visible to
-    users who can read the run. Resuming a run clears its previously captured error.
+    users who can read the run. Resuming a run attempts to clear its previously
+    captured error; a cleanup failure is logged and does not prevent resumption,
+    but the previous error tag can remain.
 
     Args:
         run_id: If specified, get the run with the specified UUID and log parameters
@@ -622,7 +624,10 @@ def start_run(
                 f"Cannot start run with ID {existing_run_id} because it is in the deleted state."
             )
         if MLFLOW_RUN_ERROR in active_run_obj.data.tags:
-            client.delete_tag(existing_run_id, MLFLOW_RUN_ERROR)
+            try:
+                client.delete_tag(existing_run_id, MLFLOW_RUN_ERROR)
+            except Exception:
+                _logger.warning("Failed to clear the previous run failure reason", exc_info=True)
         # Use previous `end_time` because a value is required for `update_run_info`.
         end_time = active_run_obj.info.end_time
         _get_store().update_run_info(
