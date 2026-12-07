@@ -80,6 +80,9 @@ from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 _logger = logging.getLogger(__name__)
 
+# Keeps bound parameters per statement under the lowest backend limit (SQL Server: 2100).
+_IN_CLAUSE_BATCH_SIZE = 500
+
 # Pre-RBAC permission tables retained on disk by
 # ``e5f6a7b8c9d0_migrate_permissions_to_roles``. The runtime no longer reads or
 # writes these tables — they exist solely so operators can roll back the
@@ -636,18 +639,54 @@ class SqlAlchemyStore:
         workspace — for resources whose pattern can collide across workspaces
         (e.g. registered-model names). Admin-created roles are never touched.
         """
+        self.delete_grants_for_resources(
+            resource_type, [resource_pattern], workspace_scoped=workspace_scoped
+        )
+
+    def delete_grants_for_resources(
+        self,
+        resource_type: str,
+        resource_patterns: Iterable[str],
+        *,
+        workspace_scoped: bool = False,
+    ) -> None:
+        """
+        Delete every synthetic-role grant on ``resource_type`` whose pattern is exactly one of
+        ``resource_patterns``, in one transaction. Matching is case-sensitive even under a
+        case-insensitive collation, so grants on other spellings of a name are kept.
+        """
         _validate_resource_type(resource_type)
-        resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
+        patterns = sorted({
+            self._validate_resource_pattern(resource_type, pattern) for pattern in resource_patterns
+        })
+        if not patterns:
+            return
         with self.ManagedSessionMaker(read_only=False) as session:
             workspace = self._get_active_workspace_name() if workspace_scoped else None
-            role_ids = self._synthetic_role_ids(session, workspace=workspace)
-            if not role_ids:
-                return
-            session.query(SqlRolePermission).filter(
-                SqlRolePermission.role_id.in_(role_ids),
-                SqlRolePermission.resource_type == resource_type,
-                SqlRolePermission.resource_pattern == resource_pattern,
-            ).delete(synchronize_session=False)
+            permission_ids = []
+            for start in range(0, len(patterns), _IN_CLAUSE_BATCH_SIZE):
+                batch = patterns[start : start + _IN_CLAUSE_BATCH_SIZE]
+                query = (
+                    session
+                    .query(SqlRolePermission.id, SqlRolePermission.resource_pattern, SqlRole.name)
+                    .join(SqlRole, SqlRole.id == SqlRolePermission.role_id)
+                    .filter(
+                        SqlRolePermission.resource_type == resource_type,
+                        SqlRolePermission.resource_pattern.in_(batch),
+                    )
+                )
+                if workspace is not None:
+                    query = query.filter(SqlRole.workspace == workspace)
+                exact = set(batch)
+                permission_ids.extend(
+                    permission_id
+                    for permission_id, pattern, role_name in query.all()
+                    if pattern in exact and self._is_synthetic_role_name(role_name)
+                )
+            for start in range(0, len(permission_ids), _IN_CLAUSE_BATCH_SIZE):
+                session.query(SqlRolePermission).filter(
+                    SqlRolePermission.id.in_(permission_ids[start : start + _IN_CLAUSE_BATCH_SIZE])
+                ).delete(synchronize_session=False)
 
     def rename_grants_for_resource(
         self,

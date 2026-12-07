@@ -8021,6 +8021,31 @@ def test_validate_can_get_user_permission_unknown_resource_denied(
         assert not auth_module.validate_can_get_user_permission()
 
 
+def test_delete_grants_for_resources_deletes_exact_patterns_in_batches(tmp_path, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setattr("mlflow.server.auth.sqlalchemy_store._IN_CLAUSE_BATCH_SIZE", 2)
+    auth_store = SqlAlchemyStore()
+    auth_store.init_db(f"sqlite:///{tmp_path / 'auth-batch.db'}")
+    users = [auth_store.create_user(f"user{i}", "supersecurepassword") for i in range(3)]
+    names = ["a", "b", "c", "keep"]
+    with workspace_context.WorkspaceContext("team-a"):
+        for user in users:
+            for name in names:
+                auth_store.grant_user_permission(user.username, "skill", name, MANAGE.name)
+        role = auth_store.create_role("reviewers", "team-a")
+        auth_store.add_role_permission(role.id, "skill", "a", MANAGE.name)
+
+        auth_store.delete_grants_for_resources("skill", ["a", "b", "c"], workspace_scoped=True)
+
+    for user in users:
+        for name in names:
+            assert auth_store.get_role_permission_for_resource(
+                user.id, "skill", name, "team-a"
+            ) == (MANAGE if name == "keep" else None)
+    assert [p.resource_pattern for p in auth_store.list_role_permissions(role.id)] == ["a"]
+    auth_store.engine.dispose()
+
+
 def test_mcp_server_delete_grants_workspace_isolated(tmp_path, monkeypatch):
     """Deleting grants for an MCP server in one workspace must not affect
     same-named servers in another workspace.
@@ -11861,27 +11886,34 @@ def test_mcp_server_create_clears_grants_left_on_the_name(
         lambda *_: SimpleNamespace(name="team-a"),
     )
     servers = {}
+    handler_states = []
 
     def get_mcp_server(name):
         if name not in servers:
             raise MlflowException("not found", RESOURCE_DOES_NOT_EXIST)
         return servers[name]
 
-    def create_server():
+    def create_server(request: StarletteRequest):
+        handler_states.append(getattr(request.state, "mcp_server_parent_auto_created", False))
         servers["com.test/srv"] = SimpleNamespace(
             name="com.test/srv", workspace="team-a", created_by=username
         )
         return PlainTextResponse("created")
 
+    def create_version(name: str, request: StarletteRequest):
+        return create_server(request)
+
     monkeypatch.setattr(auth_module._get_tracking_store(), "get_mcp_server", get_mcp_server)
     app = FastAPI()
-    app.post("/api/3.0/mlflow/mcp-servers/{name:path}")(lambda name: create_server())
+    app.post("/api/3.0/mlflow/mcp-servers/{name:path}")(create_version)
     app.post("/api/3.0/mlflow/mcp-servers")(create_server)
     auth_module.add_fastapi_permission_middleware(app)
 
     response = TestClient(app).post(create_path, json={"name": "com.test/srv"})
 
     assert response.status_code == 200, response.text
+    # Only the validator, which admins skip, may ask the handler to commit the parent first.
+    assert handler_states == [create_path.endswith("/versions") and not is_admin]
     assert (
         store.get_role_permission_for_resource(previous.id, "mcp_server", "com.test/srv", "team-a")
         is None
