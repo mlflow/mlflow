@@ -861,25 +861,24 @@ def run(
         for scorer in (scorers or [])
         if getattr(scorer, "pass_if", None) is not None
     }
-    # A scorer can name its feedback differently from itself (e.g. Feedback(name=...)), and
-    # result_df columns use the feedback name, so register the predicate under that name too.
-    for result in eval_results:
-        if result is None:
-            continue
-        for feedback_name, scorer_name in result.scorer_names_by_feedback.items():
-            if scorer_name in pass_criteria:
-                pass_criteria.setdefault(feedback_name, pass_criteria[scorer_name])
 
     # result_df also carries dataset expectations and feedback logged on the traces outside
     # this run, so tell EvaluationResult.passed which columns of each row are this run's scorer
     # verdicts. eval_results already includes the session-level feedback attached above.
+    # A scorer can name its feedback differently from itself (e.g. Feedback(name=...)), and
+    # result_df columns use the feedback name, so also record which scorer produced each
+    # feedback on each row to look up the right pass_if.
     scorer_feedback_names_by_trace: dict[str, set[str]] = {}
+    scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = {}
     for result in eval_results:
         if result is None or result.eval_item.trace is None:
             continue
         trace_id = result.eval_item.trace.info.trace_id
         scorer_feedback_names_by_trace.setdefault(trace_id, set()).update(
             assessment.name for assessment in result.assessments if isinstance(assessment, Feedback)
+        )
+        scorer_names_by_feedback_by_trace.setdefault(trace_id, {}).update(
+            result.scorer_names_by_feedback
         )
 
     return EvaluationResult(
@@ -889,6 +888,7 @@ def run(
         pass_criteria=pass_criteria,
         quality_criteria=quality_criteria or [],
         scorer_feedback_names_by_trace=scorer_feedback_names_by_trace,
+        scorer_names_by_feedback_by_trace=scorer_names_by_feedback_by_trace,
     )
 
 
