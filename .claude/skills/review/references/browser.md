@@ -23,10 +23,11 @@ pass `"dark"` as the caption theme on dark pages.
 
 ## Evidence for findings
 
-Capture every finding you reproduce in the browser and cite it in its inline comment. Before
+Capture each finding you reproduce in the browser and cite it where you report the finding. Before
 choosing a screenshot, ask: would a reviewer who sees only this image understand why the state
 is wrong? If the answer depends on something done earlier (a selection, a search, a page
-change, a Back press), record a short video instead. If comparing with the base, capture the same steps on both builds.
+change, a Back press), record a short video instead. If comparing with the base, capture the same
+steps on both builds.
 
 ## Screenshots
 

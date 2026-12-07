@@ -61,10 +61,10 @@ Form your own findings before reading the review history.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
-While you exercise the change, ask one read-only Explore subagent to review the source independently.
+Ask one read-only Explore subagent to review the source independently while you check the behavior.
 Give it the trust boundary, the diff and checkout paths, and the intended behavior. Ask it to trace
-new work per item through its callers and identify anything a simpler implementation could omit.
-Have it return concrete findings with the responsible lines and fixes that preserve supported inputs.
+the change through its callers and identify unnecessary work, including work repeated for each item.
+Have it return the responsible lines, supporting evidence, and any fix it can verify.
 
 ## Exercise affected behavior
 
@@ -77,9 +77,10 @@ Workflow-installed tools such as `buf` are in `$trusted_checkout/bin`. Run the d
 before citing a missing dependency as a runtime limitation. If setup fails, record the command and
 error. Mock unavailable providers at their boundary when the local behavior can still be exercised.
 
-For HTTP or UI changes, read [Servers](references/servers.md). Exercise the endpoint on a running
-server or the flow in a browser. Follow [Browser checks and evidence](references/browser.md) to
-capture reproduced findings. Check visual changes in both themes. Stop processes by their recorded PIDs.
+For HTTP or UI changes, read [Servers](references/servers.md). Use a running endpoint or browser
+when the behavior depends on routing, rendering, or interaction that a focused test cannot exercise.
+For browser checks, follow [Browser checks and evidence](references/browser.md) and check visual
+changes in both themes. Stop any servers you start by their recorded PIDs.
 
 Compare with the base if the verdict depends on what the same input did before the change.
 To create a separate worktree at the first parent of the prepared merge, run
@@ -92,10 +93,13 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which build 
 
 ## Prepare the review
 
-Keep the source reviewer running until it returns or fails. Before writing the payload, verify
-its findings against the code and compare them with your own checks and `jq '.timeline' "$tmp_dir/in/pr_context.json"`.
-Check resolved and outdated threads against the current code. Use read-only `gh` for linked issues,
-PRs, or Actions logs when needed. Combine findings with a common cause and account for existing threads.
+Keep the source reviewer running until it returns or fails. Verify any findings it returns against
+the code. If it fails, continue with your own evidence.
+
+Before writing the payload, compare your findings with `jq '.timeline' "$tmp_dir/in/pr_context.json"`.
+Recheck resolved and outdated threads against the current code. If a thread already covers a
+finding, summarize its current status in the body. Combine findings with a common cause.
+Use read-only `gh` for linked issues, PRs, or Actions logs when needed.
 
 Write `$tmp_dir/out/payload.json` following the schema. Explain what the patch introduces or
 worsens. Check the exact fix you plan to suggest against existing callers and supported inputs,

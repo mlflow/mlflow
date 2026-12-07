@@ -1,19 +1,16 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: PR Code Review and Runtime Verification
 description: |
-  Write the review payload as a JSON object matching this schema. Do not request changes,
-  create a review, or approve the PR yourself. Avoid @-mentions.
+  Write the verdict and comments to the JSON payload. Keep GitHub access read-only and avoid @-mentions.
 
   Check each claim in the summary and inline comments against its source or command output.
   Name the entry point and distinguish inputs with different outcomes. Attribute results from
   the PR or earlier reviews, and say when a conclusion rests on source alone.
 
-  Save screenshots or recordings in the supplied temporary directory's out/media folder.
-  When they support a finding or verification gap, cite their absolute paths in that inline
-  comment, for example:
+  Save screenshots and recordings in the supplied temporary directory's out/media folder.
+  Cite the absolute path in the relevant inline comment, or in the body's Evidence section
+  if there is no inline comment. For example:
   ![Observed behavior](/absolute/path/to/out/media/observed.png)
-  When they show verified behavior working as expected (for example, base vs. PR), cite them
-  in the body's evidence section instead.
   Put recording citations on their own lines. Do not upload media yourself.
 type: object
 additionalProperties: false
@@ -33,26 +30,24 @@ allOf:
 properties:
   event:
     description: >-
-      Choose the verdict after identifying the findings. Use COMMENT for a fix the author should
-      make or a gap that leaves the verdict uncertain. Use APPROVE when the evidence supports
-      the change. Keep concrete non-blocking improvements in the approval body, including
-      unnecessary work with correct output. A source-only approval must say what prevented a
-      runtime check and what code supports the verdict.
+      Use COMMENT when a fix is needed before merge or a verification gap prevents approval.
+      Use APPROVE when the evidence supports merging and leave comments empty. For either verdict,
+      put concrete optional improvements in the body, including unnecessary work with correct output.
+      A source-only approval must say what prevented a runtime check and what code supports the verdict.
     type: string
     enum:
       - APPROVE
       - COMMENT
   body:
     description: |
-      Open with the verdict and the change it covers. Use at most three short sentences and
-      80 words for the summary. Include findings and runtime limitations, including findings
-      already covered by a thread or without a relevant diff line. Summarize the feature when cases
-      differ. In Evidence, pair each input with its result. Group inputs only if every combination
-      you imply is supported.
+      Open with the verdict and the change it covers in at most three short sentences and 80 words.
+      After this summary, include any findings or runtime limitations your inline comments do not cover.
+      When cases differ, summarize the feature and pair each input with its result in Evidence.
+      Group inputs only if every combination you imply is supported.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
-      section when they add to the summary and inline comments. Include only output that shows a
-      behavior change or supports a finding or gap. Omit test pass counts, and reduce output
+      section when they add to the summary and inline comments. Include only output that supports
+      the verdict, a finding, or a verification gap. Omit test pass counts, and reduce output
       identical on both builds to one line. Include base results only when you compared builds.
       Keep the blank lines inside the block so GitHub renders the Markdown.
 
@@ -72,13 +67,13 @@ properties:
     maxLength: 3000
     pattern: \S
   commit_id:
-    description: Optional PR head SHA.
+    description: Optional PR head SHA from .head.sha in pr_context.json.
     type: string
     pattern: ^[0-9a-f]{40}$
   comments:
     description: >-
-      Anchor each new material finding or consequential verification gap to the most
-      relevant diff line. For a consequence in a caller outside the diff, anchor to the change
+      For COMMENT, use inline comments for required fixes and gaps that prevent approval.
+      Anchor each to the relevant diff line. For a consequence in a caller outside the diff, anchor to the change
       responsible and identify the caller. Include source or runtime evidence. Prioritize distinct
       findings by impact. Use an empty array when there is nothing new to anchor.
     type: array
@@ -108,12 +103,13 @@ $defs:
         pattern: \S
       body:
         description: |
-          For fixable findings, use this format, including a `suggestion` block when possible:
+          For fixable findings, use the format below. Include a `suggestion` block only when
+          you have verified the replacement for the selected lines.
 
           ````markdown
           **🐛 Issue:** <Trigger and consequence. Give the observed result or trace the specific code path.>
 
-          **🔧 Fix:** <Recommended change.>
+          **🔧 Fix:** <Verified fix or behavior the fix must preserve.>
 
           ```suggestion
           <Replacement code>
@@ -122,7 +118,7 @@ $defs:
 
           A suggestion replaces the selected lines. Check that applying it to that exact range
           leaves the surrounding code intact. Say whether you observed the result at runtime or
-          inferred it from source. Cite a screenshot or recording for findings reproduced in the browser.
+          inferred it from source.
 
           For verification gaps, state what you tried and couldn't verify.
           Use Mermaid when helpful. Prefer code permalinks over `<path>:<line>` references.
