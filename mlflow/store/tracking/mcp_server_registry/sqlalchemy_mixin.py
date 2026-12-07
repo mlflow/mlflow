@@ -1220,7 +1220,7 @@ def _apply_mcp_server_filter(query, filter_string, dialect):
     for f in parsed:
         type_ = f["type"]
         key = f["key"]
-        comparator = f["comparator"]
+        comparator = f["comparator"].upper()
         value = f["value"]
         if type_ == "attribute":
             if comparator not in _VALID_FILTER_COMPARATORS:
@@ -1309,7 +1309,7 @@ def _apply_mcp_access_endpoint_filter(query, filter_string, dialect):
     for f in parsed:
         type_ = f["type"]
         key = f["key"]
-        comparator = f["comparator"]
+        comparator = f["comparator"].upper()
         value = f["value"]
         if type_ != "attribute":
             raise MlflowException(
@@ -1443,7 +1443,7 @@ def _apply_mcp_server_version_filter(query, filter_string, dialect):
     for f in parsed:
         type_ = f["type"]
         key = f["key"]
-        comparator = f["comparator"]
+        comparator = f["comparator"].upper()
         value = f["value"]
         if type_ != "attribute":
             raise MlflowException(
