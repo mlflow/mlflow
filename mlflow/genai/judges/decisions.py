@@ -79,25 +79,30 @@ def _feedback(
     )
 
 
-def _usage_metadata(usage: Any) -> dict[str, str]:
+def _usage_metadata(
+    usage: Any,
+    input_field: str = "input_tokens",
+    output_field: str = "output_tokens",
+    provider: str = "OpenAI",
+) -> dict[str, str]:
     if usage is None:
         return {}
     metadata = {}
     for field, key in (
-        ("input_tokens", AssessmentMetadataKey.JUDGE_INPUT_TOKENS),
-        ("output_tokens", AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS),
+        (input_field, AssessmentMetadataKey.JUDGE_INPUT_TOKENS),
+        (output_field, AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS),
     ):
         count = getattr(usage, field, None)
         if count is not None:
             if type(count) is not int or count < 0:
-                raise _invalid_response("usage")
+                raise _invalid_response("usage", provider)
             metadata[key] = str(count)
     return metadata
 
 
-def _invalid_response(subject: str) -> MlflowException:
+def _invalid_response(subject: str, provider: str = "OpenAI") -> MlflowException:
     return MlflowException(
-        f"OpenAI {subject} returned an invalid response.", error_code=BAD_REQUEST
+        f"{provider} {subject} returned an invalid response.", error_code=BAD_REQUEST
     )
 
 
@@ -117,11 +122,14 @@ def _call_openai(action: str, callback):
         ) from e
 
 
-def _decision_question(instructions: str, feedback_value_type: Any) -> dict[str, Any]:
-    instructions = _REFERENCE_PATTERN.sub(
+def _reference_input_fields(instructions: str) -> str:
+    return _REFERENCE_PATTERN.sub(
         lambda match: f'the "{match.group(1)}" field in the input', instructions
     )
-    question = {"name": _QUESTION_NAME, "instructions": instructions}
+
+
+def _decision_question(instructions: str, feedback_value_type: Any) -> dict[str, Any]:
+    question = {"name": _QUESTION_NAME, "instructions": _reference_input_fields(instructions)}
     if feedback_value_type is bool:
         return {**question, "type": "predicate"}
 
@@ -138,9 +146,9 @@ def _decision_question(instructions: str, feedback_value_type: Any) -> dict[str,
     return {**question, "type": "choice", "choices": [{"value": value} for value in values]}
 
 
-def _probability(value: Any) -> float:
+def _probability(value: Any, provider: str = "OpenAI") -> float:
     if type(value) not in (int, float) or not 0 <= value <= 1 or not math.isfinite(value):
-        raise _invalid_response("Decisions")
+        raise _invalid_response("Decisions", provider)
     return float(value)
 
 
@@ -230,4 +238,158 @@ def _invoke_openai_decisions_judge(
     ):
         raise _invalid_response("Decisions")
     metadata.update(usage_metadata)
+    return _feedback(model_uri, assessment_name, value, metadata)
+
+
+_GEMINI_BLOCK_ERROR_CODES = frozenset({
+    "safety",
+    "prohibited_content",
+    "blocklist",
+    "image_safety",
+    "content_blocked",
+})
+
+
+def _gemini_client(base_url: str | None, extra_headers: dict[str, str] | None):
+    try:
+        from google import genai
+    except ImportError:
+        raise MlflowException.invalid_parameter_value(
+            "Install the google-genai package to use Gemini Decisions judges."
+        ) from None
+
+    # The Decisions endpoint is only served from v1beta.
+    http_options = {"api_version": "v1beta"}
+    if base_url:
+        http_options["base_url"] = base_url
+    if extra_headers:
+        http_options["headers"] = extra_headers
+    try:
+        return genai.Client(http_options=http_options)
+    except ValueError as e:
+        raise MlflowException.invalid_parameter_value(str(e)) from e
+
+
+def _call_gemini(callback):
+    try:
+        return callback()
+    except Exception as e:
+        # google-genai exposes its HTTP errors only from this private module, so import it
+        # only when a call fails.
+        from google.genai._interactions import APIConnectionError, APIStatusError
+
+        if isinstance(e, APIStatusError):
+            match e.body:
+                case {"error": {"code": str() as code}} if code in _GEMINI_BLOCK_ERROR_CODES:
+                    raise MlflowException(
+                        f"Gemini Decisions blocked the evaluation input ({code}).",
+                        error_code=BAD_REQUEST,
+                    ) from e
+            error_code = BAD_REQUEST if e.status_code < 500 else INTERNAL_ERROR
+            raise MlflowException(
+                f"Gemini Decisions request failed with HTTP {e.status_code}.",
+                error_code=error_code,
+            ) from e
+        if isinstance(e, APIConnectionError):
+            raise MlflowException(
+                "Could not connect to the Gemini Decisions API.", error_code=INTERNAL_ERROR
+            ) from e
+        raise
+
+
+def _gemini_decision_question(instructions: str, feedback_value_type: Any) -> dict[str, Any]:
+    question = {"instructions": _reference_input_fields(instructions)}
+    if feedback_value_type is bool:
+        return {**question, "type": "noul"}
+
+    if get_origin(feedback_value_type) is not Literal:
+        raise MlflowException.invalid_parameter_value(
+            "Gemini Decisions judges require feedback_value_type=bool or a Literal of strings."
+        )
+    values = get_args(feedback_value_type)
+    if not 2 <= len(values) <= 255 or any(type(value) is not str for value in values):
+        raise MlflowException.invalid_parameter_value(
+            "Gemini Decisions choice judges require between 2 and 255 string Literal values."
+        )
+    # Gemini choice options map each option key to a description; an empty description
+    # means the key is self-explanatory.
+    return {**question, "type": "choice", "criteria": dict.fromkeys(values, "")}
+
+
+def _parse_gemini_answer(answer: Any, question: dict[str, Any]) -> tuple[Any, dict[str, str]]:
+    if getattr(answer, "type", None) != question["type"]:
+        raise _invalid_response("Decisions", "Gemini")
+    confidence = _probability(getattr(answer, "confidence", None), "Gemini")
+    metadata = {"gemini.decisions.confidence": json.dumps(confidence)}
+
+    if question["type"] == "noul":
+        probability = _probability(getattr(answer, "noul", None), "Gemini")
+        metadata["gemini.decisions.probability"] = json.dumps(probability)
+        return probability >= 0.5, metadata
+
+    choices = list(question["criteria"])
+    selected = getattr(answer, "choice", None)
+    probabilities = getattr(answer, "probabilities", None)
+    if (
+        selected not in choices
+        or not isinstance(probabilities, dict)
+        or set(probabilities) != set(choices)
+    ):
+        raise _invalid_response("Decisions", "Gemini")
+    parsed = [
+        {"value": choice, "probability": _probability(probabilities[choice], "Gemini")}
+        for choice in choices
+    ]
+    if not math.isclose(sum(item["probability"] for item in parsed), 1, abs_tol=1e-3):
+        raise _invalid_response("Decisions", "Gemini")
+    metadata["gemini.decisions.probabilities"] = json.dumps(parsed, ensure_ascii=False)
+    return selected, metadata
+
+
+def _invoke_gemini_decisions_judge(
+    model_uri: str,
+    *,
+    instructions: str,
+    input_text: str,
+    feedback_value_type: Any,
+    assessment_name: str,
+    base_url: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Feedback:
+    """Use a noul or choice answer from the Gemini Decisions API as judge feedback."""
+    provider, model_name = _parse_model_uri(model_uri)
+    if provider != "gemini":
+        raise MlflowException.invalid_parameter_value(
+            "Gemini Decisions require a gemini:/ model URI."
+        )
+    client = _gemini_client(base_url, extra_headers)
+    if not callable(getattr(getattr(client, "decisions", None), "create", None)):
+        raise MlflowException.invalid_parameter_value(
+            "Update the google-genai package to 3.2 or later to use Gemini Decisions judges."
+        )
+    question = _gemini_decision_question(instructions, feedback_value_type)
+    response = _call_gemini(
+        lambda: client.decisions.create(
+            model=model_name, input=input_text, questions={_QUESTION_NAME: question}
+        )
+    )
+    if block_reason := getattr(getattr(response, "prompt_feedback", None), "block_reason", None):
+        raise MlflowException(
+            "Gemini Decisions blocked the evaluation input "
+            f"({getattr(block_reason, 'value', block_reason)}).",
+            error_code=BAD_REQUEST,
+        )
+    answers = getattr(response, "answers", None)
+    if not isinstance(answers, dict) or set(answers) != {_QUESTION_NAME}:
+        raise _invalid_response("Decisions", "Gemini")
+    value, metadata = _parse_gemini_answer(answers[_QUESTION_NAME], question)
+    # Gemini omits zero-valued counts, so output tokens (always 0) are usually absent.
+    metadata.update(
+        _usage_metadata(
+            getattr(response, "usage", None),
+            input_field="total_input_tokens",
+            output_field="total_output_tokens",
+            provider="Gemini",
+        )
+    )
     return _feedback(model_uri, assessment_name, value, metadata)

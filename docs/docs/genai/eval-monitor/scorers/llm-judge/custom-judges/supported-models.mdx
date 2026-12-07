@@ -52,6 +52,7 @@ TypeSafe judge models use TypeSafe's System One evaluation API rather than a cha
 | Model URI                 | Default API              | Explicit `model_api` choices    |
 | ------------------------- | ------------------------ | ------------------------------- |
 | `openai:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS` |
+| `gemini:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS` |
 | `typesafe:/`              | TypeSafe System One      | `DECISIONS`                     |
 | `gateway:/`               | Detect the endpoint type | `CHAT_COMPLETIONS`, `DECISIONS` |
 | Other supported providers | Chat Completions         | `CHAT_COMPLETIONS`              |
@@ -75,6 +76,28 @@ print(feedback.metadata["openai.decisions.probability"])
 ```
 
 For an OpenAI categorical Decision judge, use a `Literal` with at least two string or boolean values. MLflow stores the selected choice in `feedback.value` and the full distribution in `openai.decisions.probabilities`. A refusal raises an evaluation error; it is never treated as `False`. Decision models do not return a rationale, accept `inference_params`, or support `{{ trace }}` tool calling. They can evaluate `{{ inputs }}`, `{{ outputs }}`, `{{ expectations }}`, or `{{ conversation }}`. You can still pass a trace to a field-based judge to evaluate values extracted from its root span.
+
+Use `ModelAPI.DECISIONS` with `gemini:/gemini-decision-1` to call the [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api). This requires `GEMINI_API_KEY` (a Gemini Developer API key; Vertex AI is not supported yet) and `google-genai>=3.2`:
+
+```python
+from typing import Literal
+
+from mlflow.genai.judges import ModelAPI, make_judge
+
+tone = make_judge(
+    name="response_tone",
+    instructions="Classify the tone of {{ outputs }}.",
+    model="gemini:/gemini-decision-1",
+    model_api=ModelAPI.DECISIONS,
+    feedback_value_type=Literal["friendly", "neutral", "rude"],
+)
+
+feedback = tone(outputs="Thanks for reaching out! Happy to help.")
+print(feedback.value)  # The most likely option, e.g. "friendly"
+print(feedback.metadata["gemini.decisions.probabilities"])
+```
+
+Gemini Decision judges accept `feedback_value_type=bool` or a `Literal` with 2 to 255 string values. A `bool` judge returns `True` when the probability is at least 0.5 and stores it in `gemini.decisions.probability`. Both judge types store the model's confidence in `gemini.decisions.confidence`. If Gemini blocks the input for safety reasons, the judge raises an evaluation error; a blocked input is never treated as `False`.
 
 For `typesafe:/` models, MLflow uses System One automatically. For `gateway:/` endpoints, MLflow tries chat first and switches to System One when the endpoint identifies itself as a decision model. Set `model_api=ModelAPI.DECISIONS` to call a System One Gateway endpoint directly, or `model_api=ModelAPI.CHAT_COMPLETIONS` to require the chat route. An explicit choice that the provider cannot serve is rejected.
 

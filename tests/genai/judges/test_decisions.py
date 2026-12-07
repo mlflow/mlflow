@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from typing import Literal
 from unittest import mock
 
+import httpx
 import pytest
 
 from mlflow.entities.assessment import Feedback
@@ -159,6 +160,7 @@ def test_decisions_reject_unsupported_options(kwargs, error):
     ("model", "model_api"),
     [
         ("openai:/gpt-6-luna", ModelAPI.DECISIONS),
+        ("gemini:/gemini-decision-1", ModelAPI.DECISIONS),
         ("typesafe:/jev-latest", ModelAPI.DEFAULT),
         ("gateway:/jev-endpoint", ModelAPI.DECISIONS),
     ],
@@ -178,6 +180,7 @@ def test_decisions_reject_trace_tools(model, model_api):
     ("model", "expected"),
     [
         ("openai:/gpt-6-luna", ModelAPI.CHAT_COMPLETIONS),
+        ("gemini:/gemini-decision-1", ModelAPI.CHAT_COMPLETIONS),
         ("typesafe:/jev-latest", ModelAPI.DECISIONS),
         ("gateway:/judge-endpoint", ModelAPI.DEFAULT),
         ("anthropic:/claude-sonnet", ModelAPI.CHAT_COMPLETIONS),
@@ -316,3 +319,208 @@ def test_explicit_decisions_reject_chat_gateway_endpoint():
         )
         with pytest.raises(MlflowException, match="does not serve a System One model"):
             judge(outputs="good")
+
+
+def _gemini_response(answer):
+    return SimpleNamespace(
+        answers={"evaluation": answer},
+        prompt_feedback=None,
+        # Gemini omits zero-valued counts, so total_output_tokens is usually absent.
+        usage=SimpleNamespace(total_input_tokens=12, total_output_tokens=None),
+    )
+
+
+def _mock_gemini_client(monkeypatch, create):
+    monkeypatch.setattr(
+        decisions,
+        "_gemini_client",
+        lambda *_: SimpleNamespace(decisions=SimpleNamespace(create=create)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("probability", "expected"), [(0.01, False), (0.49, False), (0.5, True), (0.99, True)]
+)
+def test_gemini_decisions_noul_preserves_probability(monkeypatch, probability, expected):
+    request = {}
+
+    def create(**kwargs):
+        request.update(kwargs)
+        return _gemini_response(
+            SimpleNamespace(
+                type="noul", noul=probability, confidence=max(probability, 1 - probability)
+            )
+        )
+
+    _mock_gemini_client(monkeypatch, create)
+    judge = make_judge(
+        name="correctness",
+        instructions="Is {{ outputs }} correct for {{ inputs }}?",
+        model="gemini:/gemini-decision-1",
+        model_api=ModelAPI.DECISIONS,
+        feedback_value_type=bool,
+    )
+    feedback = judge(inputs={"question": "2+2"}, outputs="4")
+
+    assert request["model"] == "gemini-decision-1"
+    assert request["questions"] == {
+        "evaluation": {
+            "instructions": 'Is the "outputs" field in the input correct for the "inputs" field '
+            "in the input?",
+            "type": "noul",
+        }
+    }
+    assert '"question": "2+2"' in request["input"]
+    assert feedback.value is expected
+    assert feedback.rationale is None
+    assert feedback.source.source_id == "gemini:/gemini-decision-1"
+    assert json.loads(feedback.metadata["gemini.decisions.probability"]) == probability
+    assert feedback.metadata[AssessmentMetadataKey.JUDGE_INPUT_TOKENS] == "12"
+    assert AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS not in feedback.metadata
+
+
+def test_gemini_decisions_choice_and_registered_judge_roundtrip(monkeypatch):
+    request = {}
+
+    def create(**kwargs):
+        request.update(kwargs)
+        return _gemini_response(
+            SimpleNamespace(
+                type="choice",
+                choice="pass",
+                confidence=0.8,
+                probabilities={"fail": 0.2, "pass": 0.8},
+            )
+        )
+
+    _mock_gemini_client(monkeypatch, create)
+    judge = make_judge(
+        name="quality",
+        instructions="Judge {{ outputs }}.",
+        model="gemini:/gemini-decision-1",
+        model_api=ModelAPI.DECISIONS,
+        feedback_value_type=Literal["pass", "fail"],
+    )
+    restored = Scorer.model_validate(judge.model_dump())
+    feedback = restored(outputs="good")
+
+    assert restored.model_api is ModelAPI.DECISIONS
+    assert request["questions"]["evaluation"]["type"] == "choice"
+    assert request["questions"]["evaluation"]["criteria"] == {"pass": "", "fail": ""}
+    assert feedback.value == "pass"
+    assert json.loads(feedback.metadata["gemini.decisions.confidence"]) == 0.8
+    assert json.loads(feedback.metadata["gemini.decisions.probabilities"]) == [
+        {"value": "pass", "probability": 0.8},
+        {"value": "fail", "probability": 0.2},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        (
+            SimpleNamespace(
+                answers=None, prompt_feedback=SimpleNamespace(block_reason="SAFETY"), usage=None
+            ),
+            r"blocked the evaluation input \(SAFETY\)",
+        ),
+        (SimpleNamespace(answers={}, prompt_feedback=None, usage=None), "invalid response"),
+        (
+            _gemini_response(
+                SimpleNamespace(type="choice", choice="pass", confidence=1.0, probabilities={})
+            ),
+            "invalid response",
+        ),
+        (
+            _gemini_response(SimpleNamespace(type="noul", noul=float("nan"), confidence=0.5)),
+            "invalid response",
+        ),
+    ],
+)
+def test_gemini_decisions_blocked_and_malformed_responses_fail(monkeypatch, response, error):
+    _mock_gemini_client(monkeypatch, lambda **_: response)
+    judge = make_judge(
+        name="quality",
+        instructions="Judge {{ outputs }}.",
+        model="gemini:/gemini-decision-1",
+        model_api="decisions",
+        feedback_value_type=bool,
+    )
+    with pytest.raises(MlflowException, match=error):
+        judge(outputs="text")
+
+
+@pytest.mark.parametrize(
+    ("probabilities", "choice"),
+    [
+        ({"pass": 0.8, "fail": 0.2}, "other"),
+        ({"pass": 0.8, "other": 0.2}, "pass"),
+        ({"pass": 0.8, "fail": 0.1}, "pass"),
+    ],
+)
+def test_gemini_decisions_choice_rejects_inconsistent_answers(monkeypatch, probabilities, choice):
+    answer = SimpleNamespace(
+        type="choice", choice=choice, confidence=0.8, probabilities=probabilities
+    )
+    _mock_gemini_client(monkeypatch, lambda **_: _gemini_response(answer))
+    judge = make_judge(
+        name="quality",
+        instructions="Judge {{ outputs }}.",
+        model="gemini:/gemini-decision-1",
+        model_api=ModelAPI.DECISIONS,
+        feedback_value_type=Literal["pass", "fail"],
+    )
+    with pytest.raises(MlflowException, match="invalid response"):
+        judge(outputs="text")
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (
+            400,
+            {"error": {"code": "safety", "message": "Blocked."}},
+            r"blocked the evaluation input \(safety\)",
+        ),
+        (429, {"error": {"code": 429, "message": "Quota exceeded."}}, "failed with HTTP 429"),
+        (503, None, "failed with HTTP 503"),
+    ],
+)
+def test_gemini_decisions_http_errors(monkeypatch, status, body, error):
+    interactions = pytest.importorskip("google.genai._interactions")
+    request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/decisions")
+
+    def create(**_):
+        raise interactions.APIStatusError(
+            "error", response=httpx.Response(status, request=request), body=body
+        )
+
+    _mock_gemini_client(monkeypatch, create)
+    judge = make_judge(
+        name="quality",
+        instructions="Judge {{ outputs }}.",
+        model="gemini:/gemini-decision-1",
+        model_api=ModelAPI.DECISIONS,
+        feedback_value_type=bool,
+    )
+    with pytest.raises(MlflowException, match=error):
+        judge(outputs="text")
+
+
+@pytest.mark.parametrize(
+    ("feedback_value_type", "error"),
+    [
+        (str, "require feedback_value_type=bool"),
+        (Literal[True, False], "string Literal values"),
+        (Literal["only"], "between 2 and 255"),
+    ],
+)
+def test_gemini_decisions_reject_unsupported_feedback_types(feedback_value_type, error):
+    with pytest.raises(MlflowException, match=error):
+        make_judge(
+            name="quality",
+            instructions="Judge {{ outputs }}.",
+            model="gemini:/gemini-decision-1",
+            model_api=ModelAPI.DECISIONS,
+            feedback_value_type=feedback_value_type,
+        )

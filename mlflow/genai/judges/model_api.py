@@ -15,6 +15,7 @@ class ModelAPI(StrEnum):
 
 _SUPPORTED_APIS = {
     "openai": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
+    "gemini": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
     "typesafe": frozenset({ModelAPI.DECISIONS}),
     "gateway": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
     "databricks": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
