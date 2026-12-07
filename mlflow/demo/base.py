@@ -3,6 +3,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 
+from mlflow.entities import ExperimentTag, LifecycleStage
+from mlflow.exceptions import MlflowException
 from mlflow.tracking._tracking_service.utils import _get_store
 
 _logger = logging.getLogger(__name__)
@@ -22,6 +24,8 @@ class DemoFeature(str, Enum):
     REVIEW_QUEUES = "review_queues"
     CUSTOM_VIEW = "custom_view"
     SAVED_VIEWS = "saved_views"
+    SKILLS = "skills"
+    MCP_SERVERS = "mcp_servers"
 
 
 @dataclass
@@ -126,12 +130,21 @@ class BaseDemoGenerator(ABC):
 
     def store_version(self) -> None:
         """Store the current version in experiment tags. Called after successful generation."""
-        from mlflow.entities import ExperimentTag
-
+        tag = ExperimentTag(key=f"mlflow.demo.version.{self.name}", value=str(self.version))
         store = _get_store()
-        if experiment := store.get_experiment_by_name(DEMO_EXPERIMENT_NAME):
-            tag = ExperimentTag(
-                key=f"mlflow.demo.version.{self.name}",
-                value=str(self.version),
-            )
-            store.set_experiment_tag(experiment.experiment_id, tag)
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        if experiment is None:
+            try:
+                store.create_experiment(DEMO_EXPERIMENT_NAME, tags=[tag])
+            except MlflowException as exc:
+                if exc.error_code != "RESOURCE_ALREADY_EXISTS":
+                    raise
+                experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+                if experiment is None:
+                    raise
+            else:
+                return
+
+        if experiment.lifecycle_stage == LifecycleStage.DELETED:
+            store.restore_experiment(experiment.experiment_id)
+        store.set_experiment_tag(experiment.experiment_id, tag)
