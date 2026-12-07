@@ -9,7 +9,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import pytest
-from flask import Response, g, request
+from flask import Flask, Response, g, request
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from werkzeug.exceptions import RequestedRangeNotSatisfiable
 
@@ -325,6 +325,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_CUSTOM_VIEW_TAG_PREFIX,
     MLFLOW_ISSUE_DETECTION_ERROR,
     MLFLOW_ISSUE_DETECTION_IDEMPOTENCY_KEY,
+    MLFLOW_ISSUE_DETECTION_JOB_ID,
     MLFLOW_ISSUE_DETECTION_PRIORITIES,
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_RUN_TYPE,
@@ -346,7 +347,11 @@ from mlflow.utils.server_info import (
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
-from mlflow.utils.validation import MAX_BATCH_LOG_REQUEST_SIZE, MAX_CUSTOM_VIEWS_PER_EXPERIMENT
+from mlflow.utils.validation import (
+    MAX_BATCH_LOG_REQUEST_SIZE,
+    MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
+    MAX_DATASET_RECORDS_PER_UPSERT,
+)
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -3660,6 +3665,48 @@ def test_upsert_dataset_records(mock_tracking_store):
     assert response_data["updated_count"] == 0
 
 
+def test_upsert_dataset_records_accepts_max_records(mock_tracking_store):
+    mock_tracking_store.upsert_dataset_records.return_value = {"inserted": 0, "updated": 0}
+    records = [{"inputs": {"q": str(i)}} for i in range(MAX_DATASET_RECORDS_PER_UPSERT)]
+
+    with app.test_request_context(method="POST", json={"records": json.dumps(records)}):
+        resp = _upsert_dataset_records_handler("d-123")
+
+    assert resp.status_code == 200
+    mock_tracking_store.upsert_dataset_records.assert_called_once_with(
+        dataset_id="d-123", records=records
+    )
+
+
+@pytest.mark.parametrize(
+    ("records_json", "match"),
+    [
+        pytest.param(
+            json.dumps([
+                {"inputs": {"q": str(i)}} for i in range(MAX_DATASET_RECORDS_PER_UPSERT + 1)
+            ]),
+            f"at most {MAX_DATASET_RECORDS_PER_UPSERT} records",
+            id="too-many-records",
+        ),
+        (json.dumps({"inputs": {"q": "test"}}), "must be a JSON list"),
+        (json.dumps("not a list"), "must be a JSON list"),
+        ("[1, null]", "must be a JSON list"),
+        ("[{", "must be valid JSON"),
+        pytest.param("[" + "1" * 5000 + "]", "must be valid JSON", id="integer-too-long"),
+        pytest.param("[" * 100_000 + "]" * 100_000, "must be valid JSON", id="too-deeply-nested"),
+    ],
+)
+def test_upsert_dataset_records_rejects_invalid_records(mock_tracking_store, records_json, match):
+    with app.test_request_context(method="POST", json={"records": records_json}):
+        resp = _upsert_dataset_records_handler("d-123")
+
+    assert resp.status_code == 400
+    response_data = json.loads(resp.get_data())
+    assert response_data["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert match in response_data["message"]
+    mock_tracking_store.upsert_dataset_records.assert_not_called()
+
+
 def test_get_dataset_experiment_ids(mock_tracking_store):
     mock_tracking_store.get_dataset_experiment_ids.return_value = [
         "exp1",
@@ -4051,7 +4098,13 @@ def test_register_scorer_allows_decorator_scorer_when_flag_enabled(
     )
 
 
-def test_list_scorers(mock_get_request_message, mock_tracking_store):
+@pytest.fixture
+def scorer_request_context():
+    with Flask(__name__).test_request_context():
+        yield
+
+
+def test_list_scorers(mock_get_request_message, mock_tracking_store, scorer_request_context):
     experiment_id = "123"
 
     mock_get_request_message.return_value = ListScorers(experiment_id=experiment_id)
@@ -4092,7 +4145,9 @@ def test_list_scorers(mock_get_request_message, mock_tracking_store):
     assert response_data["scorers"][1]["serialized_scorer"] == "serialized_safety_scorer"
 
 
-def test_list_scorers_cross_experiment(mock_get_request_message, mock_tracking_store):
+def test_list_scorers_cross_experiment(
+    mock_get_request_message, mock_tracking_store, scorer_request_context
+):
     # Empty ``experiment_id`` switches to the cross-experiment branch: the
     # handler walks ``search_experiments`` via ``page_token`` until exhausted,
     # then makes a single ``list_scorers_across_experiments`` call with the
@@ -4147,7 +4202,7 @@ def test_list_scorers_cross_experiment(mock_get_request_message, mock_tracking_s
 
 
 def test_list_scorers_rejects_both_experiment_id_and_experiment_ids(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, scorer_request_context
 ):
     mock_get_request_message.return_value = ListScorers(
         experiment_id="123", experiment_ids=["123", "456"]
@@ -4168,7 +4223,7 @@ def test_list_scorers_rejects_both_experiment_id_and_experiment_ids(
 
 @pytest.mark.parametrize("experiment_ids", [[], ["123"]])
 def test_list_scorers_with_experiment_ids_against_databricks_backend_not_supported(
-    mock_get_request_message, experiment_ids
+    mock_get_request_message, experiment_ids, scorer_request_context
 ):
     mock_get_request_message.return_value = ListScorers(experiment_ids=experiment_ids)
     creds = MlflowHostCreds("https://hello")
@@ -4186,7 +4241,9 @@ def test_list_scorers_with_experiment_ids_against_databricks_backend_not_support
     assert "experiment_ids" in body["message"]
 
 
-def test_list_scorers_with_empty_experiment_ids(mock_get_request_message, mock_tracking_store):
+def test_list_scorers_with_empty_experiment_ids(
+    mock_get_request_message, mock_tracking_store, scorer_request_context
+):
     mock_get_request_message.return_value = ListScorers(experiment_ids=[])
     mock_tracking_store.filter_active_experiment_ids.return_value = []
     mock_tracking_store.list_scorers_across_experiments.return_value = []
@@ -4203,7 +4260,7 @@ def test_list_scorers_with_empty_experiment_ids(mock_get_request_message, mock_t
 
 
 def test_list_scorers_with_experiment_ids_batches_validation(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, scorer_request_context
 ):
     # experiment_ids should be validated via a single batched
     # filter_active_experiment_ids call rather than one get_experiment call per
@@ -4223,7 +4280,9 @@ def test_list_scorers_with_experiment_ids_batches_validation(
     assert resp.status_code == 200
 
 
-def test_list_scorers_with_invalid_experiment_id(mock_get_request_message, mock_tracking_store):
+def test_list_scorers_with_invalid_experiment_id(
+    mock_get_request_message, mock_tracking_store, scorer_request_context
+):
     mock_get_request_message.return_value = ListScorers(experiment_ids=["123", "invalid id"])
 
     with mock.patch("mlflow.server.handlers._raw_request_has_field", return_value=True):
@@ -4238,7 +4297,7 @@ def test_list_scorers_with_invalid_experiment_id(mock_get_request_message, mock_
 
 
 def test_list_scorers_with_experiment_ids_drops_inactive_or_missing(
-    mock_get_request_message, mock_tracking_store
+    mock_get_request_message, mock_tracking_store, scorer_request_context
 ):
     # Simulates "456" being inactive or nonexistent: filter_active_experiment_ids
     # only resolves "123", and the handler passes along just the surviving id
@@ -9883,6 +9942,100 @@ def test_create_budget_policy_endpoint_scope():
     assert response.json["budget_policy"]["target_value"] == "ep-1"
 
 
+@pytest.mark.parametrize(
+    ("unit", "value"),
+    [
+        (BudgetDurationUnit.MINUTES, 1),
+        (BudgetDurationUnit.MINUTES, 15),
+        (BudgetDurationUnit.HOURS, 1),
+        (BudgetDurationUnit.HOURS, 6),
+    ],
+)
+@pytest.mark.parametrize("action", ["create", "update"])
+def test_budget_policy_accepts_minute_and_hour_durations(unit, value, action):
+    duration = BudgetDuration(unit=unit, value=value)
+    policy = GatewayBudgetPolicy(
+        budget_policy_id="bp-1",
+        budget_unit=BudgetUnit.USD,
+        budget_amount=10.0,
+        duration=duration,
+        target_scope=BudgetTargetScope.GLOBAL,
+        budget_action=BudgetAction.REJECT,
+        created_at=0,
+        last_updated_at=0,
+    )
+    store = mock.MagicMock()
+    store.create_budget_policy.return_value = policy
+    store.update_budget_policy.return_value = policy
+    store.get_budget_policy.return_value = policy
+    body = {"duration": {"unit": unit.value, "value": value}}
+    if action == "create":
+        body |= {
+            "budget_unit": "USD",
+            "budget_amount": 10.0,
+            "target_scope": "GLOBAL",
+            "budget_action": "REJECT",
+        }
+    else:
+        body["budget_policy_id"] = "bp-1"
+
+    with (
+        app.test_client() as c,
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store),
+        mock.patch("mlflow.server.handlers.get_budget_tracker"),
+        mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies"),
+    ):
+        response = c.post(f"/ajax-api/3.0/mlflow/gateway/budgets/{action}", json=body)
+
+    assert response.status_code == 200
+    store_method = getattr(store, f"{action}_budget_policy")
+    assert store_method.call_args.kwargs["duration"] == duration
+    assert response.json["budget_policy"]["duration"] == {"unit": unit.value, "value": value}
+
+
+@pytest.mark.parametrize(
+    ("unit", "value"),
+    [
+        (BudgetDurationUnit.MONTHS, 100_000),
+        (BudgetDurationUnit.WEEKS, 500_000),
+        (BudgetDurationUnit.DAYS, 3_000_000),
+        (BudgetDurationUnit.HOURS, 80_000_000),
+    ],
+)
+@pytest.mark.parametrize("action", ["create", "update"])
+def test_budget_policy_rejects_duration_whose_window_cannot_be_computed(unit, value, action):
+    store = mock.MagicMock()
+    body = {"duration": {"unit": unit.value, "value": value}}
+    if action == "create":
+        body |= {
+            "budget_unit": "USD",
+            "budget_amount": 10.0,
+            "target_scope": "GLOBAL",
+            "budget_action": "REJECT",
+        }
+    else:
+        body["budget_policy_id"] = "bp-1"
+
+    with (
+        app.test_client() as c,
+        mock.patch(
+            "mlflow.server.handlers._get_tracking_store", return_value=store
+        ) as get_tracking_store,
+        mock.patch("mlflow.server.handlers.get_budget_tracker") as get_budget_tracker,
+        mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies") as refresh_policies,
+    ):
+        response = c.post(f"/ajax-api/3.0/mlflow/gateway/budgets/{action}", json=body)
+
+    assert response.status_code == 400
+    assert "would end after the year 9999" in response.json["message"]
+    # Rejected before anything is read or written.
+    get_tracking_store.assert_not_called()
+    get_budget_tracker.assert_not_called()
+    refresh_policies.assert_not_called()
+    store.assert_not_called()
+    assert store.method_calls == []
+
+
 def test_create_budget_policy_endpoint_scope_missing_target_value_returns_400():
     store = mock.MagicMock()
     with (
@@ -12053,11 +12206,12 @@ def test_detect_issues_handler_tags_a_new_run_with_the_idempotency_key(
     ids=["running", "succeeded", "failed"],
 )
 def test_detect_issues_handler_returns_the_run_an_earlier_request_with_the_token_started(
-    monkeypatch, mock_tracking_store, detect_issues_client, earlier, expected
+    monkeypatch, mock_tracking_store, detect_issues_client, earlier, expected, mock_job_store
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
     mock_tracking_store.get_experiment.return_value = _detection_experiment()
     mock_tracking_store.search_runs.return_value = [earlier]
+    mock_tracking_store.get_run.return_value = earlier
 
     with (
         mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
@@ -12079,6 +12233,43 @@ def test_detect_issues_handler_returns_the_run_an_earlier_request_with_the_token
     }
     detect_issues_client.create_run.assert_not_called()
     mock_submit_job.assert_not_called()
+
+
+def test_detect_issues_handler_reports_a_retried_runs_canceled_job(
+    monkeypatch, mock_tracking_store, detect_issues_client
+):
+    # A retry reports the run as GetIssueDetectionRun does, so a run whose job was just canceled
+    # reads as canceled even before its worker settles it.
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
+    earlier = _earlier_detection_run(tags={MLFLOW_ISSUE_DETECTION_JOB_ID: "job-detect-1"})
+    mock_tracking_store.search_runs.return_value = [earlier]
+    mock_tracking_store.get_run.return_value = earlier
+    job = JobEntity(
+        job_id="job-detect-1",
+        creation_time=1690000000000,
+        job_name="invoke_issue_detection",
+        params='{"experiment_id": "exp-123", "run_id": "run-earlier"}',
+        timeout=None,
+        status=JobStatus.CANCELED,
+        result=None,
+        retry_count=0,
+        last_update_time=1690000500000,
+        status_details=None,
+    )
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=job),
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={"experiment_id": "exp-123", "model": "gateway:/e", "idempotency_token": "t-1"},
+        )
+
+    run = resp.get_json()["issue_detection_run"]
+    assert (run["status"], run["end_time"]) == ("canceled", 1690000500000)
+    detect_issues_client.create_run.assert_not_called()
 
 
 def test_detect_issues_handler_ignores_a_non_detection_run_with_the_key(
@@ -12171,6 +12362,619 @@ def test_detect_issues_handler_requires_an_experiment_id(mock_tracking_store, de
     assert resp.status_code == 400
     assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
     detect_issues_client.create_run.assert_not_called()
+
+
+def _detection_run(status="RUNNING", end_time=None, tags=None, run_type="issue_detection"):
+    run = mock.MagicMock()
+    run.info.run_id = "run-detect-1"
+    run.info.experiment_id = "exp-123"
+    run.info.status = status
+    run.info.start_time = 1700000000000
+    run.info.end_time = end_time
+    run.data.tags = {
+        MLFLOW_RUN_TYPE: run_type,
+        "mlflow.issueDetection.jobId": "job-detect-1",
+        **(tags or {}),
+    }
+    return run
+
+
+def _detection_job(
+    status,
+    last_update_time=1700000500000,
+    error_message=None,
+    job_name="invoke_issue_detection",
+    params='{"experiment_id": "exp-123", "run_id": "run-detect-1"}',
+):
+    return JobEntity(
+        job_id="job-detect-1",
+        creation_time=1700000000000,
+        job_name=job_name,
+        params=params,
+        timeout=None,
+        status=status,
+        result=None,
+        retry_count=0,
+        last_update_time=last_update_time,
+        status_details=None,
+        error_message=error_message,
+    )
+
+
+@pytest.mark.parametrize(
+    ("run", "job", "expected"),
+    [
+        pytest.param(
+            _detection_run(),
+            _detection_job(JobStatus.PENDING),
+            {"status": "running"},
+            id="waiting_for_a_worker",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(JobStatus.RUNNING),
+            {"status": "running"},
+            id="under_way",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(JobStatus.NEEDS_RECOVERY),
+            {"status": "running"},
+            id="worker_died_and_job_is_recovering",
+        ),
+        pytest.param(
+            _detection_run(status="FINISHED", end_time=1700000900000),
+            _detection_job(JobStatus.SUCCEEDED),
+            {"status": "succeeded", "end_time": 1700000900000},
+            id="finished",
+        ),
+        pytest.param(
+            _detection_run(
+                status="FAILED",
+                end_time=1700000900000,
+                tags={"mlflow.issueDetection.error": "MlflowException: bad key"},
+            ),
+            _detection_job(JobStatus.FAILED, error_message="Traceback ..."),
+            {
+                "status": "failed",
+                "end_time": 1700000900000,
+                "error_message": "MlflowException: bad key",
+            },
+            id="failed_with_the_run_reason",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(JobStatus.FAILED, error_message="Traceback: worker crashed"),
+            {
+                "status": "failed",
+                "end_time": 1700000500000,
+                "error_message": "The run's job failed without recording why.",
+            },
+            id="job_failed_without_settling_the_run",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(JobStatus.TIMEOUT),
+            {"status": "failed", "end_time": 1700000500000, "error_message": "The run timed out."},
+            id="timed_out",
+        ),
+        pytest.param(
+            _detection_run(status="KILLED", end_time=1700000900000),
+            _detection_job(JobStatus.CANCELED),
+            {"status": "canceled", "end_time": 1700000900000},
+            id="canceled",
+        ),
+        pytest.param(
+            _detection_run(status="FINISHED", end_time=1700000900000),
+            _detection_job(JobStatus.CANCELED),
+            {"status": "canceled", "end_time": 1700000900000},
+            id="canceled_then_finished_by_its_worker",
+        ),
+        pytest.param(
+            _detection_run(
+                status="FAILED",
+                end_time=1700000900000,
+                tags={"mlflow.issueDetection.error": "MlflowException: interrupted"},
+            ),
+            _detection_job(JobStatus.CANCELED),
+            {"status": "canceled", "end_time": 1700000900000},
+            id="canceled_then_failed_by_its_worker",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(JobStatus.CANCELED),
+            {"status": "canceled", "end_time": 1700000500000},
+            id="canceled_job_before_the_run_settled",
+        ),
+        pytest.param(_detection_run(), None, {"status": "running"}, id="no_job_yet"),
+        pytest.param(
+            _detection_run(),
+            _detection_job(
+                JobStatus.SUCCEEDED,
+                job_name="scheduled_issue_detection",
+                params='{"experiment_id": "exp-123", "window_lower_bound_ms": 0}',
+            ),
+            {"status": "succeeded", "end_time": 1700000500000},
+            id="scheduled_job_of_the_experiment",
+        ),
+        # The run's job tag can be rewritten by anyone who can update the run, so a job that
+        # isn't this run's detection job doesn't leak its status or error.
+        pytest.param(
+            _detection_run(),
+            _detection_job(
+                JobStatus.FAILED,
+                error_message="someone else's error",
+                params='{"experiment_id": "exp-123", "run_id": "another-run"}',
+            ),
+            {"status": "running"},
+            id="job_of_another_run",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(
+                JobStatus.FAILED,
+                error_message="someone else's error",
+                params='{"experiment_id": "exp-999"}',
+                job_name="scheduled_issue_detection",
+            ),
+            {"status": "running"},
+            id="job_of_another_experiment",
+        ),
+        pytest.param(
+            _detection_run(),
+            _detection_job(
+                JobStatus.FAILED, error_message="someone else's error", job_name="invoke_scorer"
+            ),
+            {"status": "running"},
+            id="job_that_isnt_a_detection_job",
+        ),
+    ],
+)
+def test_get_issue_detection_run_handler_describes_the_run(
+    mock_tracking_store, run, job, expected, mock_job_store
+):
+    mock_tracking_store.get_run.return_value = run
+    get_job_kwargs = (
+        {"return_value": job}
+        if job
+        else {"side_effect": MlflowException("gone", error_code=RESOURCE_DOES_NOT_EXIST)}
+    )
+    with (
+        mock.patch("mlflow.server.jobs.get_job", **get_job_kwargs),
+        app.test_client() as c,
+    ):
+        resp = c.get("/api/3.0/mlflow/issues/detection-runs/run-detect-1")
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {
+        "issue_detection_run": {
+            "run_id": "run-detect-1",
+            "experiment_id": "exp-123",
+            "start_time": 1700000000000,
+            **expected,
+        }
+    }
+
+
+def test_get_issue_detection_run_handler_rejects_other_runs(mock_tracking_store):
+    mock_tracking_store.get_run.return_value = _detection_run(run_type="genai_evaluate")
+
+    with mock.patch("mlflow.server.jobs.get_job") as mock_get_job, app.test_client() as c:
+        resp = c.get("/api/3.0/mlflow/issues/detection-runs/run-detect-1")
+
+    assert resp.status_code == 404
+    assert resp.get_json()["error_code"] == "RESOURCE_DOES_NOT_EXIST"
+    mock_get_job.assert_not_called()
+
+
+def test_cancel_issue_detection_run_handler_cancels_the_job_and_kills_the_run(
+    mock_tracking_store,
+):
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="KILLED", end_time=1700000900000),
+    ]
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_detection_job(JobStatus.RUNNING)),
+        mock.patch(
+            "mlflow.server.jobs.cancel_job", return_value=_detection_job(JobStatus.CANCELED)
+        ) as mock_cancel_job,
+        mock.patch("mlflow.server.handlers.get_current_time_millis", return_value=1700000900000),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
+    mock_cancel_job.assert_called_once_with("job-detect-1")
+    mock_tracking_store.update_run_info.assert_called_once_with(
+        "run-detect-1", RunStatus.KILLED, end_time=1700000900000, run_name=None
+    )
+
+
+def test_cancel_issue_detection_run_handler_fails_when_the_job_was_not_canceled(
+    mock_tracking_store,
+):
+    mock_tracking_store.get_run.return_value = _detection_run()
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_detection_job(JobStatus.RUNNING)),
+        mock.patch(
+            "mlflow.server.jobs.cancel_job",
+            side_effect=MlflowException("job store unavailable", error_code=INTERNAL_ERROR),
+        ),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 500
+    assert resp.get_json()["error_code"] == "INTERNAL_ERROR"
+    # The job is still going, so the run is left for it to end.
+    mock_tracking_store.update_run_info.assert_not_called()
+
+
+def test_cancel_issue_detection_run_handler_returns_an_ended_run_unchanged(mock_tracking_store):
+    mock_tracking_store.get_run.return_value = _detection_run(
+        status="FINISHED", end_time=1700000900000
+    )
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_detection_job(JobStatus.SUCCEEDED)),
+        mock.patch("mlflow.server.jobs.cancel_job") as mock_cancel_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["issue_detection_run"]["status"] == "succeeded"
+    mock_cancel_job.assert_not_called()
+    mock_tracking_store.update_run_info.assert_not_called()
+
+
+def test_cancel_issue_detection_run_handler_leaves_a_run_whose_job_just_ended(
+    mock_tracking_store,
+):
+    # The job finished between the read and the cancel, and settled the run itself; marking the
+    # run KILLED would overwrite that.
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(status="FINISHED", end_time=1700000900000),
+    ]
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.get_job",
+            side_effect=[_detection_job(JobStatus.RUNNING), _detection_job(JobStatus.SUCCEEDED)],
+        ),
+        mock.patch(
+            "mlflow.server.jobs.cancel_job",
+            side_effect=MlflowException("cannot cancel", error_code=INVALID_PARAMETER_VALUE),
+        ),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["issue_detection_run"]["status"] == "succeeded"
+    mock_tracking_store.update_run_info.assert_not_called()
+
+
+def test_cancel_issue_detection_run_handler_kills_a_run_without_a_job(
+    mock_tracking_store, mock_job_store
+):
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="KILLED", end_time=1700000900000),
+    ]
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.get_job",
+            side_effect=MlflowException("gone", error_code=RESOURCE_DOES_NOT_EXIST),
+        ),
+        mock.patch("mlflow.server.jobs.cancel_job") as mock_cancel_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
+    mock_cancel_job.assert_not_called()
+    assert mock_tracking_store.update_run_info.call_args.args[:2] == (
+        "run-detect-1",
+        RunStatus.KILLED,
+    )
+
+
+def test_cancel_issue_detection_run_handler_settles_a_run_its_ended_job_left_running(
+    mock_tracking_store,
+):
+    # The job timed out, or its worker died, without settling the run.
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="FAILED", end_time=1700000500000),
+    ]
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_detection_job(JobStatus.TIMEOUT)),
+        mock.patch("mlflow.server.jobs.cancel_job") as mock_cancel_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    run = resp.get_json()["issue_detection_run"]
+    assert run["status"] == "failed"
+    assert run["error_message"] == "The run timed out."
+    mock_cancel_job.assert_not_called()
+    mock_tracking_store.update_run_info.assert_called_once_with(
+        "run-detect-1", RunStatus.FAILED, end_time=1700000500000, run_name=None
+    )
+
+
+def test_cancel_issue_detection_run_handler_ignores_a_job_that_isnt_the_runs(
+    mock_tracking_store, mock_job_store
+):
+    # Anyone who can update the run can retag it, so a job of another run is never canceled.
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="KILLED", end_time=1700000900000),
+    ]
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.get_job",
+            return_value=_detection_job(
+                JobStatus.RUNNING, params='{"experiment_id": "exp-123", "run_id": "another-run"}'
+            ),
+        ),
+        mock.patch("mlflow.server.jobs.cancel_job") as mock_cancel_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
+    mock_cancel_job.assert_not_called()
+    assert mock_tracking_store.update_run_info.call_args.args[:2] == (
+        "run-detect-1",
+        RunStatus.KILLED,
+    )
+
+
+@pytest.mark.parametrize("ended", [JobStatus.FAILED, JobStatus.TIMEOUT])
+def test_cancel_issue_detection_run_handler_settles_a_run_whose_job_failed_meanwhile(
+    mock_tracking_store, ended
+):
+    # The job failed between the read and the cancel, without settling the run.
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="FAILED", end_time=1700000500000),
+    ]
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.get_job",
+            side_effect=[_detection_job(JobStatus.RUNNING), _detection_job(ended)],
+        ),
+        mock.patch(
+            "mlflow.server.jobs.cancel_job",
+            side_effect=MlflowException("cannot cancel", error_code=INVALID_PARAMETER_VALUE),
+        ),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["issue_detection_run"]["status"] == "failed"
+    mock_tracking_store.update_run_info.assert_called_once_with(
+        "run-detect-1", RunStatus.FAILED, end_time=1700000500000, run_name=None
+    )
+
+
+def _untagged_detection_run(**kwargs):
+    run = _detection_run(**kwargs)
+    del run.data.tags["mlflow.issueDetection.jobId"]
+    return run
+
+
+def test_cancel_issue_detection_run_handler_finds_the_job_of_a_run_not_yet_tagged(
+    mock_tracking_store, mock_job_store
+):
+    # The run is tagged with its job only after the job is submitted, and best effort. Canceling
+    # in that window must still stop the job, or it could finish the run over the cancellation.
+    mock_tracking_store.get_run.side_effect = [
+        _untagged_detection_run(),
+        _untagged_detection_run(),
+        _untagged_detection_run(status="KILLED", end_time=1700000900000),
+    ]
+    mock_job_store.list_jobs.return_value = iter([_detection_job(JobStatus.RUNNING)])
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job") as mock_get_job,
+        mock.patch(
+            "mlflow.server.jobs.cancel_job", return_value=_detection_job(JobStatus.CANCELED)
+        ) as mock_cancel_job,
+        mock.patch("mlflow.server.handlers.get_current_time_millis", return_value=1700000900000),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
+    mock_get_job.assert_not_called()
+    mock_cancel_job.assert_called_once_with("job-detect-1")
+    # Bounded to the run's own ad hoc detection jobs, created since the run started.
+    mock_job_store.list_jobs.assert_called_once_with(
+        job_name="invoke_issue_detection",
+        begin_timestamp=1700000000000,
+        params={"run_id": "run-detect-1"},
+    )
+
+
+def test_cancel_issue_detection_run_handler_finds_the_real_job_of_a_retagged_run(
+    mock_tracking_store, mock_job_store
+):
+    # A tag pointing at another run's job is ignored, and the run's own job is still stopped.
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="KILLED", end_time=1700000900000),
+    ]
+    own = _detection_job(JobStatus.RUNNING)
+    mock_job_store.list_jobs.return_value = iter([own])
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.get_job",
+            return_value=_detection_job(
+                JobStatus.RUNNING, params='{"experiment_id": "exp-123", "run_id": "another-run"}'
+            ),
+        ),
+        mock.patch(
+            "mlflow.server.jobs.cancel_job", return_value=_detection_job(JobStatus.CANCELED)
+        ) as mock_cancel_job,
+        mock.patch("mlflow.server.handlers.get_current_time_millis", return_value=1700000900000),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
+    mock_cancel_job.assert_called_once_with(own.job_id)
+
+
+def test_get_issue_detection_run_handler_reads_the_job_of_a_run_not_yet_tagged(
+    mock_tracking_store, mock_job_store
+):
+    mock_tracking_store.get_run.return_value = _untagged_detection_run()
+    mock_job_store.list_jobs.return_value = iter([_detection_job(JobStatus.FAILED)])
+
+    with app.test_client() as c:
+        resp = c.get("/api/3.0/mlflow/issues/detection-runs/run-detect-1")
+
+    assert resp.get_json()["issue_detection_run"]["status"] == "failed"
+
+
+def test_get_issue_detection_run_handler_skips_the_job_lookup_for_a_settled_run(
+    mock_tracking_store, mock_job_store
+):
+    # A settled run already says how it ended, so it isn't worth reading the job store for.
+    mock_tracking_store.get_run.return_value = _untagged_detection_run(
+        status="FINISHED", end_time=1700000900000
+    )
+
+    with app.test_client() as c:
+        resp = c.get("/api/3.0/mlflow/issues/detection-runs/run-detect-1")
+
+    assert resp.get_json()["issue_detection_run"]["status"] == "succeeded"
+    mock_job_store.list_jobs.assert_not_called()
+
+
+def _scheduled_job(status):
+    return _detection_job(
+        status,
+        job_name="scheduled_issue_detection",
+        params='{"experiment_id": "exp-123", "window_lower_bound_ms": 0}',
+    )
+
+
+def _newer_attempt():
+    newer = mock.MagicMock()
+    newer.info.run_id = "run-detect-2"
+    newer.info.start_time = 1700000300000
+    return newer
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.RUNNING, JobStatus.SUCCEEDED])
+def test_get_issue_detection_run_handler_reports_a_scheduled_run_its_job_left_behind(
+    mock_tracking_store, job_status
+):
+    # The worker died, the job was queued again, and its rerun created a newer run. The job's
+    # status describes that attempt, so the run left RUNNING reads as failed when it was replaced.
+    mock_tracking_store.get_run.return_value = _detection_run()
+    mock_tracking_store.search_runs.return_value = [_newer_attempt()]
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_scheduled_job(job_status)),
+        app.test_client() as c,
+    ):
+        resp = c.get("/api/3.0/mlflow/issues/detection-runs/run-detect-1")
+
+    run = resp.get_json()["issue_detection_run"]
+    assert run["status"] == "failed"
+    assert run["end_time"] == 1700000300000
+    assert "continued in run run-detect-2" in run["error_message"]
+    search = mock_tracking_store.search_runs.call_args.kwargs
+    assert search["filter_string"] == (
+        "tags.`mlflow.issueDetection.jobId` = 'job-detect-1' "
+        "AND attributes.start_time > 1700000000000"
+    )
+
+
+def test_cancel_issue_detection_run_handler_settles_a_left_behind_run_without_the_job(
+    mock_tracking_store,
+):
+    # The job is running the newer attempt, which isn't this run to cancel.
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(status="FAILED", end_time=1700000300000),
+    ]
+    mock_tracking_store.search_runs.return_value = [_newer_attempt()]
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_scheduled_job(JobStatus.RUNNING)),
+        mock.patch("mlflow.server.jobs.cancel_job") as mock_cancel_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["issue_detection_run"]["status"] == "failed"
+    mock_cancel_job.assert_not_called()
+    mock_tracking_store.update_run_info.assert_called_once_with(
+        "run-detect-1", RunStatus.FAILED, end_time=1700000300000, run_name=None
+    )
+    run_id, tag = mock_tracking_store.set_tag.call_args.args
+    assert run_id == "run-detect-1"
+    assert tag.key == "mlflow.issueDetection.error"
+    assert "continued in run run-detect-2" in tag.value
+
+
+def test_cancel_issue_detection_run_handler_cancels_a_scheduled_runs_job(mock_tracking_store):
+    mock_tracking_store.get_run.side_effect = [
+        _detection_run(),
+        _detection_run(),
+        _detection_run(status="KILLED", end_time=1700000900000),
+    ]
+    mock_tracking_store.search_runs.return_value = []
+
+    with (
+        mock.patch("mlflow.server.jobs.get_job", return_value=_scheduled_job(JobStatus.RUNNING)),
+        mock.patch(
+            "mlflow.server.jobs.cancel_job", return_value=_scheduled_job(JobStatus.CANCELED)
+        ) as mock_cancel_job,
+        mock.patch("mlflow.server.handlers.get_current_time_millis", return_value=1700000900000),
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.get_json()["issue_detection_run"]["status"] == "canceled"
+    mock_cancel_job.assert_called_once_with("job-detect-1")
+
+
+def test_cancel_issue_detection_run_handler_rejects_other_runs(mock_tracking_store):
+    mock_tracking_store.get_run.return_value = _detection_run(run_type="genai_evaluate")
+
+    with mock.patch("mlflow.server.jobs.cancel_job") as mock_cancel_job, app.test_client() as c:
+        resp = c.post("/api/3.0/mlflow/issues/detection-runs/run-detect-1/cancel", json={})
+
+    assert resp.status_code == 404
+    mock_cancel_job.assert_not_called()
+    mock_tracking_store.update_run_info.assert_not_called()
 
 
 def _make_genai_evaluate_job(job_id: str = "job-genai-1") -> JobEntity:

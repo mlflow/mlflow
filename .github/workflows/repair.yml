@@ -1,3 +1,6 @@
+# Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
+# gh workflow run repair.yml --ref <branch> -F dry_run=true
+# Dispatches from a PR branch require dry_run=true (the default).
 name: Repair
 
 on:
@@ -135,7 +138,6 @@ jobs:
         working-directory: trusted
         run: |
           .claude/scripts/install-claude.sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
@@ -154,7 +156,7 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
-            GATEWAY_URL="$GATEWAY_URL" node .claude/sandbox/gateway-proxy.mjs \
+            node .claude/sandbox/gateway-proxy.mjs \
             > "$RUNNER_TEMP/repair-gateway-proxy.log" 2>&1 &
           printf '%s\n' "$!" > "$RUNNER_TEMP/repair-gateway-proxy.pid"
           unset GATEWAY_TOKEN placeholder_token
@@ -184,7 +186,6 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
-            DATABRICKS_HOST="$DATABRICKS_HOST" TRACE_LOCATION="$TRACE_LOCATION" \
             node .claude/sandbox/otel-proxy.mjs \
             > "$RUNNER_TEMP/repair-telemetry-proxy.log" 2>&1 &
           proxy_pid=$!
@@ -207,7 +208,7 @@ jobs:
         env:
           # Triage PRs can get a pushed code fix, so they use a model at least as capable as the
           # triage bot's. Other PRs only get reruns or base merges.
-          MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'databricks-claude-opus-5-5')) || vars.REPAIR_MODEL || 'databricks-claude-sonnet-5-5' }}
+          MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'system.ai.claude-opus-5-5')) || vars.REPAIR_MODEL || 'system.ai.claude-sonnet-5-5' }}
           EFFORT: ${{ inputs.effort || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_EFFORT || 'high')) || vars.REPAIR_EFFORT || 'high' }}
         run: |
           # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
@@ -238,8 +239,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
-          ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
-          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5
+          # Without coding agent mode, the gateway answers Claude Code's `anthropic-beta` headers with a 400.
+          ANTHROPIC_CUSTOM_HEADERS: |-
+            ${{ steps.gateway.outputs.custom-headers }}
+            x-databricks-use-coding-agent-mode: true
+          ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
+          # WebFetch reads fetched pages with this model. Without it, the main model reads them.
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: system.ai.claude-haiku-5-5
           # OpenTelemetry export through the telemetry proxy. Spans need the enhanced telemetry beta;
           # OTEL_LOG_* flags include prompt, response, and tool content, which are redacted by default.
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
@@ -271,11 +277,18 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
-            --disallowed-tools "WebSearch,WebFetch" \
             --print \
             --verbose \
             --output-format stream-json \
             "$prompt" | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl"
+      - name: Stop proxies
+        if: always()
+        run: |
+          for proxy in gateway telemetry; do
+            if [ -f "$RUNNER_TEMP/repair-$proxy-proxy.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/repair-$proxy-proxy.pid")" 2>/dev/null || true
+            fi
+          done
       - name: Upload agent stream
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -285,14 +298,6 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
-      - name: Stop proxies
-        if: always()
-        run: |
-          for proxy in gateway telemetry; do
-            if [ -f "$RUNNER_TEMP/repair-$proxy-proxy.pid" ]; then
-              kill "$(cat "$RUNNER_TEMP/repair-$proxy-proxy.pid")" 2>/dev/null || true
-            fi
-          done
       - name: Validate repair plan
         if: steps.budget.outputs.eligible == 'true'
         id: validate
@@ -368,7 +373,7 @@ jobs:
           ref: ${{ matrix.pr.head_sha }}
           path: pr
           persist-credentials: false
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: steps.validate.outputs.action_type != '' && env.DRY_RUN != 'true'
         id: app-token
         with:
@@ -393,7 +398,7 @@ jobs:
             --payload "$OUT_DIR/payload.json" \
             --context "$CONTEXT_PATH" \
             "$DRY_RUN_FLAG"
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: always() && (steps.execute.outcome == 'success' || steps.validate.outputs.action_type == 'fix') && env.DRY_RUN != 'true'
         id: history-token
         with:

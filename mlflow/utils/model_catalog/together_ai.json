@@ -1079,7 +1079,7 @@
     "deepseek-ai/DeepSeek-V4.1-Flash": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1048576,
+        "max_input": 1000000,
         "max_output": 1048576
       },
       "pricing": {
@@ -1094,12 +1094,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-02"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1048576,
+        "max_input": 1000000,
         "max_output": 1048576
       },
       "pricing": {
@@ -1114,12 +1114,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-02"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1048576,
+        "max_input": 1000000,
         "max_output": 1048576
       },
       "pricing": {
@@ -1134,7 +1134,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-02"
     },
     "deepseek-ai/deepseek-coder-33b-instruct": {
       "mode": "chat",
@@ -2092,7 +2092,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-18",
+      "last_updated_at": "2026-12-05"
     },
     "ricursive-ai/Ripple-65B-Preview": {
       "mode": "chat",
@@ -2125,6 +2126,26 @@
       },
       "last_updated_at": "2026-11-21"
     },
+    "stepfun-ai/Step-5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 2.7,
+        "cache_read_per_million_tokens": 0.1
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-04"
+    },
     "tencent/Hy4": {
       "mode": "chat",
       "context_window": {
@@ -2143,7 +2164,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-20"
+      "last_updated_at": "2026-12-04"
     },
     "thinkingmachines/Inkling": {
       "mode": "chat",
@@ -2206,6 +2227,27 @@
       },
       "deprecation_date": "2026-09-14",
       "last_updated_at": "2026-09-14"
+    },
+    "thinkingmachines/inkling": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 524288,
+        "max_output": 524288
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 4.05,
+        "cache_read_per_million_tokens": 0.17
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "deprecation_date": "2026-12-09",
+      "last_updated_at": "2026-11-27"
     },
     "together-ai-21.1b-41b": {
       "mode": "chat",

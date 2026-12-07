@@ -73,6 +73,7 @@ from mlflow.store.tracking.gateway.config_resolver import (
     get_endpoint_config,
     get_resource_endpoint_configs,
 )
+from mlflow.store.tracking.scorer_list_scope import ScorerListScope
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
@@ -103,6 +104,34 @@ from tests.store.tracking.sqlalchemy_store.test_sqlalchemy_store_scorers import 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):
+    store = workspace_tracking_store
+    with WorkspaceContext("scope-a"):
+        a = store.create_experiment("same")
+        store.register_scorer(a, "same", "{}")
+    with WorkspaceContext("scope-b"):
+        b = store.create_experiment("same")
+        store.register_scorer(b, "same", "{}")
+        deleted = store.create_experiment("deleted")
+        store.register_scorer(deleted, "same", "{}")
+        store.delete_experiment(deleted)
+        scope = ScorerListScope(experiment_ids=None)
+        assert [
+            (s.experiment_id, s.scorer_name)
+            for s in store.list_scorers_across_experiments(
+                [a, b, deleted, "999999"], scorer_scope=scope
+            )
+        ] == [(b, "same")]
+        assert [s.experiment_id for s in store.list_scorers(b, scorer_scope=scope)] == [b]
+        with pytest.raises(MlflowException, match="No Experiment"):
+            store.list_scorers(a, scorer_scope=scope)
+    with WorkspaceContext("scope-a"):
+        assert [
+            s.experiment_id
+            for s in store.list_scorers_across_experiments([a, b], scorer_scope=scope)
+        ] == [a]
 
 
 def _create_run(
@@ -2836,6 +2865,46 @@ def test_upsert_online_scoring_config_custom_scorer_workspace_scoped(
         assert active_scorers[0].online_config.experiment_id == exp_a
 
 
+def test_upsert_online_scoring_config_destination_options_workspace_scoped(
+    workspace_tracking_store,
+):
+    steered_judge = json.dumps({
+        "instructions_judge_pydantic_data": {
+            "model": "gateway:/my-endpoint",
+            "inference_params": {"api_base": "http://127.0.0.1:9/"},
+        }
+    })
+    with WorkspaceContext("team-steered-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-steered-a")
+        with mock.patch.object(
+            workspace_tracking_store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+        ):
+            workspace_tracking_store.register_scorer(exp_a, "judge", steered_judge)
+        with pytest.raises(MlflowException, match="must not contain 'api_base'"):
+            workspace_tracking_store.upsert_online_scoring_config(
+                experiment_id=exp_a, scorer_name="judge", sample_rate=0.5
+            )
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_a, scorer_name="judge", sample_rate=0.0
+        )
+
+    # A scorer with the same name in another workspace is checked on its own payload.
+    with WorkspaceContext("team-steered-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-steered-b")
+        with mock.patch.object(
+            workspace_tracking_store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+        ):
+            workspace_tracking_store.register_scorer(exp_b, "judge", _gateway_model_scorer_json())
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_b, scorer_name="judge", sample_rate=0.5
+        )
+        active_scorers = workspace_tracking_store.get_active_online_scorers()
+        assert [s.online_config.experiment_id for s in active_scorers] == [exp_b]
+
+    with WorkspaceContext("team-steered-a"):
+        assert workspace_tracking_store.get_active_online_scorers() == []
+
+
 def test_find_completed_sessions_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-sessions-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-sessions-a")
@@ -2967,13 +3036,22 @@ def test_delete_dataset_records_workspace_scoped(workspace_tracking_store):
         assert len(records) == 2
         record_ids = [r.dataset_record_id for r in records]
 
+        before = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+
         # Same-workspace delete should succeed
-        deleted = workspace_tracking_store.delete_dataset_records(
-            dataset_a.dataset_id, record_ids[:1]
-        )
+        with mock.patch(
+            "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+            return_value=before.last_update_time + 1000,
+        ) as mock_time:
+            deleted = workspace_tracking_store.delete_dataset_records(
+                dataset_a.dataset_id, record_ids[:1]
+            )
+        mock_time.assert_called_once()
         assert deleted == 1
         remaining, _ = workspace_tracking_store._load_dataset_records(dataset_a.dataset_id)
         assert len(remaining) == 1
+        updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+        assert updated.digest != before.digest
 
 
 def test_gateway_config_resolver_scopes_bindings(gateway_workspace_store):

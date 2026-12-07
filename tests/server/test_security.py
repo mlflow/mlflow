@@ -486,6 +486,10 @@ def test_environment_variable_configuration(
         ("/api/2.0/mlflow/experiments/list", True),
         ("/ajax-api/2.0/mlflow/experiments/list", True),
         ("/ajax-api/3.0/mlflow/runs/search", True),
+        ("/gateway/my-endpoint/mlflow/invocations", True),
+        ("/gateway/mlflow/v1/chat/completions", True),
+        ("/gateway/proxy/my-endpoint/v1/files", True),
+        ("/gatewayx/foo", False),
         ("/api/test", False),
         ("/test", False),
         ("/health", False),
@@ -504,6 +508,7 @@ def test_is_api_endpoint_handles_static_prefix(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("_MLFLOW_STATIC_PREFIX", "/myprefix")
     assert is_api_endpoint("/myprefix/api/2.0/mlflow/experiments/list")
     assert is_api_endpoint("/myprefix/ajax-api/3.0/jobs/search")
+    assert is_api_endpoint("/myprefix/gateway/my-endpoint/mlflow/invocations")
     # The prefixed path replaces the unprefixed one, which no longer matches.
     assert not is_api_endpoint("/api/2.0/mlflow/experiments/list")
     assert not is_api_endpoint("/myprefix/health")
@@ -598,3 +603,33 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
         headers={"Host": "localhost", "Origin": "http://evil.com"},
     )
     assert response.headers.get("access-control-allow-origin") is None
+
+
+@pytest.mark.parametrize("root_path", ["", "/proxy", "/proxy/"])
+@pytest.mark.parametrize(
+    ("origin", "expected_status"),
+    [
+        ("http://evil.com", 403),
+        ("http://localhost:3000", 200),
+        (None, 200),
+    ],
+)
+def test_fastapi_blocks_cross_origin_gateway_requests(root_path, origin, expected_status):
+    app = FastAPI()
+
+    @app.post("/gateway/{endpoint_name}/mlflow/invocations")
+    async def invocations(endpoint_name: str):
+        return {"ok": True}
+
+    init_fastapi_security(app)
+    client = TestClient(app, root_path=root_path, raise_server_exceptions=False)
+
+    headers = {"Host": "localhost", "Content-Type": "text/plain"}
+    if origin:
+        headers["Origin"] = origin
+    response = client.post(
+        f"{root_path}/gateway/my-endpoint/mlflow/invocations",
+        headers=headers,
+        content='{"messages": []}',
+    )
+    assert response.status_code == expected_status

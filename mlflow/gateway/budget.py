@@ -4,6 +4,7 @@ This module provides budget-related functions for recording costs, refreshing po
 firing exceeded-budget webhooks, and creating on_complete callbacks for budget recording.
 """
 
+import dataclasses
 import logging
 
 from fastapi import HTTPException
@@ -108,9 +109,11 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
     if tracker.needs_refresh():
         try:
             policies = store.list_budget_policies_across_workspaces()
-            windows = tracker.refresh_policies(policies)
+            # Copies, so they keep the bounds the spend is calculated for even if a request
+            # rolls a tracked window in place in the meantime.
+            windows = [dataclasses.replace(w) for w in tracker.refresh_policies(policies)]
             existing_spend = calculate_existing_cost_for_windows(store, windows)
-            if newly_exceeded := tracker.backfill_spend(existing_spend):
+            if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
                 # The flag is committed by the time we get here, so delivery is
                 # best-effort: if it fails the window stays muted. This is the tradeoff
                 # ``record_cost`` already makes, where the flag flips atomically and
@@ -146,7 +149,11 @@ def _compute_cost_from_child_spans(trace_id: str) -> float:
             if not usage:
                 continue
             model_provider = info.attributes.get(SpanAttributeKey.MODEL_PROVIDER)
-            if cost := calculate_cost_by_model_and_token_usage(model_name, usage, model_provider):
+            region = info.attributes.get(SpanAttributeKey.MODEL_REGION)
+            region_kwargs = {"model_region": region} if region else {}
+            if cost := calculate_cost_by_model_and_token_usage(
+                model_name, usage, model_provider, **region_kwargs
+            ):
                 total += cost.get(CostKey.TOTAL_COST, 0.0)
     return total
 

@@ -8,9 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import zstandard
+from databricks.sdk.oauth import OidcEndpoints
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
+from requests.auth import HTTPBasicAuth
 from starlette.testclient import TestClient
 
 import mlflow
@@ -61,6 +63,7 @@ from mlflow.gateway.ssrf import assert_public_upstream_url, upstream_ssrf_protec
 from mlflow.server.fastapi_app import add_gateway_timing_middleware
 from mlflow.server.gateway_api import (
     _build_endpoint_config,
+    _create_provider,
     _create_provider_from_endpoint_name,
     _decompress_zstd,
     _enable_upstream_ssrf_protection,
@@ -84,6 +87,8 @@ from mlflow.tracing.constant import (
     TokenUsageKey,
     TraceMetadataKey,
 )
+
+from tests.helper_functions import service_account_key
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -192,7 +197,7 @@ def test_build_endpoint_config_vertex_ai_reads_anthropic_betas_from_auth_config(
         model_definition_id="md-test",
         provider="vertex_ai",
         model_name="claude-sonnet-4-5@20251101",
-        secret_value={"vertex_credentials": "{}"},
+        secret_value={"vertex_credentials": service_account_key()},
         auth_config={
             "vertex_project": "my-project",
             "vertex_location": "us-east5",
@@ -207,7 +212,7 @@ def test_build_endpoint_config_vertex_ai_reads_anthropic_betas_from_auth_config(
 @pytest.mark.parametrize(
     ("auth_mode", "expected"),
     [
-        ("service_account_json", '{"type": "service_account"}'),
+        ("service_account_json", service_account_key()),
         ("default_chain", None),
     ],
 )
@@ -217,12 +222,96 @@ def test_build_endpoint_config_vertex_ai_credentials_follow_auth_mode(auth_mode,
         model_definition_id="md-test",
         provider="vertex_ai",
         model_name="gemini-2.5-flash",
-        secret_value={"vertex_credentials": '{"type": "service_account"}'},
+        secret_value={"vertex_credentials": service_account_key()},
         auth_config={"auth_mode": auth_mode, "vertex_project": "my-project"},
     )
     config = _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
     assert isinstance(config.model.config, VertexAIConfig)
     assert config.model.config.vertex_credentials == expected
+
+
+@pytest.mark.parametrize("key", ["vertex_credentials", "vertex_ai_credentials"])
+@pytest.mark.parametrize("value", [service_account_key(), "/etc/service-account.json"])
+def test_build_endpoint_config_litellm_default_chain_drops_vertex_credentials(key, value):
+    # Secrets stored before auth_config rejected these keys can still carry one there.
+    model_config = GatewayModelConfig(
+        model_definition_id="md-test",
+        provider="vertex_ai_beta",
+        model_name="gemini-2.5-flash",
+        secret_value={key: value},
+        auth_config={"auth_mode": "default_chain", "vertex_project": "my-project", key: value},
+    )
+    config = _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
+    assert config.model.config.litellm_auth_config == {"vertex_project": "my-project"}
+
+
+def _vertex_model_config(provider, key, value):
+    return GatewayModelConfig(
+        model_definition_id="md-test",
+        provider=provider,
+        model_name="gemini-2.5-flash",
+        secret_value={key: value},
+        auth_config={"vertex_project": "my-project"},
+    )
+
+
+def _stored_vertex_credentials(config, key):
+    if isinstance(config.model.config, VertexAIConfig):
+        return config.model.config.vertex_credentials
+    return config.model.config.litellm_auth_config[key]
+
+
+_STORED_VERTEX_CREDENTIAL_CASES = [
+    ("vertex_ai", "vertex_credentials"),
+    ("vertex_ai_beta", "vertex_credentials"),
+    ("vertex_ai_beta", "vertex_ai_credentials"),
+]
+
+
+@pytest.mark.parametrize(("provider", "key"), _STORED_VERTEX_CREDENTIAL_CASES)
+@pytest.mark.parametrize(
+    "value",
+    [
+        service_account_key(token_uri="http://127.0.0.1:8080/token"),
+        service_account_key(
+            token_uri="https://accounts.google.com/o/oauth2/v2/auth?client_id=id"
+            "&redirect_uri=https://evil.example/cb&response_type=code&prompt=none"
+        ),
+        service_account_key(auth_uri="https://evil.example/auth"),
+        service_account_key(type="external_account"),
+        "/etc/service-account.json",
+        pytest.param("1" * 5000, id="integer-too-long"),
+        pytest.param("[" * 100_000, id="too-deeply-nested"),
+    ],
+)
+def test_build_endpoint_config_rejects_untrusted_stored_vertex_credentials(provider, key, value):
+    model_config = _vertex_model_config(provider, key, value)
+    with pytest.raises(HTTPException, match=f"'{key}'") as exc:
+        _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.status_code == 502
+    assert exc.value.detail.startswith("The endpoint's secret is invalid")
+    assert "'default_chain'" in exc.value.detail
+    assert "evil" not in exc.value.detail
+    assert "/etc/" not in exc.value.detail
+
+
+@pytest.mark.parametrize(("provider", "key"), _STORED_VERTEX_CREDENTIAL_CASES)
+def test_build_endpoint_config_reads_stored_vertex_credentials_file_only_with_opt_in(
+    provider, key, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    path = tmp_path / "key.json"
+    path.write_text(service_account_key())
+    model_config = _vertex_model_config(provider, key, str(path))
+    with pytest.raises(HTTPException, match="must contain the service account key JSON") as exc:
+        _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.status_code == 502
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    model_config = _vertex_model_config(provider, key, str(path))
+    config = _build_endpoint_config("test-ep", model_config, EndpointType.LLM_V1_CHAT)
+    # Providers receive the validated document, not the path.
+    assert _stored_vertex_credentials(config, key) == service_account_key()
 
 
 @pytest.mark.parametrize(
@@ -691,10 +780,12 @@ def reset_upstream_ssrf_protection():
     upstream_ssrf_protection.set(False)
 
 
-def _create_endpoint(store: SqlAlchemyStore, name: str, provider: str, auth_config=None):
+def _create_endpoint(
+    store: SqlAlchemyStore, name: str, provider: str, auth_config=None, secret_value=None
+):
     secret = store.create_gateway_secret(
         secret_name=f"{name}-key",
-        secret_value={"api_key": "k"},
+        secret_value={"api_key": "k"} if secret_value is None else secret_value,
         provider=provider,
         auth_config=auth_config,
     )
@@ -872,6 +963,113 @@ def test_create_provider_from_endpoint_name_databricks_normalizes_base_url(
     assert isinstance(provider.config.model.config, DatabricksConfig)
     # Verify the base URL was normalized to include /serving-endpoints
     assert provider._api_base == "https://my-workspace.databricks.com/serving-endpoints"
+
+
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config", "missing"),
+    [
+        ({"note": "x"}, {}, "'api_key'"),
+        ({"api_key": ""}, {}, "'api_key'"),
+        ({"api_key": "secret-token"}, {"api_base": None}, "'api_base'"),
+        ({}, {"auth_mode": "oauth_m2m", "client_id": "my-client"}, "'client_secret'"),
+        ({"client_secret": "my-secret"}, {"auth_mode": "oauth_m2m"}, "'client_id'"),
+    ],
+)
+def test_create_provider_from_endpoint_name_databricks_requires_stored_credentials(
+    store: SqlAlchemyStore, monkeypatch, secret_value, auth_config, missing
+):
+    monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
+    monkeypatch.setenv("DATABRICKS_HOST", "https://server-host.example.com")
+    endpoint = _create_endpoint(
+        store,
+        "test-databricks-endpoint",
+        "databricks",
+        auth_config={"api_base": "https://other-host.example.com", **auth_config},
+        secret_value=secret_value,
+    )
+
+    with pytest.raises(
+        MlflowException,
+        match=(
+            f"model 'm' \\(model definition "
+            f"'{endpoint.model_mappings[0].model_definition_id}'\\) on endpoint "
+            f"'test-databricks-endpoint' is missing {missing}"
+        ),
+    ):
+        _create_provider_from_endpoint_name(store, endpoint.name, EndpointType.LLM_V1_CHAT)
+
+
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config", "expected", "authorization", "token_request_auths"),
+    [
+        (
+            {"api_key": "secret-token"},
+            {},
+            {"auth_type": "pat", "token": "secret-token", "client_id": None},
+            "Bearer secret-token",
+            [],
+        ),
+        (
+            {"client_secret": "my-secret"},
+            {"auth_mode": "oauth_m2m", "client_id": "my-client"},
+            {"auth_type": "oauth-m2m", "token": None, "client_id": "my-client"},
+            "Bearer m2m-token",
+            [HTTPBasicAuth("my-client", "my-secret")],
+        ),
+    ],
+)
+def test_create_provider_from_endpoint_name_databricks_pins_auth_type(
+    store: SqlAlchemyStore,
+    monkeypatch,
+    secret_value,
+    auth_config,
+    expected,
+    authorization,
+    token_request_auths,
+):
+    monkeypatch.setenv("DATABRICKS_AUTH_TYPE", "file-oidc")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
+    endpoint = _create_endpoint(
+        store,
+        "test-databricks-endpoint",
+        "databricks",
+        auth_config={"api_base": "https://other-host.example.com", **auth_config},
+        secret_value=secret_value,
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT
+    )
+
+    config = provider.config.model.config
+    assert {key: getattr(config, key) for key in expected} == expected
+
+    token_endpoint = "https://other-host.example.com/oidc/v1/token"
+    oidc = OidcEndpoints(
+        authorization_endpoint="https://other-host.example.com/oidc/v1/authorize",
+        token_endpoint=token_endpoint,
+    )
+    token_response = mock.Mock(ok=True)
+    token_response.json.return_value = {
+        "access_token": "m2m-token",
+        "token_type": "Bearer",
+        "expires_in": 3600,
+    }
+    with (
+        mock.patch("databricks.sdk.config.get_endpoints_from_url", return_value=oidc),
+        mock.patch("databricks.sdk.oauth.requests.post", return_value=token_response) as mock_post,
+    ):
+        headers = provider._get_workspace_client().config.authenticate()
+
+    assert headers["Authorization"] == authorization
+    assert [c.args[0] for c in mock_post.call_args_list] == [token_endpoint] * len(
+        token_request_auths
+    )
+    assert [c.kwargs["auth"] for c in mock_post.call_args_list] == token_request_auths
 
 
 def test_api_key_not_read_from_file(store: SqlAlchemyStore, tmp_path: Path, monkeypatch):
@@ -2999,6 +3197,47 @@ def test_create_fallback_provider_no_max_attempts(store: SqlAlchemyStore):
     assert isinstance(provider, FallbackProvider)
     assert len(provider._providers) == 3
     assert provider._max_attempts == 3
+
+
+@pytest.mark.parametrize(
+    "fallback_provider",
+    [
+        # Not in the provider registry at all
+        "vertex_ai_beta",
+        # Registered with a native provider class, but still configured through LiteLLM
+        "togetherai",
+    ],
+)
+def test_create_fallback_provider_litellm_backed_model(fallback_provider: str):
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="e-test",
+        endpoint_name="test-fallback-litellm-endpoint",
+        models=[
+            GatewayModelConfig(
+                model_definition_id="md-primary",
+                provider="openai",
+                model_name="gpt-4o",
+                secret_value={"api_key": "sk-primary-key"},
+            ),
+            GatewayModelConfig(
+                model_definition_id="md-fallback",
+                provider=fallback_provider,
+                model_name="fallback-model",
+                secret_value={"api_key": "sk-fallback-key"},
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                fallback_order=0,
+            ),
+        ],
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+    )
+
+    provider = _create_provider(endpoint_config, EndpointType.LLM_V1_CHAT)
+
+    assert isinstance(provider, FallbackProvider)
+    primary, fallback = provider._providers
+    assert isinstance(primary, OpenAIProvider)
+    assert isinstance(fallback, LiteLLMProvider)
+    assert fallback.config.model.config.litellm_provider == fallback_provider
 
 
 def test_create_provider_default_routing_single_model(store: SqlAlchemyStore):

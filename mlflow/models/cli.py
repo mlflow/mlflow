@@ -1,4 +1,5 @@
 import logging
+import re
 
 import click
 
@@ -113,6 +114,35 @@ class KeyValueType(click.ParamType):
         return value.split("=", 1)
 
 
+_VERSION_OPERATOR = re.compile(r"\s*[<>=!~]")
+
+
+def _split_pip_requirements(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    # Split on commas that start a new requirement, keeping version ranges (`x>=1,<2`),
+    # extras (`x[a,b]`), and quoted marker values (`x; platform_machine in "a,b"`) intact.
+    parts = []
+    start = 0
+    depth = 0
+    quote = None
+    for i, char in enumerate(value):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth = max(depth - 1, 0)
+        elif char == "," and depth == 0 and not _VERSION_OPERATOR.match(value, i + 1):
+            parts.append(value[start:i])
+            start = i + 1
+    parts.append(value[start:])
+    return [req for part in parts if (req := part.strip())]
+
+
 @commands.command("predict")
 @mlflow_mcp(tool_name="predict_with_model")
 @cli_args.MODEL_URI
@@ -172,7 +202,7 @@ def predict(
         output_path=output_path,
         env_manager=env_manager,
         install_mlflow=install_mlflow,
-        pip_requirements_override=pip_requirements_override,
+        pip_requirements_override=_split_pip_requirements(pip_requirements_override),
         extra_envs=dict(env),
     )
 
@@ -228,6 +258,8 @@ def generate_dockerfile(
         _logger.info("Generating Dockerfile for model %s", model_uri)
     else:
         _logger.info("Generating Dockerfile")
+    if env_manager is not None:
+        _EnvManager.validate_for_container(env_manager)
     backend = get_flavor_backend(model_uri, docker_build=True, env_manager=env_manager)
     if backend.can_build_image():
         backend.generate_dockerfile(
@@ -250,7 +282,7 @@ def generate_dockerfile(
 @mlflow_mcp(tool_name="build_model_docker")
 @cli_args.MODEL_URI_BUILD_DOCKER
 @click.option("--name", "-n", default="mlflow-pyfunc-servable", help="Name to use for built image")
-@cli_args.ENV_MANAGER
+@cli_args.ENV_MANAGER_BUILD_DOCKER
 @cli_args.MLFLOW_HOME
 @cli_args.INSTALL_JAVA
 @cli_args.INSTALL_MLFLOW
