@@ -822,6 +822,7 @@ export function getUniqueValueCountsBySourceId(
   value: AssessmentValueType | undefined;
   count: number;
   latestAssessment: RunEvaluationResultAssessment;
+  errorMessages?: string[];
 }[] {
   const filteredAssessments = assessments.filter((assessment) => assessment.name === assessmentInfo.name);
   // Compute the unique values of assessments.
@@ -850,6 +851,7 @@ export function getUniqueValueCountsBySourceId(
     value: AssessmentValueType | undefined;
     count: number;
     latestAssessment: RunEvaluationResultAssessment;
+    errorMessages?: string[];
   }[] = [];
   for (const value of uniqueValues) {
     const assessmentsWithValue = (excludeErroredValues ? validAssessments : filteredAssessments).filter(
@@ -865,6 +867,9 @@ export function getUniqueValueCountsBySourceId(
       value: ERROR_KEY,
       count: errorAssessments.length,
       latestAssessment: errorAssessments[0],
+      errorMessages: [
+        ...new Set(errorAssessments.flatMap((assessment) => assessment.errorMessage || assessment.errorCode || [])),
+      ],
     });
   }
 

@@ -639,6 +639,7 @@ export const SessionHeaderCell: React.FC<SessionHeaderCellProps> = ({
             assessmentInfo={assessmentInfo}
             type="value"
             count={uniqueValueCount.count}
+            errorMessages={uniqueValueCount.errorMessages}
           />
         ))}
       </div>
