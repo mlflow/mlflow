@@ -63,9 +63,9 @@ Identify the affected entry points, the intended behavior, and what existing cal
 
 Use one read-only `Explore` subagent as the independent source reviewer while you check the behavior.
 Give the source reviewer the trust boundary, the diff and checkout paths, and the intended behavior.
-Ask it to trace the changed code through its callers and identify unnecessary work, including work
-repeated for each item.
-Have it return the responsible lines, supporting evidence, and any fix it can verify.
+Have it review the PR from all the angles above, trace the changed code through its callers, and
+look for unnecessary work repeated for each item. Ask it to return the responsible lines,
+supporting evidence, and any fix it can verify.
 
 After your own first pass through the code, read the review history with
 `jq '.timeline' "$tmp_dir/in/pr_context.json"`. Check resolved and outdated threads against the
