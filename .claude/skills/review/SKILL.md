@@ -61,11 +61,9 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 - **Code quality.** Find code an existing implementation already covers, redundant state,
   repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
   Say how to remove each.
-- **Repository style.** On every review, match the changed paths against the style skills in
-  `$trusted_checkout/.claude/skills/`. Read each matching `SKILL.md` and check the diff
-  against its rules (for example, `python-style` for Python source and tests). In the check
-  plan, name the skills used or note that none cover the changed files. Cite the rule and a
-  fix for each violation. Leave lint and formatter rules to CI.
+- **Repository style.** Read and apply each style skill in `$trusted_checkout/.claude/skills/`
+  that covers changed files. List them in the check plan or note that none apply.
+  Cite the rule and fix for each violation. Leave lint and formatting to CI.
 
 For each candidate, identify the changed file and line and the supporting source evidence.
 For a failure or cost, describe its trigger and consequence.
