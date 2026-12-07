@@ -8940,17 +8940,18 @@ def _delete_demo():
     from mlflow.demo.base import DEMO_EXPERIMENT_NAME
     from mlflow.demo.registry import demo_registry
 
-    deleted_features = []
-    for name in demo_registry.list_generators():
-        generator = demo_registry.get(name)()
-        if generator._data_exists():
-            generator.delete_demo()
-            deleted_features.append(name)
+    with _demo_generate_lock:
+        deleted_features = []
+        for name in demo_registry.list_generators():
+            generator = demo_registry.get(name)()
+            if generator._data_exists():
+                generator.delete_demo()
+                deleted_features.append(name)
 
-    store = _get_tracking_store()
-    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-    if experiment and experiment.lifecycle_stage == "active":
-        store.delete_experiment(experiment.experiment_id)
+        store = _get_tracking_store()
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        if experiment and experiment.lifecycle_stage == "active":
+            store.delete_experiment(experiment.experiment_id)
 
     return jsonify({
         "status": "deleted",

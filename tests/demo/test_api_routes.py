@@ -4,6 +4,11 @@ import pytest
 import requests
 
 import mlflow
+from mlflow.demo.generators.mcp_servers import DEMO_MCP_SERVER_NAME
+from mlflow.demo.generators.skills import DEMO_SKILL_NAME, DEMO_SKILL_ORGANIZATION
+from mlflow.entities.mcp_server import MCPStatus
+from mlflow.entities.skill import SkillStatus
+from mlflow.entities.skill_source import GitSource
 from mlflow.server import handlers
 from mlflow.server.fastapi_app import app
 from mlflow.server.handlers import initialize_backend_stores
@@ -31,8 +36,54 @@ def test_generate_demo_route_creates_data(tracking_server):
     data = response.json()
     assert data["status"] == "created"
     assert data["experiment_id"] is not None
-    assert len(data["features_generated"]) > 0
+    assert {"skills", "mcp_servers"} <= set(data["features_generated"])
     assert data["navigation_url"] is not None
+
+    client = mlflow.MlflowClient(tracking_server)
+    skills = client.search_skills()
+    assert len(skills) == 3
+    assert {skill.organization for skill in skills} == {"", DEMO_SKILL_ORGANIZATION}
+    assert {skill.status for skill in skills} == {SkillStatus.ACTIVE, SkillStatus.DRAFT}
+    skill = client.get_skill(name=DEMO_SKILL_NAME, organization=DEMO_SKILL_ORGANIZATION)
+    assert skill.latest_version == 1
+    version = client.get_skill_version(name=skill.name, organization=skill.organization, version=1)
+    assert isinstance(version.source, GitSource)
+    assert version.digest
+    stable_skill = client.get_skill_version_by_alias(
+        name="python-style", organization=DEMO_SKILL_ORGANIZATION, alias="stable"
+    )
+    draft_skill = client.get_skill_version(
+        name="python-style", organization=DEMO_SKILL_ORGANIZATION, version=2
+    )
+    assert stable_skill.version == 1
+    assert stable_skill.status == SkillStatus.ACTIVE
+    assert draft_skill.status == SkillStatus.DRAFT
+    assert stable_skill.digest != draft_skill.digest
+
+    servers = client.search_mcp_servers()
+    assert len(servers) == 2
+    assert {server.status for server in servers} == {MCPStatus.ACTIVE, MCPStatus.DRAFT}
+    assert all(not server.access_endpoints for server in servers)
+    server = client.get_mcp_server(DEMO_MCP_SERVER_NAME)
+    assert server.latest_version == "1.1.0"
+    latest = client.get_mcp_server_version_by_alias(server.name, "latest")
+    stable = client.get_mcp_server_version_by_alias(server.name, "stable")
+    assert latest.version == stable.version == "1.1.0"
+    assert stable.status == MCPStatus.ACTIVE
+    assert [tool.name for tool in stable.tools] == [
+        "search_support_articles",
+        "get_support_article",
+    ]
+    deprecated = client.get_mcp_server_version(server.name, "1.0.0")
+    assert deprecated.status == MCPStatus.DEPRECATED
+    assert [tool.name for tool in deprecated.tools] == ["search_support_articles"]
+    draft = client.get_mcp_server_version(server.name, "1.2.0")
+    assert draft.status == MCPStatus.DRAFT
+    assert [tool.name for tool in draft.tools] == [
+        "search_support_articles",
+        "get_support_article",
+        "list_support_categories",
+    ]
 
 
 def test_generate_demo_route_idempotent(tracking_server):
@@ -48,6 +99,39 @@ def test_generate_demo_route_idempotent(tracking_server):
     assert data2["features_generated"] == []
 
 
+@pytest.mark.parametrize("features", [["skills"], ["mcp_servers"], ["skills", "mcp_servers"]])
+def test_generate_registry_demo_only_preserves_aliases(tracking_server, features):
+    url = f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate"
+    response = requests.post(url, json={"features": features})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["features_generated"] == features
+    assert data["experiment_id"] is not None
+
+    client = mlflow.MlflowClient(tracking_server)
+    if "skills" in features:
+        client.set_skill_alias(
+            name=DEMO_SKILL_NAME, organization=DEMO_SKILL_ORGANIZATION, alias="custom", version=1
+        )
+    if "mcp_servers" in features:
+        client.set_mcp_server_alias(DEMO_MCP_SERVER_NAME, "custom", "1.1.0")
+
+    repeated = requests.post(url, json={"features": features})
+
+    assert repeated.status_code == 200
+    repeated_data = repeated.json()
+    assert repeated_data["status"] == "exists"
+    assert repeated_data["features_generated"] == []
+    assert repeated_data["experiment_id"] == data["experiment_id"]
+    if "skills" in features:
+        skill = client.get_skill(name=DEMO_SKILL_NAME, organization=DEMO_SKILL_ORGANIZATION)
+        assert skill.aliases["custom"] == 1
+    if "mcp_servers" in features:
+        server = client.get_mcp_server(DEMO_MCP_SERVER_NAME)
+        assert server.aliases["custom"] == "1.1.0"
+
+
 def test_delete_demo_route_removes_data(tracking_server):
     requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate")
 
@@ -56,7 +140,11 @@ def test_delete_demo_route_removes_data(tracking_server):
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "deleted"
-    assert len(data["features_deleted"]) > 0
+    assert {"skills", "mcp_servers"} <= set(data["features_deleted"])
+
+    client = mlflow.MlflowClient(tracking_server)
+    assert not client.search_skills()
+    assert not client.search_mcp_servers()
 
 
 def test_delete_demo_route_when_no_data(tracking_server):
@@ -68,13 +156,15 @@ def test_delete_demo_route_when_no_data(tracking_server):
     assert data["features_deleted"] == []
 
 
-def test_generate_after_delete_regenerates(tracking_server):
-    response1 = requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate")
+@pytest.mark.parametrize("features", [None, ["skills", "mcp_servers"]])
+def test_generate_after_delete_regenerates(tracking_server, features):
+    url = f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate"
+    response1 = requests.post(url, json={"features": features})
     assert response1.json()["status"] == "created"
 
     requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/delete")
 
-    response2 = requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate")
+    response2 = requests.post(url, json={"features": features})
     assert response2.status_code == 200
     data = response2.json()
     assert data["status"] == "created"
