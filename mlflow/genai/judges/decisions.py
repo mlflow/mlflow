@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 from typing import Any, Literal, get_args, get_origin
 
 from mlflow.entities.assessment import Feedback
@@ -310,9 +311,18 @@ def _gemini_decision_question(instructions: str, feedback_value_type: Any) -> di
             "Gemini Decisions judges require feedback_value_type=bool or a Literal of strings."
         )
     values = get_args(feedback_value_type)
-    if not 2 <= len(values) <= 255 or any(type(value) is not str for value in values):
+    # Gemini rejects option IDs that are empty, contain control characters, or have
+    # leading/trailing whitespace.
+    if not 2 <= len(values) <= 255 or any(
+        type(value) is not str
+        or not value
+        or value != value.strip()
+        or any(unicodedata.category(char) == "Cc" for char in value)
+        for value in values
+    ):
         raise MlflowException.invalid_parameter_value(
-            "Gemini Decisions choice judges require between 2 and 255 string Literal values."
+            "Gemini Decisions choice judges require between 2 and 255 non-empty string "
+            "Literal values without control characters or leading/trailing whitespace."
         )
     # Gemini choice options map each option key to a description; an empty description
     # means the key is self-explanatory.
@@ -365,17 +375,17 @@ def _invoke_gemini_decisions_judge(
         raise MlflowException.invalid_parameter_value(
             "Gemini Decisions require a gemini:/ model URI."
         )
-    client = _gemini_client(base_url, extra_headers)
-    if not callable(getattr(getattr(client, "decisions", None), "create", None)):
-        raise MlflowException.invalid_parameter_value(
-            "Update the google-genai package to 3.2 or later to use Gemini Decisions judges."
-        )
     question = _gemini_decision_question(instructions, feedback_value_type)
-    response = _call_gemini(
-        lambda: client.decisions.create(
-            model=model_name, input=input_text, questions={_QUESTION_NAME: question}
+    with _gemini_client(base_url, extra_headers) as client:
+        if not callable(getattr(getattr(client, "decisions", None), "create", None)):
+            raise MlflowException.invalid_parameter_value(
+                "Update the google-genai package to 3.2 or later to use Gemini Decisions judges."
+            )
+        response = _call_gemini(
+            lambda: client.decisions.create(
+                model=model_name, input=input_text, questions={_QUESTION_NAME: question}
+            )
         )
-    )
     if block_reason := getattr(getattr(response, "prompt_feedback", None), "block_reason", None):
         raise MlflowException(
             "Gemini Decisions blocked the evaluation input "

@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Literal
 from unittest import mock
@@ -344,7 +345,7 @@ def _mock_gemini_client(monkeypatch, create):
     monkeypatch.setattr(
         decisions,
         "_gemini_client",
-        lambda *_: SimpleNamespace(decisions=SimpleNamespace(create=create)),
+        lambda *_: nullcontext(SimpleNamespace(decisions=SimpleNamespace(create=create))),
     )
 
 
@@ -523,6 +524,10 @@ def test_gemini_decisions_http_errors(monkeypatch, status, body, error):
         (str, "require feedback_value_type=bool"),
         (Literal[True, False], "string Literal values"),
         (Literal["only"], "between 2 and 255"),
+        (Literal["yes", ""], "non-empty"),
+        (Literal["yes", " no"], "leading/trailing whitespace"),
+        (Literal["yes", "no\n"], "leading/trailing whitespace"),
+        (Literal["yes", "n\x00o"], "control characters"),
     ],
 )
 def test_gemini_decisions_reject_unsupported_feedback_types(feedback_value_type, error):
