@@ -411,3 +411,4 @@ If you are using auto-tracing with OpenAI, Anthropic, or LangChain, images and a
 
 - **Video** is not supported -- video content is not captured or rendered
 - **Large attachments** are shown as download links rather than rendered inline when they exceed the size thresholds listed in [Viewing in the UI](#viewing-in-the-ui)
+- **Traces stored in Databricks Unity Catalog** don't support attachments yet. MLflow keeps their base64 content inline in the span instead of extracting it, and stores `Attachment` objects as base64 data URIs
