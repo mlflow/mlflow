@@ -66,7 +66,7 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
   Cite the rule and fix for each violation. Leave lint and formatting to CI.
 
 For each candidate, identify the changed file and line and the supporting source evidence.
-For a failure or cost, describe its trigger and consequence.
+If the code fails or does unnecessary work, explain when it happens and what the impact is.
 
 ## 3. Plan the checks
 
