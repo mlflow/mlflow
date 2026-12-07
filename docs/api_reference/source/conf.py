@@ -199,7 +199,7 @@ html_favicon = "_static/favicon.ico"
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["_static"]
 # Hook for the Ask MLflow docs assistant, shared with the main docs site (see docusaurus.config.ts).
-html_js_files = [("https://mlflow.org/ask-mlflow.js", {"defer": "defer"})]
+html_js_files = [("https://mlflow.org/ask-mlflow.js", {"async": "async"})]
 # Add any extra paths that contain custom files (such as robots.txt or
 # .htaccess) here, relative to this directory. These files are copied
 # directly to the root of the documentation.
