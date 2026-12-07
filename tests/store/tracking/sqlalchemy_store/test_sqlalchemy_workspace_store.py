@@ -907,6 +907,25 @@ def test_experiment_tags_are_workspace_scoped(workspace_tracking_store):
         assert experiment.tags["owner"] == "team-b"
 
 
+def test_compare_and_set_experiment_tag_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    replacement = ExperimentTag("state", "new")
+    with WorkspaceContext("team-a"):
+        experiment_id = store.create_experiment("scheduled")
+        assert not store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
+        store.set_experiment_tag(experiment_id, ExperimentTag("state", "old"))
+
+    with WorkspaceContext("team-b"):
+        with pytest.raises(MlflowException, match=f"No Experiment with id={experiment_id} exists"):
+            store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
+
+    with WorkspaceContext("team-a"):
+        assert not store._compare_and_set_experiment_tag(experiment_id, replacement, "OLD")
+        assert store.get_experiment(experiment_id).tags["state"] == "old"
+        assert store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
+        assert store.get_experiment(experiment_id).tags["state"] == "new"
+
+
 def test_run_data_logging_enforces_workspaces(workspace_tracking_store):
     exp_a_id, run_a = _create_run(
         workspace_tracking_store, "team-a", "data-exp-a", "run-a", user="alice"

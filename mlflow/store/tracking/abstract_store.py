@@ -8,6 +8,7 @@ from mlflow.entities import (
     Assessment,
     DatasetInput,
     DatasetRecord,
+    ExperimentTag,
     Issue,
     IssueSeverity,
     IssueStatus,
@@ -902,6 +903,12 @@ class AbstractStore(SkillRegistryMixin, MCPServerRegistryMixin, GatewayStoreMixi
             experiment_id: String id for the experiment.
             tag: :py:class:`mlflow.entities.ExperimentTag` instance to set.
         """
+
+    def _compare_and_set_experiment_tag(
+        self, experiment_id: str, tag: ExperimentTag, expected_value: str
+    ) -> bool:
+        """Update an existing tag only if its value still matches, returning whether it matched."""
+        raise NotImplementedError
 
     def delete_experiment_tag(self, experiment_id, key):
         """

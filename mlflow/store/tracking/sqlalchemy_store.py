@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 import sqlalchemy
 import sqlalchemy.orm
 from sqlalchemy import and_, case, exists, func, or_, select, sql
+from sqlalchemy.dialects import mssql, mysql
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Query, Session, aliased, defer, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -38,6 +39,7 @@ from mlflow.entities import (
     EvaluationDataset,
     Expectation,
     Experiment,
+    ExperimentTag,
     Feedback,
     Issue,
     IssueSeverity,
@@ -2197,6 +2199,41 @@ class SqlAlchemyStore(
             self._check_experiment_is_active(experiment)
             session.merge(
                 SqlExperimentTag(experiment_id=experiment_id, key=tag.key, value=tag.value)
+            )
+
+    def _compare_and_set_experiment_tag(
+        self, experiment_id: str, tag: ExperimentTag, expected_value: str
+    ) -> bool:
+        _validate_experiment_tag(tag.key, tag.value)
+        value_matches = SqlExperimentTag.value == expected_value
+        # Default MySQL and SQL Server collations can treat distinct tag values as equal.
+        if self.db_type == MYSQL:
+            value_matches = sqlalchemy.cast(SqlExperimentTag.value, mysql.BINARY) == (
+                sqlalchemy.cast(expected_value, mysql.BINARY)
+            )
+        elif self.db_type == MSSQL:
+            expected_text = sqlalchemy.cast(
+                sqlalchemy.literal(expected_value, type_=mssql.NVARCHAR(None)), mssql.NVARCHAR(None)
+            )
+            value_matches = and_(
+                sqlalchemy.cast(SqlExperimentTag.value, mssql.VARBINARY(None))
+                == sqlalchemy.cast(expected_text, mssql.VARBINARY(None)),
+                func.datalength(SqlExperimentTag.value) == func.datalength(expected_text),
+            )
+
+        with self.ManagedSessionMaker(read_only=False) as session:
+            experiment = self._get_experiment(session, experiment_id, ViewType.ALL)
+            self._check_experiment_is_active(experiment)
+            return (
+                session
+                .query(SqlExperimentTag)
+                .filter(
+                    SqlExperimentTag.experiment_id == experiment.experiment_id,
+                    SqlExperimentTag.key == tag.key,
+                    value_matches,
+                )
+                .update({SqlExperimentTag.value: tag.value}, synchronize_session=False)
+                == 1
             )
 
     def delete_experiment_tag(self, experiment_id, key):

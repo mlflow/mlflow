@@ -21,6 +21,7 @@ from mlflow.genai.discovery.checkpoint import (
 )
 from mlflow.genai.discovery.constants import DEFAULT_CATEGORIES
 from mlflow.genai.discovery.schedule import (
+    POLL_INTERVAL_MS,
     DetectionCadence,
     DetectionSchedule,
     DetectionScheduleState,
@@ -38,8 +39,10 @@ from mlflow.server import (
     ARTIFACT_ROOT_ENV_VAR,
     BACKEND_STORE_URI_ENV_VAR,
     HUEY_STORAGE_PATH_ENV_VAR,
+    app,
 )
 from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
+from mlflow.server.handlers import _sync_issue_detection_schedule_state_handler
 from mlflow.server.jobs.lock_manager import JobLockManager
 from mlflow.server.jobs.utils import _prevent_concurrent_periodic_task
 from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
@@ -199,6 +202,36 @@ def _retime(store, experiment_id: str, schedule: DetectionSchedule) -> None:
     """Rewrite the schedule tag the way the modal does, leaving the state tag alone."""
     for key, value in _schedule_tags(schedule).items():
         store.set_experiment_tag(experiment_id, ExperimentTag(key, value))
+
+
+def test_dispatch_preserves_schedule_state_retimed_during_submission(store, dispatch):
+    schedule = DetectionSchedule(cadence=DetectionCadence.DAILY, fire_time="17:00")
+    experiment_id = _experiment_with(store, "retimed-during-submit", **_schedule_tags(schedule))
+    dispatch(_ms("UTC", 2026, 5, 4, 16))
+    due_ms = _ms("UTC", 2026, 5, 4, 17)
+    edited_at_ms = _ms("UTC", 2026, 5, 4, 17, 8)
+    expected_next_fire_ms = _ms("UTC", 2026, 5, 5, 17, 5)
+
+    def submit_and_retime(**kwargs):
+        _retime(store, experiment_id, replace(schedule, fire_time="17:05"))
+        with app.test_request_context(method="POST", json={"experiment_id": experiment_id}):
+            response = _sync_issue_detection_schedule_state_handler()
+        assert response.get_json() == {"next_fire_time_ms": expected_next_fire_ms}
+        return mock.Mock(job_id="job-1")
+
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store) as tracking,
+        mock.patch("mlflow.utils.time.get_current_time_millis", return_value=edited_at_ms) as clock,
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=submit_and_retime) as submit,
+    ):
+        run_issue_detection_scheduler(now_ms=due_ms)
+
+    assert tracking.call_count == 2
+    clock.assert_called_once_with()
+    submit.assert_called_once()
+    state_after_submit = _state(store, experiment_id)
+    dispatch(due_ms + POLL_INTERVAL_MS).assert_not_called()
+    assert state_after_submit.next_fire_time_ms == expected_next_fire_ms
 
 
 def test_moving_a_schedule_earlier_does_not_fire_it_on_the_spot(store, dispatch):

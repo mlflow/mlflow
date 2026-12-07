@@ -14,6 +14,7 @@ import time
 from contextlib import nullcontext
 
 from mlflow.entities.experiment import Experiment
+from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.entities.view_type import ViewType
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.genai.discovery.checkpoint import (
@@ -29,15 +30,18 @@ from mlflow.genai.discovery.schedule import (
     claim_first_occurrence,
     claim_occurrence,
     due_occurrence_ms,
+    parse_detection_schedule_state,
     read_detection_schedule,
-    read_detection_schedule_state,
     reanchor_timing,
     write_detection_schedule_state,
 )
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.discovery.utils import in_flight_detection_run
 from mlflow.store.tracking.abstract_store import AbstractStore
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+)
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 
 _logger = logging.getLogger(__name__)
@@ -162,7 +166,8 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
     schedule = read_detection_schedule(experiment)
     if schedule is None:
         return
-    state = read_detection_schedule_state(experiment)
+    expected_value = experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, "")
+    state = parse_detection_schedule_state(expected_value)
     if state is None:
         # First time this server has seen the schedule. Anchor it and wait: its first run belongs
         # at the next fire time, not the moment it was noticed.
@@ -192,6 +197,7 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
                 experiment.experiment_id,
                 state.next_fire_time_ms,
             )
+        expected_value = state.to_json()
     # Not returned after a re-anchor: an occurrence the edit placed between the previous pass and
     # this one is due now, and dispatching it here is what makes "16:00, chosen at 15:55" run at
     # 16:00 rather than tomorrow.
@@ -224,10 +230,14 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
         schedule.cadence.value,
         fire_time_ms,
     )
-    write_detection_schedule_state(
-        store,
+    # A schedule save can re-anchor the state while the job is being submitted.
+    store._compare_and_set_experiment_tag(
         experiment.experiment_id,
-        claim_occurrence(state, fire_time_ms, schedule, now_ms),
+        ExperimentTag(
+            MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+            claim_occurrence(state, fire_time_ms, schedule, now_ms).to_json(),
+        ),
+        expected_value=expected_value,
     )
 
 
