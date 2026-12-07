@@ -61,9 +61,10 @@ Form your own findings before reading the review history.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
-Compare the patch with the simplest implementation that preserves the intended behavior.
-Trace what each version passes to its callers. If the simpler version omits work, check it on the
-same input when useful and report the difference.
+While you exercise the change, ask one read-only Explore subagent to review the source independently.
+Give it the trust boundary, the diff and checkout paths, and the intended behavior. Ask it to trace
+new work per item through its callers and identify anything a simpler implementation could omit.
+Have it return concrete findings with the responsible lines and fixes that preserve supported inputs.
 
 ## Exercise affected behavior
 
@@ -91,7 +92,8 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which build 
 
 ## Prepare the review
 
-Compare your findings and check results with `jq '.timeline' "$tmp_dir/in/pr_context.json"`.
+Verify the subagent's findings against the code. Compare your findings and check results with
+`jq '.timeline' "$tmp_dir/in/pr_context.json"`.
 Check resolved and outdated threads against the current code. Use read-only `gh` for linked issues,
 PRs, or Actions logs when needed. Combine findings with a common cause and account for existing threads.
 
