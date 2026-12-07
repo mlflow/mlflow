@@ -177,6 +177,20 @@ class SearchAgentPluginsResponse(BaseModel):
     next_page_token: str | None = None
 
 
+class SetAgentPluginTagRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    value: str
+
+
+class SetAgentPluginAliasRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    alias: str
+    version: str
+
+
 class MCPAccessEndpointPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -486,6 +500,27 @@ def create_agent_plugin(body: CreateAgentPluginRequest, request: Request) -> Age
     return AgentPluginResponse.from_entity(plugin)
 
 
+@agent_plugin_router.get("", response_model=SearchAgentPluginsResponse)
+def search_agent_plugins(
+    filter_string: str | None = Query(None),
+    max_results: int = Query(100),
+    order_by: list[str] | None = Query(None),
+    page_token: str | None = Query(None),
+) -> SearchAgentPluginsResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    results = _get_tracking_store().search_agent_plugins(
+        filter_string=filter_string,
+        max_results=max_results,
+        order_by=order_by,
+        page_token=page_token,
+    )
+    return SearchAgentPluginsResponse(
+        agent_plugins=[AgentPluginResponse.from_entity(plugin) for plugin in results],
+        next_page_token=results.token,
+    )
+
+
 def _get_agent_plugin(name: str, organization: str = "") -> AgentPluginResponse:
     from mlflow.server.handlers import _get_tracking_store
 
@@ -551,6 +586,371 @@ def update_agent_plugin(
     request: Request,
 ) -> AgentPluginResponse:
     return _update_agent_plugin(name=name, body=body, request=request)
+
+
+def _set_agent_plugin_tag(
+    name: str,
+    key: str,
+    value: str,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().set_agent_plugin_tag(
+        name=name,
+        key=key,
+        value=value,
+        organization=organization,
+    )
+    return {}
+
+
+def _delete_agent_plugin_tag(
+    name: str,
+    key: str,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().delete_agent_plugin_tag(
+        name=name,
+        key=key,
+        organization=organization,
+    )
+    return {}
+
+
+def _set_agent_plugin_version_tag(
+    name: str,
+    version: str,
+    key: str,
+    value: str,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().set_agent_plugin_version_tag(
+        name=name,
+        version=version,
+        key=key,
+        value=value,
+        organization=organization,
+    )
+    return {}
+
+
+def _delete_agent_plugin_version_tag(
+    name: str,
+    version: str,
+    key: str,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().delete_agent_plugin_version_tag(
+        name=name,
+        version=version,
+        key=key,
+        organization=organization,
+    )
+    return {}
+
+
+def _set_agent_plugin_alias(
+    name: str,
+    alias: str,
+    version: str,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().set_agent_plugin_alias(
+        name=name,
+        alias=alias,
+        version=version,
+        organization=organization,
+    )
+    return {}
+
+
+def _get_agent_plugin_version_by_alias(
+    name: str,
+    alias: str,
+    organization: str = "",
+) -> AgentPluginVersionResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    return AgentPluginVersionResponse.from_entity(
+        _get_tracking_store().get_agent_plugin_version_by_alias(
+            name=name,
+            alias=alias,
+            organization=organization,
+        )
+    )
+
+
+def _delete_agent_plugin_alias(
+    name: str,
+    alias: str,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().delete_agent_plugin_alias(
+        name=name,
+        alias=alias,
+        organization=organization,
+    )
+    return {}
+
+
+def _delete_agent_plugin_version(
+    name: str,
+    version: str,
+    request: Request,
+    status_reason: str | None = None,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().delete_agent_plugin_version(
+        name=name,
+        version=version,
+        organization=organization,
+        status_reason=status_reason,
+        last_updated_by=getattr(request.state, "username", None),
+    )
+    return {}
+
+
+def _delete_agent_plugin(
+    name: str,
+    request: Request,
+    cascade: bool = False,
+    organization: str = "",
+) -> dict[str, Any]:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    _get_tracking_store().delete_agent_plugin(
+        name=name,
+        organization=organization,
+        cascade=cascade,
+        last_updated_by=getattr(request.state, "username", None),
+    )
+    return {}
+
+
+@agent_plugin_router.post("/@{organization}/{name}/tags")
+def set_organization_agent_plugin_tag(
+    organization: str,
+    name: AgentPluginNamePath,
+    body: SetAgentPluginTagRequest,
+) -> dict[str, Any]:
+    return _set_agent_plugin_tag(
+        name=name,
+        organization=organization,
+        key=body.key,
+        value=body.value,
+    )
+
+
+@agent_plugin_router.delete("/@{organization}/{name}/tags/{key:path}")
+def delete_organization_agent_plugin_tag(
+    organization: str,
+    name: AgentPluginNamePath,
+    key: str,
+) -> dict[str, Any]:
+    return _delete_agent_plugin_tag(name=name, organization=organization, key=key)
+
+
+@agent_plugin_router.post("/@{organization}/{name}/versions/{version}/tags")
+def set_organization_agent_plugin_version_tag(
+    organization: str,
+    name: AgentPluginNamePath,
+    version: str,
+    body: SetAgentPluginTagRequest,
+) -> dict[str, Any]:
+    return _set_agent_plugin_version_tag(
+        name=name,
+        organization=organization,
+        version=version,
+        key=body.key,
+        value=body.value,
+    )
+
+
+@agent_plugin_router.delete("/@{organization}/{name}/versions/{version}/tags/{key:path}")
+def delete_organization_agent_plugin_version_tag(
+    organization: str,
+    name: AgentPluginNamePath,
+    version: str,
+    key: str,
+) -> dict[str, Any]:
+    return _delete_agent_plugin_version_tag(
+        name=name,
+        organization=organization,
+        version=version,
+        key=key,
+    )
+
+
+@agent_plugin_router.post("/{name}/tags")
+def set_agent_plugin_tag(
+    name: AgentPluginNamePath, body: SetAgentPluginTagRequest
+) -> dict[str, Any]:
+    return _set_agent_plugin_tag(name=name, key=body.key, value=body.value)
+
+
+@agent_plugin_router.delete("/{name}/tags/{key:path}")
+def delete_agent_plugin_tag(name: AgentPluginNamePath, key: str) -> dict[str, Any]:
+    return _delete_agent_plugin_tag(name=name, key=key)
+
+
+@agent_plugin_router.post("/{name}/versions/{version}/tags")
+def set_agent_plugin_version_tag(
+    name: AgentPluginNamePath,
+    version: str,
+    body: SetAgentPluginTagRequest,
+) -> dict[str, Any]:
+    return _set_agent_plugin_version_tag(
+        name=name,
+        version=version,
+        key=body.key,
+        value=body.value,
+    )
+
+
+@agent_plugin_router.delete("/{name}/versions/{version}/tags/{key:path}")
+def delete_agent_plugin_version_tag(
+    name: AgentPluginNamePath,
+    version: str,
+    key: str,
+) -> dict[str, Any]:
+    return _delete_agent_plugin_version_tag(name=name, version=version, key=key)
+
+
+@agent_plugin_router.post("/{name}/aliases")
+def set_agent_plugin_alias(
+    name: AgentPluginNamePath,
+    body: SetAgentPluginAliasRequest,
+) -> dict[str, Any]:
+    return _set_agent_plugin_alias(name=name, alias=body.alias, version=body.version)
+
+
+@agent_plugin_router.post("/@{organization}/{name}/aliases")
+def set_organization_agent_plugin_alias(
+    organization: str,
+    name: AgentPluginNamePath,
+    body: SetAgentPluginAliasRequest,
+) -> dict[str, Any]:
+    return _set_agent_plugin_alias(
+        name=name,
+        organization=organization,
+        alias=body.alias,
+        version=body.version,
+    )
+
+
+@agent_plugin_router.get("/{name}/aliases/{alias}", response_model=AgentPluginVersionResponse)
+def get_agent_plugin_version_by_alias(
+    name: AgentPluginNamePath,
+    alias: str,
+) -> AgentPluginVersionResponse:
+    return _get_agent_plugin_version_by_alias(name=name, alias=alias)
+
+
+@agent_plugin_router.get(
+    "/@{organization}/{name}/aliases/{alias}", response_model=AgentPluginVersionResponse
+)
+def get_organization_agent_plugin_version_by_alias(
+    organization: str,
+    name: AgentPluginNamePath,
+    alias: str,
+) -> AgentPluginVersionResponse:
+    return _get_agent_plugin_version_by_alias(
+        name=name,
+        organization=organization,
+        alias=alias,
+    )
+
+
+@agent_plugin_router.delete("/{name}/aliases/{alias}")
+def delete_agent_plugin_alias(name: AgentPluginNamePath, alias: str) -> dict[str, Any]:
+    return _delete_agent_plugin_alias(name=name, alias=alias)
+
+
+@agent_plugin_router.delete("/@{organization}/{name}/aliases/{alias}")
+def delete_organization_agent_plugin_alias(
+    organization: str,
+    name: AgentPluginNamePath,
+    alias: str,
+) -> dict[str, Any]:
+    return _delete_agent_plugin_alias(name=name, organization=organization, alias=alias)
+
+
+@agent_plugin_router.delete("/{name}/versions/{version}")
+def delete_agent_plugin_version(
+    name: AgentPluginNamePath,
+    version: str,
+    request: Request,
+    status_reason: str | None = Query(None),
+) -> dict[str, Any]:
+    return _delete_agent_plugin_version(
+        name=name,
+        version=version,
+        request=request,
+        status_reason=status_reason,
+    )
+
+
+@agent_plugin_router.delete("/@{organization}/{name}/versions/{version}")
+def delete_organization_agent_plugin_version(
+    organization: str,
+    name: AgentPluginNamePath,
+    version: str,
+    request: Request,
+    status_reason: str | None = Query(None),
+) -> dict[str, Any]:
+    return _delete_agent_plugin_version(
+        name=name,
+        organization=organization,
+        version=version,
+        request=request,
+        status_reason=status_reason,
+    )
+
+
+@agent_plugin_router.delete("/{name}")
+def delete_agent_plugin(
+    name: AgentPluginNamePath,
+    request: Request,
+    cascade: bool = Query(False),
+) -> dict[str, Any]:
+    return _delete_agent_plugin(name=name, request=request, cascade=cascade)
+
+
+@agent_plugin_router.delete("/@{organization}/{name}")
+def delete_organization_agent_plugin(
+    organization: str,
+    name: AgentPluginNamePath,
+    request: Request,
+    cascade: bool = Query(False),
+) -> dict[str, Any]:
+    return _delete_agent_plugin(
+        name=name,
+        organization=organization,
+        request=request,
+        cascade=cascade,
+    )
 
 
 def _create_agent_plugin_version(

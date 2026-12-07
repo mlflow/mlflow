@@ -22,6 +22,8 @@ from mlflow.server.agent_plugin_api import (
     CreateAgentPluginRequest,
     CreateAgentPluginVersionRequest,
     RegisterAgentPluginRequest,
+    SetAgentPluginAliasRequest,
+    SetAgentPluginTagRequest,
     agent_plugin_router,
     get_agent_plugin_api_route_prefixes,
     is_agent_plugin_api_path,
@@ -68,14 +70,26 @@ def test_agent_plugin_parent_routes_are_registered_under_both_prefixes():
     schema = client.get("/openapi.json").json()
 
     expected_routes = {
-        "": {"post"},
+        "": {"get", "post"},
         "/register": {"post"},
-        "/{name}": {"get", "patch"},
-        "/@{organization}/{name}": {"get", "patch"},
+        "/{name}": {"get", "patch", "delete"},
+        "/@{organization}/{name}": {"get", "patch", "delete"},
+        "/{name}/tags": {"post"},
+        "/{name}/tags/{key}": {"delete"},
+        "/@{organization}/{name}/tags": {"post"},
+        "/@{organization}/{name}/tags/{key}": {"delete"},
         "/{name}/versions": {"get", "post"},
         "/@{organization}/{name}/versions": {"get", "post"},
-        "/{name}/versions/{version}": {"get", "patch"},
-        "/@{organization}/{name}/versions/{version}": {"get", "patch"},
+        "/{name}/versions/{version}": {"get", "patch", "delete"},
+        "/@{organization}/{name}/versions/{version}": {"get", "patch", "delete"},
+        "/{name}/versions/{version}/tags": {"post"},
+        "/{name}/versions/{version}/tags/{key}": {"delete"},
+        "/@{organization}/{name}/versions/{version}/tags": {"post"},
+        "/@{organization}/{name}/versions/{version}/tags/{key}": {"delete"},
+        "/{name}/aliases": {"post"},
+        "/{name}/aliases/{alias}": {"get", "delete"},
+        "/@{organization}/{name}/aliases": {"post"},
+        "/@{organization}/{name}/aliases/{alias}": {"get", "delete"},
     }
     for prefix in get_agent_plugin_api_route_prefixes():
         for suffix, methods in expected_routes.items():
@@ -107,6 +121,147 @@ def test_create_agent_plugin_parent_passes_identity_and_audit_user(prefix: str):
         icons=None,
         created_by=None,
     )
+
+
+def test_search_agent_plugins_passes_pagination_and_filter_parameters():
+    plugin = AgentPlugin(name="demo")
+    store = mock.Mock()
+    store.search_agent_plugins.return_value = PagedList([plugin], token="next-page")
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.get(
+            "/api/3.0/mlflow/agent-plugins",
+            params=[
+                ("filter_string", "member_name = 'reviewer'"),
+                ("max_results", "25"),
+                ("order_by", "name ASC"),
+                ("page_token", "previous-page"),
+            ],
+        )
+
+    assert response.status_code == 200
+    assert response.json()["agent_plugins"][0]["name"] == "demo"
+    assert response.json()["next_page_token"] == "next-page"
+    store.search_agent_plugins.assert_called_once_with(
+        filter_string="member_name = 'reviewer'",
+        max_results=25,
+        order_by=["name ASC"],
+        page_token="previous-page",
+    )
+
+
+def test_agent_plugin_tag_alias_and_delete_routes_forward_identity():
+    version = AgentPluginVersion(name="demo", version="1.0.0")
+    store = mock.Mock()
+    store.get_agent_plugin_version_by_alias.return_value = version
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.post(
+            "/api/3.0/mlflow/agent-plugins/@acme/demo/tags",
+            json={"key": "team", "value": "platform"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {}
+        store.set_agent_plugin_tag.assert_called_once_with(
+            name="demo",
+            key="team",
+            value="platform",
+            organization="acme",
+        )
+
+        response = client.delete("/api/3.0/mlflow/agent-plugins/demo/tags/team")
+        assert response.status_code == 200, response.text
+        assert response.json() == {}
+        store.delete_agent_plugin_tag.assert_called_once_with(
+            name="demo",
+            key="team",
+            organization="",
+        )
+
+        response = client.post(
+            "/api/3.0/mlflow/agent-plugins/@acme/demo/versions/1.0.0/tags",
+            json={"key": "approved", "value": "true"},
+        )
+        assert response.status_code == 200, response.text
+        store.set_agent_plugin_version_tag.assert_called_once_with(
+            name="demo",
+            version="1.0.0",
+            key="approved",
+            value="true",
+            organization="acme",
+        )
+
+        response = client.delete("/api/3.0/mlflow/agent-plugins/demo/versions/1.0.0/tags/approved")
+        assert response.status_code == 200, response.text
+        store.delete_agent_plugin_version_tag.assert_called_once_with(
+            name="demo",
+            version="1.0.0",
+            key="approved",
+            organization="",
+        )
+
+        response = client.post(
+            "/api/3.0/mlflow/agent-plugins/@acme/demo/aliases",
+            json={"alias": "stable", "version": "1.0.0"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {}
+        store.set_agent_plugin_alias.assert_called_once_with(
+            name="demo",
+            alias="stable",
+            version="1.0.0",
+            organization="acme",
+        )
+
+        response = client.get("/api/3.0/mlflow/agent-plugins/demo/aliases/stable")
+        assert response.status_code == 200, response.text
+        assert response.json()["version"] == "1.0.0"
+        store.get_agent_plugin_version_by_alias.assert_called_once_with(
+            name="demo",
+            alias="stable",
+            organization="",
+        )
+
+        response = client.delete("/api/3.0/mlflow/agent-plugins/@acme/demo/aliases/stable")
+        assert response.status_code == 200, response.text
+        assert response.json() == {}
+        store.delete_agent_plugin_alias.assert_called_once_with(
+            name="demo",
+            alias="stable",
+            organization="acme",
+        )
+
+        response = client.delete(
+            "/api/3.0/mlflow/agent-plugins/@acme/demo/versions/1.0.0?status_reason=retired"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {}
+        store.delete_agent_plugin_version.assert_called_once_with(
+            name="demo",
+            version="1.0.0",
+            organization="acme",
+            status_reason="retired",
+            last_updated_by=None,
+        )
+
+        response = client.delete("/api/3.0/mlflow/agent-plugins/demo?cascade=true")
+        assert response.status_code == 200, response.text
+        assert response.json() == {}
+        store.delete_agent_plugin.assert_called_once_with(
+            name="demo",
+            organization="",
+            cascade=True,
+            last_updated_by=None,
+        )
+
+
+def test_agent_plugin_tag_and_alias_requests_reject_unknown_fields():
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        SetAgentPluginTagRequest(key="team", value="platform", unsupported=True)
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        SetAgentPluginAliasRequest(alias="stable", version="1.0.0", unsupported=True)
 
 
 @pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
