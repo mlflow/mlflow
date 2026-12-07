@@ -5038,7 +5038,7 @@ __metadata:
     monaco-editor-webpack-plugin: "npm:^7.1.0"
     msw: "npm:^1.2.3"
     pako: "npm:0.2.7"
-    papaparse: "npm:^5.3.2"
+    papaparse: "npm:^5.7.1"
     parcoord-es: "npm:^2.2.10"
     pdfjs-dist: "npm:^5.3.31"
     plotly.js: "npm:2.35.3"
@@ -27338,10 +27338,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"papaparse@npm:^5.3.2":
-  version: 5.3.2
-  resolution: "papaparse@npm:5.3.2"
-  checksum: 10c0/fdc50cae03fdf94fa2b78da86fe18fa53ca36753ccd6619ca7f738df097cdd2cbf572a9c048a72c05118db7cf0ccb25d574f39a720c5e1a8d8c6903b0fd30765
+"papaparse@npm:^5.7.1":
+  version: 5.7.1
+  resolution: "papaparse@npm:5.7.1"
+  checksum: 10c0/623319ba95fb35b3d1b105810649545e2e615b842c4ed2fb76217640a0e3343f51ef09163b32bff8df9f47efaa7e528457773da5b434fbf95beee742f3854a1b
   languageName: node
   linkType: hard
 
