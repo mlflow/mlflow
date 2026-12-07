@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from logging import Logger
 from unittest import mock
 
@@ -186,54 +187,73 @@ def test_renew_scheduler_lease_fails_when_no_lease_exists(lock_mgr: JobLockManag
 
 
 @pytest.mark.parametrize(
-    "caller_lease",
+    "changes",
     [
-        SchedulerLease("wrong-key", 0, 10),
-        SchedulerLease("lease-key", 1, 10),
-        SchedulerLease("lease-key", 0, 11),
-        SchedulerLease("lease-key", 1, 11),
+        {"lease_key": "wrong-key"},
+        {"acquired_at": 1},
+        {"ttl_seconds": 11},
+        {"owner_token": "wrong-owner"},
     ],
-    ids=[
-        "different_key",
-        "different_acquired_at",
-        "different_ttl",
-        "different_acquired_at_and_ttl",
-    ],
+    ids=["different_key", "different_acquired_at", "different_ttl", "different_owner"],
 )
 def test_renew_scheduler_lease_refused(
-    lock_mgr: JobLockManager, caller_lease: SchedulerLease
+    lock_mgr: JobLockManager, changes: dict[str, str | int]
 ) -> None:
-
     patch_time_lock_mgr = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
-    existing_lease = SchedulerLease("lease-key", 0, 10)
+    with mock.patch(patch_time_lock_mgr, return_value=0) as mock_time:
+        existing_lease = lock_mgr.acquire_scheduler_lease("lease-key", 10)
+        assert existing_lease is not None
+        caller_lease = replace(existing_lease, **changes)
+        assert lock_mgr.renew_scheduler_lease(caller_lease, 10) is None
 
-    # stage existing lease
-    with mock.patch(patch_time_lock_mgr, return_value=existing_lease.acquired_at) as mock_time:
-        assert (
-            lock_mgr.acquire_scheduler_lease(existing_lease.lease_key, existing_lease.ttl_seconds)
-            == existing_lease
-        )
-        mock_time.assert_called_once()
+    mock_time.assert_called_once()
 
-    assert lock_mgr.renew_scheduler_lease(caller_lease, caller_lease.ttl_seconds) is None
+
+def test_scheduler_lease_with_null_owner_token(
+    job_store: SqlAlchemyJobStore, lock_mgr: JobLockManager
+) -> None:
+    lease_key = "scheduler-with-null-owner"
+    with job_store.ManagedSessionMaker(read_only=False) as session:
+        session.add(SqlSchedulerLease(lease_key=lease_key, acquired_at=0, ttl_seconds=10))
+
+    caller_lease = SchedulerLease(lease_key, 0, 10, "stale-owner")
+    clock = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
+    with mock.patch(clock, return_value=5_000) as live_time:
+        assert lock_mgr.renew_scheduler_lease(caller_lease, ttl_seconds=20) is None
+        assert lock_mgr.acquire_scheduler_lease(lease_key, ttl_seconds=20) is None
+        live_time.assert_called()
+
+    with job_store.ManagedSessionMaker() as session:
+        row = session.get(SqlSchedulerLease, lease_key)
+        assert (row.acquired_at, row.ttl_seconds, row.owner_token) == (0, 10, None)
+
+    with mock.patch(clock, return_value=10_000) as expiry_time:
+        acquired = lock_mgr.acquire_scheduler_lease(lease_key, ttl_seconds=20)
+        expiry_time.assert_called_once()
+
+    assert acquired is not None
+    assert acquired.owner_token
+    assert acquired.owner_token != caller_lease.owner_token
+    with job_store.ManagedSessionMaker() as session:
+        row = session.get(SqlSchedulerLease, lease_key)
+        assert row.acquired_at == acquired.acquired_at == 10_000
+        assert row.ttl_seconds == acquired.ttl_seconds == 20
+        assert row.owner_token == acquired.owner_token
 
 
 def test_renew_scheduler_lease_granted_when_existing_lease_valid(lock_mgr: JobLockManager) -> None:
 
     patch_time_lock_mgr = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
-    existing_lease = SchedulerLease("lease-key", 0, 10)
-
-    # stage existing lease
-    with mock.patch(patch_time_lock_mgr, return_value=existing_lease.acquired_at) as mock_time:
-        assert (
-            lock_mgr.acquire_scheduler_lease(existing_lease.lease_key, existing_lease.ttl_seconds)
-            == existing_lease
-        )
+    with mock.patch(patch_time_lock_mgr, return_value=0) as mock_time:
+        existing_lease = lock_mgr.acquire_scheduler_lease("lease-key", 10)
+        assert existing_lease is not None
         mock_time.assert_called_once()
 
     with mock.patch(patch_time_lock_mgr, return_value=5) as renew_time:
         renewed_lease = lock_mgr.renew_scheduler_lease(existing_lease, 20)
+        assert renewed_lease is not None
         assert renewed_lease.lease_key == existing_lease.lease_key
+        assert renewed_lease.owner_token == existing_lease.owner_token
         assert renewed_lease.acquired_at == 5
         assert renewed_lease.ttl_seconds == 20
         renew_time.assert_called_once()
@@ -248,27 +268,20 @@ def test_renew_scheduler_lease_granted_when_existing_lease_valid(lock_mgr: JobLo
 
         assert updated_row.acquired_at == 5
         assert updated_row.ttl_seconds == 20
+        assert updated_row.owner_token == existing_lease.owner_token
 
 
-def test_renew_scheduler_lease_granted_when_existing_lease_expired(
+def test_renew_scheduler_lease_refused_when_existing_lease_expired(
     lock_mgr: JobLockManager,
 ) -> None:
     patch_time_lock_mgr = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
-    existing_lease = SchedulerLease("lease-key", 0, 10)
-
-    # stage existing lease
-    with mock.patch(patch_time_lock_mgr, return_value=existing_lease.acquired_at) as mock_time:
-        assert (
-            lock_mgr.acquire_scheduler_lease(existing_lease.lease_key, existing_lease.ttl_seconds)
-            == existing_lease
-        )
+    with mock.patch(patch_time_lock_mgr, return_value=0) as mock_time:
+        existing_lease = lock_mgr.acquire_scheduler_lease("lease-key", 10)
+        assert existing_lease is not None
         mock_time.assert_called_once()
 
     with mock.patch(patch_time_lock_mgr, return_value=10_000) as renew_time:
-        renewed_lease = lock_mgr.renew_scheduler_lease(existing_lease, 20)
-        assert renewed_lease.lease_key == existing_lease.lease_key
-        assert renewed_lease.acquired_at == 10_000
-        assert renewed_lease.ttl_seconds == 20
+        assert lock_mgr.renew_scheduler_lease(existing_lease, 20) is None
         renew_time.assert_called_once()
 
     with lock_mgr._session_maker(read_only=True) as session:
@@ -279,31 +292,25 @@ def test_renew_scheduler_lease_granted_when_existing_lease_expired(
             .one()
         )
 
-        assert updated_row.acquired_at == 10_000
-        assert updated_row.ttl_seconds == 20
+        assert updated_row.acquired_at == 0
+        assert updated_row.ttl_seconds == 10
+        assert updated_row.owner_token == existing_lease.owner_token
 
 
 def test_renew_scheduler_lease_works_once_with_original_lease(lock_mgr: JobLockManager) -> None:
 
     patch_time_lock_mgr = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
-    existing_lease = SchedulerLease("lease-key", 0, 10)
-
-    # stage existing lease
-    with mock.patch(patch_time_lock_mgr, return_value=existing_lease.acquired_at) as mock_time:
-        assert (
-            lock_mgr.acquire_scheduler_lease(existing_lease.lease_key, existing_lease.ttl_seconds)
-            == existing_lease
-        )
+    with mock.patch(patch_time_lock_mgr, return_value=0) as mock_time:
+        existing_lease = lock_mgr.acquire_scheduler_lease("lease-key", 10)
+        assert existing_lease is not None
         mock_time.assert_called_once()
 
-    with mock.patch(patch_time_lock_mgr, return_value=10_000) as renew_time:
+    with mock.patch(patch_time_lock_mgr, return_value=5_000) as renew_time:
         renewed_lease = lock_mgr.renew_scheduler_lease(existing_lease, 20)
-        assert renewed_lease.lease_key == existing_lease.lease_key
-        assert renewed_lease.acquired_at == 10_000
-        assert renewed_lease.ttl_seconds == 20
+        assert renewed_lease is not None
+        assert renewed_lease.acquired_at == 5_000
+        assert lock_mgr.renew_scheduler_lease(existing_lease, 20) is None
         renew_time.assert_called_once()
-
-    assert lock_mgr.renew_scheduler_lease(existing_lease, 20) is None
 
 
 def test_scheduler_lease_full_lifecycle(lock_mgr: JobLockManager) -> None:
@@ -331,6 +338,7 @@ def test_scheduler_lease_full_lifecycle(lock_mgr: JobLockManager) -> None:
         lease_b = lock_mgr.acquire_scheduler_lease(lease_key, ttl_seconds=ttl)
         assert lease_b is not None
         assert lease_b.acquired_at == 16_000
+        assert lease_b.owner_token != lease_a.owner_token
         mock_t.assert_called_once()
 
     # 4. Replica A attempts renewal with its stale lease and fails

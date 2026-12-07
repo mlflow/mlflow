@@ -258,22 +258,30 @@ def test_get_current_time_millis_expression_sqlite_millisecond_precision() -> No
 
 
 @pytest.mark.parametrize(
-    ("db_type", "expected"),
+    ("db_type", "kwargs", "expected"),
     [
-        (MSSQL, "datediff_big(MILLISECOND, '1970-01-01', sysutcdatetime())"),
+        (MSSQL, {}, "datediff_big(MILLISECOND, '1970-01-01', sysutcdatetime())"),
         (
             MYSQL,
+            {},
             (
                 "floor(timestampdiff(MICROSECOND, '1970-01-01 00:00:00',"
                 " utc_timestamp(3)) / CAST(1000 AS NUMERIC))"
             ),
         ),
-        (POSTGRES, "floor(EXTRACT(epoch FROM now()) * 1000)"),
-        (SQLITE, "CAST((julianday('now') - julianday('1970-01-01')) * 86400000 AS BIGINT)"),
+        (POSTGRES, {}, "floor(EXTRACT(epoch FROM now()) * 1000)"),
+        (
+            POSTGRES,
+            {"wall_clock": True},
+            "floor(EXTRACT(epoch FROM clock_timestamp()) * 1000)",
+        ),
+        (SQLITE, {}, "CAST((julianday('now') - julianday('1970-01-01')) * 86400000 AS BIGINT)"),
     ],
-    ids=[MSSQL, MYSQL, POSTGRES, SQLITE],
+    ids=[MSSQL, MYSQL, POSTGRES, "postgresql-wall-clock", SQLITE],
 )
-def test_get_current_time_millis_expression_raw_sql(db_type: str, expected: str) -> None:
+def test_get_current_time_millis_expression_raw_sql(
+    db_type: str, kwargs: dict[str, bool], expected: str
+) -> None:
 
-    db_now = utils.get_current_time_millis_expression(db_type=db_type)
+    db_now = utils.get_current_time_millis_expression(db_type=db_type, **kwargs)
     assert str(db_now.compile(compile_kwargs={"literal_binds": True})) == expected

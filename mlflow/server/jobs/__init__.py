@@ -305,6 +305,7 @@ def submit_job(
     from mlflow.server.jobs.utils import (
         _check_requirements,
         _get_or_init_huey_instance,
+        _periodic_scheduler_owner,
         _validate_function_parameters,
         get_job_execution_engine,
     )
@@ -421,7 +422,12 @@ def submit_job(
     if creator is None:
         creator = _current_authenticated_user()
     job = job_store.create_job(
-        fn_meta.name, serialized_params, timeout, creator=creator, executor_backend=executor_backend
+        fn_meta.name,
+        serialized_params,
+        timeout,
+        creator=creator,
+        executor_backend=executor_backend,
+        scheduler_owner=_periodic_scheduler_owner.get(),
     )
 
     if engine == "executor":

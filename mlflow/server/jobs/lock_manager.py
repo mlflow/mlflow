@@ -3,6 +3,7 @@
 import logging
 import random
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
@@ -15,6 +16,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE, ErrorCode
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.db.utils import get_current_time_millis_expression
+from mlflow.store.jobs._scheduler_lease import lock_scheduler_lease
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.tracking.dbmodels.models import SqlJob, SqlJobLock, SqlSchedulerLease
 from mlflow.utils.time import get_current_time_millis
@@ -47,6 +49,7 @@ class SchedulerLease:
     lease_key: str
     acquired_at: int
     ttl_seconds: int
+    owner_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,15 +145,9 @@ class JobLockManager:
         """
         Renew an existing scheduler lease. Lease renewal is best effort.
 
-        This method matches all three fields of ``scheduler_lease`` against the
-        database row to verify that the caller holds the lease.
-
-        If the row matches, the method renews the lease and returns a new
-        ``SchedulerLease``. The renewal succeeds whether the lease is active
-        or expired, as long as no other replica has acquired it.
-
-        If the row does not match, the method returns ``None``. The caller
-        no longer holds the lease.
+        Returns an updated lease with the same ownership token if the row still
+        matches and has not expired. An expired lease must be acquired again
+        with a new token so it cannot make a stale consumer eligible again.
 
         .. important::
             Callers must use the returned ``SchedulerLease`` for all subsequent
@@ -181,48 +178,29 @@ class JobLockManager:
             )
 
         with self._session_maker(read_only=False) as session:
+            row = lock_scheduler_lease(session, self.db_type, scheduler_lease.lease_key)
+            if row is None or scheduler_lease != SchedulerLease(
+                row.lease_key, row.acquired_at, row.ttl_seconds, row.owner_token
+            ):
+                return None
+
             app_now_millis = get_current_time_millis()
-            filter_args = (
-                SqlSchedulerLease.lease_key == scheduler_lease.lease_key,
-                SqlSchedulerLease.acquired_at == scheduler_lease.acquired_at,
-                SqlSchedulerLease.ttl_seconds == scheduler_lease.ttl_seconds,
-            )
+            db_now = session.execute(
+                select(get_current_time_millis_expression(self.db_type, wall_clock=True))
+            ).scalar_one()
+            if db_now >= row.acquired_at + row.ttl_seconds * 1000:
+                return None
 
-            update_values = {
-                SqlSchedulerLease.acquired_at: get_current_time_millis_expression(self.db_type),
-                SqlSchedulerLease.ttl_seconds: ttl_seconds,
-            }
-
-            rows_updated = (
-                session
-                .query(SqlSchedulerLease)
-                .filter(*filter_args)
-                .update(update_values, synchronize_session=False)
-            )
-
-            if rows_updated > 0:
-                renewed_lease = (
-                    session
-                    .query(SqlSchedulerLease)
-                    .filter(SqlSchedulerLease.lease_key == scheduler_lease.lease_key)
-                    .one()
-                )
-                _check_time_drift_and_log(app_now_millis, renewed_lease.acquired_at)
-
-                return SchedulerLease(
-                    lease_key=renewed_lease.lease_key,
-                    acquired_at=renewed_lease.acquired_at,
-                    ttl_seconds=renewed_lease.ttl_seconds,
-                )
-
-            _logger.debug("Scheduler lease renewal denied, lease no longer valid.")
-            return None
+            row.acquired_at = int(db_now)
+            row.ttl_seconds = ttl_seconds
+            _check_time_drift_and_log(app_now_millis, row.acquired_at)
+            return SchedulerLease(row.lease_key, row.acquired_at, row.ttl_seconds, row.owner_token)
 
     def _acquire_scheduler_lease(self, lease_key: str, ttl_seconds: int) -> SchedulerLease | None:
 
         with self._session_maker(read_only=False) as session:
             app_now_millis = get_current_time_millis()
-            db_now = get_current_time_millis_expression(self.db_type)
+            db_now = get_current_time_millis_expression(self.db_type, wall_clock=True)
             filter_args = (
                 SqlSchedulerLease.lease_key == lease_key,
                 SqlSchedulerLease.acquired_at + (SqlSchedulerLease.ttl_seconds * 1000) <= db_now,
@@ -231,6 +209,7 @@ class JobLockManager:
             update_values = {
                 SqlSchedulerLease.acquired_at: db_now,
                 SqlSchedulerLease.ttl_seconds: ttl_seconds,
+                SqlSchedulerLease.owner_token: str(uuid.uuid4()),
             }
 
             rows_updated = (
@@ -253,6 +232,7 @@ class JobLockManager:
                     lease_key=new_lease.lease_key,
                     acquired_at=new_lease.acquired_at,
                     ttl_seconds=new_lease.ttl_seconds,
+                    owner_token=new_lease.owner_token,
                 )
 
             existing = (
@@ -278,6 +258,7 @@ class JobLockManager:
                     lease_key=new_lease.lease_key,
                     acquired_at=new_lease.acquired_at,
                     ttl_seconds=new_lease.ttl_seconds,
+                    owner_token=new_lease.owner_token,
                 )
 
         _logger.debug("Scheduler lease denied, a valid lease exists.")

@@ -1,5 +1,4 @@
 import json
-import logging
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -7,7 +6,9 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import update
 
+from mlflow.entities._job_status import JobStatus
 from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.entities.run_status import RunStatus
 from mlflow.entities.run_tag import RunTag
@@ -20,6 +21,7 @@ from mlflow.genai.discovery.checkpoint import (
 )
 from mlflow.genai.discovery.constants import DEFAULT_CATEGORIES
 from mlflow.genai.discovery.schedule import (
+    POLL_INTERVAL_MS,
     DetectionCadence,
     DetectionSchedule,
     DetectionScheduleState,
@@ -37,7 +39,15 @@ from mlflow.server import (
     ARTIFACT_ROOT_ENV_VAR,
     BACKEND_STORE_URI_ENV_VAR,
     HUEY_STORAGE_PATH_ENV_VAR,
+    app,
 )
+from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
+from mlflow.server.handlers import _sync_issue_detection_schedule_state_handler
+from mlflow.server.jobs.lock_manager import JobLockManager
+from mlflow.server.jobs.utils import _prevent_concurrent_periodic_task
+from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
+from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.tracking.dbmodels.models import SqlSchedulerLease
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_CHECKPOINT,
@@ -192,6 +202,36 @@ def _retime(store, experiment_id: str, schedule: DetectionSchedule) -> None:
     """Rewrite the schedule tag the way the modal does, leaving the state tag alone."""
     for key, value in _schedule_tags(schedule).items():
         store.set_experiment_tag(experiment_id, ExperimentTag(key, value))
+
+
+def test_dispatch_preserves_schedule_state_retimed_during_submission(store, dispatch):
+    schedule = DetectionSchedule(cadence=DetectionCadence.DAILY, fire_time="17:00")
+    experiment_id = _experiment_with(store, "retimed-during-submit", **_schedule_tags(schedule))
+    dispatch(_ms("UTC", 2026, 5, 4, 16))
+    due_ms = _ms("UTC", 2026, 5, 4, 17)
+    edited_at_ms = _ms("UTC", 2026, 5, 4, 17, 8)
+    expected_next_fire_ms = _ms("UTC", 2026, 5, 5, 17, 5)
+
+    def submit_and_retime(**kwargs):
+        _retime(store, experiment_id, replace(schedule, fire_time="17:05"))
+        with app.test_request_context(method="POST", json={"experiment_id": experiment_id}):
+            response = _sync_issue_detection_schedule_state_handler()
+        assert response.get_json() == {"next_fire_time_ms": expected_next_fire_ms}
+        return mock.Mock(job_id="job-1")
+
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store) as tracking,
+        mock.patch("mlflow.utils.time.get_current_time_millis", return_value=edited_at_ms) as clock,
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=submit_and_retime) as submit,
+    ):
+        run_issue_detection_scheduler(now_ms=due_ms)
+
+    assert tracking.call_count == 2
+    clock.assert_called_once_with()
+    submit.assert_called_once()
+    state_after_submit = _state(store, experiment_id)
+    dispatch(due_ms + POLL_INTERVAL_MS).assert_not_called()
+    assert state_after_submit.next_fire_time_ms == expected_next_fire_ms
 
 
 def test_moving_a_schedule_earlier_does_not_fire_it_on_the_spot(store, dispatch):
@@ -484,51 +524,93 @@ def test_a_failed_submission_does_not_stop_the_pass(store, dispatch):
     assert submit_job.call_count == 2
 
 
-def test_an_occurrence_is_claimed_before_it_is_submitted(store, dispatch):
+def test_a_stale_scheduler_leaves_the_occurrence_due_for_its_successor(
+    store, dispatch, db_uri, monkeypatch, caplog
+):
     experiment_id = _experiment_with(
         store, "hourly", **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY))
     )
     dispatch(ONE_PM_MS)
+    initial_state = _state(store, experiment_id)
+    due_ms = ONE_PM_MS + HOUR_MS
 
-    claimed_when_submitted: list[int | None] = []
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.delenv("MLFLOW_SERVER_JOB_EXECUTION_ENGINE", raising=False)
+    job_store = SqlAlchemyJobStore(db_uri)
+    leader = JobLockManager(job_store)
+    successor = JobLockManager(SqlAlchemyJobStore(db_uri))
+    old_lease = leader.acquire_scheduler_lease(PERIODIC_TASKS_LEASE_KEY, ttl_seconds=60)
+    assert old_lease is not None
+    assert old_lease.owner_token is not None
+    stale_pass = _prevent_concurrent_periodic_task(
+        run_issue_detection_scheduler,
+        scheduler_owner=SchedulerLeaseOwner(old_lease.lease_key, old_lease.owner_token),
+    )
 
-    def _record(**kwargs):
-        state = _state(store, experiment_id)
-        claimed_when_submitted.append(state.last_fire_time_ms if state else None)
-        raise RuntimeError("job execution is disabled")
+    with job_store.ManagedSessionMaker(read_only=False) as session:
+        session.execute(
+            update(SqlSchedulerLease)
+            .where(SqlSchedulerLease.lease_key == old_lease.lease_key)
+            .values(acquired_at=0)
+        )
+    new_lease = successor.acquire_scheduler_lease(PERIODIC_TASKS_LEASE_KEY, ttl_seconds=60)
+    assert new_lease is not None
+    assert new_lease.owner_token is not None
+    assert new_lease.owner_token != old_lease.owner_token
+    current_pass = _prevent_concurrent_periodic_task(
+        run_issue_detection_scheduler,
+        scheduler_owner=SchedulerLeaseOwner(new_lease.lease_key, new_lease.owner_token),
+    )
 
     with (
-        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store),
-        mock.patch("mlflow.server.jobs.submit_job", side_effect=_record),
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store) as tracking,
+        mock.patch("mlflow.server.jobs._get_job_store", return_value=job_store) as jobs,
+        mock.patch("mlflow.server.jobs.utils._check_requirements") as check_requirements,
+        mock.patch("mlflow.server.jobs.utils._get_or_init_huey_instance") as get_huey,
     ):
-        run_issue_detection_scheduler(now_ms=ONE_PM_MS + HOUR_MS)
+        stale_pass(now_ms=due_ms)
+        assert "without an active scheduler lease" in caplog.text
+        assert list(job_store.list_jobs()) == []
+        get_huey.assert_not_called()
+        assert _state(store, experiment_id) == initial_state
 
-    # The claim was already durable when the submission was attempted, so the crash loses this
-    # occurrence instead of running it twice.
-    assert claimed_when_submitted == [_state(store, experiment_id).last_fire_time_ms]
-    # And the lost occurrence is not retried.
-    assert dispatch(ONE_PM_MS + HOUR_MS + 60_000).call_count == 0
+        current_pass(now_ms=due_ms + 60_000)
+        current_pass(now_ms=due_ms + 120_000)
+
+    (job,) = job_store.list_jobs()
+    assert job.status == JobStatus.PENDING
+    params = json.loads(job.params)
+    assert params["experiment_id"] == experiment_id
+    assert params["window_upper_bound_ms"] == due_ms
+    assert _state(store, experiment_id).last_fire_time_ms == due_ms
+    assert tracking.call_count == 3
+    assert jobs.call_count == check_requirements.call_count == 2
+    get_huey.assert_called_once_with(job.job_name)
+    get_huey.return_value.submit_task.assert_called_once()
 
 
-def test_a_claim_without_a_submission_says_so(store, dispatch, caplog):
-    # Otherwise the only trace of a lost occurrence is a claim with no matching submission log,
-    # which reads like a silent drop rather than the deliberate at-most-once behaviour.
+def test_a_failed_submission_is_logged_and_retried(store, dispatch, caplog):
     experiment_id = _experiment_with(
         store, "hourly", **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY))
     )
     dispatch(ONE_PM_MS)
+    due_ms = ONE_PM_MS + HOUR_MS
 
     with (
-        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store),
-        mock.patch("mlflow.server.jobs.submit_job", side_effect=RuntimeError("submit failed")),
-        caplog.at_level(logging.WARNING, logger="mlflow.genai.discovery.scheduler"),
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store) as tracking,
+        mock.patch(
+            "mlflow.server.jobs.submit_job", side_effect=RuntimeError("submit failed")
+        ) as submit_job,
     ):
-        run_issue_detection_scheduler(now_ms=ONE_PM_MS + HOUR_MS)
+        run_issue_detection_scheduler(now_ms=due_ms)
 
-    assert any(
-        "claimed at fire time" in record.message and experiment_id in record.message
-        for record in caplog.records
-    )
+    tracking.assert_called_once()
+    submit_job.assert_called_once()
+    assert f"Could not dispatch issue detection for experiment {experiment_id}" in caplog.text
+    assert _state(store, experiment_id).last_fire_time_ms == ONE_PM_MS
+    retry = dispatch(due_ms + 60_000)
+    retry.assert_called_once_with(**submit_job.call_args.kwargs)
+    assert _state(store, experiment_id).last_fire_time_ms == due_ms
 
 
 def test_a_pass_pages_through_more_experiments_than_one_page_holds(store, dispatch):
