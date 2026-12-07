@@ -33,10 +33,9 @@ jobs:
       matrix:
         include:
           - langchain-version: "1.4.0"
-            python-version: "3.10"
+            python-version: "3.11"
           - langchain-version: "1.4.10"
-            python-version: "3.10"
-          # LangChain 1.5 requires Python 3.11 or later.
+            python-version: "3.11"
           - langchain-version: "1.5.0"
             python-version: "3.12"
     steps:
