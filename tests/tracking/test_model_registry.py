@@ -822,6 +822,24 @@ def test_rest_registered_model_tag_endpoints_reject_prompt_marker(client):
     assert client.get_registered_model("rest_model").tags == {}
 
 
+def test_rest_set_registered_model_tag_accepts_unchanged_prompt_marker(client):
+    client.register_prompt(name="unchanged_marker_prompt", template="Hello, {{name}}!")
+
+    set_tag_url = f"{client.tracking_uri}/api/2.0/mlflow/registered-models/set-tag"
+    requests.post(
+        set_tag_url,
+        json={"name": "unchanged_marker_prompt", "key": "mlflow.prompt.is_prompt", "value": "true"},
+    ).raise_for_status()
+    assert client.get_prompt("unchanged_marker_prompt") is not None
+
+    # Mimics released `register_prompt`, which adds the marker to the caller's tags dict and sends
+    # every key through the registry client's set-tag when registering the next version.
+    registry_client = client._get_registry_client()
+    for key, value in {"mlflow.prompt.is_prompt": "true", "team": "nlp"}.items():
+        registry_client.set_registered_model_tag("unchanged_marker_prompt", key, value)
+    assert client.get_prompt("unchanged_marker_prompt").tags["team"] == "nlp"
+
+
 def test_register_prompt_reuses_tags_dict_across_versions(client):
     tags = {"team": "nlp"}
     client.register_prompt(name="reused_tags_prompt", template="Hello, {{name}}!", tags=tags)

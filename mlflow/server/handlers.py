@@ -3206,9 +3206,16 @@ def _set_registered_model_tag():
             "value": [_assert_string],
         },
     )
+    store = _get_model_registry_store()
+    if request_message.key == IS_PROMPT_TAG_KEY:
+        # Released clients resend the stored marker when registering a new prompt version, so
+        # accept a set-tag that keeps it unchanged and reject only real changes.
+        # `RegisteredModel.tags` hides the marker, so read it from `_tags`.
+        stored_tags = store.get_registered_model(name=request_message.name)._tags
+        if stored_tags.get(IS_PROMPT_TAG_KEY) == request_message.value:
+            return _wrap_response(SetRegisteredModelTag.Response())
     validate_registered_model_tag_key_is_mutable(request_message.key)
     tag = RegisteredModelTag(key=request_message.key, value=request_message.value)
-    store = _get_model_registry_store()
     store.set_registered_model_tag(name=request_message.name, tag=tag)
 
     if _is_prompt(request_message.name):
