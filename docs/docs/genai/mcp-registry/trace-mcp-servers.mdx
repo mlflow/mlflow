@@ -19,9 +19,7 @@ The server identity is configured for each server instance. The helper requires 
 initialized global OpenTelemetry SDK provider; see [Configure OpenTelemetry export](#configure-opentelemetry-export)
 before running the example.
 
-Server-side tracing requires FastMCP 3.4.8 or newer. The agent's FastMCP client needs
-FastMCP 3.0 or newer to propagate trace context to the server. Older FastMCP versions
-allowed by `mlflow[mcp]` work for tool discovery but don't propagate trace context.
+Server-side tracing requires FastMCP 3.4.8 or newer. Use FastMCP 3.x on the client to propagate trace context. Without propagated context, the server’s tool-call span appears in a separate trace.
 
 ```python
 from fastmcp import FastMCP
