@@ -85,6 +85,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_NAME,
     MLFLOW_MODEL_IS_EXTERNAL,
     MLFLOW_PARENT_RUN_ID,
+    MLFLOW_RUN_ERROR,
     MLFLOW_RUN_NAME,
     MLFLOW_RUN_NOTE,
 )
@@ -92,6 +93,7 @@ from mlflow.utils.thread_utils import ThreadLocalVariable
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import is_databricks_uri
 from mlflow.utils.validation import (
+    MAX_TAG_VAL_LENGTH,
     _validate_experiment_id_type,
     _validate_logged_model_name,
     _validate_run_id,
@@ -388,6 +390,17 @@ class ActiveRun(Run):
         # stop a run and start it again with the same ID to restore session state
         if any(r.info.run_id == self.info.run_id for r in active_run_stack):
             status = RunStatus.FINISHED if exc_type is None else RunStatus.FAILED
+            if exc_type is not None:
+                try:
+                    error = f"{exc_type.__name__}: {exc_val}"
+                    if len(error) > MAX_TAG_VAL_LENGTH:
+                        error = error[: MAX_TAG_VAL_LENGTH - 3] + "..."
+                    MlflowClient().set_tag(
+                        self.info.run_id, MLFLOW_RUN_ERROR, error, synchronous=True
+                    )
+                except Exception:
+                    # Recording diagnostics must not prevent termination or mask the user's error.
+                    _logger.warning("Failed to record the run failure reason", exc_info=True)
             end_run(RunStatus.to_string(status))
 
         return exc_type is None
@@ -469,6 +482,10 @@ def start_run(
 
     MLflow sets a variety of default tags on the run, as defined in
     `MLflow system tags <../../tracking/tracking-api.html#system_tags>`_.
+
+    When an exception escapes a run context, its type and message are saved in the
+    ``mlflow.runError`` tag on a best-effort basis. Exception messages are visible to
+    users who can read the run. Resuming a run clears its previously captured error.
 
     Args:
         run_id: If specified, get the run with the specified UUID and log parameters
@@ -604,6 +621,8 @@ def start_run(
             raise MlflowException(
                 f"Cannot start run with ID {existing_run_id} because it is in the deleted state."
             )
+        if MLFLOW_RUN_ERROR in active_run_obj.data.tags:
+            client.delete_tag(existing_run_id, MLFLOW_RUN_ERROR)
         # Use previous `end_time` because a value is required for `update_run_info`.
         end_time = active_run_obj.info.end_time
         _get_store().update_run_info(

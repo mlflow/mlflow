@@ -1,4 +1,4 @@
-import { Button, FileIcon, useDesignSystemTheme } from '@databricks/design-system';
+import { Button, FileIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import type { AsideSections } from '@databricks/web-shared/utils';
 import { KeyValueProperty, NoneCell } from '@databricks/web-shared/utils';
 import { FormattedMessage, useIntl } from 'react-intl';
@@ -22,6 +22,8 @@ import type { RunPageModelVersionSummary } from './useUnifiedRegisteredModelVers
 import { RunViewRegisteredModelsBox } from '../overview/RunViewRegisteredModelsBox';
 import Routes from '../../../routes';
 import { RunViewRegisteredPromptsBox } from '../overview/RunViewRegisteredPromptsBox';
+
+import { MLFLOW_RUN_ERROR_TAG } from '../../../constants';
 
 enum RunDetailsPageMetadataSections {
   DETAILS = 'DETAILS',
@@ -112,6 +114,20 @@ export const useRunDetailsPageOverviewSectionsV2 = ({
         })}
         value={<RunViewStatusBox status={runInfo.status} useSpinner />}
       />
+
+      {runInfo.status === 'FAILED' && tags[MLFLOW_RUN_ERROR_TAG]?.value && (
+        <KeyValueProperty
+          keyValue={intl.formatMessage({
+            defaultMessage: 'Failure reason',
+            description: 'Run page > Overview > Failure reason',
+          })}
+          value={
+            <Typography.Text css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {tags[MLFLOW_RUN_ERROR_TAG].value}
+            </Typography.Text>
+          }
+        />
+      )}
 
       <KeyValueProperty
         keyValue={intl.formatMessage({
