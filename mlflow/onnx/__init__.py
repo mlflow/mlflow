@@ -22,7 +22,7 @@ import mlflow.tracking
 from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -159,7 +159,7 @@ def save_model(
         inference: {{ inference }}
         kwargs: {{ kwargs }}
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import onnx
 
     if onnx_execution_providers is None:
@@ -179,6 +179,8 @@ def save_model(
         _save_example(mlflow_model, input_example, path)
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
     model_data_subpath = _MODEL_DATA_SUBPATH
     model_data_path = os.path.join(path, model_data_subpath)
 

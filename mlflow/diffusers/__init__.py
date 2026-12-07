@@ -26,7 +26,7 @@ from mlflow import pyfunc
 from mlflow.environment_variables import MLFLOW_DEFAULT_PREDICTION_DEVICE
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -250,7 +250,7 @@ def save_model(
         metadata: {{ metadata }}
         inference: {{ inference }}
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     try:
         import diffusers
     except ImportError as e:
@@ -307,6 +307,8 @@ def save_model(
     mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     # Copy adapter weights — normalize to the standard filename that
     # load_lora_weights() expects, so inference works regardless of

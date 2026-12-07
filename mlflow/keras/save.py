@@ -19,7 +19,7 @@ from mlflow.models import (
     ModelSignature,
     infer_pip_requirements,
 )
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -155,7 +155,7 @@ def save_model(
             mlflow.keras.save_model(model, "./model")
     """
 
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import keras
 
     if signature is None:
@@ -188,6 +188,8 @@ def save_model(
         _save_example(mlflow_model, input_example, path)
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     save_model_kwargs = save_model_kwargs or {}
 

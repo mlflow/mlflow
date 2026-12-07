@@ -37,7 +37,7 @@ from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_signature
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -224,7 +224,7 @@ def save_model(
 
         [0 0 0 0 0]
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import lightgbm as lgb
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -257,6 +257,8 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     if serialization_format == "skops":
         skops_trusted_types = list(

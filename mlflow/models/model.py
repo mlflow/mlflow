@@ -23,7 +23,11 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.models.auth_policy import AuthPolicy
-from mlflow.models.inference import _build_inference_section, _validate_inference_section
+from mlflow.models.inference import (
+    KNOWN_SECTION_KEYS,
+    _build_inference_section,
+    _validate_inference_section,
+)
 from mlflow.models.resources import Resource, ResourceType, _ResourceBuilder
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
@@ -295,10 +299,10 @@ class ModelInfo:
         without the ``inference`` argument. See :py:attr:`Model.inference
         <mlflow.models.Model.inference>`.
 
-        :getter: Gets the ``inference`` section of the logged model
+        :getter: Gets a copy of the ``inference`` section of the logged model
         :type: Optional[Dict[str, Any]]
         """
-        return self._inference
+        return copy.deepcopy(self._inference)
 
     @property
     def metadata(self) -> dict[str, Any] | None:
@@ -463,6 +467,7 @@ class Model:
         self.env_vars = env_vars
         self.auth_policy = auth_policy
         self.model_id = model_id
+        self._unvalidated_inference = None
         self.inference = inference
         self.__dict__.update(kwargs)
 
@@ -726,6 +731,8 @@ class Model:
             one written by a newer MLflow version) never makes the model unloadable: it is logged
             as a warning, reads as ``None``, and is written back unchanged when the model is saved.
         :setter: Validates and sets the ``inference`` section. Unknown keys are kept as they are.
+            Entries that this version can't validate are kept unless the new section sets
+            the same key.
         :type: Optional[Dict[str, Any]]
 
         .. Note:: Experimental: This property may change or be removed in a future release
@@ -735,8 +742,17 @@ class Model:
 
     @inference.setter
     def inference(self, value: dict[str, Any] | None) -> None:
-        self._inference = _validate_inference_section(value)
-        self._unvalidated_inference = None
+        validated = _validate_inference_section(value)
+        # Entries this version can't validate stay unless the new value sets the same key, so
+        # that `model.inference = model.inference` doesn't drop them.
+        preserved = self._unvalidated_inference
+        if isinstance(preserved, dict):
+            new_keys = value or {}
+            preserved = {k: v for k, v in preserved.items() if k not in new_keys} or None
+        else:
+            preserved = None
+        self._inference = validated
+        self._unvalidated_inference = preserved
 
     def _is_signature_from_type_hint(self):
         return self.signature._is_signature_from_type_hint if self.signature is not None else False
@@ -823,11 +839,18 @@ class Model:
             res.pop("run_id", None)
         if self.env_vars is not None:
             res["env_vars"] = self.env_vars
-        if self._inference is not None:
-            res["inference"] = copy.deepcopy(self._inference)
-        elif self._unvalidated_inference is not None:
-            res["inference"] = copy.deepcopy(self._unvalidated_inference)
+        if (section := self._inference_for_mlmodel()) is not None:
+            res["inference"] = section
         return res
+
+    def _inference_for_mlmodel(self) -> Any:
+        """The ``inference`` section to write: the validated entries plus the preserved ones."""
+        preserved = self._unvalidated_inference
+        if preserved is None:
+            return copy.deepcopy(self._inference)
+        if not isinstance(preserved, dict):
+            return copy.deepcopy(preserved)
+        return {**copy.deepcopy(self._inference or {}), **copy.deepcopy(preserved)} or None
 
     def to_yaml(self, stream=None) -> str:
         """Write the model as yaml string."""
@@ -919,19 +942,40 @@ class Model:
         return model
 
     def _load_inference_section(self, section: Any) -> None:
-        # The section is advisory: a value this version can't validate (written by a newer
+        # The section is advisory: an entry this version can't validate (written by a newer
         # MLflow, or by other tooling under the same key) must not make the model unloadable.
-        # It reads as None, which consumers treat as "do not batch", and is kept unchanged so
-        # that saving the model again preserves it.
-        try:
-            self.inference = section
-        except MlflowException as e:
+        # Each entry is validated on its own. An invalid known entry reads as absent, which
+        # consumers treat as "do not batch", and is kept unchanged so that saving the model again
+        # preserves it. Entries this version doesn't know are kept as they are.
+        if section is None:
+            return
+        if not isinstance(section, dict):
             _logger.warning(
-                "Ignoring the `inference` section of the MLmodel file, which this MLflow version "
-                "can't validate: %s The section is kept unchanged when the model is saved.",
-                e.message,
+                "Ignoring the `inference` section of the MLmodel file, which must be a dict. "
+                "The section is kept unchanged when the model is saved."
             )
             self._unvalidated_inference = copy.deepcopy(section)
+            return
+
+        valid = {}
+        preserved = {}
+        for key, entry in section.items():
+            if key not in KNOWN_SECTION_KEYS:
+                valid[key] = copy.deepcopy(entry)
+                continue
+            try:
+                valid.update(_validate_inference_section({key: entry}))
+            except MlflowException as e:
+                _logger.warning(
+                    "Ignoring the `inference.%s` entry of the MLmodel file, which this MLflow "
+                    "version can't validate: %s The entry is kept unchanged when the model is "
+                    "saved.",
+                    key,
+                    e.message,
+                )
+                preserved[key] = copy.deepcopy(entry)
+        self._inference = valid or None
+        self._unvalidated_inference = preserved or None
 
     # MLflow 2.x log_model API. Only spark flavors uses this API.
     # https://github.com/mlflow/mlflow/blob/fd2d9861fa52eeca178825c871d5d29fbb3b95c4/mlflow/models/model.py#L773-L982

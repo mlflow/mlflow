@@ -35,7 +35,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.ml_package_versions import _ML_PACKAGE_VERSIONS
 from mlflow.models import Model, ModelSignature
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import ModelInputExample, _save_example
@@ -473,7 +473,7 @@ def save_model(
         predict X: 30.0, y_pred: 60.13
 
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import torch
     from torch.export import Dim as ExportDim
 
@@ -527,6 +527,8 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     code_dir_subpath = _validate_and_copy_code_paths(code_paths, path)
 

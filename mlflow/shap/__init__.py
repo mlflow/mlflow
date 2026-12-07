@@ -13,7 +13,7 @@ import mlflow.utils.autologging_utils
 from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -440,7 +440,7 @@ def save_explainer(
         metadata: {{ metadata }}
         inference: {{ inference }}
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import shap
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -456,6 +456,8 @@ def save_explainer(
         _save_example(mlflow_model, input_example, path)
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     underlying_model_flavor = None
     underlying_model_path = None

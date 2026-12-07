@@ -111,7 +111,9 @@ def test_model_inference_is_a_copy():
     assert model.inference == _USER_TRUE
 
     model.inference["batchable"]["value"] = 1
-    model.get_model_info().inference["batchable"]["value"] = 1
+    info = model.get_model_info()
+    info.inference["batchable"]["value"] = 1
+    assert info.inference == _USER_TRUE
     model.to_dict()["inference"]["batchable"]["value"] = 1
     assert model.inference == _USER_TRUE
 
@@ -125,25 +127,92 @@ def test_setting_inference_replaces_an_unvalidated_section(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "section",
+    ("section", "readable"),
     [
-        "gpu",
-        {"batch_size": 8, "batchable": True},
-        {"batchable": {"value": True, "source": "detected_v2"}},
-        {"batchable": {"value": "maybe"}},
+        ("gpu", None),
+        ({"batch_size": 8, "batchable": True}, {"batch_size": 8}),
+        ({"batchable": {"value": True, "source": "detected_v2"}}, None),
+        ({"batchable": {"value": "maybe"}}, None),
     ],
 )
-def test_model_load_keeps_inference_section_it_cannot_validate(section, tmp_path, caplog):
+def test_model_load_keeps_inference_entries_it_cannot_validate(section, readable, tmp_path, caplog):
     path = tmp_path / "MLmodel"
     path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
 
     model = Model.load(path)
-    assert model.inference is None
-    assert model.get_model_info().inference is None
-    assert "Ignoring the `inference` section" in caplog.text
+    assert model.inference == readable
+    assert model.get_model_info().inference == readable
+    assert "Ignoring the `inference" in caplog.text
 
     model.save(path)
     assert yaml.safe_load(path.read_text())["inference"] == section
+
+
+@pytest.fixture
+def known_triton_key(monkeypatch):
+    """
+    This version knows only the `batchable` key. Pretend that `triton` is a known key whose
+    entries are validated, so that an invalid known entry can sit next to a valid one.
+    """
+    model_module = importlib.import_module("mlflow.models.model")
+    validate = model_module._validate_inference_section
+
+    def validate_with_triton(section):
+        triton = section.get("triton") if isinstance(section, dict) else None
+        if "triton" in (section or {}) and not (
+            isinstance(triton, dict) and isinstance(triton.get("format_version"), int)
+        ):
+            raise MlflowException.invalid_parameter_value("`inference.triton` is malformed.")
+        return validate(section)
+
+    monkeypatch.setattr(model_module, "KNOWN_SECTION_KEYS", ("batchable", "triton"))
+    monkeypatch.setattr(model_module, "_validate_inference_section", validate_with_triton)
+
+
+def test_invalid_known_entry_keeps_valid_entries(known_triton_key, tmp_path, caplog):
+    section = {
+        "batchable": {"value": True, "source": "user"},
+        "triton": {"format_version": "1"},
+        "batch_size": 8,
+    }
+    path = tmp_path / "MLmodel"
+    path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
+
+    model = Model.load(path)
+    assert model.inference == {"batchable": _USER_TRUE["batchable"], "batch_size": 8}
+    assert model.get_model_info().inference == model.inference
+    assert "Ignoring the `inference.triton` entry" in caplog.text
+
+    model.save(path)
+    assert yaml.safe_load(path.read_text())["inference"] == section
+
+
+def test_resaving_keeps_every_inference_entry_verbatim(known_triton_key, tmp_path):
+    section = {
+        "batchable": {"value": True, "source": "user"},
+        "triton": {"format_version": "1"},
+        "batch_size": 8,
+    }
+    path = tmp_path / "MLmodel"
+    path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
+    model = Model.load(path)
+
+    model.inference = model.inference
+    model.save(path)
+    assert yaml.safe_load(path.read_text())["inference"] == section
+
+    # Setting the section replaces the entries that the getter returns. The entry this version
+    # can't validate is kept unless the new section sets the same key.
+    model.inference = {"batchable": {"value": False, "source": "user"}}
+    assert model.inference == {"batchable": {"value": False, "source": "user"}}
+    assert model.to_dict()["inference"] == {
+        "batchable": {"value": False, "source": "user"},
+        "triton": {"format_version": "1"},
+    }
+
+    model.inference = None
+    assert model.inference is None
+    assert model.to_dict()["inference"] == {"triton": {"format_version": "1"}}
 
 
 @pytest.mark.parametrize(

@@ -41,7 +41,7 @@ from mlflow.models import (
     ModelInputExample,
     ModelSignature,
 )
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.protos.databricks_pb2 import (
@@ -527,7 +527,7 @@ def save_model(
         kwargs: Optional additional configurations for transformers serialization.
 
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import transformers
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -624,6 +624,8 @@ def save_model(
 
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     # Check task consistency between model metadata and task argument
     #  NB: Using mlflow_model.metadata instead of passed metadata argument directly, because

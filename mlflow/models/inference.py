@@ -18,7 +18,8 @@ MLflow versions can add fields without breaking older ones.
 """
 
 import copy
-from typing import Any
+from enum import Enum
+from typing import Any, Literal, TypedDict
 
 from mlflow.exceptions import MlflowException
 
@@ -26,12 +27,44 @@ BATCHABLE = "batchable"
 VALUE = "value"
 SOURCE = "source"
 
-SOURCE_USER = "user"
-SOURCE_DETECTED = "detected"
-BATCHABLE_UNKNOWN = "unknown"
+BATCHABLE_UNKNOWN: Literal["unknown"] = "unknown"
 
+
+class BatchableSource(str, Enum):
+    """Who determined the ``batchable`` value."""
+
+    # The user passed ``inference={"batchable": ...}`` when logging the model.
+    USER = "user"
+    # MLflow detected the value. Not used yet.
+    DETECTED = "detected"
+
+
+class InferenceArgument(TypedDict, total=False):
+    """The ``inference`` argument of ``log_model`` and ``save_model``."""
+
+    batchable: bool
+
+
+class BatchableEntry(TypedDict):
+    """The stored ``inference.batchable`` entry."""
+
+    # True, False, or "unknown".
+    value: bool | str
+    # A ``BatchableSource`` value.
+    source: str
+
+
+class InferenceSection(TypedDict, total=False):
+    """The ``inference`` section of the MLmodel file, as stored."""
+
+    batchable: BatchableEntry
+
+
+# Keys of the stored section that this version knows how to validate. Other keys are unknown to
+# this version and are kept as they are.
+KNOWN_SECTION_KEYS = (BATCHABLE,)
 _SUPPORTED_ARGUMENT_KEYS = (BATCHABLE,)
-_SOURCES = (SOURCE_USER, SOURCE_DETECTED)
+_SOURCE_VALUES = tuple(source.value for source in BatchableSource)
 
 
 def _is_valid_batchable_value(value: Any) -> bool:
@@ -39,10 +72,12 @@ def _is_valid_batchable_value(value: Any) -> bool:
     return isinstance(value, bool) or value == BATCHABLE_UNKNOWN
 
 
-def _build_inference_section(inference: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_inference_section(inference: InferenceArgument | None) -> InferenceSection | None:
     """
     Validate the ``inference`` argument of ``log_model`` / ``save_model`` and convert it into the
-    ``inference`` section of the MLmodel file.
+    ``inference`` section of the MLmodel file. Call it at the start of ``save_model``, before
+    anything is written, and pass the result to the model's ``inference`` setter once the
+    :py:class:`Model <mlflow.models.Model>` exists.
 
     Args:
         inference: The user's argument, for example ``{"batchable": True}``.
@@ -65,7 +100,7 @@ def _build_inference_section(inference: dict[str, Any] | None) -> dict[str, Any]
             f"Supported keys: {list(_SUPPORTED_ARGUMENT_KEYS)}."
         )
 
-    section = {}
+    section: InferenceSection = {}
     if BATCHABLE in inference:
         batchable = inference[BATCHABLE]
         if not isinstance(batchable, bool):
@@ -73,15 +108,18 @@ def _build_inference_section(inference: dict[str, Any] | None) -> dict[str, Any]
                 f"`inference['{BATCHABLE}']` must be True or False. Got {batchable!r} "
                 f"of type {type(batchable).__name__}."
             )
-        section[BATCHABLE] = {VALUE: batchable, SOURCE: SOURCE_USER}
+        section[BATCHABLE] = {VALUE: batchable, SOURCE: BatchableSource.USER.value}
     return section or None
 
 
-def _validate_inference_section(section: dict[str, Any] | None) -> dict[str, Any] | None:
+def _validate_inference_section(section: Any) -> InferenceSection | None:
     """
     Validate an ``inference`` section as stored in the MLmodel file and return a copy of it.
     Unknown keys, under ``inference`` and under ``inference.batchable``, are kept as they are.
     An empty section is normalized to ``None``.
+
+    Raises:
+        MlflowException: If the section, or a known entry in it, is malformed.
     """
     if section is None:
         return None
@@ -98,8 +136,8 @@ def _validate_inference_section(section: dict[str, Any] | None) -> dict[str, Any
         if not isinstance(batchable, dict):
             raise MlflowException.invalid_parameter_value(
                 f"`inference.{BATCHABLE}` must be a dict with `{VALUE}` and `{SOURCE}` keys, for "
-                f"example {{'{VALUE}': True, '{SOURCE}': '{SOURCE_USER}'}}. Got {batchable!r}. "
-                "To declare batchability when logging a model, pass "
+                f"example {{'{VALUE}': True, '{SOURCE}': '{BatchableSource.USER.value}'}}. "
+                f"Got {batchable!r}. To declare batchability when logging a model, pass "
                 "`log_model(..., inference={'batchable': True})`."
             )
         if VALUE not in batchable or not _is_valid_batchable_value(batchable[VALUE]):
@@ -107,32 +145,10 @@ def _validate_inference_section(section: dict[str, Any] | None) -> dict[str, Any
                 f"`inference.{BATCHABLE}.{VALUE}` must be true, false or "
                 f"'{BATCHABLE_UNKNOWN}'. Got {batchable.get(VALUE)!r}."
             )
-        if batchable.get(SOURCE) not in _SOURCES:
+        if batchable.get(SOURCE) not in _SOURCE_VALUES:
             raise MlflowException.invalid_parameter_value(
-                f"`inference.{BATCHABLE}.{SOURCE}` must be one of {list(_SOURCES)}. "
+                f"`inference.{BATCHABLE}.{SOURCE}` must be one of {list(_SOURCE_VALUES)}. "
                 f"Got {batchable.get(SOURCE)!r}."
             )
 
     return copy.deepcopy(section)
-
-
-def _set_inference(mlflow_model, inference: dict[str, Any] | None):
-    """
-    Validate the ``inference`` argument of a flavor's ``save_model`` and record it on
-    ``mlflow_model``, creating the :py:class:`Model <mlflow.models.Model>` if needed. Call it
-    before ``save_model`` writes anything, so that an invalid argument leaves no files behind.
-
-    Returns:
-        The model to keep saving into. It is ``mlflow_model`` unchanged if ``inference`` is
-        ``None`` or empty.
-    """
-    section = _build_inference_section(inference)
-    if section is None:
-        return mlflow_model
-    if mlflow_model is None:
-        # Lazy import: `mlflow.models.model` imports this module.
-        from mlflow.models import Model
-
-        mlflow_model = Model()
-    mlflow_model.inference = section
-    return mlflow_model

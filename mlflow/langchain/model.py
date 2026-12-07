@@ -46,7 +46,7 @@ from mlflow.models.dependencies_schemas import (
     _get_dependencies_schema_from_model,
     _get_dependencies_schemas,
 )
-from mlflow.models.inference import _set_inference
+from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import (
     MLMODEL_FILE_NAME,
     MODEL_CODE_PATH,
@@ -254,7 +254,7 @@ def save_model(
             set to True if the model implements `stream` method. Default to `None`.
         inference: {{ inference }}
     """
-    mlflow_model = _set_inference(mlflow_model, inference)
+    inference_section = _build_inference_section(inference)
     import langchain
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -328,6 +328,8 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
+    if inference_section is not None:
+        mlflow_model.inference = inference_section
 
     with _get_dependencies_schemas() as dependencies_schemas:
         schema = dependencies_schemas.to_dict()
