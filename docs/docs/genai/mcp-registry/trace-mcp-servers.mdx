@@ -45,7 +45,7 @@ instrument_fastmcp(
 server.run(transport="http", host="0.0.0.0", port=8000)
 ```
 
-The name must be a registered MCP server name in the form `namespace/server-name`. The version is the concrete version deployed on this server; omit it when the deployment version is unknown. Call the helper once during startup, before serving requests. Repeating the call with the same server and identity is safe; trying to register the same server with a different identity raises an error.
+Call instrument_fastmcp() once per FastMCP server instance, before it starts serving requests. Use the server’s MCP Registry name in namespace/server-name format, such as com.example/weather. Pass the version running on this instance if you know it. Otherwise, omit version.
 
 ## Configure OpenTelemetry export
 
