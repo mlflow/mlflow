@@ -2898,9 +2898,8 @@ def validate_can_create_registered_model() -> bool:
     the request's `tags` are the very tags the handler will store. So here the body is the truth
     about what will exist, and the veto applies to that family alone rather than to both.
 
-    Note this authorizes the create only. `mlflow.prompt.is_prompt` stays an ordinary tag that
-    set-tag and delete-tag can change afterwards, moving an object between families; guarding that
-    belongs to the registry store and is out of scope here.
+    The family is fixed here: the set-tag and delete-tag handlers refuse `mlflow.prompt.is_prompt`,
+    so an object cannot move between families after it is created.
     """
     # The container check first: it needs no request body, and keeping it ahead of the parse
     # preserves the short-circuit callers rely on.

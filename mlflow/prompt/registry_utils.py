@@ -303,6 +303,18 @@ def validate_prompt_version_tag_key_is_mutable(key: str) -> None:
         )
 
 
+def validate_registered_model_tag_key_is_mutable(key: str) -> None:
+    """
+    Reject changes to the prompt marker on a registered model, which decides whether the entity is
+    a prompt or a model and is set only when the entity is created.
+    """
+    if key == IS_PROMPT_TAG_KEY:
+        raise MlflowException.invalid_parameter_value(
+            f"Tag '{key}' is set when the registered model or prompt is created and cannot be "
+            "modified or deleted."
+        )
+
+
 def handle_resource_already_exist_error(
     name: str,
     is_existing_entity_prompt: bool,

@@ -785,3 +785,34 @@ def test_rest_model_version_tag_endpoints_reject_prompt_reserved_tags(client, ke
     assert get_tags("rest_model")[key] == "value"
     delete_tag("rest_model", key).raise_for_status()
     assert key not in get_tags("rest_model")
+
+
+def test_rest_registered_model_tag_endpoints_reject_prompt_marker(client):
+    client.register_prompt(name="rest_prompt", template="Hello, {{name}}!")
+    client.create_registered_model("rest_model")
+
+    set_tag_url = f"{client.tracking_uri}/api/2.0/mlflow/registered-models/set-tag"
+    delete_tag_url = f"{client.tracking_uri}/api/2.0/mlflow/registered-models/delete-tag"
+    key = "mlflow.prompt.is_prompt"
+    responses = [
+        requests.post(set_tag_url, json={"name": "rest_model", "key": key, "value": "true"}),
+        requests.post(set_tag_url, json={"name": "rest_prompt", "key": key, "value": "false"}),
+        requests.delete(delete_tag_url, json={"name": "rest_model", "key": key}),
+        requests.delete(delete_tag_url, json={"name": "rest_prompt", "key": key}),
+    ]
+    for response in responses:
+        assert response.status_code == 400
+        assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
+        assert (
+            f"Tag '{key}' is set when the registered model or prompt is created"
+            in (response.json()["message"])
+        )
+    assert not client.get_registered_model("rest_model")._is_prompt()
+    assert client.get_prompt("rest_prompt") is not None
+
+    requests.post(
+        set_tag_url, json={"name": "rest_model", "key": "env", "value": "prod"}
+    ).raise_for_status()
+    assert client.get_registered_model("rest_model").tags == {"env": "prod"}
+    requests.delete(delete_tag_url, json={"name": "rest_model", "key": "env"}).raise_for_status()
+    assert client.get_registered_model("rest_model").tags == {}

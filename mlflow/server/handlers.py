@@ -143,7 +143,10 @@ from mlflow.prompt.constants import (
     PROMPT_TEXT_TAG_KEY,
     PROMPT_TYPE_TAG_KEY,
 )
-from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_mutable
+from mlflow.prompt.registry_utils import (
+    validate_prompt_version_tag_key_is_mutable,
+    validate_registered_model_tag_key_is_mutable,
+)
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -3203,6 +3206,7 @@ def _set_registered_model_tag():
             "value": [_assert_string],
         },
     )
+    validate_registered_model_tag_key_is_mutable(request_message.key)
     tag = RegisteredModelTag(key=request_message.key, value=request_message.value)
     store = _get_model_registry_store()
     store.set_registered_model_tag(name=request_message.name, tag=tag)
@@ -3232,6 +3236,7 @@ def _delete_registered_model_tag():
             "key": [_assert_string, _assert_required],
         },
     )
+    validate_registered_model_tag_key_is_mutable(request_message.key)
     store = _get_model_registry_store()
     store.delete_registered_model_tag(name=request_message.name, key=request_message.key)
 
