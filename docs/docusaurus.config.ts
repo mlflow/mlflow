@@ -49,6 +49,15 @@ const config: Config = {
     locales: ['en'],
   },
 
+  scripts: [
+    {
+      // Hook for the Ask MLflow docs assistant, shared by every docs version.
+      // It's served from mlflow.org (mlflow/mlflow-website) and is empty until the assistant launches.
+      src: 'https://mlflow.org/ask-mlflow.js',
+      defer: true,
+    },
+  ],
+
   themes: ['@docusaurus/theme-mermaid', '@signalwire/docusaurus-theme-llms-txt'],
   markdown: {
     mermaid: true,
