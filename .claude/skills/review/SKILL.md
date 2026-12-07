@@ -92,8 +92,8 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which build 
 
 ## Prepare the review
 
-Verify the subagent's findings against the code. Compare your findings and check results with
-`jq '.timeline' "$tmp_dir/in/pr_context.json"`.
+Keep the source reviewer running until it returns or fails. Before writing the payload, verify
+its findings against the code and compare them with your own checks and `jq '.timeline' "$tmp_dir/in/pr_context.json"`.
 Check resolved and outdated threads against the current code. Use read-only `gh` for linked issues,
 PRs, or Actions logs when needed. Combine findings with a common cause and account for existing threads.
 
