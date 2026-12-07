@@ -330,6 +330,25 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             )
         return query.with_for_update()
 
+    def _issue_trace_count_query(self, session):
+        return session.query(func.count(func.distinct(SqlAssessments.trace_id))).filter(
+            SqlAssessments.assessment_type == "issue"
+        )
+
+    def get_issue_trace_counts(self, issue_ids: list[str]) -> dict[str, int]:
+        counts = {}
+        with self._tracking_store.ManagedSessionMaker() as session:
+            for ids in chunk_list(issue_ids, self._TRACE_BATCH_QUERY_ID_CHUNK_SIZE):
+                rows = (
+                    self
+                    ._issue_trace_count_query(session)
+                    .add_columns(SqlAssessments.name)
+                    .filter(SqlAssessments.name.in_(ids))
+                    .group_by(SqlAssessments.name)
+                )
+                counts.update({issue_id: count for count, issue_id in rows})
+        return counts
+
     def _trace_row_lock_query(self, session, trace_ids: list[str]):
         """
         Build a locking SELECT over the given trace_info rows, held until the transaction ends.

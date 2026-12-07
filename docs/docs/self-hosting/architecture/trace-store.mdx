@@ -104,6 +104,9 @@ for operation and lifecycle contracts.
 ## Limitations
 
 - Legacy V2 writes and workspace reassignment are not supported with a separate trace store.
+- Implement `get_issue_trace_counts` to count distinct traces referencing each issue in the current
+  workspace. With a separate trace store, issue searches using `include_trace_count=true` require
+  an explicit `order_by`; the built-in SQL store does not.
 - Historical gateway budget reconstruction is best-effort. Implement `sum_gateway_trace_cost`
   to supply plugin-owned history; unavailable history can cause budgets to undercount.
 

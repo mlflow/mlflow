@@ -128,6 +128,13 @@ class AbstractTraceStore(ABC):
         """
         raise MlflowNotImplementedException()
 
+    def get_issue_trace_counts(self, issue_ids: list[str]) -> dict[str, int]:
+        """Count distinct visible traces with issue-reference assessments for each given issue ID.
+
+        Scope counts to the current workspace. IDs with no matching traces may be omitted.
+        """
+        raise MlflowNotImplementedException("This trace store does not support issue trace counts.")
+
     def start_trace(self, trace_info: TraceInfo) -> TraceInfo:
         """
         Create a trace using the V3 API format with a complete Trace object.
