@@ -1,4 +1,5 @@
 import logging
+import re
 
 import click
 
@@ -113,6 +114,17 @@ class KeyValueType(click.ParamType):
         return value.split("=", 1)
 
 
+# Split on commas that start a new requirement, keeping version ranges (`x>=1,<2`)
+# and extras (`x[a,b]`) intact.
+_REQUIREMENT_SEPARATOR = re.compile(r",(?!\s*[<>=!~])(?![^\[\]]*\])")
+
+
+def _split_pip_requirements(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    return [req for r in _REQUIREMENT_SEPARATOR.split(value) if (req := r.strip())]
+
+
 @commands.command("predict")
 @mlflow_mcp(tool_name="predict_with_model")
 @cli_args.MODEL_URI
@@ -172,7 +184,7 @@ def predict(
         output_path=output_path,
         env_manager=env_manager,
         install_mlflow=install_mlflow,
-        pip_requirements_override=pip_requirements_override,
+        pip_requirements_override=_split_pip_requirements(pip_requirements_override),
         extra_envs=dict(env),
     )
 
