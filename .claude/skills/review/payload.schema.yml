@@ -44,11 +44,10 @@ properties:
       - COMMENT
   body:
     description: |
-      Above the Evidence section, summarize in at most three short sentences and 80 words. Don't
-      join clauses with semicolons or colons to fit more in. Open with the verdict and the entry
-      points it covers, not with what you ran (avoid "I ran ..."). Briefly cover findings and
-      runtime limitations. Mention findings already covered by a thread or without a relevant
-      diff line here.
+      Open with the verdict and the change it covers. Use at most three short sentences and
+      80 words for the summary. Include findings and runtime limitations, including findings
+      already covered by a thread or without a relevant diff line. When cases have different
+      outcomes, put each input next to its result in Evidence and keep the summary at feature level.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that shows a

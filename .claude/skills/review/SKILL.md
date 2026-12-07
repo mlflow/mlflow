@@ -61,15 +61,16 @@ Form your own findings before reading the review history.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
-Before running checks, jot down your source assessment in `$tmp_dir/work/`. When a data path changes,
-follow one value. Record its type before and after each conversion and what the next call reads or
-mutates. Identify work the caller can omit. Try the simpler path on the same input when in doubt.
+Compare the patch with the simplest implementation that preserves the intended behavior.
+Trace what each version passes to its callers. If the simpler version omits work, check it on the
+same input when useful and report the difference.
 
 ## Exercise affected behavior
 
-Exercise the affected entry point in this PR checkout where practical. A focused test works if it
-passes the triggering input through that entry point and checks the outcome. If a check stops at a
-helper or mock, identify which part of the caller's behavior still rests on source.
+Exercise the affected entry point in this PR checkout where practical. Use the project's actual
+configuration, including the implementation or template that consumes the change. A focused test
+works if it passes the triggering input through that path and checks the outcome. For a helper or
+mock, identify which part of the caller's behavior still rests on source.
 
 Workflow-installed tools such as `buf` are in `$trusted_checkout/bin`. Run the documented setup
 before citing a missing dependency as a runtime limitation. If setup fails, record the command and
