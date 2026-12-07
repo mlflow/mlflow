@@ -51,11 +51,7 @@ export class RunLinksPopover extends React.Component<Props> {
     return (
       <div>
         <span>Jump to individual runs</span>
-        <IconButton
-          icon={<CloseIcon />}
-          onClick={handleClose}
-          style={{ float: 'right', marginLeft: '7px' }}
-        />
+        <IconButton icon={<CloseIcon />} onClick={handleClose} style={{ float: 'right', marginLeft: '7px' }} />
       </div>
     );
   };
