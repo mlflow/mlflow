@@ -270,6 +270,18 @@ deny_unpinned_actions contains msg if {
 	)
 }
 
+# regal ignore:todo-comment
+# TODO: Remove once the fix reaches hosted runners.
+deny_parallel_local_actions contains msg if {
+	some entry in step_entries(input)
+	entry.parallel
+	startswith(entry.step.uses, "./")
+	msg := sprintf(
+		"Run '%s' at %s sequentially (https://github.com/actions/runner/issues/4789).",
+		[entry.step.uses, entry.location],
+	)
+}
+
 deny_self_repo_actions contains msg if {
 	actions := self_repo_actions(input)
 	count(actions) > 0
@@ -401,6 +413,7 @@ step_entries(inp) := entries if {
 		],
 		[{
 			"step": step,
+			"parallel": true,
 			"location": sprintf("job '%s', step #%d, parallel step #%d", [job_id, i + 1, j + 1]),
 		} |
 			some job_id, job in inp.jobs
@@ -511,6 +524,17 @@ has_explicit_persist_credentials(step) if {
 
 has_explicit_persist_credentials(step) if {
 	step["with"]["persist-credentials"] == true
+}
+
+deny_checkout_full_history contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/checkout@")
+	step["with"]["fetch-depth"] in {0, "0"}
+	msg := sprintf(
+		"'fetch-depth: 0' at %s is slow. Use a bounded depth (e.g., fetch-depth: 100).",
+		[entry.location],
+	)
 }
 
 deny_upload_artifact_without_retention contains msg if {

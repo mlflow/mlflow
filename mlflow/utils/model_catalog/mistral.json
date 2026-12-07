@@ -735,7 +735,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-31",
+      "last_updated_at": "2026-12-05"
     },
     "mistral-code-latest": {
       "mode": "chat",
@@ -755,7 +756,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-31",
+      "last_updated_at": "2026-12-05"
     },
     "mistral-embed": {
       "mode": "embedding",
@@ -972,7 +974,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-30",
+      "last_updated_at": "2026-12-05"
     },
     "mistral-medium-2312": {
       "mode": "chat",
@@ -1075,7 +1078,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-30",
+      "last_updated_at": "2026-12-05"
     },
     "mistral-medium-3-1-2508": {
       "mode": "chat",
@@ -1299,7 +1303,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-30",
+      "last_updated_at": "2026-12-05"
     },
     "mistral-vibe-cli-with-tools": {
       "mode": "chat",
@@ -1319,7 +1324,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-30",
+      "last_updated_at": "2026-12-05"
     },
     "open-codestral-mamba": {
       "mode": "chat",

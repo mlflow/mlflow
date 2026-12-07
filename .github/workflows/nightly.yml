@@ -167,7 +167,7 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN -u GH_TOKEN \
-            GATEWAY_URL="$GATEWAY_URL" node .claude/sandbox/gateway-proxy.mjs \
+            node .claude/sandbox/gateway-proxy.mjs \
             > "$RUNNER_TEMP/nightly-gateway-proxy.log" 2>&1 &
           proxy_pid=$!
           printf '%s\n' "$proxy_pid" > "$RUNNER_TEMP/nightly-gateway-proxy.pid"
@@ -197,7 +197,6 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
-            DATABRICKS_HOST="$DATABRICKS_HOST" TRACE_LOCATION="$TRACE_LOCATION" \
             node .claude/sandbox/otel-proxy.mjs \
             > "$RUNNER_TEMP/nightly-telemetry-proxy.log" 2>&1 &
           proxy_pid=$!

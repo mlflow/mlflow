@@ -679,7 +679,6 @@ jobs:
               GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             run: |
               .claude/scripts/install-ffmpeg.sh
-              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           - name: Install Claude Code
             run: |
               .claude/scripts/install-claude.sh
@@ -688,11 +687,10 @@ jobs:
             run: |
               .claude/scripts/install-agent-browser.sh
               agent-browser --version
-      # Needs setup-node.
-      - name: Install sandbox runtime
-        run: |
-          export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
-          npm install -g @anthropic-ai/sandbox-runtime@0.0.80
+          - name: Install sandbox runtime
+            run: |
+              export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
+              npm install -g @anthropic-ai/sandbox-runtime@0.0.80
       - id: gateway
         uses: ./.github/actions/setup-gateway
         with:
@@ -714,7 +712,7 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
-            GATEWAY_URL="$GATEWAY_URL" node .claude/sandbox/gateway-proxy.mjs \
+            node .claude/sandbox/gateway-proxy.mjs \
             > "$RUNNER_TEMP/triage-gateway-proxy.log" 2>&1 &
           proxy_pid=$!
           unset GATEWAY_TOKEN placeholder_token
@@ -754,8 +752,7 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
-            DATABRICKS_HOST="$DATABRICKS_HOST" TRACE_LOCATION="$TRACE_LOCATION" \
-            TELEMETRY_SOCKET="$TELEMETRY_SOCKET" node .claude/sandbox/otel-proxy.mjs \
+            node .claude/sandbox/otel-proxy.mjs \
             > "$RUNNER_TEMP/triage-telemetry-proxy.log" 2>&1 &
           proxy_pid=$!
           unset TELEMETRY_TOKEN placeholder_token

@@ -265,4 +265,33 @@ describe('ExperimentViewRuns column utils', () => {
       ['metrics.`metric_1`', 'metrics.`metric_2`'],
     );
   });
+
+  test('reuses column definitions across refreshes until a new key appears', () => {
+    let result: ReturnType<typeof useRunsColumnDefinitions>;
+    const Component = ({ params }: { params: UseRunsColumnDefinitionsParams }) => {
+      result = useRunsColumnDefinitions(params);
+      return null;
+    };
+    const wrapper = mount(<Component params={MOCK_HOOK_PARAMS} />);
+    const initialColumns = result!;
+
+    for (const keys of [
+      { metricKeyList: [...MOCK_METRICS], paramKeyList: [...MOCK_PARAMS], tagKeyList: [...MOCK_TAGS] },
+      { metricKeyList: [...MOCK_METRICS].reverse(), paramKeyList: ['param_2'], tagKeyList: [] },
+      { metricKeyList: [], paramKeyList: [], tagKeyList: [] },
+    ]) {
+      wrapper.setProps({ params: { ...MOCK_HOOK_PARAMS, ...keys } });
+      expect(result!).toBe(initialColumns);
+    }
+
+    wrapper.setProps({ params: { ...MOCK_HOOK_PARAMS, metricKeyList: ['new_metric', 'metric_2'] } });
+    expect(result!).not.toBe(initialColumns);
+    const metrics = (result! as ColGroupDef[]).find((column) => column.groupId === COLUMN_TYPES.METRICS);
+    expect(metrics?.children.map((column: ColDef) => column.colId)).toEqual([
+      'metrics.`metric_1`',
+      'metrics.`metric_2`',
+      'metrics.`new_metric`',
+    ]);
+    wrapper.unmount();
+  });
 });

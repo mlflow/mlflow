@@ -402,7 +402,7 @@ from mlflow.store.artifact.host_policy import (
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
-from mlflow.store.db.db_types import DATABASE_ENGINES
+from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
@@ -482,6 +482,7 @@ from mlflow.utils.server_info import (
     SERVER_INFO_SKILL_CONTENT_MAX_SIZE,
     SERVER_INFO_STORE_TYPE,
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
+    SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED,
     SERVER_INFO_TRACKING_AUTH,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
@@ -8480,6 +8481,7 @@ def build_server_info_payload() -> dict[str, Any]:
         )
         skill_content_limits = {}
 
+    trace_search_regex_supported = False
     if os.environ.get(ARTIFACTS_ONLY_ENV_VAR):
         store_type = None
         trace_archival_enabled = False
@@ -8504,6 +8506,7 @@ def build_server_info_payload() -> dict[str, Any]:
             store_type = "FileStore"
         elif isinstance(store, SqlAlchemyStore):
             store_type = "SqlStore"
+            trace_search_regex_supported = store.db_type != MSSQL
         else:
             store_type = None
 
@@ -8547,6 +8550,7 @@ def build_server_info_payload() -> dict[str, Any]:
 
     return {
         SERVER_INFO_STORE_TYPE: store_type,
+        SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED: trace_search_regex_supported,
         SERVER_INFO_WORKSPACES_ENABLED: MLFLOW_ENABLE_WORKSPACES.get(),
         SERVER_INFO_TRACE_ARCHIVAL_ENABLED: trace_archival_enabled,
         SERVER_INFO_MULTIPART_UPLOADS_ENABLED: multipart_uploads_enabled,

@@ -282,7 +282,7 @@ def submit_job(
     function: Callable[..., Any],
     params: dict[str, Any],
     timeout: float | None = None,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
     creator: str | None = None,
 ) -> JobEntity:
     """
@@ -309,6 +309,7 @@ def submit_job(
         params: The params to be passed to the job function.
         timeout: (optional) The job execution timeout, default None (no timeout)
         extra_envs: (optional) Additional environment variables to set in the job subprocess.
+            A ``None`` value removes the variable from the subprocess's environment instead.
         creator: (optional) Username to record as the job creator. When omitted, falls back to
             the authenticated user stamped on ``flask.g`` by the basic-auth plugin.
 

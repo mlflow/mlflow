@@ -7,7 +7,7 @@ import { APILink } from "@site/src/components/APILink";
 
 # Moving from Labeling Sessions to Review Queues
 
-On Databricks, review queues replace labeling sessions for collecting human feedback on traces. This page is for code that uses the labeling session SDK (`mlflow.genai.create_labeling_session`, `LabelingSession` and `mlflow.genai.label_schemas`) and is moving to the Databricks review queue SDK, `mlflow.genai.databricks.review_queues`. For review queues on an MLflow tracking server, see [Review Queues](/genai/assessments/review-queues).
+On Databricks, review queues replace labeling sessions for collecting human feedback on traces. This page is for code that uses the labeling session SDK (`mlflow.genai.create_labeling_session`, `LabelingSession` and `mlflow.genai.label_schemas`) and is moving to the Databricks review queue SDK, `mlflow.genai.databricks.review_queues`. For review queues on an MLflow server, see [Review Queues](/genai/assessments/review-queues).
 
 :::note[Experimental]
 The Databricks review queue SDK is experimental and may change in a future release. Migrating sessions and passing them to review queue functions need MLflow 3.19.0 or later and a Databricks tracking URI.
