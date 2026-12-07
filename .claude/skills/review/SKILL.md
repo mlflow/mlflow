@@ -72,17 +72,17 @@ PR checkout and use earlier reports to decide what still needs testing.
 
 ## Exercise affected behavior
 
-Exercise the affected entry point in the PR checkout where practical. Use the implementation or
-template selected by the project's configuration. A focused test works if it passes the triggering
-input through that entry point and checks the outcome. For a helper or mock, identify which part
-of the caller's behavior still rests on source.
+Choose an input that triggers the behavior and run it through the affected entry point in the PR
+checkout. Use the project's configured implementation or template and inspect the output or state
+change yourself. Use relevant tests as supporting evidence. If a direct check is impractical,
+explain why and distinguish what you exercised from what you inferred from source code.
 
 Workflow-installed tools such as `buf` are in `$trusted_checkout/bin`. Run the documented setup
 before reporting that a missing dependency prevented a runtime check. If setup fails, record the
 command and error. Mock unavailable providers at their boundary when the local behavior can still be exercised.
 
-For HTTP or UI changes, read [Servers](references/servers.md). Use a running endpoint or browser
-when the behavior depends on routing, rendering, or interaction that a focused test cannot exercise.
+For a direct HTTP or UI check, read [Servers](references/servers.md). Send the request to the
+running endpoint or exercise the affected flow in the browser.
 For browser checks, follow [Browser checks and evidence](references/browser.md) and check visual
 changes in both themes. Stop any servers you start by their recorded PIDs.
 
