@@ -5,8 +5,11 @@ on:
     paths:
       - ".github/actions/setup-python/**"
       - .github/workflows/langchain-mcp.yml
+      - mlflow/entities/span.py
       - "mlflow/langchain/**"
       - mlflow/ml-package-versions.yml
+      - mlflow/tracing/export/mlflow_v3.py
+      - "mlflow/utils/autologging_utils/**"
       - mlflow/utils/rest_utils.py
       - "tests/langchain/**"
       - pyproject.toml

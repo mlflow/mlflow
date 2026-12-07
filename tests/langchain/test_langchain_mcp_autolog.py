@@ -36,6 +36,7 @@ from tests.helper_functions import get_safe_port
 _SERVER_NAME = "io.acme/weather"
 _URL = "https://weather.example.com/mcp"
 _TRANSPORT = MCPRemoteTransportType.STREAMABLE_HTTP
+_TRANSPORT_FILTER = "transport_type = 'streamable-http'"
 pytestmark = pytest.mark.skipif(IS_TRACING_SDK_ONLY, reason="Requires the full MLflow test backend")
 
 
@@ -135,7 +136,8 @@ async def test_lookup_all_endpoint_pages(second_page):
         "no_match": PagedList([], None),
     }[second_page]
 
-    def search_page(*, page_token):
+    def search_page(*, filter_string, page_token):
+        assert filter_string == _TRANSPORT_FILTER
         assert get_request_workspace() == "weather"
         if page_token is None:
             return first_page
@@ -162,7 +164,37 @@ async def test_lookup_all_endpoint_pages(second_page):
         else:
             assert await lookup is None
         assert get_request_workspace() == "other"
-    assert search.call_args_list == [mock.call(page_token=None), mock.call(page_token="next-page")]
+    assert search.call_args_list == [
+        mock.call(filter_string=_TRANSPORT_FILTER, page_token=None),
+        mock.call(filter_string=_TRANSPORT_FILTER, page_token="next-page"),
+    ]
+
+
+@pytest.mark.parametrize("page_token", [None, "next-page"])
+@pytest.mark.asyncio
+async def test_endpoint_lookup_discards_match_when_page_exceeds_deadline(page_token):
+    tracking_uri = "sqlite:///:memory:"
+    store = _get_store()
+    now = 10.0
+
+    def search_page(**kwargs):
+        nonlocal now
+        now += _mcp._LOOKUP_TIMEOUT_SECONDS
+        return PagedList([_endpoint()], page_token)
+
+    with (
+        mock.patch.object(_mcp, "monotonic", side_effect=lambda: now) as clock,
+        mock.patch.object(_mcp, "_get_store", return_value=store) as get_store,
+        mock.patch.object(store, "search_mcp_access_endpoints", side_effect=search_page) as search,
+    ):
+        assert (
+            await _mcp._lookup(_mcp._find_mcp_tool_origin, tracking_uri, _URL, _TRANSPORT, None)
+            is None
+        )
+
+    clock.assert_called()
+    get_store.assert_called_once_with(store_uri=tracking_uri)
+    search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
 
 @pytest.mark.parametrize(
@@ -397,7 +429,7 @@ async def test_exclusive_autologging_links_tools_discovered_during_manual_run(
             [forecast] = await mcp_adapter_class(mcp_url).list_tools()
             assert "Sunny in Boston" in str(await forecast.ainvoke({"city": "Boston"}))
             assert mlflow.get_last_active_trace_id() is None
-    search.assert_called_once_with(page_token=None)
+    search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
     assert "Sunny in Boston" in str(await forecast.ainvoke({"city": "Boston"}))
     trace = mlflow.get_trace(mlflow.get_last_active_trace_id(), flush=True)
@@ -432,7 +464,9 @@ async def test_tool_uses_actual_mcp_session(mcp_adapter_class, serve_weather, tr
                 span = mlflow.get_trace(mlflow.get_last_active_trace_id()).data.spans[0]
                 assert SpanAttributeKey.MCP_SERVER_NAME not in span.attributes
 
-    search.assert_called_once_with(page_token=None)
+    search.assert_called_once_with(
+        filter_string=f"transport_type = '{transport.value}'", page_token=None
+    )
 
 
 @pytest.mark.parametrize("transport", [_TRANSPORT, MCPRemoteTransportType.SSE])
@@ -485,7 +519,9 @@ async def test_authenticated_single_endpoint_links(
         endpoint = _endpoint(url=url, transport_type=transport_type)
         with _mock_endpoints(endpoint) as search:
             [forecast] = await adapter.list_tools()
-        search.assert_called_once_with(page_token=None)
+        search.assert_called_once_with(
+            filter_string=f"transport_type = '{transport_type.value}'", page_token=None
+        )
 
         with ServerWorkspaceContext("default"):
             result = await forecast.ainvoke(
@@ -520,7 +556,7 @@ async def test_prebuilt_client_requires_a_session_with_known_endpoint(mcp_adapte
 
         [forecast] = await adapter.list_tools()
         assert _mcp._MCP_TOOL_METADATA_KEY in forecast.metadata
-        search.assert_called_once_with(page_token=None)
+        search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
 
 @pytest.mark.parametrize("case", ["registry_error", "config", "changed_url", "disabled"])
@@ -548,8 +584,8 @@ async def test_adapter_discovery_without_link(mcp_adapter_class, mcp_url, case):
 
     if case == "registry_error":
         assert search.call_args_list == [
-            mock.call(page_token=None),
-            mock.call(page_token="next-page"),
+            mock.call(filter_string=_TRANSPORT_FILTER, page_token=None),
+            mock.call(filter_string=_TRANSPORT_FILTER, page_token="next-page"),
         ]
     else:
         search.assert_not_called()
@@ -571,7 +607,10 @@ async def test_adapters_with_overlapping_tool_names(mcp_adapter_class, mcp_url):
     ) as search:
         [first] = await mcp_adapter_class(mcp_url).list_tools()
         [second] = await mcp_adapter_class(second_url).list_tools()
-    assert search.call_args_list == [mock.call(page_token=None), mock.call(page_token=None)]
+    assert search.call_args_list == [
+        mock.call(filter_string=_TRANSPORT_FILTER, page_token=None),
+        mock.call(filter_string=_TRANSPORT_FILTER, page_token=None),
+    ]
 
     for forecast, server_name in [(first, _SERVER_NAME), (second, second_server)]:
         assert forecast.name == "forecast"
@@ -597,7 +636,7 @@ async def test_discovered_tool_with_json_callback(mcp_adapter_class, mcp_url, mu
     adapter = mcp_adapter_class(mcp_url)
     with _mock_endpoints(_endpoint(url=mcp_url)) as search:
         [forecast] = await adapter.list_tools()
-    search.assert_called_once_with(page_token=None)
+    search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
     if mutate_connection == "before_invocation":
         adapter.client.transport.url = f"{mcp_url}?instance=second"
@@ -637,7 +676,7 @@ async def test_discovery_times_out_without_waiting_for_store(
             assert _mcp._MCP_TOOL_METADATA_KEY not in (forecast.metadata or {})
         finally:
             release_search.set()
-    search.assert_called_once_with(page_token=None)
+    search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
 
 def test_timed_out_lookup_does_not_delay_event_loop_shutdown(monkeypatch):
@@ -709,7 +748,7 @@ async def test_tool_waits_for_pending_workspace_lookup(
     mlflow.langchain.autolog(run_tracer_inline=run_tracer_inline)
     with _mock_endpoints(_endpoint(url=mcp_url)) as search:
         [forecast] = await mcp_adapter_class(mcp_url).list_tools()
-    search.assert_called_once_with(page_token=None)
+    search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
     monkeypatch.setattr(_mcp, "_LOOKUP_TIMEOUT_SECONDS", 5 if lookup_finishes else 0.5)
     release_lookup = Event()
@@ -768,7 +807,7 @@ async def test_cancellation_during_workspace_lookup_exports_trace(
     with serve_weather(wait_for_tool=wait_for_tool) as mcp_url:
         with _mock_endpoints(_endpoint(url=mcp_url)) as search:
             [forecast] = await mcp_adapter_class(mcp_url).list_tools()
-        search.assert_called_once_with(page_token=None)
+        search.assert_called_once_with(filter_string=_TRANSPORT_FILTER, page_token=None)
 
         with mock.patch.object(_mcp, "_experiment_workspace", side_effect=get_workspace) as lookup:
             try:

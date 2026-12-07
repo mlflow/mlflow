@@ -9,6 +9,7 @@ from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from functools import wraps
 from threading import BoundedSemaphore, Thread
+from time import monotonic
 from typing import TYPE_CHECKING
 from uuid import uuid4
 from weakref import ref
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 _MCP_TOOL_METADATA_KEY = "_mlflow_mcp_tool"
 _LOOKUP_TIMEOUT_SECONDS = 2.0
+_LOOKUP_DEADLINE: ContextVar[float] = ContextVar("_LOOKUP_DEADLINE", default=float("inf"))
 _MAX_CONCURRENT_LOOKUPS = 32
 _lookup_slots = BoundedSemaphore(_MAX_CONCURRENT_LOOKUPS)
 # Concurrent tool calls share a pending workspace lookup. A finished lookup is not reused,
@@ -130,6 +132,11 @@ def patch_mcp_adapter() -> None:
         or langchain_version.is_prerelease
         or not Version("1.4.0") <= langchain_version <= Version("1.5.0")
     ):
+        _logger.debug(
+            "Skipping LangChain MCP patching. A supported LangChain version is required "
+            "(installed: %s).",
+            langchain_version if langchain_version is not None else "unavailable",
+        )
         return
 
     try:
@@ -141,7 +148,11 @@ def patch_mcp_adapter() -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", LangChainBetaWarning)
             from langchain.mcp import MCPAdapter
-    except ImportError:
+    except ImportError as exc:
+        _logger.debug(
+            "Skipping LangChain MCP patching. Could not import a required module (%s).",
+            exc.name or "module name unavailable",
+        )
         return
 
     for transport_class in (StreamableHttpTransport, SSETransport):
@@ -212,12 +223,18 @@ async def _tracked_transport_session(transport, connection):
 def _find_mcp_tool_origin(
     tracking_uri: str, url: str, transport: MCPRemoteTransportType, workspace: str | None
 ) -> _MCPToolOrigin | None:
+    deadline = _LOOKUP_DEADLINE.get()
+    filter_string = f"transport_type = '{transport.value}'"
     match = None
     page_token = None
     with ServerWorkspaceContext(workspace):
         store = _get_store(store_uri=tracking_uri)
         while True:
-            page = store.search_mcp_access_endpoints(page_token=page_token)
+            if monotonic() >= deadline:
+                raise TimeoutError
+            page = store.search_mcp_access_endpoints(
+                filter_string=filter_string, page_token=page_token
+            )
             for endpoint in page:
                 if endpoint.url == url and endpoint.transport_type == transport:
                     if match is not None:
@@ -226,6 +243,8 @@ def _find_mcp_tool_origin(
             if not (page_token := page.token):
                 break
 
+    if monotonic() >= deadline:
+        raise TimeoutError
     if match is None:
         return None
 
@@ -286,9 +305,9 @@ def _is_in_memory_sqlite(tracking_uri: str) -> bool:
 
 
 async def _lookup(function, tracking_uri: str, *args):
+    deadline = monotonic() + _LOOKUP_TIMEOUT_SECONDS
+    token = _LOOKUP_DEADLINE.set(deadline)
     try:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + _LOOKUP_TIMEOUT_SECONDS
         with _single_attempt_http_requests(_LOOKUP_TIMEOUT_SECONDS):
             if _is_in_memory_sqlite(tracking_uri):
                 # The default SQLite pool gives each thread a separate in-memory database.
@@ -297,12 +316,13 @@ async def _lookup(function, tracking_uri: str, *args):
             # Keep blocking I/O out of the event loop's executor. A timed-out lookup can
             # still be unwinding in the client, so limit the number of background workers.
             slots = _lookup_slots
-            while (remaining := deadline - loop.time()) > 0:
+            while (remaining := deadline - monotonic()) > 0:
                 if slots.acquire(blocking=False):
                     break
                 # The slots are shared by all threads and event loops in this process.
                 await asyncio.sleep(min(remaining, 0.01))
             else:
+                _logger.debug("Timed out waiting for a LangChain MCP lookup worker slot.")
                 return None
 
             result = Future()
@@ -325,11 +345,15 @@ async def _lookup(function, tracking_uri: str, *args):
                 raise
 
             return await asyncio.wait_for(
-                asyncio.wrap_future(result), timeout=max(0, deadline - loop.time())
+                asyncio.wrap_future(result), timeout=max(0, deadline - monotonic())
             )
-    except Exception:
-        _logger.debug("Failed to look up LangChain MCP trace-linking metadata.")
+    except Exception as exc:
+        _logger.debug(
+            "Failed to look up LangChain MCP trace-linking metadata (%s).", type(exc).__name__
+        )
         return None
+    finally:
+        _LOOKUP_DEADLINE.reset(token)
 
 
 def _experiment_workspace(tracking_uri: str, experiment_id: str) -> str:
@@ -373,8 +397,8 @@ async def _link_session_tool_call(session: "ClientSession", url_digest: bytes, n
             # delay sending the request.
             lookup = _pending_workspace(link) if link.workspace is None else None
             links.append((link, lookup))
-    except Exception:
-        _logger.debug("Failed to prepare LangChain MCP tool span links.")
+    except Exception as exc:
+        _logger.debug("Failed to prepare LangChain MCP tool span links (%s).", type(exc).__name__)
 
     cancelled = False
     try:
@@ -384,8 +408,9 @@ async def _link_session_tool_call(session: "ClientSession", url_digest: bytes, n
         raise
     finally:
         for link, lookup in links:
-            # Other tool calls can be waiting on the same lookup, so leave it running. Its
-            # deadline bounds how long it holds a worker slot.
+            # Other tool calls can be waiting on the same lookup, so leave it running.
+            # An in-progress request can outlast the deadline. The worker holds its slot
+            # until it exits.
             if cancelled:
                 continue
             try:
@@ -393,8 +418,10 @@ async def _link_session_tool_call(session: "ClientSession", url_digest: bytes, n
                 workspace = await asyncio.shield(lookup) if lookup is not None else link.workspace
                 if workspace == link.marker.origin.workspace:
                     link.span.link_mcp_server(link.marker.origin.server, tool=name)
-            except Exception:
-                _logger.debug("Failed to link the LangChain MCP tool span.")
+            except Exception as exc:
+                _logger.debug(
+                    "Failed to link the LangChain MCP tool span (%s).", type(exc).__name__
+                )
 
 
 def _take_session_tool_links(session: "ClientSession", url_digest: bytes, name: str):

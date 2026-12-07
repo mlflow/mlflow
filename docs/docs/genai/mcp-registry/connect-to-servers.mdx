@@ -164,8 +164,12 @@ With LangChain 1.4.0 through 1.5.0 and its `mcp` extra, call `mlflow.langchain.a
 creating a `langchain.mcp.MCPAdapter` (beta). When the adapter lists its tools, MLflow looks for
 the one access endpoint in the active workspace with the adapter's URL and transport (Streamable
 HTTP or SSE). The endpoint is the registry's record of approved access, so after it is deleted,
-tools discovered again are not linked. The adapter can take a URL, a FastMCP transport, or a FastMCP client; configure
-authentication on the transport or client.
+tools discovered again are not linked. The adapter can take a URL, a FastMCP transport, or a
+FastMCP client. Configure authentication on the transport or client.
+
+For a prebuilt FastMCP client, automatic linking requires a direct Streamable HTTP or SSE
+transport. A client built from an `mcpServers` configuration can run tools, but its tool spans
+remain unlinked even when the configuration lists a single server.
 
 When a discovered tool runs, MLflow links its span to the server and version resolved at
 discovery, provided the call uses the same endpoint and the trace uses the same tracking server

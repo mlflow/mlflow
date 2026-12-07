@@ -8,10 +8,9 @@ def _catch_exception(fn):
     """A decorator that catches exceptions thrown by the wrapped function and logs them."""
 
     def wrapper(self, *args):
-        if not self._enabled:
-            return
         try:
-            fn(self, *args)
+            if getattr(self, "_enabled", True):
+                fn(self, *args)
         except Exception as e:
             _logger.debug(f"Failed to log autologging event via '{fn}'. Exception: {e}")
 
