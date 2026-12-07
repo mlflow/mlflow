@@ -52,19 +52,20 @@ Read the [payload schema](payload.schema.yml) and both files in `$tmp_dir/in/`.
   Check public APIs, serialized data, and existing clients.
 - **Missing changes.** Check sibling implementations, docs, and tests that should reflect the change.
   Identify the changed line they should mirror.
-- **Code quality.** Look for redundant state, duplicate logic, or avoidable computation, I/O, and waits
-  even when the result is correct. Identify the operation, when it runs, and how to remove it safely.
+- **Code quality.** Follow changed values from producer to consumer. Look for unnecessary copies,
+  conversions, I/O, duplicate logic, and redundant state. Even when outputs match, report what
+  work can be removed, how often it runs, and which existing inputs the fix must accept.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
 ## Exercise affected behavior
 
-- Where practical, run a focused check from the PR checkout through the entry point a user or caller
-  actually reaches. Choose inputs that distinguish the intended behavior from a plausible failure.
-  Record the entry point, input, expected result, and observed output or state.
-- A focused test can supply that evidence if it reaches the changed path and checks the outcome.
-  Mock external providers as needed. Trace unexpected results back to the source and retry recoverable
-  setup failures. Disclose what remains unverified and why.
+- Exercise the affected entry point in the PR checkout where practical. A focused test works if it
+  invokes that entry point and checks the outcome. If a check stops at a helper or mock, identify
+  which part of the caller's behavior still rests on source.
+- Try the documented setup for missing dependencies and mock unavailable external providers at
+  their boundary. Compare the expected and observed result for the chosen input. If runtime remains
+  impractical, explain what prevented the check and what the source establishes.
 - For HTTP or UI changes, read [Servers](references/servers.md). Exercise the endpoint on a running
   server or the flow in a browser. For browser checks, follow [Browser checks and evidence](references/browser.md)
   and capture reproduced findings. Check visual changes in both themes. Stop processes by their recorded PIDs.
@@ -82,8 +83,8 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which build 
 
 - Write `$tmp_dir/out/payload.json` following the schema's verdict and evidence guidance.
   Report material findings established by source or runtime evidence. Explain the trigger and
-  consequence, distinguish inference from observation, and check that the proposed fix preserves
-  intended behavior for affected callers.
+  consequence. Trace the proposed fix through affected callers, including callers outside the diff,
+  to check that it preserves their inputs and intended behavior.
 - Combine findings with the same cause. Account for existing threads in the verdict and body.
   Put new findings on the changed code responsible when possible.
 - Double-check each inline comment against the numbered diff below. Match its path, side, and

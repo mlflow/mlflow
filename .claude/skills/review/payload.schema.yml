@@ -44,12 +44,10 @@ properties:
       join clauses with semicolons or colons to fit more in. Open with the verdict and the entry
       points it covers, not with what you ran (avoid "I ran ..."). Then report only what needs
       attention: material findings, regressions, and verification gaps. Cover behavior that
-      matched expectations in one clause instead of listing each case. Distinguish runtime
-      observations from findings inferred from the code. Leave out your method, test pass
-      counts, and edge cases you judge immaterial. Disclosures required by `event` still belong
-      here. When a finding has no relevant diff line, is already covered by an existing thread,
-      or is a non-blocking note on an approval, mention it here in one clause and omit a
-      duplicate inline comment.
+      matched expectations in one clause. Limit each claim to the entry point and input combinations
+      the evidence covers. Distinguish this run's observations, source inferences, and evidence
+      from earlier reviews. Include runtime limitations and actionable non-blocking notes here.
+      Mention findings already covered by a thread or without a relevant diff line in the body.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that shows a
