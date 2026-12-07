@@ -271,8 +271,15 @@ database-backed scheduler leadership do not participate in the lease election. K
 configuration after the upgrade. The lease check guards creation of periodic job records, but
 trace archival and SQL trace rollups write directly to the tracking store and bypass that check.
 If the scheduler coordinator stalls while its process stays alive, those tasks can continue
-after the lease expires. The lease check also does not make publishing to Huey atomic with
-the job insert.
+after the lease expires.
+
+Scheduled issue detection submits the job before advancing its schedule state, so a rejected lease
+leaves the occurrence due for the next leader. Since Huey publication and schedule advancement are
+separate from job creation, a publication failure or process interruption can result in duplicate
+job records, even with a single scheduler.
+
+This limitation will be addressed when scheduled issue detection moves to the SQL executor, where
+job creation and schedule advancement can be performed atomically.
 
 For coordination across replicas, point all replicas at the same transactional SQL
 [backend store](/self-hosting/architecture/backend-store), such as PostgreSQL, using
