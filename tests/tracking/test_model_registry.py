@@ -804,7 +804,7 @@ def test_rest_registered_model_tag_endpoints_reject_prompt_marker(client):
         assert response.status_code == 400
         assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
         assert (
-            f"Tag '{key}' is set when the registered model or prompt is created"
+            f"Tag '{key}' marks an entity as a prompt or a model, is set when the entity is created"
             in (response.json()["message"])
         )
     assert not client.get_registered_model("rest_model")._is_prompt()
@@ -816,3 +816,28 @@ def test_rest_registered_model_tag_endpoints_reject_prompt_marker(client):
     assert client.get_registered_model("rest_model").tags == {"env": "prod"}
     requests.delete(delete_tag_url, json={"name": "rest_model", "key": "env"}).raise_for_status()
     assert client.get_registered_model("rest_model").tags == {}
+
+
+def test_register_prompt_reuses_tags_dict_across_versions(client):
+    tags = {"team": "nlp"}
+    client.register_prompt(name="reused_tags_prompt", template="Hello, {{name}}!", tags=tags)
+    assert tags == {"team": "nlp"}
+
+    version = client.register_prompt(name="reused_tags_prompt", template="Hi, {{name}}!", tags=tags)
+    assert version.version == 2
+    assert version.template == "Hi, {{name}}!"
+    prompt_tags = client.get_prompt("reused_tags_prompt").tags
+    assert prompt_tags["team"] == "nlp"
+    assert "_mlflow_prompt_type" not in prompt_tags
+
+
+def test_register_prompt_ignores_prompt_marker_for_existing_prompt(client):
+    client.register_prompt(name="marker_prompt", template="Hello, {{name}}!")
+
+    version = client.register_prompt(
+        name="marker_prompt",
+        template="Hi, {{name}}!",
+        tags={"mlflow.prompt.is_prompt": "true", "team": "nlp"},
+    )
+    assert version.version == 2
+    assert client.get_prompt("marker_prompt").tags["team"] == "nlp"

@@ -310,8 +310,8 @@ def validate_registered_model_tag_key_is_mutable(key: str) -> None:
     """
     if key == IS_PROMPT_TAG_KEY:
         raise MlflowException.invalid_parameter_value(
-            f"Tag '{key}' is set when the registered model or prompt is created and cannot be "
-            "modified or deleted."
+            f"Tag '{key}' marks an entity as a prompt or a model, is set when the entity is "
+            "created, and cannot be modified or deleted."
         )
 
 
