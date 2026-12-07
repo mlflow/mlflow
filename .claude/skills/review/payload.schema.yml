@@ -4,6 +4,10 @@ description: |
   Write the review payload as a JSON object matching this schema. Do not request changes,
   create a review, or approve the PR yourself. Avoid @-mentions.
 
+  Check each claim in the summary and inline comments against its source or command output.
+  Name the entry point and distinguish inputs with different outcomes. Attribute results from
+  the PR or earlier reviews, and say when a conclusion rests on source alone.
+
   Save screenshots or recordings in the supplied temporary directory's out/media folder.
   When they support a finding or verification gap, cite their absolute paths in that inline
   comment, for example:
@@ -44,16 +48,14 @@ properties:
       join clauses with semicolons or colons to fit more in. Open with the verdict and the entry
       points it covers, not with what you ran (avoid "I ran ..."). Then report only what needs
       attention: material findings, regressions, and verification gaps. Cover behavior that
-      matched expectations in one clause. Limit each claim to the entry point and input combinations
-      the evidence covers. Distinguish this run's observations, source inferences, and evidence
-      from earlier reviews. Include runtime limitations and actionable non-blocking notes here.
+      matched expectations in one clause. Include runtime limitations and actionable non-blocking notes here.
       Mention findings already covered by a thread or without a relevant diff line in the body.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that shows a
       behavior change or supports a finding or gap. Omit test pass counts, and reduce output
-      identical on both builds to one line. Keep the blank lines inside the block so GitHub
-      renders the Markdown.
+      identical on both builds to one line. Include base results only when you compared builds.
+      Keep the blank lines inside the block so GitHub renders the Markdown.
 
       ```markdown
       <details><summary>Evidence</summary>
@@ -119,8 +121,9 @@ $defs:
           ```
           ````
 
-          Say whether you observed the result at runtime or inferred it from the source. For a
-          finding reproduced in the browser, cite the screenshot or recording that shows it.
+          A suggestion replaces the selected lines. Check that applying it to that exact range
+          leaves the surrounding code intact. Say whether you observed the result at runtime or
+          inferred it from source. Cite a screenshot or recording for findings reproduced in the browser.
 
           For verification gaps, state what you tried and couldn't verify.
           Use Mermaid when helpful. Prefer code permalinks over `<path>:<line>` references.

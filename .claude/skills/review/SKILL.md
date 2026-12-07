@@ -38,37 +38,38 @@ and hooks from that checkout. Access the prepared PR merge with
 
 ## Understand the change
 
-Read the [payload schema](payload.schema.yml) and both files in `$tmp_dir/in/`.
+Read the [payload schema](payload.schema.yml). Use the title and body in `$tmp_dir/in/pr_context.json`
+to understand the intent. Read `$tmp_dir/in/pr.diff` alongside the enclosing code in `$pr_checkout`,
+including generated files whose hunks were omitted. Identify the affected entry points, the intended
+change, and the behavior existing callers rely on.
 
-- Use `pr_context.json` for intent and review history. Check each thread's resolved and outdated
-  flags against the current code. Consult linked issues, PRs, or Actions logs with read-only `gh` as needed.
-- Read `pr.diff` alongside the enclosing code in `$pr_checkout`, including generated files whose
-  hunks were omitted. Identify the affected entry points, intended change, and behavior callers rely on.
-
-## Review from five angles
+## Review the changes
 
 - **Changed behavior.** Trace inputs, state transitions, and error paths that could produce a wrong result.
 - **Callers and compatibility.** Follow changed assumptions through callers and wrappers.
   Check public APIs, serialized data, and existing clients.
 - **Missing changes.** Check sibling implementations, docs, and tests that should reflect the change.
   Identify the changed line they should mirror.
-- **Code quality.** Follow changed values from producer to consumer. Look for unnecessary copies,
-  conversions, I/O, duplicate logic, and redundant state. Even when outputs match, report what
-  work can be removed, how often it runs, and which existing inputs the fix must accept.
+- **Code quality.** For each new copy, conversion, lookup, or piece of state, ask what would
+  break if it were omitted. Check what consumers actually read or mutate. Report avoidable
+  work and duplicate logic even when outputs match, explaining the cost and the simpler path.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
 ## Exercise affected behavior
 
-- Exercise the affected entry point in the PR checkout where practical. A focused test works if it
-  invokes that entry point and checks the outcome. If a check stops at a helper or mock, identify
-  which part of the caller's behavior still rests on source.
-- Try the documented setup for missing dependencies and mock unavailable external providers at
-  their boundary. Compare the expected and observed result for the chosen input. If runtime remains
-  impractical, explain what prevented the check and what the source establishes.
-- For HTTP or UI changes, read [Servers](references/servers.md). Exercise the endpoint on a running
-  server or the flow in a browser. For browser checks, follow [Browser checks and evidence](references/browser.md)
-  and capture reproduced findings. Check visual changes in both themes. Stop processes by their recorded PIDs.
+Exercise the affected entry point in the PR checkout where practical. A focused test works if it
+invokes that entry point and checks the outcome. Compare the expected and observed result for the
+chosen input. If a check stops at a helper or mock, identify which part of the caller's behavior
+still rests on source.
+
+Workflow-installed tools such as `buf` are in `$trusted_checkout/bin`. Run the documented setup
+before citing a missing dependency as a runtime limitation. If setup fails, record the command and
+error. Mock unavailable providers at their boundary when the local behavior can still be exercised.
+
+For HTTP or UI changes, read [Servers](references/servers.md). Exercise the endpoint on a running
+server or the flow in a browser. Follow [Browser checks and evidence](references/browser.md) to
+capture reproduced findings. Check visual changes in both themes. Stop processes by their recorded PIDs.
 
 Compare with the base if the verdict depends on what the same input did before the change.
 To create a separate worktree at the first parent of the prepared merge, run
@@ -81,15 +82,17 @@ Keep each checkout's dependencies, data, and logs separate. Confirm which build 
 
 ## Prepare the review
 
-- Write `$tmp_dir/out/payload.json` following the schema's verdict and evidence guidance.
-  Report material findings established by source or runtime evidence. Explain the trigger and
-  consequence. Trace the proposed fix through affected callers, including callers outside the diff,
-  to check that it preserves their inputs and intended behavior.
-- Combine findings with the same cause. Account for existing threads in the verdict and body.
-  Put new findings on the changed code responsible when possible.
-- Double-check each inline comment against the numbered diff below. Match its path, side, and
-  line to the intended code. For a range, match both `start_side`/`start_line` and `side`/`line`
-  to the first and last intended lines in the same hunk.
+Reconcile findings with the timeline in `pr_context.json`. Check resolved and outdated threads
+against the current code. Use read-only `gh` for linked issues, PRs, or Actions logs when needed.
+Combine findings with a common cause and account for existing threads in the verdict and body.
+
+Write `$tmp_dir/out/payload.json` following the schema. For each finding, explain the trigger and
+consequence. Trace the proposed fix through its callers, including those outside the diff, to check
+that it preserves their inputs and intended behavior.
+
+Anchor each new inline comment to the changed code responsible. Double-check its path, side, and
+line against the intended code in the numbered diff. For a range, match both `start_side`/`start_line`
+and `side`/`line` to the first and last intended lines in the same hunk.
 
 ```bash
 "$trusted_checkout/.claude/scripts/number-diff.sh" < "$tmp_dir/in/pr.diff"
