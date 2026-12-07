@@ -6490,6 +6490,9 @@ def set_can_manage_experiment_permission(resp: Response):
     parse_dict(resp.json, response_message)
     experiment_id = response_message.experiment_id
     username = authenticate_request().username
+    # A new experiment can have no grants yet. Any found on its id were left by an experiment
+    # that once had the same id and was permanently deleted: SQLite reuses the highest id.
+    store.delete_grants_for_experiment(experiment_id)
     store.grant_user_permission(username, "experiment", experiment_id, MANAGE.name)
 
 

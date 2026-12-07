@@ -649,6 +649,35 @@ class SqlAlchemyStore:
                 SqlRolePermission.resource_pattern == resource_pattern,
             ).delete(synchronize_session=False)
 
+    def delete_grants_for_experiment(self, experiment_id: str) -> None:
+        """
+        Delete every synthetic-role grant on the experiment and on the scorers
+        under it (``<experiment_id>/<name>``), in all workspaces. Experiment ids
+        are global, and SQLite reuses the id of a permanently deleted experiment
+        (``mlflow gc``), so grants left on that id would otherwise apply to the
+        next experiment created. Admin-created roles are never touched.
+        """
+        experiment_id = self._validate_resource_pattern(RESOURCE_TYPE_EXPERIMENT, experiment_id)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            role_ids = self._synthetic_role_ids(session)
+            if not role_ids:
+                return
+            session.query(SqlRolePermission).filter(
+                SqlRolePermission.role_id.in_(role_ids),
+                or_(
+                    and_(
+                        SqlRolePermission.resource_type == RESOURCE_TYPE_EXPERIMENT,
+                        SqlRolePermission.resource_pattern == experiment_id,
+                    ),
+                    and_(
+                        SqlRolePermission.resource_type == RESOURCE_TYPE_SCORER,
+                        SqlRolePermission.resource_pattern.startswith(
+                            f"{experiment_id}/", autoescape=True
+                        ),
+                    ),
+                ),
+            ).delete(synchronize_session=False)
+
     def rename_grants_for_resource(
         self,
         resource_type: str,

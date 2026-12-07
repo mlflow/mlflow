@@ -7,6 +7,8 @@ from mlflow.server.auth.permissions import (
     EDIT,
     MANAGE,
     READ,
+    RESOURCE_TYPE_EXPERIMENT,
+    RESOURCE_TYPE_SCORER,
     RESOURCE_TYPE_SKILL,
     USE,
     VALID_RESOURCE_TYPES,
@@ -478,6 +480,32 @@ def test_update_role_permission_invalid_permission(store):
     rp = store.add_role_permission(role.id, "experiment", "123", "READ")
     with pytest.raises(MlflowException, match="Invalid permission"):
         store.update_role_permission(rp.id, "INVALID")
+
+
+def test_delete_grants_for_experiment(store, user, user2):
+    store.grant_user_permission(user.username, RESOURCE_TYPE_EXPERIMENT, "1", MANAGE.name)
+    store.grant_user_permission(user2.username, RESOURCE_TYPE_EXPERIMENT, "1", READ.name)
+    store.grant_user_permission(user.username, RESOURCE_TYPE_SCORER, "1/my%2Fscorer", MANAGE.name)
+    store.grant_user_permission(user.username, RESOURCE_TYPE_EXPERIMENT, "10", MANAGE.name)
+    store.grant_user_permission(user.username, RESOURCE_TYPE_SCORER, "10/scorer", MANAGE.name)
+    role = store.create_role(random_str(), DEFAULT_WORKSPACE_NAME)
+    store.add_role_permission(role.id, RESOURCE_TYPE_EXPERIMENT, "1", READ.name)
+
+    store.delete_grants_for_experiment("1")
+
+    def permission(user_id, resource_type, resource_id):
+        return store.get_role_permission_for_resource(
+            user_id, resource_type, resource_id, DEFAULT_WORKSPACE_NAME
+        )
+
+    assert permission(user.id, RESOURCE_TYPE_EXPERIMENT, "1") is None
+    assert permission(user2.id, RESOURCE_TYPE_EXPERIMENT, "1") is None
+    assert permission(user.id, RESOURCE_TYPE_SCORER, "1/my%2Fscorer") is None
+    assert permission(user.id, RESOURCE_TYPE_EXPERIMENT, "10") == MANAGE
+    assert permission(user.id, RESOURCE_TYPE_SCORER, "10/scorer") == MANAGE
+    assert [
+        (rp.resource_pattern, rp.permission) for rp in store.list_role_permissions(role.id)
+    ] == [("1", READ.name)]
 
 
 # ---- User grant batches ----
