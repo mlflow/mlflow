@@ -102,6 +102,8 @@ def test_issue_only_experiment_cleanup_does_not_depend_on_traces(backend_store):
     exp_id = store.create_experiment("issue-only")
     issue = store.create_issue(exp_id, "Issue without assessments", "")
     assert backend.traces == {}
+    found = store.search_issues(experiment_id=exp_id, include_trace_count=True, order_by=["name"])
+    assert found[0].trace_count == 0
     with store.ManagedSessionMaker() as session:
         assert session.query(SqlIssue).count() == 1
     store.delete_experiment(exp_id)

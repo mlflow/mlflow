@@ -56,6 +56,11 @@ class WorkspaceAwareSqlAlchemyTraceStore(SqlAlchemyTraceStore):
             return self._apply_trace_row_lock(query)
         return query
 
+    def _issue_trace_count_query(self, session):
+        query = super()._issue_trace_count_query(session)
+        visible_traces = self._trace_query(session).with_entities(SqlTraceInfo.request_id)
+        return query.filter(SqlAssessments.trace_id.in_(visible_traces))
+
     def _validate_trace_accessible(self, session, trace_id: str) -> None:
         workspace = self._tracking_store._get_active_workspace()
         exists_row = (

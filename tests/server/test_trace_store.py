@@ -144,7 +144,32 @@ def test_unsupported_trace_mutation_returns_structured_501(monkeypatch, db_uri, 
         store._dispose_engine()
 
 
-def test_issue_http_crud_uses_tracking_store(monkeypatch, db_uri, tmp_path):
+def test_issue_search_without_plugin_count_support(monkeypatch, db_uri, tmp_path):
+    store = _build_tracking_store(
+        SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=AbstractTraceStore()
+    )
+    monkeypatch.setattr(handlers, "_tracking_store", store)
+    try:
+        exp_id = store.create_experiment("no-count-support")
+        issue = store.create_issue(exp_id, "Issue", "")
+        with app.test_client() as client:
+            url = "/api/3.0/mlflow/issues/search"
+            response = client.post(url, json={"experiment_id": exp_id})
+            assert response.status_code == 200
+            row = response.get_json()["issues"][0]
+            assert row["issue_id"] == issue.issue_id
+            assert "trace_count" not in row
+            response = client.post(
+                url,
+                json={"experiment_id": exp_id, "order_by": ["name"], "include_trace_count": True},
+            )
+            assert response.status_code == 501
+            assert response.get_json()["error_code"] == "NOT_IMPLEMENTED"
+    finally:
+        store._dispose_engine()
+
+
+def test_issue_http_crud_uses_tracking_and_counts_use_trace_store(monkeypatch, db_uri, tmp_path):
     backend = MemoryTraceStore()
     store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
     monkeypatch.setattr(handlers, "_tracking_store", store)
@@ -165,7 +190,27 @@ def test_issue_http_crud_uses_tracking_store(monkeypatch, db_uri, tmp_path):
             store.create_assessment(
                 IssueReference(issue_id=issue_id, issue_name="Issue", trace_id="tr-http")
             )
-            store.create_issue(exp_id, "Issue without assessments", "")
+            second = store.create_issue(exp_id, "Issue without assessments", "")
+            search_url = "/ajax-api/3.0/mlflow/issues/search"
+            query = {"experiment_id": exp_id, "include_trace_count": True}
+            response = client.post(search_url, json=query)
+            assert response.status_code == 501
+            assert response.get_json()["error_code"] == "NOT_IMPLEMENTED"
+            assert "order_by" in response.get_json()["message"]
+            query.update(
+                order_by=["name ASC"], include_total_count=True, view="basic", max_results=1
+            )
+            response = client.post(search_url, json=query)
+            assert response.status_code == 200
+            assert response.get_json()["issues"][0]["trace_count"] == 1
+            assert response.get_json()["total_count"] == 2
+            response = client.post(
+                search_url,
+                json={**query, "page_token": response.get_json()["next_page_token"]},
+            )
+            assert response.status_code == 200
+            assert response.get_json()["issues"][0]["issue_id"] == second.issue_id
+            assert response.get_json()["issues"][0]["trace_count"] == 0
             response = client.patch(
                 f"/api/3.0/mlflow/issues/{issue_id}",
                 json={"issue_id": issue_id, "status": "resolved"},

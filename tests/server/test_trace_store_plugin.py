@@ -158,11 +158,21 @@ def test_installed_trace_plugin_over_http_survives_server_restart(
         issue = tracing._create_issue(
             experiment_id, "Issue", "Independent storage", source_run_id=run.info.run_id
         )
-        tracing._create_issue(experiment_id, "No evidence", "No impacted traces")
+        empty_issue = tracing._create_issue(experiment_id, "No evidence", "No impacted traces")
         assessment = tracing.log_assessment(
             trace_id, IssueReference(issue_id=issue.issue_id, issue_name=issue.name)
         )
         assert assessment.assessment_id is not None
+        page = tracing._search_issues(
+            experiment_id=experiment_id,
+            include_trace_count=True,
+            order_by=["name ASC"],
+            include_total_count=True,
+            max_results=1,
+        )
+        assert [(row.issue_id, row.trace_count) for row in page] == [(issue.issue_id, 1)]
+        assert page.total_count == 2
+        assert page.token is not None
         client.link_traces_to_run([trace_id], run.info.run_id)
 
     store_class = WorkspaceAwareSqlAlchemyStore if trace_workspace_mode else SqlAlchemyStore
@@ -193,8 +203,23 @@ def test_installed_trace_plugin_over_http_survives_server_restart(
             assert trace.data.spans[0].outputs == {"answer": "world"}
             assert trace.info.assessments[0].assessment_id == assessment.assessment_id
             assert tracing._get_issue(issue.issue_id).source_run_id == run.info.run_id
+            page = tracing._search_issues(
+                experiment_id=experiment_id,
+                include_trace_count=True,
+                order_by=["name ASC"],
+                include_total_count=True,
+                max_results=1,
+                page_token=page.token,
+            )
+            assert [(row.issue_id, row.trace_count) for row in page] == [(empty_issue.issue_id, 0)]
             assert client.delete_traces(experiment_id, trace_ids=[trace_id]) == 1
             assert tracing.store.batch_get_trace_infos([trace_id]) == []
+            assert {
+                row.trace_count
+                for row in tracing._search_issues(
+                    experiment_id=experiment_id, include_trace_count=True, order_by=["name ASC"]
+                )
+            } == {0}
             assert client.get_run(run.info.run_id).data.metrics == {"quality": 1.0}
 
         with native_store.ManagedSessionMaker() as session:

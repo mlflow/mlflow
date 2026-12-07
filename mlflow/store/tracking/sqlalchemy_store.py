@@ -65,6 +65,7 @@ from mlflow.entities.trace_status import TraceStatus
 from mlflow.entities.workspace import WorkspaceDeletionMode
 from mlflow.exceptions import (
     MlflowException,
+    MlflowNotImplementedException,
 )
 from mlflow.genai.judges.instructions_judge import (
     EXPECTATIONS_FIELD,
@@ -669,6 +670,9 @@ class SqlAlchemyStore(
             request_metadata=request_metadata,
             tags=tags,
         )
+
+    def get_issue_trace_counts(self, issue_ids: list[str]) -> dict[str, int]:
+        return self.trace_store.get_issue_trace_counts(issue_ids=issue_ids)
 
     def _get_active_workspace(self) -> str:
         """
@@ -5672,6 +5676,13 @@ class SqlAlchemyStore(
             validate_issue_fields(severity=value)
         if view not in (None, "basic", "full"):
             raise MlflowException.invalid_parameter_value("view must be basic or full")
+        external_counts = include_trace_count and self._has_external_trace_store
+        if external_counts and not order_by:
+            raise MlflowNotImplementedException(
+                "Sorting issues by trace count is not supported with a separate trace store. "
+                "Specify order_by to display trace counts, or omit include_trace_count."
+            )
+        sql_counts = include_trace_count and not external_counts
         enhanced = (
             any(
                 value is not None
@@ -5697,15 +5708,13 @@ class SqlAlchemyStore(
 
             query = self._get_query(session, SqlIssue)
 
-            if include_trace_count:
+            if sql_counts:
                 # A correlated subquery avoids GROUP BY, which SQL Server rejects unless every
                 # selected column is grouped (it ignores primary-key functional dependency).
                 trace_count_label = (
-                    select(func.count(func.distinct(SqlAssessments.trace_id)))
-                    .where(
-                        SqlAssessments.name == SqlIssue.issue_id,
-                        SqlAssessments.assessment_type == "issue",
-                    )
+                    self._default_trace_store
+                    ._issue_trace_count_query(session)
+                    .filter(SqlAssessments.name == SqlIssue.issue_id)
                     .scalar_subquery()
                     .label("trace_count")
                 )
@@ -5750,7 +5759,7 @@ class SqlAlchemyStore(
             )
 
             order_clauses = [severity_order.desc()]
-            if include_trace_count:
+            if sql_counts:
                 order_clauses.append(trace_count_label.desc())
             order_clauses.extend([
                 SqlIssue.created_timestamp.desc(),
@@ -5839,9 +5848,9 @@ class SqlAlchemyStore(
             if sort_columns:
                 # Sort keys follow the optional trace count: (SqlIssue, trace_count, *sort_keys)
                 # when requested, otherwise (SqlIssue, *sort_keys).
-                results = [(row[0], row[1]) if include_trace_count else row[0] for row in results]
+                results = [(row[0], row[1]) if sql_counts else row[0] for row in results]
 
-            if include_trace_count:
+            if sql_counts:
                 issues = [
                     sql_issue.to_mlflow_entity(trace_count=trace_count, basic=view == "basic")
                     for sql_issue, trace_count in results[:max_results]
@@ -5852,7 +5861,11 @@ class SqlAlchemyStore(
                     for sql_issue in results[:max_results]
                 ]
 
-            return PagedList(issues, token=next_token, total_count=total_count)
+        if external_counts and issues:
+            counts = self.get_issue_trace_counts([issue.issue_id for issue in issues])
+            for issue in issues:
+                issue.trace_count = counts.get(issue.issue_id, 0)
+        return PagedList(issues, token=next_token, total_count=total_count)
 
     # ===================================================================================
     # Helper Methods for Secrets & Endpoints

@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import sqlite3
+from collections import defaultdict
 from unittest import mock
 
 import pytest
@@ -101,6 +102,17 @@ class MemoryTraceStore(AbstractTraceStore):
         self.assessments.append(assessment)
         return assessment
 
+    def get_issue_trace_counts(self, issue_ids):
+        traces = defaultdict(set)
+        for assessment in self.assessments:
+            if (
+                isinstance(assessment, IssueReference)
+                and assessment.name in issue_ids
+                and self.traces[assessment.trace_id][0] == get_request_workspace()
+            ):
+                traces[assessment.name].add(assessment.trace_id)
+        return {issue_id: len(ids) for issue_id, ids in traces.items()}
+
     def on_run_deleted(self, run_id, *, permanent=False):
         self.assessments = [
             a
@@ -198,7 +210,7 @@ def test_external_trace_filtering_uses_public_metadata_api_and_host_session(back
     assert set(filter_experiments.call_args.args[1]) == {"1", "2"}
 
 
-def test_host_owns_issues_and_associations(backend_store):
+def test_host_owns_issues_and_counts_only_the_requested_page_in_trace_store(backend_store):
     store, backend = backend_store
     assert backend._tracking_store is store
     exp_id = store.create_experiment("host-owned")
@@ -216,6 +228,29 @@ def test_host_owns_issues_and_associations(backend_store):
                 trace_id=trace_id,
             )
         )
+    params = {
+        "experiment_id": exp_id,
+        "include_trace_count": True,
+        "order_by": ["name DESC"],
+        "include_total_count": True,
+    }
+    with mock.patch.object(
+        backend, "get_issue_trace_counts", wraps=backend.get_issue_trace_counts
+    ) as counts:
+        both = store.search_issues(**params, max_results=2)
+        assert [issue.trace_count for issue in both] == [1, 2]
+        page = store.search_issues(**params, max_results=1)
+        assert [(issue.issue_id, issue.trace_count) for issue in page] == [(second.issue_id, 1)]
+        assert page.total_count == 2
+        assert page.token is not None
+        page = store.search_issues(**params, max_results=1, page_token=page.token)
+        assert [(issue.issue_id, issue.trace_count) for issue in page] == [(first.issue_id, 2)]
+        assert page.token is None
+        assert counts.call_args_list == [
+            mock.call(issue_ids=[second.issue_id, first.issue_id]),
+            mock.call(issue_ids=[second.issue_id]),
+            mock.call(issue_ids=[first.issue_id]),
+        ]
     assert (
         store.update_issue(first.issue_id, status=IssueStatus.RESOLVED).status
         == IssueStatus.RESOLVED
@@ -273,6 +308,30 @@ def test_default_sql_trace_store_shares_tracking_context(store):
     ) as get_info:
         assert store.get_trace_info("tr-default") is mock.sentinel.info
     get_info.assert_called_once_with(trace_id="tr-default")
+
+
+def test_issue_trace_counts_exclude_other_workspaces(store):
+    if not store.supports_workspaces:
+        pytest.skip("Cross-workspace counts require workspace mode")
+    with WorkspaceContext("count-a"):
+        exp_a = store.create_experiment("A")
+        issue = store.create_issue(exp_a, "Issue", "")
+        create_trace(store, exp_a, "tr-a")
+        for _ in range(2):
+            store.create_assessment(
+                IssueReference(issue_id=issue.issue_id, issue_name=issue.name, trace_id="tr-a")
+            )
+    with WorkspaceContext("count-b"):
+        exp_b = store.create_experiment("B")
+        create_trace(store, exp_b, "tr-b")
+        store.create_assessment(
+            IssueReference(issue_id=issue.issue_id, issue_name=issue.name, trace_id="tr-b")
+        )
+    with WorkspaceContext("count-a"):
+        assert store.get_issue_trace_counts([issue.issue_id]) == {issue.issue_id: 1}
+        assert (
+            store.search_issues(experiment_id=exp_a, include_trace_count=True)[0].trace_count == 1
+        )
 
 
 def test_native_association_writes_use_primary_when_replica_lags(store, tmp_path):
@@ -460,7 +519,7 @@ def test_host_enforces_workspace_isolation_with_backend_only_traces(backend_stor
                 run_b.info.run_id, EntityAssociationType.RUN, EntityAssociationType.TRACE
             )
         ) == ["tr-b"]
-        assert list(store.search_issues()) == []
+        assert list(store.search_issues(include_trace_count=True, order_by=["name ASC"])) == []
     assert len(backend.traces) == 2
 
 
