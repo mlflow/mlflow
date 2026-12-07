@@ -2855,6 +2855,45 @@ def test_set_can_manage_registered_model_permission_grants_registered_model_for_
     assert ("prompt", "my-model", MANAGE.name) not in grants
 
 
+@pytest.mark.parametrize("is_prompt", [False, True])
+def test_set_can_manage_registered_model_permission_clears_grants_left_on_the_name(
+    workspace_permission_setup, is_prompt
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    previous = store.create_user("bob", "supersecurepassword", is_admin=False)
+    for resource_type in ("registered_model", "prompt"):
+        store.grant_user_permission(previous.username, resource_type, "reused", MANAGE.name)
+        with workspace_context.WorkspaceContext("team-b"):
+            store.grant_user_permission(previous.username, resource_type, "reused", MANAGE.name)
+
+    tags = [{"key": IS_PROMPT_TAG_KEY, "value": "true"}] if is_prompt else []
+    flask_resp = Response(
+        json.dumps({"registered_model": {"name": "reused", "tags": tags}}),
+        mimetype="application/json",
+    )
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/registered-models/create", method="POST", json={"name": "reused"}
+    ):
+        auth_module.set_can_manage_registered_model_permission(flask_resp)
+
+    created_type = "prompt" if is_prompt else "registered_model"
+    creator_id = store.get_user(username).id
+    for resource_type in ("registered_model", "prompt"):
+        assert (
+            store.get_role_permission_for_resource(previous.id, resource_type, "reused", "team-a")
+            is None
+        )
+        assert (
+            store.get_role_permission_for_resource(previous.id, resource_type, "reused", "team-b")
+            == MANAGE
+        )
+    assert (
+        store.get_role_permission_for_resource(creator_id, created_type, "reused", "team-a")
+        == MANAGE
+    )
+
+
 def test_filter_search_registered_models_classifies_refetched_rows(
     workspace_permission_setup, monkeypatch
 ):
@@ -11798,6 +11837,58 @@ def test_mcp_server_delete_requires_stored_name_spelling(workspace_permission_se
     validator = auth_module._find_fastapi_validator(f"{prefix}/com.test/Srv", "DELETE")
     with pytest.raises(MlflowException, match="Use the exact name 'com.test/srv'"):
         asyncio.run(validator(username, request))
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+@pytest.mark.parametrize(
+    "create_path",
+    ["/api/3.0/mlflow/mcp-servers", "/api/3.0/mlflow/mcp-servers/com.test/srv/versions"],
+)
+def test_mcp_server_create_clears_grants_left_on_the_name(
+    workspace_permission_setup, monkeypatch, is_admin, create_path
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    if is_admin:
+        username = store.create_user("admin", "supersecurepassword", is_admin=True).username
+    creator = store.get_user(username)
+    previous = store.create_user("bob", "supersecurepassword", is_admin=False)
+    store.grant_user_permission(previous.username, "mcp_server", "com.test/srv", MANAGE.name)
+    monkeypatch.setattr(auth_module, "_authenticate_fastapi_request", lambda _: creator)
+    monkeypatch.setattr(
+        auth_module,
+        "resolve_workspace_for_request_if_enabled",
+        lambda *_: SimpleNamespace(name="team-a"),
+    )
+    servers = {}
+
+    def get_mcp_server(name):
+        if name not in servers:
+            raise MlflowException("not found", RESOURCE_DOES_NOT_EXIST)
+        return servers[name]
+
+    def create_server():
+        servers["com.test/srv"] = SimpleNamespace(
+            name="com.test/srv", workspace="team-a", created_by=username
+        )
+        return PlainTextResponse("created")
+
+    monkeypatch.setattr(auth_module._get_tracking_store(), "get_mcp_server", get_mcp_server)
+    app = FastAPI()
+    app.post("/api/3.0/mlflow/mcp-servers/{name:path}")(lambda name: create_server())
+    app.post("/api/3.0/mlflow/mcp-servers")(create_server)
+    auth_module.add_fastapi_permission_middleware(app)
+
+    response = TestClient(app).post(create_path, json={"name": "com.test/srv"})
+
+    assert response.status_code == 200, response.text
+    assert (
+        store.get_role_permission_for_resource(previous.id, "mcp_server", "com.test/srv", "team-a")
+        is None
+    )
+    assert store.get_role_permission_for_resource(
+        creator.id, "mcp_server", "com.test/srv", "team-a"
+    ) == (None if is_admin else MANAGE)
 
 
 @pytest.mark.parametrize(

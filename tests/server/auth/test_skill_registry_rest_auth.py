@@ -354,6 +354,50 @@ def test_unrestricted_skill_responses_omit_allowed_actions(
         assert "allowed_actions" not in response.json()["skills"][0]
 
 
+@pytest.mark.parametrize("is_admin", [False, True])
+@pytest.mark.parametrize("endpoint", ["create", "versions", "bulk-register"])
+def test_creating_a_skill_clears_grants_left_on_its_name(
+    workspace_registry, monkeypatch, is_admin, endpoint
+):
+    client, auth_store, tracking_store, creator = workspace_registry
+    previous = auth_store.create_user("previous", "strong-password")
+    auth_store.grant_user_permission(previous.username, "skill", "reviewer", MANAGE.name)
+    if is_admin:
+        creator = auth_store.create_user("admin", "strong-password", is_admin=True)
+        monkeypatch.setattr(auth, "_authenticate_fastapi_request", lambda request: creator)
+
+    def register(registration, **kwargs):
+        tracking_store.create_skill(registration.name, created_by=registration.created_by)
+        return SkillVersion(name=registration.name, version=1, status=SkillStatus.ACTIVE)
+
+    monkeypatch.setattr(skill_registry_api, "register_skill_version", register)
+    monkeypatch.setattr(
+        skill_registry_api,
+        "bulk_register_skill_versions",
+        lambda registrations, **kwargs: [register(r) for r in registrations],
+    )
+    prefix = "/api/3.0/mlflow/skills"
+    version = {"source_type": "git", "source": "https://github.com/acme/skills.git"}
+    if endpoint == "create":
+        response = client.post(prefix, json={"name": "reviewer"})
+    elif endpoint == "versions":
+        response = client.post(f"{prefix}/reviewer/versions", json={"name": "reviewer", **version})
+    else:
+        response = client.post(
+            f"{prefix}/bulk-register",
+            json={"skills": [{"name": "reviewer", "digest": "a" * 64, **version}]},
+        )
+
+    assert response.status_code == 200, response.text
+    assert (
+        auth_store.get_role_permission_for_resource(previous.id, "skill", "reviewer", "default")
+        is None
+    )
+    assert auth_store.get_role_permission_for_resource(
+        creator.id, "skill", "reviewer", "default"
+    ) == (None if is_admin else MANAGE)
+
+
 @pytest.mark.parametrize("admin_delete", [False, True])
 def test_permission_cleanup_failure_is_logged_after_committed_delete(
     workspace_registry, monkeypatch, caplog, admin_delete
