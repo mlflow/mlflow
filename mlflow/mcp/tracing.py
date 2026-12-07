@@ -31,7 +31,7 @@ _logger = logging.getLogger(__name__)
 @dataclass
 class _CallState:
     server: FastMCP | None
-    entry_span: otel_trace.Span
+    entry_span: otel_trace.Span | None
 
 
 _active_call: contextvars.ContextVar[_CallState | None] = contextvars.ContextVar(
@@ -50,20 +50,23 @@ def instrument_fastmcp(
     name: str,
     version: str | None = None,
 ) -> None:
-    """Add MCP Registry identity to a FastMCP server's native tool-call spans.
+    """
+    Add MCP Registry identity to a FastMCP server's native tool-call spans.
 
     Call this during server setup, before starting the server and after configuring the
     global OpenTelemetry SDK provider with ``opentelemetry.trace.set_tracer_provider()``.
     FastMCP creates its spans through that provider. Multiple servers may share it.
 
     Args:
-        server: FastMCP server instance to instrument. Requires FastMCP 3.4.8 or newer.
+        server: FastMCP server instance to instrument. Supports FastMCP 3.4.8+ in the
+            3.x series and FastMCP 4.x.
         name: Registered MCP server name, such as ``com.example/weather``.
         version: Optional concrete version running on this deployment.
 
     Raises:
-        MlflowException: If the server identity or provider configuration is invalid,
-            or if the server has already been registered with a different identity or provider.
+        mlflow.exceptions.MlflowException: If the server identity or provider configuration is
+            invalid, or if the server has already been registered with a different identity or
+            provider.
     """
     identity = MCPServerRef(name=name, version=version)
 
@@ -74,9 +77,8 @@ def instrument_fastmcp(
     except ImportError as exc:
         raise MlflowException.invalid_parameter_value(
             "FastMCP server tracing requires FastMCP>=3.4.8 with server middleware and native "
-            "OpenTelemetry telemetry. The `mlflow[mcp]` extra allows older versions for client "
-            "use; install a compatible version with `pip install 'mlflow[mcp]' "
-            "'fastmcp>=3.4.8,<4'`."
+            "OpenTelemetry telemetry. Install a compatible version with "
+            "`pip install mlflow 'fastmcp>=3.4.8,<5'`."
         ) from exc
 
     required_methods = ("add_middleware", "get_tool")
@@ -112,7 +114,16 @@ def instrument_fastmcp(
 
         class _MCPServerIdentityMiddleware(Middleware):
             async def on_call_tool(self, context: MiddlewareContext, call_next: CallNext) -> Any:
-                call_state = _CallState(server, otel_trace.get_current_span())
+                entry_span: otel_trace.Span | None = otel_trace.get_current_span()
+                # FastMCP 4 can open the request span before middleware and add the
+                # tool name before lookup. An already-named span belongs to an outer call.
+                if (
+                    isinstance(entry_span, SDKSpan)
+                    and entry_span.attributes.get("fastmcp.span.seam") is True
+                    and GenAiSemconvKey.TOOL_NAME not in entry_span.attributes
+                ):
+                    entry_span = None
+                call_state = _CallState(server, entry_span)
                 token = _active_call.set(call_state)
                 try:
                     return await call_next(context)

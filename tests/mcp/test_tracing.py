@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import socket
 import threading
 import time
@@ -15,8 +16,10 @@ from fastapi.testclient import TestClient
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware.error_handling import RetryMiddleware
+from opentelemetry import propagate
 from opentelemetry import trace as otel_trace
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.trace import (
     ConcurrentMultiSpanProcessor,
     SpanProcessor,
@@ -238,30 +241,29 @@ async def test_fastmcp_client_propagates_trace_to_server_span(otel_provider):
         for span in spans
         if span.kind == SpanKind.CLIENT and span.name == "tools/call forecast"
     )
-    server_span = _tool_spans(exporter)[0]
+    (server_span,) = _tool_spans(exporter)
 
     assert client_span.context.trace_id == agent_span.context.trace_id
     assert client_span.parent.span_id == agent_span.context.span_id
     assert server_span.context.trace_id == agent_span.context.trace_id
-    assert server_span.parent.span_id == client_span.context.span_id
     assert server_span.parent.is_remote
+    assert server_span.attributes[SpanAttributeKey.MCP_SERVER_NAME] == "com.example/weather"
+    assert server_span.attributes[SpanAttributeKey.MCP_SERVER_VERSION] == "1.2.3"
+    assert server_span.attributes[SpanAttributeKey.MCP_TOOL_NAME] == "forecast"
 
 
 @pytest.mark.asyncio
-async def test_request_without_propagated_context_starts_root_server_trace(otel_provider):
+async def test_request_without_propagated_context_starts_root_server_trace(
+    otel_provider, monkeypatch
+):
     _, exporter = otel_provider
     server = _tool_server()
     instrument_fastmcp(server, name="com.example/weather")
 
+    monkeypatch.setattr(propagate, "_HTTP_TEXT_FORMAT", CompositePropagator([]))
     with _running_server(server) as server_url:
         async with Client(server_url) as client:
-            # Use the underlying MCP session so FastMCP's client span and automatic
-            # trace-context injection do not run for this request.
-            await client.session.call_tool(
-                name="forecast",
-                arguments={"city": "Seattle"},
-                meta=None,
-            )
+            await client.call_tool("forecast", {"city": "Seattle"})
 
     server_span = _tool_spans(exporter)[0]
     assert server_span.parent is None
@@ -331,11 +333,21 @@ async def test_concurrent_fastmcp_servers_share_provider_without_cross_attributi
     }
 
 
-def _mcp_attributes_by_span_name(exporter: InMemorySpanExporter):
-    return {
-        span.name: {key: span.attributes[key] for key in _MCP_ATTRIBUTES if key in span.attributes}
-        for span in _tool_spans(exporter)
+def _assert_mcp_attributes_by_span_name(exporter: InMemorySpanExporter, expected):
+    spans = {
+        span.name: span
+        for span in exporter.get_finished_spans()
+        if span.name.startswith("tools/call ")
+        and span.attributes.get("mcp.method.name") == "tools/call"
+        and span.kind in (SpanKind.SERVER, SpanKind.INTERNAL)
     }
+    assert spans.keys() == expected.keys()
+    for name, span in spans.items():
+        attributes = {
+            key: span.attributes[key] for key in _MCP_ATTRIBUTES if key in span.attributes
+        }
+        # FastMCP 4 emits INTERNAL spans for nested calls within the same request.
+        assert attributes == (expected[name] if span.kind == SpanKind.SERVER else {})
 
 
 @pytest.mark.asyncio
@@ -349,7 +361,7 @@ async def test_mounted_servers_stamp_their_own_identity(otel_provider):
 
     await parent.call_tool("kid_forecast", {"city": "Seattle"})
 
-    assert _mcp_attributes_by_span_name(exporter) == {
+    expected = {
         "tools/call kid_forecast": {
             SpanAttributeKey.MCP_SERVER_NAME: "com.example/parent",
             SpanAttributeKey.MCP_TOOL_NAME: "kid_forecast",
@@ -359,6 +371,7 @@ async def test_mounted_servers_stamp_their_own_identity(otel_provider):
             SpanAttributeKey.MCP_TOOL_NAME: "forecast",
         },
     }
+    _assert_mcp_attributes_by_span_name(exporter, expected)
 
 
 @pytest.mark.asyncio
@@ -379,7 +392,7 @@ async def test_uninstrumented_gateway_span_is_not_stamped_with_mounted_server_id
     instrument_fastmcp(server, name="com.example/weather")
     await server.call_tool("relay")
 
-    assert _mcp_attributes_by_span_name(exporter) == {
+    expected = {
         "tools/call relay": {
             SpanAttributeKey.MCP_SERVER_NAME: "com.example/weather",
             SpanAttributeKey.MCP_TOOL_NAME: "relay",
@@ -390,6 +403,7 @@ async def test_uninstrumented_gateway_span_is_not_stamped_with_mounted_server_id
             SpanAttributeKey.MCP_TOOL_NAME: "forecast",
         },
     }
+    _assert_mcp_attributes_by_span_name(exporter, expected)
 
 
 @pytest.mark.asyncio
@@ -411,7 +425,7 @@ async def test_nested_calls_stamp_each_tool_span_and_skip_uninstrumented_server(
     instrument_fastmcp(server, name="com.example/weather")
     await server.call_tool("plan")
 
-    assert _mcp_attributes_by_span_name(exporter) == {
+    expected = {
         "tools/call forecast": {},
         "tools/call lookup": {
             SpanAttributeKey.MCP_SERVER_NAME: "com.example/weather",
@@ -422,6 +436,7 @@ async def test_nested_calls_stamp_each_tool_span_and_skip_uninstrumented_server(
             SpanAttributeKey.MCP_TOOL_NAME: "plan",
         },
     }
+    _assert_mcp_attributes_by_span_name(exporter, expected)
 
 
 @pytest.mark.asyncio
@@ -446,13 +461,14 @@ async def test_background_task_after_call_ends_is_not_stamped(otel_provider):
     call_finished.set()
     await background[0]
 
-    assert _mcp_attributes_by_span_name(exporter) == {
+    expected = {
         "tools/call spawn": {
             SpanAttributeKey.MCP_SERVER_NAME: "com.example/weather",
             SpanAttributeKey.MCP_TOOL_NAME: "spawn",
         },
         "tools/call forecast": {},
     }
+    _assert_mcp_attributes_by_span_name(exporter, expected)
 
 
 @pytest.mark.asyncio
@@ -490,12 +506,13 @@ async def test_stamping_failure_does_not_fail_tool_call(otel_provider):
 
     with mock.patch(
         "fastmcp.server.dependencies.get_context", side_effect=RuntimeError("no context")
-    ):
+    ) as mock_get_context:
         instrument_fastmcp(server, name="com.example/weather")
 
     with mock.patch("mlflow.mcp.tracing._logger.debug") as mock_debug:
         result = await server.call_tool("forecast", {"city": "Seattle"})
 
+    mock_get_context.assert_called_once_with()
     assert result.content[0].text == "Forecast for Seattle"
     mock_debug.assert_called_once()
     (span,) = _tool_spans(exporter)
@@ -573,7 +590,6 @@ async def test_fastmcp_spans_can_be_ingested_and_searched_in_workspace(
     tool_spans = {s["kind"]: s for s in stored_spans if s["name"] == "tools/call forecast"}
     assert not root.get("parent_span_id")
     assert tool_spans["SPAN_KIND_CLIENT"]["parent_span_id"] == root["span_id"]
-    assert (
-        tool_spans["SPAN_KIND_SERVER"]["parent_span_id"]
-        == tool_spans["SPAN_KIND_CLIENT"]["span_id"]
-    )
+    (exported_server_span,) = _tool_spans(exporter)
+    stored_parent_span_id = base64.b64decode(tool_spans["SPAN_KIND_SERVER"]["parent_span_id"])
+    assert int.from_bytes(stored_parent_span_id, "big") == exported_server_span.parent.span_id

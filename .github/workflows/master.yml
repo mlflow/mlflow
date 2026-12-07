@@ -156,6 +156,39 @@ jobs:
           uv run --no-sync --with 'databricks-agents,databricks-connect' \
             pytest tests/utils/test_requirements_utils.py::test_infer_pip_requirements_on_databricks_agents
 
+  fastmcp-tracing:
+    name: FastMCP ${{ matrix.major }}.x tracing
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 3
+            requirement: "fastmcp>=3.4.8,<4"
+          - major: 4
+            requirement: "fastmcp>=4,<5"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        with:
+          python-version: "3.12"
+      - name: Install latest stable FastMCP in the series
+        env:
+          FASTMCP_REQUIREMENT: ${{ matrix.requirement }}
+        run: |
+          uv venv --seed
+          uv pip install --resolution highest --group pytest \
+            -e . opentelemetry-exporter-otlp-proto-common "$FASTMCP_REQUIREMENT"
+      - name: Verify HTTP trace linking
+        run: |
+          .venv/bin/python -m pytest \
+            tests/mcp/test_tracing.py::test_fastmcp_client_propagates_trace_to_server_span
+
   database:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
