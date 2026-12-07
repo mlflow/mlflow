@@ -799,12 +799,16 @@ def test_rest_registered_model_tag_endpoints_reject_prompt_marker(client):
         requests.post(set_tag_url, json={"name": "rest_prompt", "key": key, "value": "false"}),
         requests.delete(delete_tag_url, json={"name": "rest_model", "key": key}),
         requests.delete(delete_tag_url, json={"name": "rest_prompt", "key": key}),
+        requests.post(
+            set_tag_url, json={"name": "rest_model", "key": key.upper(), "value": "true"}
+        ),
+        requests.delete(delete_tag_url, json={"name": "rest_prompt", "key": key.upper()}),
     ]
     for response in responses:
         assert response.status_code == 400
         assert response.json()["error_code"] == "INVALID_PARAMETER_VALUE"
         assert (
-            f"Tag '{key}' marks an entity as a prompt or a model, is set when the entity is created"
+            "marks an entity as a prompt or a model, is set when the entity is created"
             in (response.json()["message"])
         )
     assert not client.get_registered_model("rest_model")._is_prompt()

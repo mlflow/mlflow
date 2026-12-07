@@ -308,7 +308,9 @@ def validate_registered_model_tag_key_is_mutable(key: str) -> None:
     Reject changes to the prompt marker on a registered model, which decides whether the entity is
     a prompt or a model and is set only when the entity is created.
     """
-    if key == IS_PROMPT_TAG_KEY:
+    # Compare case-insensitively: with a case-insensitive tag-key collation (e.g. MySQL), the store
+    # matches `MLFLOW.PROMPT.IS_PROMPT` to the stored marker.
+    if key.lower() == IS_PROMPT_TAG_KEY:
         raise MlflowException.invalid_parameter_value(
             f"Tag '{key}' marks an entity as a prompt or a model, is set when the entity is "
             "created, and cannot be modified or deleted."
