@@ -1257,9 +1257,7 @@ def _get_scoped_registered_model_filter() -> str | None:
     return getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) if has_request_context() else None
 
 
-def _get_request_message(
-    request_message, flask_request=request, schema=None, *, raise_on_parse_error=False
-):
+def _get_request_message(request_message, flask_request=request, schema=None):
     # Flask dispatches HEAD to the ListScorers GET view. Keep its selector parsing
     # identical without changing method policy for unrelated endpoints.
     if (
@@ -1307,8 +1305,10 @@ def _get_request_message(
         parse_error = e
 
     _validate_request_json_with_schema(request_json, schema, proto_parsing_succeeded)
-    # Auth scopers must reject partial messages before rewriting authorization fields.
-    if raise_on_parse_error and parse_error is not None:
+    # `ParseDict` stops at the first invalid field, leaving the message partially populated.
+    # Refuse it rather than act on a message that differs from the request body, which the
+    # authorization layer may have read.
+    if parse_error is not None:
         raise MlflowException.invalid_parameter_value(
             f"Invalid request: {parse_error}"
         ) from parse_error
