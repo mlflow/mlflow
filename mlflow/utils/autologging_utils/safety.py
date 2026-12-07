@@ -976,6 +976,16 @@ _VALIDATION_EXEMPT_ARGUMENTS = [
         "http_headers",
     ),
     ValidationExemptArgument(
+        "mistral", "create", lambda x: x is None or isinstance(x, Mapping), None, "http_headers"
+    ),
+    ValidationExemptArgument(
+        "mistral",
+        "create_async",
+        lambda x: x is None or isinstance(x, Mapping),
+        None,
+        "http_headers",
+    ),
+    ValidationExemptArgument(
         "groq", "create", lambda x: x is None or isinstance(x, Mapping), None, "extra_headers"
     ),
     # Gemini header injection goes through config.http_options.headers. Config can be
