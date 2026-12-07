@@ -27,6 +27,7 @@ from mlflow.utils.file_utils import remove_on_error
 from mlflow.utils.os import is_windows
 from mlflow.utils.process import _exec_cmd, _join_commands
 from mlflow.utils.requirements_utils import _parse_requirements
+from mlflow.utils.string_utils import quote
 from mlflow.utils.uv_utils import has_uv_lock_artifact, run_uv_sync, setup_uv_sync_environment
 
 _logger = logging.getLogger(__name__)
@@ -331,10 +332,8 @@ def _create_virtualenv(
                 "Installing additional dependencies specified by "
                 f"pip_requirements_override: {pip_requirements_override}"
             )
-            cmd = _join_commands(
-                activate_cmd,
-                f"{install_deps_cmd_prefix} --quiet {' '.join(pip_requirements_override)}",
-            )
+            reqs = " ".join(map(quote, pip_requirements_override))
+            cmd = _join_commands(activate_cmd, f"{install_deps_cmd_prefix} --quiet {reqs}")
             _exec_cmd(cmd, capture_output=capture_output, extra_env=extra_env)
 
         return activate_cmd
