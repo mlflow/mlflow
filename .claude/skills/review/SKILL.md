@@ -20,6 +20,7 @@ anything outside this machine.
 ```text
 $GITHUB_WORKSPACE/
 ├── trusted/                    # trusted_checkout; starting directory
+│   └── bin/                    # Tools such as typos
 └── pr/                         # pr_checkout; the PR's base/head merge
 
 $tmp_dir/
@@ -60,7 +61,7 @@ Identify the affected entry points, the intended behavior, and what existing cal
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
 
-Use one read-only Explore subagent as the independent source reviewer while you check the behavior.
+Use one read-only `Explore` subagent as the independent source reviewer while you check the behavior.
 Give the source reviewer the trust boundary, the diff and checkout paths, and the intended behavior.
 Ask it to trace the changed code through its callers and identify unnecessary work, including work
 repeated for each item.
@@ -77,9 +78,9 @@ checkout. Use the project's configured implementation or template and inspect th
 change yourself. Use relevant tests as supporting evidence. If a direct check is impractical,
 explain why and distinguish what you exercised from what you inferred from source code.
 
-Workflow-installed tools such as `buf` are in `$trusted_checkout/bin`. Run the documented setup
-before reporting that a missing dependency prevented a runtime check. If setup fails, record the
-command and error. Mock unavailable providers at their boundary when the local behavior can still be exercised.
+Run the documented setup before reporting that a missing dependency prevented a runtime check.
+If setup fails, record the command and error. Mock unavailable providers at their boundary when
+the local behavior can still be exercised.
 
 For a direct HTTP or UI check, read [Servers](references/servers.md). Send the request to the
 running endpoint or exercise the affected flow in the browser.
