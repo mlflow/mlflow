@@ -3,9 +3,9 @@ title: PR Code Review and Runtime Verification
 description: |
   Write the verdict and comments only to the JSON payload. Avoid @-mentions.
 
-  Check each claim in the summary and inline comments against its source or command output.
-  Name the entry point and distinguish inputs with different outcomes. Attribute results from
-  the PR or earlier reviews, and say when a conclusion rests on source alone.
+  Support claims with source code or command output. Name the entry point you checked and
+  distinguish inputs with different outcomes. Attribute results taken from the PR description
+  or review history. Say when a conclusion rests on source code alone.
 
   Save screenshots and recordings in the supplied temporary directory's out/media folder.
   Cite the absolute path in the relevant inline comment, or in the body's Evidence section
@@ -40,24 +40,24 @@ properties:
       - COMMENT
   body:
     description: |
-      Open with the verdict and the change it covers in at most three short sentences and 80 words.
-      After this summary, include any findings or runtime limitations your inline comments do not cover.
+      Summarize the PR and your verdict in at most three short sentences and 80 words.
+      After this summary, include any findings or verification gaps your inline comments do not cover.
       When cases differ, summarize the feature and pair each input with its result in Evidence.
       Group inputs only if every combination you imply is supported.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that supports
       the verdict, a finding, or a verification gap. Omit test pass counts, and reduce output
-      identical on both builds to one line. Include base results only when you compared builds.
+      identical on both checkouts to one line. Include base results only when you compared checkouts.
       Keep the blank lines inside the block so GitHub renders the Markdown.
 
       ```markdown
       <details><summary>Evidence</summary>
 
-      Base: <behavior observed on the base build>
+      Base: <behavior observed in the base checkout>
       ![Base behavior](/absolute/path/to/out/media/base.png)
 
-      PR: <behavior observed on the PR build>
+      PR: <behavior observed in the PR checkout>
       ![PR behavior](/absolute/path/to/out/media/pr.png)
 
       </details>
@@ -72,10 +72,10 @@ properties:
     pattern: ^[0-9a-f]{40}$
   comments:
     description: >-
-      For COMMENT, use inline comments for required fixes and gaps that prevent approval.
-      Anchor each to the relevant diff line. For a consequence in a caller outside the diff, anchor to the change
-      responsible and identify the caller. Include source or runtime evidence. Prioritize distinct
-      findings by impact. Use an empty array when there is nothing new to anchor.
+      For COMMENT, use inline comments for required fixes and verification gaps that prevent approval.
+      Anchor each to the relevant diff line. If the affected caller is outside the diff, name the
+      caller and anchor the comment to the responsible line. Include source or runtime evidence.
+      Prioritize distinct findings by impact. Use an empty array when there is nothing new to anchor.
     type: array
     maxItems: 10
     items:

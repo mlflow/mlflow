@@ -23,11 +23,10 @@ pass `"dark"` as the caption theme on dark pages.
 
 ## Evidence for findings
 
-Capture each finding you reproduce in the browser and cite it where you report the finding. Before
-choosing a screenshot, ask: would a reviewer who sees only this image understand why the state
-is wrong? If the answer depends on something done earlier (a selection, a search, a page
-change, a Back press), record a short video instead. If comparing with the base, capture the same
-steps on both builds.
+Capture each finding you reproduce in the browser and cite it where you report the finding. Use a
+screenshot when it shows the finding on its own. Use a recording when the finding depends on an
+earlier action, such as a selection, a search, or pressing Back. If comparing the PR and base
+checkouts, capture the same steps in both.
 
 ## Screenshots
 
