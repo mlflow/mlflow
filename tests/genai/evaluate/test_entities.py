@@ -205,6 +205,38 @@ def test_pass_if_predicate_gates_numeric_value():
     assert "scorer_a" in strict.reason
 
 
+def test_pass_if_is_resolved_from_each_rows_producing_scorer():
+    df = pd.DataFrame([
+        {"trace_id": "tr-1", "quality/value": 0.9},
+        {"trace_id": "tr-2", "quality/value": 0.9},
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        pass_criteria={"lenient": lambda v: v >= 0.8, "strict": lambda v: v >= 0.95},
+        scorer_names_by_feedback_by_trace={
+            "tr-1": {"quality": "lenient"},
+            "tr-2": {"quality": "strict"},
+        },
+    )
+    assert result.reason == "quality: value=0.9"
+
+
+def test_feedback_named_like_another_scorer_does_not_inherit_its_pass_if():
+    df = pd.DataFrame([{"trace_id": "tr-1", "safety/value": "safe", "policy_check/value": "no"}])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        pass_criteria={"categorical": lambda v: v != "unsafe"},
+        scorer_names_by_feedback_by_trace={
+            "tr-1": {"safety": "categorical", "policy_check": "safety"},
+        },
+    )
+    assert result.reason == "policy_check: value='no'"
+
+
 def test_pass_if_raising_is_reported_not_propagated():
     df = pd.DataFrame([{"scorer_a/value": "weird", "scorer_a/rationale": None}])
 

@@ -437,6 +437,42 @@ def test_evaluate_passed_respects_scorer_pass_if(server_config):
     assert "confidence" in failing.reason
 
 
+def test_evaluate_passed_respects_pass_if_for_named_feedback(server_config):
+    @scorer(pass_if=lambda v: v >= 0.8)
+    def quality_check(outputs):
+        return Feedback(name="answer_quality", value=0.9 if outputs == "good" else 0.5)
+
+    passing = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "good"}],
+        scorers=[quality_check],
+    )
+    assert passing.passed, passing.reason
+
+    failing = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "bad"}],
+        scorers=[quality_check],
+    )
+    assert not failing.passed
+    assert failing.reason == "answer_quality: value=0.5"
+
+
+def test_evaluate_passed_does_not_apply_pass_if_to_another_scorers_feedback(server_config):
+    @scorer(pass_if=lambda v: v != "unsafe")
+    def categorical(outputs):
+        return Feedback(name="safety", value="safe")
+
+    @scorer
+    def safety(outputs):
+        return Feedback(name="policy_check", value="no")
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "good"}],
+        scorers=[categorical, safety],
+    )
+    assert not result.passed
+    assert result.reason == "policy_check: value='no'"
+
+
 @pytest.mark.parametrize(
     ("quality_criteria", "expected_reason"),
     [
