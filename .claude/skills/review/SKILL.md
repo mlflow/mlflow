@@ -69,7 +69,7 @@ supporting evidence, and any fix it can verify.
 
 After your own first pass through the code, read the review history with
 `jq '.timeline' "$tmp_dir/in/pr_context.json"`. Check resolved and outdated threads against the
-PR checkout and use earlier reports to decide what still needs testing.
+PR checkout. Use earlier reports to choose inputs for your own check of the affected entry point.
 
 ## Exercise affected behavior
 
@@ -107,9 +107,10 @@ unclear, try that case through the affected entry point or explain what prevente
 Combine findings with a common cause. If a thread already covers a finding, summarize its
 current status in the body.
 
-Write `$tmp_dir/out/payload.json` following the schema. Explain what this PR introduces or
-worsens. For each fix you suggest, including alternatives and optional improvements, check what
-existing callers would observe for supported inputs. Follow callers outside the diff when needed.
+Write `$tmp_dir/out/payload.json` following the schema. For each required fix, explain how the PR
+introduces or worsens the problem, or why the failing case is part of the intended change.
+For each fix you suggest, including alternatives and optional improvements, check what existing
+callers would observe for supported inputs. Follow callers outside the diff when needed.
 If you cannot verify a fix, describe the behavior it must preserve.
 
 Anchor each new inline comment to the changed code responsible. Double-check its path, side, and
