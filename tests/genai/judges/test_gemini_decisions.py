@@ -1,4 +1,5 @@
 import json
+import sys
 from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Literal
@@ -174,7 +175,7 @@ def test_unsupported_options(kwargs):
 
 
 def test_sdk_http_contract(monkeypatch):
-    genai = pytest.importorskip("google.genai")
+    genai = pytest.importorskip("google.genai", minversion="3.2.0")
     from google.genai import _api_client, types
 
     httpx = _api_client.httpx or _api_client.httpx2
@@ -188,6 +189,8 @@ def test_sdk_http_contract(monkeypatch):
         )
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
     original = genai.Client
 
     def client(**kwargs):
@@ -230,16 +233,12 @@ def test_invalid_choice(monkeypatch, probabilities, choice):
 
 
 def test_missing_sdk(monkeypatch):
-    import sys
-
     monkeypatch.setitem(sys.modules, "google", None)
     with pytest.raises(MlflowException, match="Install google-genai>=3.2"):
         decisions._gemini_client(None, None)
 
 
 def test_old_sdk(monkeypatch):
-    import sys
-
     monkeypatch.setitem(
         sys.modules, "google", SimpleNamespace(genai=SimpleNamespace(Client=type("Client", (), {})))
     )
