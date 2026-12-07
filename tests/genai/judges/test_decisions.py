@@ -8,7 +8,7 @@ import pytest
 
 from mlflow.entities.assessment import Feedback
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges import ModelAPI, decisions, make_judge
+from mlflow.genai.judges import ModelAPI, decisions, make_judge, meets_guidelines
 from mlflow.genai.judges.typesafe import _GatewayEndpointNotSystemOne
 from mlflow.genai.scorers.base import Scorer
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -244,6 +244,14 @@ def test_model_api_rejects_unsupported_provider_route(model, model_api):
         )
 
 
+@pytest.mark.parametrize("model", ["openai:/gpt-6-luna", "gemini:/gemini-decision-1"])
+def test_builtin_judges_reject_provider_decision_apis(model):
+    with pytest.raises(MlflowException, match="Built-in judges support model_api='decisions' only"):
+        meets_guidelines(
+            guidelines="Be polite.", context={"response": "Hi"}, model=model, model_api="decisions"
+        )
+
+
 @pytest.mark.parametrize("model_api", [ModelAPI.DEFAULT, ModelAPI.DECISIONS])
 def test_typesafe_default_and_explicit_decisions_use_native_route(model_api):
     result = Feedback(name="quality", value=True)
@@ -321,12 +329,14 @@ def test_explicit_decisions_reject_chat_gateway_endpoint():
             judge(outputs="good")
 
 
+_GEMINI_INVALID_RESPONSE = "Gemini Decisions returned an invalid response"
+
+
 def _gemini_response(answer):
     return SimpleNamespace(
         answers={"evaluation": answer},
         prompt_feedback=None,
-        # Gemini omits zero-valued counts, so total_output_tokens is usually absent.
-        usage=SimpleNamespace(total_input_tokens=12, total_output_tokens=None),
+        usage=SimpleNamespace(total_input_tokens=12, total_output_tokens=0),
     )
 
 
@@ -376,7 +386,7 @@ def test_gemini_decisions_noul_preserves_probability(monkeypatch, probability, e
     assert feedback.source.source_id == "gemini:/gemini-decision-1"
     assert json.loads(feedback.metadata["gemini.decisions.probability"]) == probability
     assert feedback.metadata[AssessmentMetadataKey.JUDGE_INPUT_TOKENS] == "12"
-    assert AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS not in feedback.metadata
+    assert feedback.metadata[AssessmentMetadataKey.JUDGE_OUTPUT_TOKENS] == "0"
 
 
 def test_gemini_decisions_choice_and_registered_judge_roundtrip(monkeypatch):
@@ -424,16 +434,16 @@ def test_gemini_decisions_choice_and_registered_judge_roundtrip(monkeypatch):
             ),
             r"blocked the evaluation input \(SAFETY\)",
         ),
-        (SimpleNamespace(answers={}, prompt_feedback=None, usage=None), "invalid response"),
+        (SimpleNamespace(answers={}, prompt_feedback=None, usage=None), _GEMINI_INVALID_RESPONSE),
         (
             _gemini_response(
                 SimpleNamespace(type="choice", choice="pass", confidence=1.0, probabilities={})
             ),
-            "invalid response",
+            _GEMINI_INVALID_RESPONSE,
         ),
         (
             _gemini_response(SimpleNamespace(type="noul", noul=float("nan"), confidence=0.5)),
-            "invalid response",
+            _GEMINI_INVALID_RESPONSE,
         ),
     ],
 )
@@ -470,7 +480,7 @@ def test_gemini_decisions_choice_rejects_inconsistent_answers(monkeypatch, proba
         model_api=ModelAPI.DECISIONS,
         feedback_value_type=Literal["pass", "fail"],
     )
-    with pytest.raises(MlflowException, match="invalid response"):
+    with pytest.raises(MlflowException, match=_GEMINI_INVALID_RESPONSE):
         judge(outputs="text")
 
 

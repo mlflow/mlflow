@@ -265,7 +265,10 @@ def _gemini_client(base_url: str | None, extra_headers: dict[str, str] | None):
     if extra_headers:
         http_options["headers"] = extra_headers
     try:
-        return genai.Client(http_options=http_options)
+        # Match MLflow's Gemini chat route: GEMINI_API_KEY on the Developer API, never Vertex AI.
+        return genai.Client(
+            api_key=os.environ.get("GEMINI_API_KEY"), vertexai=False, http_options=http_options
+        )
     except ValueError as e:
         raise MlflowException.invalid_parameter_value(str(e)) from e
 
@@ -383,7 +386,6 @@ def _invoke_gemini_decisions_judge(
     if not isinstance(answers, dict) or set(answers) != {_QUESTION_NAME}:
         raise _invalid_response("Decisions", "Gemini")
     value, metadata = _parse_gemini_answer(answers[_QUESTION_NAME], question)
-    # Gemini omits zero-valued counts, so output tokens (always 0) are usually absent.
     metadata.update(
         _usage_metadata(
             getattr(response, "usage", None),
