@@ -50,7 +50,8 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ## 2. Find candidates
 
-### Review angles
+Investigate each applicable review angle. Skip the repository style angle if no
+style skill covers the changed files.
 
 - **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
   give a wrong result, and cases the old code handled that the new code misses.
@@ -68,45 +69,18 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
   are the only rules for this angle. Leave lint and formatter rules to CI. Cite the rule and
   a fix for each violation.
 
-### Investigate with finders when useful
-
-Cover each applicable angle yourself or with a finder.
-Review straightforward changes yourself. Delegate an angle when the diff raises a specific
-question worth tracing.
-Skip repository style if no style skill covers the changed files.
-
-Launch one `Agent` per delegated angle, in parallel when there are several.
-Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
-`isolation` to use the prepared checkouts.
-
-```yaml
-description: Review <angle>
-subagent_type: general-purpose
-model: sonnet
-effort: high
-run_in_background: true
-prompt: |
-  <Copy the trust boundary from this skill.>
-  Review only the <angle> angle. <Copy the instructions for that angle.>
-  PR checkout: <pr_checkout>
-  Input directory: <tmp_dir>/in
-  <Include relevant files or review threads.>
-
-  Inspect the source without running PR code or delegating. For each candidate, cite the
-  changed file and line and explain the source evidence. For a failure or cost, describe
-  the trigger and consequence. If you find no candidates, say so.
-```
+For each candidate, identify the changed file and line and the supporting source evidence.
+For a failure or cost, describe its trigger and consequence.
 
 ## 3. Plan the checks
 
-Wait for **every launched finder** to return its final report before planning checks.
 Inspect each candidate against the source. Drop those the source rules out. Merge those
 with a common cause, preserving distinct consequences and evidence.
 Setup such as installing dependencies can start earlier, but run no check until the plan
 covers every candidate.
 
-Plan PR checks for the expected behavior at each affected entry point, even if the finders
-reported no candidates. A candidate is exercisable when its trigger can be reached locally
+Plan PR checks for the expected behavior at each affected entry point, even if you
+found no candidates. A candidate is exercisable when its trigger can be reached locally
 through the UI, an HTTP endpoint, a CLI, or a short script. Plan a check for each trigger of
 every exercisable candidate. One check can cover several candidates, but ruling out one
 trigger does not rule out the others.
