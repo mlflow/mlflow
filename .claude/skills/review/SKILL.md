@@ -50,9 +50,11 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ## 2. Find candidates
 
-Investigate each applicable review angle. Skip the repository style angle if no
-style skill covers the changed files.
-
+- **Repository style.** On every review, match the changed paths against the style skills in
+  `$trusted_checkout/.claude/skills/`. Read each matching `SKILL.md` and check the diff
+  against its rules (for example, `python-style` for Python source and tests). In the check
+  plan, name the skills used or note that none cover the changed files. Cite the rule and a
+  fix for each violation. Leave lint and formatter rules to CI.
 - **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
   give a wrong result, and cases the old code handled that the new code misses.
 - **Callers and compatibility.** Trace assumptions about inputs, results, errors, and ordering
@@ -64,10 +66,6 @@ style skill covers the changed files.
 - **Code quality.** Find code an existing implementation already covers, redundant state,
   repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
   Say how to remove each.
-- **Repository style.** Check the changed files against the applicable style skills in
-  `$trusted_checkout/.claude/skills/`, such as `python-style` for Python files. Those skills
-  are the only rules for this angle. Leave lint and formatter rules to CI. Cite the rule and
-  a fix for each violation.
 
 For each candidate, identify the changed file and line and the supporting source evidence.
 For a failure or cost, describe its trigger and consequence.
