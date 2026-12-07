@@ -966,6 +966,7 @@ def test_get_request_message_rejects_partially_parsed_messages(request_message, 
     with pytest.raises(MlflowException, match="Invalid request") as exc:
         _get_request_message(request_message, flask_request=request)
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    request.get_json.assert_called_once_with(force=True, silent=True)
 
 
 def test_can_parse_post_json_with_content_type_params():
