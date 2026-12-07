@@ -56,11 +56,14 @@ Form your own findings before reading the review history.
   Check public APIs, serialized data, and existing clients.
 - **Missing changes.** Check sibling implementations, docs, and tests that should reflect the change.
   Identify the changed line they should mirror.
-- **Code quality.** For each new copy, conversion, lookup, or piece of state, ask what would
-  break if it were omitted. Check what consumers actually read or mutate. Report avoidable
-  work and duplicate logic even when outputs match, explaining the cost and the simpler path.
+- **Code quality.** Look for copies, repeated I/O, duplicate logic, and redundant state. Check
+  whether existing values already meet the next caller's needs, even when the outputs are correct.
 - **Repository style.** Apply the style skills in `$trusted_checkout/.claude/skills/` that cover
   the changed files. Cite the rule and a concrete fix. Leave lint and formatting to CI.
+
+Before running checks, jot down your source assessment in `$tmp_dir/work/`. When a data path changes,
+follow one value. Record its type before and after each conversion and what the next call reads or
+mutates. Identify work the caller can omit. Try the simpler path on the same input when in doubt.
 
 ## Exercise affected behavior
 
@@ -103,6 +106,8 @@ and `side`/`line` to the first and last intended lines in the same hunk.
 "$trusted_checkout/.claude/scripts/number-diff.sh" < "$tmp_dir/in/pr.diff"
 ```
 
+Read back the review against the evidence. Check each summary claim against inputs that failed or
+behaved differently. Carry supported source findings into the review even when runtime checks pass.
 Validate the payload and fix any errors.
 
 ```bash
