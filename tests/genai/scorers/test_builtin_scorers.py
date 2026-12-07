@@ -17,6 +17,7 @@ from mlflow.genai.judges.base import JudgeField
 from mlflow.genai.judges.builtin import CategoricalRating, _RationaleFirstJudgeEvaluation
 from mlflow.genai.judges.utils import FieldExtraction
 from mlflow.genai.scorers import (
+    ArithmeticConsistency,
     Completeness,
     ConversationalGuidelines,
     ConversationalRoleAdherence,
@@ -2844,6 +2845,9 @@ def test_rule_based_scorers_dont_call_llm():
         RegexMatch(pattern=r".*")(outputs="test")
         PIIDetection()(outputs="test")
         ResponseLength(max_length=100)(outputs="test")
+        ArithmeticConsistency(
+            rules=[{"parts": ["cash"], "total": "total"}],
+        )(outputs='{"cash": 1, "total": 1}')
         assert mock_judge.call_count == 0
 
 
@@ -3023,3 +3027,294 @@ def test_rule_based_scorers_in_evaluate(is_in_databricks):
     assert any("regex_match" in m for m in metric_names)
     assert any("pii_detection" in m for m in metric_names)
     assert any("response_length" in m for m in metric_names)
+
+
+# ---------------------------------------------------------------------------
+# Rule-based scorer: ArithmeticConsistency
+# ---------------------------------------------------------------------------
+
+
+def _balance_sheet_outputs(**overrides):
+    outputs = {
+        "cash": 100,
+        "receivables": 50,
+        "inventory": 25,
+        "total_current_assets": 175,
+    }
+    outputs.update(overrides)
+    return outputs
+
+
+_BALANCE_SHEET_RULES = [
+    {"parts": ["cash", "receivables", "inventory"], "total": "total_current_assets"},
+]
+
+
+@pytest.mark.parametrize("as_json_string", [False, True])
+def test_arithmetic_consistency_passes_when_parts_sum_to_total(as_json_string):
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    outputs = _balance_sheet_outputs()
+    if as_json_string:
+        outputs = json.dumps(outputs)
+    feedback = scorer(outputs=outputs)
+    assert feedback.name == "arithmetic_consistency"
+    assert feedback.value == CategoricalRating.YES
+    assert feedback.source.source_type == AssessmentSourceType.CODE
+    assert "All 1 arithmetic rule(s) passed" in feedback.rationale
+
+
+def test_arithmetic_consistency_fails_when_total_is_wrong():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(outputs=_balance_sheet_outputs(total_current_assets=999))
+    assert feedback.value == CategoricalRating.NO
+    assert "cash + receivables + inventory = total_current_assets" in feedback.rationale
+    assert "parts sum to 175.0" in feedback.rationale
+    assert "total is 999.0" in feedback.rationale
+    assert "difference 824.0 exceeds tolerance 0.01" in feedback.rationale
+
+
+def test_arithmetic_consistency_tolerance_boundary():
+    scorer = ArithmeticConsistency(
+        rules=[{"parts": ["a"], "total": "t", "tolerance": 0.5}],
+    )
+    # Difference exactly at the tolerance passes (inclusive).
+    feedback = scorer(outputs={"a": 100, "t": 100.5})
+    assert feedback.value == CategoricalRating.YES
+    # Difference just above the tolerance fails.
+    feedback = scorer(outputs={"a": 100, "t": 101})
+    assert feedback.value == CategoricalRating.NO
+    assert "difference 1.0 exceeds tolerance 0.5" in feedback.rationale
+
+
+def test_arithmetic_consistency_multiple_rules():
+    scorer = ArithmeticConsistency(
+        rules=[
+            {"parts": ["cash", "receivables"], "total": "total_current_assets"},
+            {"parts": ["payables", "debt"], "total": "total_current_liabilities"},
+        ],
+    )
+    # Only the second rule fails: the rationale names just that rule.
+    feedback = scorer(
+        outputs={
+            "cash": 100,
+            "receivables": 50,
+            "total_current_assets": 150,
+            "payables": 40,
+            "debt": 10,
+            "total_current_liabilities": 999,
+        },
+    )
+    assert feedback.value == CategoricalRating.NO
+    assert "total_current_liabilities" in feedback.rationale
+    assert "total_current_assets" not in feedback.rationale
+
+    # All rules pass.
+    feedback = scorer(
+        outputs={
+            "cash": 100,
+            "receivables": 50,
+            "total_current_assets": 150,
+            "payables": 40,
+            "debt": 10,
+            "total_current_liabilities": 50,
+        },
+    )
+    assert feedback.value == CategoricalRating.YES
+    assert "All 2 arithmetic rule(s) passed" in feedback.rationale
+
+
+def test_arithmetic_consistency_nested_dotted_paths():
+    scorer = ArithmeticConsistency(
+        rules=[
+            {
+                "parts": ["balance_sheet.cash", "balance_sheet.receivables"],
+                "total": "balance_sheet.total_current_assets",
+            },
+        ],
+    )
+    feedback = scorer(
+        outputs={
+            "balance_sheet": {
+                "cash": 100,
+                "receivables": 50,
+                "total_current_assets": 150,
+            },
+        },
+    )
+    assert feedback.value == CategoricalRating.YES
+
+    feedback = scorer(
+        outputs={
+            "balance_sheet": {
+                "cash": 100,
+                "receivables": 50,
+                "total_current_assets": 999,
+            },
+        },
+    )
+    assert feedback.value == CategoricalRating.NO
+
+
+def test_arithmetic_consistency_missing_part_field():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    outputs = _balance_sheet_outputs()
+    del outputs["inventory"]
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.NO
+    assert "field 'inventory' is missing" in feedback.rationale
+
+
+def test_arithmetic_consistency_missing_total_field():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    outputs = _balance_sheet_outputs()
+    del outputs["total_current_assets"]
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.NO
+    assert "field 'total_current_assets' is missing" in feedback.rationale
+
+
+def test_arithmetic_consistency_non_numeric_value():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(outputs=_balance_sheet_outputs(inventory="a lot"))
+    assert feedback.value == CategoricalRating.NO
+    assert "field 'inventory' is not numeric" in feedback.rationale
+
+
+def test_arithmetic_consistency_non_json_outputs():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(outputs="Total current assets are 175.")
+    assert feedback.value == CategoricalRating.NO
+    assert "not valid JSON" in feedback.rationale
+
+
+def test_arithmetic_consistency_non_object_json_outputs():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(outputs="[100, 50, 25]")
+    assert feedback.value == CategoricalRating.NO
+    assert "must be a JSON object" in feedback.rationale
+
+
+def test_arithmetic_consistency_missing_outputs():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(outputs=None, trace=None)
+    assert feedback.value == CategoricalRating.NO
+    assert "No outputs" in feedback.rationale
+
+
+def test_arithmetic_consistency_string_numbers():
+    # Financial extractions often emit numbers as strings, sometimes grouped.
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(
+        outputs={
+            "cash": "1,000",
+            "receivables": "50",
+            "inventory": 25,
+            "total_current_assets": "1,075.00",
+        },
+    )
+    assert feedback.value == CategoricalRating.YES
+
+
+def test_arithmetic_consistency_rejects_empty_rules():
+    with pytest.raises(pydantic.ValidationError, match="at least one rule"):
+        ArithmeticConsistency(rules=[])
+
+
+def test_arithmetic_consistency_rejects_empty_parts():
+    with pytest.raises(pydantic.ValidationError, match="at least one `parts` field"):
+        ArithmeticConsistency(rules=[{"parts": [], "total": "total"}])
+
+
+def test_arithmetic_consistency_rejects_total_in_parts():
+    with pytest.raises(pydantic.ValidationError, match="must not appear in `parts`"):
+        ArithmeticConsistency(rules=[{"parts": ["cash", "total"], "total": "total"}])
+
+
+@pytest.mark.parametrize("tolerance", [-1, -0.5])
+def test_arithmetic_consistency_rejects_negative_tolerance(tolerance):
+    with pytest.raises(pydantic.ValidationError, match="non-negative"):
+        ArithmeticConsistency(
+            rules=[{"parts": ["cash"], "total": "total", "tolerance": tolerance}],
+        )
+
+
+def test_arithmetic_consistency_get_input_fields():
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    field_names = [f.name for f in scorer.get_input_fields()]
+    assert field_names == ["outputs"]
+
+
+def test_arithmetic_consistency_serialization_roundtrip():
+    scorer = ArithmeticConsistency(
+        rules=[
+            {"parts": ["cash", "receivables"], "total": "total_current_assets"},
+            {
+                "parts": ["payables"],
+                "total": "total_current_liabilities",
+                "tolerance": 0.5,
+            },
+        ],
+    )
+    serialized = scorer.model_dump()
+    restored = BuiltInScorer.model_validate(serialized)
+    assert isinstance(restored, ArithmeticConsistency)
+    assert len(restored.rules) == 2
+    assert restored.rules[0].parts == ["cash", "receivables"]
+    assert restored.rules[0].total == "total_current_assets"
+    assert restored.rules[0].tolerance == 0.01
+    assert restored.rules[1].tolerance == 0.5
+    # The restored scorer still scores.
+    feedback = restored(outputs=_balance_sheet_outputs())
+    assert feedback.value == CategoricalRating.NO  # second rule's fields are missing
+
+
+def test_arithmetic_consistency_with_trace():
+    trace = create_simple_trace(outputs=_balance_sheet_outputs())
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(trace=trace)
+    assert feedback.value == CategoricalRating.YES
+
+    trace = create_simple_trace(outputs=_balance_sheet_outputs(total_current_assets=999))
+    feedback = scorer(trace=trace)
+    assert feedback.value == CategoricalRating.NO
+
+
+def test_arithmetic_consistency_in_evaluate(is_in_databricks):
+    import pandas as pd
+
+    data = pd.DataFrame(
+        {
+            "inputs": [
+                {"question": "Extract the balance sheet."},
+                {"question": "Extract the balance sheet."},
+            ],
+            "outputs": [
+                json.dumps(_balance_sheet_outputs()),
+                json.dumps(_balance_sheet_outputs(total_current_assets=999)),
+            ],
+        },
+    )
+
+    result = mlflow.genai.evaluate(
+        data=data,
+        scorers=[ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)],
+    )
+
+    metric_names = list(result.metrics.keys())
+    assert any("arithmetic_consistency" in m for m in metric_names)
+
+
+def test_arithmetic_consistency_resolves_outputs_from_trace():
+    # Same trace path as test_arithmetic_consistency_with_trace, but with an
+    # in-memory trace so it does not depend on the tracking store.
+    span = Mock()
+    span.outputs = _balance_sheet_outputs()
+    trace = Mock()
+    trace.data._get_root_span.return_value = span
+    scorer = ArithmeticConsistency(rules=_BALANCE_SHEET_RULES)
+    feedback = scorer(trace=trace)
+    assert feedback.value == CategoricalRating.YES
+
+    span.outputs = _balance_sheet_outputs(total_current_assets=999)
+    feedback = scorer(trace=trace)
+    assert feedback.value == CategoricalRating.NO

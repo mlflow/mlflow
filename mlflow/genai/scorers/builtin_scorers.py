@@ -3639,6 +3639,254 @@ class ResponseLength(BuiltInScorer):
         )
 
 
+class ArithmeticRule(pydantic.BaseModel):
+    """
+    One parts-must-sum-to-total rule for :class:`ArithmeticConsistency`.
+
+    Args:
+        parts: Dotted field paths (e.g. ``"cash"`` or ``"balance_sheet.cash"``)
+            whose numeric values must sum to ``total``.
+        total: Dotted field path of the declared total.
+        tolerance: Maximum allowed absolute difference between the sum of
+            ``parts`` and ``total``. Defaults to ``0.01``.
+    """
+
+    parts: list[str]
+    total: str
+    tolerance: float = 0.01
+
+    @pydantic.model_validator(mode="after")
+    def _validate_rule(self):
+        if not self.parts:
+            raise ValueError("ArithmeticConsistency rule requires at least one `parts` field.")
+        if self.total in self.parts:
+            raise ValueError(f"`total` ({self.total!r}) must not appear in `parts` ({self.parts}).")
+        if self.tolerance < 0:
+            raise ValueError(f"`tolerance` must be non-negative, got {self.tolerance}.")
+        return self
+
+
+def _extract_number(data: dict[str, Any], path: str) -> tuple[float | None, str | None]:
+    """Extract a finite number from ``data`` at dotted ``path``.
+
+    Returns:
+        A ``(value, error)`` tuple: ``value`` is the number when the field exists
+        and is numeric, otherwise ``None`` and ``error`` explains why.
+    """
+    current: Any = data
+    for key in path.split("."):
+        if not isinstance(current, dict) or key not in current:
+            return None, f"field {path!r} is missing"
+        current = current[key]
+    if isinstance(current, bool):
+        return None, f"field {path!r} is not numeric (got {current!r})"
+    if isinstance(current, (int, float)):
+        value = float(current)
+    elif isinstance(current, str):
+        try:
+            value = float(current.replace(",", "").strip())
+        except ValueError:
+            return None, f"field {path!r} is not numeric (got {current!r})"
+    else:
+        return None, f"field {path!r} is not numeric (got {current!r})"
+    if not math.isfinite(value):
+        return None, f"field {path!r} is not a finite number (got {current!r})"
+    return value, None
+
+
+def _resolve_output_json(
+    outputs: Any | None,
+    trace: Trace | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Resolve ``outputs`` to a JSON object (dict) for rule evaluation.
+
+    Returns:
+        A ``(data, error)`` tuple: ``data`` is the parsed object, or ``None``
+        with ``error`` explaining why it could not be resolved.
+    """
+    if outputs is None and trace is not None:
+        outputs = resolve_outputs_from_trace(outputs, trace)
+    if outputs is None:
+        return None, "No outputs provided to evaluate."
+    if isinstance(outputs, dict):
+        return outputs, None
+    if isinstance(outputs, str):
+        try:
+            parsed = json.loads(outputs)
+        except json.JSONDecodeError:
+            return None, "Outputs are not valid JSON."
+        if not isinstance(parsed, dict):
+            return None, "Outputs must be a JSON object."
+        return parsed, None
+    outputs_str = _resolve_output_text(outputs, trace)
+    if outputs_str is None:
+        return None, "No outputs provided to evaluate."
+    try:
+        parsed = json.loads(outputs_str)
+    except json.JSONDecodeError:
+        return None, "Outputs are not valid JSON."
+    if not isinstance(parsed, dict):
+        return None, "Outputs must be a JSON object."
+    return parsed, None
+
+
+@experimental(version="3.18.1")
+class ArithmeticConsistency(BuiltInScorer):
+    """
+    ArithmeticConsistency checks whether declared parts of a structured output
+    sum to a declared total, within a rounding tolerance.
+
+    This is a deterministic rule-based scorer that runs without an LLM call.
+    Use it as a Tier-1 gate for document-extraction and structured-output
+    agents: a syntactically valid JSON answer can still be numerically
+    self-contradictory (e.g. line items that do not add up to the stated
+    total), and catching that here avoids spending LLM-judge calls on a row
+    that already fails. For example, current assets must add up to total
+    current assets, or invoice line items must add up to the invoice total.
+
+    Args:
+        name: The name of the scorer. Defaults to ``"arithmetic_consistency"``.
+        rules: One or more rules, each a dict (or :class:`ArithmeticRule`)
+            with ``parts`` — dotted field paths whose values must sum to
+            ``total`` — ``total`` — the dotted field path of the declared
+            total — and an optional ``tolerance`` (defaults to ``0.01``).
+            At least one rule is required; ``total`` must not appear in its
+            own ``parts``.
+
+    Example (direct usage):
+
+    .. code-block:: python
+
+        import mlflow
+        from mlflow.genai.scorers import ArithmeticConsistency
+
+        scorer = ArithmeticConsistency(
+            rules=[
+                {
+                    "parts": ["cash", "receivables", "inventory"],
+                    "total": "total_current_assets",
+                },
+            ],
+        )
+        feedback = scorer(
+            outputs='{"cash": 100, "receivables": 50, '
+            '"inventory": 25, "total_current_assets": 175}',
+        )
+        print(feedback.value)  # CategoricalRating.YES
+
+    Example (with evaluate):
+
+    .. code-block:: python
+
+        import mlflow
+        from mlflow.genai.scorers import ArithmeticConsistency
+
+        data = [
+            {
+                "outputs": ('{"cash": 100, "receivables": 50, "total_current_assets": 150}'),
+            },
+            {
+                "outputs": ('{"cash": 100, "receivables": 50, "total_current_assets": 999}'),
+            },
+        ]
+        result = mlflow.genai.evaluate(
+            data=data,
+            scorers=[
+                ArithmeticConsistency(
+                    rules=[{"parts": ["cash", "receivables"], "total": "total_current_assets"}],
+                ),
+            ],
+        )
+    """
+
+    name: str = "arithmetic_consistency"
+    rules: list[ArithmeticRule]
+    required_columns: set[str] = {"outputs"}
+    description: str = (
+        "Check whether declared parts of a structured output sum to a declared total."
+    )
+
+    @pydantic.model_validator(mode="after")
+    def _validate_rules(self):
+        if not self.rules:
+            raise ValueError("ArithmeticConsistency requires at least one rule.")
+        return self
+
+    @property
+    def feedback_value_type(self) -> Any:
+        return Literal["yes", "no"]
+
+    @property
+    def instructions(self) -> str:
+        rule_summaries = "; ".join(
+            f"{' + '.join(rule.parts)} = {rule.total} (±{rule.tolerance})" for rule in self.rules
+        )
+        return f"Check whether the declared parts sum to the declared total: {rule_summaries}."
+
+    def get_input_fields(self) -> list[JudgeField]:
+        return [
+            JudgeField(
+                name="outputs",
+                description="The structured output (JSON object or dict) to check.",
+            ),
+        ]
+
+    def __call__(
+        self,
+        *,
+        outputs: Any | None = None,
+        trace: Trace | None = None,
+    ) -> Feedback:
+        data, error = _resolve_output_json(outputs, trace)
+        if error is not None:
+            return Feedback(
+                name=self.name,
+                value=CategoricalRating.NO,
+                rationale=error,
+            )
+
+        failures = [failure for rule in self.rules if (failure := self._check_rule(data, rule))]
+
+        if failures:
+            return Feedback(
+                name=self.name,
+                value=CategoricalRating.NO,
+                rationale="; ".join(failures),
+            )
+
+        return Feedback(
+            name=self.name,
+            value=CategoricalRating.YES,
+            rationale=(
+                f"All {len(self.rules)} arithmetic rule(s) passed: "
+                "declared parts sum to their totals within tolerance."
+            ),
+        )
+
+    @staticmethod
+    def _check_rule(data: dict[str, Any], rule: ArithmeticRule) -> str | None:
+        """Check one rule. Returns a failure description, or None when it passes."""
+        rule_label = f"{' + '.join(rule.parts)} = {rule.total}"
+        values: list[float] = []
+        for part in rule.parts:
+            value, error = _extract_number(data, part)
+            if error is not None:
+                return f"Rule '{rule_label}': {error}."
+            values.append(value)
+        total_value, error = _extract_number(data, rule.total)
+        if error is not None:
+            return f"Rule '{rule_label}': {error}."
+        parts_sum = sum(values)
+        difference = abs(parts_sum - total_value)
+        if difference > rule.tolerance:
+            return (
+                f"Rule '{rule_label}' failed: parts sum to {parts_sum}, "
+                f"total is {total_value} (difference {difference} exceeds "
+                f"tolerance {rule.tolerance})."
+            )
+        return None
+
+
 def _get_builtin_scorer_class(name: object) -> type[BuiltInScorer] | None:
     """The concrete built-in scorer class named ``name``, or ``None``.
 
