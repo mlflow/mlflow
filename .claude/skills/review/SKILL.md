@@ -106,8 +106,9 @@ Combine findings with a common cause. If a thread already covers a finding, summ
 current status in the body.
 
 Write `$tmp_dir/out/payload.json` following the schema. Explain what this PR introduces or
-worsens. Check the exact fix you plan to suggest against existing callers and supported inputs,
-including those outside the diff. If you cannot verify a fix, describe what it must preserve.
+worsens. For each fix you suggest, including alternatives and optional improvements, check what
+existing callers would observe for supported inputs. Follow callers outside the diff when needed.
+If you cannot verify a fix, describe the behavior it must preserve.
 
 Anchor each new inline comment to the changed code responsible. Double-check its path, side, and
 line against the intended code in the numbered diff. For a range, match both `start_side`/`start_line`
