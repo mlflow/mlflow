@@ -7,16 +7,14 @@ agent-browser --session review --input-mode human \
   --init-script "$trusted_checkout/.claude/scripts/browser-init.js" open <url>
 ```
 
-Open a page you can address simply (an experiment, run, or model), then click through to the
-changed view the way a user would. Hand-built URLs with query parameters often load an empty
-view without an error. Open a deep link directly only when the link itself is under review,
-and then in a fresh session.
+Open a simple page (an experiment, run, or model) and click through to the changed view as a
+user would. Hand-built URLs with query parameters often load an empty view without an error.
+Open a deep link directly only when the link itself is under review, in a fresh session.
 
 ## Themes
 
-MLflow reads the theme from local storage when the page loads. The first load of a session
-stores the system preference, so the starting theme varies and `set media dark` has no effect
-afterwards. Set the key and reload for each theme, `true` for dark and `false` for light:
+The starting theme varies, and `set media dark` has no effect. Set the local storage key and
+reload for each theme, `true` for dark and `false` for light:
 
 ```bash
 agent-browser --session review storage local set _mlflow_dark_mode_toggle_enabled true
@@ -29,17 +27,17 @@ that theme. Show a state change with a visible state or a server readback.
 
 ## Evidence for findings
 
-Capture every finding you reproduce in the browser and cite it in its inline comment. Before
-choosing a screenshot, ask: would a reviewer who sees only this image understand why the state
-is wrong? If the answer depends on something done earlier (a selection, a search, a page
-change, a Back press), record a short video instead. For a regression, capture the same steps
-on the base and the PR.
+Capture every finding you reproduce before stopping the servers, and cite it in its inline
+comment. Before choosing a screenshot, ask: would a reviewer who sees only this image
+understand why the state is wrong? If the answer depends on something done earlier (a
+selection, a search, a page change, a Back press), record a short video instead. For a
+regression, capture the same steps on the base and the PR.
 
 ## Screenshots
 
 Close panels, popups, and hints that cover or squeeze the page. Capture a screenshot when it
-shows the result of a check, and look at it before citing it. Look into anything in it that
-looks wrong:
+shows the result of a check. Look at it before citing it, and look into anything that seems
+wrong:
 
 ```bash
 agent-browser --session review screenshot "$tmp_dir/out/media/<name>.png"

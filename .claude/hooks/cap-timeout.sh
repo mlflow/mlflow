@@ -22,7 +22,7 @@ jq '
       {
         hookSpecificOutput: {
           hookEventName: .hook_event_name,
-          additionalContext: "Foreground Bash calls whose timeout is above \($cap) ms are denied, and a leading sleep is blocked. Start longer commands with run_in_background: true, and wait by polling a condition with a deadline. Do not end your turn while work is still running."
+          additionalContext: "Foreground Bash calls whose timeout is above \($cap) ms are denied, and a leading sleep is blocked. Start longer commands with run_in_background: true, and wait by polling a condition with a deadline."
         }
       }
     end

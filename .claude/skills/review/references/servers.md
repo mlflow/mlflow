@@ -6,8 +6,7 @@ and `$tmp_dir/work/pr` for its data, logs, and PID files. For the base run, use
 
 ## Backend server
 
-REST API and UI checks need a backend. Use one worker, so a request always reaches the process
-you are watching:
+Use one worker, so a request always reaches the process you are watching:
 
 ```bash
 mkdir -p "$tmp_dir/work/pr"
@@ -19,8 +18,7 @@ uv run mlflow server --dev --workers 1 --host localhost --port 5000 \
 echo $! > "$tmp_dir/work/pr/backend.pid"
 ```
 
-Wait until it is ready. The loop stops when the process dies or the attempts run out, and then
-prints the log:
+Wait until it is ready. If it dies or never answers, the loop prints the log:
 
 ```bash
 for _ in $(seq 30); do
@@ -35,11 +33,18 @@ exit 1
 Trace logging is asynchronous. Call `mlflow.flush_trace_async_logging()` before another client
 reads a trace you just logged.
 
-### Signed-in users
+To check compatibility with an older server, run a released version on another port:
 
-A server without auth runs every request as one default user, so it cannot show per-user
-views or permission checks. Decide before seeding data, and start the backend with basic auth
-for those. It rejects `--dev` and needs the `auth` extra, an admin password, and its own config:
+```bash
+uvx --from "mlflow==<version>" mlflow server --workers 1 --host localhost --port 5002 \
+  --backend-store-uri "sqlite:///$tmp_dir/work/old.db" > "$tmp_dir/work/old.log" 2>&1 &
+echo $! > "$tmp_dir/work/old.pid"
+```
+
+### Basic auth for per-user views and permissions
+
+A plain server runs every request as one user. Decide before seeding data. Basic auth rejects
+`--dev` and needs the `auth` extra, an admin password, and a config file:
 
 ```bash
 mkdir -p "$tmp_dir/work/pr"
@@ -65,7 +70,7 @@ As the admin, create users with `POST /api/2.0/mlflow/users/create` and grant ac
 
 ## Frontend dev server
 
-UI checks also need the frontend. Use `localhost` for readiness checks and browser URLs:
+Use `localhost` for readiness checks and browser URLs:
 
 ```bash
 mkdir -p "$tmp_dir/work/pr"
@@ -76,9 +81,8 @@ echo $! > "$tmp_dir/work/pr/frontend.pid"
 ```
 
 Wait with the same loop on `http://localhost:3000/`, `frontend.pid`, and `frontend.log`, with
-150 attempts. The first compile takes two to four minutes, longer than a foreground command may
-run, so run the loop with `run_in_background: true` and seed data meanwhile. Run a Jest file
-with `yarn test <path>`.
+150 attempts and `run_in_background: true`, because the first compile takes two to four
+minutes. Seed data meanwhile. Run a Jest file with `yarn test <path>`.
 
 For a backend on another port, set `MLFLOW_PROXY=http://localhost:<port>/`. Unless
 `MLFLOW_DEV_PROXY_MODE` is set, that switches the frontend to HTTPS: use `curl -k` with
