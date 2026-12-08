@@ -12,7 +12,8 @@ const INITIATE_ENDPOINT = '*/ajax-api/4.0/mlflow/traces/search-long-running';
 const OPERATION_ENDPOINT = '*/ajax-api/4.0/mlflow/traces/search/operations/:name';
 const CANCEL_ENDPOINT = '*/ajax-api/2.0/sql/statements/:id/cancel';
 
-const OPERATION_NAME = 'stmt-123';
+const OPERATION_NAME = '01f0a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b';
+const ENCODED_OPERATION_NAME = 'so1.eyJzdGF0ZW1lbnRfaWQiOiIwMWYwIn0';
 // A short poll interval keeps the multi-poll test fast without fake timers.
 const POLL_INTERVAL_MS = 5;
 
@@ -142,9 +143,9 @@ describe('fetchTracesLongRunningPage', () => {
     expect(polled).toBe(false);
   });
 
-  test('aborting during polling cancels the operation and rejects with AbortError', async () => {
+  test('aborting during polling cancels a warehouse statement exactly once', async () => {
     const controller = new AbortController();
-    let cancelledStatementId: string | undefined;
+    const cancelledStatementIds: string[] = [];
     // Deterministic hand-offs (no timers): the poll handler signals it has been reached, and the
     // cancel handler signals it has received the fire-and-forget cancel.
     let onFirstPoll: () => void;
@@ -162,7 +163,7 @@ describe('fetchTracesLongRunningPage', () => {
         return res(ctx.json({ name: OPERATION_NAME, done: false }));
       }),
       rest.post(CANCEL_ENDPOINT, (req, res, ctx) => {
-        cancelledStatementId = String(req.params['id']);
+        cancelledStatementIds.push(String(req.params['id']));
         onCancel();
         return res(ctx.json({}));
       }),
@@ -176,8 +177,77 @@ describe('fetchTracesLongRunningPage', () => {
     await expect(promise).rejects.toThrow('Aborted');
     // Abort fires the fire-and-forget cancel synchronously; await its arrival deterministically.
     await cancelSeen;
-    expect(cancelledStatementId).toBe(OPERATION_NAME);
     // Drain the fire-and-forget cancel so the strict MSW wrapper doesn't flag it as pending at teardown.
     await waitForPendingRequests();
+    expect(cancelledStatementIds).toEqual([OPERATION_NAME]);
+  });
+
+  test('aborting an encoded managed-compute operation sends no SQL cancel', async () => {
+    const controller = new AbortController();
+    const cancelledStatementIds: string[] = [];
+    let onFirstPoll: () => void;
+    const firstPollSeen = new Promise<void>((resolve) => {
+      onFirstPoll = resolve;
+    });
+    server.use(
+      rest.post(INITIATE_ENDPOINT, (_req, res, ctx) =>
+        res(ctx.json({ name: ENCODED_OPERATION_NAME, done: false })),
+      ),
+      rest.get(OPERATION_ENDPOINT, (_req, res, ctx) => {
+        onFirstPoll();
+        return res(ctx.json({ name: ENCODED_OPERATION_NAME, done: false }));
+      }),
+      rest.post(CANCEL_ENDPOINT, (req, res, ctx) => {
+        cancelledStatementIds.push(String(req.params['id']));
+        return res(ctx.json({}));
+      }),
+    );
+
+    const promise = fetchTracesLongRunningPage(IDENTITY, undefined, controller.signal, POLL_INTERVAL_MS);
+    await firstPollSeen;
+    controller.abort();
+
+    await expect(promise).rejects.toThrow('Aborted');
+    await waitForPendingRequests();
+    expect(cancelledStatementIds).toEqual([]);
+  });
+
+  test('aborting during warehouse initiation cancels the statement when its ID arrives', async () => {
+    const controller = new AbortController();
+    const cancelledStatementIds: string[] = [];
+    let onInitiate: () => void;
+    const initiateSeen = new Promise<void>((resolve) => {
+      onInitiate = resolve;
+    });
+    let releaseInitiate: () => void;
+    const initiateRelease = new Promise<void>((resolve) => {
+      releaseInitiate = resolve;
+    });
+    let onCancel: () => void;
+    const cancelSeen = new Promise<void>((resolve) => {
+      onCancel = resolve;
+    });
+    server.use(
+      rest.post(INITIATE_ENDPOINT, async (_req, res, ctx) => {
+        onInitiate();
+        await initiateRelease;
+        return res(ctx.json({ name: OPERATION_NAME, done: false }));
+      }),
+      rest.post(CANCEL_ENDPOINT, (req, res, ctx) => {
+        cancelledStatementIds.push(String(req.params['id']));
+        onCancel();
+        return res(ctx.json({}));
+      }),
+    );
+
+    const promise = fetchTracesLongRunningPage(IDENTITY, undefined, controller.signal, POLL_INTERVAL_MS);
+    await initiateSeen;
+    controller.abort();
+
+    await expect(promise).rejects.toThrow('Aborted');
+    releaseInitiate();
+    await cancelSeen;
+    await waitForPendingRequests();
+    expect(cancelledStatementIds).toEqual([OPERATION_NAME]);
   });
 });
