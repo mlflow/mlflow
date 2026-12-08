@@ -4,8 +4,7 @@ Smoke-test mode inside the review workflow (review.yml): nothing is posted to
 the PR; the verdict lives on the MLflow trace for weekly calibration. Judged
 from the diff and description only — no runtime verification.
 
-Subcommand (run via uv; see review.yml):
-  classify  --pr-json FILE --diff FILE
+Run via uv (see review.yml): classify.py --pr-json FILE --diff FILE
 
 Trace writes need DATABRICKS_HOST, DATABRICKS_TOKEN, and
 MERGE_RISK_MLFLOW_EXPERIMENT_ID; without them the verdict is logged to the
@@ -19,6 +18,7 @@ import re
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 FLOORS = {
     "storage-layer": [re.compile(r"^mlflow/store/")],
@@ -67,11 +67,11 @@ AREAS = [
 ]
 CRITICAL_RE = re.compile(r"- \[x\] (?:yes \()?this PR (?:will be|is critical)", re.IGNORECASE)
 
-# The rubric lives in the merge-risk skill; this file keeps only the machinery.
-RUBRIC_PATH = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "merge-risk" / "SKILL.md"
+# The rubric lives in this skill; this script keeps only the machinery.
+RUBRIC_PATH = Path(__file__).resolve().parents[1] / "SKILL.md"
 
 
-def load_rubric():
+def load_rubric() -> str:
     text = RUBRIC_PATH.read_text(encoding="utf-8")
     end = text.find("\n---\n", 4)
     if text.startswith("---\n") and end != -1:
@@ -82,7 +82,7 @@ def load_rubric():
 PROMPT = load_rubric()
 
 
-def compute_signals(pr, diff):
+def compute_signals(pr: dict[str, Any], diff: str) -> dict[str, Any]:
     paths = sorted(set(re.findall(r"^diff --git a/\S+ b/(\S+)$", diff, re.MULTILINE)))
     # Skip only the file-header forms (+++ b/…, --- a/…); real content lines can
     # start with -- (YAML/Markdown separators) or ++.
@@ -119,7 +119,7 @@ def compute_signals(pr, diff):
     }
 
 
-def classify_call(signals, body, diff, model):
+def classify_call(signals: dict[str, Any], body: str, diff: str, model: str) -> dict[str, Any]:
     # A truncated diff cannot support a small verdict; do not even call the model.
     if len(diff) > 60000:
         return {
@@ -203,13 +203,18 @@ def classify_call(signals, body, diff, model):
     content = choice["message"]["content"]
     if isinstance(content, list):
         content = "".join(c.get("text", "") for c in content if c.get("type") == "text")
-    verdict = json.loads(content)
+    verdict: dict[str, Any] = json.loads(content)
     if not isinstance(verdict.get("small_change"), bool) or not verdict.get("rationale"):
         raise ValueError(f"malformed verdict: {verdict!r}"[:300])
     return verdict
 
 
-def trace_classify(pr, signals, verdict, model):
+def trace_classify(
+    pr: dict[str, Any],
+    signals: dict[str, Any],
+    verdict: dict[str, Any],
+    model: str,
+) -> str | None:
     if not (
         os.environ.get("DATABRICKS_TOKEN")
         and os.environ.get("DATABRICKS_HOST")
@@ -263,7 +268,7 @@ def trace_classify(pr, signals, verdict, model):
     return tid if tid and tid.startswith("trace:/") else None
 
 
-def cmd_classify(args):
+def cmd_classify(args: argparse.Namespace) -> None:
     with open(args.pr_json) as f:
         pr = json.load(f)
     with open(args.diff) as f:
@@ -295,19 +300,16 @@ def cmd_classify(args):
     )
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("classify")
-    c.add_argument("--pr-json", required=True)
-    c.add_argument("--diff", required=True)
-    c.add_argument(
+    ap.add_argument("--pr-json", required=True)
+    ap.add_argument("--diff", required=True)
+    ap.add_argument(
         "--model",
         default=os.environ.get("MERGE_RISK_MODEL") or "system.ai.claude-sonnet-5-5",
     )
-    c.set_defaults(func=cmd_classify)
     args = ap.parse_args()
-    args.func(args)
+    cmd_classify(args)
 
 
 if __name__ == "__main__":

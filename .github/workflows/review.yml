@@ -530,7 +530,6 @@ jobs:
           sparse-checkout: |
             /.python-version
             /pyproject.toml
-            .github/workflows/merge-risk.py
             .github/actions/setup-python
             .github/actions/setup-gateway
             .github/actions/mint-telemetry-token
@@ -582,5 +581,5 @@ jobs:
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
         run: |
           uv run --no-project --with 'mlflow[databricks]' \
-            python .github/workflows/merge-risk.py classify \
+            python .claude/skills/merge-risk/scripts/classify.py \
             --pr-json "$RUNNER_TEMP/pr.json" --diff "$RUNNER_TEMP/pr.diff"
