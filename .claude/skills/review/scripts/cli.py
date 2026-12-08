@@ -158,21 +158,18 @@ def publish(args: argparse.Namespace) -> int:
         write_step_summary("PR closed; no review will be posted.")
         return 0
     payload = json.loads(args.payload_path.read_text())
+    event = payload["event"]
     notice = f"> [Review run]({args.run_url})."
-    # A review can run long enough for a new push to land.
     if pr["head"]["sha"] != args.head_sha:
-        # Findings likely still apply, so they are worth posting. An approval is not: it is not
-        # dismissed on push, so it would count toward commits that were never reviewed.
-        if payload["event"] == "APPROVE":
-            write_step_summary("PR head changed during the review; run /review again.")
-            return 0
+        # Publish the review without approving commits the reviewer hasn't seen.
+        event = "COMMENT"
         notice += (
             f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
             " started. Run `/review` again to cover the latest changes."
         )
     review = {
         "commit_id": args.head_sha,
-        "event": payload["event"],
+        "event": event,
         "body": f"{notice}\n\n{payload['body']}",
     }
     comments = payload["comments"]
