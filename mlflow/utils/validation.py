@@ -1486,6 +1486,21 @@ def _iter_third_party_scorer_data(value: Any) -> Iterator[dict[str, Any]]:
             yield from _iter_third_party_scorer_data(nested)
 
 
+# LiteLLM resolves string kwargs with these prefixes through ``get_secret``, which reads the
+# named environment variable or file on the host running the call.
+_LITELLM_SECRET_REFERENCE_PREFIXES = ("os.environ/", "oidc/")
+
+
+def _contains_litellm_secret_reference(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.startswith(_LITELLM_SECRET_REFERENCE_PREFIXES)
+    if isinstance(value, dict):
+        return any(map(_contains_litellm_secret_reference, value.values()))
+    if isinstance(value, list):
+        return any(map(_contains_litellm_secret_reference, value))
+    return False
+
+
 def _validate_third_party_scorer_data(
     serialized_scorer: dict[str, Any], *, show_value: bool = True
 ) -> None:
@@ -1498,7 +1513,8 @@ def _validate_third_party_scorer_data(
     gateway destination keys are rejected here at any nesting depth (``completion_kwargs``,
     ``model_kwargs``, ...) and inside any wrapping scorer. Providers build request hosts from
     the region keys, so those must be bare region names at any nesting depth too, and Vertex AI
-    service account keys must pass ``_load_gateway_vertex_credentials``.
+    service account keys must pass ``_load_gateway_vertex_credentials``. Values that LiteLLM
+    would resolve from the server's environment or files are rejected too.
     ``show_value=False`` leaves a rejected region value out of the error message.
     """
     for data in _iter_third_party_scorer_data(serialized_scorer):
@@ -1515,6 +1531,12 @@ def _validate_third_party_scorer_data(
                 "these options choose where the scorer's LLM client sends requests. Configure "
                 "the judge endpoint on the server instead, for example through a gateway "
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
+            )
+        if _contains_litellm_secret_reference(kwargs):
+            raise MlflowException.invalid_parameter_value(
+                "third_party_scorer_data.kwargs must not contain values starting with "
+                f"{' or '.join(map(repr, _LITELLM_SECRET_REFERENCE_PREFIXES))}: LiteLLM replaces "
+                "these with the server's environment variables or files."
             )
         for key, value in _iter_key_values(kwargs, GATEWAY_REGION_KEYS):
             try:
@@ -1551,21 +1573,6 @@ def _iter_judge_pydantic_data(value: Any) -> Iterator[tuple[str, dict[str, Any]]
     elif isinstance(value, list):
         for nested in value:
             yield from _iter_judge_pydantic_data(nested)
-
-
-# LiteLLM resolves string kwargs with these prefixes through ``get_secret``, which reads the
-# named environment variable or file on the host running the call.
-_LITELLM_SECRET_REFERENCE_PREFIXES = ("os.environ/", "oidc/")
-
-
-def _contains_litellm_secret_reference(value: Any) -> bool:
-    if isinstance(value, str):
-        return value.startswith(_LITELLM_SECRET_REFERENCE_PREFIXES)
-    if isinstance(value, dict):
-        return any(map(_contains_litellm_secret_reference, value.values()))
-    if isinstance(value, list):
-        return any(map(_contains_litellm_secret_reference, value))
-    return False
 
 
 def _validate_judge_inference_params(

@@ -1387,6 +1387,30 @@ def test_validate_third_party_scorer_data_accepts_benign_payloads(serialized_sco
     _validate_third_party_scorer_data(serialized_scorer)
 
 
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        _trulens_scorer({"completion_kwargs": {"mock_response": "os.environ/HOME"}}),
+        _trulens_scorer({"model_engine": "oidc/env_path/MY_PATH"}),
+        _trulens_scorer({"completion_kwargs": {"metadata": [["tag", "os.environ/MY_SECRET"]]}}),
+        {
+            "name": "ensemble",
+            "ensemble_scorer_data": {
+                "ensemble_fn": "majority_vote",
+                "scorers": [_trulens_scorer({"completion_kwargs": {"user": "os.environ/X"}})],
+            },
+        },
+    ],
+)
+def test_validate_third_party_scorer_data_rejects_litellm_secret_references(serialized_scorer):
+    with pytest.raises(
+        MlflowException,
+        match="third_party_scorer_data.kwargs must not contain values starting with 'os.environ/'",
+    ) as exc:
+        _validate_third_party_scorer_data(serialized_scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
 def _instructions_judge(inference_params):
     return {
         "name": "judge",
