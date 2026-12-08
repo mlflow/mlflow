@@ -1,6 +1,6 @@
 import { getTraceTokenUsage, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { SIMULATION_GOAL_KEY, SIMULATION_PERSONA_KEY } from '@databricks/web-shared/genai-traces-table';
-import { first, last } from 'lodash';
+import { first } from 'lodash';
 import { useMemo } from 'react';
 
 type TraceTokenUsage = ReturnType<typeof getTraceTokenUsage>;
@@ -14,6 +14,16 @@ export interface ExperimentSingleChatMetrics {
     latency: string | undefined;
   }[];
 }
+
+const sumTokenUsage = (tokenUsages: TraceTokenUsage[]): TraceTokenUsage =>
+  tokenUsages.reduce<TraceTokenUsage>((total, tokenUsage) => {
+    for (const [key, value] of Object.entries(tokenUsage ?? {})) {
+      if (typeof value === 'number') {
+        total[key as keyof TraceTokenUsage] = (total[key as keyof TraceTokenUsage] ?? 0) + value;
+      }
+    }
+    return total;
+  }, {});
 
 const emptyMetrics: ExperimentSingleChatMetrics = {
   sessionTokens: { input_tokens: 0, output_tokens: 0 },
@@ -29,12 +39,9 @@ export const useExperimentSingleChatMetrics = ({
   traceInfos?: ModelTraceInfoV3[];
 }): ExperimentSingleChatMetrics =>
   useMemo(() => {
-    const lastTurn = last(traceInfos);
-    if (!lastTurn) {
+    if (!traceInfos?.length) {
       return emptyMetrics;
     }
-    const sessionTokens = getTraceTokenUsage(lastTurn);
-
     const firstTurn = first(traceInfos);
     const goal = firstTurn?.trace_metadata?.[SIMULATION_GOAL_KEY];
     const persona = firstTurn?.trace_metadata?.[SIMULATION_PERSONA_KEY];
@@ -64,6 +71,8 @@ export const useExperimentSingleChatMetrics = ({
           perTurnMetrics: [],
         },
       ) ?? {};
+
+    const sessionTokens = sumTokenUsage(traceInfos.map((traceInfo) => getTraceTokenUsage(traceInfo)));
 
     return {
       sessionTokens,
