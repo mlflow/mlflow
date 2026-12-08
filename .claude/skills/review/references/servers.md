@@ -23,7 +23,7 @@ Wait until it is ready. The loop stops when the process dies or the attempts run
 prints the log:
 
 ```bash
-for _ in $(seq 45); do
+for _ in $(seq 30); do
   curl -fsS --max-time 2 http://localhost:5000/health >/dev/null 2>&1 && exit 0
   kill -0 "$(cat "$tmp_dir/work/pr/backend.pid")" || break
   sleep 2
@@ -77,7 +77,8 @@ echo $! > "$tmp_dir/work/pr/frontend.pid"
 
 Wait with the same loop on `http://localhost:3000/`, `frontend.pid`, and `frontend.log`, with
 150 attempts. The first compile takes two to four minutes, longer than a foreground command may
-run, so run the loop with `run_in_background: true` and seed data meanwhile.
+run, so run the loop with `run_in_background: true` and seed data meanwhile. Run a Jest file
+with `yarn test <path>`.
 
 For a backend on another port, set `MLFLOW_PROXY=http://localhost:<port>/`. Unless
 `MLFLOW_DEV_PROXY_MODE` is set, that switches the frontend to HTTPS: use `curl -k` with

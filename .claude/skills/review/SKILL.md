@@ -40,13 +40,16 @@ older history.
 
 ## 1. Understand what the PR changes
 
-Read the [payload schema](payload.schema.yml) and both files in `$tmp_dir/in/`.
+Read the [payload schema](payload.schema.yml), both files in `$tmp_dir/in/`, and in full each
+style skill in `$trusted_checkout/.claude/skills/` whose description covers a changed file.
 
 - `pr_context.json` contains the PR description and review history. Each inline thread appears
   under its original review. Use its `resolved` and `outdated` flags to decide what to revisit.
-- Each review has the `commit_id` it covered. To see what changed since an earlier review, run
-  `gh api "repos/$GH_REPO/compare/<commit_id>...<head>"`, where the head is `HEAD^2` of the
-  merge. Check that those changes address its threads and disclosed gaps.
+- Each review has the `commit_id` it covered. If `mlflow-review[bot]` reviewed this PR before,
+  run `gh api "repos/$GH_REPO/compare/<commit_id>...<head>" --jq '.status, .files[].filename'`,
+  where the head is `HEAD^2` of the merge. Read the code and find candidates as on a first
+  review, even on the same head. Skip a check only when that review ran it and the code it
+  exercised is unchanged, and never after a `diverged` compare. Run the checks it did not run.
 - `pr.diff` omits hunks for generated files. Read those files in `$pr_checkout` when needed.
 
 Use the PR description and diff to identify how users or callers reach the changed code.
@@ -67,9 +70,8 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 - **Code quality.** Find code an existing implementation already covers, redundant state,
   repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
   Report one only when removing it has a concrete benefit, and say how to remove it.
-- **Repository style.** Read in full each style skill in `$trusted_checkout/.claude/skills/`
-  that covers changed files, and check every changed hunk against it, tests included.
-  Cite the rule and fix for each violation. Leave lint and formatting to CI.
+- **Repository style.** Check every changed hunk, tests included, against the style skills you
+  read. Cite the rule and fix for each violation. Leave lint and formatting to CI.
 
 For each candidate, identify the supporting source evidence and cite the relevant diff line
 when one exists.
@@ -91,8 +93,8 @@ in `$pr_checkout`. CI checks workflows only against a JSON schema, which misses 
 errors. Confirm each diagnostic against the source, because the linter can lag behind GitHub.
 For an action or site, use its loader or a focused build.
 
-State the plan before the first check: one line per check with its entry point, input, and
-expected result.
+State the plan before the first check: the style skills you read, then one line per check
+with its entry point, input, and expected result.
 
 ## 4. Run the planned checks
 
@@ -101,15 +103,17 @@ check depends on (the error was raised, the record was stored, the flag took eff
 read the result. Record the input and the observed result (the returned value or visible
 state), then compare it with the expected result. In a check script, assert the expected
 result so a mismatch fails instead of scrolling past. Before you count a check as passed, trace
-every unexpected result back to the code, including results outside the behavior under test.
+any unexpected result that could change the verdict or a claim you publish back to the code.
 
 Group checks that share setup and use fresh data when an earlier check could affect the result.
 Install missing dependencies as needed (e.g., `uv run --with pyspark python check.py`).
 The binary tools from `bin/install.py` (e.g., `conftest`, `regal`, `buf`) are installed in
 `$trusted_checkout/bin`.
 
-- Exercise HTTP endpoints against a running server and UI flows in the browser. Mock external
-  providers. Check visual changes in both light and dark themes. Logic-only changes need one theme.
+- Exercise HTTP endpoints against a running server and UI flows in a real browser against that
+  server. A page rendered in a test runner with mocked APIs is a test, not a browser check. Use
+  one only to control timing or failures the browser cannot. Mock external providers. Check
+  visual changes in both light and dark themes. Logic-only changes need one theme.
 - For refactors, cleanups, and dependency bumps, verify that the affected features still work.
 
 Before starting a server, read [Servers](references/servers.md).
@@ -131,8 +135,9 @@ Use the base when the conclusion depends on how the same input behaved before th
 - For a bug fix, pick one input the base gets wrong and run it on the base and on the PR.
 - For a suspected regression or compatibility concern observed on the PR, check what an
   existing caller gets on the base with the same input.
-- If a check or test gives an unexpected result on a path shared by both builds, rerun just
-  that case on the base to see whether it predates the PR.
+- If a check or test gives an unexpected result on a path shared by both builds, show that it
+  predates the PR: rerun just that case on the base, or point to the unchanged code that
+  produces it.
 
 When a comparison is needed, create a worktree at the first parent of the prepared PR merge.
 
@@ -146,10 +151,12 @@ which source, module, or build path each process actually loaded.
 
 ## 5. Write and validate the review
 
-Only the payload is published. Your final message is discarded. Before choosing the event,
-match each planned check to its result: passed, reproduced, inconclusive, or not run. Finish a
-missing local check or report it as a gap. State a result as observed only for the input and
-checkout you ran. Attribute a result from an earlier review or from CI to its source.
+Only the payload is published. End with one line naming its path, and put everything else a
+maintainer should know in the payload. Before choosing the event, match each planned check to
+its result: passed, reproduced, inconclusive, or not run. Finish a missing local check or
+report it as a gap. State a result as observed only for the input and checkout you ran. When
+the review rests on a check from an earlier review or on CI, name that review's commit or the
+CI job and what rests on it.
 
 Write `$tmp_dir/out/payload.json` using the [payload schema](payload.schema.yml), including its
 instructions for the summary and optional Evidence section. Report an exercisable candidate
