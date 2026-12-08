@@ -348,9 +348,7 @@ const ExperimentReviewQueuePage = () => {
 
   const openItem = useMemo(
     () =>
-      myReviewsSelected
-        ? (personalOpenRow?.item ?? null)
-        : (traces.find((t) => t.item_id === openItemId) ?? null),
+      myReviewsSelected ? (personalOpenRow?.item ?? null) : (traces.find((t) => t.item_id === openItemId) ?? null),
     [myReviewsSelected, openItemId, personalOpenRow, traces],
   );
   const nowMs = Date.now();
@@ -474,7 +472,9 @@ const ExperimentReviewQueuePage = () => {
   const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
     const latestRows = await personalReview.refetchRows();
     const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
-    const next = candidates.find((candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING');
+    const next = candidates.find(
+      (candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING',
+    );
     return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
   };
 
@@ -564,9 +564,7 @@ const ExperimentReviewQueuePage = () => {
             onSelect={(itemId) => setOpenItemId(itemId)}
             onSetStatus={setOpenStatus}
             getItemKey={myReviewsSelected ? getPersonalReviewItemKey : undefined}
-            headerAccessory={
-              myReviewsSelected ? <ReviewSourceFilter {...personalSourceFilter} /> : undefined
-            }
+            headerAccessory={myReviewsSelected ? <ReviewSourceFilter {...personalSourceFilter} /> : undefined}
             allReviewedMessage={
               myReviewsSelected && effectiveReviewSource === ALL_REVIEW_SOURCES
                 ? intl.formatMessage({
@@ -650,9 +648,7 @@ const ExperimentReviewQueuePage = () => {
             ? (item) => personalReview.sourceQueues.find((queue) => queue.queue_id === item.queue_id)?.name
             : undefined
         }
-        sourceFilter={
-          myReviewsSelected ? personalSourceFilter : undefined
-        }
+        sourceFilter={myReviewsSelected ? personalSourceFilter : undefined}
       />
     );
   }
