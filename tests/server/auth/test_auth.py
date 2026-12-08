@@ -9738,6 +9738,50 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
+def test_issue_detection_schedule_tag_is_checked_with_the_stored_trace_filter(client):
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    owner_auth = (owner, owner_pw)
+    editor, editor_pw = create_user(base)
+    editor_auth = (editor, editor_pw)
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": random_str()},
+        auth=owner_auth,
+    )
+    resp.raise_for_status()
+    experiment_id = resp.json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", experiment_id, "EDIT")
+    grant_role_permission(base, editor, "logged_model", "*", "DENY")
+
+    schedule = json.dumps({
+        "version": 1,
+        "cadence": "daily",
+        "model": {"provider": "openai", "model": "gpt-4o"},
+    })
+
+    def set_tag(key, value, auth):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+            json={"experiment_id": experiment_id, "key": key, "value": value},
+            auth=auth,
+        )
+
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule, editor_auth).status_code == 200
+
+    model_filter = json.dumps([{"field": "metadata", "key": "mlflow.modelId", "value": "m-123"}])
+    resp = set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, model_filter, owner_auth)
+    assert resp.status_code == 200
+
+    # The dispatcher would search with the owner's stored filter, which selects on logged models.
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule, editor_auth).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_issue_detection_schedule_requires_use_permission_on_secret(client):
     # The schedule tag names a gateway secret the dispatcher decrypts later, so writing it must
     # require USE on that secret (same class as GHSA-2m86-c5q7-rxgr).

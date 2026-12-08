@@ -2092,10 +2092,17 @@ def _can_schedule_issue_detection_by_experiment_tag(
 
     The dispatcher later runs that schedule as the server, with no request to authorize, so the
     tag write is the only place the caller can be checked. A filter tag is checked with the filter
-    it sets; the schedule tag carries none.
+    it sets. The schedule tag carries none, but the dispatcher pairs it with the filter tag already
+    stored on the experiment, so it is checked with that one.
     """
     if key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
-        filter_string = ""
+        experiment = _fetch_or_none(_get_tracking_store().get_experiment, experiment_id)
+        stored_filter = (
+            experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER)
+            if experiment
+            else None
+        )
+        filter_string = scheduled_detection_filter_string(stored_filter)
     elif key == MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER:
         filter_string = scheduled_detection_filter_string(value)
     else:
