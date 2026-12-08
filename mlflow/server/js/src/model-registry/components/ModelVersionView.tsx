@@ -505,7 +505,8 @@ export class ModelVersionViewImpl extends React.Component<ModelVersionViewImplPr
           componentId="mlflow.model_registry.version_view.status_alert"
           type={type}
           message={status_message || defaultMessage}
-          css={{ borderInlineWidth: 0 }}
+          // shortcut: OSS's vendored Alert is AntD-only; remove banner when it exposes the native implementation.
+          banner
         />
       );
     }
