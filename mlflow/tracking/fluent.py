@@ -372,6 +372,8 @@ def set_agent(
     name: str | None = None,
     experiment_id: str | None = None,
     trace_location: UnityCatalog | None = None,
+    # Returns nothing for now, so that an object representing the agent can be returned later
+    # without breaking callers.
 ) -> None:
     """
     Set the experiment of a GenAI agent or application as the active experiment. This works like
