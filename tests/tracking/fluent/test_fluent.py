@@ -1333,6 +1333,25 @@ def test_set_experiment_throws_for_unexpected_error(error_code: int):
         mock_create_experiment.assert_called_once()
 
 
+def test_set_experiment_sets_active_experiment_when_creation_race_is_lost():
+    experiment_id = mlflow.create_experiment("race-experiment")
+    existing_experiment = MlflowClient().get_experiment(experiment_id)
+    # Simulate another process creating the experiment between this process's lookup and
+    # its create_experiment call.
+    with mock.patch(
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.get_experiment_by_name",
+        side_effect=[None, existing_experiment],
+    ) as mock_get_experiment_by_name:
+        experiment = mlflow.set_experiment("race-experiment")
+        assert mock_get_experiment_by_name.call_count == 2
+
+    assert experiment.experiment_id == experiment_id
+    assert mlflow.tracking.fluent._active_experiment_id == experiment_id
+    with start_run() as run:
+        pass
+    assert run.info.experiment_id == experiment_id
+
+
 def test_log_input(tmp_path):
     df = pd.DataFrame([[1, 2, 3], [1, 2, 3]], columns=["a", "b", "c"])
     path = tmp_path / "temp.csv"

@@ -8,8 +8,9 @@ on:
       - .github/workflows/stale-branches.yml
       - .github/workflows/stale-branches.js
   schedule:
-    # Run weekly on Monday at 00:00 UTC
-    - cron: "0 0 * * 1"
+    # Run weekly on Monday at 09:00 JST
+    - cron: "0 9 * * 1"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
       dry_run:

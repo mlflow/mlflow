@@ -21,6 +21,7 @@ from mlflow.gateway.utils import (
     safe_stream,
     set_gateway_uri,
     stream_sse_data,
+    strip_sse_prefix,
     to_sse_error_chunk,
     to_sse_stream,
     translate_http_exception,
@@ -303,6 +304,30 @@ async def test_stream_sse_data_skips_done():
 
     results = [data async for data in stream_sse_data(mock_stream())]
     assert results == [{"chunk": 1}]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('data: {"a": 1}', '{"a": 1}'),
+        ('data:{"a": 1}', '{"a": 1}'),
+        ("data:[DONE]", "[DONE]"),
+        ("data:", ""),
+    ],
+)
+def test_strip_sse_prefix(line, expected):
+    assert strip_sse_prefix(line) == expected
+
+
+@pytest.mark.asyncio
+async def test_stream_sse_data_without_space_after_data_field():
+    async def mock_stream():
+        yield b'data:{"chunk": 1}\n'
+        yield b'data:{"chunk": 2}\n'
+        yield b"data:[DONE]\n"
+
+    results = [data async for data in stream_sse_data(mock_stream())]
+    assert results == [{"chunk": 1}, {"chunk": 2}]
 
 
 @pytest.mark.asyncio

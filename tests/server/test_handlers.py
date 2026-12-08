@@ -11268,8 +11268,11 @@ def test_detect_issues_handler_runs_a_gateway_model_without_a_server_key(
     assert submit_kwargs["extra_envs"] is None
 
 
-def test_detect_issues_handler_lowercases_the_models_provider(
-    monkeypatch, mock_tracking_store, detect_issues_client
+@pytest.mark.parametrize(
+    "model", ["OpenAI:/gpt-5-mini", " openai:/gpt-5-mini ", "openai :/ gpt-5-mini"]
+)
+def test_detect_issues_handler_normalizes_the_model(
+    monkeypatch, mock_tracking_store, detect_issues_client, model
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
     monkeypatch.setenv("OPENAI_API_KEY", "server-key")
@@ -11282,8 +11285,7 @@ def test_detect_issues_handler_lowercases_the_models_provider(
         app.test_client() as c,
     ):
         resp = c.post(
-            "/api/3.0/mlflow/issues/detect",
-            json={"experiment_id": "exp-123", "model": "OpenAI:/gpt-5-mini"},
+            "/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123", "model": model}
         )
 
     assert resp.status_code == 200
@@ -11389,6 +11391,9 @@ def test_detect_issues_handler_runs_a_provider_model_on_a_named_secret(
         {"experiment_id": "exp-123", "secret_id": "secret-1"},
         {"experiment_id": "exp-123", "model": "gateway:/e", "secret_id": "secret-1"},
         {"experiment_id": "exp-123", "model": "Gateway:/e", "secret_id": "secret-1"},
+        # Read as the run reads the model, which drops whitespace around the provider.
+        {"experiment_id": "exp-123", "model": " gateway:/e", "secret_id": "secret-1"},
+        {"experiment_id": "exp-123", "model": "gateway :/e", "secret_id": "secret-1"},
     ],
 )
 def test_detect_issues_handler_rejects_a_secret_without_a_provider_model(

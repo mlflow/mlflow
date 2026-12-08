@@ -28,7 +28,11 @@ from mlflow.assistant.providers.base import (
     load_config_or_default,
 )
 from mlflow.assistant.providers.prompts import ASSISTANT_SYSTEM_PROMPT
-from mlflow.assistant.providers.tool_executor import is_remote_caller
+from mlflow.assistant.providers.tool_executor import (
+    apply_tool_workspace,
+    is_remote_caller,
+    tool_workspace_env,
+)
 from mlflow.assistant.types import Event, Message, TextBlock
 from mlflow.server.assistant.session import (
     clear_container_id,
@@ -257,7 +261,9 @@ class CodexProvider(AssistantProvider):
             process = SubprocessLineStream(
                 cmd,
                 cwd=cwd,
-                env=assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri),
+                env=apply_tool_workspace(
+                    assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri)
+                ),
                 input_bytes=user_message.encode("utf-8"),
             )
 
@@ -431,7 +437,7 @@ class CodexProvider(AssistantProvider):
             cmd.extend(["resume", session_id])
         cmd.append("-")
 
-        env = {"MLFLOW_TRACKING_URI": container_tracking_uri}
+        env = {"MLFLOW_TRACKING_URI": container_tracking_uri, **tool_workspace_env()}
         # Mirror the Bash sandbox: forward the registry URI too so `mlflow` registry commands in
         # the container reach the same registry, credential-stripped and loopback-rewritten.
         registry_uri = os.environ.get("MLFLOW_REGISTRY_URI")

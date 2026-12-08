@@ -207,8 +207,9 @@ describe('RunViewOverview integration', () => {
     expect(screen.getByText('existing description')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Edit description' }));
-    await userEvent.clear(screen.getByTestId('text-area'));
-    await userEvent.type(screen.getByTestId('text-area'), 'hello');
+    const textArea = await screen.findByTestId('text-area');
+    await userEvent.clear(textArea);
+    await userEvent.type(textArea, 'hello');
     await userEvent.click(screen.getByTestId('editable-note-save-button'));
 
     expect(setTagApi).toHaveBeenCalledWith('test-run-uuid', NOTE_CONTENT_TAG, 'hello');

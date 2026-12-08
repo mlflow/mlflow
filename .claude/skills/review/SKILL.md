@@ -50,8 +50,6 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 
 ## 2. Find candidates
 
-### Review angles
-
 - **Changed behavior.** In each hunk's enclosing function, find inputs, states, or timing that
   give a wrong result, and cases the old code handled that the new code misses.
 - **Callers and compatibility.** Trace assumptions about inputs, results, errors, and ordering
@@ -63,46 +61,23 @@ still observe. Use read-only `gh` for linked issues, PRs, or Actions logs when n
 - **Code quality.** Find code an existing implementation already covers, redundant state,
   repeated branches, dead code, and avoidable computation, I/O, waits, or resource holding.
   Say how to remove each.
-- **Repository style.** Check the changed files against the applicable style skills in
-  `$trusted_checkout/.claude/skills/`, such as `python-style` for Python files. Those skills
-  are the only rules for this angle. Leave lint and formatter rules to CI. Cite the rule and
-  a fix for each violation.
+- **Repository style.** Read and apply each style skill in `$trusted_checkout/.claude/skills/`
+  that covers changed files. List them in the check plan or note that none apply.
+  Cite the rule and fix for each violation. Leave lint and formatting to CI.
 
-### Launch the finders
-
-For each listed review angle, make a separate `Agent` tool call and assign that finder exactly
-one angle. Launch the finders in parallel. Skip the repository-style finder when no style
-skill covers any changed file.
-Each finder starts with fresh context. Fill in its prompt using absolute paths and omit
-`isolation` to use the prepared checkouts.
-
-```yaml
-description: Review <angle>
-subagent_type: general-purpose
-model: sonnet
-effort: high
-run_in_background: true
-prompt: |
-  <Copy the trust boundary from this skill.>
-  Review only the <angle> angle. <Copy the instructions for that angle.>
-  PR checkout: <pr_checkout>
-  Input directory: <tmp_dir>/in
-  <Include relevant files or review threads.>
-
-  Inspect the source without running PR code or delegating. For each candidate, cite the
-  changed file and line and explain the source evidence. For a failure or cost, describe
-  the trigger and consequence. If you find no candidates, say so.
-```
+For each candidate, identify the supporting source evidence and cite the relevant diff line
+when one exists.
+If the code fails or does unnecessary work, explain when it happens and what the impact is.
 
 ## 3. Plan the checks
 
-After all finders report, inspect the code they cite. Merge candidates with a common cause,
-retaining distinct consequences and evidence. Set aside candidates the source rules out.
+Inspect each candidate against the source. Drop those the source rules out. Merge those
+with a common cause, preserving distinct consequences and evidence.
 Setup such as installing dependencies can start earlier, but run no check until the plan
 covers every candidate.
 
-Plan PR checks for the expected behavior at each affected entry point, even if the finders
-reported no candidates. A candidate is exercisable when its trigger can be reached locally
+Plan PR checks for the expected behavior at each affected entry point, even if you
+found no candidates. A candidate is exercisable when its trigger can be reached locally
 through the UI, an HTTP endpoint, a CLI, or a short script. Plan a check for each trigger of
 every exercisable candidate. One check can cover several candidates, but ruling out one
 trigger does not rule out the others.
