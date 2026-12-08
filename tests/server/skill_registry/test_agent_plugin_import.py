@@ -28,10 +28,12 @@ from mlflow.server.agent_plugin_api import (
 )
 from mlflow.server.constants import ARTIFACTS_ONLY_ENV_VAR
 from mlflow.server.fastapi_app import add_registry_exception_handlers
+from mlflow.server.skill_registry import delete_agent_plugin
 from mlflow.server.skill_registry.artifacts import store_skill_tree
 from mlflow.server.skill_registry_api import skill_registry_router
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPluginUpload,
     SqlAgentPluginVersion,
     SqlMCPAccessEndpoint,
     SqlSkillVersion,
@@ -89,6 +91,7 @@ def _upload(client, metadata=None, files=None, *, prefix=PREFIX, extra_members=(
 
 def _assert_empty(store):
     with store.ManagedSessionMaker() as session:
+        assert session.query(SqlAgentPluginUpload).count() == 0
         assert session.query(SqlAgentPluginVersion).count() == 0
         assert session.query(SqlSkillVersion).count() == 0
 
@@ -240,6 +243,9 @@ def test_upload_stores_one_package_and_derives_member_sources(client, store, art
     tree = artifact_root / plugin["source"].removeprefix("mlflow-artifacts:/")
     assert stored_files(tree) == sorted(FILES)
     assert (tree / skill["subpath"] / "SKILL.md").read_bytes() == SKILL_FILES["SKILL.md"]
+
+    delete_agent_plugin("plugin", cascade=True)
+    assert not tree.exists()
 
 
 @pytest.mark.parametrize(
@@ -590,7 +596,7 @@ def test_registry_failure_cleans_only_definitely_rejected_uploads(
     client, store, artifact_root, code, cleanup
 ):
     error = MlflowException("Commit failed", error_code=code)
-    with mock.patch.object(store, "import_agent_plugin", side_effect=error) as register:
+    with mock.patch.object(store, "import_uploaded_agent_plugin", side_effect=error) as register:
         response = _upload(client)
         register.assert_called_once()
     assert response.status_code >= 400
@@ -765,6 +771,9 @@ def test_owned_package_references_preserve_upload_root(
     skill = store.get_skill_version("reviewer", 1)
     assert skill.source.artifact_path == source
     assert skill.source.subpath == "/".join(filter(None, [subpath, MEMBER["subpath"]]))
+
+    delete_agent_plugin("plugin", cascade=True)
+    assert stored_files(artifact_root / path / (subpath or "")) == sorted(FILES)
 
 
 @pytest.mark.parametrize(
@@ -976,13 +985,13 @@ def test_metadata_size_is_bounded(client, store, artifact_root, multipart, monke
 
 
 def test_uncertain_result_after_commit_preserves_retrievable_package(client, store, artifact_root):
-    register = store.import_agent_plugin
+    register = store.import_uploaded_agent_plugin
 
     def uncertain(**kwargs):
         register(**kwargs)
         raise MlflowException("Connection lost after commit")
 
-    with mock.patch.object(store, "import_agent_plugin", side_effect=uncertain) as attempt:
+    with mock.patch.object(store, "import_uploaded_agent_plugin", side_effect=uncertain) as attempt:
         response = _upload(client)
         attempt.assert_called_once()
     assert response.status_code == 500

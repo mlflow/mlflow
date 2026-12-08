@@ -36,9 +36,6 @@ from mlflow.genai.skill_content.sources import (
     resolve_source_type,
 )
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
-from mlflow.store.artifact.models_artifact_repo import ModelsArtifactRepository
-from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
-from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.tracking.dbmodels.models import (
     SqlMCPAccessEndpoint,
     SqlMCPServer,
@@ -54,7 +51,6 @@ from mlflow.utils.validation import (
     _validate_agent_plugin_mcp_servers,
     _validate_agent_plugin_name,
     _validate_organization_name,
-    _validate_run_id,
     _validate_skill_artifact_path,
 )
 
@@ -175,25 +171,13 @@ def _parse_source_url(source):
 
 def _validate_artifact_uri(source):
     parts = _parse_source_url(source)
-    if (
-        parts.scheme not in {"mlflow-artifacts", "runs", "models"}
-        or parts.netloc
-        or parts.query
-        or parts.fragment
-        or not parts.path.startswith("/")
-    ):
+    if parts.scheme != "mlflow-artifacts":
+        raise _invalid("Stored MLflow package sources require a direct mlflow-artifacts:/ URI.")
+    if parts.netloc or parts.query or parts.fragment or not parts.path.startswith("/"):
         raise _invalid("Package source must be an MLflow artifact URI without authority or query.")
     path = parts.path.removeprefix("/")
     try:
         _validate_skill_artifact_path(path)
-        if parts.scheme == "runs":
-            run_id, _ = RunsArtifactRepository.parse_runs_uri(source)
-            _validate_run_id(run_id)
-        elif parts.scheme == "models":
-            model_uri, _ = ModelsArtifactRepository.split_models_uri(source)
-            parsed = _parse_model_uri(model_uri)
-            if parsed.alias is not None and not parsed.name.strip():
-                raise _invalid("Model alias package sources require a model name.")
     except MlflowException:
         raise _invalid("Invalid MLflow artifact package source.") from None
 
@@ -268,39 +252,31 @@ def _query(store, session, model, workspace):
 def _resolve_skills(store, session, workspace, skills, source):
     if skills is not None and not isinstance(skills, list):
         raise _invalid("skills must be a list of Skill URI strings.")
-    pins = []
-    names = set()
+    members_by_name = {}
     for uri in skills or []:
         parsed = parse_skill_uri(uri)
-        if parsed.name in names:
+        if parsed.name in members_by_name:
             raise _invalid(
                 f"Duplicate Skill member name {parsed.name!r}, regardless of organization."
             )
-        names.add(parsed.name)
-        # Match Skill deletion's parent-first lock order. The no-op update is
-        # needed on SQL Server, where ``with_for_update`` does not render a
-        # locking clause, and also serializes writers on SQLite.
-        skill = (
-            _query(store, session, SqlSkill, workspace)
-            .filter(
-                SqlSkill.name == parsed.name,
-                SqlSkill.organization == parsed.organization,
-            )
-            .with_for_update()
-            .one_or_none()
+        members_by_name[parsed.name] = parsed
+
+    # Match cascade deletion's lock order, regardless of the submitted member order.
+    for parsed in sorted(members_by_name.values(), key=lambda m: (m.organization, m.name)):
+        parent = _query(store, session, SqlSkill, workspace).filter_by(
+            name=parsed.name, organization=parsed.organization
         )
-        if skill is None:
+        if parent.with_for_update().one_or_none() is None:
             raise _missing(f"Skill member {parsed.name!r} was not found.")
-        locked = (
-            _query(store, session, SqlSkill, workspace)
-            .filter(
-                SqlSkill.name == parsed.name,
-                SqlSkill.organization == parsed.organization,
-            )
-            .update({SqlSkill.last_updated_at: SqlSkill.last_updated_at}, synchronize_session=False)
+        # SQL Server and SQLite need a write to acquire the lock.
+        locked = parent.update(
+            {SqlSkill.last_updated_at: SqlSkill.last_updated_at}, synchronize_session=False
         )
         if locked != 1:
             raise _missing(f"Skill member {parsed.name!r} was not found.")
+
+    pins = []
+    for parsed in members_by_name.values():
         query = _query(store, session, SqlSkillVersion, workspace).filter(
             SqlSkillVersion.name == parsed.name,
             SqlSkillVersion.organization == parsed.organization,
@@ -494,7 +470,8 @@ def prepare_agent_plugin_version(
     For assembly, pass ``name``, ``version``, and e.g. ``skills=["skills:/review@prod"]``.
     Packaged import additionally supplies a complete ``plugin_json`` and package ``source``;
     its Skill rows must already be visible in this transaction, with derived package sources.
-    For local uploads, pass ``MlflowSource`` with the authoritative artifact URI after upload.
+    For local uploads, pass ``MlflowSource`` with the URI returned by
+    ``mlflow.server.skill_registry.artifacts.store_agent_plugin_tree``.
     ``source_type`` accepts only explicit external types; assembled/MLflow are flow-derived.
 
     The returned containers are detached from input and ORM JSON. Persist them immediately in
@@ -546,8 +523,8 @@ def prepare_agent_plugin_version(
             )
 
         The member's source must be that same artifact URI, with a subpath such as
-        ``skills/review``. Existing artifact references (e.g. ``runs:/<run-id>/plugin``)
-        can instead be supplied as strings. Validation performs no artifact downloads.
+        ``skills/review``. Existing ``mlflow-artifacts:/`` references can also be supplied
+        as strings. Validation performs no artifact downloads.
     """
     if not isinstance(workspace, str) or not workspace:
         raise _invalid("A plugin workspace is required.")

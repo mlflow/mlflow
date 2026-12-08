@@ -51,8 +51,8 @@ class SkillRegistryMixin:
 
         Artifact storage is not transactional with the registry database, so the paths are
         captured and the row deletion committed in one transaction, and the caller reclaims the
-        returned paths afterwards, best-effort. Only paths written by the standalone upload flow
-        are returned; a version that references a package tree owns nothing.
+        returned paths afterwards, best-effort. This includes a registry-owned plugin package
+        when the deleted Skill held its last stored reference.
         """
         raise NotImplementedError(self.__class__.__name__)
 
@@ -250,6 +250,22 @@ class SkillRegistryMixin:
 
     # --- AgentPlugin operations ---
 
+    def record_agent_plugin_upload(self, path: str) -> None:
+        """Record a new, server-generated package path after the registry writes its bytes."""
+        raise NotImplementedError(self.__class__.__name__)
+
+    def delete_agent_plugin(
+        self, name: str, organization: str = "", *, cascade: bool = False
+    ) -> None:
+        """Hard-delete a plugin, optionally including its independently deletable Skill members."""
+        self.delete_agent_plugin_and_collect_artifacts(name, organization, cascade=cascade)
+
+    def delete_agent_plugin_and_collect_artifacts(
+        self, name: str, organization: str = "", *, cascade: bool = False
+    ) -> list[str]:
+        """Delete atomically and return newly unreferenced, registry-owned paths after commit."""
+        raise NotImplementedError(self.__class__.__name__)
+
     def create_agent_plugin(
         self,
         name: str,
@@ -283,6 +299,25 @@ class SkillRegistryMixin:
         raise NotImplementedError(self.__class__.__name__)
 
     # --- AgentPluginVersion operations ---
+
+    def register_agent_plugin(
+        self,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        skills: list[str] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source_type: str | None = None,
+        source: str | None = None,
+        ref: str | None = None,
+        subpath: str | None = None,
+        status: SkillStatus | str = SkillStatus.ACTIVE,
+        status_reason: str | None = None,
+        created_by: str | None = None,
+    ) -> AgentPluginVersion:
+        """Create or reuse the parent and atomically register one version."""
+        raise NotImplementedError(self.__class__.__name__)
 
     def import_agent_plugin(
         self,

@@ -1,4 +1,12 @@
 
+CREATE TABLE agent_plugin_uploads (
+	workspace VARCHAR(63) NOT NULL,
+	path VARCHAR(256) NOT NULL,
+	retired BOOLEAN NOT NULL,
+	CONSTRAINT agent_plugin_uploads_pk PRIMARY KEY (workspace, path)
+)
+
+
 CREATE TABLE agent_plugins (
 	workspace VARCHAR(63) DEFAULT 'default'::character varying NOT NULL,
 	organization VARCHAR(64) DEFAULT ''::character varying NOT NULL,

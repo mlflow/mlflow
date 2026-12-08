@@ -7,7 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 
 from mlflow.entities.agent_plugin import AgentPlugin
@@ -24,6 +24,7 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
+from mlflow.store.db.db_types import MYSQL
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import NOT_SET, SEARCH_MAX_RESULTS_DEFAULT
 from mlflow.store.tracking.agent_plugin_import import import_agent_plugin
@@ -32,6 +33,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
     SqlAgentPluginAlias,
     SqlAgentPluginTag,
+    SqlAgentPluginUpload,
     SqlAgentPluginVersion,
     SqlAgentPluginVersionMCPMember,
     SqlAgentPluginVersionMember,
@@ -44,10 +46,21 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlSkillVersionTag,
     _agent_plugin_version_has_deleted_member,
 )
-from mlflow.store.tracking.skill_registry.artifact_paths import owned_skill_upload_path
+from mlflow.store.tracking.skill_registry.artifact_paths import (
+    AGENT_PLUGIN_UPLOAD_ROOT,
+    artifact_path_from_uri,
+    owned_skill_upload_path,
+    registry_upload_root,
+    to_artifact_uri,
+)
 from mlflow.store.tracking.skill_registry.constants import (
     SKILL_VERSION_DIGEST_LENGTH,
     SKILL_VERSION_SOURCE_MAX_LENGTH,
+)
+from mlflow.store.tracking.skill_registry.package_retention import (
+    check_package_reference,
+    lock_upload,
+    release_unreferenced_uploads,
 )
 from mlflow.store.tracking.skill_registry_filter import (
     apply_member_name_filter,
@@ -445,6 +458,106 @@ class SqlAlchemySkillRegistryMixin:
             created_by=created_by,
         )
 
+    def import_uploaded_agent_plugin(self, **fields):
+        """Record ownership of a server-generated upload in the same transaction as its import."""
+        return import_agent_plugin(self, record_upload=True, **fields)
+
+    def _validate_agent_plugin_version_request(self, status, status_reason):
+        self._validate_agent_plugin_status_reason(status_reason)
+        try:
+            parsed_status = SkillStatus(status)
+        except (TypeError, ValueError) as e:
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid Agent Plugin status: {status!r}"
+            ) from e
+        if parsed_status not in (SkillStatus.ACTIVE, SkillStatus.DRAFT):
+            raise MlflowException.invalid_parameter_value(
+                "A newly created Agent Plugin version must have status 'active' or 'draft'."
+            )
+        if parsed_status is SkillStatus.ACTIVE and status_reason is not None:
+            raise MlflowException.invalid_parameter_value(
+                "Active Agent Plugin versions cannot have a status_reason"
+            )
+        return parsed_status
+
+    def _create_agent_plugin_version_in_session(
+        self,
+        session,
+        plugin,
+        *,
+        workspace,
+        name,
+        organization,
+        version,
+        plugin_json,
+        skills,
+        mcp_servers,
+        source_type,
+        source,
+        ref,
+        subpath,
+        parsed_status,
+        status_reason,
+        created_by,
+        now,
+    ):
+        prepared = prepare_agent_plugin_version(
+            self,
+            session,
+            workspace=workspace,
+            name=name,
+            organization=organization,
+            version=version,
+            plugin_json=plugin_json,
+            source=source,
+            source_type=source_type,
+            ref=ref,
+            subpath=subpath,
+            skills=skills,
+            mcp_servers=mcp_servers,
+        )
+        plugin_version = self._persist_agent_plugin_version(
+            session,
+            plugin,
+            prepared,
+            parsed_status.value,
+            status_reason,
+            created_by,
+            now,
+            parent_description=plugin.description,
+        )
+        try:
+            session.flush()
+        except IntegrityError as e:
+            # Flush can fail after the plugin version row is inserted, for
+            # example when a concurrently deleted Skill or MCP server makes
+            # a member foreign key invalid. Roll back before checking whether
+            # the requested plugin-version identity actually exists.
+            session.rollback()
+            version_exists = (
+                self
+                ._get_query(session, SqlAgentPluginVersion)
+                .filter(
+                    SqlAgentPluginVersion.organization == organization,
+                    SqlAgentPluginVersion.name == name,
+                    SqlAgentPluginVersion.version == prepared.version,
+                )
+                .one_or_none()
+                is not None
+            )
+            if version_exists:
+                raise MlflowException(
+                    f"Agent plugin version '{name}' version '{prepared.version}' already exists",
+                    error_code=RESOURCE_ALREADY_EXISTS,
+                ) from e
+            raise MlflowException(
+                f"Agent plugin version '{name}' version '{prepared.version}' could not be "
+                "created because a dependency changed during registration; retry the "
+                "same version after resolving the dependency.",
+                error_code=RESOURCE_CONFLICT,
+            ) from e
+        return plugin_version.to_mlflow_entity()
+
     def create_agent_plugin_version(
         self,
         name: str,
@@ -462,106 +575,122 @@ class SqlAlchemySkillRegistryMixin:
         created_by: str | None = None,
     ):
         self._validate_agent_plugin_identity(name, organization)
-        self._validate_agent_plugin_status_reason(status_reason)
-        try:
-            parsed_status = SkillStatus(status)
-        except (TypeError, ValueError) as e:
-            raise MlflowException.invalid_parameter_value(
-                f"Invalid Agent Plugin status: {status!r}"
-            ) from e
-        if parsed_status not in (SkillStatus.ACTIVE, SkillStatus.DRAFT):
-            raise MlflowException.invalid_parameter_value(
-                "A newly created Agent Plugin version must have status 'active' or 'draft'."
-            )
-        if parsed_status is SkillStatus.ACTIVE and status_reason is not None:
-            raise MlflowException.invalid_parameter_value(
-                "Active Agent Plugin versions cannot have a status_reason"
-            )
+        parsed_status = self._validate_agent_plugin_version_request(status, status_reason)
 
         workspace = self._get_active_workspace()
         now = get_current_time_millis()
-        with self.ManagedSessionMaker(read_only=False) as session:
-            plugin = self._get_agent_plugin_or_raise(session, name, organization)
-
-            query = self._get_query(session, SqlAgentPlugin).filter(
-                SqlAgentPlugin.name == name,
-                SqlAgentPlugin.organization == organization,
-            )
-            # A version's search_text is built with the parent's description, so the
-            # description must not change while this version is being created. This
-            # no-op update locks the parent row until this `with` block ends.
-            locked = query.update(
-                {SqlAgentPlugin.last_updated_at: SqlAgentPlugin.last_updated_at},
-                synchronize_session=False,
-            )
-            if locked != 1:
-                raise MlflowException(
-                    f"Agent plugin '{name}' not found in organization '{organization}'",
-                    error_code=RESOURCE_DOES_NOT_EXIST,
+        try:
+            with self.ManagedSessionMaker(read_only=False, log_sql_errors=False) as session:
+                plugin = self._lock_registry_parent(session, SqlAgentPlugin, name, organization)
+                return self._create_agent_plugin_version_in_session(
+                    session,
+                    plugin,
+                    workspace=workspace,
+                    name=name,
+                    organization=organization,
+                    version=version,
+                    plugin_json=plugin_json,
+                    skills=skills,
+                    mcp_servers=mcp_servers,
+                    source_type=source_type,
+                    source=source,
+                    ref=ref,
+                    subpath=subpath,
+                    parsed_status=parsed_status,
+                    status_reason=status_reason,
+                    created_by=created_by,
+                    now=now,
                 )
-            # A locking read: on MySQL a plain read would return the description as of
-            # this transaction's first read above, not the latest committed one.
-            parent_description = (
-                query.with_entities(SqlAgentPlugin.description).with_for_update().scalar()
-            )
+        except MlflowException as e:
+            if not isinstance(e.__cause__, IntegrityError) and isinstance(
+                e.__cause__, SQLAlchemyError
+            ):
+                raise MlflowException(
+                    "Database operation failed during Agent Plugin version creation.",
+                    ErrorCode.Value(e.error_code),
+                ) from None
+            raise
 
-            prepared = prepare_agent_plugin_version(
-                self,
-                session,
-                workspace=workspace,
+    def _get_or_create_agent_plugin_in_session(self, session, name, organization, created_by, now):
+        plugin = self._lock_registry_parent(
+            session, SqlAgentPlugin, name, organization, allow_missing=True
+        )
+        if plugin is not None:
+            return plugin
+
+        plugin = self._with_workspace_field(
+            SqlAgentPlugin(
                 name=name,
                 organization=organization,
-                version=version,
-                plugin_json=plugin_json,
-                source=source,
-                source_type=source_type,
-                ref=ref,
-                subpath=subpath,
-                skills=skills,
-                mcp_servers=mcp_servers,
+                description=None,
+                icons=None,
+                created_by=created_by,
+                last_updated_by=created_by,
+                created_at=now,
+                last_updated_at=now,
             )
-            plugin_version = self._persist_agent_plugin_version(
-                session,
-                plugin,
-                prepared,
-                parsed_status.value,
-                status_reason,
-                created_by,
-                now,
-                parent_description=parent_description,
-            )
-            try:
-                session.flush()
-            except IntegrityError as e:
-                # Flush can fail after the plugin version row is inserted, for
-                # example when a concurrently deleted Skill or MCP server makes
-                # a member foreign key invalid. Roll back before checking whether
-                # the requested plugin-version identity actually exists.
-                session.rollback()
-                version_exists = (
-                    self
-                    ._get_query(session, SqlAgentPluginVersion)
-                    .filter(
-                        SqlAgentPluginVersion.organization == organization,
-                        SqlAgentPluginVersion.name == name,
-                        SqlAgentPluginVersion.version == prepared.version,
-                    )
-                    .one_or_none()
-                    is not None
+        )
+        # Keep the parent insert in the outer registration transaction. If version
+        # validation or persistence fails, the managed session rolls it back with
+        # the parent rather than leaving an empty plugin behind.
+        session.add(plugin)
+        session.flush()
+        return plugin
+
+    def register_agent_plugin(
+        self,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        skills: list[str] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source_type: str | None = None,
+        source: str | None = None,
+        ref: str | None = None,
+        subpath: str | None = None,
+        status: SkillStatus | str = SkillStatus.ACTIVE,
+        status_reason: str | None = None,
+        created_by: str | None = None,
+    ):
+        self._validate_agent_plugin_identity(name, organization)
+        parsed_status = self._validate_agent_plugin_version_request(status, status_reason)
+
+        workspace = self._get_active_workspace()
+        now = get_current_time_millis()
+        try:
+            with self.ManagedSessionMaker(read_only=False, log_sql_errors=False) as session:
+                plugin = self._get_or_create_agent_plugin_in_session(
+                    session, name, organization, created_by, now
                 )
-                if version_exists:
-                    raise MlflowException(
-                        f"Agent plugin version '{name}' version '{prepared.version}' "
-                        "already exists",
-                        error_code=RESOURCE_ALREADY_EXISTS,
-                    ) from e
+                return self._create_agent_plugin_version_in_session(
+                    session,
+                    plugin,
+                    workspace=workspace,
+                    name=name,
+                    organization=organization,
+                    version=version,
+                    plugin_json=plugin_json,
+                    skills=skills,
+                    mcp_servers=mcp_servers,
+                    source_type=source_type,
+                    source=source,
+                    ref=ref,
+                    subpath=subpath,
+                    parsed_status=parsed_status,
+                    status_reason=status_reason,
+                    created_by=created_by,
+                    now=now,
+                )
+        except MlflowException as e:
+            if not isinstance(e.__cause__, IntegrityError) and isinstance(
+                e.__cause__, SQLAlchemyError
+            ):
                 raise MlflowException(
-                    f"Agent plugin version '{name}' version '{prepared.version}' could not be "
-                    "created because a dependency changed during registration; retry the "
-                    "same version after resolving the dependency.",
-                    error_code=RESOURCE_CONFLICT,
-                ) from e
-            return plugin_version.to_mlflow_entity()
+                    "Database operation failed during Agent Plugin version creation.",
+                    ErrorCode.Value(e.error_code),
+                ) from None
+            raise
 
     def _persist_agent_plugin_version(
         self,
@@ -576,6 +705,14 @@ class SqlAlchemySkillRegistryMixin:
         parent_description,
     ):
         workspace = plugin.workspace
+        if prepared.source is not None:
+            check_package_reference(
+                session,
+                workspace,
+                prepared.source.source_type.value,
+                prepared.source.source,
+                prepared.source.subpath,
+            )
         name = plugin.name
         organization = plugin.organization
         source_fields = (
@@ -1273,6 +1410,15 @@ class SqlAlchemySkillRegistryMixin:
                     f"{SKILL_VERSION_SOURCE_MAX_LENGTH} characters."
                 )
 
+        if (
+            parsed_source_type == SkillSourceType.MLFLOW
+            and source is not None
+            and artifact_path_from_uri(source) is None
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "Stored MLflow Skill sources require a direct mlflow-artifacts:/ URI."
+            )
+
         if digest is not None and (
             not isinstance(digest, str)
             or len(digest) != SKILL_VERSION_DIGEST_LENGTH
@@ -1435,39 +1581,94 @@ class SqlAlchemySkillRegistryMixin:
     def delete_skill(self, name: str, organization: str = "") -> None:
         self.delete_skill_and_collect_artifacts(name, organization)
 
+    def record_agent_plugin_upload(self, path: str) -> None:
+        with self.ManagedSessionMaker(read_only=False) as session:
+            self._record_agent_plugin_upload(session, path)
+
+    def _record_agent_plugin_upload(self, session, path: str | None) -> None:
+        if (
+            not path
+            or not path.startswith(f"{AGENT_PLUGIN_UPLOAD_ROOT}/")
+            or registry_upload_root("mlflow", to_artifact_uri(path)) != path
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "Expected a generated plugin upload path."
+            )
+        session.add(
+            SqlAgentPluginUpload(workspace=self._get_active_workspace(), path=path, retired=False)
+        )
+
+    def delete_agent_plugin_and_collect_artifacts(
+        self, name: str, organization: str = "", *, cascade: bool = False
+    ) -> list[str]:
+        self._validate_agent_plugin_identity(name, organization)
+        if not isinstance(cascade, bool):
+            raise MlflowException.invalid_parameter_value("cascade must be a boolean")
+        return self._run_with_deadlock_retry(
+            self._hard_delete_registry_parent, SqlAgentPlugin, name, organization, cascade
+        )
+
     def delete_skill_and_collect_artifacts(self, name: str, organization: str = "") -> list[str]:
         self._validate_skill_identity(name, organization)
+        return self._run_with_deadlock_retry(
+            self._hard_delete_registry_parent, SqlSkill, name, organization, False
+        )
+
+    def _lock_registry_parent(self, session, model, name, organization, *, allow_missing=False):
+        query = session.query(model).filter_by(
+            workspace=self._get_active_workspace(), name=name, organization=organization
+        )
+        # Start with a write for SQLite and SQL Server. FOR UPDATE also conflicts with
+        # concurrent version inserts' foreign-key locks on PostgreSQL.
+        if not query.update(
+            {model.last_updated_at: model.last_updated_at}, synchronize_session=False
+        ):
+            if allow_missing:
+                return None
+            kind = "Skill" if model is SqlSkill else "Agent plugin"
+            raise MlflowException(
+                f"{kind} '{name}' not found in organization '{organization}'",
+                RESOURCE_DOES_NOT_EXIST,
+            )
+        return query.with_for_update().one()
+
+    def _hard_delete_registry_parent(self, model, name, organization, cascade):
         with self.ManagedSessionMaker(read_only=False) as session:
-            # Lock the parent row before reading anything, so the versions captured below are
-            # exactly the ones the cascade will remove: a concurrent registration's version
-            # insert takes a key-share lock on this row and waits until the delete commits,
-            # then either fails or recreates the skill from version 1. ``FOR UPDATE`` is the
-            # lock strength that conflicts with that foreign-key lock on PostgreSQL (a plain
-            # non-key update only takes ``FOR NO KEY UPDATE``, which does not) and on MySQL.
-            skill = (
-                self
-                ._get_query(session, SqlSkill)
-                .filter(SqlSkill.name == name, SqlSkill.organization == organization)
-                .with_for_update()
-                .one_or_none()
-            )
-            if skill is None:
-                raise MlflowException(
-                    f"Skill '{name}' not found in organization '{organization}'",
-                    error_code=RESOURCE_DOES_NOT_EXIST,
+            # Inspect surviving references after acquiring the upload lock. MySQL normally
+            # uses a repeatable-read snapshot that can predate a concurrent holder's commit.
+            if self._get_dialect() == MYSQL:
+                session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            parent = self._lock_registry_parent(session, model, name, organization)
+            plugin = parent if model is SqlAgentPlugin else None
+            skills = [parent] if model is SqlSkill else []
+            if cascade:
+                member = SqlAgentPluginVersionMember
+                member_query = session.query(
+                    member.member_organization, member.member_name
+                ).filter_by(
+                    plugin_workspace=plugin.workspace,
+                    plugin_organization=organization,
+                    plugin_name=name,
                 )
-            # SQLite ignores ``FOR UPDATE``; a no-op write starts its write transaction, which
-            # serializes writers. On SQL Server the update's exclusive lock is what blocks the
-            # insert's shared lock, since ``UPDLOCK`` alone would not.
-            self._get_query(session, SqlSkill).filter(
-                SqlSkill.name == name, SqlSkill.organization == organization
-            ).update(
-                {SqlSkill.last_updated_at: SqlSkill.last_updated_at}, synchronize_session=False
-            )
-            self._purge_stale_skill_memberships(session, skill)
-            owned_paths = [
+                members = set(member_query.all())
+                skills = [
+                    self._lock_registry_parent(session, SqlSkill, member_name, member_org)
+                    for member_org, member_name in sorted(members)
+                ]
+                # A Skill can be deleted and its name reused while we wait for the locks.
+                if set(member_query.all()) != members:
+                    raise MlflowException(
+                        f"Skill membership changed while deleting agent plugin '{name}'. "
+                        "Retry the deletion.",
+                        RESOURCE_CONFLICT,
+                    )
+
+            # Check all incoming references before removing any memberships.
+            stale = self._preflight_skill_deletions(session, skills, plugin)
+            skill_versions = [version for skill in skills for version in skill.skill_versions]
+            owned_skill_paths = {
                 path
-                for version in skill.skill_versions
+                for version in skill_versions
                 if (
                     path := owned_skill_upload_path(
                         name=version.name,
@@ -1477,71 +1678,97 @@ class SqlAlchemySkillRegistryMixin:
                         subpath=version.subpath,
                     )
                 )
-            ]
-            session.delete(skill)
+            }
+            versions = skill_versions + (plugin.plugin_versions if plugin is not None else [])
+            roots = {
+                path
+                for version in versions
+                if (
+                    path := registry_upload_root(
+                        version.source_type,
+                        version.source,
+                        version.subpath,
+                        workspace=parent.workspace,
+                    )
+                )
+            }
+            uploads = []
+            for path in sorted(roots):
+                upload = lock_upload(
+                    session, parent.workspace, path, deleting_skill_owner=path in owned_skill_paths
+                )
+                if upload is not None and not upload.retired:
+                    uploads.append(upload)
+
             try:
+                for row in stale:
+                    session.delete(row)
+                if plugin is not None:
+                    session.delete(plugin)
+                session.flush()  # Release incoming memberships before deleting their Skills.
+                for skill in skills:
+                    session.delete(skill)
                 session.flush()
             except IntegrityError as e:
-                # A plugin version that started referencing the skill after the check above
-                # is caught by the membership foreign key instead.
                 raise MlflowException(
-                    f"Skill '{name}' became referenced by an agent plugin version while it was "
-                    "being deleted; nothing was removed. Retry the delete.",
-                    error_code=RESOURCE_CONFLICT,
+                    f"'{name}' became referenced while it was being deleted; retry the delete.",
+                    RESOURCE_CONFLICT,
                 ) from e
-            # The session commits when this block exits; the paths are only handed back
-            # once the rows are gone, so a rolled-back delete never reclaims anything.
-        return owned_paths
+            return release_unreferenced_uploads(session, uploads)
 
-    def _purge_stale_skill_memberships(self, session, skill: SqlSkill) -> None:
-        """
-        Fail if a live agent plugin version still contains one of the skill's versions, and
-        otherwise remove the membership rows held only by soft-deleted plugin versions.
-
-        Both steps run before anything else is removed. The stale rows have to go first
-        because the membership foreign key blocks deletion of a referenced skill version.
-        """
+    def _preflight_skill_deletions(self, session, skills, plugin):
         member = SqlAgentPluginVersionMember
-        plugin_version = SqlAgentPluginVersion
-        memberships = (
-            session
-            .query(member, plugin_version.status)
-            .join(
-                plugin_version,
-                (plugin_version.workspace == member.plugin_workspace)
-                & (plugin_version.organization == member.plugin_organization)
-                & (plugin_version.name == member.plugin_name)
-                & (plugin_version.version == member.plugin_version),
+        version = SqlAgentPluginVersion
+        stale = []
+        conflicts = []
+        for skill in skills:
+            query = (
+                session
+                .query(member, version.status)
+                .join(member.plugin_version_rel)
+                .filter(
+                    member.plugin_workspace == skill.workspace,
+                    member.member_organization == skill.organization,
+                    member.member_name == skill.name,
+                )
             )
-            .filter(
-                member.plugin_workspace == skill.workspace,
-                member.member_organization == skill.organization,
-                member.member_name == skill.name,
+            if plugin is not None:
+                query = query.filter(
+                    sa.or_(
+                        member.plugin_organization != plugin.organization,
+                        member.plugin_name != plugin.name,
+                    )
+                )
+            rows = (
+                query
+                .order_by(
+                    member.plugin_organization,
+                    member.plugin_name,
+                    member.plugin_version,
+                    member.member_version,
+                )
+                .with_for_update()
+                .all()
             )
-            .order_by(
-                member.plugin_organization,
-                member.plugin_name,
-                member.plugin_version,
-                member.member_version,
-            )
-            .all()
-        )
-        if live := [row for row, status in memberships if status != SkillStatus.DELETED.value]:
-            shown = ", ".join(
-                (f"@{row.plugin_organization}/" if row.plugin_organization else "")
-                + f"{row.plugin_name}/{row.plugin_version} (skill version {row.member_version})"
-                for row in live[: self.MAX_REPORTED_BLOCKING_REFERENCES]
-            )
-            remaining = len(live) - self.MAX_REPORTED_BLOCKING_REFERENCES
-            more = f", and {remaining} more" if remaining > 0 else ""
+            if live := [row for row, status in rows if status != SkillStatus.DELETED.value]:
+                shown = ", ".join(
+                    (f"@{row.plugin_organization}/" if row.plugin_organization else "")
+                    + f"{row.plugin_name}/{row.plugin_version} (skill version {row.member_version})"
+                    for row in live[: self.MAX_REPORTED_BLOCKING_REFERENCES]
+                )
+                remaining = len(live) - self.MAX_REPORTED_BLOCKING_REFERENCES
+                more = f", and {remaining} more" if remaining > 0 else ""
+                conflicts.append(
+                    f"Skill '{skill.name}' is referenced by live agent plugin versions: "
+                    f"{shown}{more}."
+                )
+            stale.extend(row for row, status in rows if status == SkillStatus.DELETED.value)
+        if conflicts:
             raise MlflowException(
-                f"Skill '{skill.name}' cannot be deleted while live agent plugin versions "
-                f"contain it: {shown}{more}. Delete or re-version those plugins first.",
-                error_code=RESOURCE_CONFLICT,
+                " ".join(conflicts) + " Delete or re-version those plugins first.",
+                RESOURCE_CONFLICT,
             )
-        for row, _ in memberships:
-            session.delete(row)
-        session.flush()
+        return stale
 
     def search_skills(
         self,
@@ -1675,6 +1902,7 @@ class SqlAlchemySkillRegistryMixin:
             expected_parent_exists=expected_parent_exists,
         )
         now = get_current_time_millis()
+        check_package_reference(session, skill.workspace, source_type, source, subpath)
         skill_version = SqlSkillVersion(
             workspace=skill.workspace,
             organization=organization,

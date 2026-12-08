@@ -2,6 +2,7 @@ import re
 from copy import deepcopy
 
 import pytest
+from sqlalchemy import event
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.skill_source import GitSource, MlflowSource, OCISource, ZipSource
@@ -199,13 +200,6 @@ def test_plugin_names_must_be_strings(store, name, location):
         ("https://example.com/plugin.zip", None, "zip"),
         ("mlflow-artifacts:/agent-plugins/plugin/token", None, "mlflow"),
         (MlflowSource("mlflow-artifacts:/agent-plugins/plugin/token"), None, "mlflow"),
-        ("runs:/0123456789abcdef0123456789abcdef/plugin", None, "mlflow"),
-        ("runs:/0123456789abcdef0123456789abcdef", None, "mlflow"),
-        ("models:/model/1/plugin", None, "mlflow"),
-        ("models:/model@prod", None, "mlflow"),
-        ("models:/model@prod/plugin", None, "mlflow"),
-        ("models:/m-0123456789abcdef0123456789abcdef", None, "mlflow"),
-        ("models:/m-0123456789abcdef0123456789abcdef/plugin", None, "mlflow"),
     ],
 )
 def test_package_sources_and_empty_members(store, source, source_type, expected):
@@ -301,9 +295,6 @@ def test_package_sources_and_empty_members(store, source, source_type, expected)
             "Package source must be an MLflow artifact URI without authority or query.",
         ),
         ({"source": "mlflow-artifacts:/"}, "Invalid MLflow artifact package source."),
-        ({"source": "runs:/bad!run/plugin"}, "Invalid MLflow artifact package source."),
-        ({"source": "models:/@prod"}, "Invalid MLflow artifact package source."),
-        ({"source": "models:/@prod/plugin"}, "Invalid MLflow artifact package source."),
         ({"source_type": "git"}, "Source type, ref, and subpath require a package source."),
         ({"ref": "main"}, "Source type, ref, and subpath require a package source."),
     ],
@@ -336,6 +327,33 @@ def test_skill_resolution_freezes_alias_and_active_latest(store):
         assert pinned.skills == ("skills:/review/2",)
         assert aliased.skills == ("skills:/review/3",)
         assert _prepare(store, session, skills=["skills:/review"]).skills == ("skills:/review/5",)
+
+
+def test_skill_parents_lock_in_cascade_order_and_pins_keep_request_order(store):
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _skill(session, organization="tools", name="format")
+        _skill(session, organization="acme", name="review")
+        _skill(session, organization="acme", name="lint")
+        locked = []
+
+        @event.listens_for(session, "after_bulk_update")
+        def record_skill_lock(update):
+            if update.mapper.class_ is SqlSkill:
+                skill = update.query.one()
+                locked.append((skill.organization, skill.name))
+
+        result = _prepare(
+            store,
+            session,
+            skills=["skills:/@tools/format", "skills:/@acme/review", "skills:/@acme/lint"],
+        )
+
+    assert locked == [("acme", "lint"), ("acme", "review"), ("tools", "format")]
+    assert result.skills == (
+        "skills:/@tools/format/1",
+        "skills:/@acme/review/1",
+        "skills:/@acme/lint/1",
+    )
 
 
 @pytest.mark.parametrize("status", ["draft", "deprecated", "deleted"])
@@ -873,6 +891,10 @@ def test_workspace_context_mismatch_fails_before_member_resolution(store, with_m
         (GitSource("file:///plugin"), "Git package source must be a remote Git locator"),
         (GitSource("git@example.com:"), "SCP-style Git sources require a repository path"),
         ("mlflow-artifacts://host/package", "without authority or query"),
+        ("runs:/0123456789abcdef0123456789abcdef/plugin", "direct mlflow-artifacts:/ URI"),
+        ("models:/model/1/plugin", "direct mlflow-artifacts:/ URI"),
+        ("models:/model@prod", "direct mlflow-artifacts:/ URI"),
+        ("models:/m-0123456789abcdef0123456789abcdef/plugin", "direct mlflow-artifacts:/ URI"),
     ],
 )
 def test_source_errors_keep_actionable_safe_messages(store, source, message):

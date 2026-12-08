@@ -5190,6 +5190,17 @@ def _agent_plugin_version_has_deleted_member():
     )
 
 
+class SqlAgentPluginUpload(Base):
+    """A package tree written by the registry. Its lifetime can exceed the plugin's."""
+
+    __tablename__ = "agent_plugin_uploads"
+
+    workspace = Column(String(63), nullable=False)
+    path = Column(String(256), nullable=False)
+    retired = Column(Boolean, nullable=False)
+    __table_args__ = (PrimaryKeyConstraint("workspace", "path", name="agent_plugin_uploads_pk"),)
+
+
 class SqlAgentPlugin(Base):
     __tablename__ = "agent_plugins"
 
