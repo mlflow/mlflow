@@ -288,7 +288,16 @@ class AnthropicAdapter(ProviderAdapter):
                     m = {**m, "content": _to_anthropic_content_parts(m["content"])}
                 converted_messages.append(m)
             elif m["role"] == "assistant":
-                if m.get("tool_calls") is not None:
+                if tool_calls := m.pop("tool_calls", None):
+                    content = m.get("content")
+                    if isinstance(content, str):
+                        content_parts = [{"type": "text", "text": content}] if content else []
+                    else:
+                        content_parts = [
+                            part
+                            for part in _to_anthropic_content_parts(content or [])
+                            if part.get("type") != "text" or part.get("text")
+                        ]
                     tool_use_contents = [
                         {
                             "type": "tool_use",
@@ -296,10 +305,9 @@ class AnthropicAdapter(ProviderAdapter):
                             "name": tool_call["function"]["name"],
                             "input": json.loads(tool_call["function"]["arguments"]),
                         }
-                        for tool_call in m["tool_calls"]
+                        for tool_call in tool_calls
                     ]
-                    m["content"] = tool_use_contents
-                    m.pop("tool_calls")
+                    m["content"] = content_parts + tool_use_contents
                 converted_messages.append(m)
             elif m["role"] == "tool":
                 converted_messages.append({
