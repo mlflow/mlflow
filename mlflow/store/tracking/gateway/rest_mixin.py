@@ -261,7 +261,8 @@ class RestGatewayStoreMixin:
             routing_strategy: Optional routing strategy for the endpoint.
             fallback_config: Optional fallback configuration (includes strategy and max_attempts).
             experiment_id: Optional experiment ID for tracing. Only used when usage_tracking
-                          is True. If not provided and usage_tracking is True, one is auto-created.
+                          is True. If not provided and usage_tracking is True, a new experiment
+                          is auto-created.
             usage_tracking: Whether to enable usage tracking for this endpoint.
 
         Returns:

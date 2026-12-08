@@ -3787,8 +3787,8 @@ def test_create_gateway_endpoint_refuses_an_auto_created_experiment(client, monk
     """Usage tracking defaults ON, and the store then auto-creates an experiment.
 
     So a plain create -- no `experiment_id`, no `usage_tracking` -- reaches
-    `_get_or_create_experiment_id`. Under `(experiment, "*", DENY)` that is an experiment appearing
-    for a caller refused every other experiment operation, which is the hole
+    `_create_usage_tracking_experiment`. Under `(experiment, "*", DENY)` that is an experiment
+    appearing for a caller refused every other experiment operation, which is the hole
     `_workspace_create_not_denied` closes on `CreateExperiment` itself.
     """
     base = client.tracking_uri

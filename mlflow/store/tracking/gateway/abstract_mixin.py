@@ -248,7 +248,7 @@ class GatewayStoreMixin:
             fallback_config: Fallback configuration (includes strategy and max_attempts).
             experiment_id: ID of the MLflow experiment where traces are logged.
                           Only used when usage_tracking is True. If not provided
-                          and usage_tracking is True, an experiment will be auto-created.
+                          and usage_tracking is True, a new experiment will be auto-created.
             usage_tracking: Whether to enable usage tracking for this endpoint.
                            When True, traces will be logged for endpoint invocations.
 
@@ -295,8 +295,8 @@ class GatewayStoreMixin:
             model_configs: Optional new list of model configurations (replaces all linkages).
             experiment_id: Optional new experiment ID for tracing.
             usage_tracking: Optional flag to enable/disable usage tracking.
-                           When set to True, enables usage tracking and auto-creates
-                           experiment if not provided. When set to False, disables
+                           When set to True, enables usage tracking and auto-creates a
+                           new experiment if not provided. When set to False, disables
                            usage tracking (experiment_id is cleared).
 
         Returns:
