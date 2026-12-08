@@ -1411,6 +1411,36 @@ def test_validate_third_party_scorer_data_rejects_litellm_secret_references(seri
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        "os.environ:/MY_SECRET",
+        "oidc:/env/MY_SECRET",
+        "litellm:/os.environ/MY_SECRET",
+        "litellm:///oidc/env/MY_SECRET",
+        "os.environ/MY_SECRET",
+    ],
+)
+def test_validate_third_party_scorer_data_rejects_litellm_secret_reference_models(model):
+    scorer = _trulens_scorer({})
+    scorer["third_party_scorer_data"]["model"] = model
+    with pytest.raises(
+        MlflowException,
+        match="third_party_scorer_data.model must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_third_party_scorer_data(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "model", ["openai:/gpt-4o", "litellm:/openai/gpt-4o", "databricks", "gateway:/os.environ", None]
+)
+def test_validate_third_party_scorer_data_accepts_plain_models(model):
+    scorer = _trulens_scorer({})
+    scorer["third_party_scorer_data"]["model"] = model
+    _validate_third_party_scorer_data(scorer)
+
+
 def _instructions_judge(inference_params):
     return {
         "name": "judge",

@@ -1548,6 +1548,17 @@ def _validate_third_party_scorer_data(
                 f"{' or '.join(map(repr, _LITELLM_SECRET_REFERENCE_PREFIXES))}: LiteLLM replaces "
                 "these with the server's environment variables or files."
             )
+        model = data.get("model")
+        # The TruLens LiteLLM fallback passes the model to LiteLLM as '<provider>/<name>', or as
+        # the bare '<name>' for the 'litellm' provider, so both forms are checked.
+        if _is_litellm_secret_reference_model(model) or (
+            isinstance(model, str)
+            and _contains_litellm_secret_reference(model.partition(":/")[2].lstrip("/"))
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "third_party_scorer_data.model must not be a model URI that LiteLLM resolves "
+                "from the server's environment variables or files."
+            )
         for key, value in _iter_key_values(kwargs, GATEWAY_REGION_KEYS):
             try:
                 _validate_region_name(
