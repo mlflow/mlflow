@@ -23,7 +23,7 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import Any, Awaitable, Callable, Literal
@@ -67,6 +67,7 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
+from mlflow.genai.discovery.schedule import read_detection_schedule, scheduled_detection_secret_id
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -77,8 +78,11 @@ from mlflow.protos.databricks_pb2 import (
     ErrorCode,
 )
 from mlflow.protos.issues_pb2 import (
+    CancelIssueDetectionRun,
     CreateIssue,
+    DetectIssues,
     GetIssue,
+    GetIssueDetectionRun,
     SearchIssues,
     UpdateIssue,
 )
@@ -274,7 +278,7 @@ from mlflow.protos.webhooks_pb2 import (
     UpdateWebhook,
     WebhookService,
 )
-from mlflow.server import app
+from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, app
 from mlflow.server import skill_registry_api as _skill_registry_api
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
@@ -282,6 +286,9 @@ from mlflow.server._request_keys import (
     SCOPED_EXPERIMENT_IDS,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
     SCOPED_MCP_SERVER_FILTER,
+    SCOPED_REGISTERED_MODEL_FILTER,
+    SCOPED_SCORER_LIST,
+    SCORER_LIST_SCOPE_REQUIRED,
 )
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
@@ -418,6 +425,7 @@ from mlflow.server.auth.routes import (
     SEARCH_DATASETS,
     SERVER_VERSION,
     SIGNUP,
+    SYNC_ISSUE_DETECTION_SCHEDULE_STATE,
     UI_TELEMETRY,
     UNASSIGN_ROLE,
     UPDATE_ROLE,
@@ -438,6 +446,7 @@ from mlflow.server.handlers import (
     _assert_required,
     _assert_string,
     _get_ajax_path,
+    _get_list_scorers_request,
     _get_model_registry_store,
     _get_normalized_request_json,
     _get_request_message,
@@ -445,6 +454,7 @@ from mlflow.server.handlers import (
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
+    _remember_authorized_detection_model,
     catch_mlflow_exception,
     get_endpoints,
     get_service_endpoints,
@@ -495,6 +505,12 @@ from mlflow.server.workspace_helpers import (
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
+from mlflow.store.tracking.scorer_list_scope import (
+    ScorerListScope,
+    is_canonical_scorer_experiment_id,
+    parse_scorer_row_key,
+    scorer_row_key,
+)
 from mlflow.store.tracking.skill_registry.artifact_paths import (
     SkillArtifactIdentity,
     is_skill_upload_namespace,
@@ -502,14 +518,16 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
+from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
 from mlflow.utils.search_utils import (
     SearchExperimentsUtils,
     SearchMCPAccessEndpointUtils,
     SearchMCPServerUtils,
+    SearchModelUtils,
 )
-from mlflow.utils.uri import _decode, is_models_uri, validate_path_is_safe
+from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
 from mlflow.utils.validation import (
     _MAX_BULK_REGISTER_SKILLS,
     _parse_experiment_id,
@@ -1027,6 +1045,15 @@ class RetentionGate:
             self._decided[cache_key] = decided
         return decided
 
+    def named_ids(self, resource_type: str) -> set[str]:
+        if resource_type not in self._templates:
+            raise KeyError(f"No requirement template for {resource_type!r}")
+        return {
+            key.resource_id
+            for key in self._grants
+            if key.resource_type == resource_type and key.resource_id != "*"
+        }
+
     def _fold(self, key: GrantLoadKey) -> "Permission | None":
         key = GrantLoadKey(
             key.resource_type, canonical_resource_id(key.resource_type, key.resource_id)
@@ -1261,7 +1288,13 @@ def _artifact_proxy_child_types(artifact_path: str, *, recursive: bool) -> "tupl
 
 def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
     try:
-        return validate_path_is_safe(artifact_path)
+        return validate_path_is_safe(
+            artifact_path,
+            validate_windows_aliases=get_uri_scheme(
+                os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR, "")
+            )
+            in {"", "file"},
+        )
     except MlflowException:
         return None
 
@@ -1764,7 +1797,14 @@ def validate_can_create_prompt_optimization_job():
     ]
     if endpoint_requirement is not None:
         requirements.append(endpoint_requirement)
-    return authorize(authenticate_request().username, experiment, requirements)
+    username = authenticate_request().username
+    if not authorize(username, experiment, requirements):
+        return False
+    # The handler logs the dataset as an input of the new run and the worker reads its records,
+    # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
+    if dataset_id := message.config.dataset_id:
+        return _can_read_dataset(dataset_id, username)
+    return True
 
 
 def validate_can_invoke_scorer():
@@ -2003,23 +2043,15 @@ def validate_can_read_experiment():
 
 
 def validate_can_read_scorer_list():
-    # ``ListScorers`` accepts an optional ``experiment_id``. When set, gate
-    # on the experiment read permission as usual; when empty, the request is
-    # a cross-experiment listing and ``AFTER_REQUEST_PATH_HANDLERS`` does the
-    # per-row RBAC filtering, so the route itself is open to any authenticated
-    # caller.
-    #
-    # NB: this validator does not look at the newer, plural ``experiment_ids``
-    # field (added for pre-request auth scoping, see #24964). A caller that
-    # sets only ``experiment_ids`` still falls through to the ``not
-    # args.get("experiment_id")`` branch below and relies on the
-    # post-response filtering in ``filter_list_scorers`` -- basic auth does
-    # not yet use ``experiment_ids`` to scope the query before it reaches
-    # the store.
-    args = request.args if request.method == "GET" else (request.get_json(silent=True) or {})
-    if not args.get("experiment_id"):
+    # Preserve the singular parent permission gate. All selections then receive
+    # a complete private scope through _scope_list_scorers_query, enforced by the
+    # tracking store before version/payload retrieval (not response filtering).
+    message = _get_list_scorers_request()
+    if not message.experiment_id:
         return True
-    return _get_permission_from_experiment_id().can_read
+    return _get_experiment_permission(
+        message.experiment_id, authenticate_request().username
+    ).can_read
 
 
 def validate_can_read_experiment_by_name():
@@ -2028,6 +2060,26 @@ def validate_can_read_experiment_by_name():
 
 def validate_can_update_experiment():
     return _get_permission_from_experiment_id().can_update
+
+
+def _can_use_secret_named_by_experiment_tag(key: str, value: str) -> bool:
+    """USE on the gateway secret an issue-detection schedule tag names, if it names one.
+
+    The dispatcher decrypts that secret later with no request to authorize, so the tag write is
+    the only place the caller can be checked.
+    """
+    if key != MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        return True
+    if not (secret_id := scheduled_detection_secret_id(value)):
+        return True
+    return _get_gateway_secret_permission(secret_id).can_use
+
+
+def validate_can_set_experiment_tag():
+    if not _get_permission_from_experiment_id().can_update:
+        return False
+    msg = _get_request_message(SetExperimentTag())
+    return _can_use_secret_named_by_experiment_tag(msg.key, msg.value)
 
 
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
@@ -2137,12 +2189,16 @@ def _run_requirement(
     ]
 
 
-def _authorize_run_id(run_id: str, action: str) -> bool:
+def _authorize_run_id_as(username: str, run_id: str, action: str) -> bool:
     resolved = _run_requirement(run_id, action)
     if resolved is None:
         return False
     anchor, requirements = resolved
-    return authorize(authenticate_request().username, anchor, requirements)
+    return authorize(username, anchor, requirements)
+
+
+def _authorize_run_id(run_id: str, action: str) -> bool:
+    return _authorize_run_id_as(authenticate_request().username, run_id, action)
 
 
 def _authorize_run(action: str) -> bool:
@@ -2822,9 +2878,15 @@ def _workspace_create_not_denied(created_type: str, resource_id: str = "*") -> b
 
 
 def validate_can_create_experiment() -> bool:
-    return _user_can_create_in_workspace() and _workspace_create_not_denied(
-        RESOURCE_TYPE_EXPERIMENT
-    )
+    if not (
+        _user_can_create_in_workspace() and _workspace_create_not_denied(RESOURCE_TYPE_EXPERIMENT)
+    ):
+        return False
+    if not has_request_context():
+        return True
+    # An experiment can be created already carrying a schedule tag.
+    msg = _get_request_message(CreateExperiment())
+    return all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags)
 
 
 def validate_can_create_registered_model() -> bool:
@@ -3030,16 +3092,17 @@ def validate_can_read_online_scoring_configs():
         _get_experiment_permission(config.experiment_id, username).can_read for config in configs
     ):
         return False
-    # A config names its scorer only by ID, while the scorer's grants are keyed by name. This
-    # lookup skips the experiments' lifecycle checks, so a deleted experiment is not an error
-    # here. It returns only scorers that still have a version: one with none left has no code
-    # to protect, so the experiment check alone decides for its config.
-    scorer_names = {
-        scorer_version.scorer_id: scorer_version.scorer_name
-        for scorer_version in tracking_store.list_scorers_across_experiments(
-            sorted({config.experiment_id for config in configs})
-        )
-    }
+    # Resolve raw grant names without loading payloads or filtering soft-deleted experiments.
+    # Only a scorer with no versions left may omit the scorer-tier decision.
+    scorer_names = tracking_store._get_scorer_names_by_ids([c.scorer_id for c in configs])
+    if scorer_names is None:
+        # Preserve the old lookup for backends without the private metadata hook.
+        scorer_names = {
+            scorer_version.scorer_id: scorer_version.scorer_name
+            for scorer_version in tracking_store.list_scorers_across_experiments(
+                sorted({config.experiment_id for config in configs})
+            )
+        }
     return all(
         authorize(
             username,
@@ -3549,21 +3612,11 @@ def _role_based_read_predicate(
     which. A veto is spelled out as ``ACTION_NOT_DENIED`` because that is what the route means;
     a positive action would be honoured too, and reads honestly if a caller ever needs one.
 
-    The row requirement falls back to the workspace tier, which is what the loader this replaced
-    did by folding ``(workspace, "*")`` rows in for every resource type. Tier override makes that
-    strictly safer than before: a grant on the row's own key now decides, so
-    ``(experiment, "*", DENY)`` is honoured, where previously any workspace-level grant that could
-    read still listed everything.
-
-    NOTE a pre-existing inconsistency this preserves rather than introduces: master folds a
-    workspace grant into a POINT permission only at ``MANAGE``
-    (``get_role_permission_for_resource``, mirrored here by ``is_workspace_admin_grant``), but its
-    predicate loader folded workspace rows in at ANY level. So ``(workspace, "*", USE)`` lists
-    experiments it cannot then read. Closing that would deny a caller master allows, so it is left
-    alone and reported as design feedback.
+    The row requirement has no workspace fallback, matching the point routes: a workspace grant
+    reaches a row only at ``MANAGE`` (``is_workspace_admin_grant``, applied by
+    ``retention_gate``), so ``(workspace, "*", USE)`` does not list rows it cannot then read.
     """
-    workspace_fallback = ((RESOURCE_TYPE_WORKSPACE, "*"),)
-    row_template = Requirement(resource_type, "*", "read", fallback_if_no_grant=workspace_fallback)
+    row_template = Requirement(resource_type, "*", "read")
     gate = retention_gate(username, (RESOURCE_TYPE_WORKSPACE, "*"), [row_template, *also_require])
     for requirement in also_require:
         if not gate.retains(requirement.resource_type, requirement.resource_id):
@@ -3746,6 +3799,48 @@ def _scope_experiment_search_query() -> None:
     _set_request_field(message, "filter", scoped_filter)
 
 
+# Larger scopes can exceed old SQLite's 999 variables; the per-row filter handles them.
+_MAX_SCOPED_SEARCH_NAMES = 900
+
+
+def _scope_registered_model_search_query() -> None:
+    message = _get_request_message(
+        SearchRegisteredModels(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
+    )
+    # Validate before composing so caller comments cannot swallow the authorization clause.
+    parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
+    # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
+    if any(
+        f["type"] == "tag"
+        and f["key"] == IS_PROMPT_TAG_KEY
+        and f["comparator"] in ("LIKE", "ILIKE")
+        for f in parsed_filters
+    ):
+        return
+    # Match the store, which returns either prompts or models for a given filter, never both.
+    resource_type = (
+        RESOURCE_TYPE_PROMPT
+        if SearchModelUtils.is_querying_prompt(parsed_filters)
+        else RESOURCE_TYPE_REGISTERED_MODEL
+    )
+    scope = _get_resource_read_scope_for_user(authenticate_request().username, resource_type)
+    if scope.comparator is None:
+        return
+    names = sorted(value for value in scope.resource_ids if value)
+    if len(names) > _MAX_SCOPED_SEARCH_NAMES:
+        return
+    if not names:
+        if scope.comparator == "NOT IN":
+            return
+        scope_filter = "name = '' AND name != ''"
+    else:
+        values = ", ".join(repr(value) for value in names)
+        scope_filter = f"name {scope.comparator} ({values})"
+    scoped_filter = f"{message.filter} AND {scope_filter}" if message.filter else scope_filter
+    setattr(g, SCOPED_REGISTERED_MODEL_FILTER, scoped_filter)
+    _set_request_field(message, "filter", scoped_filter)
+
+
 def _scope_experiment_ids(message, allow_missing: bool) -> list[str] | None:
     field = message.DESCRIPTOR.fields_by_name["experiment_ids"]
     has_experiment_ids = _raw_request_has_field(field)
@@ -3835,8 +3930,15 @@ def _scope_logged_model_query() -> None:
     _set_request_field(message, "experiment_ids", scoped_ids)
 
 
+def _scope_list_scorers_query():
+    gate = _scorer_listing_gate(authenticate_request().username)
+    setattr(request, SCOPED_SCORER_LIST, _compile_scorer_list_scope(gate))
+
+
 REQUEST_SCOPE_FUNCTIONS = {
+    ListScorers: _scope_list_scorers_query,
     SearchExperiments: _scope_experiment_search_query,
+    SearchRegisteredModels: _scope_registered_model_search_query,
     BatchGetTraces: _scope_batch_trace_query,
     BatchGetTraceInfos: _scope_batch_trace_query,
     SearchLoggedModels: _scope_logged_model_query,
@@ -4053,9 +4155,14 @@ def validate_can_invoke_issue_detection():
     Issue detection creates a run in the request's experiment and, when ``secret_id`` is
     given, decrypts that gateway secret into the job environment. Require UPDATE on the
     experiment and USE on the secret, mirroring model-definition creation. The run it
-    creates puts this on the same create shape as ``validate_can_create_run``.
+    creates puts this on the same create shape as ``validate_can_create_run``. Its job reads the
+    requested traces straight from the store, so a trace DENY refuses the request, as it does
+    for invoking a scorer.
     """
-    if not _authorize_create_in_experiment(_get_request_param("experiment_id"), RESOURCE_TYPE_RUN):
+    trace = Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)
+    if not _authorize_create_in_experiment(
+        _get_request_param("experiment_id"), RESOURCE_TYPE_RUN, [trace]
+    ):
         return False
     body = request.get_json(silent=True)
     secret_id = body.get("secret_id") if isinstance(body, dict) else None
@@ -4105,8 +4212,9 @@ def validate_can_invoke_genai_evaluate():
     # The job runs every registered scorer the request names, so a DENY on one vetoes the
     # request, as for invoking a registered scorer. Unlike invoke, inline scorers get no
     # scorer-version check here: the UI sends only inline scorers, and adding that veto would
-    # newly deny those requests.
-    extra = []
+    # newly deny those requests. The job reads the requested traces straight from the store, so a
+    # trace DENY vetoes the request too.
+    extra = [Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)]
     for name in dict.fromkeys(names):
         scorer = (RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name))
         extra.append(Requirement(*scorer, ACTION_NOT_DENIED))
@@ -5285,7 +5393,7 @@ BEFORE_REQUEST_HANDLERS = {
     DeleteExperiment: validate_can_delete_experiment,
     RestoreExperiment: validate_can_delete_experiment,
     UpdateExperiment: validate_can_update_experiment,
-    SetExperimentTag: validate_can_update_experiment,
+    SetExperimentTag: validate_can_set_experiment_tag,
     DeleteExperimentTag: validate_can_update_experiment,
     # Routes for runs
     CreateRun: validate_can_create_run,
@@ -5507,6 +5615,8 @@ BEFORE_REQUEST_VALIDATORS = {
 # Auth-related routes
 BEFORE_REQUEST_VALIDATORS.update({
     (SIGNUP, "GET"): validate_can_create_user,
+    # The /signup form submits here, so it takes the same check as CREATE_USER.
+    (CREATE_USER_UI, "POST"): validate_can_create_user,
     (GET_USER, "GET"): validate_can_read_user,
     (AJAX_GET_USER, "GET"): validate_can_read_user,
     # /current returns only the authenticated user's own identity — any
@@ -5592,6 +5702,9 @@ BEFORE_REQUEST_VALIDATORS.update({
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
     # Issue detection may also consume a gateway secret -> additionally require USE on it.
     (INVOKE_ISSUE_DETECTION, "POST"): validate_can_invoke_issue_detection,
+    # The schedule dialog calls this right after writing the schedule as experiment tags, and
+    # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
+    (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
     (INVOKE_GENAI_EVALUATE, "POST"): validate_can_invoke_genai_evaluate,
     # Demo: generate is open to any authenticated user; delete is admin-only.
     (DEMO_GENERATE, "POST"): _allow_authenticated,
@@ -5605,10 +5718,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     # The web UI itself, for any signed-in user: the SPA shell, the server version
     # string the bundle reads, and the UI's own telemetry config. None carries
     # tenant-scoped data, and none has a permission that could sensibly be checked.
-    # These are plain Flask routes on ``app`` rather than handler endpoints, so
-    # ``get_endpoints`` never surfaced them to the coverage guard and no decision was
-    # registered; the fail-closed net then denies them, and a non-admin's browser gets
-    # "Permission denied" instead of MLflow. ``/static-files/<path>`` already serves
+    # Without an entry here the fail-closed net denies them, and a non-admin's browser
+    # gets "Permission denied" instead of MLflow. ``/static-files/<path>`` already serves
     # that same shell unauthenticated via ``_UNPROTECTED_PATH_PREFIXES``.
     #
     # HOME and SERVER_VERSION are bare paths and take the static prefix here;
@@ -5703,20 +5814,32 @@ WEBHOOK_BEFORE_REQUEST_VALIDATORS = {
 # Evaluation datasets are experiment-scoped: derive permissions from the associated
 # experiment(s), like runs and traces.
 def _dataset_experiment_permissions():
-    dataset_id = _get_request_param("dataset_id")
-    username = authenticate_request().username
+    return _experiment_permissions_for_dataset(
+        _get_request_param("dataset_id"), authenticate_request().username
+    )
+
+
+def _experiment_permissions_for_dataset(
+    dataset_id: str, username: str
+) -> tuple[list[str], Iterator[Permission]]:
     try:
         experiment_ids = _get_tracking_store().get_dataset_experiment_ids(dataset_id)
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return [], []
+            return [], iter(())
         raise
-    return experiment_ids, [_get_experiment_permission(eid, username) for eid in experiment_ids]
+    # A generator, so `all(...)` stops looking up grants at the first experiment that denies.
+    return experiment_ids, (_get_experiment_permission(eid, username) for eid in experiment_ids)
+
+
+def _can_read_dataset(dataset_id: str, username: str) -> bool:
+    # Read on every linked experiment is required; a missing or unlinked dataset is denied.
+    experiment_ids, permissions = _experiment_permissions_for_dataset(dataset_id, username)
+    return bool(experiment_ids) and all(p.can_read for p in permissions)
 
 
 def validate_can_read_dataset():
-    experiment_ids, permissions = _dataset_experiment_permissions()
-    return bool(experiment_ids) and all(p.can_read for p in permissions)
+    return _can_read_dataset(_get_request_param("dataset_id"), authenticate_request().username)
 
 
 def validate_can_update_dataset():
@@ -5873,9 +5996,70 @@ def validate_can_search_issues():
     return _run_tier_not_denied_in_workspace(username)
 
 
+def validate_can_detect_issues():
+    """
+    Detection creates a run in the request's experiment, so this requires what creating a run
+    does. Its job then searches and reads the experiment's traces with ``filter_string`` straight
+    from the store, so it also requires what searching them with that filter does. That covers
+    ``trace_ids`` too, since the handler rejects a trace outside the experiment. Without an
+    explicit ``model``, the run uses the model saved in the experiment's detection schedule, and
+    when the run would decrypt a stored gateway secret for it the caller also needs USE on it, as
+    ``validate_can_invoke_issue_detection`` requires for a secret named in the request.
+
+    The job also reads the traces' assessments and logs its own straight through the store, so an
+    explicit DENY on assessments refuses the request. Absent an assessment grant the experiment
+    governs, as it does for the assessments a trace read returns.
+
+    The handler runs on the schedule model checked here rather than reading the schedule again,
+    so a schedule edit landing between this check and the handler can't swap in a secret the
+    caller was never checked for.
+    """
+    message = _get_request_message(DetectIssues())
+    if not message.experiment_id:
+        return False
+    experiment_resource = (RESOURCE_TYPE_EXPERIMENT, message.experiment_id)
+    # `read` also vetoes the job's assessment writes: every positive grant carries `can_read`, so
+    # only a DENY fails it, which is what a create checks.
+    assessments = Requirement(
+        RESOURCE_TYPE_ASSESSMENT, "*", "read", fallback_if_no_grant=(experiment_resource,)
+    )
+    if not _authorize_create_in_experiment(message.experiment_id, RESOURCE_TYPE_RUN, [assessments]):
+        return False
+    if not _authorize_trace_search([message.experiment_id], message.filter_string):
+        return False
+    if message.model:
+        return True
+    try:
+        experiment = _get_tracking_store().get_experiment(message.experiment_id)
+    except MlflowException as e:
+        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            return False
+        raise
+    schedule = read_detection_schedule(experiment)
+    saved_model = schedule.model if schedule is not None else None
+    _remember_authorized_detection_model(message.experiment_id, saved_model)
+    if saved_model is None:
+        return True
+    if not (secret_id := saved_model.credential_secret_id):
+        return True
+    return _get_gateway_secret_permission(secret_id).can_use
+
+
+def validate_can_cancel_issue_detection_run():
+    """
+    Canceling ends the run and stops its detection job, so this requires UPDATE on the run, which
+    is EDIT on its experiment, whoever started it, as on Databricks. Unlike
+    ``PATCH /mlflow/jobs/cancel/<job_id>`` it doesn't also require having created the job: the
+    handler only cancels a detection job of the run's own experiment, which UPDATE there covers.
+    """
+    return _authorize_run("update")
+
+
 ISSUE_BEFORE_REQUEST_HANDLERS = {
     GetIssue: validate_can_read_issue,
     UpdateIssue: validate_can_update_issue,
+    GetIssueDetectionRun: validate_can_read_run,
+    CancelIssueDetectionRun: validate_can_cancel_issue_detection_run,
 }
 
 
@@ -5895,6 +6079,7 @@ ISSUE_BEFORE_REQUEST_VALIDATORS = {
 ISSUE_EXACT_BEFORE_REQUEST_HANDLERS = {
     CreateIssue: validate_can_create_issue,
     SearchIssues: validate_can_search_issues,
+    DetectIssues: validate_can_detect_issues,
 }
 
 
@@ -6042,6 +6227,12 @@ JOB_BEFORE_REQUEST_VALIDATORS = {
 }
 
 
+def _deny_unmatched_route() -> bool:
+    # One named object, so the coverage guard can tell a route that only hit a family's
+    # fail-closed fallback from a route with a real validator.
+    return False
+
+
 def _find_validator(req: Request) -> Callable[[], bool] | None:
     """
     Finds the validator matching the request path and method.
@@ -6095,7 +6286,7 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
             ),
             None,
         )
-        return validator if validator is not None else lambda: False
+        return validator if validator is not None else _deny_unmatched_route
 
     # Job routes (/mlflow/jobs/<job_id>, cancel), ownership-gated. The /mlflow/jobs/ substring
     # is a coarse gate: any path under it that isn't a real job route (including a crafted
@@ -6110,7 +6301,7 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
             ),
             None,
         )
-        return route_validator if route_validator is not None else lambda: False
+        return route_validator if route_validator is not None else _deny_unmatched_route
 
     # Whole /mlflow/issues/ family; unknown paths fail closed, except the not-yet-gated
     # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS (e.g. invoke), which fall through.
@@ -6126,7 +6317,7 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
         if validator is not None:
             return validator
         if not _is_known_ungated_route(req.path):
-            return lambda: False
+            return _deny_unmatched_route
 
     # Trace routes with path parameters (e.g. /mlflow/traces/<request_id>/tags).
     # Unknown paths under this prefix are denied (fail-closed) rather than skipped.
@@ -6139,12 +6330,12 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
             ),
             None,
         )
-        return validator if validator is not None else lambda: False
+        return validator if validator is not None else _deny_unmatched_route
 
     return None
 
 
-# Fail-closed net (opt-in via MLFLOW_BASIC_AUTH_FAIL_CLOSED).
+# Fail-closed net: on by default; MLFLOW_BASIC_AUTH_FAIL_CLOSED=false restores fail-open.
 _PUBLIC_ROUTE_SUFFIXES = (
     # Public capability discovery. No login. Do not add tenant data here.
     "/mlflow/server-info",
@@ -6157,13 +6348,13 @@ _HANDLER_INTERNAL_AUTHZ_SUFFIXES = (
     "/graphql",
 )
 
-# Empty: every route family is gated, so the fail-closed flag can be flipped on. Add
-# an entry only as a temporary, tracked exception for a route awaiting a validator.
+# Empty: every route family is gated. Add an entry only as a temporary, tracked
+# exception for a route awaiting a validator.
 _KNOWN_UNGATED_ROUTE_MARKERS = ()
 
 # Native FastAPI routes (served by the FastAPI permission middleware, not _before_request)
 # that lack an authorization validator. Empty today — a coverage test asserts every native
-# route resolves a validator. Runtime fail-closed enforcement for FastAPI is a follow-up.
+# route resolves a validator.
 _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = ()
 
 
@@ -6251,7 +6442,16 @@ def _before_request():
     # them. A custom review queue (or rename) may not shadow a username; admins skip
     # the validators, so the guard runs here for them (non-admins hit it post-gate
     # inside the validators).
+    scope_key = (request.path, request.method)
+    scorer_head = (
+        request.method == "HEAD"
+        and REQUEST_SCOPE_HANDLERS.get((request.path, "GET")) is _scope_list_scorers_query
+    )
+    if scorer_head:
+        scope_key = (request.path, "GET")
     if sender_is_admin():
+        if REQUEST_SCOPE_HANDLERS.get(scope_key) is _scope_list_scorers_query:
+            setattr(request, SCOPED_SCORER_LIST, None)
         enforce_review_queue_name_not_username()
         enforce_model_name_rules()
         return
@@ -6276,7 +6476,12 @@ def _before_request():
         # No authorization decision resolved for this route: deny (fail-closed).
         return make_forbidden_response()
 
-    if scoper := REQUEST_SCOPE_HANDLERS.get((request.path, request.method)):
+    # Keep HEAD's existing fail-closed routing above, but accepted ListScorers
+    # dispatches must retain GET's singular parent gate as well as its scope.
+    if scorer_head and not validate_can_read_scorer_list():
+        return make_forbidden_response()
+
+    if scoper := REQUEST_SCOPE_HANDLERS.get(scope_key):
         scoper()
 
 
@@ -6925,27 +7130,10 @@ def redact_guardrail_config_scorer(resp: Response) -> None:
         resp.data = message_to_json(response_message)
 
 
-def filter_list_scorers(resp: Response) -> None:
-    """Filter cross-experiment ``ListScorers`` responses to rows the caller can read.
-
-    Single-experiment requests are already gated by ``validate_can_read_scorer_list``
-    (which delegates to ``validate_can_read_experiment``); cross-experiment requests
-    (empty ``experiment_id``) skip that gate so the response can carry scorers from
-    multiple experiments. This filter applies the experiment + scorer read
-    predicates per row so the picker doesn't leak names the caller has no grant on.
-    """
-    if sender_is_admin():
-        return
-
-    response_message = ListScorers.Response()
-    parse_dict(resp.json, response_message)
-
-    if not response_message.scorers:
-        return
-
+def _scorer_listing_gate(username: str) -> RetentionGate:
     workspace_fallback = ((RESOURCE_TYPE_WORKSPACE, "*"),)
-    gate = retention_gate(
-        authenticate_request().username,
+    return retention_gate(
+        username,
         (RESOURCE_TYPE_WORKSPACE, "*"),
         [
             Requirement(RESOURCE_TYPE_SCORER_VERSION, "*", ACTION_NOT_DENIED),
@@ -6955,18 +7143,41 @@ def filter_list_scorers(resp: Response) -> None:
             Requirement(RESOURCE_TYPE_SCORER, "*", "read", fallback_if_no_grant=workspace_fallback),
         ],
     )
-    kept = []
-    for scorer in response_message.scorers:
-        experiment_id, scorer_pattern = _scorer_row_keys(scorer)
-        if (
-            gate.retains(RESOURCE_TYPE_SCORER_VERSION)
-            and gate.retains(RESOURCE_TYPE_EXPERIMENT, experiment_id)
-            and gate.retains(RESOURCE_TYPE_SCORER, scorer_pattern)
-        ):
-            kept.append(scorer)
-    response_message.ClearField("scorers")
-    response_message.scorers.extend(kept)
-    resp.data = message_to_json(response_message)
+
+
+def _compile_scorer_list_scope(gate: RetentionGate) -> ScorerListScope | None:
+    if not gate.retains(RESOURCE_TYPE_SCORER_VERSION):
+        return ScorerListScope()
+    pairs = {
+        pair
+        for pattern in gate.named_ids(RESOURCE_TYPE_SCORER)
+        if (pair := parse_scorer_row_key(pattern)) is not None
+    }
+    if not gate.retains(RESOURCE_TYPE_SCORER):
+        return ScorerListScope(
+            scorer_pairs=frozenset(
+                (e, n)
+                for e, n in pairs
+                if gate.retains(RESOURCE_TYPE_EXPERIMENT, e)
+                and gate.retains(RESOURCE_TYPE_SCORER, scorer_row_key(e, n))
+            )
+        )
+    experiments = {
+        e for e in gate.named_ids(RESOURCE_TYPE_EXPERIMENT) if is_canonical_scorer_experiment_id(e)
+    }
+    broad = gate.retains(RESOURCE_TYPE_EXPERIMENT)
+    allowed = frozenset(e for e in experiments if gate.retains(RESOURCE_TYPE_EXPERIMENT, e))
+    denied = frozenset(experiments - allowed) if broad else frozenset()
+    denied_pairs = frozenset(
+        (e, n) for e, n in pairs if not gate.retains(RESOURCE_TYPE_SCORER, scorer_row_key(e, n))
+    )
+    if broad and not denied and not denied_pairs:
+        return None
+    return ScorerListScope(
+        experiment_ids=None if broad else allowed,
+        excluded_experiment_ids=denied,
+        excluded_scorer_pairs=denied_pairs,
+    )
 
 
 def _withhold_denied_model_mappings(mappings, username: str) -> bool:
@@ -7699,7 +7910,6 @@ AFTER_REQUEST_PATH_HANDLERS = {
     UpdateRegisteredModel: redact_update_registered_model_versions,
     RenameRegisteredModel: rename_registered_model_permission,
     RegisterScorer: set_can_manage_scorer_permission,
-    ListScorers: filter_list_scorers,
     ListEndpointGuardrailConfigs: redact_list_guardrail_config_scorers,
     AddGuardrailToEndpoint: redact_guardrail_config_scorer,
     UpdateEndpointGuardrailConfig: redact_guardrail_config_scorer,
@@ -7731,7 +7941,6 @@ AFTER_REQUEST_PATH_HANDLERS = {
 _SELF_AUTHORIZING_AFTER_REQUEST_HANDLERS = frozenset({
     filter_search_model_versions,
     filter_search_registered_models,
-    filter_list_scorers,
     filter_list_review_queues,
     filter_list_gateway_endpoints,
     filter_list_gateway_model_definitions,
@@ -8599,9 +8808,9 @@ def get_graphql_authorization_middleware():
         A list containing the middleware instance if auth is enabled,
         empty list otherwise. Suitable for passing to schema.execute(middleware=...).
     """
-    if not MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH.get():
-        return []
     if not is_auth_enabled():
+        return []
+    if not MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH.get():
         return []
     return [GraphQLAuthorizationMiddleware()]
 
@@ -9430,6 +9639,32 @@ def _get_require_authentication_validator() -> Callable[[str, StarletteRequest],
     return validator
 
 
+def _get_assistant_validator(
+    unprefixed_path: str, method: str
+) -> Callable[[str, StarletteRequest], Awaitable[bool]]:
+    if method != "POST" or unprefixed_path != "/ajax-api/3.0/mlflow/assistant/message":
+        return _get_require_authentication_validator()
+
+    async def validator(username: str, request: StarletteRequest) -> bool:
+        # The handler attaches the project directory configured for ``experiment_id`` as the
+        # session's working directory, which the Assistant's file and shell tools run in, so the
+        # caller must be able to read that experiment.
+        try:
+            body = await request.json()
+        except ValueError:
+            # FastAPI rejects the malformed body before the handler runs.
+            return True
+        experiment_id = body.get("experiment_id") if isinstance(body, dict) else None
+        if not experiment_id:
+            return True
+        permission = await asyncio.to_thread(
+            _get_experiment_permission, str(experiment_id), username
+        )
+        return permission.can_read
+
+    return validator
+
+
 def _job_route_tail(unprefixed_path: str) -> str:
     return unprefixed_path.split("/ajax-api/3.0/jobs", 1)[-1].strip("/")
 
@@ -9485,7 +9720,12 @@ def _get_otel_validator(
             )
         # The handler persists the submitted spans, so this is a trace create and carries the
         # same veto as StartTrace / StartTraceV3.
-        return _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE)
+        if not _authorize_create_in_experiment_as(username, experiment_id, RESOURCE_TYPE_TRACE):
+            return False
+        # The handler also links the ingested traces to this run, which LinkTracesToRun gates on
+        # UPDATE on the run.
+        run_id = request.headers.get("x-mlflow-run-id")
+        return not run_id or _authorize_run_id_as(username, run_id, "update")
 
     return validator
 
@@ -9585,7 +9825,7 @@ def _find_fastapi_validator(
         return _get_job_route_validator(unprefixed)
 
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
-        return _get_require_authentication_validator()
+        return _get_assistant_validator(unprefixed, method)
 
     # `artifact_router` is not registered under `--static-prefix`, so this matches the
     # raw path; prefixed artifact requests fall through to Flask, which owns their auth.
@@ -9845,7 +10085,7 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # Find validator for this route
         validator = _find_fastapi_validator(path, request.method)
         if validator is None:
-            # Fail-closed (opt-in via MLFLOW_BASIC_AUTH_FAIL_CLOSED): deny a native FastAPI
+            # Fail-closed (MLFLOW_BASIC_AUTH_FAIL_CLOSED, on by default): deny a native FastAPI
             # route with no validator. Flask-delegated paths pass through (authorized by Flask).
             if (
                 MLFLOW_BASIC_AUTH_FAIL_CLOSED.get()
@@ -10076,6 +10316,7 @@ def create_app(app: Flask = app):
     # the only browser-accessible route. the rest are client / REST
     # APIs that do not have access to the CSRF token for validation
     app.config["WTF_CSRF_CHECK_DEFAULT"] = False
+    app.config[SCORER_LIST_SCOPE_REQUIRED] = True
     csrf = CSRFProtect()
     csrf.init_app(app)
 

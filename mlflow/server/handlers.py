@@ -1,4 +1,5 @@
 # Define all the service endpoint handlers here.
+import hashlib
 import io
 import json
 import logging
@@ -65,6 +66,7 @@ from mlflow.entities import (
 from mlflow.entities import (
     RoutingStrategy as RoutingStrategyEntity,
 )
+from mlflow.entities._job_status import JobStatus as EntityJobStatus
 from mlflow.entities.gateway_budget_policy import (
     BudgetAction,
     BudgetDuration,
@@ -95,6 +97,7 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_PRESIGNED_DOWNLOAD_URL_TTL_SECONDS,
+    MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
     MLFLOW_SERVER_INFO_TRACKING_AUTH,
 )
 from mlflow.exceptions import (
@@ -108,10 +111,21 @@ from mlflow.exceptions import (
     _UnsupportedPresignedUploadException,
 )
 from mlflow.gateway.budget import maybe_refresh_budget_policies
-from mlflow.gateway.budget_tracker import get_budget_tracker
+from mlflow.gateway.budget_tracker import get_budget_tracker, is_trackable_duration
 from mlflow.gateway.constants import GATEWAY_DISABLED_MESSAGE
 from mlflow.gateway.utils import is_valid_endpoint_name
-from mlflow.genai.discovery.schedule import scheduled_detection_available
+from mlflow.genai.discovery.checkpoint import MAX_SCHEDULED_SESSION_SAMPLE_SIZE
+from mlflow.genai.discovery.constants import (
+    INVOKE_ISSUE_DETECTION_JOB_NAME,
+    SAMPLE_POOL_MULTIPLIER,
+    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
+)
+from mlflow.genai.discovery.schedule import (
+    ScheduleModel,
+    read_detection_schedule,
+    scheduled_detection_available,
+)
+from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.label_schemas.label_schemas import LabelSchemaType, _input_from_proto
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
 from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
@@ -122,12 +136,14 @@ from mlflow.genai.scorers.scorer_utils import (
     find_custom_scorer_without_source,
 )
 from mlflow.genai.skill_content.archive import MAX_ARCHIVE_ENTRIES, get_max_decompressed_size
+from mlflow.metrics.genai.model_utils import _parse_model_uri as _parse_llm_model_uri
 from mlflow.models import Model
 from mlflow.prompt.constants import (
     _PROMPT_SOURCE_PLACEHOLDERS,
     PROMPT_TEXT_TAG_KEY,
     PROMPT_TYPE_TAG_KEY,
 )
+from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_mutable
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -137,13 +153,16 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_STATE,
     NOT_IMPLEMENTED,
     PERMISSION_DENIED,
-    RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
 from mlflow.protos.issues_pb2 import (
+    CancelIssueDetectionRun,
     CreateIssue,
+    DetectIssues,
     GetIssue,
+    GetIssueDetectionRun,
+    IssueDetectionRun,
     SearchIssues,
     UpdateIssue,
 )
@@ -349,7 +368,13 @@ from mlflow.protos.webhooks_pb2 import (
     UpdateWebhook,
     WebhookService,
 )
-from mlflow.server._request_keys import SCOPED_EXPERIMENT_FILTER, SCOPED_EXPERIMENT_IDS
+from mlflow.server._request_keys import (
+    SCOPED_EXPERIMENT_FILTER,
+    SCOPED_EXPERIMENT_IDS,
+    SCOPED_REGISTERED_MODEL_FILTER,
+    SCOPED_SCORER_LIST,
+    SCORER_LIST_SCOPE_REQUIRED,
+)
 from mlflow.server._search_limits import translate_scoped_search_limits
 from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
@@ -377,7 +402,7 @@ from mlflow.store.artifact.host_policy import (
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
-from mlflow.store.db.db_types import DATABASE_ENGINES
+from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
@@ -388,6 +413,10 @@ from mlflow.store.tracking import (
 )
 from mlflow.store.tracking.abstract_store import AbstractStore as AbstractTrackingStore
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
+from mlflow.store.tracking.scorer_list_scope import (
+    ScorerListScope,
+    reject_unsupported_scorer_scope,
+)
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.telemetry import get_telemetry_client
 from mlflow.telemetry.installation_id import get_or_create_installation_id
@@ -420,6 +449,8 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_CUSTOM_VIEW_TAG_PREFIX,
     MLFLOW_GENAI_EVALUATE_JOB_ID,
+    MLFLOW_ISSUE_DETECTION_ERROR,
+    MLFLOW_ISSUE_DETECTION_IDEMPOTENCY_KEY,
     MLFLOW_ISSUE_DETECTION_JOB_ID,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_GENAI_EVALUATE,
@@ -434,7 +465,10 @@ from mlflow.utils.providers import (
     get_all_providers,
     get_models,
     get_provider_config_response,
+    has_env_credentials,
+    provider_credential_env_vars,
 )
+from mlflow.utils.search_utils import SearchTraceUtils
 from mlflow.utils.server_info import (
     SERVER_INFO_ARTIFACT_SERVING_ENABLED,
     SERVER_INFO_ARTIFACTS_PRESIGNED_ONLY,
@@ -448,6 +482,7 @@ from mlflow.utils.server_info import (
     SERVER_INFO_SKILL_CONTENT_MAX_SIZE,
     SERVER_INFO_STORE_TYPE,
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
+    SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED,
     SERVER_INFO_TRACKING_AUTH,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
@@ -462,12 +497,14 @@ from mlflow.utils.uri import (
 )
 from mlflow.utils.validation import (
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
+    MAX_DATASET_RECORDS_PER_UPSERT,
     _validate_batch_log_api_req,
     _validate_experiment_artifact_location,
     _validate_experiment_artifact_location_length,
     _validate_experiment_id,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
+    _validate_judge_inference_params,
     _validate_third_party_scorer_data,
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
@@ -1010,6 +1047,15 @@ def _assert_less_than_or_equal(x, max_value, message=None):
         raise AssertionError(message) if message else AssertionError()
 
 
+def _validate_max_results_within_threshold(max_results: int) -> None:
+    # Validate the parsed field rather than the raw request JSON so that the `maxResults`
+    # alias accepted by protobuf can't bypass the check. Zero means "use the default".
+    if not 0 <= max_results <= SEARCH_MAX_RESULTS_THRESHOLD:
+        raise MlflowException.invalid_parameter_value(
+            f"max_results must be between 0 and {SEARCH_MAX_RESULTS_THRESHOLD}."
+        )
+
+
 def _assert_intlike_within_range(x, min_value, max_value, message=None):
     if not min_value <= x <= max_value:
         raise AssertionError(message) if message else AssertionError()
@@ -1188,7 +1234,10 @@ def _raw_request_has_field(field: descriptor.FieldDescriptor) -> bool:
     JSON body for POST) to distinguish the two cases.
     """
     try:
-        if request.method == "GET" and request.args:
+        if (
+            request.method == "GET"
+            or (request.method == "HEAD" and field.containing_type == ListScorers.DESCRIPTOR)
+        ) and request.args:
             return field.name in request.args
         request_json = _get_normalized_request_json()
         return field.name in request_json or field.json_name in request_json
@@ -1204,10 +1253,19 @@ def _get_scoped_experiment_filter() -> str | None:
     return getattr(g, SCOPED_EXPERIMENT_FILTER, None) if has_request_context() else None
 
 
+def _get_scoped_registered_model_filter() -> str | None:
+    return getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) if has_request_context() else None
+
+
 def _get_request_message(
     request_message, flask_request=request, schema=None, *, raise_on_parse_error=False
 ):
-    if flask_request.method == "GET" and flask_request.args:
+    # Flask dispatches HEAD to the ListScorers GET view. Keep its selector parsing
+    # identical without changing method policy for unrelated endpoints.
+    if (
+        flask_request.method == "GET"
+        or (flask_request.method == "HEAD" and isinstance(request_message, ListScorers))
+    ) and flask_request.args:
         # Convert atomic values of repeated fields to lists before calling protobuf deserialization.
         # Context: We parse the parameter string into a dictionary outside of protobuf since
         # protobuf does not know how to read the query parameters directly. The query parser above
@@ -3102,12 +3160,13 @@ def _search_registered_models():
         },
     )
     store = _get_model_registry_store()
-    registered_models = store.search_registered_models(
-        filter_string=request_message.filter,
-        max_results=request_message.max_results,
-        order_by=request_message.order_by,
-        page_token=request_message.page_token or None,
-    )
+    with translate_scoped_search_limits(_get_scoped_registered_model_filter() is not None):
+        registered_models = store.search_registered_models(
+            filter_string=request_message.filter,
+            max_results=request_message.max_results,
+            order_by=request_message.order_by,
+            page_token=request_message.page_token or None,
+        )
     response_message = SearchRegisteredModels.Response()
     response_message.registered_models.extend([e.to_proto() for e in registered_models])
     if registered_models.token:
@@ -3733,9 +3792,12 @@ def _set_model_version_tag():
     )
     tag = ModelVersionTag(key=request_message.key, value=request_message.value)
     store = _get_model_registry_store()
+    is_prompt = _is_prompt(request_message.name)
+    if is_prompt:
+        validate_prompt_version_tag_key_is_mutable(request_message.key)
     store.set_model_version_tag(name=request_message.name, version=request_message.version, tag=tag)
 
-    if _is_prompt(request_message.name):
+    if is_prompt:
         # Send prompt version tag set webhook
         deliver_webhook(
             event=WebhookEvent(WebhookEntity.PROMPT_VERSION_TAG, WebhookAction.SET),
@@ -3775,13 +3837,16 @@ def _delete_model_version_tag():
         },
     )
     store = _get_model_registry_store()
+    is_prompt = _is_prompt(request_message.name)
+    if is_prompt:
+        validate_prompt_version_tag_key_is_mutable(request_message.key)
     store.delete_model_version_tag(
         name=request_message.name,
         version=request_message.version,
         key=request_message.key,
     )
 
-    if _is_prompt(request_message.name):
+    if is_prompt:
         # Send prompt version tag deleted webhook
         deliver_webhook(
             event=WebhookEvent(WebhookEntity.PROMPT_VERSION_TAG, WebhookAction.DELETED),
@@ -4198,11 +4263,13 @@ def _get_graphql_auth_middleware():
     """
     try:
         from mlflow.server.auth import get_graphql_authorization_middleware
-
-        return get_graphql_authorization_middleware()
     except Exception:
-        # Auth not configured or other error
+        # The basic-auth app imports this module, so it cannot be running if the import fails.
         return []
+
+    # Errors here must propagate: returning no middleware while auth is enabled would skip
+    # authorization for every GraphQL field.
+    return get_graphql_authorization_middleware()
 
 
 @catch_mlflow_exception
@@ -5727,13 +5794,14 @@ def _set_review_queue_item_status():
 
 def _validate_trace_ids_in_experiment(
     tracking_store: AbstractTrackingStore, trace_ids: list[str], experiment_id: str
-) -> None:
+) -> list[TraceInfo]:
     """
     Reject the request if any requested trace that exists belongs to an experiment other
     than ``experiment_id``. The route validators only check the caller's permission on the
     request's ``experiment_id``, so this binds the caller-supplied ``trace_ids`` to that
     authorized experiment. Missing traces are not rejected here; they are left to fail
-    downstream in the job, which preserves the existing contract for missing traces.
+    downstream in the job, which preserves the existing contract for missing traces. Returns
+    the requested traces that exist, for a caller that rejects missing ones itself.
     """
     try:
         # Deliberately not scoped with `experiment_ids`: scoping would hide foreign traces and
@@ -5758,6 +5826,7 @@ def _validate_trace_ids_in_experiment(
                 "Not all requested traces could be accessed.",
                 error_code=PERMISSION_DENIED,
             )
+    return trace_infos
 
 
 @catch_mlflow_exception
@@ -5766,10 +5835,11 @@ def _invoke_issue_detection_handler():
     """
     Invoke issue detection on traces asynchronously.
 
-    This is a UI-only AJAX endpoint for running issue detection from the frontend.
+    This is a UI-only AJAX endpoint for running issue detection from the frontend. The run it
+    starts can overlap the experiment's other detection runs, ad-hoc or scheduled, as on
+    Databricks.
     """
     from mlflow.genai.discovery.job import _fetch_provider_credentials, invoke_issue_detection_job
-    from mlflow.genai.discovery.utils import in_flight_detection_run
     from mlflow.server.jobs import submit_job
 
     _validate_content_type(request, ["application/json"])
@@ -5810,36 +5880,10 @@ def _invoke_issue_detection_handler():
 
     # Fail fast when no credential source exists, instead of submitting a job doomed to fail
     if not endpoint_name and not secret_id:
-        from mlflow.utils.providers import has_env_credentials, provider_credential_env_vars
-
-        env_vars = provider_credential_env_vars(provider_name)
-        if not env_vars:
-            raise MlflowException.invalid_parameter_value(
-                f"Unsupported provider '{provider}'. Choose a supported provider or "
-                "AI Gateway endpoint."
-            )
-        if not has_env_credentials(provider_name):
-            env_var_hint = env_vars[0] if len(env_vars) == 1 else f"one of {', '.join(env_vars)}"
-            raise MlflowException.invalid_parameter_value(
-                f"No API key available for provider '{provider}'. Save an API key in "
-                f"AI Gateway, or set {env_var_hint} on the MLflow server."
-            )
+        _require_server_provider_credentials(provider)
 
     store = _get_tracking_store()
     _validate_trace_ids_in_experiment(store, trace_ids, experiment_id)
-
-    # After the checks above rather than before, so request validation stays free of database
-    # reads and the "fails fast" contract on an unsupported provider or a missing key holds. The
-    # cost is that a caller with neither a key nor a free slot is told about the key first, which
-    # sends the dialog to its API-key step before this refusal; the opposite order would make
-    # every invoke read the run table before validating its own arguments.
-    if in_flight_run_id := in_flight_detection_run(store, experiment_id):
-        raise MlflowException(
-            "Issue detection is already running for this experiment "
-            f"(run {in_flight_run_id}). Wait for it to finish, or cancel it, before starting "
-            "another.",
-            error_code=RESOURCE_ALREADY_EXISTS,
-        )
 
     # Fetch credentials required for executing the job
     if secret_id:
@@ -5881,6 +5925,555 @@ def _invoke_issue_detection_handler():
     mlflow.end_run(RunStatus.to_string(RunStatus.RUNNING))
 
     return jsonify({"job_id": job.job_id, "run_id": run_id})
+
+
+def _require_server_provider_credentials(provider: str) -> None:
+    """
+    Fail unless the MLflow server holds an API key for ``provider`` in its environment.
+
+    For a detection run with no stored secret and no gateway endpoint, the server's own
+    environment is the only credential source; checking it up front fails the request instead
+    of submitting a job doomed to fail.
+    """
+    provider_name = provider.lower()
+    env_vars = provider_credential_env_vars(provider_name)
+    if not env_vars:
+        raise MlflowException.invalid_parameter_value(
+            f"Unsupported provider '{provider}'. Choose a supported provider or "
+            "AI Gateway endpoint."
+        )
+    if not has_env_credentials(provider_name):
+        env_var_hint = env_vars[0] if len(env_vars) == 1 else f"one of {', '.join(env_vars)}"
+        raise MlflowException.invalid_parameter_value(
+            f"No API key available for provider '{provider}'. Save an API key in "
+            f"AI Gateway, or set {env_var_hint} on the MLflow server."
+        )
+
+
+# The `flask.g` attribute carrying the detection schedule model the auth plugin checked.
+_AUTHORIZED_DETECTION_MODEL_ATTR = "mlflow_issue_detection_authorized_model"
+
+
+def _remember_authorized_detection_model(
+    experiment_id: str, saved_model: ScheduleModel | None
+) -> None:
+    """
+    Record the schedule model the auth plugin checked for this request's DetectIssues.
+
+    The handler reads the experiment again after authorization, and a schedule edit in between
+    could swap in a secret the caller was never checked for. Recording what was checked lets the
+    handler run on exactly that.
+    """
+    setattr(g, _AUTHORIZED_DETECTION_MODEL_ATTR, (experiment_id, saved_model))
+
+
+def _saved_detection_model(experiment) -> ScheduleModel | None:
+    """
+    The schedule model a DetectIssues run without an explicit ``model`` uses.
+
+    That is the one the auth plugin checked, when it checked one for this experiment. Otherwise,
+    on a server without authentication or for an admin, whom it doesn't check, it's read from the
+    experiment.
+    """
+    authorized = getattr(g, _AUTHORIZED_DETECTION_MODEL_ATTR, None)
+    if authorized is not None and authorized[0] == experiment.experiment_id:
+        return authorized[1]
+    schedule = read_detection_schedule(experiment)
+    return schedule.model if schedule is not None else None
+
+
+def _resolve_issue_detection_model(
+    store, experiment, model: str | None
+) -> tuple[str, dict[str, str] | None]:
+    """
+    The model URI a DetectIssues run analyzes with, and the credentials its job needs.
+
+    An explicit ``model`` runs on the server's own keys or, for ``gateway:/<endpoint>``, on the
+    endpoint's. Without one, the run uses the model saved in the experiment's detection schedule,
+    including the stored secret a direct provider selection records, so a caller can run
+    detection the way the experiment is configured. The auth plugin requires USE on that secret,
+    and the run uses the schedule model it checked.
+    """
+    from mlflow.genai.discovery.job import _fetch_provider_credentials
+
+    if model:
+        provider, model_name = _parse_llm_model_uri(model)
+        provider = provider.lower()
+        if provider != "gateway":
+            _require_server_provider_credentials(provider)
+        # Rebuilt with the provider lowercased, as `issues/invoke` does, so the run's tag and its
+        # job see the same URI however the caller cased it.
+        return f"{provider}:/{model_name}", None
+
+    saved = _saved_detection_model(experiment)
+    if saved is None:
+        raise MlflowException.invalid_parameter_value(
+            "Specify `model`, or save a model in the experiment's issue detection schedule."
+        )
+    if saved.endpoint_name:
+        return saved.to_model_uri(), None
+    if saved.secret_id:
+        credentials = _fetch_provider_credentials(store, saved.provider.lower(), saved.secret_id)
+        return saved.to_model_uri(), credentials
+    _require_server_provider_credentials(saved.provider)
+    return saved.to_model_uri(), None
+
+
+# The most trace IDs a DetectIssues request can name: as many traces as a filtered run fetches to
+# sample from, so a run never reads more traces one way than the other.
+_MAX_DETECTION_TRACE_IDS = MAX_SCHEDULED_SESSION_SAMPLE_SIZE * SAMPLE_POOL_MULTIPLIER
+
+_MAX_DETECTION_IDEMPOTENCY_TOKEN_LENGTH = 64
+
+
+def _validate_detection_idempotency_token(token: str) -> None:
+    if len(token) > _MAX_DETECTION_IDEMPOTENCY_TOKEN_LENGTH:
+        raise MlflowException.invalid_parameter_value(
+            f"`idempotency_token` can be at most {_MAX_DETECTION_IDEMPOTENCY_TOKEN_LENGTH} "
+            f"characters, got {len(token)}."
+        )
+    if any(unicodedata.category(char) == "Cc" for char in token):
+        raise MlflowException.invalid_parameter_value(
+            "`idempotency_token` must not contain control characters."
+        )
+
+
+def _detection_idempotency_key(token: str) -> str:
+    """
+    The run tag value a DetectIssues request with ``token`` is found by. It includes the caller,
+    so another user's request with the same token starts its own run rather than getting this one.
+    """
+    caller = _get_request_username() or ""
+    return hashlib.sha256(f"{caller}\0{token}".encode()).hexdigest()
+
+
+def _find_detection_run_by_idempotency_key(store, experiment_id: str, key: str):
+    """The experiment's active detection run an earlier request with ``key`` started, if any."""
+    runs = store.search_runs(
+        experiment_ids=[experiment_id],
+        filter_string=f"tags.`{MLFLOW_ISSUE_DETECTION_IDEMPOTENCY_KEY}` = '{key}'",
+        run_view_type=ViewType.ACTIVE_ONLY,
+        max_results=1,
+        order_by=["attributes.start_time ASC"],
+    )
+    for run in runs:
+        if run.data.tags.get(MLFLOW_RUN_TYPE) == MLFLOW_RUN_TYPE_ISSUE_DETECTION:
+            return run
+    return None
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _detect_issues():
+    """
+    A request handler for `POST /mlflow/issues/detect` to start an issue detection run.
+
+    The public counterpart of the Issues tab's ``issues/invoke``. It takes either the traces the
+    caller picked or a trace filter whose matching traces the run samples, and it analyzes them
+    with the categories and instructions saved on the experiment. Like ``issues/invoke``, it
+    starts a run while others of the experiment's runs are in progress, ad-hoc or scheduled, as
+    on Databricks, so callers can run detection over different traces at once. Runs that overlap
+    can refresh the same issues, and, since neither sees the issues the other files, can each
+    file one for the same finding: cross-run matching is best effort. A request with the
+    ``idempotency_token`` of an earlier one from the same caller returns the run that request
+    started.
+    """
+    from mlflow.genai.discovery.job import _record_failure, invoke_issue_detection_job
+    from mlflow.server.jobs import submit_job
+
+    request_message = _get_request_message(
+        DetectIssues(),
+        schema={
+            "experiment_id": [_assert_required, _assert_string],
+            "filter_string": [_assert_string],
+            "model": [_assert_string],
+            "trace_ids": [_assert_array, _assert_item_type_string],
+            "idempotency_token": [_assert_string],
+        },
+    )
+    experiment_id = request_message.experiment_id
+    if idempotency_token := request_message.idempotency_token:
+        _validate_detection_idempotency_token(idempotency_token)
+    filter_string = request_message.filter_string or None
+    # Deduplicated while preserving order so a repeated trace is not fetched or analyzed twice.
+    trace_ids = list(dict.fromkeys(request_message.trace_ids))
+    if filter_string and trace_ids:
+        raise MlflowException.invalid_parameter_value(
+            "Set at most one of `filter_string` and `trace_ids`."
+        )
+    if len(trace_ids) > _MAX_DETECTION_TRACE_IDS:
+        raise MlflowException.invalid_parameter_value(
+            f"`trace_ids` can name at most {_MAX_DETECTION_TRACE_IDS} traces, got {len(trace_ids)}."
+        )
+    if filter_string:
+        # Parsed here so a malformed filter fails the request rather than the run.
+        SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+    # Checked before the run exists: submit_job refuses too, but only after the run would have
+    # been created, leaving a RUNNING detection run that blocks the experiment until it times out.
+    if not MLFLOW_SERVER_ENABLE_JOB_EXECUTION.get():
+        raise MlflowException(
+            "Issue detection needs job execution, which is disabled on this MLflow server. Set "
+            f"the environment variable '{MLFLOW_SERVER_ENABLE_JOB_EXECUTION.name}' to 'true' to "
+            "enable it.",
+            error_code=FEATURE_DISABLED,
+        )
+
+    store = _get_tracking_store()
+    experiment = store.get_experiment(experiment_id)
+    idempotency_key = _detection_idempotency_key(idempotency_token) if idempotency_token else None
+    # Best effort: two requests with the same token that arrive together can both start a run.
+    if idempotency_key and (
+        started := _find_detection_run_by_idempotency_key(store, experiment_id, idempotency_key)
+    ):
+        response_message = DetectIssues.Response(
+            issue_detection_run=_to_issue_detection_run_proto(
+                *_get_issue_detection_run_and_job(store, started.info.run_id)
+            )
+        )
+        return _wrap_response(response_message)
+    if trace_ids:
+        found = {
+            info.trace_id
+            for info in _validate_trace_ids_in_experiment(store, trace_ids, experiment_id)
+        }
+        # Rejected here rather than left to fail the job, so a mistyped ID doesn't start a run.
+        if missing := [trace_id for trace_id in trace_ids if trace_id not in found]:
+            shown = ", ".join(missing[:10]) + (", ..." if len(missing) > 10 else "")
+            raise MlflowException.invalid_parameter_value(
+                f"{len(missing)} of `trace_ids` not found in experiment {experiment_id}: {shown}"
+            )
+    model, credentials = _resolve_issue_detection_model(
+        store, experiment, request_message.model or None
+    )
+
+    settings = read_detection_settings(experiment)
+    tags = {
+        MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION,
+        "categories": ",".join(settings.categories),
+        "model": model,
+    }
+    if model.startswith("gateway:/"):
+        tags["endpoint_name"] = model.removeprefix("gateway:/")
+    if trace_ids:
+        # A sampled run records its count once the job has sampled.
+        tags["total_traces"] = str(len(trace_ids))
+    if idempotency_key:
+        tags[MLFLOW_ISSUE_DETECTION_IDEMPOTENCY_KEY] = idempotency_key
+    client = MlflowClient()
+    run = client.create_run(experiment_id=experiment_id, tags=tags)
+    run_id = run.info.run_id
+    try:
+        job = submit_job(
+            function=invoke_issue_detection_job,
+            params={
+                "experiment_id": experiment_id,
+                # None, rather than empty, has the job sample the traces matching the filter.
+                "trace_ids": trace_ids or None,
+                "categories": list(settings.categories),
+                "run_id": run_id,
+                "model": model,
+                "instructions": settings.instructions,
+                "username": _get_request_username(),
+                "filter_string": filter_string,
+            },
+            extra_envs=credentials,
+        )
+    except Exception as error:
+        # A run left RUNNING with no job would never end, so it is failed with the reason.
+        _record_failure(client, run_id, error)
+        raise
+    # Best effort, and outside the block above: the job is already queued and ends the run itself,
+    # so a failed tag write must not mark the run FAILED under a job that may still succeed.
+    try:
+        client.set_tag(run_id, MLFLOW_ISSUE_DETECTION_JOB_ID, job.job_id)
+    except Exception:
+        _logger.warning(
+            "Could not record job %s on issue detection run %s", job.job_id, run_id, exc_info=True
+        )
+
+    response_message = DetectIssues.Response(
+        issue_detection_run=IssueDetectionRun(
+            run_id=run_id,
+            experiment_id=experiment_id,
+            status="running",
+            start_time=run.info.start_time,
+        )
+    )
+    return _wrap_response(response_message)
+
+
+# A settled run says how detection ended, whatever its job says: the job finishes the run itself,
+# and a cancel marks it KILLED.
+_DETECTION_STATUS_BY_RUN_STATUS = {
+    "FINISHED": "succeeded",
+    "FAILED": "failed",
+    "KILLED": "canceled",
+}
+
+
+_DETECTION_STATUS_BY_JOB_STATUS = {
+    # Waiting for a worker. Reported as running, since that's a detail of the job queue.
+    EntityJobStatus.PENDING: "running",
+    EntityJobStatus.RUNNING: "running",
+    # A job whose worker died mid-run, which the server re-enqueues.
+    EntityJobStatus.NEEDS_RECOVERY: "running",
+    EntityJobStatus.SUCCEEDED: "succeeded",
+    EntityJobStatus.FAILED: "failed",
+    EntityJobStatus.TIMEOUT: "failed",
+    EntityJobStatus.CANCELED: "canceled",
+}
+
+
+# How a run left unsettled by a job that ended is settled.
+_RUN_STATUS_BY_ENDED_JOB_STATUS = {
+    EntityJobStatus.SUCCEEDED: RunStatus.FINISHED,
+    EntityJobStatus.FAILED: RunStatus.FAILED,
+    EntityJobStatus.TIMEOUT: RunStatus.FAILED,
+}
+
+
+def _get_issue_detection_run_and_job(store, run_id: str):
+    """
+    The detection run ``run_id``, its job, or ``None`` for a job that is gone or never started,
+    and the run that superseded it, if any (see ``_newer_attempt_of``).
+
+    Raises ``RESOURCE_DOES_NOT_EXIST`` for a run that is not an issue detection run, so these
+    endpoints cannot be used to read or end an arbitrary run.
+    """
+    from mlflow.server.jobs import get_job
+
+    run = store.get_run(run_id)
+    if run.data.tags.get(MLFLOW_RUN_TYPE) != MLFLOW_RUN_TYPE_ISSUE_DETECTION:
+        raise MlflowException(
+            f"Run '{run_id}' is not an issue detection run.", error_code=RESOURCE_DOES_NOT_EXIST
+        )
+    job = None
+    if job_id := run.data.tags.get(MLFLOW_ISSUE_DETECTION_JOB_ID):
+        try:
+            job = get_job(job_id)
+        except MlflowException as e:
+            if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                raise
+    # Anyone who can update the run can rewrite its job tag, so a job that isn't this run's
+    # detection job is ignored rather than reported, as `GET /mlflow/jobs/<id>` would refuse to.
+    if job is not None and not _is_detection_job_of_run(job, run):
+        job = None
+    # A settled run already says how it ended, so only a run still going needs its job found.
+    if job is None and run.info.status not in _DETECTION_STATUS_BY_RUN_STATUS:
+        job = _find_ad_hoc_detection_job(run)
+    return run, job, _newer_attempt_of(store, run, job)
+
+
+def _newer_attempt_of(store, run, job):
+    """
+    The run that ``job`` created after ``run``, when ``run`` is a scheduled run left behind.
+
+    A scheduled job creates its own run each time it executes. When its worker dies, the job is
+    queued again and the rerun creates a new run, leaving the first RUNNING with nothing to end
+    it. That run's status can't come from the job, which is now running, or has ended, another
+    attempt. An ad hoc job reuses its run, so this only applies to a scheduled run still going.
+    """
+    if (
+        job is None
+        or job.job_name != SCHEDULED_ISSUE_DETECTION_JOB_NAME
+        or run.info.status in _DETECTION_STATUS_BY_RUN_STATUS
+    ):
+        return None
+    newer = store.search_runs(
+        experiment_ids=[run.info.experiment_id],
+        filter_string=(
+            f"tags.`{MLFLOW_ISSUE_DETECTION_JOB_ID}` = '{job.job_id}' "
+            f"AND attributes.start_time > {run.info.start_time}"
+        ),
+        run_view_type=ViewType.ALL,
+        max_results=1,
+        order_by=["attributes.start_time ASC"],
+    )
+    return newer[0] if newer else None
+
+
+def _abandoned_attempt_error(newer_attempt) -> str:
+    return (
+        "The run stopped when its worker did, and its scheduled job continued in run "
+        f"{newer_attempt.info.run_id}."
+    )
+
+
+def _find_ad_hoc_detection_job(run):
+    """
+    The ad hoc detection job that names ``run`` in its params, or ``None``.
+
+    The run is tagged with its job only after the job is submitted, and that write is best
+    effort, so a run can be missing the tag while its job runs: briefly after it starts, or for
+    good if the write failed. Without this, canceling such a run would end the run but leave its
+    job going, which could then finish the run over the cancellation. The job is created after
+    the run, which bounds the search.
+    """
+    jobs = _get_job_store().list_jobs(
+        job_name=INVOKE_ISSUE_DETECTION_JOB_NAME,
+        begin_timestamp=run.info.start_time,
+        params={"run_id": run.info.run_id},
+    )
+    matching = [job for job in jobs if _is_detection_job_of_run(job, run)]
+    return matching[-1] if matching else None
+
+
+_DETECTION_JOB_NAMES = frozenset({
+    INVOKE_ISSUE_DETECTION_JOB_NAME,
+    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
+})
+
+
+def _is_detection_job_of_run(job, run) -> bool:
+    """
+    Whether ``job`` is the detection job that ``run`` records.
+
+    An ad hoc run's job names the run in its params. A scheduled run is created by its job, which
+    names only the experiment, so for one of those the experiment is all there is to match.
+    """
+    if job.job_name not in _DETECTION_JOB_NAMES:
+        return False
+    try:
+        params = json.loads(job.params)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(params, dict):
+        return False
+    if str(params.get("experiment_id")) != str(run.info.experiment_id):
+        return False
+    return "run_id" not in params or params["run_id"] == run.info.run_id
+
+
+def _to_issue_detection_run_proto(run, job, newer_attempt=None) -> IssueDetectionRun:
+    """
+    Describe a detection run from the run and its job.
+
+    A canceled job always reads as canceled. Its worker notices the cancellation only on its next
+    poll, and until then can still finish or fail the run over the KILLED status cancel set, which
+    would otherwise make a run the caller was told is canceled read as succeeded or failed.
+
+    Otherwise the run is authoritative once it has settled. Until then the job tells a job that
+    ended without settling the run -- it timed out, or its worker died -- from one still going. A
+    run whose job isn't recorded yet is running too: the handler records it right after
+    submitting.
+
+    A scheduled run its job left behind for a newer attempt (``newer_attempt``) reads as failed,
+    ending when that attempt started: the job's status describes the newer attempt, not this run.
+    """
+    status = _DETECTION_STATUS_BY_RUN_STATUS.get(run.info.status)
+    end_time = run.info.end_time if status is not None else None
+    if newer_attempt is not None:
+        status = "failed"
+        end_time = newer_attempt.info.start_time
+    elif job is not None and job.status == EntityJobStatus.CANCELED:
+        status = "canceled"
+        end_time = end_time or job.last_update_time
+    elif status is None:
+        if job is None:
+            status = "running"
+        else:
+            status = _DETECTION_STATUS_BY_JOB_STATUS[job.status]
+            if EntityJobStatus.is_finalized(job.status):
+                end_time = job.last_update_time
+    proto = IssueDetectionRun(
+        run_id=run.info.run_id,
+        experiment_id=run.info.experiment_id,
+        status=status,
+        start_time=run.info.start_time,
+    )
+    if end_time:
+        proto.end_time = end_time
+    if status == "failed":
+        # Never the job's own error, which can be a whole traceback: `GET /mlflow/jobs/<id>` shows
+        # that only to the job's creator, while this RPC answers anyone who can read the run.
+        # The run's error tag is the one-line reason the job records for exactly this.
+        timed_out = job is not None and job.status == EntityJobStatus.TIMEOUT
+        if recorded := run.data.tags.get(MLFLOW_ISSUE_DETECTION_ERROR):
+            proto.error_message = recorded
+        elif newer_attempt is not None:
+            proto.error_message = _abandoned_attempt_error(newer_attempt)
+        else:
+            proto.error_message = (
+                "The run timed out." if timed_out else "The run's job failed without recording why."
+            )
+    return proto
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _get_issue_detection_run(run_id):
+    """
+    A request handler for `GET /mlflow/issues/detection-runs/{run_id}` to get an issue detection
+    run.
+    """
+    run, job, newer_attempt = _get_issue_detection_run_and_job(_get_tracking_store(), run_id)
+    response_message = GetIssueDetectionRun.Response(
+        issue_detection_run=_to_issue_detection_run_proto(run, job, newer_attempt)
+    )
+    return _wrap_response(response_message)
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _cancel_issue_detection_run(run_id):
+    """
+    A request handler for `POST /mlflow/issues/detection-runs/{run_id}/cancel` to cancel an issue
+    detection run.
+
+    Cancels the job and marks the run KILLED, as the Issues tab does. The job's worker notices the
+    cancellation only on its next poll and may not end the run itself, so the run is ended here,
+    and a canceled job reads as canceled even if its worker ends the run before stopping (see
+    ``_to_issue_detection_run_proto``). A run that has already ended is returned
+    unchanged, and so is one whose job ended first and settled it. A run whose job ended without
+    settling it is settled as the job ended. A scheduled run its job left behind for a newer
+    attempt is settled as failed, and the job, which is running that attempt, is left alone. If
+    the job can't be canceled while it's still going, the request fails and the run is left
+    running.
+    """
+    from mlflow.server.jobs import cancel_job, get_job
+
+    store = _get_tracking_store()
+    run, job, newer_attempt = _get_issue_detection_run_and_job(store, run_id)
+    if newer_attempt is not None:
+        # The job is running, or ran, a newer attempt, which isn't this run to cancel. The run is
+        # settled as it already reads, with the reason recorded where the job records one.
+        store.set_tag(
+            run_id, RunTag(MLFLOW_ISSUE_DETECTION_ERROR, _abandoned_attempt_error(newer_attempt))
+        )
+        store.update_run_info(
+            run_id, RunStatus.FAILED, end_time=newer_attempt.info.start_time, run_name=None
+        )
+        run = store.get_run(run_id)
+        newer_attempt = None
+    elif run.info.status not in _DETECTION_STATUS_BY_RUN_STATUS:
+        if job is not None and not EntityJobStatus.is_finalized(job.status):
+            try:
+                job = cancel_job(job.job_id)
+            except MlflowException:
+                # The job may have ended between the read and the cancel; read how it ended. One
+                # still going was not canceled, so the caller hears why.
+                job = get_job(job.job_id)
+                if not EntityJobStatus.is_finalized(job.status):
+                    raise
+        # Read again: a job that ended meanwhile settles its run itself before it finishes.
+        run = store.get_run(run_id)
+        if run.info.status not in _DETECTION_STATUS_BY_RUN_STATUS:
+            if job is None or job.status == EntityJobStatus.CANCELED:
+                # A run with no job has nothing that will ever end it.
+                status = RunStatus.KILLED
+                end_time = get_current_time_millis()
+            else:
+                # The job ended without settling the run: it timed out, or its worker died.
+                # Settled as the job ended, which is how the run already reads, so it doesn't
+                # stay RUNNING in the store and hold up the Issues tab's next detection.
+                status = _RUN_STATUS_BY_ENDED_JOB_STATUS[job.status]
+                end_time = job.last_update_time
+            store.update_run_info(run_id, status, end_time=end_time, run_name=None)
+            run = store.get_run(run_id)
+    response_message = CancelIssueDetectionRun.Response(
+        issue_detection_run=_to_issue_detection_run_proto(run, job, newer_attempt)
+    )
+    return _wrap_response(response_message)
 
 
 def _sync_issue_detection_schedule_state_handler():
@@ -6382,6 +6975,7 @@ def _search_logged_models():
             "page_token": [_assert_string],
         },
     )
+    _validate_max_results_within_threshold(request_message.max_results)
     with translate_scoped_search_limits(_get_scoped_experiment_ids() is not None):
         models = _get_tracking_store().search_logged_models(
             # Convert `RepeatedScalarContainer` objects (experiment_ids and order_by) to `list`
@@ -6469,10 +7063,10 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
     is deserialized. Reconstructing them server-side is blocked unless the operator opts in with
     `MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS`; the check is recursive, so a decorator nested inside an
     ensemble is caught too (see `custom_scorer_execution_blocked`). Decorator scorers with empty
-    source code, which can never run, are rejected too. Third-party scorer kwargs that
-    would steer the judge's outbound requests are always rejected, independent of that flag.
-    Applied to caller payloads and to registered scorers fetched from the store, since rows
-    written before these checks existed can carry the same fields.
+    source code, which can never run, are rejected too. Third-party scorer kwargs and judge
+    inference params that would steer the judge's outbound requests are always rejected,
+    independent of that flag. Applied to caller payloads and to registered scorers fetched from
+    the store, since rows written before these checks existed can carry the same fields.
     """
     try:
         serialized_data = json.loads(serialized_scorer)
@@ -6488,6 +7082,7 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
             custom_scorer_without_source_error_message(name)
         )
     _validate_third_party_scorer_data(serialized_data)
+    _validate_judge_inference_params(serialized_data)
 
 
 @catch_mlflow_exception
@@ -6544,40 +7139,84 @@ def _search_active_experiment_ids(store):
     return experiment_ids
 
 
-@catch_mlflow_exception
-@_disable_if_artifacts_only
-def _list_scorers():
-    request_message = _get_request_message(
+def _get_list_scorers_request():
+    message = _get_request_message(
         ListScorers(),
         schema={
             "experiment_id": [_assert_string],
             "experiment_ids": [_assert_array, _assert_item_type_string],
         },
     )
-    response_message = ListScorers.Response()
-    store = _get_tracking_store()
-    experiment_ids_field = request_message.DESCRIPTOR.fields_by_name["experiment_ids"]
-    has_experiment_ids = _raw_request_has_field(experiment_ids_field)
-    if request_message.experiment_id and has_experiment_ids:
+    field = message.DESCRIPTOR.fields_by_name["experiment_ids"]
+    if message.experiment_id and _raw_request_has_field(field):
         raise MlflowException(
             "Cannot specify both 'experiment_id' and 'experiment_ids'. Use "
             "'experiment_ids' to scope the query to multiple experiments, or "
             "'experiment_id' to scope it to a single experiment.",
             error_code=INVALID_PARAMETER_VALUE,
         )
+    return message
+
+
+def _get_scorer_list_scope():
+    """Read the private ListScorers auth handoff, not an HTTP selector.
+
+    To opt in, auth plugins set ``app.config[SCORER_LIST_SCOPE_REQUIRED]`` and
+    write ``SCOPED_SCORER_LIST`` on the Flask request (not ``g``) before every
+    accepted dispatch, including HEAD and administrator requests. Explicit
+    ``None`` means unrestricted; an empty ``ScorerListScope`` denies all rows.
+    Missing required state and invalid types are configuration errors. Plugins
+    that do not opt in must enforce their own listing restrictions.
+    """
+    missing = object()
+    scope = getattr(request, SCOPED_SCORER_LIST, missing)
+    if scope is missing:
+        if not current_app.config.get(SCORER_LIST_SCOPE_REQUIRED, False):
+            return None
+        raise MlflowException(
+            "Missing required internal scorer-list authorization scope", INTERNAL_ERROR
+        )
+    if scope is not None and not isinstance(scope, ScorerListScope):
+        raise MlflowException("Invalid internal scorer-list authorization scope", INTERNAL_ERROR)
+    return scope
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _list_scorers():
+    request_message = _get_list_scorers_request()
+    scope = _get_scorer_list_scope()
+    response_message = ListScorers.Response()
+    store = _get_tracking_store()
+    kwargs = {} if scope is None else {"scorer_scope": scope}
+    field = request_message.DESCRIPTOR.fields_by_name["experiment_ids"]
+    has_experiment_ids = _raw_request_has_field(field)
     if has_experiment_ids:
         requested_experiment_ids = list(dict.fromkeys(request_message.experiment_ids))
         for eid in requested_experiment_ids:
             _validate_experiment_id(eid)
         valid_experiment_ids = store.filter_active_experiment_ids(requested_experiment_ids)
-        scorers = store.list_scorers_across_experiments(valid_experiment_ids)
+        if not getattr(store, "supports_scorer_list_scope", False):
+            reject_unsupported_scorer_scope(scope)
+        scorers = store.list_scorers_across_experiments(valid_experiment_ids, **kwargs)
     elif request_message.experiment_id:
-        scorers = store.list_scorers(request_message.experiment_id)
+        # Singular store dispatch preserves its original experiment/resource validation.
+        if not getattr(store, "supports_scorer_list_scope", False):
+            reject_unsupported_scorer_scope(scope)
+        scorers = store.list_scorers(request_message.experiment_id, **kwargs)
     else:
         # Cross-experiment listing: walk the active workspace's experiments
         # via the workspace-aware ``search_experiments`` pagination, then
         # batch the scorer fetch through ``list_scorers_across_experiments``.
-        scorers = store.list_scorers_across_experiments(_search_active_experiment_ids(store))
+        if not getattr(store, "supports_scorer_list_scope", False):
+            reject_unsupported_scorer_scope(scope)
+        if scope is not None and scope.experiment_ids is not None:
+            candidate_ids = scope.experiment_ids | {e for e, _ in scope.scorer_pairs}
+            valid_ids = store._filter_valid_scorer_experiment_ids(candidate_ids)
+            experiment_ids = store.filter_active_experiment_ids(valid_ids)
+        else:
+            experiment_ids = _search_active_experiment_ids(store)
+        scorers = store.list_scorers_across_experiments(experiment_ids, **kwargs)
     response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
     response = Response(mimetype="application/json")
     response.set_data(message_to_json(response_message))
@@ -7399,6 +8038,9 @@ def _create_budget_policy():
             f"{request_message.duration.value}",
             error_code=INVALID_PARAMETER_VALUE,
         )
+    _assert_trackable_budget_duration(
+        BudgetDuration(unit=duration_unit, value=request_message.duration.value)
+    )
     target_scope = BudgetTargetScope.from_proto(request_message.target_scope)
     if target_scope is None:
         raise MlflowException(
@@ -7484,6 +8126,7 @@ def _update_budget_policy():
                 error_code=INVALID_PARAMETER_VALUE,
             )
         duration = BudgetDuration(unit=duration_unit, value=request_message.duration.value)
+        _assert_trackable_budget_duration(duration)
     target_scope = None
     if request_message.HasField("target_scope"):
         target_scope = BudgetTargetScope.from_proto(request_message.target_scope)
@@ -7590,6 +8233,17 @@ def _get_request_workspace_for_budget_windows():
         )
 
     return workspace
+
+
+def _assert_trackable_budget_duration(duration: BudgetDuration) -> None:
+    # The tracker computes the window of every policy on each refresh, so a window that can't be
+    # computed would stop budget tracking for all policies, not only for this one.
+    if not is_trackable_duration(duration):
+        raise MlflowException(
+            message=f"duration is too long: a window of {duration.value} "
+            f"{duration.unit.value.lower()} would end after the year 9999",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
 
 
 @catch_mlflow_exception
@@ -7827,6 +8481,7 @@ def build_server_info_payload() -> dict[str, Any]:
         )
         skill_content_limits = {}
 
+    trace_search_regex_supported = False
     if os.environ.get(ARTIFACTS_ONLY_ENV_VAR):
         store_type = None
         trace_archival_enabled = False
@@ -7851,6 +8506,7 @@ def build_server_info_payload() -> dict[str, Any]:
             store_type = "FileStore"
         elif isinstance(store, SqlAlchemyStore):
             store_type = "SqlStore"
+            trace_search_regex_supported = store.db_type != MSSQL
         else:
             store_type = None
 
@@ -7894,6 +8550,7 @@ def build_server_info_payload() -> dict[str, Any]:
 
     return {
         SERVER_INFO_STORE_TYPE: store_type,
+        SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED: trace_search_regex_supported,
         SERVER_INFO_WORKSPACES_ENABLED: MLFLOW_ENABLE_WORKSPACES.get(),
         SERVER_INFO_TRACE_ARCHIVAL_ENABLED: trace_archival_enabled,
         SERVER_INFO_MULTIPART_UPLOADS_ENABLED: multipart_uploads_enabled,
@@ -8485,7 +9142,27 @@ def _upsert_dataset_records_handler(dataset_id):
         },
     )
 
-    records = json.loads(request_message.records)
+    try:
+        records = json.loads(request_message.records)
+    # JSONDecodeError subclasses ValueError, which also covers integers over Python's digit
+    # limit; RecursionError covers deeply nested input.
+    except (ValueError, RecursionError) as e:
+        raise MlflowException(
+            f"The 'records' parameter must be valid JSON: {e}",
+            error_code=INVALID_PARAMETER_VALUE,
+        ) from e
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise MlflowException(
+            "The 'records' parameter must be a JSON list of record objects.",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+    if len(records) > MAX_DATASET_RECORDS_PER_UPSERT:
+        raise MlflowException(
+            f"A single upsert request may contain at most {MAX_DATASET_RECORDS_PER_UPSERT} "
+            f"records, but {len(records)} were provided. Upgrade the MLflow client, which "
+            "splits large upserts automatically, or split the records into smaller batches.",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
 
     result = _get_tracking_store().upsert_dataset_records(
         dataset_id=dataset_id,
@@ -8551,6 +9228,8 @@ def _remove_dataset_from_experiments_handler(dataset_id):
     return _wrap_response(response_message)
 
 
+@catch_mlflow_exception
+@_disable_if_artifacts_only
 def _get_dataset_records_handler(dataset_id):
     request_message = _get_request_message(
         GetDatasetRecords(),
@@ -8559,6 +9238,7 @@ def _get_dataset_records_handler(dataset_id):
             "page_token": [_assert_string],
         },
     )
+    _validate_max_results_within_threshold(request_message.max_results)
 
     max_results = request_message.max_results or 1000
     page_token = request_message.page_token or None
@@ -9131,6 +9811,9 @@ HANDLERS = {
     CreateIssue: _create_issue,
     UpdateIssue: _update_issue,
     GetIssue: _get_issue,
+    DetectIssues: _detect_issues,
+    GetIssueDetectionRun: _get_issue_detection_run,
+    CancelIssueDetectionRun: _cancel_issue_detection_run,
     SearchIssues: _search_issues,
     # Label Schema APIs
     CreateLabelSchema: _create_label_schema,

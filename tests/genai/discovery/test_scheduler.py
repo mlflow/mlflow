@@ -30,6 +30,7 @@ from mlflow.genai.discovery.schedule import (
 )
 from mlflow.genai.discovery.scheduler import (
     MAX_EXPERIMENTS_PER_PASS,
+    _provider_credentials,
     run_issue_detection_scheduler,
 )
 from mlflow.server import (
@@ -44,6 +45,8 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
+    MLFLOW_ISSUE_DETECTION_TRIGGER,
+    MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -119,17 +122,31 @@ def test_the_first_pass_anchors_a_new_schedule_without_running_it(store, dispatc
     assert state.last_fire_time_ms == ONE_PM_MS
 
 
-def _detection_run(store, experiment_id: str, start_time_ms: int):
-    return store.create_run(
-        experiment_id,
-        "someone",
-        start_time_ms,
-        [RunTag(MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_ISSUE_DETECTION)],
-        "detection",
+def _detection_run(store, experiment_id: str, start_time_ms: int, *, scheduled: bool = True):
+    tags = [RunTag(MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_ISSUE_DETECTION)]
+    if scheduled:
+        tags.append(RunTag(MLFLOW_ISSUE_DETECTION_TRIGGER, MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE))
+    return store.create_run(experiment_id, "someone", start_time_ms, tags, "detection")
+
+
+def test_an_occurrence_due_during_an_ad_hoc_run_is_dispatched(store, dispatch):
+    # Ad-hoc runs, from the Issues tab or DetectIssues, run alongside a scheduled one, as on
+    # Databricks, and don't move the watermark, so the occurrence has no reason to wait.
+    experiment_id = _experiment_with(
+        store,
+        "ad-hoc-overlap",
+        **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY)),
     )
+    dispatch(ONE_PM_MS)
+    due_ms = ONE_PM_MS + HOUR_MS
+    _detection_run(store, experiment_id, due_ms - 60_000, scheduled=False)
+    _detection_run(store, experiment_id, due_ms - 30_000, scheduled=False)
+
+    assert dispatch(due_ms).call_count == 1
+    assert _state(store, experiment_id).last_fire_time_ms == due_ms
 
 
-def test_an_occurrence_due_while_detection_is_running_is_left_unclaimed(store, dispatch):
+def test_an_occurrence_due_while_a_scheduled_run_is_going_is_left_unclaimed(store, dispatch):
     experiment_id = _experiment_with(
         store, "overlapping", **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY))
     )
@@ -740,7 +757,7 @@ def test_the_secret_the_schedule_names_is_handed_to_the_job(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
-    assert submit_job.call_args.kwargs["extra_envs"] == {"OPENAI_API_KEY": "sk-chosen"}
+    assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-chosen"
 
 
 def test_another_users_key_is_never_substituted(store, dispatch):
@@ -767,7 +784,7 @@ def test_another_users_key_is_never_substituted(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
-    assert submit_job.call_args.kwargs["extra_envs"] == {"OPENAI_API_KEY": "sk-mine"}
+    assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-mine"
 
 
 def test_a_schedule_naming_a_deleted_secret_fails_rather_than_substituting(store, dispatch):
@@ -811,6 +828,23 @@ def test_a_schedule_with_no_named_secret_leaves_the_run_on_the_server_environmen
     dispatch(ONE_PM_MS)
 
     assert dispatch(ONE_PM_MS + DAY_MS).call_args.kwargs["extra_envs"] == {}
+
+
+def test_only_a_direct_selection_has_its_secret_decrypted(store):
+    secret = store.create_gateway_secret(
+        secret_name="openai-key", secret_value={"api_key": "sk-chosen"}, provider="openai"
+    )
+
+    direct = ScheduleModel(provider="openai", model="gpt-5.6-sol", secret_id=secret.secret_id)
+    assert _provider_credentials(store, direct)["OPENAI_API_KEY"] == "sk-chosen"
+
+    # An endpoint carries its own credential, so a secret id alongside it is ignored.
+    endpoint = ScheduleModel(endpoint_name="prod-gateway", secret_id=secret.secret_id)
+    with mock.patch.object(store, "_get_decrypted_secret") as decrypt:
+        assert _provider_credentials(store, endpoint) == {}
+    decrypt.assert_not_called()
+
+    assert _provider_credentials(store, None) == {}
 
 
 def test_a_key_stored_for_another_provider_is_not_used(store, dispatch):

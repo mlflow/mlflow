@@ -302,8 +302,11 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         self._run_span_mapping = {}
         self._run_audio_format = {}
 
-    def _assign_span_name(self, serialized: dict[str, Any], default_name="unknown") -> str:
-        return serialized.get("name", serialized.get("id", [default_name])[-1])
+    def _assign_span_name(self, serialized: dict[str, Any] | None, default_name="unknown") -> str:
+        # LangGraph passes `serialized=None` for some runnables (e.g. a lambda used as a
+        # conditional edge path in async execution), and `name` may be present but `None`.
+        serialized = serialized or {}
+        return serialized.get("name") or (serialized.get("id") or [default_name])[-1]
 
     def on_chat_model_start(
         self,

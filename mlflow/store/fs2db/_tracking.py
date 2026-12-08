@@ -39,7 +39,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from mlflow.entities import RunStatus
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
+from mlflow.exceptions import MlflowException
 from mlflow.store.fs2db._utils import (
     MigrationStats,
     for_each_experiment,
@@ -81,6 +83,7 @@ from mlflow.tracing.constant import (
     TraceMetadataKey,
     TraceTagKey,
 )
+from mlflow.utils.proto_json_utils import proto_timestamp_to_milliseconds
 
 _logger = logging.getLogger(__name__)
 
@@ -577,6 +580,25 @@ def _migrate_assessments_for_experiment(
             )
 
 
+def _parse_assessment_timestamp_ms(
+    meta: dict[str, Any], key: str, assessment_id: str, default: int
+) -> int:
+    if not meta.get(key):
+        return default
+    try:
+        return proto_timestamp_to_milliseconds(meta[key])
+    except ValueError as e:
+        _logger.warning(
+            "Invalid %s %r for assessment %s, using %d: %s",
+            key,
+            meta[key],
+            assessment_id,
+            default,
+            e,
+        )
+        return default
+
+
 def _migrate_one_assessment(
     session: Session,
     meta: dict[str, Any],
@@ -597,7 +619,11 @@ def _migrate_one_assessment(
         error_json = json.dumps(error_data) if error_data else None
     elif expectation_data is not None:
         assessment_type = "expectation"
-        value = expectation_data.get("value")
+        try:
+            value = ExpectationValue.from_dictionary(expectation_data).value
+        except (MlflowException, KeyError, TypeError, ValueError) as e:
+            _logger.warning("Skipping malformed expectation %s: %s", assessment_id, e)
+            return
         value_json = json.dumps(value)
         error_json = None
     else:
@@ -607,8 +633,10 @@ def _migrate_one_assessment(
     source_type = source.get("source_type", "CODE")
     source_id = source.get("source_id")
 
-    create_time = meta.get("create_time_ms", 0)
-    last_update_time = meta.get("last_update_time_ms", create_time)
+    create_time = _parse_assessment_timestamp_ms(meta, "create_time", assessment_id, 0)
+    last_update_time = _parse_assessment_timestamp_ms(
+        meta, "last_update_time", assessment_id, create_time
+    )
 
     assessment_metadata = meta.get("metadata")
     metadata_json = json.dumps(assessment_metadata) if assessment_metadata else None

@@ -9,6 +9,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE,
     MLFLOW_SERVER_X_FRAME_OPTIONS,
 )
+from mlflow.server.asgi_utils import get_route_path
 from mlflow.server.security_utils import (
     CORS_BLOCKED_MSG,
     INVALID_HOST_MSG,
@@ -110,7 +111,7 @@ class CORSBlockingMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        if not is_api_endpoint(scope["path"]):
+        if not is_api_endpoint(get_route_path(scope)):
             return await self.app(scope, receive, send)
 
         method = scope["method"]
