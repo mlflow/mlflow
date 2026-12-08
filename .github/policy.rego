@@ -335,6 +335,18 @@ deny_scheduled_workflow_without_repo_check contains msg if {
 	msg := "Scheduled workflows must have at least one job with github.repository == 'mlflow/mlflow' in its 'if' condition"
 }
 
+deny_schedule_without_timezone contains msg if {
+	some entry in input["true"].schedule
+	object.get(entry, "timezone", "") != "Asia/Tokyo"
+	msg := sprintf(
+		concat("", [
+			"Schedule '%s' must set 'timezone: \"Asia/Tokyo\"' so every cron in this repo ",
+			"reads in the same timezone. Without it GitHub interprets the cron as UTC.",
+		]),
+		[entry.cron],
+	)
+}
+
 deny_push_without_branches contains msg if {
 	"push" in object.keys(input["true"])
 	not is_object(input["true"].push)

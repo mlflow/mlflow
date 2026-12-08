@@ -4,6 +4,7 @@ on:
   schedule:
     # Run every 3 hours to check for new maintainer comments
     - cron: "0 */3 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch: # Allow manual triggering
   pull_request:
     paths:

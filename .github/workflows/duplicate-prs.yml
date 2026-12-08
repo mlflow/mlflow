@@ -2,7 +2,8 @@ name: Duplicate PRs
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    - cron: "0 9 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
 
 concurrency:

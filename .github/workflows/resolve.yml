@@ -156,17 +156,15 @@ jobs:
               path: /tmp/resolve-context
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
-      - name: Install agent tools
-        working-directory: trusted
-        run: |
-          .claude/scripts/install-claude.sh
-          .claude/scripts/install-agent-browser.sh
-      - name: Install FFmpeg
-        working-directory: trusted
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          .claude/scripts/install-ffmpeg.sh
+      - parallel:
+          - run: |
+              trusted/.claude/scripts/install-claude.sh
+          - run: |
+              trusted/.claude/scripts/install-agent-browser.sh
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
+              trusted/.claude/scripts/install-ffmpeg.sh
       - id: gateway
         uses: ./trusted/.github/actions/setup-gateway
         with:
@@ -185,7 +183,7 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
-            GATEWAY_URL="$GATEWAY_URL" node .claude/sandbox/gateway-proxy.mjs \
+            node .claude/sandbox/gateway-proxy.mjs \
             > "/tmp/resolve-gateway-proxy.log" 2>&1 &
           printf '%s\n' "$!" > "/tmp/resolve-gateway-proxy.pid"
           unset GATEWAY_TOKEN placeholder_token
@@ -215,7 +213,6 @@ jobs:
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
-            DATABRICKS_HOST="$DATABRICKS_HOST" TRACE_LOCATION="$TRACE_LOCATION" \
             node .claude/sandbox/otel-proxy.mjs \
             > "/tmp/resolve-telemetry-proxy.log" 2>&1 &
           proxy_pid=$!

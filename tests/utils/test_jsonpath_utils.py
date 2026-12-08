@@ -148,6 +148,28 @@ def test_filter_json_by_fields_nested_arrays():
     assert filtered == expected
 
 
+def test_filter_json_by_fields_wildcard_preserves_dotted_keys():
+    data = {
+        "info": {"tags": {"mlflow.traceName": "t", "mlflow.user": "u", "plain": "p"}},
+        "data": {
+            "spans": [
+                {"name": "root", "attributes": {"mlflow.spanType": "CHAIN", "other": 1}},
+            ]
+        },
+    }
+    filtered = filter_json_by_fields(data, ["info.tags.*", "data.spans.*.attributes.*"])
+    assert filtered == {
+        "info": {"tags": {"mlflow.traceName": "t", "mlflow.user": "u", "plain": "p"}},
+        "data": {"spans": [{"attributes": {"mlflow.spanType": "CHAIN", "other": 1}}]},
+    }
+
+
+def test_filter_json_by_fields_wildcard_after_backticked_key():
+    data = {"info": {"tags": {"a.b": {"c.d": 1, "e": 2}}}}
+    filtered = filter_json_by_fields(data, ["info.tags.`a.b`.*"])
+    assert filtered == {"info": {"tags": {"a.b": {"c.d": 1, "e": 2}}}}
+
+
 def test_filter_json_by_fields_missing_paths():
     data = {"info": {"trace_id": "tr-123"}}
     filtered = filter_json_by_fields(data, ["info.nonexistent", "missing.path"])
