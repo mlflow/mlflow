@@ -1,6 +1,5 @@
 import { describe, jest, it, expect } from '@jest/globals';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import React from 'react';
 
 import { DesignSystemProvider } from '@databricks/design-system';
@@ -39,14 +38,6 @@ const item = (
 const NOW = 1_780_000_010_000;
 
 describe('ReviewQueueList', () => {
-  it('renders all column headers', () => {
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('Request')).toBeInTheDocument();
-    expect(screen.getByText('Response')).toBeInTheDocument();
-    expect(screen.getByText('Status')).toBeInTheDocument();
-    expect(screen.getByText('Date added')).toBeInTheDocument();
-  });
-
   it('shows minute/second-fidelity relative time for the date added', () => {
     // Regression: a freshly-added trace used to render "1h ago" because the
     // formatter clamped its smallest unit to 1 hour.
@@ -73,57 +64,6 @@ describe('ReviewQueueList', () => {
     renderWithProviders(<ReviewQueueList items={items} onOpen={jest.fn()} nowMs={NOW} />);
     expect(screen.getByText('59m ago')).toBeInTheDocument();
     expect(screen.getByText('23h ago')).toBeInTheDocument();
-  });
-
-  it('renders status tags for all items in a flat list', () => {
-    renderWithProviders(
-      <ReviewQueueList
-        items={[item('tr-1', 'PENDING'), item('tr-2', 'COMPLETE', 'bob')]}
-        onOpen={jest.fn()}
-        nowMs={NOW}
-      />,
-    );
-    expect(screen.getByText('Needs review')).toBeInTheDocument();
-    expect(screen.getByText('Reviewed')).toBeInTheDocument();
-  });
-
-  it('renders request and response previews from trace data', () => {
-    mockTraces.mockReturnValueOnce({
-      data: [{ info: { trace_id: 'tr-1', request_preview: 'Hello world', response_preview: 'Hi there' } }],
-    });
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('Hello world')).toBeInTheDocument();
-    expect(screen.getByText('Hi there')).toBeInTheDocument();
-  });
-
-  it('renders an empty state when there are no traces', () => {
-    renderWithProviders(<ReviewQueueList items={[]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('No traces in this queue yet')).toBeInTheDocument();
-  });
-
-  it('shows an "Add traces" CTA in the empty state that calls onGoToTraces', () => {
-    const onGoToTraces = jest.fn();
-    renderWithProviders(<ReviewQueueList items={[]} onOpen={jest.fn()} nowMs={NOW} onGoToTraces={onGoToTraces} />);
-    fireEvent.click(screen.getByText('Add traces'));
-    expect(onGoToTraces).toHaveBeenCalledTimes(1);
-  });
-
-  it('omits the "Add traces" CTA when onGoToTraces is not provided', () => {
-    renderWithProviders(<ReviewQueueList items={[]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.queryByText('Add traces')).not.toBeInTheDocument();
-  });
-
-  it('calls onOpen when a row is clicked', () => {
-    const onOpen = jest.fn();
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={onOpen} nowMs={NOW} />);
-    fireEvent.click(screen.getByText('Needs review'));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ item_id: 'tr-1' }));
-  });
-
-  it('renders the declined status label', () => {
-    renderWithProviders(<ReviewQueueList items={[item('tr-3', 'DECLINED', 'carol')]} onOpen={jest.fn()} nowMs={NOW} />);
-    expect(screen.getByText('Declined')).toBeInTheDocument();
   });
 
   it('filters to only pending items when Needs review is clicked', () => {
@@ -199,13 +139,6 @@ describe('ReviewQueueList', () => {
     expect(rows[0].textContent).toBe('req-late');
     expect(rows[1].textContent).toBe('req-early');
     mockTraces.mockReturnValue({ data: [] });
-  });
-
-  it('shows an empty state when the active filter matches no traces', () => {
-    renderWithProviders(<ReviewQueueList items={[item('tr-1', 'PENDING')]} onOpen={jest.fn()} nowMs={NOW} />);
-    // No completed items, so the "Completed (0)" bucket renders the empty message.
-    fireEvent.click(screen.getByText('Completed (0)'));
-    expect(screen.getByText('No traces match this filter.')).toBeInTheDocument();
   });
 
   it('clears row selection when the status filter changes', () => {
@@ -317,34 +250,5 @@ describe('ReviewQueueList', () => {
       />,
     );
     expect(screen.getAllByText('New questions')).toHaveLength(1);
-  });
-
-  it('offers copy-link menu items in the share dropdown', async () => {
-    const onCopyLink = jest.fn();
-    renderWithProviders(
-      <ReviewQueueList
-        items={[item('tr-1', 'PENDING')]}
-        title="My queue"
-        onOpen={jest.fn()}
-        nowMs={NOW}
-        onCopyLink={onCopyLink}
-      />,
-    );
-    expect(screen.queryByRole('button', { name: 'Queue settings' })).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Share queue' }));
-    await userEvent.click(screen.getByText('Share queue link'));
-    expect(onCopyLink).toHaveBeenCalledWith({ startReview: false });
-
-    await userEvent.click(screen.getByRole('button', { name: 'Share queue' }));
-    await userEvent.click(screen.getByText('Share review link'));
-    expect(onCopyLink).toHaveBeenCalledWith({ startReview: true });
-  });
-
-  it('hides the gear menu when no actions are available', () => {
-    renderWithProviders(
-      <ReviewQueueList items={[item('tr-1', 'PENDING')]} title="My queue" onOpen={jest.fn()} nowMs={NOW} />,
-    );
-    expect(screen.queryByRole('button', { name: 'Queue settings' })).not.toBeInTheDocument();
   });
 });

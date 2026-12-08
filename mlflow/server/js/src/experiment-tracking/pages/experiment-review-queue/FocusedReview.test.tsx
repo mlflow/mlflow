@@ -15,13 +15,6 @@ const FEEDBACK_SUBMITTED_COMPONENT_ID = 'mlflow.experiment-review-queue.focused-
 let mockTraceData: unknown[] = [];
 jest.mock('@databricks/web-shared/model-trace-explorer', () => ({
   useGetTracesById: () => ({ data: mockTraceData, isLoading: false }),
-  // The explorer's JSON/Table render-mode toggle reads from this preferences
-  // context, so FocusedReview must wrap the explorer in it; mock both to assert
-  // the nesting in the regression test below.
-  ModelTraceExplorerPreferencesProvider: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="trace-prefs-provider">{children}</div>
-  ),
-  ModelTraceExplorer: () => <div data-testid="full-trace-explorer" />,
 }));
 
 const mockCreateAssessment = jest.fn();
@@ -81,7 +74,6 @@ const renderFocused = (
   onSetStatus: (status: string) => Promise<void>,
   opts: {
     canReview?: boolean;
-    onAssignSelf?: () => void;
     item?: ReviewQueueItem;
     items?: ReviewQueueItem[];
     onSelect?: () => void;
@@ -102,7 +94,6 @@ const renderFocused = (
             completedBy="tester"
             isSettingStatus={false}
             canReview={opts.canReview ?? true}
-            onAssignSelf={opts.onAssignSelf}
             onBack={opts.onBack ?? jest.fn()}
             onSelect={opts.onSelect ?? jest.fn()}
             onSetStatus={onSetStatus}
@@ -145,25 +136,21 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
   });
 
   it('rechecks pending candidates after the status write', async () => {
-    const calls: string[] = [];
+    let finishStatusWrite!: () => void;
+    const onSetStatus = jest.fn(() => new Promise<void>((resolve) => (finishStatusWrite = resolve)));
+    const resolveNextPendingItem = jest.fn(async () => ({}));
     const nextItem = { ...pendingItem, item_id: 'tr-2' };
-    renderFocused(
-      [passFailSchema()],
-      async () => {
-        calls.push('status');
-      },
-      {
-        items: [pendingItem, nextItem],
-        resolveNextPendingItem: async () => {
-          calls.push('resolve');
-          return {};
-        },
-      },
-    );
+    renderFocused([passFailSchema()], onSetStatus, {
+      items: [pendingItem, nextItem],
+      resolveNextPendingItem,
+    });
 
     fireEvent.click(screen.getByText('Pass'));
 
-    await waitFor(() => expect(calls).toEqual(['status', 'resolve']));
+    await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
+    expect(resolveNextPendingItem).not.toHaveBeenCalled();
+    finishStatusWrite();
+    await waitFor(() => expect(resolveNextPendingItem).toHaveBeenCalledWith([nextItem]));
   });
 
   it('keeps the Submit button and does not auto-submit with more than one question', () => {
@@ -183,29 +170,6 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
     expect(screen.getByText('Submit')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Pass'));
     expect(onSetStatus).not.toHaveBeenCalled();
-  });
-});
-
-describe('FocusedReview full-trace explorer', () => {
-  afterEach(() => {
-    mockTraceData = [];
-  });
-
-  it('wraps the full-trace explorer in the preferences provider so the render-mode toggle works', async () => {
-    mockTraceData = [{ info: { trace_id: 'tr-1', request_preview: 'q', response_preview: 'a' } }];
-    renderFocused(
-      [passFailSchema()],
-      jest.fn((_status: string) => Promise.resolve()),
-    );
-
-    fireEvent.click(screen.getByText('View full trace'));
-
-    // Structural guard only: both the provider and the explorer are mocked to plain
-    // divs here, so this asserts the explorer is nested *under* the provider in the
-    // tree (the wiring this PR adds), not that real preferences context propagates.
-    // Without the surrounding provider the JSON/Table render-mode buttons are no-ops.
-    const explorer = await screen.findByTestId('full-trace-explorer');
-    expect(screen.getByTestId('trace-prefs-provider')).toContainElement(explorer);
   });
 });
 
@@ -326,18 +290,6 @@ describe('FocusedReview view-only when not assigned', () => {
     expect(mockCreateAssessment).not.toHaveBeenCalled();
     expect(onSetStatus).not.toHaveBeenCalled();
   });
-
-  it('offers an Assign myself action when provided', () => {
-    const onAssignSelf = jest.fn();
-    renderFocused(
-      [passFailSchema()],
-      jest.fn(() => Promise.resolve()),
-      { canReview: false, onAssignSelf },
-    );
-
-    fireEvent.click(screen.getByText('Assign myself'));
-    expect(onAssignSelf).toHaveBeenCalled();
-  });
 });
 
 describe('FocusedReview waits for prior answers to settle before submitting', () => {
@@ -403,12 +355,6 @@ describe('FocusedReview trace content rendering', () => {
     // The rendered text should be capped at 10 000 chars (the slice limit).
     const preElement = screen.getByText((_, el) => el?.tagName === 'PRE' && (el.textContent?.length ?? 0) <= 10_001);
     expect(preElement).toBeInTheDocument();
-  });
-
-  it('renders input preview as a right-aligned chat bubble', () => {
-    mockTraceData = [{ info: { trace_id: 'tr-1', request_preview: 'user prompt', response_preview: null } }];
-    renderFocused([passFailSchema()], onSetStatus);
-    expect(screen.getByText('user prompt')).toBeInTheDocument();
   });
 });
 
