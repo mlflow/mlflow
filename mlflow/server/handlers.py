@@ -5957,8 +5957,9 @@ def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[s
 
     An unsupported provider is refused here as an invalid request, as it is for a run on the
     server's own key, and without decrypting the secret. ``_fetch_provider_credentials`` itself
-    refuses a secret that is missing its credential. An empty result is valid: a Bedrock secret
-    that uses the server's own AWS identity adds nothing to the job's environment.
+    refuses a secret saved for another provider and one that is missing its credential. An empty
+    result is valid: a Bedrock secret that uses the server's own AWS identity adds nothing to the
+    job's environment.
     """
     from mlflow.genai.discovery.job import _fetch_provider_credentials
 
@@ -6002,9 +6003,21 @@ def _saved_detection_model(experiment) -> ScheduleModel | None:
     return schedule.model if schedule is not None else None
 
 
+def _parse_detection_model(model: str) -> tuple[str, str]:
+    """
+    The provider and model name of a DetectIssues ``model``.
+
+    The provider is lowercased and whitespace around either part is dropped, so the run's tag and
+    its job see the same URI however the caller typed it, and every check of the provider reads
+    the same one.
+    """
+    provider, model_name = _parse_llm_model_uri(model.strip())
+    return provider.strip().lower(), model_name.strip()
+
+
 def _resolve_issue_detection_model(
     store, experiment, model: str | None, secret_id: str | None = None
-) -> tuple[str, dict[str, str] | None]:
+) -> tuple[str, dict[str, str | None] | None]:
     """
     The model URI a DetectIssues run analyzes with, and the credentials its job needs.
 
@@ -6016,15 +6029,14 @@ def _resolve_issue_detection_model(
     on that secret too, and the run uses the schedule model it checked.
     """
     if model:
-        provider, model_name = _parse_llm_model_uri(model)
-        provider = provider.lower()
+        provider, model_name = _parse_detection_model(model)
         credentials = None
         if secret_id:
             credentials = _stored_provider_credentials(store, provider, secret_id)
         elif provider != "gateway":
             _require_server_provider_credentials(provider)
-        # Rebuilt with the provider lowercased, as `issues/invoke` does, so the run's tag and its
-        # job see the same URI however the caller cased it.
+        # Rebuilt from its parsed parts, as `issues/invoke` does, so the run's tag and its job see
+        # the same URI however the caller typed it.
         return f"{provider}:/{model_name}", credentials
 
     saved = _saved_detection_model(experiment)
@@ -6126,9 +6138,10 @@ def _detect_issues():
         )
     secret_id = request_message.secret_id or None
     # Checked before any read, as the model's own parse is: a secret means nothing without a
-    # provider model to call, and a gateway endpoint carries its own credential.
+    # provider model to call, and a gateway endpoint carries its own credential. The provider is
+    # read as the run reads it, so the two can't disagree on what a gateway model is.
     if secret_id and (
-        not request_message.model or request_message.model.lower().startswith("gateway:/")
+        not request_message.model or _parse_detection_model(request_message.model)[0] == "gateway"
     ):
         raise MlflowException.invalid_parameter_value(
             "`secret_id` needs a `model` of the form '<provider>:/<model>'."

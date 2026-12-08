@@ -1,6 +1,7 @@
 import { jest, describe, beforeEach, expect, test } from '@jest/globals';
 import React from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
+import { BadRequestError, InternalServerError } from '@databricks/web-shared/errors';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { fetchAPI } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 import { useInvokeIssueDetection } from './useInvokeIssueDetection';
@@ -21,6 +22,29 @@ const givenStartedRun = (runId: string | undefined, tags: { key: string; value: 
         ? { issue_detection_run: runId ? { run_id: runId, status: 'running' } : undefined }
         : { run: { data: { tags } } },
     )) as unknown as typeof fetchAPI);
+};
+
+const DETECT_URL = 'ajax-api/3.0/mlflow/issues/detect';
+
+/** The idempotency token each DetectIssues request was sent with, in order. */
+const sentTokens = () =>
+  mockFetchAPI.mock.calls
+    .filter(([url]) => url === DETECT_URL)
+    .map(([, options]) => (options?.body as { idempotency_token: string }).idempotency_token);
+
+/** Fails the first DetectIssues request with `error`, then answers as `givenStartedRun('run-1')` does. */
+const givenFirstDetectFails = (error: Error) => {
+  let failed = false;
+  mockFetchAPI.mockImplementation(((url: string) => {
+    if (url !== DETECT_URL) {
+      return Promise.resolve({ run: { data: { tags: [] } } });
+    }
+    if (!failed) {
+      failed = true;
+      return Promise.reject(error);
+    }
+    return Promise.resolve({ issue_detection_run: { run_id: 'run-1', status: 'running' } });
+  }) as unknown as typeof fetchAPI);
 };
 
 describe('useInvokeIssueDetection', () => {
@@ -53,7 +77,13 @@ describe('useInvokeIssueDetection', () => {
     expect(response).toEqual({ job_id: 'job-1', run_id: 'run-1' });
     expect(mockFetchAPI).toHaveBeenNthCalledWith(1, 'ajax-api/3.0/mlflow/issues/detect', {
       method: 'POST',
-      body: { experiment_id: 'exp-1', trace_ids: ['tr-1', 'tr-2'], model: 'openai:/gpt-5', secret_id: 'secret-1' },
+      body: {
+        experiment_id: 'exp-1',
+        trace_ids: ['tr-1', 'tr-2'],
+        model: 'openai:/gpt-5',
+        secret_id: 'secret-1',
+        idempotency_token: expect.any(String),
+      },
     });
     expect(mockFetchAPI).toHaveBeenNthCalledWith(2, 'ajax-api/2.0/mlflow/runs/get?run_id=run-1');
   });
@@ -73,7 +103,13 @@ describe('useInvokeIssueDetection', () => {
 
     expect(mockFetchAPI.mock.calls[0][1]).toEqual({
       method: 'POST',
-      body: { experiment_id: 'exp-1', trace_ids: ['tr-1'], model: 'gateway:/my-endpoint', secret_id: undefined },
+      body: {
+        experiment_id: 'exp-1',
+        trace_ids: ['tr-1'],
+        model: 'gateway:/my-endpoint',
+        secret_id: undefined,
+        idempotency_token: expect.any(String),
+      },
     });
   });
 
@@ -111,6 +147,60 @@ describe('useInvokeIssueDetection', () => {
     expect(response).toEqual({ job_id: undefined, run_id: 'run-1' });
     expect(mockFetchAPI).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith([LATEST_ISSUE_DETECTION_QUERY_KEY]));
+  });
+
+  const request = { experimentId: 'exp-1', traceIds: ['tr-1'], provider: 'openai', model: 'gpt-5' };
+
+  test.each([
+    ['got no answer', new TypeError('Failed to fetch')],
+    ['got a server error', new InternalServerError({ status: 500 })],
+  ])(
+    'sending again a request that %s reuses its token, so the run it may have started is returned',
+    async (_, error) => {
+      givenFirstDetectFails(error);
+      const { result } = render();
+
+      await expect(result.current.mutateAsync(request)).rejects.toBe(error);
+      await expect(result.current.mutateAsync(request)).resolves.toEqual({ job_id: undefined, run_id: 'run-1' });
+
+      const [first, second] = sentTokens();
+      expect(first).toEqual(expect.any(String));
+      expect(first).not.toBe('');
+      expect(second).toBe(first);
+    },
+  );
+
+  test('a request the server refused does not keep its token, since it started nothing', async () => {
+    givenFirstDetectFails(new BadRequestError({ status: 400 }));
+    const { result } = render();
+
+    await expect(result.current.mutateAsync(request)).rejects.toThrow();
+    await result.current.mutateAsync(request);
+
+    const [first, second] = sentTokens();
+    expect(second).not.toBe(first);
+  });
+
+  test('a changed request gets its own token, even after one that got no answer', async () => {
+    givenFirstDetectFails(new TypeError('Failed to fetch'));
+    const { result } = render();
+
+    await expect(result.current.mutateAsync(request)).rejects.toThrow();
+    await result.current.mutateAsync({ ...request, traceIds: ['tr-1', 'tr-2'] });
+
+    const [first, second] = sentTokens();
+    expect(second).not.toBe(first);
+  });
+
+  test('each answered request gets a new token, so running again starts another run', async () => {
+    givenStartedRun('run-1');
+    const { result } = render();
+
+    await result.current.mutateAsync(request);
+    await result.current.mutateAsync(request);
+
+    const [first, second] = sentTokens();
+    expect(second).not.toBe(first);
   });
 
   test('fails when the server returns no run', async () => {

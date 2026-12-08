@@ -1,3 +1,6 @@
+import { useRef } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import { NetworkRequestError } from '@databricks/web-shared/errors';
 import { useMutation, useQueryClient } from '@databricks/web-shared/query-client';
 import { fetchAPI, getAjaxUrl } from '../../../../../../common/utils/FetchUtils';
 import { MLFLOW_ISSUE_DETECTION_JOB_ID_TAG } from '../../../../../constants';
@@ -26,27 +29,51 @@ interface GetRunResponse {
   run?: { data?: { tags?: { key: string; value: string }[] } };
 }
 
+/** Whether the server answered a request by refusing it, so the request started nothing. */
+const isRefusal = (error: unknown) =>
+  error instanceof NetworkRequestError && error.status !== undefined && error.status >= 400 && error.status < 500;
+
 /**
  * Starts a detection run through the public `DetectIssues` API.
  *
  * The run uses the categories and instructions saved on the experiment, which the server reads
  * itself. Its job ID, which the run's progress and cancellation are tracked by, is read back from
  * the run's tags: the server records it there before it responds. Reading it is best effort.
+ *
+ * A request that got no answer, or a server error, may still have started its run. Sending the
+ * same request again reuses its `idempotency_token`, so the server returns that run instead of
+ * starting a second one.
  */
 export const useInvokeIssueDetection = () => {
   const queryClient = useQueryClient();
+  // The last request whose outcome is unknown, and the token it was sent with.
+  const unanswered = useRef<{ request: string; token: string }>();
   return useMutation<InvokeIssueDetectionResponse, Error, InvokeIssueDetectionParams>({
     mutationFn: async (params) => {
       const model = params.endpoint_name ? `gateway:/${params.endpoint_name}` : `${params.provider}:/${params.model}`;
-      const response = (await fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/issues/detect'), {
-        method: 'POST',
-        body: {
-          experiment_id: params.experimentId,
-          trace_ids: params.traceIds,
-          model,
-          secret_id: params.endpoint_name ? undefined : params.secret_id,
-        },
-      })) as DetectIssuesResponse;
+      const body = {
+        experiment_id: params.experimentId,
+        trace_ids: params.traceIds,
+        model,
+        secret_id: params.endpoint_name ? undefined : params.secret_id,
+      };
+      const request = JSON.stringify(body);
+      // Only the same request reuses the token: a changed one must start its own run.
+      const token = unanswered.current?.request === request ? unanswered.current.token : uuidv4();
+      unanswered.current = { request, token };
+      let response: DetectIssuesResponse;
+      try {
+        response = (await fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/issues/detect'), {
+          method: 'POST',
+          body: { ...body, idempotency_token: token },
+        })) as DetectIssuesResponse;
+      } catch (error) {
+        if (isRefusal(error)) {
+          unanswered.current = undefined;
+        }
+        throw error;
+      }
+      unanswered.current = undefined;
       const runId = response.issue_detection_run?.run_id;
       if (!runId) {
         throw new Error('Issue detection started without returning its run.');

@@ -144,8 +144,16 @@ def _fetch_provider_credentials(
             "To use other providers, create an AI Gateway endpoint instead."
         )
 
+    secret_info = store.get_secret_info(secret_id=secret_id)
+    # A key saved for one provider is not sent to another provider's API. Checked before the
+    # secret is decrypted. A secret saved without a provider is taken for any.
+    if secret_info.provider and secret_info.provider.lower() != provider.lower():
+        raise MlflowException.invalid_parameter_value(
+            f"The stored secret is for provider '{secret_info.provider}', not '{provider}'. "
+            f"Use a secret saved for '{provider}'."
+        )
     secret_value = store._get_decrypted_secret(secret_id)
-    auth_config = store.get_secret_info(secret_id=secret_id).auth_config or {}
+    auth_config = secret_info.auth_config or {}
     secret_dict = secret_value | auth_config
     credentials: dict[str, str | None] = {}
     if isinstance(env_var_config, dict):
