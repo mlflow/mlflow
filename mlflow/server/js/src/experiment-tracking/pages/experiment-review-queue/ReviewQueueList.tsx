@@ -136,6 +136,35 @@ const COLUMNS: { key: ColumnKey; label: React.ReactNode; flex: number; sortable?
   },
 ];
 
+export interface ReviewSourceFilterProps {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}
+
+export const ReviewSourceFilter = ({ value, options, onChange }: ReviewSourceFilterProps) => (
+  <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <Button componentId={`${CID}.source-filter`}>
+        {options.find((option) => option.value === value)?.label ?? options[0]?.label}
+      </Button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content align="start">
+      {options.map((option) => (
+        <DropdownMenu.CheckboxItem
+          key={option.value}
+          componentId={`${CID}.source-filter.option`}
+          checked={option.value === value}
+          onCheckedChange={() => onChange(option.value)}
+        >
+          <DropdownMenu.ItemIndicator />
+          {option.label}
+        </DropdownMenu.CheckboxItem>
+      ))}
+    </DropdownMenu.Content>
+  </DropdownMenu.Root>
+);
+
 export const ReviewQueueList = ({
   items,
   title,
@@ -188,11 +217,7 @@ export const ReviewQueueList = ({
   /** Stable row key when the same trace appears in more than one source queue. */
   getItemKey?: (item: ReviewQueueItem) => string;
   getSourceLabel?: (item: ReviewQueueItem) => string | undefined;
-  sourceFilter?: {
-    value: string;
-    options: { value: string; label: string }[];
-    onChange: (value: string) => void;
-  };
+  sourceFilter?: ReviewSourceFilterProps;
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -416,29 +441,7 @@ export const ReviewQueueList = ({
               </Typography.Text>
             )}
           </div>
-          {sourceFilter && (
-            <DropdownMenu.Root modal={false}>
-              <DropdownMenu.Trigger asChild>
-                <Button componentId={`${CID}.source-filter`}>
-                  {sourceFilter.options.find((option) => option.value === sourceFilter.value)?.label ??
-                    sourceFilter.options[0]?.label}
-                </Button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Content align="start">
-                {sourceFilter.options.map((option) => (
-                  <DropdownMenu.CheckboxItem
-                    key={option.value}
-                    componentId={`${CID}.source-filter.option`}
-                    checked={option.value === sourceFilter.value}
-                    onCheckedChange={() => sourceFilter.onChange(option.value)}
-                  >
-                    <DropdownMenu.ItemIndicator />
-                    {option.label}
-                  </DropdownMenu.CheckboxItem>
-                ))}
-              </DropdownMenu.Content>
-            </DropdownMenu.Root>
-          )}
+          {sourceFilter && <ReviewSourceFilter {...sourceFilter} />}
           <div css={{ flex: 1 }} />
           {toDo.length > 0 && (
             <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>

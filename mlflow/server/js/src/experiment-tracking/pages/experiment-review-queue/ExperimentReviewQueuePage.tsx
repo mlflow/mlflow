@@ -20,7 +20,7 @@ import { FocusedReview } from './FocusedReview';
 import { ManageQuestionsModal } from './ManageQuestionsModal';
 import { QueueSettingsModal } from './QueueSettingsModal';
 import { ReviewQueueEmptyState } from './ReviewQueueEmptyState';
-import { ReviewQueueList } from './ReviewQueueList';
+import { ReviewQueueList, ReviewSourceFilter, type ReviewSourceFilterProps } from './ReviewQueueList';
 import { ReviewQueueSidebar } from './ReviewQueueSidebar';
 import { useCanEditReviews, useCanManageReviews } from './hooks/useCanManageReviews';
 import { useDeleteReviewQueueMutation } from './hooks/useDeleteReviewQueueMutation';
@@ -42,6 +42,9 @@ import { getReviewQueueCreateCustomViewUrl } from './reviewQueueCustomViewNaviga
 import { useHeaderVisibility } from '../experiment-page-tabs/ExperimentPageHeaderVisibilityContext';
 import type { ReviewQueueItem, ReviewStatus } from './types';
 import { useSetExperimentBreadcrumbTitle } from '../experiment-page-tabs/ExperimentPageRevampContext';
+
+const isInPersonalReviewSource = (item: ReviewQueueItem, source: string) =>
+  source === ALL_REVIEW_SOURCES || item.queue_id === source;
 
 // Custom views pull in @a2ui (ESM-only); keep them off the review page's static module graph.
 const LazyExperimentCustomViewDefinitionProvider = lazy(() =>
@@ -237,6 +240,12 @@ const ExperimentReviewQueuePage = () => {
     () => new Map(personalReview.rows.map((row) => [row.key, row])),
     [personalReview.rows],
   );
+  const personalOpenRow = useMemo(() => {
+    if (!openItemId) {
+      return undefined;
+    }
+    return personalRowsByKey.get(openItemId) ?? personalReview.rows.find((row) => row.item.item_id === openItemId);
+  }, [openItemId, personalReview.rows, personalRowsByKey]);
   const effectiveReviewSource = personalReview.sourceQueues.some((queue) => queue.queue_id === reviewSource)
     ? reviewSource
     : ALL_REVIEW_SOURCES;
@@ -244,7 +253,7 @@ const ExperimentReviewQueuePage = () => {
     () =>
       effectiveReviewSource === ALL_REVIEW_SOURCES
         ? personalReview.rows
-        : personalReview.rows.filter((row) => row.queue.queue_id === effectiveReviewSource),
+        : personalReview.rows.filter((row) => isInPersonalReviewSource(row.item, effectiveReviewSource)),
     [effectiveReviewSource, personalReview.rows],
   );
   const activeTraces = myReviewsSelected ? personalRows.map((row) => row.item) : traces;
@@ -294,7 +303,7 @@ const ExperimentReviewQueuePage = () => {
   // its explicit subset.
   const questionSchemas = useMemo(() => {
     if (myReviewsSelected) {
-      const openQueue = openItemId ? personalRowsByKey.get(openItemId)?.queue : undefined;
+      const openQueue = personalOpenRow?.queue;
       const sourceQueues = openQueue
         ? [openQueue]
         : effectiveReviewSource === ALL_REVIEW_SOURCES
@@ -315,9 +324,8 @@ const ExperimentReviewQueuePage = () => {
     effectiveReviewSource,
     labelSchemas,
     myReviewsSelected,
-    openItemId,
+    personalOpenRow,
     personalReview.sourceQueues,
-    personalRowsByKey,
     selectedQueue,
   ]);
   const latestQuestionCreatedAtMs = questionSchemas.reduce((max, s) => Math.max(max, s.created_at ?? 0), 0);
@@ -341,11 +349,9 @@ const ExperimentReviewQueuePage = () => {
   const openItem = useMemo(
     () =>
       myReviewsSelected
-        ? openItemId
-          ? (personalRowsByKey.get(openItemId)?.item ?? null)
-          : null
+        ? (personalOpenRow?.item ?? null)
         : (traces.find((t) => t.item_id === openItemId) ?? null),
-    [myReviewsSelected, openItemId, personalRowsByKey, traces],
+    [myReviewsSelected, openItemId, personalOpenRow, traces],
   );
   const nowMs = Date.now();
 
@@ -442,6 +448,36 @@ const ExperimentReviewQueuePage = () => {
     });
   };
 
+  const changePersonalSource = (source: string) => {
+    if (!personalOpenRow || isInPersonalReviewSource(personalOpenRow.item, source)) {
+      setReviewSource(source);
+      return;
+    }
+    const rows = personalReview.rows.filter((row) => isInPersonalReviewSource(row.item, source));
+    const first = rows.find((row) => row.item.status === 'PENDING') ?? rows[0];
+    setReviewSource(source, { openItemId: first?.key ?? null });
+  };
+  const personalSourceFilter: ReviewSourceFilterProps = {
+    value: effectiveReviewSource,
+    options: [
+      {
+        value: ALL_REVIEW_SOURCES,
+        label: intl.formatMessage({
+          defaultMessage: 'All queues',
+          description: 'Personal review source filter: option for showing reviews from every queue',
+        }),
+      },
+      ...personalReview.sourceQueues.map((queue) => ({ value: queue.queue_id, label: queue.name })),
+    ],
+    onChange: changePersonalSource,
+  };
+  const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
+    const latestRows = await personalReview.refetchRows();
+    const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
+    const next = candidates.find((candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING');
+    return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
+  };
+
   let rightContent: React.ReactNode;
   if (queuesLoading) {
     rightContent = <TableSkeleton lines={6} />;
@@ -528,6 +564,18 @@ const ExperimentReviewQueuePage = () => {
             onSelect={(itemId) => setOpenItemId(itemId)}
             onSetStatus={setOpenStatus}
             getItemKey={myReviewsSelected ? getPersonalReviewItemKey : undefined}
+            headerAccessory={
+              myReviewsSelected ? <ReviewSourceFilter {...personalSourceFilter} /> : undefined
+            }
+            allReviewedMessage={
+              myReviewsSelected && effectiveReviewSource === ALL_REVIEW_SOURCES
+                ? intl.formatMessage({
+                    defaultMessage: 'All your review items have been reviewed!',
+                    description: 'Personal review completion message across every source queue',
+                  })
+                : undefined
+            }
+            resolveNextPendingItem={myReviewsSelected ? resolveNextPersonalItem : undefined}
           />
         </LazyExperimentCustomViewDefinitionProvider>
       </React.Suspense>
@@ -603,22 +651,7 @@ const ExperimentReviewQueuePage = () => {
             : undefined
         }
         sourceFilter={
-          myReviewsSelected
-            ? {
-                value: effectiveReviewSource,
-                options: [
-                  {
-                    value: ALL_REVIEW_SOURCES,
-                    label: intl.formatMessage({
-                      defaultMessage: 'All queues',
-                      description: 'Personal review source filter: option for showing reviews from every queue',
-                    }),
-                  },
-                  ...personalReview.sourceQueues.map((queue) => ({ value: queue.queue_id, label: queue.name })),
-                ],
-                onChange: setReviewSource,
-              }
-            : undefined
+          myReviewsSelected ? personalSourceFilter : undefined
         }
       />
     );

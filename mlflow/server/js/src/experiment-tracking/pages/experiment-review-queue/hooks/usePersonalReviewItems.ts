@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useQueries } from '@databricks/web-shared/query-client';
 
@@ -42,11 +42,22 @@ export const usePersonalReviewItems = ({
       ),
     [queries, sourceQueues],
   );
+  const refetchRows = useCallback(async () => {
+    const results = await Promise.all(queries.map((query) => query.refetch()));
+    return sourceQueues.flatMap((queue, index) =>
+      (results[index]?.data?.items ?? queries[index]?.data?.items ?? []).map((item) => ({
+        key: getPersonalReviewItemKey(item),
+        item,
+        queue,
+      })),
+    );
+  }, [queries, sourceQueues]);
 
   return {
     sourceQueues,
     rows,
     isLoading: queries.some((query) => query.isLoading),
     failedSourceNames: sourceQueues.flatMap((queue, index) => (queries[index]?.isError ? [queue.name] : [])),
+    refetchRows,
   };
 };

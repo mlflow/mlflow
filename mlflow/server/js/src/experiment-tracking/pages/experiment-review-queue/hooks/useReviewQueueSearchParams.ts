@@ -99,7 +99,7 @@ export const useReviewQueueSearchParams = () => {
   }, [setSearchParams]);
 
   const setReviewSource = useCallback(
-    (source: string) => {
+    (source: string, { openItemId }: { openItemId?: string | null } = {}) => {
       setSearchParams(
         (params) => {
           if (source === ALL_REVIEW_SOURCES) {
@@ -107,7 +107,11 @@ export const useReviewQueueSearchParams = () => {
           } else {
             params.set(REVIEW_SOURCE_QUERY_PARAM_KEY, source);
           }
-          params.delete(SELECTED_ITEM_ID_QUERY_PARAM_KEY);
+          if (openItemId) {
+            params.set(SELECTED_ITEM_ID_QUERY_PARAM_KEY, openItemId);
+          } else if (openItemId === null) {
+            params.delete(SELECTED_ITEM_ID_QUERY_PARAM_KEY);
+          }
           return params;
         },
         { replace: true },

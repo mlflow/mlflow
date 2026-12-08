@@ -10967,6 +10967,10 @@
     "defaultMessage": "Failed to update workspace. Please try again.",
     "description": "Generic error message for edit workspace modal"
   },
+  "WL0gbc": {
+    "defaultMessage": "All your review items have been reviewed!",
+    "description": "Personal review completion message across every source queue"
+  },
   "WLolH+": {
     "defaultMessage": "Delete access endpoint",
     "description": "Aria label for delete access endpoint button"
