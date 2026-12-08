@@ -1216,7 +1216,34 @@ describe('getUniqueValueCountsBySourceId', () => {
     ];
 
     expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, assessments)).toEqual([
-      { value: 'Error', count: 1, latestAssessment: assessments[0] },
+      { value: 'Error', count: 1, latestAssessment: assessments[0], errorMessages: ['Error message'] },
+    ]);
+  });
+
+  it('retains distinct error messages in newest-first order without changing the failure count', () => {
+    const assessments: RunEvaluationResultAssessment[] = [
+      { name: 'test_assessment', errorMessage: 'Timed out', timestamp: 100 },
+      { name: 'other_assessment', errorMessage: 'Unrelated failure', timestamp: 500 },
+      { name: 'test_assessment', errorMessage: 'Rate limited', timestamp: 300 },
+      { name: 'test_assessment', errorMessage: 'Timed out', timestamp: 200 },
+      { name: 'test_assessment', stringValue: 'pass', timestamp: 400 },
+    ];
+
+    expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, assessments)).toEqual([
+      { value: 'pass', count: 1, latestAssessment: assessments[4] },
+      {
+        value: 'Error',
+        count: 3,
+        latestAssessment: assessments[2],
+        errorMessages: ['Rate limited', 'Timed out'],
+      },
+    ]);
+  });
+
+  it('uses the error code when a failed assessment has no message', () => {
+    const assessment: RunEvaluationResultAssessment = { name: 'test_assessment', errorCode: 'INVALID_PARAMETER_VALUE' };
+    expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, [assessment])).toEqual([
+      { value: 'Error', count: 1, latestAssessment: assessment, errorMessages: ['INVALID_PARAMETER_VALUE'] },
     ]);
   });
 
@@ -1423,14 +1450,14 @@ describe('excludeErroredValues', () => {
   it('counts an errored assessment as a value by default', () => {
     expect(getUniqueValueCountsBySourceId(stringInfo, [valid, errored])).toEqual([
       { value: 'false', count: 2, latestAssessment: valid },
-      { value: ERROR_KEY, count: 1, latestAssessment: errored },
+      { value: ERROR_KEY, count: 1, latestAssessment: errored, errorMessages: ['FAILED'] },
     ]);
   });
 
   it('counts an errored assessment only as an error when excluding errored values', () => {
     expect(getUniqueValueCountsBySourceId(stringInfo, [valid, errored], true)).toEqual([
       { value: 'false', count: 1, latestAssessment: valid },
-      { value: ERROR_KEY, count: 1, latestAssessment: errored },
+      { value: ERROR_KEY, count: 1, latestAssessment: errored, errorMessages: ['FAILED'] },
     ]);
   });
 

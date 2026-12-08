@@ -329,6 +329,7 @@ export const assessmentCellRenderer = (
                 assessmentInfo={assessmentInfo}
                 type="value"
                 count={count}
+                errorMessages={uniqueValueCount.errorMessages}
               />
             );
           })}

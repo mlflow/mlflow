@@ -398,6 +398,8 @@ describe('TracesV4PageContent (interactions)', () => {
       server.use(
         rest.get('*/ajax-api/3.0/mlflow/review-queues/list', (req, res, ctx) =>
           res(
+            // The queue list can load before this trace's memberships.
+            ctx.delay(req.url.searchParams.has('item_id') ? 500 : 0),
             ctx.json({
               review_queues: req.url.searchParams.has('item_id')
                 ? []
@@ -440,7 +442,9 @@ describe('TracesV4PageContent (interactions)', () => {
 
       const drawer = await screen.findByRole('dialog');
       await user.click(await within(drawer).findByRole('button', { name: 'Flag for review' }));
-      await user.click(await screen.findByRole('checkbox', { name: 'Relevance' }));
+      const queueCheckbox = await screen.findByRole('checkbox', { name: 'Relevance' });
+      await waitFor(() => expect(queueCheckbox).toBeEnabled());
+      await user.click(queueCheckbox);
       await waitFor(() => expect(addItemsRequest).toEqual({ queue_id: 'rq-relevance', item_ids: ['tr-000'] }));
       expect(await screen.findByText('Added 1 trace to review.')).toBeInTheDocument();
       expect(drawer).toBeInTheDocument();
