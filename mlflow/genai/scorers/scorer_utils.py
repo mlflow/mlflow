@@ -249,6 +249,30 @@ def extract_endpoint_ref(model: str) -> str:
     return endpoint_ref
 
 
+def get_episodic_trace_ids(serialized_data: Any) -> list[str]:
+    """Return the episodic memory trace IDs of every MemAlign judge in a serialized scorer.
+
+    A MemAlign judge fetches these traces when it first runs. Containers such as ensembles
+    (``ensemble_scorer_data.scorers``) and MemAlign judges (``memory_augmented_judge_data.
+    base_judge``) embed whole serialized scorers, so the walk does not assume a fixed shape.
+    """
+    trace_ids = []
+    if isinstance(serialized_data, dict):
+        mem_data = serialized_data.get("memory_augmented_judge_data")
+        if isinstance(mem_data, dict) and (ids := mem_data.get("episodic_trace_ids")):
+            if not isinstance(ids, list) or not all(isinstance(t, str) for t in ids):
+                raise MlflowException.invalid_parameter_value(
+                    "memory_augmented_judge_data.episodic_trace_ids must be a list of strings"
+                )
+            trace_ids.extend(ids)
+        for nested in serialized_data.values():
+            trace_ids.extend(get_episodic_trace_ids(nested))
+    elif isinstance(serialized_data, list):
+        for nested in serialized_data:
+            trace_ids.extend(get_episodic_trace_ids(nested))
+    return list(dict.fromkeys(trace_ids))
+
+
 def build_gateway_model(endpoint_ref: str) -> str:
     return f"{GATEWAY_PROVIDER}:/{endpoint_ref}"
 
