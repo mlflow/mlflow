@@ -1,13 +1,19 @@
 import importlib
 import json
 import linecache
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 
 import mlflow
 import mlflow.genai
-from mlflow.entities import GatewayEndpointModelConfig, GatewayModelLinkageType, LifecycleStage
+from mlflow.entities import (
+    Feedback,
+    GatewayEndpointModelConfig,
+    GatewayModelLinkageType,
+    LifecycleStage,
+)
 from mlflow.entities.gateway_endpoint import GatewayEndpoint
 from mlflow.entities.scorer import ScorerVersion
 from mlflow.exceptions import MlflowException
@@ -1191,6 +1197,100 @@ def test_register_reports_disabled_custom_scorers_before_missing_source(monkeypa
 
     with pytest.raises(MlflowException, match="Custom scorer registration"):
         _exec_scorer().register(experiment_id=experiment_id)
+
+
+_MIN_WORDS = 3
+
+
+def _count_words(text):
+    return len(text.split())
+
+
+def _scorer_using_outside_names():
+    max_words = 50
+
+    @scorer
+    def word_range(outputs) -> bool:
+        counts = [_count_words(json.dumps(output)) for output in outputs]
+        return all(_MIN_WORDS <= count <= max_words for count in counts)
+
+    return word_range
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "name"),
+    [
+        (_scorer_using_outside_names, "scorer"),
+        (
+            lambda: make_scorer_ensemble(
+                name="ensemble", scorers=[_scorer_using_outside_names()], ensemble_fn="maximum"
+            ),
+            "ensemble",
+        ),
+    ],
+    ids=["scorer", "ensemble"],
+)
+def test_register_warns_about_names_defined_outside_the_scorer_function(
+    monkeypatch, make_scorer, name
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment(f"test_undefined_names_{name}")
+
+    with patch("mlflow.genai.scorers.base._logger.warning") as mock_warning:
+        registered = make_scorer().register(experiment_id=experiment_id)
+
+    mock_warning.assert_called_once()
+    message = mock_warning.call_args[0][0] % mock_warning.call_args[0][1:]
+    assert message.startswith(
+        "Scorer 'word_range' uses names defined outside its function: "
+        "_MIN_WORDS, _count_words, json, max_words."
+    )
+    assert [s.name for s in list_scorers(experiment_id=experiment_id)] == [registered.name]
+
+
+def test_register_does_not_warn_about_names_a_scorer_function_defines(monkeypatch):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment("test_self_contained_scorer")
+
+    # Type hints may name things defined outside, because the stored function doesn't evaluate them
+    @scorer
+    def long_words(inputs: dict[str, Any], outputs: str) -> Feedback:
+        import re  # clint: disable=lazy-import
+
+        min_length = 6
+
+        def words(text: str) -> list[Any]:
+            return re.findall(r"\w+", text)
+
+        found = sorted({w.lower() for w in words(outputs) if len(w) >= min_length}, key=len)
+        return Feedback(
+            value=bool(found),
+            rationale=", ".join(found),
+            source=mlflow.entities.AssessmentSource(source_type="CODE"),
+        )
+
+    with patch("mlflow.genai.scorers.base._logger.warning") as mock_warning:
+        long_words.register(experiment_id=experiment_id)
+
+    mock_warning.assert_not_called()
+    rebuilt = Scorer.model_validate(long_words.model_dump())
+    assert rebuilt(inputs={}, outputs="Hello wonderful world").rationale == "wonderful"
+
+
+def test_register_skips_the_name_check_when_the_body_cannot_be_rebuilt(monkeypatch):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    experiment_id = mlflow.create_experiment("test_name_check_unrebuildable")
+
+    # The stored signature, `(outputs, marker=<object object at 0x...>)`, can't be parsed back
+    @scorer
+    def not_marker(outputs, marker=object()) -> bool:
+        return outputs is not marker
+
+    with patch("mlflow.genai.scorers.base._logger.warning") as mock_warning:
+        registered = not_marker.register(experiment_id=experiment_id)
+
+    mock_warning.assert_not_called()
+    assert registered.name == "not_marker"
 
 
 def test_register_keeps_changes_made_to_a_scorer_after_registering_it(monkeypatch):

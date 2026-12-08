@@ -42,6 +42,7 @@ from mlflow.genai.scorers.scorer_utils import (
     _parse_serialized_scorer,
     custom_scorer_without_source_error_message,
     extract_function_body,
+    find_undefined_names,
 )
 from mlflow.telemetry.events import ScorerCallEvent
 from mlflow.telemetry.track import record_usage_event
@@ -1257,6 +1258,7 @@ class Scorer(BaseModel):
 
         self._check_can_be_registered()
         self._check_has_source_code()
+        self._warn_about_undefined_names()
         store = _get_scorer_store()
         # Create a new scorer instance
         new_scorer = self._create_copy()
@@ -1578,6 +1580,39 @@ class Scorer(BaseModel):
         if not (call_source or "").strip():
             raise MlflowException.invalid_parameter_value(
                 custom_scorer_without_source_error_message(self.name)
+            )
+
+    def _warn_about_undefined_names(self) -> None:
+        """Warn when a custom scorer's body reads names that only exist outside the function.
+
+        A registered scorer stores only its function body, so such names raise ``NameError`` when
+        it runs. Registration still goes ahead.
+        """
+        if self.kind == ScorerKind.ENSEMBLE:
+            for sub_scorer in self._scorers:
+                sub_scorer._warn_about_undefined_names()
+            return
+        if self.kind != ScorerKind.DECORATOR:
+            return
+        info = self._cached_dump or self._extract_source_code_info()
+        try:
+            names = find_undefined_names(
+                info["call_source"], info["call_signature"], info["original_func_name"]
+            )
+        except Exception:
+            # The check is advisory, so a body that can't be rebuilt doesn't block registration.
+            _logger.debug(
+                "Could not check scorer '%s' for undefined names", self.name, exc_info=True
+            )
+            return
+        if names:
+            _logger.warning(
+                "Scorer '%s' uses names defined outside its function: %s. A registered scorer "
+                "stores only its function body, so these names will not be defined when it runs "
+                "and scoring will fail with NameError. Define or import them inside the function, "
+                "then register the scorer again.",
+                self.name,
+                ", ".join(names),
             )
 
     def _check_can_be_registered(self, error_message: str | None = None) -> None:
