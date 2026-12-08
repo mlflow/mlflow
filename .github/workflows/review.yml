@@ -513,7 +513,8 @@ jobs:
     needs: gate
     if: >-
       needs.gate.outputs.allowed == 'true' &&
-      vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID != ''
+      vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID != '' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
@@ -533,6 +534,7 @@ jobs:
             .github/actions/setup-python
             .github/actions/setup-gateway
             .github/actions/mint-telemetry-token
+            .claude/skills/merge-risk
             .claude/scripts
       - uses: ./.github/actions/setup-python
       - name: Fetch PR and diff
@@ -542,8 +544,13 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
         run: |
           gh api "repos/$REPO/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
-          gh pr diff "$PR_NUMBER" --repo "$REPO" \
-            | .claude/scripts/mask-diff.sh > "$RUNNER_TEMP/pr.diff"
+          if ! gh pr diff "$PR_NUMBER" --repo "$REPO" \
+            | .claude/scripts/mask-diff.sh > "$RUNNER_TEMP/pr.diff"; then
+            # GitHub declines to serve diffs over ~20k changed lines; an oversize
+            # marker keeps the helper's not-small guard in play.
+            python3 -c "print('GitHub declined to serve the diff (oversize); not reviewed in full.' + 'x' * 60000)" \
+              > "$RUNNER_TEMP/pr.diff"
+          fi
       # A missing gateway task or telemetry config must never fail the review.
       - id: gateway
         uses: ./.github/actions/setup-gateway
@@ -560,8 +567,11 @@ jobs:
           host: ${{ secrets.DATABRICKS_HOST }}
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      # Classification is best-effort: a gateway error, truncated reply, or
+      # oversize diff must never fail or delay the review.
       - name: Classify
         if: steps.gateway.outcome == 'success'
+        continue-on-error: true
         env:
           GATEWAY_BASE_URL: ${{ steps.gateway.outputs.base-url }}
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
