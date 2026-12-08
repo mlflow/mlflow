@@ -9747,7 +9747,8 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 200
     assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
-    assert delete_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER).status_code == 200
+    # Changing the filter is checked even while paused, so it can't race a write turning it on.
+    assert delete_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER).status_code == 403
     # Turning it back on is checked again.
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
 
@@ -9794,6 +9795,15 @@ def test_issue_detection_schedule_tag_is_checked_with_the_stored_trace_filter(cl
 
     # The dispatcher would search with the owner's stored filter, which selects on logged models.
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule, editor_auth).status_code == 403
+
+    # While paused, rewriting the stored filter unchanged is allowed, but changing it to one the
+    # editor couldn't search with is refused, so it can't race a write that turns the schedule on.
+    paused = json.dumps(json.loads(schedule) | {"paused": True})
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused, editor_auth).status_code == 200
+    for auth in (owner_auth, editor_auth):
+        assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]", auth).status_code == 200
+    resp = set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, model_filter, editor_auth)
+    assert resp.status_code == 403
 
 
 @pytest.mark.parametrize(

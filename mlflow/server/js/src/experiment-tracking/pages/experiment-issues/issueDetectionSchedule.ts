@@ -525,9 +525,9 @@ const syncScheduleState = async (experimentId: string): Promise<number | undefin
  * leaves the schedule as it was.
  *
  * Turning it off is the exception: the paused cadence goes first, since nothing runs once it is
- * stored. The server checks the issue-detection permissions on a clause write only while the
- * stored schedule is active, so this order lets an editor without those permissions still turn a
- * schedule off.
+ * stored. The server checks the issue-detection permissions on a clause write while the stored
+ * schedule is active or when the write changes the stored clauses, so this order lets an editor
+ * without those permissions still turn a schedule off, as long as the clauses are left as they are.
  *
  * The two writes are still not atomic, so a failure between them can leave the stored clauses
  * ahead of the cadence. That failure is surfaced to the user, both tags are rewritten on every

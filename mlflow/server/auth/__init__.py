@@ -2094,10 +2094,12 @@ def _can_schedule_issue_detection_by_experiment_tag(
     The dispatcher later runs that schedule as the server, with no request to authorize, so the
     tag write is the only place the caller can be checked. Only a write that leaves an active
     schedule is checked, so anyone who can edit the experiment can still turn a schedule off: a
-    paused or unparseable schedule never runs. A schedule tag carries no filter, but the dispatcher
+    paused or unparsable schedule never runs. A schedule tag carries no filter, but the dispatcher
     pairs it with the filter tag already stored on the experiment, so it is checked with that one.
-    A filter tag is checked with the filter it sets, when the stored schedule is active; otherwise
-    the check happens when a schedule tag later turns it on.
+    A filter tag is checked with the filter it sets, unless the stored schedule is not active and
+    the filter is unchanged. Each check reads the other tag's stored value, so a filter write that
+    changes the filter is checked even while the stored schedule is paused: otherwise it could race
+    a concurrent schedule write that turns detection on, each passing against stale state.
     """
     if key not in _ISSUE_DETECTION_SCHEDULE_TAGS:
         return True
@@ -2110,9 +2112,14 @@ def _can_schedule_issue_detection_by_experiment_tag(
             tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER)
         )
     else:
-        if not scheduled_detection_active(tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE)):
-            return True
         filter_string = scheduled_detection_filter_string(value)
+        stored_filter_string = scheduled_detection_filter_string(
+            tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER)
+        )
+        if filter_string == stored_filter_string and not scheduled_detection_active(
+            tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE)
+        ):
+            return True
     return _authorize_issue_detection(experiment_id, filter_string)
 
 
