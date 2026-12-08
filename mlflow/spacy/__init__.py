@@ -19,6 +19,7 @@ import yaml
 
 import mlflow
 from mlflow import pyfunc
+from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME
@@ -42,6 +43,7 @@ from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
     _copy_extra_files,
     _get_flavor_configuration,
+    _is_model_code_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
@@ -50,6 +52,11 @@ from mlflow.utils.requirements_utils import _get_pinned_requirement
 FLAVOR_NAME = "spacy"
 
 _MODEL_DATA_SUBPATH = "model.spacy"
+
+# Packages whose languages, pipeline components and registered functions only read data from
+# the pipeline files. spacy-legacy provides spaCy's earlier architecture versions. Other packages,
+# such as spacy-transformers, can run code shipped with the pipeline while loading it.
+_TRUSTED_PACKAGES = frozenset({"spacy", "spacy_legacy", "thinc"})
 
 _logger = logging.getLogger(__name__)
 
@@ -297,10 +304,71 @@ def log_model(
     )
 
 
+def _iter_registered_functions(config):
+    if isinstance(config, dict):
+        for key, value in config.items():
+            if key.startswith("@"):
+                yield key[1:], value
+            else:
+                yield from _iter_registered_functions(value)
+    elif isinstance(config, (list, tuple)):
+        for item in config:
+            yield from _iter_registered_functions(item)
+
+
+def _is_defined_in_trusted_package(obj) -> bool:
+    module = getattr(obj, "__module__", None) or ""
+    return module.partition(".")[0] in _TRUSTED_PACKAGES
+
+
+def _is_from_trusted_package(func) -> bool:
+    # `Language.component` registers a factory defined in spaCy that returns the component, so the
+    # functions a registered function closes over must come from a trusted package too.
+    closure = [cell.cell_contents for cell in getattr(func, "__closure__", None) or ()]
+    return all(_is_defined_in_trusted_package(f) for f in [func, *closure] if callable(f))
+
+
+def _get_untrusted_pipeline_parts(path) -> list[str]:
+    """
+    Returns the parts of the spaCy pipeline config at ``path`` that ``spacy.load`` would create
+    with code outside of spaCy and thinc.
+    """
+    import spacy
+
+    config = spacy.util.load_config(os.path.join(path, "config.cfg"))
+    nlp_config = config.get("nlp", {})
+    components = config.get("components", {})
+    lang_cls = spacy.util.get_lang_class(nlp_config.get("lang"))
+    untrusted = [] if _is_from_trusted_package(lang_cls) else [f"language {lang_cls.lang!r}"]
+    # Creating the language registers the components that packages provide through entry points,
+    # as `spacy.load` does before it creates the pipeline.
+    nlp = lang_cls()
+    for name, component in components.items():
+        if "source" in component:
+            untrusted.append(f"component {name!r} sourced from another pipeline")
+        if factory := component.get("factory"):
+            internal_name = nlp.get_factory_name(factory)
+            if spacy.registry.has("factories", internal_name):
+                factory = internal_name
+            if not _is_from_trusted_package(spacy.registry.get("factories", factory)):
+                untrusted.append(f"component {name!r}")
+    for registry_name, func_name in _iter_registered_functions([nlp_config, components]):
+        if not _is_from_trusted_package(spacy.registry.get(registry_name, func_name)):
+            untrusted.append(f"{func_name!r}")
+    return untrusted
+
+
 def _load_model(path):
     import spacy
 
     path = os.path.abspath(path)
+    if not _is_model_code_loading_allowed() and (untrusted := _get_untrusted_pipeline_parts(path)):
+        raise MlflowException(
+            "Loading a spaCy pipeline that uses components or functions from packages other "
+            f"than spaCy and thinc ({', '.join(untrusted)}) is disallowed because they can run "
+            "code supplied by the model. If you trust this model, set environment variable "
+            f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
+        )
     return spacy.load(path)
 
 

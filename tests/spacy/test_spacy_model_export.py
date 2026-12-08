@@ -509,3 +509,54 @@ def test_model_log_with_metadata(spacy_model_with_data):
 
     reloaded_model = mlflow.pyfunc.load_model(model_uri=model_info.model_uri)
     assert reloaded_model.metadata.metadata["metadata_key"] == "metadata_value"
+
+
+@spacy.Language.component("mlflow_test_component")
+def _mlflow_test_component(doc):
+    return doc
+
+
+@spacy.registry.callbacks("mlflow_test_callback.v1")
+def _mlflow_test_callback():
+    return lambda nlp: nlp
+
+
+def test_load_model_with_spacy_components_when_model_code_execution_disallowed(
+    spacy_model_with_data, model_path, monkeypatch
+):
+    mlflow.spacy.save_model(spacy_model_with_data.model, model_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    loaded_model = mlflow.spacy.load_model(model_path)
+    assert loaded_model.pipe_names == spacy_model_with_data.model.pipe_names
+
+
+def _pipeline_with_custom_component():
+    nlp = spacy.blank("en")
+    nlp.add_pipe("mlflow_test_component")
+    return nlp
+
+
+def _pipeline_with_custom_callback():
+    return spacy.blank(
+        "en", config={"nlp": {"after_creation": {"@callbacks": "mlflow_test_callback.v1"}}}
+    )
+
+
+@pytest.mark.parametrize(
+    ("make_nlp", "untrusted"),
+    [
+        (_pipeline_with_custom_component, "component 'mlflow_test_component'"),
+        (_pipeline_with_custom_callback, "'mlflow_test_callback.v1'"),
+    ],
+)
+def test_load_model_refuses_non_spacy_functions_when_model_code_execution_disallowed(
+    make_nlp, untrusted, model_path, monkeypatch
+):
+    mlflow.spacy.save_model(make_nlp(), model_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION") as e:
+        mlflow.spacy.load_model(model_path)
+    assert untrusted in str(e.value)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
+    assert isinstance(mlflow.spacy.load_model(model_path), spacy.language.Language)
