@@ -26,6 +26,7 @@ class ExperimentKind(StrEnum):
     CLASSIFICATION = "classification"
     REGRESSION = "regression"
     AUTOML = "automl"
+    EMPTY = ""
 
 
 MLFLOW_RUN_NAME = "mlflow.runName"
