@@ -143,6 +143,7 @@ def build_timeline(
             "id": r["id"],
             "author": _login(r),
             "state": r["state"],
+            "commit_id": r["commit_id"],
             "created_at": r["submitted_at"],
             "body": r["body"] or "",
             "url": r["html_url"],

@@ -29,12 +29,13 @@ allOf:
 properties:
   event:
     description: >-
-      Choose APPROVE after reviewing the code and exercising at least one affected entry point,
-      when you have verified all affected behavior you can exercise locally and no material finding remains.
-      Disclose any behavior you could verify only with an unavailable external service, credentials,
-      hardware, or scale. Choose COMMENT for a material code finding, a behavioral regression,
-      locally exercisable behavior left unchecked or inconclusive, or no runtime evidence beyond tests.
-      An existing thread can already cover the finding that warrants COMMENT.
+      Choose APPROVE when no material finding remains and you exercised, at each affected entry
+      point, the behavior the PR claims and what existing callers should still observe. For a bug
+      fix, that includes the input that failed. Disclose any behavior you could verify only with
+      an unavailable external service, credentials, hardware, or scale. Choose COMMENT for a
+      material code finding, a behavioral regression, material local behavior left unchecked or
+      inconclusive, or no runtime evidence beyond tests. An existing thread can already cover the
+      finding that warrants COMMENT.
     type: string
     enum:
       - APPROVE
@@ -42,15 +43,16 @@ properties:
   body:
     description: |
       Above the Evidence section, summarize in at most three short sentences and 80 words. Don't
-      join clauses with semicolons or colons to fit more in. Open with the verdict and the entry
-      points it covers, not with what you ran (avoid "I ran ..."). Then report only what needs
-      attention: material findings, regressions, and verification gaps. Cover behavior that
-      matched expectations in one clause instead of listing each case. Distinguish runtime
-      observations from findings inferred from the code. Leave out your method, test pass
-      counts, and edge cases you judge immaterial. Disclosures required by `event` still belong
-      here. When a finding has no relevant diff line, is already covered by an existing thread,
-      or is a non-blocking note on an approval, mention it here in one clause and omit a
-      duplicate inline comment.
+      join clauses with semicolons or colons to fit more in. Open with the finding or
+      verification gap that blocks approval or, on an approval, with what you verified and at
+      which entry points. Leave out the event name, which GitHub shows, and what you ran (avoid
+      "I ran ..."). Then report only what needs attention: material findings, regressions, and
+      verification gaps. Cover behavior that matched expectations in one clause instead of
+      listing each case. Distinguish runtime observations from findings inferred from the code.
+      Leave out your method, test pass counts, and edge cases you judge immaterial. Disclosures
+      required by `event` still belong here. When a finding has no relevant diff line, is
+      already covered by an existing thread, or is a non-blocking note on an approval, mention
+      it here in one clause and omit a duplicate inline comment.
 
       Put commands, inputs, short output excerpts, and captioned media in one collapsed Evidence
       section when they add to the summary and inline comments. Include only output that shows a
@@ -121,6 +123,10 @@ $defs:
           <Replacement code>
           ```
           ````
+
+          Check that a suggested fix keeps retries, deduplication, and existing callers working.
+          Omit the `suggestion` block when the replacement could lose work or covers only part
+          of the fix.
 
           Say whether you observed the result at runtime or inferred it from the source. For a
           finding reproduced in the browser, cite the screenshot or recording that shows it.

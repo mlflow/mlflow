@@ -7,6 +7,11 @@ agent-browser --session review --input-mode human \
   --init-script "$trusted_checkout/.claude/scripts/browser-init.js" open <url>
 ```
 
+Open a page you can address simply (an experiment, run, or model), then click through to the
+changed view the way a user would. Hand-built URLs with query parameters often load an empty
+view without an error. Open a deep link directly only when the link itself is under review,
+and then in a fresh session.
+
 ## Themes
 
 MLflow reads the theme from local storage when the page loads. The first load of a session
@@ -19,7 +24,8 @@ agent-browser --session review reload
 ```
 
 Capture each theme under its own name, such as `<name>-light.png` and `<name>-dark.png`, and
-pass `"dark"` as the caption theme on dark pages.
+pass `"dark"` as the caption theme on dark pages. A capture supports only what you did in
+that theme. Show a state change with a visible state or a server readback.
 
 ## Evidence for findings
 
@@ -31,7 +37,9 @@ on the base and the PR.
 
 ## Screenshots
 
-Capture a screenshot when it shows the result of a check, and look at it before citing it:
+Close panels, popups, and hints that cover or squeeze the page. Capture a screenshot when it
+shows the result of a check, and look at it before citing it. Look into anything in it that
+looks wrong:
 
 ```bash
 agent-browser --session review screenshot "$tmp_dir/out/media/<name>.png"
