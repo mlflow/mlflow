@@ -79,6 +79,7 @@ from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider imp
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -9675,6 +9676,61 @@ def test_detect_issues_is_refused_under_an_assessment_deny(client):
     grant_role_permission(base, editor, "assessment", "*", "DENY")
     resp = requests.post(url, json=payload, auth=(editor, editor_pw))
     assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+@pytest.mark.parametrize("denied_tier", ["trace", "assessment"])
+def test_issue_detection_schedule_requires_what_detect_issues_requires(client, denied_tier):
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    editor, editor_pw = create_user(base)
+    editor_auth = (editor, editor_pw)
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": random_str()},
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    experiment_id = resp.json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", experiment_id, "EDIT")
+
+    schedule = json.dumps({
+        "version": 1,
+        "cadence": "daily",
+        "model": {"provider": "openai", "model": "gpt-4o"},
+    })
+    trace_filter = json.dumps([{"field": "tag", "key": "env", "value": "prod"}])
+
+    def set_tag(key, value):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+            json={"experiment_id": experiment_id, "key": key, "value": value},
+            auth=editor_auth,
+        )
+
+    def create_experiment(key, value):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/create",
+            json={"name": random_str(), "tags": [{"key": key, "value": value}]},
+            auth=editor_auth,
+        )
+
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 200
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 200
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 200
+
+    grant_role_permission(base, editor, denied_tier, "*", "DENY")
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 403
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]").status_code == 403
+    # Any other tag is an ordinary tag write.
+    assert set_tag("notes", schedule).status_code == 200
+    assert create_experiment("notes", schedule).status_code == 200
 
 
 @pytest.mark.parametrize(

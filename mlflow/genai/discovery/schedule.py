@@ -534,6 +534,15 @@ def scheduled_detection_secret_id(raw_value: str | None) -> str:
     return schedule.model.credential_secret_id
 
 
+def scheduled_detection_filter_string(raw_trace_filters: str | None) -> str:
+    """
+    The ``search_traces`` filter a trace-filter tag value would have a scheduled run apply.
+
+    Read with the dispatcher's own parser, so the answer is the filter it would search with.
+    """
+    return " AND ".join(f.to_filter_clause() for f in parse_trace_filters(raw_trace_filters))
+
+
 def parse_detection_schedule_state(raw_value: str | None) -> DetectionScheduleState | None:
     if (parsed := _parse_envelope(raw_value)) is None:
         return None

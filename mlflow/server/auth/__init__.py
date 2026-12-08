@@ -67,7 +67,10 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
-from mlflow.genai.discovery.schedule import scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import (
+    scheduled_detection_filter_string,
+    scheduled_detection_secret_id,
+)
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -516,7 +519,10 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
+)
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
 from mlflow.utils.search_utils import (
@@ -2073,11 +2079,37 @@ def _can_use_secret_named_by_experiment_tag(key: str, value: str) -> bool:
     return _get_gateway_secret_permission(secret_id).can_use
 
 
+_ISSUE_DETECTION_SCHEDULE_TAGS = (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
+)
+
+
+def _can_schedule_issue_detection_by_experiment_tag(
+    experiment_id: str, key: str, value: str
+) -> bool:
+    """What ``DetectIssues`` requires, for a tag that creates or changes a detection schedule.
+
+    The dispatcher later runs that schedule as the server, with no request to authorize, so the
+    tag write is the only place the caller can be checked. A filter tag is checked with the filter
+    it sets; the schedule tag carries none.
+    """
+    if key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        filter_string = ""
+    elif key == MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER:
+        filter_string = scheduled_detection_filter_string(value)
+    else:
+        return True
+    return _authorize_issue_detection(experiment_id, filter_string)
+
+
 def validate_can_set_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
     msg = _get_request_message(SetExperimentTag())
-    return _can_use_secret_named_by_experiment_tag(msg.key, msg.value)
+    return _can_use_secret_named_by_experiment_tag(
+        msg.key, msg.value
+    ) and _can_schedule_issue_detection_by_experiment_tag(msg.experiment_id, msg.key, msg.value)
 
 
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
@@ -2884,7 +2916,27 @@ def validate_can_create_experiment() -> bool:
         return True
     # An experiment can be created already carrying a schedule tag.
     msg = _get_request_message(CreateExperiment())
-    return all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags)
+    if not all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags):
+        return False
+    tags = {tag.key: tag.value for tag in msg.tags}
+    if not any(key in tags for key in _ISSUE_DETECTION_SCHEDULE_TAGS):
+        return True
+    # The creator owns the new experiment, so only a DENY on what its scheduled runs read and
+    # create can refuse them, as it would refuse ``DetectIssues`` there.
+    filter_string = scheduled_detection_filter_string(
+        tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER)
+    )
+    tiers = {
+        RESOURCE_TYPE_RUN,
+        RESOURCE_TYPE_TRACE,
+        RESOURCE_TYPE_ASSESSMENT,
+        *_trace_search_selects_on_tiers([filter_string]),
+    }
+    return authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_WORKSPACE, "*"),
+        [Requirement(tier, "*", ACTION_NOT_DENIED) for tier in sorted(tiers)],
+    )
 
 
 def validate_can_create_registered_model() -> bool:
@@ -5987,20 +6039,25 @@ def validate_can_detect_issues():
     message = _get_request_message(DetectIssues())
     if not message.experiment_id:
         return False
-    experiment_resource = (RESOURCE_TYPE_EXPERIMENT, message.experiment_id)
-    # `read` also vetoes the job's assessment writes: every positive grant carries `can_read`, so
-    # only a DENY fails it, which is what a create checks.
-    assessments = Requirement(
-        RESOURCE_TYPE_ASSESSMENT, "*", "read", fallback_if_no_grant=(experiment_resource,)
-    )
-    if not _authorize_create_in_experiment(message.experiment_id, RESOURCE_TYPE_RUN, [assessments]):
-        return False
-    if not _authorize_trace_search([message.experiment_id], message.filter_string):
+    if not _authorize_issue_detection(message.experiment_id, message.filter_string):
         return False
     if message.secret_id:
         # The handler decrypts a secret named in the request, so it needs USE.
         return _get_gateway_secret_permission(message.secret_id).can_use
     return True
+
+
+def _authorize_issue_detection(experiment_id: str, filter_string: str) -> bool:
+    """What a detection run over the experiment's traces requires, on demand or on a schedule."""
+    experiment_resource = (RESOURCE_TYPE_EXPERIMENT, experiment_id)
+    # `read` also vetoes the job's assessment writes: every positive grant carries `can_read`, so
+    # only a DENY fails it, which is what a create checks.
+    assessments = Requirement(
+        RESOURCE_TYPE_ASSESSMENT, "*", "read", fallback_if_no_grant=(experiment_resource,)
+    )
+    if not _authorize_create_in_experiment(experiment_id, RESOURCE_TYPE_RUN, [assessments]):
+        return False
+    return _authorize_trace_search([experiment_id], filter_string)
 
 
 def validate_can_cancel_issue_detection_run():
