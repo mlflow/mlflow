@@ -52,6 +52,8 @@ describe('AgentPluginListTable', () => {
     expect(within(row).getByText('Pull request tools')).toBeInTheDocument();
     expect(within(row).getByText(/2\.0\.0-beta\.1\+build\.7/)).toBeInTheDocument();
     expect(within(row).getByText('Active')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument();
+    expect(within(row).getByText('Assembled')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Last modified' })).toBeInTheDocument();
   });
 

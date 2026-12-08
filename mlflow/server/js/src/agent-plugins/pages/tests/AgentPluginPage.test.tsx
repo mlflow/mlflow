@@ -102,6 +102,16 @@ describe('AgentPluginPage', () => {
     await userEvent.type(screen.getByPlaceholderText('Search Agent Plugins'), 'review');
     await userEvent.click(screen.getByPlaceholderText('All organizations'));
     await userEvent.click(await screen.findByRole('option', { name: '@acme' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Source' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'All sources',
+      'Git',
+      'OCI image',
+      'ZIP archive',
+      'MLflow artifacts',
+      'Assembled',
+    ]);
+    await userEvent.click(await screen.findByRole('option', { name: 'Assembled' }));
     const memberInput = screen.getByRole('textbox', { name: 'Any member' });
 
     await userEvent.click(memberInput);
@@ -117,9 +127,10 @@ describe('AgentPluginPage', () => {
     expect(memberInput).toHaveValue('@acme/code-review');
 
     const baseFilter = "search_text ILIKE '%review%' AND status = 'active' AND organization = 'acme'";
+    const sourceFilter = `${baseFilter} AND source_type = 'assembled'`;
 
     await waitFor(() => {
-      expect(capturedFilters[capturedFilters.length - 1]).toBe(`${baseFilter} AND member_name = 'code-review'`);
+      expect(capturedFilters[capturedFilters.length - 1]).toBe(`${sourceFilter} AND member_name = 'code-review'`);
     });
 
     await userEvent.clear(memberInput);
@@ -130,6 +141,24 @@ describe('AgentPluginPage', () => {
     await userEvent.clear(memberInput);
     await userEvent.type(memberInput, 'com.acme/search');
     await userEvent.click(await screen.findByRole('option', { name: 'com.acme/search' }));
+
+    await waitFor(() => {
+      expect(capturedFilters[capturedFilters.length - 1]).toBe(
+        `${sourceFilter} AND mcp_server_name = 'com.acme/search'`,
+      );
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Source' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Git' }));
+
+    await waitFor(() => {
+      expect(capturedFilters[capturedFilters.length - 1]).toBe(
+        `${baseFilter} AND source_type = 'git' AND mcp_server_name = 'com.acme/search'`,
+      );
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Source' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'All sources' }));
 
     await waitFor(() => {
       expect(capturedFilters[capturedFilters.length - 1]).toBe(`${baseFilter} AND mcp_server_name = 'com.acme/search'`);

@@ -38,6 +38,7 @@ const AgentPluginPage = () => {
   const [isActive, setIsActive] = useState<boolean>(true);
   const [member, setMember] = useState<MemberOption | null>(null);
   const [organization, setOrganization] = useState('');
+  const [sourceType, setSourceType] = useState<AgentPluginSourceType | undefined>(undefined);
   const [debouncedSearchFilter] = useDebounce(searchFilter, 500);
   const seenOrganizations = useRef(new Set<string>());
   const [organizations, setOrganizations] = useState<string[]>([]);
@@ -48,6 +49,7 @@ const AgentPluginPage = () => {
     searchText: debouncedSearchFilter,
     status: filterStatus,
     organization: organization.trim() || undefined,
+    sourceType,
     memberName: member?.kind === MemberKind.SKILL ? member.name : undefined,
     mcpServerName: member?.kind === MemberKind.MCP ? member.name : undefined,
   };
@@ -142,6 +144,8 @@ const AgentPluginPage = () => {
             organization={organization}
             onOrganizationChange={setOrganization}
             organizations={organizations}
+            sourceType={sourceType}
+            onSourceTypeChange={setSourceType}
             member={member}
             onMemberChange={setMember}
           />

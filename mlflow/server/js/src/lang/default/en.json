@@ -17867,6 +17867,10 @@
     "defaultMessage": "None",
     "description": "Label for experiments with no automatically inferred experiment type"
   },
+  "qrV+0b": {
+    "defaultMessage": "Source",
+    "description": "Aria label for Agent Plugin Registry source type filter"
+  },
   "qskex0": {
     "defaultMessage": "Conversation completeness",
     "description": "LLM template option"
@@ -18162,6 +18166,10 @@
   "rgSaFx": {
     "defaultMessage": "Span type",
     "description": "Section label for span type filters in the trace explorer."
+  },
+  "riP9H8": {
+    "defaultMessage": "Source",
+    "description": "Header for the parent source type column in the Agent Plugin Registry table"
   },
   "rj4nd8": {
     "defaultMessage": "Sampling controls. Adjust how creative or deterministic the model's responses are. Leave a field blank to use the provider's default. Some parameters may not be supported by the provider you are using.",
@@ -19366,6 +19374,10 @@
   "vaeS94": {
     "defaultMessage": "Platform Admin",
     "description": "Admin page title shown when the URL has no ?workspace=… (cross-workspace platform-admin view)"
+  },
+  "vav9ws": {
+    "defaultMessage": "All sources",
+    "description": "Agent Plugin catalog source filter option for any source"
   },
   "vbRrqF": {
     "defaultMessage": "Add question",

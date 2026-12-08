@@ -37,7 +37,7 @@ export const formatAgentPluginIdentity = (name: string, organization = ''): stri
 
 export const formatAgentPluginOrganization = (organization = ''): string => (organization ? `@${organization}` : '');
 
-export const formatAgentPluginSourceLabel = (sourceType?: AgentPluginSourceType | null): string => {
+export const formatAgentPluginSourceLabel = (sourceType?: AgentPluginStoredSourceType | null): string => {
   switch (sourceType) {
     case AgentPluginSourceType.Git:
       return 'Git';

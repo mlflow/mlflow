@@ -134,6 +134,7 @@ describe('useAgentPluginListQuery', () => {
 
   it.each<[string, AgentPluginCatalogFilters, AgentPluginCatalogFilters, string]>([
     ['status', { status: AgentPluginStatus.ACTIVE }, { status: AgentPluginStatus.DRAFT }, "status = 'draft'"],
+    ['sourceType', { sourceType: 'assembled' }, { sourceType: 'git' }, "source_type = 'git'"],
     ['memberName', { memberName: 'code-review' }, { memberName: 'security-review' }, "member_name = 'security-review'"],
     ['mcpMemberName', { mcpMemberName: 'search' }, { mcpMemberName: 'docs' }, "mcp_member_name = 'docs'"],
     [

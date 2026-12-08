@@ -19,6 +19,7 @@ import { FormattedMessage, useIntl } from 'react-intl';
 import {
   formatAgentPluginIdentity,
   formatAgentPluginOrganization,
+  formatAgentPluginSourceLabel,
   isAgentPluginDimmed,
   STATUS_TAG_COLOR,
 } from '../utils';
@@ -30,6 +31,8 @@ import { flexRowStyles, textEllipsisStyles, noShrinkStyles } from '../../common/
 import { AgentPluginIcon } from './AgentPluginIcon';
 import { AgentPluginsEmptyState } from './AgentPluginsEmptyState';
 import { AgentPluginTags } from './AgentPluginTags';
+
+const emptyCellPlaceholder = '—';
 
 const coreRowModel = getCoreRowModel<AgentPlugin>();
 const getRowId = (row: AgentPlugin) => formatAgentPluginIdentity(row.name, row.organization);
@@ -43,7 +46,7 @@ const getAgentPluginTableColumnFlex = (columnId: string) => {
 const AgentPluginMembersCell = ({ row }: CellContext<AgentPlugin, unknown>) => {
   const { skills, mcp_servers: mcpServers } = row.original.asset_counts;
 
-  if (!skills && !mcpServers) return '—';
+  if (!skills && !mcpServers) return emptyCellPlaceholder;
 
   return (
     <div>
@@ -100,7 +103,7 @@ const AgentPluginDescriptionCell = ({ getValue }: CellContext<AgentPlugin, unkno
     }
   }, []);
 
-  if (!value) return '—';
+  if (!value) return emptyCellPlaceholder;
 
   const content = (
     <span ref={ref} onMouseEnter={checkTruncation} css={{ display: 'block', ...textEllipsisStyles }}>
@@ -119,7 +122,7 @@ const AgentPluginDescriptionCell = ({ getValue }: CellContext<AgentPlugin, unkno
 
 const AgentPluginStatusCell = ({ row }: CellContext<AgentPlugin, unknown>) => {
   const status = row.original.status;
-  if (!status) return '—';
+  if (!status) return emptyCellPlaceholder;
   return (
     <Tag componentId="mlflow.agent_plugin_registry.table.status" color={STATUS_TAG_COLOR[status]}>
       {status === AgentPluginStatus.ACTIVE ? (
@@ -131,6 +134,16 @@ const AgentPluginStatusCell = ({ row }: CellContext<AgentPlugin, unknown>) => {
       ) : (
         status
       )}
+    </Tag>
+  );
+};
+
+const AgentPluginSourceCell = ({ row }: CellContext<AgentPlugin, unknown>) => {
+  const label = formatAgentPluginSourceLabel(row.original.source_type);
+  if (!label) return '-';
+  return (
+    <Tag componentId="mlflow.agent_plugin_registry.table.source" color="charcoal">
+      {label}
     </Tag>
   );
 };
@@ -155,7 +168,7 @@ const useAgentPluginTableColumns = () => {
           description: 'Header for the organization column in the Agent Plugin Registry table',
         }),
         id: 'organization',
-        accessorFn: (row) => formatAgentPluginOrganization(row.organization) || '—',
+        accessorFn: (row) => formatAgentPluginOrganization(row.organization) || emptyCellPlaceholder,
       },
       {
         header: intl.formatMessage({
@@ -172,7 +185,7 @@ const useAgentPluginTableColumns = () => {
           description: 'Header for the latest version column in the Agent Plugin Registry table',
         }),
         id: 'latestVersion',
-        accessorFn: (row) => (row.latest_version != null ? `v${row.latest_version}` : '—'),
+        accessorFn: (row) => (row.latest_version != null ? `v${row.latest_version}` : emptyCellPlaceholder),
       },
       {
         header: intl.formatMessage({
@@ -192,12 +205,20 @@ const useAgentPluginTableColumns = () => {
       },
       {
         header: intl.formatMessage({
+          defaultMessage: 'Source',
+          description: 'Header for the parent source type column in the Agent Plugin Registry table',
+        }),
+        id: 'source',
+        cell: AgentPluginSourceCell,
+      },
+      {
+        header: intl.formatMessage({
           defaultMessage: 'Last modified',
           description: 'Header for the last modified column in the Agent Plugin Registry table',
         }),
         id: 'lastModified',
         accessorFn: ({ last_updated_timestamp }) =>
-          last_updated_timestamp ? Utils.formatTimestamp(last_updated_timestamp, intl) : '—',
+          last_updated_timestamp ? Utils.formatTimestamp(last_updated_timestamp, intl) : emptyCellPlaceholder,
       },
       {
         header: intl.formatMessage({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { AgentPluginStatus } from './types';
+import { AgentPluginSourceType, AgentPluginStatus } from './types';
 import {
   buildAgentPluginCatalogFilterString,
   compareAgentPluginVersionStrings,
@@ -122,6 +122,10 @@ describe('agent plugin filter strings', () => {
 
   it.each(Object.values(AgentPluginStatus))('supports status %s', (status) => {
     expect(buildAgentPluginCatalogFilterString({ status })).toBe(`status = '${status}'`);
+  });
+
+  it.each(Object.values(AgentPluginSourceType))('supports source type %s', (sourceType) => {
+    expect(buildAgentPluginCatalogFilterString({ sourceType })).toBe(`source_type = '${sourceType}'`);
   });
 
   it('combines all filters with AND', () => {

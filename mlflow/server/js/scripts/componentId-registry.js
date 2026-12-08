@@ -556,6 +556,7 @@ module.exports = {
   "mlflow.agent_plugin_registry.filter.active": "",
   "mlflow.agent_plugin_registry.filter.member": "",
   "mlflow.agent_plugin_registry.filter.organization": "",
+  "mlflow.agent_plugin_registry.filter.source_type": "",
   "mlflow.agent_plugin_registry.search": "",
   "mlflow.agent_plugin_registry.search.help_tooltip": "",
   "mlflow.agent_plugin_registry.table.description_tooltip": "",
@@ -565,6 +566,7 @@ module.exports = {
   "mlflow.agent_plugin_registry.table.name_tooltip": "",
   "mlflow.agent_plugin_registry.table.pagination": "",
   "mlflow.agent_plugin_registry.table.skill_count": "",
+  "mlflow.agent_plugin_registry.table.source": "",
   "mlflow.agent_plugin_registry.table.status": "",
 
   // -- mlflow.artifact_view --
