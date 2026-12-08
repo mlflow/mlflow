@@ -110,6 +110,7 @@ describe('AgentPluginPage', () => {
     expect(screen.getByRole('option', { name: 'local-review' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'com.acme/search' })).toBeInTheDocument();
 
+    await userEvent.clear(memberInput);
     await userEvent.type(memberInput, '@acme/code', { skipClick: true });
     expect(screen.queryByRole('option', { name: '@research/code-review' })).not.toBeInTheDocument();
     await userEvent.click(await screen.findByRole('option', { name: '@acme/code-review' }));
@@ -121,10 +122,12 @@ describe('AgentPluginPage', () => {
       expect(capturedFilters[capturedFilters.length - 1]).toBe(`${baseFilter} AND member_name = 'code-review'`);
     });
 
+    await userEvent.clear(memberInput);
     await userEvent.type(memberInput, '@research/code');
     await userEvent.click(await screen.findByRole('option', { name: '@research/code-review' }));
     expect(memberInput).toHaveValue('@research/code-review');
 
+    await userEvent.clear(memberInput);
     await userEvent.type(memberInput, 'com.acme/search');
     await userEvent.click(await screen.findByRole('option', { name: 'com.acme/search' }));
 
