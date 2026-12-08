@@ -1432,6 +1432,19 @@ def test_validate_third_party_scorer_data_rejects_litellm_secret_reference_model
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
+@pytest.mark.parametrize("model", ["os.environ:/MY_SECRET", "litellm:/os.environ/MY_SECRET"])
+def test_validate_third_party_scorer_data_rejects_litellm_secret_reference_kwargs_model(model):
+    # Deserialization falls back to `kwargs.model` when the top-level model is null.
+    scorer = _trulens_scorer({"model": model})
+    scorer["third_party_scorer_data"]["model"] = None
+    with pytest.raises(
+        MlflowException,
+        match="third_party_scorer_data.model must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_third_party_scorer_data(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
 @pytest.mark.parametrize(
     "model", ["openai:/gpt-4o", "litellm:/openai/gpt-4o", "databricks", "gateway:/os.environ", None]
 )
@@ -1753,6 +1766,44 @@ def test_validate_scorer_destination_options_can_leave_out_rejected_values(
     with pytest.raises(MlflowException, match=f"{field} must contain only") as exc:
         _validate_scorer_destination_options(serialized_scorer, show_value=False)
     assert "us-east-1.example.com" not in exc.value.message
+
+
+def _memalign_judge(**models):
+    return {
+        "name": "memalign",
+        "memory_augmented_judge_data": {
+            "base_judge": _instructions_judge({}),
+            "semantic_memory": [],
+            **models,
+        },
+    }
+
+
+@pytest.mark.parametrize("key", ["embedding_model", "reflection_lm"])
+@pytest.mark.parametrize("model", ["os.environ:/MY_SECRET", "oidc:/env/MY_SECRET", "os.environ/X"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_validate_scorer_destination_options_rejects_memalign_secret_reference_models(
+    key, model, wrapped
+):
+    scorer = _memalign_judge(**{key: model})
+    if wrapped:
+        scorer = {
+            "name": "ensemble",
+            "ensemble_scorer_data": {"ensemble_fn": "majority_vote", "scorers": [scorer]},
+        }
+    with pytest.raises(
+        MlflowException,
+        match=f"memory_augmented_judge_data.{key} must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_scorer_destination_options(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("model", ["openai:/text-embedding-3-small", "gateway:/os.environ", None])
+def test_validate_scorer_destination_options_accepts_plain_memalign_models(model):
+    _validate_scorer_destination_options(
+        _memalign_judge(embedding_model=model, reflection_lm=model)
+    )
 
 
 def test_validate_gateway_secret_auth_config_rejects_private_api_base():

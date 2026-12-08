@@ -1548,17 +1548,18 @@ def _validate_third_party_scorer_data(
                 f"{' or '.join(map(repr, _LITELLM_SECRET_REFERENCE_PREFIXES))}: LiteLLM replaces "
                 "these with the server's environment variables or files."
             )
-        model = data.get("model")
-        # The TruLens LiteLLM fallback passes the model to LiteLLM as '<provider>/<name>', or as
-        # the bare '<name>' for the 'litellm' provider, so both forms are checked.
-        if _is_litellm_secret_reference_model(model) or (
-            isinstance(model, str)
-            and _contains_litellm_secret_reference(model.partition(":/")[2].lstrip("/"))
-        ):
-            raise MlflowException.invalid_parameter_value(
-                "third_party_scorer_data.model must not be a model URI that LiteLLM resolves "
-                "from the server's environment variables or files."
-            )
+        # Deserialization uses `kwargs.model` when `model` is null, so both are checked. The
+        # TruLens LiteLLM fallback passes the model to LiteLLM as '<provider>/<name>', or as the
+        # bare '<name>' for the 'litellm' provider, so both forms are checked too.
+        for model in (data.get("model"), (kwargs or {}).get("model")):
+            if _is_litellm_secret_reference_model(model) or (
+                isinstance(model, str)
+                and _contains_litellm_secret_reference(model.partition(":/")[2].lstrip("/"))
+            ):
+                raise MlflowException.invalid_parameter_value(
+                    "third_party_scorer_data.model must not be a model URI that LiteLLM "
+                    "resolves from the server's environment variables or files."
+                )
         for key, value in _iter_key_values(kwargs, GATEWAY_REGION_KEYS):
             try:
                 _validate_region_name(
@@ -1643,17 +1644,47 @@ def _validate_judge_inference_params(
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
 
 
+def _iter_memory_augmented_judge_data(value: Any) -> Iterator[dict[str, Any]]:
+    """Yield every ``memory_augmented_judge_data`` mapping nested anywhere in a scorer."""
+    if isinstance(value, dict):
+        data = value.get("memory_augmented_judge_data")
+        if isinstance(data, dict):
+            yield data
+        for nested in value.values():
+            yield from _iter_memory_augmented_judge_data(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _iter_memory_augmented_judge_data(nested)
+
+
+# MemAlign passes these model URIs through `convert_mlflow_uri_to_litellm`, which turns
+# '<provider>:/<name>' into '<provider>/<name>' just like the judge adapter.
+_MEMORY_AUGMENTED_JUDGE_MODEL_FIELDS = ("embedding_model", "reflection_lm")
+
+
+def _validate_memory_augmented_judge_models(serialized_scorer: dict[str, Any]) -> None:
+    """Reject MemAlign model URIs that LiteLLM would resolve from the server's environment."""
+    for data in _iter_memory_augmented_judge_data(serialized_scorer):
+        for key in _MEMORY_AUGMENTED_JUDGE_MODEL_FIELDS:
+            if _is_litellm_secret_reference_model(data.get(key)):
+                raise MlflowException.invalid_parameter_value(
+                    f"memory_augmented_judge_data.{key} must not be a model URI that LiteLLM "
+                    "resolves from the server's environment variables or files."
+                )
+
+
 def _validate_scorer_destination_options(
     serialized_scorer: Any, *, show_value: bool = True
 ) -> None:
     """Reject a serialized scorer whose options set where its LLM client sends requests.
 
-    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks. Pass
-    ``show_value=False`` when checking a stored scorer whose error is logged, so that rejected
-    stored values stay out of the server logs.
+    Runs the third-party scorer ``kwargs``, judge ``inference_params`` and MemAlign model
+    checks. Pass ``show_value=False`` when checking a stored scorer whose error is logged, so
+    that rejected stored values stay out of the server logs.
     """
     _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
     _validate_judge_inference_params(serialized_scorer, show_value=show_value)
+    _validate_memory_augmented_judge_models(serialized_scorer)
 
 
 def _validate_icon_url(url: str) -> None:
