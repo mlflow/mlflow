@@ -26,7 +26,6 @@ from mlflow import pyfunc
 from mlflow.environment_variables import MLFLOW_DEFAULT_PREDICTION_DEVICE
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.utils import _save_example
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
@@ -225,7 +224,6 @@ def save_model(
     pip_requirements: list[str] | str | None = None,
     extra_pip_requirements: list[str] | str | None = None,
     metadata: dict[str, Any] | None = None,
-    inference: dict[str, Any] | None = None,
 ) -> None:
     """Save a diffusers adapter model to a path on the local file system.
 
@@ -248,9 +246,7 @@ def save_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
-        inference: {{ inference }}
     """
-    inference_section = _build_inference_section(inference)
     try:
         import diffusers
     except ImportError as e:
@@ -307,8 +303,6 @@ def save_model(
     mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     # Copy adapter weights — normalize to the standard filename that
     # load_lora_weights() expects, so inference works regardless of
@@ -431,7 +425,6 @@ def log_model(
     step: int = 0,
     model_id: str | None = None,
     name: str | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """Log a diffusers adapter model as an MLflow artifact for the current run.
@@ -457,7 +450,6 @@ def log_model(
         step: {{ step }}
         model_id: {{ model_id }}
         name: {{ name }}
-        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
 
     Returns:
@@ -485,7 +477,6 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
-        inference=inference,
     )
 
 

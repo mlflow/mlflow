@@ -60,7 +60,6 @@ import mlflow
 from mlflow import pyfunc
 from mlflow.environment_variables import MLFLOW_DFS_TMP
 from mlflow.models import Model
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import ModelSignature
 from mlflow.models.utils import ModelInputExample, _save_example
@@ -213,7 +212,6 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    inference: dict[str, Any] | None = None,
 ):
     """
     Log a ``Johnsnowlabs NLUPipeline`` created via `nlp.load()
@@ -283,7 +281,6 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
-        inference: {{ inference }}
 
     Returns:
         A :py:class:`ModelInfo <mlflow.models.model.ModelInfo>` instance that contains the
@@ -329,8 +326,6 @@ def log_model(
     """
 
     _validate_env_vars()
-    # Fail before `_maybe_save_model` writes the model to the artifact repo.
-    inference_section = _build_inference_section(inference)
     run_id = mlflow.tracking.fluent._get_or_start_run().info.run_id
     run_root_artifact_uri = mlflow.get_artifact_uri()
     remote_model_path = None
@@ -365,7 +360,6 @@ def log_model(
             model_type=model_type,
             step=step,
             model_id=model_id,
-            inference=inference,
         )
     # Otherwise, override the default model log behavior and save model directly to artifact repo
     logged_model = _initialize_logged_model(
@@ -377,8 +371,6 @@ def log_model(
         flavor=FLAVOR_NAME,
     )
     mlflow_model = Model(artifact_path=logged_model.artifact_location, run_id=run_id)
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
     with TempDir() as tmp:
         tmp_model_metadata_dir = tmp.path()
         _save_model_metadata(
@@ -518,7 +510,6 @@ def save_model(
     extra_pip_requirements=None,
     metadata=None,
     store_license=False,
-    inference: dict[str, Any] | None = None,
 ):
     """
     Save a Spark johnsnowlabs Model to a local path.
@@ -574,7 +565,6 @@ def save_model(
         metadata: {{ metadata }}
         store_license: If True, the license will be stored with the model and used and
             re-loading it.
-        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -606,14 +596,11 @@ def save_model(
         # supports datatypes defined in https://nlp.johnsnowlabs.com/docs/en/jsl/predict_api#supported-data-types
         model.predict(["I hate covid", "I love covid"])
     """
-    inference_section = _build_inference_section(inference)
     _validate_env_vars()
     if mlflow_model is None:
         mlflow_model = Model()
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
     # Spark ML stores the model on DFS if running on a cluster
     # Save it to a DFS temp dir first and copy it to local path
     if dfs_tmpdir is None:

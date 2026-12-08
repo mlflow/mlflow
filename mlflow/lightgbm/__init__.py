@@ -37,7 +37,6 @@ from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_signature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -150,7 +149,6 @@ def save_model(
     serialization_format=None,
     skops_trusted_types=None,
     extra_files=None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -182,7 +180,6 @@ def save_model(
         skops_trusted_types: A list of trusted types when loading model that is saved as
             the "skops" format.
         extra_files: {{ extra_files }}
-        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     .. code-block:: python
@@ -224,7 +221,6 @@ def save_model(
 
         [0 0 0 0 0]
     """
-    inference_section = _build_inference_section(inference)
     import lightgbm as lgb
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -257,8 +253,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     if serialization_format == "skops":
         skops_trusted_types = list(
@@ -379,7 +373,6 @@ def log_model(
     model_id: str | None = None,
     serialization_format=None,
     skops_trusted_types: list[str] | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -423,7 +416,6 @@ def log_model(
             which can execute arbitrary code during deserialization.
         skops_trusted_types: A list of trusted types when loading model that is saved as
             the "skops" format.
-        inference: {{ inference }}
         kwargs: kwargs to pass to `lightgbm.Booster.save_model`_ method.
 
     Returns:
@@ -499,7 +491,6 @@ def log_model(
         serialization_format=serialization_format,
         skops_trusted_types=skops_trusted_types,
         **kwargs,
-        inference=inference,
     )
 
 

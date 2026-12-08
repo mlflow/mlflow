@@ -35,7 +35,6 @@ from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -198,7 +197,6 @@ def save_model(
     metadata=None,
     skops_trusted_types=None,
     extra_files=None,
-    inference: dict[str, Any] | None = None,
 ):
     """
     Save a scikit-learn model to a path on the local file system. Produces a MLflow Model
@@ -236,7 +234,6 @@ def save_model(
         skops_trusted_types: A list of trusted types when loading model that is saved as
             the ``mlflow.sklearn.SERIALIZATION_FORMAT_SKOPS`` format.
         extra_files: {{ extra_files }}
-        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -267,7 +264,6 @@ def save_model(
             serialization_format=mlflow.sklearn.SERIALIZATION_FORMAT_PICKLE,
         )
     """
-    inference_section = _build_inference_section(inference)
     import sklearn
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -310,8 +306,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     if serialization_format == SERIALIZATION_FORMAT_SKOPS:
         model_data_subpath = _SKOPS_MODEL_DATA_SUBPATH

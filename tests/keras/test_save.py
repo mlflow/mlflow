@@ -7,13 +7,6 @@ from mlflow.keras.utils import get_model_signature
 from mlflow.models import ModelSignature
 from mlflow.types import Schema, TensorSpec
 
-from tests.helper_functions import (
-    INFERENCE_ARGUMENT_CASES,
-    INVALID_INFERENCE_ARGUMENTS,
-    assert_inference_recorded,
-    assert_inference_rejected,
-)
-
 
 def _get_keras_model():
     return keras.Sequential([
@@ -120,26 +113,3 @@ def test_save_model_with_signature():
 
     # Clean up the global policy.
     keras.mixed_precision.set_dtype_policy("float32")
-
-
-@pytest.mark.parametrize(("inference", "expected"), INFERENCE_ARGUMENT_CASES)
-def test_save_and_log_model_with_inference(tmp_path, inference, expected):
-    model = _get_keras_model()
-    assert_inference_recorded(
-        lambda path, inference: mlflow.keras.save_model(model, str(path), inference=inference),
-        lambda inference: mlflow.keras.log_model(model, name="model", inference=inference),
-        tmp_path,
-        inference,
-        expected,
-    )
-
-
-@pytest.mark.parametrize("inference", INVALID_INFERENCE_ARGUMENTS)
-def test_save_and_log_model_reject_invalid_inference(tmp_path, inference):
-    model = _get_keras_model()
-    assert_inference_rejected(
-        lambda path, inference: mlflow.keras.save_model(model, str(path), inference=inference),
-        lambda inference: mlflow.keras.log_model(model, name="model", inference=inference),
-        tmp_path,
-        inference,
-    )

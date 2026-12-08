@@ -1,6 +1,5 @@
 import importlib
 import inspect
-import re
 from pathlib import Path
 
 import pytest
@@ -118,101 +117,51 @@ def test_model_inference_is_a_copy():
     assert model.inference == _USER_TRUE
 
 
-def test_setting_inference_replaces_an_unvalidated_section(tmp_path):
+@pytest.mark.parametrize(
+    "section",
+    [
+        "gpu",
+        {"batch_size": 8, "batchable": True},
+        {"batchable": {"value": True, "source": "detected_v2"}},
+        {"batchable": {"value": "maybe"}},
+    ],
+)
+def test_model_load_keeps_a_section_it_cannot_validate(section, tmp_path, caplog):
+    path = tmp_path / "MLmodel"
+    path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
+
+    model = Model.load(path)
+    assert model.inference == section
+    assert model.get_model_info().inference == section
+    assert "is kept as it is" in caplog.text
+
+    model.save(path)
+    assert yaml.safe_load(path.read_text())["inference"] == section
+
+
+def test_setting_inference_replaces_a_section_kept_as_it_is(tmp_path):
     path = tmp_path / "MLmodel"
     path.write_text(yaml.safe_dump({"flavors": {}, "inference": "gpu"}))
     model = Model.load(path)
+
     model.inference = _USER_TRUE
+    assert model.inference == _USER_TRUE
     assert model.to_dict()["inference"] == _USER_TRUE
-
-
-@pytest.mark.parametrize(
-    ("section", "readable"),
-    [
-        ("gpu", None),
-        ({"batch_size": 8, "batchable": True}, {"batch_size": 8}),
-        ({"batchable": {"value": True, "source": "detected_v2"}}, None),
-        ({"batchable": {"value": "maybe"}}, None),
-    ],
-)
-def test_model_load_keeps_inference_entries_it_cannot_validate(section, readable, tmp_path, caplog):
-    path = tmp_path / "MLmodel"
-    path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
-
-    model = Model.load(path)
-    assert model.inference == readable
-    assert model.get_model_info().inference == readable
-    assert "Ignoring the `inference" in caplog.text
-
-    model.save(path)
-    assert yaml.safe_load(path.read_text())["inference"] == section
-
-
-@pytest.fixture
-def known_triton_key(monkeypatch):
-    """
-    This version knows only the `batchable` key. Pretend that `triton` is a known key whose
-    entries are validated, so that an invalid known entry can sit next to a valid one.
-    """
-    model_module = importlib.import_module("mlflow.models.model")
-    validate = model_module._validate_inference_section
-
-    def validate_with_triton(section):
-        triton = section.get("triton") if isinstance(section, dict) else None
-        if "triton" in (section or {}) and not (
-            isinstance(triton, dict) and isinstance(triton.get("format_version"), int)
-        ):
-            raise MlflowException.invalid_parameter_value("`inference.triton` is malformed.")
-        return validate(section)
-
-    monkeypatch.setattr(model_module, "KNOWN_SECTION_KEYS", ("batchable", "triton"))
-    monkeypatch.setattr(model_module, "_validate_inference_section", validate_with_triton)
-
-
-def test_invalid_known_entry_keeps_valid_entries(known_triton_key, tmp_path, caplog):
-    section = {
-        "batchable": {"value": True, "source": "user"},
-        "triton": {"format_version": "1"},
-        "batch_size": 8,
-    }
-    path = tmp_path / "MLmodel"
-    path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
-
-    model = Model.load(path)
-    assert model.inference == {"batchable": _USER_TRUE["batchable"], "batch_size": 8}
-    assert model.get_model_info().inference == model.inference
-    assert "Ignoring the `inference.triton` entry" in caplog.text
-
-    model.save(path)
-    assert yaml.safe_load(path.read_text())["inference"] == section
-
-
-def test_resaving_keeps_every_inference_entry_verbatim(known_triton_key, tmp_path):
-    section = {
-        "batchable": {"value": True, "source": "user"},
-        "triton": {"format_version": "1"},
-        "batch_size": 8,
-    }
-    path = tmp_path / "MLmodel"
-    path.write_text(yaml.safe_dump({"flavors": {}, "inference": section}))
-    model = Model.load(path)
-
-    model.inference = model.inference
-    model.save(path)
-    assert yaml.safe_load(path.read_text())["inference"] == section
-
-    # Setting the section replaces the entries that the getter returns. The entry this version
-    # can't validate is kept unless the new section sets the same key.
-    model.inference = {"batchable": {"value": False, "source": "user"}}
-    assert model.inference == {"batchable": {"value": False, "source": "user"}}
-    assert model.to_dict()["inference"] == {
-        "batchable": {"value": False, "source": "user"},
-        "triton": {"format_version": "1"},
-    }
 
     model.inference = None
     assert model.inference is None
-    assert model.to_dict()["inference"] == {"triton": {"format_version": "1"}}
+    assert "inference" not in model.to_dict()
+
+
+def test_private_keys_cannot_bypass_validation(tmp_path):
+    invalid = {"batchable": {"value": "yes", "source": "user"}}
+    path = tmp_path / "MLmodel"
+    path.write_text(yaml.safe_dump({"flavors": {}, "_inference": invalid}))
+    model = Model.load(path)
+    assert model.inference is None
+    assert "inference" not in model.to_dict()
+
+    assert Model(_inference=invalid).inference is None
 
 
 @pytest.mark.parametrize(
@@ -258,7 +207,7 @@ def test_metadata_does_not_affect_inference(tmp_path):
         path=tmp_path / "m2",
         python_model=_IdentityModel(),
         metadata={"batchable": False, "inference": {"batchable": True}},
-        inference={"batchable": True},
+        mlflow_model=Model(inference=_USER_TRUE),
     )
     m2 = Model.load(tmp_path / "m2")
     assert m2.metadata == {"batchable": False, "inference": {"batchable": True}}
@@ -288,7 +237,9 @@ def test_log_model_rejects_invalid_inference_before_creating_logged_model():
 def test_save_model_and_log_model_write_the_same_mlmodel(tmp_path):
     save_path = tmp_path / "saved"
     mlflow.pyfunc.save_model(
-        path=save_path, python_model=_IdentityModel(), inference={"batchable": False}
+        path=save_path,
+        python_model=_IdentityModel(),
+        mlflow_model=Model(inference={"batchable": {"value": False, "source": "user"}}),
     )
     with mlflow.start_run():
         model_info = mlflow.pyfunc.log_model(
@@ -312,56 +263,35 @@ def test_save_model_and_log_model_write_the_same_mlmodel(tmp_path):
     assert saved == logged
 
 
-_FLAVOR_MODULES = [
-    "mlflow.catboost",
-    "mlflow.diffusers",
-    "mlflow.dspy",
-    "mlflow.h2o",
-    "mlflow.johnsnowlabs",
-    "mlflow.keras",
-    "mlflow.langchain",
-    "mlflow.lightgbm",
-    "mlflow.llama_index",
-    "mlflow.onnx",
-    "mlflow.openai",
-    "mlflow.paddle",
-    "mlflow.pmdarima",
-    "mlflow.prophet",
-    "mlflow.pyfunc",
-    "mlflow.pytorch",
-    "mlflow.sentence_transformers",
-    "mlflow.sklearn",
-    "mlflow.spacy",
-    "mlflow.spark",
-    "mlflow.statsmodels",
-    "mlflow.tensorflow",
-    "mlflow.transformers",
-    "mlflow.xgboost",
+def test_sklearn_log_model_records_inference():
+    from sklearn.linear_model import LinearRegression
+
+    model = LinearRegression().fit([[0.0], [1.0]], [0.0, 1.0])
+    with mlflow.start_run():
+        model_info = mlflow.sklearn.log_model(model, name="model", inference={"batchable": True})
+    assert model_info.inference == _USER_TRUE
+    assert Model.load(model_info.model_uri).inference == _USER_TRUE
+
+
+# The flavors whose `log_model` documents `inference`, and the framework each one needs. Other
+# flavors whose `log_model` forwards `**kwargs` to `Model.log` accept it too.
+_DOCUMENTED_FLAVORS = [
+    ("mlflow.pyfunc", None),
+    ("mlflow.sklearn", "sklearn"),
+    ("mlflow.pytorch", "torch"),
+    ("mlflow.onnx", "onnx"),
+    ("mlflow.tensorflow", "tensorflow"),
+    ("mlflow.keras", "keras"),
 ]
 
 
-_FLAVOR_FUNCTIONS = [
-    *((module, function) for module in _FLAVOR_MODULES for function in ("log_model", "save_model")),
-    ("mlflow.shap", "log_explainer"),
-    ("mlflow.shap", "save_explainer"),
-]
-
-
-@pytest.mark.parametrize(("module_name", "function_name"), _FLAVOR_FUNCTIONS)
-def test_flavor_accepts_and_documents_inference(module_name, function_name):
-    func = getattr(importlib.import_module(module_name), function_name)
+@pytest.mark.parametrize(("module_name", "framework"), _DOCUMENTED_FLAVORS)
+def test_flavor_log_model_accepts_and_documents_inference(module_name, framework):
+    if framework is not None:
+        pytest.importorskip(framework)
+    func = importlib.import_module(module_name).log_model
     param = inspect.signature(func).parameters["inference"]
     assert param.default is None
     assert param.kind in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY)
     assert "{{ inference }}" not in func.__doc__
     assert "``batchable`` (``bool``)" in func.__doc__
-
-
-def test_flavor_list_covers_every_log_model():
-    mlflow_root = Path(mlflow.__file__).parent
-    packages = {
-        "mlflow." + path.relative_to(mlflow_root).parts[0]
-        for path in mlflow_root.rglob("*.py")
-        if re.search(r"^def log_(model|explainer)\(", path.read_text(), re.MULTILINE)
-    }
-    assert packages == {module for module, _ in _FLAVOR_FUNCTIONS}

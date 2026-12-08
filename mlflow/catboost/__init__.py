@@ -29,7 +29,6 @@ import yaml
 import mlflow
 from mlflow import pyfunc
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -98,7 +97,6 @@ def save_model(
     extra_pip_requirements=None,
     metadata=None,
     extra_files=None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """Save a CatBoost model to a path on the local file system.
@@ -118,11 +116,9 @@ def save_model(
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
         extra_files: {{ extra_files }}
-        inference: {{ inference }}
         kwargs: kwargs to pass to `CatBoost.save_model` method.
 
     """
-    inference_section = _build_inference_section(inference)
     import catboost as cb
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -145,8 +141,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     model_data_path = os.path.join(path, _MODEL_BINARY_FILE_NAME)
     cb_model.save_model(model_data_path, **kwargs)
@@ -230,7 +224,6 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """Log a CatBoost model as an MLflow artifact for the current run.
@@ -261,7 +254,6 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
-        inference: {{ inference }}
         kwargs: kwargs to pass to `CatBoost.save_model`_ method.
 
     Returns:
@@ -290,7 +282,6 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
-        inference=inference,
     )
 
 

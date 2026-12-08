@@ -28,15 +28,11 @@ from mlflow.utils.model_utils import _get_flavor_configuration
 from mlflow.utils.requirements_utils import _parse_requirements
 
 from tests.helper_functions import (
-    INFERENCE_ARGUMENT_CASES,
-    INVALID_INFERENCE_ARGUMENTS,
     _assert_pip_requirements,
     _compare_conda_env_requirements,
     _compare_logged_code_paths,
     _is_available_on_pypi,
     _mlflow_major_version_string,
-    assert_inference_recorded,
-    assert_inference_rejected,
     assert_register_model_called_with_local_model_path,
     pyfunc_serve_and_score_model,
 )
@@ -659,33 +655,4 @@ def test_sklearn_regressor_model_save_load_by_skops(lgb_sklearn_regressor_model,
     np.testing.assert_array_almost_equal(
         reloaded_model.predict(lgb_sklearn_regressor_model.inference_dataframe),
         reloaded_pyfunc.predict(lgb_sklearn_regressor_model.inference_dataframe),
-    )
-
-
-@pytest.mark.parametrize(("inference", "expected"), INFERENCE_ARGUMENT_CASES)
-def test_save_and_log_model_with_inference(lgb_model, tmp_path, inference, expected):
-    assert_inference_recorded(
-        lambda path, inference: mlflow.lightgbm.save_model(
-            lgb_model.model, path=path, inference=inference
-        ),
-        lambda inference: mlflow.lightgbm.log_model(
-            lgb_model.model, name="model", inference=inference
-        ),
-        tmp_path,
-        inference,
-        expected,
-    )
-
-
-@pytest.mark.parametrize("inference", INVALID_INFERENCE_ARGUMENTS)
-def test_save_and_log_model_reject_invalid_inference(lgb_model, tmp_path, inference):
-    assert_inference_rejected(
-        lambda path, inference: mlflow.lightgbm.save_model(
-            lgb_model.model, path=path, inference=inference
-        ),
-        lambda inference: mlflow.lightgbm.log_model(
-            lgb_model.model, name="model", inference=inference
-        ),
-        tmp_path,
-        inference,
     )

@@ -14,7 +14,6 @@ from mlflow import pyfunc
 from mlflow.entities.model_registry.prompt import Prompt
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_pip_requirements
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -130,7 +129,6 @@ def save_model(
     conda_env=None,
     metadata: dict[str, Any] | None = None,
     extra_files=None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ) -> None:
     """
@@ -172,10 +170,8 @@ def save_model(
         conda_env: {{ conda_env }}
         metadata: {{ metadata }}
         extra_files: {{ extra_files }}
-        inference: {{ inference }}
         kwargs: {{ kwargs }}
     """
-    inference_section = _build_inference_section(inference)
     import sentence_transformers
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -207,8 +203,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
     model_config = None
     if task is not None:
         mlflow_model.metadata = _verify_task_and_update_metadata(task, mlflow_model.metadata)
@@ -330,7 +324,6 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -406,7 +399,6 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
-        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
     """
     if task is not None:
@@ -435,7 +427,6 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
-        inference=inference,
     )
 
 

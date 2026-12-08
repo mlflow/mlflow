@@ -81,7 +81,7 @@ the following fields:
 - `databricks_runtime`: Databricks runtime version and type, if the model was trained in a Databricks notebook or job.
 - `mlflow_version`: The version of MLflow that was used to log the model.
 - `inference`: Facts about the model that MLflow records for the serving system, set with the
-  `inference` argument of `log_model` and `save_model`. See [Inference section](#inference-section).
+  `inference` argument of `log_model`. See [Inference section](#inference-section).
 
 ### Inference section
 
@@ -107,8 +107,10 @@ inference:
     source: user # user | detected
 ```
 
-`inference` accepts `{"batchable": True}` or `{"batchable": False}`. Every built-in flavor's
-`log_model` and `save_model` accept it. If you don't pass it, nothing is recorded,
+`inference` accepts `{"batchable": True}` or `{"batchable": False}`. The `log_model` functions of
+`mlflow.pyfunc`, `mlflow.pytorch`, `mlflow.sklearn`, `mlflow.onnx`, `mlflow.tensorflow` and
+`mlflow.keras` accept it. To record it with `save_model`, pass the
+section itself: `mlflow_model=Model(inference={"batchable": {"value": True, "source": "user"}})`. If you don't pass it, nothing is recorded,
 and the model is treated as not batchable. Read it back with `Model.load(model_uri).inference` or
 `ModelInfo.inference`.
 

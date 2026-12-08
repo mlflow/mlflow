@@ -29,7 +29,6 @@ from mlflow import environment_variables, pyfunc
 from mlflow.environment_variables import MLFLOW_DFS_TMP
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _LOG_MODEL_INFER_SIGNATURE_WARNING_TEMPLATE
 from mlflow.models.utils import _Example, _save_example
@@ -148,7 +147,6 @@ def log_model(
     pip_requirements=None,
     extra_pip_requirements=None,
     metadata=None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -246,7 +244,6 @@ def log_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
-        inference: {{ inference }}
         kwargs: Extra arguments to pass to the Spark model ``save`` method.
 
     Returns:
@@ -277,8 +274,6 @@ def log_model(
         mlflow.spark.log_model(model, "spark-model")
     """
     _validate_model(spark_model)
-    # Fail before any of the save paths below writes the model.
-    inference_section = _build_inference_section(inference)
     from pyspark.ml import PipelineModel
 
     if _is_spark_connect_model(spark_model):
@@ -297,7 +292,6 @@ def log_model(
             pip_requirements=pip_requirements,
             extra_pip_requirements=extra_pip_requirements,
             metadata=metadata,
-            inference=inference,
         )
 
     if not isinstance(spark_model, PipelineModel):
@@ -352,12 +346,9 @@ def log_model(
             pip_requirements=pip_requirements,
             extra_pip_requirements=extra_pip_requirements,
             metadata=metadata,
-            inference=inference,
         )
     # Otherwise, override the default model log behavior and save model directly to artifact repo
     mlflow_model = Model(artifact_path=artifact_path, run_id=run_id)
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
     with TempDir() as tmp:
         tmp_model_metadata_dir = tmp.path()
         _save_model_metadata(
@@ -724,7 +715,6 @@ def save_model(
     pip_requirements=None,
     extra_pip_requirements=None,
     metadata=None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -751,7 +741,6 @@ def save_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
-        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     .. code-block:: python
@@ -764,7 +753,6 @@ def save_model(
         model = ...
         mlflow.spark.save_model(model, "spark-model")
     """
-    inference_section = _build_inference_section(inference)
     _validate_model(spark_model)
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
 
@@ -780,8 +768,6 @@ def save_model(
         mlflow_model = Model()
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     # for automatic signature inference, we use an inline implementation rather than the
     # `_infer_signature_from_input_example` API because we need to convert model predictions from a

@@ -46,7 +46,6 @@ from mlflow.models.dependencies_schemas import (
     _get_dependencies_schema_from_model,
     _get_dependencies_schemas,
 )
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import (
     MLMODEL_FILE_NAME,
     MODEL_CODE_PATH,
@@ -146,7 +145,6 @@ def save_model(
     persist_dir=None,
     model_config=None,
     streamable: bool | None = None,
-    inference: dict[str, Any] | None = None,
 ):
     """
     Save a LangChain model to a path on the local file system.
@@ -252,9 +250,7 @@ def save_model(
         streamable: A boolean value indicating if the model supports streaming prediction. If
             True, the model must implement `stream` method. If None, streamable is
             set to True if the model implements `stream` method. Default to `None`.
-        inference: {{ inference }}
     """
-    inference_section = _build_inference_section(inference)
     import langchain
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -328,8 +324,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     with _get_dependencies_schemas() as dependencies_schemas:
         schema = dependencies_schemas.to_dict()
@@ -470,7 +464,6 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    inference: dict[str, Any] | None = None,
 ):
     """
     Log a LangChain model as an MLflow artifact for the current run.
@@ -599,7 +592,6 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
-        inference: {{ inference }}
 
     Returns:
         A :py:class:`ModelInfo <mlflow.models.model.ModelInfo>` instance that contains the
@@ -631,7 +623,6 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
-        inference=inference,
     )
 
 

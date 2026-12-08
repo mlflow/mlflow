@@ -35,7 +35,6 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.ml_package_versions import _ML_PACKAGE_VERSIONS
 from mlflow.models import Model, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import ModelInputExample, _save_example
@@ -370,7 +369,6 @@ def save_model(
     metadata=None,
     export_model: bool = False,
     serialization_format: Literal["pickle", "pt2"] | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -418,7 +416,6 @@ def save_model(
             virtually executing model.forward) and only supports Numpy array / Tensor or a list
             of Numpy arrays / Tensors as inputs. For details, see
             https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export/pt2_archive.html.
-        inference: {{ inference }}
         kwargs: kwargs to pass to ``torch.save`` method.
 
     .. code-block:: python
@@ -473,7 +470,6 @@ def save_model(
         predict X: 30.0, y_pred: 60.13
 
     """
-    inference_section = _build_inference_section(inference)
     import torch
     from torch.export import Dim as ExportDim
 
@@ -527,8 +523,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     code_dir_subpath = _validate_and_copy_code_paths(code_paths, path)
 

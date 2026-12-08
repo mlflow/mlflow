@@ -21,7 +21,6 @@ import mlflow
 from mlflow import pyfunc
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
@@ -92,7 +91,6 @@ def save_model(
     extra_pip_requirements=None,
     metadata=None,
     extra_files=None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -118,7 +116,6 @@ def save_model(
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
         extra_files: {{ extra_files }}
-        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     .. code-block:: python
@@ -193,7 +190,6 @@ def save_model(
         mlflow.paddle.save_model(model, sk_path_dir)
         print("Model saved in run %s" % mlflow.active_run().info.run_id)
     """
-    inference_section = _build_inference_section(inference)
     import paddle
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
@@ -215,8 +211,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     model_data_subpath = _MODEL_DATA_SUBPATH
     output_path = os.path.join(path, model_data_subpath)
@@ -369,7 +363,6 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -406,7 +399,6 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
-        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     Returns:
@@ -460,7 +452,6 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
-        inference=inference,
     )
 
 

@@ -29,15 +29,11 @@ from mlflow.utils.proto_json_utils import dataframe_from_parsed_json
 from mlflow.xgboost import _exclude_unrecognized_kwargs
 
 from tests.helper_functions import (
-    INFERENCE_ARGUMENT_CASES,
-    INVALID_INFERENCE_ARGUMENTS,
     _assert_pip_requirements,
     _compare_conda_env_requirements,
     _compare_logged_code_paths,
     _is_available_on_pypi,
     _mlflow_major_version_string,
-    assert_inference_recorded,
-    assert_inference_rejected,
     assert_register_model_called_with_local_model_path,
     pyfunc_serve_and_score_model,
 )
@@ -697,32 +693,3 @@ def test_exclude_unrecognized_kwargs():
     assert _exclude_unrecognized_kwargs(custom_func, params) == params
     assert _exclude_unrecognized_kwargs(custom_func2, params) == params
     assert _exclude_unrecognized_kwargs(custom_func3, params) == {"x": 1, "y": 2}
-
-
-@pytest.mark.parametrize(("inference", "expected"), INFERENCE_ARGUMENT_CASES)
-def test_save_and_log_model_with_inference(xgb_model, tmp_path, inference, expected):
-    assert_inference_recorded(
-        lambda path, inference: mlflow.xgboost.save_model(
-            xgb_model.model, path=path, inference=inference
-        ),
-        lambda inference: mlflow.xgboost.log_model(
-            xgb_model.model, name="model", inference=inference
-        ),
-        tmp_path,
-        inference,
-        expected,
-    )
-
-
-@pytest.mark.parametrize("inference", INVALID_INFERENCE_ARGUMENTS)
-def test_save_and_log_model_reject_invalid_inference(xgb_model, tmp_path, inference):
-    assert_inference_rejected(
-        lambda path, inference: mlflow.xgboost.save_model(
-            xgb_model.model, path=path, inference=inference
-        ),
-        lambda inference: mlflow.xgboost.log_model(
-            xgb_model.model, name="model", inference=inference
-        ),
-        tmp_path,
-        inference,
-    )

@@ -40,7 +40,7 @@ class BatchableSource(str, Enum):
 
 
 class InferenceArgument(TypedDict, total=False):
-    """The ``inference`` argument of ``log_model`` and ``save_model``."""
+    """The ``inference`` argument of ``log_model``."""
 
     batchable: bool
 
@@ -60,9 +60,6 @@ class InferenceSection(TypedDict, total=False):
     batchable: BatchableEntry
 
 
-# Keys of the stored section that this version knows how to validate. Other keys are unknown to
-# this version and are kept as they are.
-KNOWN_SECTION_KEYS = (BATCHABLE,)
 _SUPPORTED_ARGUMENT_KEYS = (BATCHABLE,)
 _SOURCE_VALUES = tuple(source.value for source in BatchableSource)
 
@@ -74,10 +71,8 @@ def _is_valid_batchable_value(value: Any) -> bool:
 
 def _build_inference_section(inference: InferenceArgument | None) -> InferenceSection | None:
     """
-    Validate the ``inference`` argument of ``log_model`` / ``save_model`` and convert it into the
-    ``inference`` section of the MLmodel file. Call it at the start of ``save_model``, before
-    anything is written, and pass the result to the model's ``inference`` setter once the
-    :py:class:`Model <mlflow.models.Model>` exists.
+    Validate the ``inference`` argument of ``log_model`` and convert it into the ``inference``
+    section of the MLmodel file. ``Model.log`` calls it before anything is written.
 
     Args:
         inference: The user's argument, for example ``{"batchable": True}``.

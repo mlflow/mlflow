@@ -12,7 +12,6 @@ from mlflow.exceptions import MlflowException
 from mlflow.llama_index.constant import FLAVOR_NAME
 from mlflow.llama_index.pyfunc_wrapper import create_pyfunc_wrapper
 from mlflow.models import Model, ModelInputExample, ModelSignature
-from mlflow.models.inference import _build_inference_section
 from mlflow.models.model import (
     MLMODEL_FILE_NAME,
     MODEL_CODE_PATH,
@@ -134,7 +133,6 @@ def save_model(
     extra_pip_requirements: list[str] | str | None = None,
     conda_env=None,
     metadata: dict[str, Any] | None = None,
-    inference: dict[str, Any] | None = None,
 ) -> None:
     """
     Save a LlamaIndex model to a path on the local file system.
@@ -191,9 +189,7 @@ def save_model(
         extra_pip_requirements: {{ extra_pip_requirements }}
         conda_env: {{ conda_env }}
         metadata: {{ metadata }}
-        inference: {{ inference }}
     """
-    inference_section = _build_inference_section(inference)
     from llama_index.core.indices.base import BaseIndex
 
     from mlflow.llama_index.serialize_objects import serialize_settings
@@ -255,8 +251,6 @@ def save_model(
         mlflow_model.signature = signature
     if metadata is not None:
         mlflow_model.metadata = metadata
-    if inference_section is not None:
-        mlflow_model.inference = inference_section
 
     # NB: llama_index.core.Settings is a singleton that manages the storage/service context
     # for a given llama_index application. Given it holds the required objects for most of
@@ -340,7 +334,6 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -457,7 +450,6 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
-        inference: {{ inference }}
         kwargs: Additional arguments for :py:class:`mlflow.models.model.Model`
     """
     return Model.log(
@@ -483,7 +475,6 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
-        inference=inference,
     )
 
 
