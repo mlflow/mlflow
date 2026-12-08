@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Request
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -32,11 +32,17 @@ from mlflow.server.skill_registry_api import (
     _request_with_multipart_size_limit,
     _validate_registration_metadata_size,
 )
+from mlflow.store.tracking import NOT_SET
 from mlflow.utils.validation import (
     _MAX_REGISTRY_ICONS_PER_LIST,
+    _validate_agent_plugin_name,
     _validate_icon_mime_type,
     _validate_icon_url,
+    _validate_organization_name,
 )
+
+_AGENT_PLUGIN_NAME_PATH_PATTERN = r"^[^@/][^/]*$"
+AgentPluginNamePath = Annotated[str, Path(pattern=_AGENT_PLUGIN_NAME_PATH_PATTERN)]
 
 
 def get_agent_plugin_api_route_prefixes() -> tuple[str, ...]:
@@ -450,3 +456,98 @@ async def import_agent_plugin(request: Request) -> ImportRegisterResponse:
         plugin_version=AgentPluginVersionResponse.from_entity(plugin),
         member_skill_versions=[ImportedSkillVersionResponse.from_entity(skill) for skill in skills],
     )
+
+
+def _validate_agent_plugin_path_identity(organization: str, name: str) -> None:
+    _validate_organization_name(organization)
+    _validate_agent_plugin_name(name)
+
+
+def _icons_to_entities(
+    icons: list[AgentPluginIconRequestPayload] | None,
+) -> list[dict[str, Any]] | None:
+    if icons is None:
+        return None
+    return [icon.model_dump(exclude_none=True) for icon in icons]
+
+
+@agent_plugin_router.post("", response_model=AgentPluginResponse)
+def create_agent_plugin(body: CreateAgentPluginRequest, request: Request) -> AgentPluginResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(body.organization, body.name)
+    plugin = _get_tracking_store().create_agent_plugin(
+        name=body.name,
+        organization=body.organization,
+        description=body.description,
+        icons=_icons_to_entities(body.icons),
+        created_by=getattr(request.state, "username", None),
+    )
+    return AgentPluginResponse.from_entity(plugin)
+
+
+def _get_agent_plugin(name: str, organization: str = "") -> AgentPluginResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    return AgentPluginResponse.from_entity(
+        _get_tracking_store().get_agent_plugin(name=name, organization=organization)
+    )
+
+
+@agent_plugin_router.get("/@{organization}/{name}", response_model=AgentPluginResponse)
+def get_organization_agent_plugin(
+    organization: str,
+    name: AgentPluginNamePath,
+) -> AgentPluginResponse:
+    return _get_agent_plugin(name=name, organization=organization)
+
+
+@agent_plugin_router.get("/{name}", response_model=AgentPluginResponse)
+def get_agent_plugin(name: AgentPluginNamePath) -> AgentPluginResponse:
+    return _get_agent_plugin(name=name)
+
+
+def _update_agent_plugin(
+    name: str,
+    body: UpdateAgentPluginRequest,
+    request: Request,
+    organization: str = "",
+) -> AgentPluginResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    description = body.description if "description" in body.model_fields_set else NOT_SET
+    icons = _icons_to_entities(body.icons) if "icons" in body.model_fields_set else NOT_SET
+    plugin = _get_tracking_store().update_agent_plugin(
+        name=name,
+        organization=organization,
+        description=description,
+        icons=icons,
+        last_updated_by=getattr(request.state, "username", None),
+    )
+    return AgentPluginResponse.from_entity(plugin)
+
+
+@agent_plugin_router.patch("/@{organization}/{name}", response_model=AgentPluginResponse)
+def update_organization_agent_plugin(
+    organization: str,
+    name: AgentPluginNamePath,
+    body: UpdateAgentPluginRequest,
+    request: Request,
+) -> AgentPluginResponse:
+    return _update_agent_plugin(
+        name=name,
+        organization=organization,
+        body=body,
+        request=request,
+    )
+
+
+@agent_plugin_router.patch("/{name}", response_model=AgentPluginResponse)
+def update_agent_plugin(
+    name: AgentPluginNamePath,
+    body: UpdateAgentPluginRequest,
+    request: Request,
+) -> AgentPluginResponse:
+    return _update_agent_plugin(name=name, body=body, request=request)

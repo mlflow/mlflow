@@ -1,5 +1,9 @@
+from unittest import mock
+
 import pytest
+from fastapi import FastAPI
 from pydantic import ValidationError
+from starlette.testclient import TestClient
 
 from mlflow.entities.agent_plugin import AgentPlugin
 from mlflow.entities.agent_plugin_version import AgentPluginVersion
@@ -12,9 +16,20 @@ from mlflow.server.agent_plugin_api import (
     CreateAgentPluginRequest,
     CreateAgentPluginVersionRequest,
     RegisterAgentPluginRequest,
+    agent_plugin_router,
     get_agent_plugin_api_route_prefixes,
     is_agent_plugin_api_path,
 )
+from mlflow.server.fastapi_app import add_registry_exception_handlers
+from mlflow.store.tracking import NOT_SET
+
+
+def _create_agent_plugin_app() -> FastAPI:
+    app = FastAPI()
+    add_registry_exception_handlers(app)
+    for prefix in get_agent_plugin_api_route_prefixes():
+        app.include_router(agent_plugin_router, prefix=prefix)
+    return app
 
 
 def test_agent_plugin_api_route_prefixes():
@@ -30,6 +45,111 @@ def test_agent_plugin_api_route_prefixes():
 def test_create_agent_plugin_request_rejects_unknown_fields():
     with pytest.raises(ValidationError, match="unsupported"):
         CreateAgentPluginRequest(name="demo", unsupported=True)
+
+
+def test_agent_plugin_parent_routes_are_registered_under_both_prefixes():
+    client = TestClient(_create_agent_plugin_app())
+    schema = client.get("/openapi.json").json()
+
+    expected_routes = {
+        "": {"post"},
+        "/{name}": {"get", "patch"},
+        "/@{organization}/{name}": {"get", "patch"},
+    }
+    for prefix in get_agent_plugin_api_route_prefixes():
+        for suffix, methods in expected_routes.items():
+            route = f"{prefix}{suffix}"
+            assert route in schema["paths"], route
+            assert methods <= set(schema["paths"][route]), route
+
+
+def test_create_agent_plugin_parent_passes_identity_and_audit_user():
+    plugin = AgentPlugin(name="demo", organization="acme")
+    store = mock.Mock()
+    store.create_agent_plugin.return_value = plugin
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.post(
+            "/api/3.0/mlflow/agent-plugins",
+            json={"name": "demo", "organization": "acme", "description": "A plugin"},
+        )
+
+    assert response.status_code == 200
+    store.create_agent_plugin.assert_called_once_with(
+        name="demo",
+        organization="acme",
+        description="A plugin",
+        icons=None,
+        created_by=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "store_method", "payload", "expected_args"),
+    [
+        (
+            "get",
+            "/ajax-api/3.0/mlflow/agent-plugins/demo",
+            "get_agent_plugin",
+            None,
+            {"name": "demo", "organization": ""},
+        ),
+        (
+            "get",
+            "/ajax-api/3.0/mlflow/agent-plugins/@acme/demo",
+            "get_agent_plugin",
+            None,
+            {"name": "demo", "organization": "acme"},
+        ),
+        (
+            "patch",
+            "/ajax-api/3.0/mlflow/agent-plugins/demo",
+            "update_agent_plugin",
+            {},
+            {
+                "name": "demo",
+                "organization": "",
+                "description": NOT_SET,
+                "icons": NOT_SET,
+                "last_updated_by": None,
+            },
+        ),
+        (
+            "patch",
+            "/ajax-api/3.0/mlflow/agent-plugins/@acme/demo",
+            "update_agent_plugin",
+            {"description": None, "icons": None},
+            {
+                "name": "demo",
+                "organization": "acme",
+                "description": None,
+                "icons": None,
+                "last_updated_by": None,
+            },
+        ),
+    ],
+)
+def test_agent_plugin_parent_organization_routes(
+    method: str,
+    path: str,
+    store_method: str,
+    payload: dict[str, object] | None,
+    expected_args: dict[str, object],
+):
+    plugin = AgentPlugin(name="demo", organization="acme")
+    store = mock.Mock()
+    getattr(store, store_method).return_value = plugin
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = getattr(client, method)(
+            path,
+            **({"json": payload} if payload is not None else {}),
+        )
+
+    assert response.status_code == 200
+    getattr(store, store_method).assert_called_once_with(**expected_args)
 
 
 def test_register_agent_plugin_request_includes_parent_identity():
