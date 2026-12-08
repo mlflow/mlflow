@@ -1,6 +1,6 @@
 ---
 name: merge-risk
-description: Estimate the merge risk of an MLflow pull request — small (safe to stamp) or not-small (needs a closer look) — from its diff and description only, scoring alignment, impact, rollback cost, and error detection. Writes a verdict JSON for the review workflow's silent merge-risk job; posts nothing.
+description: Estimate the merge risk of an MLflow pull request — small (safe to stamp) or not-small (needs a closer look) — from its diff and description only. Writes a verdict JSON for the review workflow's silent merge-risk job; posts nothing.
 disable-model-invocation: true
 argument-hint: "<pr_json> <diff> <out_dir>"
 arguments: [pr_json, diff, out_dir]
@@ -27,68 +27,45 @@ diff and description only; do not run or verify the PR's code.
    ```
 
 2. Judge the pull request per the rubric below, using the signals as evidence.
-3. Write `<out_dir>/verdict.json` with exactly these fields, nothing else:
-
-   ```json
-   {
-     "small_change": true,
-     "borderline": false,
-     "alignment": "good",
-     "impact": "small",
-     "rollback": "low",
-     "error_detection": "n/a",
-     "rationale": "<decisive evidence, floors hit or excepted; max 1000 chars>"
-   }
-   ```
-
-   Enums: alignment `poor|decent|good`; impact `large|medium|small`; rollback
-   `high|medium|low`; error_detection `poor|decent|good|n/a`. The workflow
-   computes the weighted score from the four categories; do not include it.
+3. Write `<out_dir>/verdict.json` following the [payload schema](payload.schema.yml)
+   — exactly its fields, nothing else. Nothing validates it downstream, so the
+   file you write is the contract.
 
 4. Do nothing else: no labels, no comments, no other files, no posting. The
    job running you is silent by design.
 
 ## Rubric
 
-Hard floors — never small, regardless of score:
+Hard floors — never small, regardless of anything else. `signals.floors_hit`
+computes them mechanically; a floor is only avoided by an exception below:
 
+- Storage layer or schema migrations (`mlflow/store/`, migrations).
+- Shared utilities, when substantively changing shared behavior
+  (`mlflow/utils/`, `mlflow/environment_variables`, `mlflow/exceptions`);
+  additive optional plumbing (new default-off props) is not a floor.
+- Auth or security code (`mlflow/server/handlers`, `mlflow/server/auth/`,
+  `rest_utils`).
 - Removing or weakening a sandbox/security control on a job that holds tokens
   (srt, bubblewrap, sandbox-runtime, network allowlists, deny rules).
-- Softening a public parsing contract: turning an error/raise into silent
-  acceptance on a public parsing path (from_dict, enum/type widening on public
-  dataclass fields, schema coercion that stops raising).
+- CI/pipeline changes (`.github/workflows`, `.github/actions`, `.claude/sandbox`).
+- Dependencies (`pyproject.toml`, `requirements/`, `package.json`).
 
-Score these categories (⚠️ = 3, 👀 = 2, ✅ = 1; N/A scores ✅):
+Floor exceptions: docs-only diffs are exempt from every floor;
+test-requirements pins are exempt from dependencies; pro-security CI changes
+(de-scoping, permission-narrowing, removing automation) are exempt from
+ci/pipeline.
 
-- Alignment (poor ⚠️ / decent 👀 / good ✅, weight 1x): code aligns with the
-  description and source issue, when present. Behavior assumptions and drive-bys
-  must be documented.
-- Impact (large ⚠️ / medium 👀 / small ✅, weight 2x): scope is contained and
-  away from sensitive code paths. Consider blast radius: potential impact or
-  scope of the changes. Sensitive areas carry outsized risk regardless of diff size.
-- Rollback cost (high ⚠️ / medium 👀 / low ✅, weight 1.5x): the code is
-  reversible once merged. Consider one-way vs. two-way doors.
-- Error detection (poor ⚠️ / decent 👀 / good ✅ / N/A ✅, weight 1x): if this
-  breaks in production, someone should find out before users report it (tests,
-  CI, telemetry). Swallowed errors and fallbacks that hide failures score poor.
+Without floors hit, SMALL means all of:
 
-Score = Σ(score × weight) / Σ(weights). Bands: low < 1.5; medium 1.5 to
-< 2.25; high ≥ 2.25. Verdict: low → small_change = true; medium or high →
-small_change = false. Hard floors force small_change = false.
+- The change is coherent with the description and its stated intent, and does
+  not alter behavior for callers outside that intent.
+- One coherent user impact — the same semantic fix applied consistently
+  across related call paths is one area, not file geography.
+- Reversible once merged; no one-way doors (schema migrations, public
+  parsing-contract changes that stop raising are never small).
 
-Mechanical floor signals (signals.floors_hit) count toward Impact, except:
-comment/doc-only diffs are exempt from every floor; test-requirements pins are
-exempt from dependencies; PRO-SECURITY CI changes (de-scoping,
-permission-narrowing, removing automation) are exempt from ci/pipeline.
-
-Scope rules: one product area means coherent user impact, not file geography —
-the same semantic fix applied consistently across related call paths is one
-area. Additive optional plumbing through shared components (new default-off
-props) is not a shared-utility change; substantive changes to shared behavior
-are. The change must not alter behavior for callers outside its stated intent.
-
-Rounds-to-approval, whether the PR was merged, and diff size alone are not
-risk signals.
+Not risk signals: rounds-to-approval, whether the PR was merged, and diff size
+alone.
 
 Set borderline = true when the verdict rests on an unverifiable claim or the
 evidence genuinely cuts both ways.
