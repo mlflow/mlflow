@@ -6069,6 +6069,38 @@ def test_deprecated_end_trace_v2_handler_drops_server_managed_metadata(
     }
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "MLFLOW.GATEWAY.ENDPOINTID",
+        "mlflow.auth.UserName",
+        "mlflow.auth.username ",
+        "mlflow.auth.us\u00e9rname",
+        "mlflow.gateway.endpoint\u200bId",
+        "\uff4dlflow.auth.username",
+    ],
+)
+def test_start_trace_v3_handler_drops_collation_equivalent_server_managed_metadata(
+    mock_get_request_message, mock_tracking_store, key
+):
+    trace_info = TraceInfo(
+        trace_id="tr-123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        state=TraceState.OK,
+        trace_metadata={key: "v", "user_key": "v"},
+    )
+    mock_get_request_message.return_value = StartTraceV3(
+        trace=ProtoTrace(trace_info=trace_info.to_proto())
+    )
+    mock_tracking_store.start_trace.side_effect = lambda trace_info: trace_info
+
+    response = _start_trace_v3()
+
+    assert response.status_code == 200
+    assert mock_tracking_store.start_trace.call_args.args[0].trace_metadata == {"user_key": "v"}
+
+
 def test_link_prompts_to_trace_handler(mock_get_request_message, mock_tracking_store):
     """Test link_prompts_to_trace handler.
 

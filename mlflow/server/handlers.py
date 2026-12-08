@@ -2937,9 +2937,24 @@ _HANDLER_BLOCKED_TRACE_METADATA = frozenset({
 })
 
 
+def _fold_trace_metadata_key(key: str) -> str:
+    # Databases with case-, accent- or pad-insensitive collations (e.g. MySQL, SQL Server) treat
+    # variants such as `MLFLOW.AUTH.USERNAME` or `mlflow.auth.username ` as equal to the reserved
+    # key in queries, so compare a folded, printable-ASCII form of the key.
+    folded = unicodedata.normalize("NFKD", key.casefold()).encode("ascii", "ignore").decode()
+    return "".join(char for char in folded if char.isprintable()).strip()
+
+
+_HANDLER_BLOCKED_TRACE_METADATA_FOLDED = frozenset(
+    _fold_trace_metadata_key(key) for key in _HANDLER_BLOCKED_TRACE_METADATA
+)
+
+
 def _drop_blocked_trace_metadata(metadata: dict[str, str]) -> dict[str, str]:
     return {
-        key: value for key, value in metadata.items() if key not in _HANDLER_BLOCKED_TRACE_METADATA
+        key: value
+        for key, value in metadata.items()
+        if _fold_trace_metadata_key(key) not in _HANDLER_BLOCKED_TRACE_METADATA_FOLDED
     }
 
 
