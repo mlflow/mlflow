@@ -63,7 +63,7 @@ describe('TracesV4PageContent sessions in the trace drawer', () => {
     const href = new URL(screen.getByRole('link', { name: 'sess-1' }).getAttribute('href') ?? '', 'http://localhost');
     expect(href.pathname).toContain('/experiments/exp-1/chat-sessions/sess-1');
     expect(href.searchParams.get('q')).toBe('hello');
-    expect(href.searchParams.get('selectedTraceId')).toBe('tr-000');
+    expect(href.searchParams.get('selectedTraceId')).toBe('trace:/cat.sch/tr-000');
   }, 30000);
 
   test('with the new eval runs UI off, a session row still leaves for the chat session page', async () => {

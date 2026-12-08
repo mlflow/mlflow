@@ -516,7 +516,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
         const searchParams = new URLSearchParams(sessionLinkSearch);
         SESSION_LINK_DROPPED_PARAMS.forEach((param) => searchParams.delete(param));
         if (trace.trace_id) {
-          searchParams.set(SELECTED_TRACE_ID_QUERY_PARAM, trace.trace_id);
+          searchParams.set(SELECTED_TRACE_ID_QUERY_PARAM, createTraceV4LongIdentifier(trace));
         }
         const query = searchParams.toString();
         return query ? `${baseUrl}?${query}` : baseUrl;

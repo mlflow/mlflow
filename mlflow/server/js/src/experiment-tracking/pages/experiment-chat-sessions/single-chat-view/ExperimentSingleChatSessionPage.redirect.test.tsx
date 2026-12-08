@@ -63,6 +63,17 @@ describe('ExperimentSingleChatSessionPage with the new eval runs UI', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  test('opens a canonical linked turn without waiting for the session search', async () => {
+    jest.mocked(useSearchMlflowTraces).mockReturnValue({ data: undefined, isLoading: true, isFetching: false });
+    mockSearch = '?selectedTraceId=trace%3A%2Fexp-1%2Ftr-2';
+    renderPage();
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    const url = new URL(mockNavigate.mock.calls[0][0] as string, 'http://localhost');
+    expect(url.searchParams.get('traceId')).toBe('trace:/exp-1/tr-2');
+    expect(url.searchParams.get('selectedTraceId')).toBeNull();
+  });
+
   test('opens the session in the Traces tab drawer on its first turn, keeping the link parameters', async () => {
     jest.mocked(useSearchMlflowTraces).mockReturnValue({ data: TURNS, isLoading: false, isFetching: false });
     mockSearch = '?q=hello';
