@@ -34,12 +34,11 @@ def mock_link():
 
 def test_set_agent_creates_genai_experiment():
     with mock.patch("mlflow.tracking.fluent.get_default_trace_location") as mock_default:
-        experiment = mlflow.set_agent("agent")
+        assert mlflow.set_agent(name="agent") is None
 
     mock_default.assert_not_called()
-    assert experiment.name == "agent"
+    experiment = mlflow.get_experiment_by_name("agent")
     assert experiment.tags == {MLFLOW_EXPERIMENT_KIND: ExperimentKind.GENAI_DEVELOPMENT}
-    assert mlflow.get_experiment(experiment.experiment_id).tags == experiment.tags
     assert _get_experiment_id() == experiment.experiment_id
 
 
@@ -48,10 +47,9 @@ def test_set_agent_overwrites_experiment_kind():
         "agent", tags={MLFLOW_EXPERIMENT_KIND: ExperimentKind.CUSTOM_MODEL_DEVELOPMENT}
     )
 
-    experiment = mlflow.set_agent(experiment_id=experiment_id)
+    mlflow.set_agent(experiment_id=experiment_id)
 
-    assert experiment.experiment_id == experiment_id
-    assert experiment.tags[MLFLOW_EXPERIMENT_KIND] == ExperimentKind.GENAI_DEVELOPMENT
+    assert _get_experiment_id() == experiment_id
     assert (
         mlflow.get_experiment(experiment_id).tags[MLFLOW_EXPERIMENT_KIND]
         == ExperimentKind.GENAI_DEVELOPMENT
@@ -59,13 +57,12 @@ def test_set_agent_overwrites_experiment_kind():
 
 
 def test_set_agent_does_not_retag_genai_experiment():
-    mlflow.set_agent("agent")
+    mlflow.set_agent(name="agent")
 
     with mock.patch.object(TrackingServiceClient, "set_experiment_tag") as mock_set_tag:
-        experiment = mlflow.set_agent("agent")
+        mlflow.set_agent(name="agent")
 
     mock_set_tag.assert_not_called()
-    assert experiment.tags[MLFLOW_EXPERIMENT_KIND] == ExperimentKind.GENAI_DEVELOPMENT
 
 
 @pytest.mark.parametrize(
@@ -86,12 +83,13 @@ def test_set_agent_links_default_trace_location(mock_link):
         "mlflow.tracking.fluent.get_default_trace_location",
         return_value=UnityCatalog("main", "default"),
     ) as mock_default:
-        experiment = mlflow.set_agent("agent")
+        mlflow.set_agent(name="agent")
 
     mock_default.assert_called_once_with()
-    expected = UnityCatalog("main", "default", table_prefix=experiment.experiment_id)
-    assert mock_link.call_args.kwargs["trace_location"] == expected
-    assert experiment.trace_location == expected
+    experiment = mlflow.get_experiment_by_name("agent")
+    assert mock_link.call_args.kwargs["trace_location"] == UnityCatalog(
+        "main", "default", table_prefix=experiment.experiment_id
+    )
     assert experiment.tags[MLFLOW_EXPERIMENT_KIND] == ExperimentKind.GENAI_DEVELOPMENT
 
 
@@ -103,12 +101,13 @@ def test_set_agent_without_default_trace_location_warns(mock_link):
         ) as mock_default,
         mock.patch("mlflow.tracking.fluent._logger.warning") as mock_warning,
     ):
-        experiment = mlflow.set_agent("agent")
+        mlflow.set_agent(name="agent")
 
     mock_default.assert_called_once_with()
     mock_warning.assert_called_once()
     assert "No default Unity Catalog trace location" in mock_warning.call_args.args[0]
     assert mock_link.call_args.kwargs["trace_location"] is None
+    experiment = mlflow.get_experiment_by_name("agent")
     assert experiment.tags[MLFLOW_EXPERIMENT_KIND] == ExperimentKind.GENAI_DEVELOPMENT
 
 
@@ -119,10 +118,10 @@ def test_set_agent_keeps_existing_trace_location(mock_link):
     )
 
     with mock.patch("mlflow.tracking.fluent.get_default_trace_location") as mock_default:
-        experiment = mlflow.set_agent("agent")
+        mlflow.set_agent(name="agent")
 
     mock_default.assert_not_called()
-    assert experiment.experiment_id == experiment_id
+    assert _get_experiment_id() == experiment_id
     assert mock_link.call_args.kwargs["trace_location"] is None
 
 
@@ -131,8 +130,7 @@ def test_set_agent_prefers_explicit_trace_location(mock_link):
     location = UnityCatalog("catalog", "schema", table_prefix="pfx")
 
     with mock.patch("mlflow.tracking.fluent.get_default_trace_location") as mock_default:
-        experiment = mlflow.set_agent("agent", trace_location=location)
+        mlflow.set_agent(name="agent", trace_location=location)
 
     mock_default.assert_not_called()
     assert mock_link.call_args.kwargs["trace_location"] == location
-    assert experiment.trace_location == location

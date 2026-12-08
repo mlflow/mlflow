@@ -19,7 +19,6 @@ from mlflow.entities import Dataset as DatasetEntity
 from mlflow.entities import (
     DatasetInput,
     Experiment,
-    ExperimentTag,
     InputTag,
     LoggedModel,
     LoggedModelInput,
@@ -373,7 +372,7 @@ def set_agent(
     name: str | None = None,
     experiment_id: str | None = None,
     trace_location: UnityCatalog | None = None,
-) -> Experiment:
+) -> None:
     """
     Set the experiment of a GenAI agent or application as the active experiment. This works like
     :py:func:`mlflow.set_experiment` and additionally:
@@ -392,17 +391,14 @@ def set_agent(
             of ``mlflow.entities.trace_location.UnityCatalog(...)``. Only supported with a
             Databricks tracking URI.
 
-    Returns:
-        An instance of :py:class:`mlflow.entities.Experiment` representing the new active
-        experiment.
-
     .. code-block:: python
         :test:
         :caption: Example
 
         import mlflow
 
-        experiment = mlflow.set_agent("my-agent")
+        mlflow.set_agent(name="my-agent")
+        experiment = mlflow.get_experiment_by_name("my-agent")
         print(f"Tags: {experiment.tags}")
 
     .. code-block:: text
@@ -438,11 +434,9 @@ def set_agent(
     experiment = set_experiment(name, experiment_id, trace_location=trace_location)
 
     if experiment.tags.get(MLFLOW_EXPERIMENT_KIND) != ExperimentKind.GENAI_DEVELOPMENT:
-        tag = ExperimentTag(MLFLOW_EXPERIMENT_KIND, ExperimentKind.GENAI_DEVELOPMENT.value)
-        client.set_experiment_tag(experiment.experiment_id, tag.key, tag.value)
-        experiment._add_tag(tag)
-
-    return experiment
+        client.set_experiment_tag(
+            experiment.experiment_id, MLFLOW_EXPERIMENT_KIND, ExperimentKind.GENAI_DEVELOPMENT.value
+        )
 
 
 def _set_experiment_primary_metric(
