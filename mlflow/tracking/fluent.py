@@ -400,13 +400,15 @@ def set_agent(
         import mlflow
 
         mlflow.set_agent(name="my-agent")
-        experiment = mlflow.get_experiment_by_name("my-agent")
-        print(f"Tags: {experiment.tags}")
 
-    .. code-block:: text
-        :caption: Output
 
-        Tags: {'mlflow.experimentKind': 'genai_development'}
+        @mlflow.trace
+        def answer(question: str) -> str:
+            return f"You asked: {question}"
+
+
+        # The trace is logged to the "my-agent" experiment.
+        answer("What is MLflow?")
     """
     if (name is None) == (experiment_id is None):
         raise MlflowException.invalid_parameter_value(
