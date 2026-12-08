@@ -2,6 +2,7 @@ import json
 import logging
 import pathlib
 import re
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -443,24 +444,43 @@ def _get_load_kwargs():
     return load_kwargs
 
 
-def _check_modules_are_built_in(model_dir):
-    # Sentence Transformers < 6.0 imports a module class that `modules.json` names from the
-    # Python files in a local model directory even when `trust_remote_code` is False.
+@contextmanager
+def _refuse_custom_modules_unless_allowed(model_dir):
+    # Sentence Transformers < 6.0 imports module classes named in the model's configs (e.g.
+    # `modules.json`, `router_config.json`) from the Python files in a local model directory
+    # even when `trust_remote_code` is False.
     if _is_model_code_loading_allowed():
+        yield
         return
+
     modules_json = pathlib.Path(model_dir, "modules.json")
-    if not modules_json.exists():
-        return
-    modules = json.loads(modules_json.read_text())
-    class_refs = [module.get("type") if isinstance(module, dict) else module for module in modules]
-    if custom_refs := [
-        ref
-        for ref in class_refs
-        if not (isinstance(ref, str) and ref.startswith("sentence_transformers."))
-    ]:
+    if modules_json.exists():
+        modules = json.loads(modules_json.read_text())
+        class_refs = [m.get("type") if isinstance(m, dict) else m for m in modules]
+        if custom_refs := [
+            ref
+            for ref in class_refs
+            if not (isinstance(ref, str) and ref.startswith("sentence_transformers."))
+        ]:
+            _check_model_code_loading_allowed(
+                f"a Sentence Transformers model with custom modules {custom_refs}"
+            )
+
+    # Nested modules (e.g. `Router` sub-modules, `WordEmbeddings` tokenizers) are resolved through
+    # `sentence_transformers.util.import_module_class`, which imports this function lazily.
+    from transformers import dynamic_module_utils
+
+    def _refuse(class_reference, *args, **kwargs):
         _check_model_code_loading_allowed(
-            f"a Sentence Transformers model with custom modules {custom_refs}"
+            f"a Sentence Transformers model with custom module {class_reference!r}"
         )
+
+    original = dynamic_module_utils.get_class_from_dynamic_module
+    dynamic_module_utils.get_class_from_dynamic_module = _refuse
+    try:
+        yield
+    finally:
+        dynamic_module_utils.get_class_from_dynamic_module = original
 
 
 def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
@@ -472,9 +492,9 @@ def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
     """
     import sentence_transformers
 
-    _check_modules_are_built_in(path)
     load_kwargs = _get_load_kwargs()
-    model = sentence_transformers.SentenceTransformer(path, **load_kwargs)
+    with _refuse_custom_modules_unless_allowed(path):
+        model = sentence_transformers.SentenceTransformer(path, **load_kwargs)
     model_config = model_config or {}
     task = model_config.get("task", None)
     return _SentenceTransformerModelWrapper(model, task)
@@ -517,9 +537,9 @@ def load_model(model_uri: str, dst_path: str | None = None):
 
     _add_code_from_conf_to_system_path(local_model_path, flavor_config)
 
-    _check_modules_are_built_in(local_model_dir)
     load_kwargs = _get_load_kwargs()
-    return sentence_transformers.SentenceTransformer(str(local_model_dir), **load_kwargs)
+    with _refuse_custom_modules_unless_allowed(local_model_dir):
+        return sentence_transformers.SentenceTransformer(str(local_model_dir), **load_kwargs)
 
 
 def _get_default_signature():
