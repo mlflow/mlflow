@@ -68,6 +68,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
 from mlflow.genai.discovery.schedule import (
+    scheduled_detection_active,
     scheduled_detection_filter_string,
     scheduled_detection_secret_id,
 )
@@ -2091,22 +2092,27 @@ def _can_schedule_issue_detection_by_experiment_tag(
     """What ``DetectIssues`` requires, for a tag that creates or changes a detection schedule.
 
     The dispatcher later runs that schedule as the server, with no request to authorize, so the
-    tag write is the only place the caller can be checked. A filter tag is checked with the filter
-    it sets. The schedule tag carries none, but the dispatcher pairs it with the filter tag already
-    stored on the experiment, so it is checked with that one.
+    tag write is the only place the caller can be checked. Only a write that leaves an active
+    schedule is checked, so anyone who can edit the experiment can still turn a schedule off: a
+    paused or unparseable schedule never runs. A schedule tag carries no filter, but the dispatcher
+    pairs it with the filter tag already stored on the experiment, so it is checked with that one.
+    A filter tag is checked with the filter it sets, when the stored schedule is active; otherwise
+    the check happens when a schedule tag later turns it on.
     """
-    if key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
-        experiment = _fetch_or_none(_get_tracking_store().get_experiment, experiment_id)
-        stored_filter = (
-            experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER)
-            if experiment
-            else None
-        )
-        filter_string = scheduled_detection_filter_string(stored_filter)
-    elif key == MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER:
-        filter_string = scheduled_detection_filter_string(value)
-    else:
+    if key not in _ISSUE_DETECTION_SCHEDULE_TAGS:
         return True
+    if key == MLFLOW_ISSUE_DETECTION_SCHEDULE and not scheduled_detection_active(value):
+        return True
+    experiment = _fetch_or_none(_get_tracking_store().get_experiment, experiment_id)
+    tags = experiment.tags if experiment else {}
+    if key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        filter_string = scheduled_detection_filter_string(
+            tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER)
+        )
+    else:
+        if not scheduled_detection_active(tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE)):
+            return True
+        filter_string = scheduled_detection_filter_string(value)
     return _authorize_issue_detection(experiment_id, filter_string)
 
 
@@ -2926,7 +2932,8 @@ def validate_can_create_experiment() -> bool:
     if not all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags):
         return False
     tags = {tag.key: tag.value for tag in msg.tags}
-    if not any(key in tags for key in _ISSUE_DETECTION_SCHEDULE_TAGS):
+    # A paused or missing schedule never runs, so the filter alone needs no check.
+    if not scheduled_detection_active(tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE)):
         return True
     # The creator owns the new experiment, so only a DENY on what its scheduled runs read and
     # create can refuse them, as it would refuse ``DetectIssues`` there.

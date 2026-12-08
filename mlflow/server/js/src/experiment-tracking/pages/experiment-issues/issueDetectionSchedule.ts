@@ -524,6 +524,11 @@ const syncScheduleState = async (experimentId: string): Promise<number | undefin
  * scope is in force before anything can run under it, and a failure before the cadence write
  * leaves the schedule as it was.
  *
+ * Turning it off is the exception: the paused cadence goes first, since nothing runs once it is
+ * stored. The server checks the issue-detection permissions on a clause write only while the
+ * stored schedule is active, so this order lets an editor without those permissions still turn a
+ * schedule off.
+ *
  * The two writes are still not atomic, so a failure between them can leave the stored clauses
  * ahead of the cadence. That failure is surfaced to the user, both tags are rewritten on every
  * save, and the direction it can fail in is the safe one.
@@ -543,24 +548,33 @@ export const saveIssueDetectionSchedule = async (
   const savedStartTime = parseIssueDetectionStartTime(startTime ?? current?.startTime);
   const savedWeekday = parseIssueDetectionWeekday(weekday ?? current?.weekday);
   const savedTimezone = resolveScheduleTimezone(timezone, current?.timezone);
-  await MlflowService.setExperimentTag({
-    experiment_id: experimentId,
-    key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
-    value: JSON.stringify(normalized),
-  });
-  await MlflowService.setExperimentTag({
-    experiment_id: experimentId,
-    key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
-    value: JSON.stringify({
-      version: ISSUE_DETECTION_SCHEDULE_VERSION,
-      cadence: cadence ?? null,
-      timezone: savedTimezone,
-      paused: setting === 'off',
-      fireTime: savedStartTime,
-      weekday: savedWeekday,
-      ...(savedModel ? { model: savedModel } : {}),
-    }),
-  });
+  const writeTraceFilters = () =>
+    MlflowService.setExperimentTag({
+      experiment_id: experimentId,
+      key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
+      value: JSON.stringify(normalized),
+    });
+  const writeCadence = () =>
+    MlflowService.setExperimentTag({
+      experiment_id: experimentId,
+      key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
+      value: JSON.stringify({
+        version: ISSUE_DETECTION_SCHEDULE_VERSION,
+        cadence: cadence ?? null,
+        timezone: savedTimezone,
+        paused: setting === 'off',
+        fireTime: savedStartTime,
+        weekday: savedWeekday,
+        ...(savedModel ? { model: savedModel } : {}),
+      }),
+    });
+  if (setting === 'off') {
+    await writeCadence();
+    await writeTraceFilters();
+  } else {
+    await writeTraceFilters();
+    await writeCadence();
+  }
   return {
     setting,
     cadence,

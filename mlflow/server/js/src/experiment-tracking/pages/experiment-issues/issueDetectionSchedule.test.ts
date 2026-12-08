@@ -1,6 +1,11 @@
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
 
-import { MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE_TAG, MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG } from '../../constants';
+import {
+  MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE_TAG,
+  MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
+  MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
+} from '../../constants';
+import { MlflowService } from '../../sdk/MlflowService';
 import {
   DEFAULT_ISSUE_DETECTION_START_TIME,
   DEFAULT_ISSUE_DETECTION_WEEKDAY,
@@ -11,12 +16,18 @@ import {
   parseIssueDetectionWeekday,
   parseScheduleTraceFilters,
   readIssueDetectionScheduleFromTags,
+  saveIssueDetectionSchedule,
   scheduleTiming,
   splitStartTime,
   startTimeHourOptions,
   startTimeMinuteOptions,
   unsupportedFilterCharacter,
 } from './issueDetectionSchedule';
+
+jest.mock('../../../common/utils/FetchUtils', () => ({
+  ...jest.requireActual<typeof import('../../../common/utils/FetchUtils')>('../../../common/utils/FetchUtils'),
+  fetchAPI: jest.fn(() => Promise.resolve({})),
+}));
 
 const clause = (raw: unknown) =>
   parseScheduleTraceFilters(typeof raw === 'string' ? raw : JSON.stringify(raw)).map(
@@ -282,5 +293,33 @@ describe('the next run the server has worked out', () => {
         },
       ]).nextRunMs,
     ).toBeUndefined();
+  });
+});
+
+describe('saveIssueDetectionSchedule', () => {
+  const writtenKeys = async (setting: 'daily' | 'off') => {
+    const setTag = jest.spyOn(MlflowService, 'setExperimentTag').mockResolvedValue({} as any);
+    await saveIssueDetectionSchedule('1', {
+      setting,
+      traceFilters: [{ field: 'tag', key: 'env', operator: '=', value: 'prod' }],
+      timezone: 'UTC',
+    });
+    const keys = setTag.mock.calls.map(([data]) => (data as { key: string }).key);
+    setTag.mockRestore();
+    return keys;
+  };
+
+  test('writes the clauses before an active cadence, so a narrowed scope is in force first', async () => {
+    expect(await writtenKeys('daily')).toEqual([
+      MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
+      MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
+    ]);
+  });
+
+  test('turning it off pauses the cadence before rewriting the clauses', async () => {
+    expect(await writtenKeys('off')).toEqual([
+      MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
+      MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG,
+    ]);
   });
 });

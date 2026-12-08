@@ -534,6 +534,17 @@ def scheduled_detection_secret_id(raw_value: str | None) -> str:
     return schedule.model.credential_secret_id
 
 
+def scheduled_detection_active(raw_value: str | None) -> bool:
+    """
+    Whether a schedule tag value would have the dispatcher run detection at all.
+
+    Read with the dispatcher's own parser: a value it cannot parse, or a paused schedule, never
+    runs.
+    """
+    schedule = parse_detection_schedule(raw_value)
+    return schedule is not None and not schedule.paused
+
+
 def scheduled_detection_filter_string(raw_trace_filters: str | None) -> str:
     """
     The ``search_traces`` filter a trace-filter tag value would have a scheduled run apply.

@@ -9727,10 +9727,19 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 403
     assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
-    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]").status_code == 403
+    # A filter with no active schedule never runs; turning a schedule on checks the stored filter.
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]").status_code == 200
     # Any other tag is an ordinary tag write.
     assert set_tag("notes", schedule).status_code == 200
     assert create_experiment("notes", schedule).status_code == 200
+
+    # Turning the schedule off still works, as the UI does it: the paused schedule, then the filter.
+    paused = json.dumps(json.loads(schedule) | {"paused": True})
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 200
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
+    # Turning it back on is checked again.
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
 
 
 @pytest.mark.parametrize(
