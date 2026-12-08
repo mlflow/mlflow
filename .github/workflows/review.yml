@@ -664,6 +664,9 @@ jobs:
           MERGE_RISK_MLFLOW_EXPERIMENT_ID: ${{ vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
+          # Same package cooldown as the rest of the repo: the trace step installs
+          # mlflow[databricks] from PyPI at runtime, so a fresh release must age out first.
+          UV_EXCLUDE_NEWER: P7D
           MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-5' }}
         run: |
           uv run --no-project --with 'mlflow[databricks]' \
