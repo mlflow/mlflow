@@ -70,7 +70,7 @@ describe('ExperimentSingleChatSessionPage with the new eval runs UI', () => {
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
     const url = new URL(mockNavigate.mock.calls[0][0] as string, 'http://localhost');
-    expect(url.searchParams.get('traceId')).toBe('trace:/exp-1/tr-2');
+    expect(url.searchParams.get('traceId')).toBe('tr-2');
     expect(url.searchParams.get('selectedTraceId')).toBeNull();
   });
 

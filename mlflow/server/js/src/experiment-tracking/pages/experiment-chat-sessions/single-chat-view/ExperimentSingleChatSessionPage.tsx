@@ -294,8 +294,8 @@ export const findSessionRedirectTrace = (traceInfos: ModelTraceInfoV3[], selecte
       (doesTraceSupportV4API(traceInfo) && createTraceV4LongIdentifier(traceInfo) === selectedTraceId),
   ) ?? [...traceInfos].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time))[0];
 
-/** A canonical long ID for a trace in this experiment, or undefined for links that need lookup. */
-export const getSessionRedirectLongTraceId = (selectedTraceId: string | null, experimentId: string) => {
+/** The drawer ID for a canonical trace link in this experiment, or undefined for links that need lookup. */
+export const getSessionRedirectTraceId = (selectedTraceId: string | null, experimentId: string) => {
   const traceId = selectedTraceId ? parseV4TraceId(selectedTraceId)?.trace_id : undefined;
   if (!traceId) {
     return undefined;
@@ -304,7 +304,7 @@ export const getSessionRedirectLongTraceId = (selectedTraceId: string | null, ex
     trace_id: traceId,
     trace_location: createTraceLocationForExperiment(experimentId),
   });
-  return canonicalTraceId === selectedTraceId ? canonicalTraceId : undefined;
+  return canonicalTraceId === selectedTraceId ? traceId : undefined;
 };
 
 /**
@@ -321,7 +321,7 @@ const ExperimentSingleChatSessionRedirect = () => {
 
   const selectedTraceId = useMemo(() => new URLSearchParams(search).get(SELECTED_TRACE_ID_QUERY_PARAM), [search]);
   const locations = useMemo(() => [createTraceLocationForExperiment(experimentId)], [experimentId]);
-  const linkedTraceId = getSessionRedirectLongTraceId(selectedTraceId, experimentId);
+  const linkedTraceId = getSessionRedirectTraceId(selectedTraceId, experimentId);
   const filters = useMemo(() => getChatSessionsFilter({ sessionId }), [sessionId]);
   const { data: traceInfos, isLoading } = useSearchMlflowTraces({
     locations,
