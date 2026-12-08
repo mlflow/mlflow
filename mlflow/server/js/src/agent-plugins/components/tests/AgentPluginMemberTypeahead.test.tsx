@@ -73,6 +73,19 @@ describe('AgentPluginMemberTypeahead', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('preserves unmatched text typed after selecting a member, including on blur', async () => {
+    const { input } = renderTypeahead();
+    await userEvent.click(input);
+    await userEvent.click(screen.getByRole('option', { name: 'com.acme/search' }));
+
+    await userEvent.type(input, 'x', { skipClick: true });
+    expect(input).toHaveValue('com.acme/searchx');
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+
+    await userEvent.tab();
+    expect(input).toHaveValue('com.acme/searchx');
+  });
+
   it('selects distinct organizations and same-named member kinds, then clears selection', async () => {
     const { input, onChange } = renderTypeahead({ kind: MemberKind.SKILL, name: 'code-review', organization: 'acme' });
     expect(input).toHaveValue('@acme/code-review');
@@ -86,10 +99,12 @@ describe('AgentPluginMemberTypeahead', () => {
     });
     expect(input).toHaveValue('@research/code-review');
 
+    await userEvent.clear(input);
     await userEvent.type(input, 'shared');
     await userEvent.click(screen.getAllByRole('option', { name: 'shared' })[0]);
     expect(onChange).toHaveBeenLastCalledWith({ kind: MemberKind.SKILL, name: 'shared', organization: '' });
 
+    await userEvent.clear(input);
     await userEvent.type(input, 'shared');
     await userEvent.click(screen.getAllByRole('option', { name: 'shared' })[1]);
     expect(onChange).toHaveBeenLastCalledWith({ kind: MemberKind.MCP, name: 'shared' });

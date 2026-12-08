@@ -101,7 +101,7 @@ export const AgentPluginMemberTypeahead = ({ value, onChange }: MemberTypeaheadP
           comboboxState={comboboxState}
           formOnChange={applyValue}
           allowClear
-          clearInputValueOnFocus
+          clearInputValueOnFocus={false}
           showComboboxToggleButton
         />
         <TypeaheadComboboxMenu
