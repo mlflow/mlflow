@@ -5,11 +5,22 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from starlette.datastructures import UploadFile
 
+from mlflow.entities.agent_plugin import AgentPlugin
+from mlflow.entities.agent_plugin_version import AgentPluginVersion
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.mcp_server import MCPRemoteTransportType
+from mlflow.entities.skill import SkillStatus
+from mlflow.entities.skill_source import GitSource, MlflowSource, OCISource, ZipSource
 from mlflow.exceptions import MlflowException
 from mlflow.server.agent_plugin_import import import_plugin
 from mlflow.server.skill_registry_api import (
@@ -19,8 +30,12 @@ from mlflow.server.skill_registry_api import (
     SkillVersionResponse,
     _ensure_tracking_server_enabled,
     _request_with_multipart_size_limit,
-    _skill_source_response_fields,
     _validate_registration_metadata_size,
+)
+from mlflow.utils.validation import (
+    _MAX_REGISTRY_ICONS_PER_LIST,
+    _validate_icon_mime_type,
+    _validate_icon_url,
 )
 
 
@@ -37,6 +52,177 @@ def is_agent_plugin_api_path(path: str) -> bool:
         path == prefix or path.startswith(f"{prefix}/")
         for prefix in get_agent_plugin_api_route_prefixes()
     )
+
+
+class _BaseAgentPluginIconPayload(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    src: str
+    sizes: list[str] | None = None
+    mimeType: str | None = None
+    theme: str | None = None
+
+    @model_serializer(mode="plain")
+    def serialize(self) -> dict[str, Any]:
+        icon = dict(self.model_extra or {})
+        icon["src"] = self.src
+        if self.sizes is not None:
+            icon["sizes"] = self.sizes
+        if self.mimeType is not None:
+            icon["mimeType"] = self.mimeType
+        if self.theme is not None:
+            icon["theme"] = self.theme
+        return icon
+
+
+class AgentPluginIconRequestPayload(_BaseAgentPluginIconPayload):
+    @field_validator("src")
+    @classmethod
+    def _validate_src(cls, value: str) -> str:
+        _validate_icon_url(value)
+        return value
+
+    @field_validator("mimeType")
+    @classmethod
+    def _validate_mime_type(cls, value: str | None) -> str | None:
+        _validate_icon_mime_type(value)
+        return None if value is None else value.strip().lower()
+
+
+class AgentPluginIconResponsePayload(_BaseAgentPluginIconPayload):
+    """Icon payload used when returning a stored Agent Plugin."""
+
+
+class CreateAgentPluginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    organization: str = ""
+    description: str | None = None
+    icons: list[AgentPluginIconRequestPayload] | None = Field(
+        default=None, max_length=_MAX_REGISTRY_ICONS_PER_LIST
+    )
+
+
+class UpdateAgentPluginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = None
+    icons: list[AgentPluginIconRequestPayload] | None = Field(
+        default=None, max_length=_MAX_REGISTRY_ICONS_PER_LIST
+    )
+
+
+class AgentPluginAliasResponse(BaseModel):
+    alias: str
+    version: str
+
+
+class AgentPluginResponse(BaseModel):
+    name: str
+    organization: str = ""
+    workspace: str | None = None
+    description: str | None = None
+    icons: list[AgentPluginIconResponsePayload] | None = None
+    status: str | None = None
+    latest_version: str | None = None
+    source_type: str | None = None
+    asset_counts: dict[str, int] = Field(default_factory=lambda: {"skills": 0, "mcp_servers": 0})
+    aliases: list[AgentPluginAliasResponse] = Field(default_factory=list)
+    tags: dict[str, str] = Field(default_factory=dict)
+    created_by: str | None = None
+    last_updated_by: str | None = None
+    creation_timestamp: int | None = None
+    last_updated_timestamp: int | None = None
+
+    @classmethod
+    def from_entity(cls, entity: AgentPlugin) -> "AgentPluginResponse":
+        source_type = getattr(entity, "source_type", None)
+        asset_counts = getattr(entity, "asset_counts", None) or {}
+        return cls(
+            name=entity.name,
+            organization=entity.organization,
+            workspace=entity.workspace,
+            description=entity.description,
+            icons=(
+                None
+                if entity.icons is None
+                else [AgentPluginIconResponsePayload.model_validate(icon) for icon in entity.icons]
+            ),
+            status=str(entity.status) if entity.status else None,
+            latest_version=entity.latest_version,
+            source_type=str(source_type) if source_type else None,
+            asset_counts={"skills": 0, "mcp_servers": 0, **asset_counts},
+            aliases=[
+                AgentPluginAliasResponse(alias=alias, version=version)
+                for alias, version in entity.aliases.items()
+            ],
+            tags=entity.tags,
+            created_by=entity.created_by,
+            last_updated_by=entity.last_updated_by,
+            creation_timestamp=entity.creation_timestamp,
+            last_updated_timestamp=entity.last_updated_timestamp,
+        )
+
+
+class SearchAgentPluginsResponse(BaseModel):
+    agent_plugins: list[AgentPluginResponse]
+    next_page_token: str | None = None
+
+
+class AgentPluginMCPServerRequest(BaseModel):
+    """An inline MCP endpoint definition or a reference to an existing endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint_id: str | None = None
+    client_config: dict[str, Any] | None = None
+    server_name: str | None = None
+    server_version: str | None = None
+    server_alias: str | None = None
+    url: str | None = None
+    transport_type: str | None = None
+
+
+class CreateAgentPluginVersionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str | None = None
+    plugin_json: dict[str, Any] | None = None
+    skills: list[str] | None = None
+    mcp_servers: dict[str, AgentPluginMCPServerRequest] | None = None
+    source_type: str | None = None
+    source: str | None = None
+    ref: str | None = None
+    subpath: str | None = None
+    status: str = SkillStatus.ACTIVE.value
+    status_reason: str | None = None
+
+
+class RegisterAgentPluginRequest(CreateAgentPluginVersionRequest):
+    name: str | None = None
+    organization: str = ""
+
+
+class UpdateAgentPluginVersionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str | None = None
+    status_reason: str | None = None
+
+
+def _agent_plugin_source_response_fields(
+    source: GitSource | OCISource | ZipSource | MlflowSource | str | None,
+) -> tuple[str | None, str | None, str | None]:
+    if isinstance(source, GitSource):
+        return source.url, source.ref, source.subpath
+    if isinstance(source, OCISource):
+        return source.image, None, source.subpath
+    if isinstance(source, ZipSource):
+        return source.url, None, source.subpath
+    if isinstance(source, MlflowSource):
+        return source.artifact_path, None, source.subpath
+    return source, None, None
 
 
 class MemberSkillDefinition(BaseModel):
@@ -91,7 +277,13 @@ class ImportRegisterRequest(BaseModel):
 
 
 class MCPAccessEndpointReference(BaseModel):
+    """Backward-compatible name for the ID-only import response reference."""
+
     endpoint_id: str
+
+
+# Keep the public contract name while preserving the import response schema.
+AgentPluginMCPServerResponse = MCPAccessEndpointReference
 
 
 class AgentPluginVersionResponse(BaseModel):
@@ -100,14 +292,14 @@ class AgentPluginVersionResponse(BaseModel):
     organization: str = ""
     workspace: str | None = None
     plugin_json: dict[str, Any]
-    source_type: str
+    source_type: str | None = None
     source: str | None = None
     ref: str | None = None
     subpath: str | None = None
-    status: str
+    status: str = SkillStatus.ACTIVE.value
     status_reason: str | None = None
     skills: list[str] = Field(default_factory=list)
-    mcp_servers: dict[str, MCPAccessEndpointReference] = Field(default_factory=dict)
+    mcp_servers: dict[str, AgentPluginMCPServerResponse] = Field(default_factory=dict)
     aliases: list[str] = Field(default_factory=list)
     tags: dict[str, str] = Field(default_factory=dict)
     created_by: str | None = None
@@ -116,35 +308,30 @@ class AgentPluginVersionResponse(BaseModel):
     last_updated_timestamp: int | None = None
 
     @classmethod
-    def from_entity(cls, entity):
-        source, ref, subpath = _skill_source_response_fields(entity.source)
+    def from_entity(cls, entity: AgentPluginVersion) -> "AgentPluginVersionResponse":
+        source, ref, subpath = _agent_plugin_source_response_fields(entity.source)
         return cls(
-            **{
-                key: getattr(entity, key)
-                for key in (
-                    "name",
-                    "version",
-                    "organization",
-                    "workspace",
-                    "plugin_json",
-                    "status_reason",
-                    "skills",
-                    "aliases",
-                    "tags",
-                    "created_by",
-                    "last_updated_by",
-                    "creation_timestamp",
-                    "last_updated_timestamp",
-                )
-            },
-            source_type=str(entity.source_type),
+            name=entity.name,
+            version=entity.version,
+            organization=entity.organization,
+            workspace=entity.workspace,
+            plugin_json=entity.plugin_json,
+            source_type=str(entity.source_type) if entity.source_type else None,
             source=source,
             ref=ref,
             subpath=subpath,
             status=str(entity.status),
+            status_reason=entity.status_reason,
+            skills=entity.skills,
+            aliases=entity.aliases,
+            tags=entity.tags,
+            created_by=entity.created_by,
+            last_updated_by=entity.last_updated_by,
+            creation_timestamp=entity.creation_timestamp,
+            last_updated_timestamp=entity.last_updated_timestamp,
             mcp_servers={
-                key: MCPAccessEndpointReference(endpoint_id=value.id)
-                for key, value in entity.mcp_servers.items()
+                name: AgentPluginMCPServerResponse(endpoint_id=endpoint.id)
+                for name, endpoint in entity.mcp_servers.items()
             },
         )
 
