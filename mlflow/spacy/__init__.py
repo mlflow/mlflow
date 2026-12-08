@@ -14,6 +14,7 @@ import functools
 import importlib.util
 import logging
 import os
+import types
 from typing import Any
 
 import pandas as pd
@@ -329,15 +330,23 @@ def _get_trusted_package_dirs() -> tuple[str, ...]:
 
 
 def _is_defined_in_trusted_package(obj) -> bool:
+    if isinstance(obj, functools.partial):
+        # `functools.update_wrapper` can give a partial the metadata of a trusted function.
+        targets = [obj.func, *obj.args, *obj.keywords.values()]
+        return all(_is_from_trusted_package(f) for f in targets if callable(f))
     module = getattr(obj, "__module__", None) or ""
     if module.partition(".")[0] not in _TRUSTED_PACKAGES:
         return False
-    # `functools.wraps` copies `__module__` from the wrapped function, so also check the file that
-    # defines a Python function. Cython functions report a relative file name and are skipped.
-    filename = getattr(getattr(obj, "__code__", None), "co_filename", None)
-    if filename and os.path.isabs(filename):
+    if isinstance(obj, types.FunctionType):
+        # `functools.wraps` copies `__module__` from the wrapped function, so also check the file
+        # that defines a Python function. Functions created with `exec` or in a notebook have a
+        # synthetic file name outside of the trusted packages.
+        filename = obj.__code__.co_filename
+        if not os.path.isabs(filename):
+            return False
         filename = os.path.realpath(filename)
         return any(filename.startswith(d + os.sep) for d in _get_trusted_package_dirs())
+    # Cython functions report a relative file name, so only their module is checked.
     return True
 
 
@@ -408,6 +417,10 @@ def _get_untrusted_pipeline_parts(path) -> list[str]:
                 untrusted.append(f"component {name!r}")
     framework_weight_layers = _get_framework_weight_layers()
     for registry_name, func_name in _iter_registered_functions([nlp_config, components]):
+        if (registry_name, func_name) == ("callbacks", "spacy.copy_from_base_model.v1"):
+            # This callback loads the pipelines named by its arguments without these checks.
+            untrusted.append(f"{func_name!r}, which loads another pipeline")
+            continue
         func = spacy.registry.get(registry_name, func_name)
         if not _is_from_trusted_package(func) or func in framework_weight_layers:
             untrusted.append(f"{func_name!r}")
@@ -421,10 +434,10 @@ def _load_model(path):
     if not _is_model_code_loading_allowed() and (untrusted := _get_untrusted_pipeline_parts(path)):
         raise MlflowException(
             "Loading a spaCy pipeline that uses components or functions from packages other "
-            "than spaCy and thinc, or layers that deserialize PyTorch or MXNet weights "
-            f"({', '.join(untrusted)}), is disallowed because they can run "
-            "code supplied by the model. If you trust this model, set environment variable "
-            f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
+            "than spaCy and thinc, layers that deserialize PyTorch or MXNet weights, or "
+            f"callbacks that load other pipelines ({', '.join(untrusted)}), is disallowed "
+            "because they can run code supplied by the model. If you trust this model, set "
+            f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
         )
     return spacy.load(path)
 

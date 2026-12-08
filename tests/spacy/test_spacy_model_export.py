@@ -529,6 +529,24 @@ def _mlflow_test_wrapped_callback(tokenizer=None, vocab=None):
     return lambda nlp: nlp
 
 
+@spacy.registry.callbacks("mlflow_test_notebook_callback.v1")
+@functools.wraps(create_copy_from_base_model)
+def _mlflow_test_notebook_callback(tokenizer=None, vocab=None):
+    return lambda nlp: nlp
+
+
+# Functions defined in a notebook or with `exec` have a synthetic file name.
+_mlflow_test_notebook_callback.__code__ = _mlflow_test_notebook_callback.__code__.replace(
+    co_filename="<ipython-input-1>"
+)
+spacy.registry.callbacks(
+    "mlflow_test_partial_callback.v1",
+    func=functools.update_wrapper(
+        functools.partial(_mlflow_test_wrapped_callback), create_copy_from_base_model
+    ),
+)
+
+
 _mlflow_test_misc_calls = []
 
 
@@ -567,8 +585,9 @@ def test_load_model_with_spacy_tokenizer_for_language_with_optional_default_toke
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
     with mock.patch(
         "spacy.lang.ko.try_mecab_import", side_effect=ImportError("MeCab not installed")
-    ):
+    ) as mock_try_mecab_import:
         assert mlflow.spacy.load_model(model_path).lang == "ko"
+    mock_try_mecab_import.assert_not_called()
 
 
 def _pipeline_with_custom_component():
@@ -589,12 +608,26 @@ def _pipeline_with_wrapped_callback():
     )
 
 
+def _pipeline_with_notebook_callback():
+    return spacy.blank(
+        "en", config={"nlp": {"after_creation": {"@callbacks": "mlflow_test_notebook_callback.v1"}}}
+    )
+
+
+def _pipeline_with_partial_callback():
+    return spacy.blank(
+        "en", config={"nlp": {"after_creation": {"@callbacks": "mlflow_test_partial_callback.v1"}}}
+    )
+
+
 @pytest.mark.parametrize(
     ("make_nlp", "untrusted"),
     [
         (_pipeline_with_custom_component, "component 'mlflow_test_component'"),
         (_pipeline_with_custom_callback, "'mlflow_test_callback.v1'"),
         (_pipeline_with_wrapped_callback, "'mlflow_test_wrapped_callback.v1'"),
+        (_pipeline_with_notebook_callback, "'mlflow_test_notebook_callback.v1'"),
+        (_pipeline_with_partial_callback, "'mlflow_test_partial_callback.v1'"),
     ],
 )
 def test_load_model_refuses_non_spacy_functions_when_model_code_execution_disallowed(
@@ -668,3 +701,27 @@ def test_load_model_refuses_layers_that_deserialize_torch_weights(
         mlflow.spacy.load_model(model_path)
     assert repr(layer) in str(e.value)
     mock_load.assert_not_called()
+
+
+def test_load_model_refuses_callback_that_loads_another_pipeline(tmp_path, model_path, monkeypatch):
+    base_path = tmp_path / "base"
+    base_nlp = spacy.blank("en")
+    base_nlp.add_pipe("mlflow_test_component")
+    base_nlp.to_disk(base_path)
+    mlflow.spacy.save_model(spacy.blank("en"), model_path)
+    config_path = Path(model_path, "model.spacy", "config.cfg")
+    config = config_path.read_text().replace("after_creation = null\n", "")
+    config_path.write_text(
+        config
+        + '\n[nlp.after_creation]\n@callbacks = "spacy.copy_from_base_model.v1"\n'
+        + f'tokenizer = "{base_path}"\n'
+    )
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("spacy.util.load_model") as mock_load_model,
+        pytest.raises(MlflowException, match="load other pipelines") as e,
+    ):
+        mlflow.spacy.load_model(model_path)
+    assert "'spacy.copy_from_base_model.v1', which loads another pipeline" in str(e.value)
+    mock_load_model.assert_not_called()
