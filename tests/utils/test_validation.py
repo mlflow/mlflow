@@ -1561,6 +1561,39 @@ def test_validate_judge_inference_params_accepts_plain_values(inference_params):
     _validate_judge_inference_params(_instructions_judge(inference_params))
 
 
+@pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (_instructions_judge, "instructions_judge_pydantic_data"),
+        (_builtin_judge, "builtin_scorer_pydantic_data"),
+    ],
+)
+@pytest.mark.parametrize(
+    "model",
+    ["os.environ:/MY_SECRET", "os.environ:///MY_SECRET", "oidc:/env/MY_SECRET", "os.environ/X"],
+)
+def test_validate_judge_inference_params_rejects_litellm_secret_reference_models(
+    make_scorer, field, model
+):
+    scorer = make_scorer({})
+    scorer[field]["model"] = model
+    with pytest.raises(
+        MlflowException,
+        match=f"{field}.model must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_judge_inference_params(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "model", ["openai:/gpt-4.1-mini", "databricks", "gateway:/os.environ", None]
+)
+def test_validate_judge_inference_params_accepts_plain_models(model):
+    scorer = _instructions_judge({})
+    scorer["instructions_judge_pydantic_data"]["model"] = model
+    _validate_judge_inference_params(scorer)
+
+
 def test_validate_judge_inference_params_names_every_offending_key():
     with pytest.raises(MlflowException, match="'api_base', 'custom_llm_provider'"):
         _validate_judge_inference_params(

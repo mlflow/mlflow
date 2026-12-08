@@ -1501,6 +1501,16 @@ def _contains_litellm_secret_reference(value: Any) -> bool:
     return False
 
 
+def _is_litellm_secret_reference_model(model: Any) -> bool:
+    if not isinstance(model, str):
+        return False
+    # The judge adapter turns '<provider>:/<name>' into '<provider>/<name>' (see
+    # `_parse_model_uri`), so 'os.environ:/X' reaches LiteLLM as 'os.environ/X'.
+    provider, sep, path = model.partition(":/")
+    litellm_model = f"{provider}/{path.lstrip('/')}" if sep else model
+    return _contains_litellm_secret_reference(litellm_model)
+
+
 def _validate_third_party_scorer_data(
     serialized_scorer: dict[str, Any], *, show_value: bool = True
 ) -> None:
@@ -1605,6 +1615,11 @@ def _validate_judge_inference_params(
                 "these options choose where the judge's LLM client sends requests. Configure "
                 "the judge endpoint on the server instead, for example through a gateway "
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
+            )
+        if _is_litellm_secret_reference_model(data.get("model")):
+            raise MlflowException.invalid_parameter_value(
+                f"{field}.model must not be a model URI that LiteLLM resolves from the "
+                "server's environment variables or files."
             )
         if _contains_litellm_secret_reference(params):
             raise MlflowException.invalid_parameter_value(
