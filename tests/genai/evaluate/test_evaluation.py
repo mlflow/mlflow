@@ -472,6 +472,7 @@ def test_evaluate_passed_does_not_apply_pass_if_to_another_scorers_feedback(serv
     assert not result.passed
     assert result.reason == "policy_check: value='no'"
 
+
 @pytest.mark.parametrize(
     ("quality_criteria", "expected_reason"),
     [
