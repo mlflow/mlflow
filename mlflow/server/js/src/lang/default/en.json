@@ -359,6 +359,10 @@
     "defaultMessage": "A network error occurred.",
     "description": "Generic message for a network error"
   },
+  "/DT/rs": {
+    "defaultMessage": "Select a version to view details.",
+    "description": "Agent Plugin detail placeholder when no version is selected"
+  },
   "/DcBLQ": {
     "defaultMessage": "role",
     "description": "Placeholder for chat message role input"
@@ -758,6 +762,10 @@
   "0SomUd": {
     "defaultMessage": "All time",
     "description": "Date range preset in the evaluation runs filters"
+  },
+  "0SsrBV": {
+    "defaultMessage": "Edit tags",
+    "description": "Aria label for editing agent plugin parent tags"
   },
   "0T1I+b": {
     "defaultMessage": "MLflow documentation",
@@ -1239,6 +1247,10 @@
     "defaultMessage": "Model schema",
     "description": "Heading text for the model schema of the registered model from the experiment run"
   },
+  "284QPJ": {
+    "defaultMessage": "Failed to load agent plugin",
+    "description": "Agent Plugin detail page error title"
+  },
   "287Ack": {
     "defaultMessage": "Create evaluation dataset",
     "description": "Create evaluation dataset modal title"
@@ -1366,6 +1378,10 @@
   "2WOke0": {
     "defaultMessage": "Stage",
     "description": "Guardrail stage column header"
+  },
+  "2XCZHz": {
+    "defaultMessage": "Registered at:",
+    "description": "Agent Plugin version creation timestamp label"
   },
   "2XFh4r": {
     "defaultMessage": "Filter operator",
@@ -2163,6 +2179,10 @@
     "defaultMessage": "Newest first",
     "description": "Active descending sort direction for a date in evaluation comparison"
   },
+  "4vW3+c": {
+    "defaultMessage": "Versions",
+    "description": "Header for the version column in the Agent Plugin versions table"
+  },
   "4vrv6d": {
     "defaultMessage": "Content too large to render ({size}). Displaying as plain text.",
     "description": "Message shown when chat content exceeds the markdown rendering size limit"
@@ -2570,6 +2590,10 @@
   "6DzJXb": {
     "defaultMessage": "View span",
     "description": "Experiment issues tab > Evidence step > Opens the span supporting this step"
+  },
+  "6FZjJb": {
+    "defaultMessage": "Source:",
+    "description": "Agent Plugin version source label"
   },
   "6HiT14": {
     "defaultMessage": "Detect issues",
@@ -3067,6 +3091,10 @@
     "defaultMessage": "Delete the view \"{name}\"? This removes it from the experiment for everyone.",
     "description": "Confirmation text when deleting a named custom trace view"
   },
+  "7c82uY": {
+    "defaultMessage": "Loading version...",
+    "description": "Loading state for Agent Plugin version detail"
+  },
   "7cd+cQ": {
     "defaultMessage": "Trace Archival Retention",
     "description": "Label for displaying the experiment trace archival retention"
@@ -3406,6 +3434,10 @@
   "8c3ulP": {
     "defaultMessage": "Created by:",
     "description": "MCP compare metadata created by label"
+  },
+  "8dxv74": {
+    "defaultMessage": "This agent plugin may have been deleted or the URL may be incorrect.",
+    "description": "Description when an Agent Plugin cannot be loaded"
   },
   "8eVxXM": {
     "defaultMessage": "Cancel",
@@ -3806,6 +3838,10 @@
   "9oh44C": {
     "defaultMessage": "Stop Sequences (comma-separated)",
     "description": "Label for stop sequences input"
+  },
+  "9okXDw": {
+    "defaultMessage": "Reference URIs:",
+    "description": "Agent Plugin version and alias reference URI label"
   },
   "9otBPb": {
     "defaultMessage": "More actions",
@@ -5599,6 +5635,10 @@
     "defaultMessage": "Deleted {count, plural, one {# trace} other {# traces}}",
     "description": "Success toast after bulk-deleting V4 traces"
   },
+  "Fd5F+b": {
+    "defaultMessage": "Opens a third-party site. Check you trust the source before using what it contains.",
+    "description": "Warning shown when an Agent Plugin version source links to an external site"
+  },
   "Fd6/Yb": {
     "defaultMessage": "Loading reviewers…",
     "description": "Review queue: reviewers roster loading"
@@ -5698,6 +5738,10 @@
   "FzpMCQ": {
     "defaultMessage": "Duration: {value}",
     "description": "Trace span duration metric tooltip"
+  },
+  "G+EmWl": {
+    "defaultMessage": "Failed to load this version.",
+    "description": "Agent Plugin detail message when the selected version cannot be loaded"
   },
   "G+FwQp": {
     "defaultMessage": "Tokens",
@@ -6747,9 +6791,9 @@
     "defaultMessage": "Key is required if value is present",
     "description": "Error message for required key in tag assignment modal"
   },
-  "J5yUGu": {
-    "defaultMessage": "This Agent Plugin may have been deleted or the URL may be incorrect.",
-    "description": "Description when a Agent Plugin cannot be loaded"
+  "J4dQpj": {
+    "defaultMessage": "Viewing version {version}",
+    "description": "Agent Plugin version detail heading"
   },
   "J6z6sZ": {
     "defaultMessage": "Run Details",
@@ -7255,6 +7299,10 @@
     "defaultMessage": "Endpoint:",
     "description": "Endpoint selector label"
   },
+  "KdA5nW": {
+    "defaultMessage": "Delete",
+    "description": "Agent Plugin detail action that deletes the agent plugin"
+  },
   "KdsrPi": {
     "defaultMessage": "Assessments",
     "description": "Label for the read-only assessments tab of the model trace explorer."
@@ -7551,6 +7599,10 @@
     "defaultMessage": "Scorer results unavailable for one or more runs.",
     "description": "A trace search failed for one of the compared scorer columns"
   },
+  "Le52dn": {
+    "defaultMessage": "Version {version}",
+    "description": "Agent Plugin version list item label"
+  },
   "LeWn5Z": {
     "defaultMessage": "Loading configuration",
     "description": "Loading label for evaluation run configuration metadata"
@@ -7558,6 +7610,10 @@
   "LfggX9": {
     "defaultMessage": "Loading users…",
     "description": "Review queue: owner roster loading"
+  },
+  "LhZrDw": {
+    "defaultMessage": "Ref: {ref}",
+    "description": "Agent Plugin version git ref"
   },
   "LhxSrc": {
     "defaultMessage": "Incorrect",
@@ -7578,6 +7634,10 @@
   "LmHxvf": {
     "defaultMessage": "Only alphanumeric characters, underscores, hyphens, and dots are allowed",
     "description": "Validation error for an invalid prompt name in the playground save-prompt-version modal"
+  },
+  "LopeJR": {
+    "defaultMessage": "This version is no longer available.",
+    "description": "Agent Plugin detail message when the selected version is missing, deleted, or withdrawn"
   },
   "LpdcPw": {
     "defaultMessage": "Model versions",
@@ -7614,6 +7674,10 @@
   "Lw+dTL": {
     "defaultMessage": "Please configure at least one model in traffic split",
     "description": "Tooltip shown when save button is disabled due to incomplete form"
+  },
+  "LwIhII": {
+    "defaultMessage": "Show less",
+    "description": "Collapses a long description"
   },
   "Lwk6Dz": {
     "defaultMessage": "— what the human is asking. This is the typical input.",
@@ -9075,6 +9139,10 @@
     "defaultMessage": "Hide finished runs",
     "description": "Menu option for hiding all finished runs in the evaluation runs table"
   },
+  "Q9sB7/": {
+    "defaultMessage": "Details",
+    "description": "Title of an Agent Plugin version's metadata section"
+  },
   "QAYpoR": {
     "defaultMessage": "Dataset",
     "description": "Visible label for adding a trace to a dataset"
@@ -10019,6 +10087,10 @@
     "defaultMessage": "Hide raw server.json",
     "description": "Toggle to hide raw server.json"
   },
+  "TIZKWP": {
+    "defaultMessage": "Permission denied",
+    "description": "Title for Agent Plugin detail permission-denied state"
+  },
   "TKo/CQ": {
     "defaultMessage": "Metadata",
     "description": "Column selector label for the aggregate metadata column"
@@ -10174,6 +10246,10 @@
   "TljEM2": {
     "defaultMessage": "Can't load run details",
     "description": "Eval run detail page > error loading the run title"
+  },
+  "Tn8+7a": {
+    "defaultMessage": "This alias is automatically maintained and always resolves to the newest active version, or to the newest version that is not deleted when none is active.",
+    "description": "Tooltip explaining the automatic latest alias on a agent plugin version"
   },
   "TnD/vL": {
     "defaultMessage": "No records found",
@@ -10626,6 +10702,10 @@
   "V6AwxC": {
     "defaultMessage": "Run judges",
     "description": "Button text for running multiple judges from the run evaluation modal"
+  },
+  "V93Cjz": {
+    "defaultMessage": "Agent Plugins",
+    "description": "Breadcrumb link back to the Agent Plugin Registry catalog"
   },
   "V95WYB": {
     "defaultMessage": "We couldn't send your message. Try again.",
@@ -11675,6 +11755,10 @@
     "defaultMessage": "Download artifact",
     "description": "Link to download the artifact of the experiment"
   },
+  "YDLK+5": {
+    "defaultMessage": "Aliases:",
+    "description": "Agent Plugin version aliases label"
+  },
   "YECxws": {
     "defaultMessage": "Compare",
     "description": "Label for the compare experiments action on the experiments list page"
@@ -12135,6 +12219,10 @@
     "defaultMessage": "Click here to filter to regressions in this run.",
     "description": "Tooltip action for a regression percentage change in an evaluation run comparison"
   },
+  "Zhcaq6": {
+    "defaultMessage": "Path: {path}",
+    "description": "Agent Plugin version source subpath"
+  },
   "Zj5ugd": {
     "defaultMessage": "Permission",
     "description": "Permissions table column header for the permission level"
@@ -12222,6 +12310,10 @@
   "Zzuohs": {
     "defaultMessage": "Pinned version: v{version}",
     "description": "Pinned Skill version shown in the use-skill modal"
+  },
+  "a01OVO": {
+    "defaultMessage": "Created by:",
+    "description": "Agent Plugin version creator label"
   },
   "a02Pn6": {
     "defaultMessage": "Step",
@@ -12486,6 +12578,10 @@
   "aqMseN": {
     "defaultMessage": "Manage prompt updates and collaborate across teams.",
     "description": "Home page quick action description for registering prompts"
+  },
+  "aqqpgn": {
+    "defaultMessage": "More actions",
+    "description": "Aria label for agent plugin detail actions menu"
   },
   "arFT1W": {
     "defaultMessage": "Tags",
@@ -14319,6 +14415,10 @@
     "defaultMessage": "Agent",
     "description": "Label of an evaluation-runs group whose runs evaluated the same agent"
   },
+  "gLTy4l": {
+    "defaultMessage": "Agent Plugin not found",
+    "description": "Title when an Agent Plugin cannot be loaded"
+  },
   "gLj8lU": {
     "defaultMessage": "<strong>{length}</strong> matching {length, plural, =0 {runs} =1 {run} other {runs}}",
     "description": "Message for displaying how many runs match search criteria on experiment page"
@@ -15307,6 +15407,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel button text to cancel the flow to register the model"
   },
+  "ix8IIN": {
+    "defaultMessage": "Metadata:",
+    "description": "Agent Plugin version tags label"
+  },
   "iz9koK": {
     "defaultMessage": "Copy file contents",
     "description": "Aria label for copying a skill file preview"
@@ -15450,6 +15554,10 @@
   "jIrCsp": {
     "defaultMessage": "Knowledge retention",
     "description": "LLM template option"
+  },
+  "jJp+bd": {
+    "defaultMessage": "Read more",
+    "description": "Expands a long description"
   },
   "jKlmnP": {
     "defaultMessage": "Scheduled daily at {time} ({zone})",
@@ -15646,6 +15754,10 @@
   "ju+BFQ": {
     "defaultMessage": "Trace statistics unavailable for one or more runs.",
     "description": "Failure loading traces for configuration comparison"
+  },
+  "juFgy9": {
+    "defaultMessage": "You do not have permission to view this agent plugin.",
+    "description": "Description for Agent Plugin detail permission-denied state"
   },
   "jueuhC": {
     "defaultMessage": "This file is stored but too large to preview here. Pull the skill to read it.",
@@ -15967,6 +16079,10 @@
     "defaultMessage": "Trace name",
     "description": "Traces table trace-name column name"
   },
+  "ks4mKI": {
+    "defaultMessage": "Retry",
+    "description": "Retry button for Agent Plugin detail load error"
+  },
   "ktiuki": {
     "defaultMessage": "Get Link",
     "description": "Title text for get-link modal"
@@ -16142,6 +16258,10 @@
   "lT1Joh": {
     "defaultMessage": "No metrics match the search filter",
     "description": "Message displayed when no metrics match the search filter in the run details page details metrics table"
+  },
+  "lTCXay": {
+    "defaultMessage": "No versions",
+    "description": "Empty state when a Agent Plugin has no versions"
   },
   "lTngfr": {
     "defaultMessage": "Select a cell to display preview",
@@ -18351,6 +18471,10 @@
     "defaultMessage": "Failed to save webhook",
     "description": "Generic error message informing the user that webhook saving failed"
   },
+  "sDPw1e": {
+    "defaultMessage": "Status:",
+    "description": "Agent Plugin version stored status label"
+  },
   "sDgkOh": {
     "defaultMessage": "{count, plural, one {# record} other {# records}}",
     "description": "Total record count shown in the V2 dataset records toolbar when no search filter is active"
@@ -18435,6 +18559,10 @@
     "defaultMessage": "Version {version}",
     "description": "Label for the version of a registered prompt in the registered prompts table"
   },
+  "sMwSE/": {
+    "defaultMessage": "No aliases",
+    "description": "Accessible label for an empty Agent Plugin alias list"
+  },
   "sN09sC": {
     "defaultMessage": "Probability for {label}",
     "description": "Accessible label for a decision answer probability"
@@ -18462,10 +18590,6 @@
   "sSLvV0": {
     "defaultMessage": "by {user}",
     "description": "Updated by user"
-  },
-  "sSMqKR": {
-    "defaultMessage": "Agent Plugin not found",
-    "description": "Title when a Agent Plugin cannot be loaded"
   },
   "sSc3Jm": {
     "defaultMessage": "Cost",

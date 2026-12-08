@@ -1,0 +1,286 @@
+import type { ReactNode } from 'react';
+import { Card, Spacer, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { FormattedMessage, useIntl } from 'react-intl';
+
+import type { AgentPlugin, AgentPluginVersion } from '../types';
+import {
+  formatAgentPluginSourceLabel,
+  formatAgentPluginStatusLabel,
+  formatAgentPluginUri,
+  STATUS_TAG_COLOR,
+} from '../utils';
+import { AgentPluginLatestAliasTag } from './AgentPluginLatestAliasTag';
+import { AgentPluginTags } from './AgentPluginTags';
+import { AliasTag } from '../../common/components/AliasTag';
+import { flexRowStyles, inlineCodeStyles, tagListStyles } from '../../common/styles/registry-styles';
+import { sanitizeHref } from '../../common/utils/registryIcons';
+import Utils from '../../common/utils/Utils';
+
+const MetadataLabel = ({ children }: { children: ReactNode }) => <Typography.Text bold>{children}</Typography.Text>;
+
+const MetadataValue = ({ children }: { children: ReactNode }) => (
+  <Typography.Text css={{ minWidth: 0, overflowWrap: 'anywhere' }}>{children}</Typography.Text>
+);
+
+const InlineCode = ({ children }: { children: string }) => {
+  const { theme } = useDesignSystemTheme();
+  return <code css={inlineCodeStyles(theme)}>{children}</code>;
+};
+
+const PaneMessage = ({ children, centered = false }: { children: ReactNode; centered?: boolean }) => {
+  const { theme } = useDesignSystemTheme();
+  return (
+    <div
+      css={{
+        flex: 1,
+        padding: centered ? theme.spacing.lg : theme.spacing.md,
+        ...(centered ? { display: 'flex', alignItems: 'center', justifyContent: 'center' } : {}),
+      }}
+    >
+      <Typography.Text color="secondary">{children}</Typography.Text>
+    </div>
+  );
+};
+
+const AgentPluginSourceDetails = ({ version }: { version: AgentPluginVersion }) => {
+  const { theme } = useDesignSystemTheme();
+  const label = formatAgentPluginSourceLabel(version.source_type);
+  const source = version.source?.trim();
+  const href = sanitizeHref(source);
+  if (!label && !source) {
+    return <MetadataValue>—</MetadataValue>;
+  }
+
+  return (
+    <div
+      css={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: theme.spacing.xs, minWidth: 0 }}
+    >
+      <span css={{ ...flexRowStyles(theme), flexWrap: 'wrap', minWidth: 0 }}>
+        {label && (
+          <Tag componentId="mlflow.agent_plugin_registry.detail.version.source_type" color="charcoal">
+            {label}
+          </Tag>
+        )}
+        {source &&
+          (href ? (
+            <Typography.Link
+              componentId="mlflow.agent_plugin_registry.detail.version.source"
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              css={{ maxWidth: '100%', overflowWrap: 'anywhere' }}
+            >
+              {source}
+            </Typography.Link>
+          ) : (
+            <InlineCode>{source}</InlineCode>
+          ))}
+      </span>
+      {version.subpath && (
+        <Typography.Text color="secondary">
+          <FormattedMessage
+            defaultMessage="Path: {path}"
+            description="Agent Plugin version source subpath"
+            values={{ path: version.subpath }}
+          />
+        </Typography.Text>
+      )}
+      {version.source_type === 'git' && version.ref && (
+        <Typography.Text color="secondary">
+          <FormattedMessage
+            defaultMessage="Ref: {ref}"
+            description="Agent Plugin version git ref"
+            values={{ ref: version.ref }}
+          />
+        </Typography.Text>
+      )}
+      {href && (
+        <Typography.Text color="secondary" size="sm">
+          <FormattedMessage
+            defaultMessage="Opens a third-party site. Check you trust the source before using what it contains."
+            description="Warning shown when an Agent Plugin version source links to an external site"
+          />
+        </Typography.Text>
+      )}
+    </div>
+  );
+};
+
+export const AgentPluginVersionDetail = ({
+  plugin,
+  version,
+  isLoading,
+  isMissing,
+  error,
+}: {
+  plugin: AgentPlugin;
+  version?: AgentPluginVersion;
+  isLoading?: boolean;
+  isMissing?: boolean;
+  error?: Error | null;
+}) => {
+  const { theme } = useDesignSystemTheme();
+  const intl = useIntl();
+
+  if (isLoading) {
+    return (
+      <PaneMessage>
+        <FormattedMessage
+          defaultMessage="Loading version..."
+          description="Loading state for Agent Plugin version detail"
+        />
+      </PaneMessage>
+    );
+  }
+  if (error && !isMissing) {
+    return (
+      <PaneMessage>
+        {error.message || (
+          <FormattedMessage
+            defaultMessage="Failed to load this version."
+            description="Agent Plugin detail message when the selected version cannot be loaded"
+          />
+        )}
+      </PaneMessage>
+    );
+  }
+  if (isMissing) {
+    return (
+      <PaneMessage centered>
+        <FormattedMessage
+          defaultMessage="This version is no longer available."
+          description="Agent Plugin detail message when the selected version is missing, deleted, or withdrawn"
+        />
+      </PaneMessage>
+    );
+  }
+  if (!version) {
+    return (
+      <PaneMessage centered>
+        <FormattedMessage
+          defaultMessage="Select a version to view details."
+          description="Agent Plugin detail placeholder when no version is selected"
+        />
+      </PaneMessage>
+    );
+  }
+
+  const aliases = [
+    ...new Set([
+      ...plugin.aliases.filter((alias) => alias.version === version.version).map((alias) => alias.alias),
+      ...version.aliases,
+    ]),
+  ].filter((alias) => alias !== 'latest');
+  const isLatest = version.version === plugin.latest_version;
+  const referenceUris = [
+    formatAgentPluginUri(plugin.name, plugin.organization, { version: version.version }),
+    ...aliases.map((alias) => formatAgentPluginUri(plugin.name, plugin.organization, { alias })),
+  ];
+
+  return (
+    <div css={{ flex: 1, padding: theme.spacing.md, overflow: 'auto' }}>
+      <Typography.Title level={3} withoutMargins>
+        <FormattedMessage
+          defaultMessage="Viewing version {version}"
+          description="Agent Plugin version detail heading"
+          values={{ version: version.version }}
+        />
+      </Typography.Title>
+
+      <Spacer shrinks={false} />
+      <Card componentId="mlflow.agent_plugin_registry.detail.version.details" disableHover width="100%">
+        <Typography.Text bold>
+          <FormattedMessage
+            defaultMessage="Details"
+            description="Title of an Agent Plugin version's metadata section"
+          />
+        </Typography.Text>
+        <Spacer shrinks={false} />
+        <div
+          css={{
+            display: 'grid',
+            gridTemplateColumns: '140px minmax(0, 1fr)',
+            gridAutoRows: `minmax(${theme.typography.lineHeightLg}, auto)`,
+            alignItems: 'flex-start',
+            rowGap: theme.spacing.xs,
+            columnGap: theme.spacing.sm,
+          }}
+        >
+          <MetadataLabel>
+            <FormattedMessage
+              defaultMessage="Registered at:"
+              description="Agent Plugin version creation timestamp label"
+            />
+          </MetadataLabel>
+          <MetadataValue>
+            {version.creation_timestamp != null ? Utils.formatTimestamp(version.creation_timestamp, intl) : '—'}
+          </MetadataValue>
+
+          <MetadataLabel>
+            <FormattedMessage defaultMessage="Status:" description="Agent Plugin version stored status label" />
+          </MetadataLabel>
+          <span css={flexRowStyles(theme)}>
+            <Tag
+              componentId="mlflow.agent_plugin_registry.detail.version.status"
+              color={STATUS_TAG_COLOR[version.status]}
+            >
+              {formatAgentPluginStatusLabel(intl, version.status)}
+            </Tag>
+          </span>
+
+          {/* Without auth the server records no user, so an empty creator is hidden rather than shown as "—". */}
+          {version.created_by && (
+            <>
+              <MetadataLabel>
+                <FormattedMessage defaultMessage="Created by:" description="Agent Plugin version creator label" />
+              </MetadataLabel>
+              <MetadataValue>{version.created_by}</MetadataValue>
+            </>
+          )}
+
+          <MetadataLabel>
+            <FormattedMessage defaultMessage="Aliases:" description="Agent Plugin version aliases label" />
+          </MetadataLabel>
+          <div css={tagListStyles(theme)}>
+            {isLatest && <AgentPluginLatestAliasTag />}
+            {aliases.map((alias) => (
+              <AliasTag key={alias} value={alias} />
+            ))}
+            {!isLatest && aliases.length === 0 && (
+              <span
+                aria-label={intl.formatMessage({
+                  defaultMessage: 'No aliases',
+                  description: 'Accessible label for an empty Agent Plugin alias list',
+                })}
+              >
+                —
+              </span>
+            )}
+          </div>
+
+          <MetadataLabel>
+            <FormattedMessage defaultMessage="Metadata:" description="Agent Plugin version tags label" />
+          </MetadataLabel>
+          <AgentPluginTags tags={version.tags || {}} wrap />
+
+          <MetadataLabel>
+            <FormattedMessage defaultMessage="Source:" description="Agent Plugin version source label" />
+          </MetadataLabel>
+          <AgentPluginSourceDetails version={version} />
+
+          <MetadataLabel>
+            <FormattedMessage
+              defaultMessage="Reference URIs:"
+              description="Agent Plugin version and alias reference URI label"
+            />
+          </MetadataLabel>
+          <div css={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: theme.spacing.xs }}>
+            {referenceUris.map((referenceUri) => (
+              <InlineCode key={referenceUri}>{referenceUri}</InlineCode>
+            ))}
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+};

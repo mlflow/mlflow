@@ -1,10 +1,11 @@
 import type { TagProps } from '@databricks/design-system';
 import { buildSearchFilterClause } from '../common/utils/SearchUtils';
 import type { AgentPlugin, AgentPluginStoredSourceType, AgentPluginVersion } from './types';
-import { AgentPluginStatus } from './types';
+import { AgentPluginAction, AgentPluginStatus } from './types';
 import { AgentPluginSourceType } from './types';
 import type { IntlShape, MessageDescriptor } from 'react-intl';
 import { defineMessages } from 'react-intl';
+import { NotFoundError } from '../shared/web-shared/errors';
 
 export const STATUS_TAG_COLOR: Record<AgentPluginStatus, TagProps['color']> = {
   [AgentPluginStatus.DRAFT]: 'charcoal',
@@ -108,6 +109,27 @@ const parseSemVer = (version: string) => {
     throw new Error(`Invalid agent plugin version: ${version}`);
   }
   return { core: [match[1], match[2], match[3]], prerelease };
+};
+
+// Safe version parser that does not throw errors
+export const parseAgentPluginVersion = (version: string | null) => {
+  if (!version) return undefined;
+  try {
+    parseSemVer(version);
+    return version;
+  } catch {
+    return undefined;
+  }
+};
+
+export const resolveDefaultAgentPluginVersion = (
+  plugin?: Pick<AgentPlugin, 'latest_version'> | null,
+  versions?: AgentPluginVersion[],
+): string | undefined => {
+  if (plugin?.latest_version != null) {
+    return plugin.latest_version;
+  }
+  return visibleAgentPluginVersions(versions)[0]?.version;
 };
 
 const compareText = (left: string, right: string): number => (left === right ? 0 : left < right ? -1 : 1);
@@ -253,3 +275,23 @@ export const hasAgentPluginCatalogFilters = ({
   );
 
 export const isAgentPluginDimmed = (plugin: AgentPlugin): boolean => plugin.status !== AgentPluginStatus.ACTIVE;
+
+export const visibleAgentPluginVersions = (versions: AgentPluginVersion[] | undefined): AgentPluginVersion[] =>
+  (versions ?? []).filter((version) => version.status !== AgentPluginStatus.DELETED);
+
+export const isNotFoundError = (error: Error | null | undefined) =>
+  error instanceof NotFoundError || error?.name === 'NotFoundError';
+
+const hasAction = (actions: AgentPluginAction[] | undefined, action: AgentPluginAction) =>
+  actions === undefined || actions.includes(action);
+
+export const getAgentPluginPermissions = (plugin?: Pick<AgentPlugin, 'allowed_actions'>) => {
+  if (!plugin) {
+    return { canUpdate: false, canDelete: false };
+  }
+  const actions = plugin.allowed_actions;
+  return {
+    canUpdate: hasAction(actions, AgentPluginAction.UPDATE),
+    canDelete: hasAction(actions, AgentPluginAction.DELETE),
+  };
+};

@@ -38,7 +38,6 @@ import { useSkillQuery } from '../hooks/useSkillQuery';
 import { useSkillVersionSelection } from '../hooks/useSkillVersionSelection';
 import { SkillIcon } from '../components/SkillIcon';
 import { SkillTags } from '../components/SkillTags';
-import { SkillExpandableDescription } from '../components/SkillExpandableDescription';
 import { SkillPencilButton } from '../components/SkillPencilButton';
 import { SkillVersionList } from '../components/SkillVersionList';
 import { SkillVersionDetail } from '../components/SkillVersionDetail';
@@ -49,6 +48,7 @@ import { useDeleteSkillVersionModal } from '../hooks/useDeleteSkillVersionModal'
 import { useSkillMetadataEditors } from '../hooks/useSkillMetadataEditors';
 import { SkillRegistryEmptyState } from '../components/SkillRegistryEmptyState';
 import { SkillStatus, type Skill } from '../types';
+import { ExpandableDescription } from '../../common/components/registry/ExpandableDescription';
 
 const breadcrumbs = (
   <Breadcrumb>
@@ -159,7 +159,13 @@ const SkillDetailHeader = ({
           {organizationLabel}
         </Typography.Text>
       )}
-      {skill.description && <SkillExpandableDescription key={skill.description} text={skill.description} />}
+      {skill.description && (
+        <ExpandableDescription
+          key={skill.description}
+          text={skill.description}
+          componentId="mlflow.skill_registry.detail.description_toggle"
+        />
+      )}
       {(hasTags || canUpdate) && (
         <div
           css={{
