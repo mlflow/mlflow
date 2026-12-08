@@ -6458,14 +6458,15 @@ class SqlAlchemyStore(
             if connect_candidate_ids := sorted(
                 preexisting_trace_id_set - (recompute_token_usage_ids & recompute_cost_ids)
             ):
+                batch_span_ids = sorted({span_id for _, span_id in batch_span_keys})
                 connected_trace_ids = {
                     row_trace_id
+                    for trace_id_batch in chunk_list(
+                        connect_candidate_ids, _TRACE_CHILD_QUERY_BATCH_SIZE
+                    )
+                    for span_id_batch in chunk_list(batch_span_ids, _TRACE_CHILD_QUERY_BATCH_SIZE)
                     for row_trace_id, row_span_id, row_parent_span_id in (
-                        self._stored_child_span_rows_query(
-                            session,
-                            connect_candidate_ids,
-                            sorted({span_id for _, span_id in batch_span_keys}),
-                        )
+                        self._stored_child_span_rows_query(session, trace_id_batch, span_id_batch)
                     )
                     if (row_trace_id, row_parent_span_id) in batch_span_keys
                     and (row_trace_id, row_span_id) not in batch_span_keys

@@ -6600,6 +6600,46 @@ def test_log_spans_recomputes_analytics_when_usage_free_span_connects_rollup(
     assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == cost
 
 
+def test_log_spans_chunks_connecting_span_lookup(
+    store: SqlAlchemyStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sqlalchemy_store_module, "_TRACE_CHILD_QUERY_BATCH_SIZE", 1)
+    experiment_id = store.create_experiment("test_chunked_connecting_span_lookup")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    usage = {"input_tokens": 60, "output_tokens": 40, "total_tokens": 100}
+    cost = {"input_cost": 0.6, "output_cost": 0.4, "total_cost": 1.0}
+    analytics = {SpanAttributeKey.CHAT_USAGE: usage, SpanAttributeKey.LLM_COST: cost}
+    rollup_parent, connecting_span, llm_span, *other_spans = (
+        create_test_span(
+            trace_id,
+            name=name,
+            span_id=span_id,
+            parent_id=parent_id,
+            span_type=span_type,
+            attributes=attributes,
+        )
+        for name, span_id, parent_id, span_type, attributes in [
+            ("agent", 1, None, "AGENT", analytics),
+            ("tool", 2, 1, "TOOL", {}),
+            ("llm", 3, 2, "LLM", analytics),
+            ("other_1", 4, 1, "TOOL", {}),
+            ("other_2", 5, 1, "TOOL", {}),
+        ]
+    )
+    store.log_spans(experiment_id, [rollup_parent])
+    store.log_spans(experiment_id, [llm_span])
+
+    with mock.patch.object(
+        store, "_stored_child_span_rows_query", wraps=store._stored_child_span_rows_query
+    ) as child_query:
+        store.log_spans(experiment_id, [*other_spans, connecting_span])
+
+    assert child_query.call_count == 3
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == usage
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == cost
+
+
 def test_batch_get_traces_token_usage(store: SqlAlchemyStore) -> None:
     experiment_id = store.create_experiment("test_batch_get_traces_token_usage")
 
