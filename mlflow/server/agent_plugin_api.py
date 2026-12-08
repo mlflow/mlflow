@@ -22,6 +22,11 @@ from mlflow.entities.mcp_server import MCPRemoteTransportType
 from mlflow.entities.skill import SkillStatus
 from mlflow.entities.skill_source import GitSource, MlflowSource, OCISource, ZipSource
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import (
+    RESOURCE_ALREADY_EXISTS,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.server.agent_plugin_import import import_plugin
 from mlflow.server.skill_registry_api import (
     _MAX_MULTIPART_FIELDS,
@@ -471,6 +476,29 @@ def _icons_to_entities(
     return [icon.model_dump(exclude_none=True) for icon in icons]
 
 
+def _mcp_servers_to_entities(
+    mcp_servers: dict[str, AgentPluginMCPServerRequest] | None,
+) -> dict[str, MCPAccessEndpoint] | None:
+    if mcp_servers is None:
+        return None
+    return {
+        name: MCPAccessEndpoint(
+            id=endpoint.endpoint_id,
+            client_config=endpoint.client_config,
+            server_name=endpoint.server_name,
+            server_version=endpoint.server_version,
+            server_alias=endpoint.server_alias,
+            url=endpoint.url,
+            transport_type=(
+                None
+                if endpoint.transport_type is None
+                else MCPRemoteTransportType(endpoint.transport_type)
+            ),
+        )
+        for name, endpoint in mcp_servers.items()
+    }
+
+
 @agent_plugin_router.post("", response_model=AgentPluginResponse)
 def create_agent_plugin(body: CreateAgentPluginRequest, request: Request) -> AgentPluginResponse:
     from mlflow.server.handlers import _get_tracking_store
@@ -551,3 +579,187 @@ def update_agent_plugin(
     request: Request,
 ) -> AgentPluginResponse:
     return _update_agent_plugin(name=name, body=body, request=request)
+
+
+def _create_agent_plugin_version(
+    name: str,
+    body: CreateAgentPluginVersionRequest,
+    request: Request,
+    organization: str = "",
+) -> AgentPluginVersionResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    version = _get_tracking_store().create_agent_plugin_version(
+        name=name,
+        organization=organization,
+        version=body.version,
+        plugin_json=body.plugin_json,
+        skills=body.skills,
+        mcp_servers=_mcp_servers_to_entities(body.mcp_servers),
+        source_type=body.source_type,
+        source=body.source,
+        ref=body.ref,
+        subpath=body.subpath,
+        status=body.status,
+        status_reason=body.status_reason,
+        created_by=getattr(request.state, "username", None),
+    )
+    return AgentPluginVersionResponse.from_entity(version)
+
+
+@agent_plugin_router.post(
+    "/@{organization}/{name}/versions", response_model=AgentPluginVersionResponse
+)
+def create_organization_agent_plugin_version(
+    organization: str,
+    name: AgentPluginNamePath,
+    body: CreateAgentPluginVersionRequest,
+    request: Request,
+) -> AgentPluginVersionResponse:
+    return _create_agent_plugin_version(
+        name=name,
+        organization=organization,
+        body=body,
+        request=request,
+    )
+
+
+@agent_plugin_router.post("/{name}/versions", response_model=AgentPluginVersionResponse)
+def create_agent_plugin_version(
+    name: AgentPluginNamePath,
+    body: CreateAgentPluginVersionRequest,
+    request: Request,
+) -> AgentPluginVersionResponse:
+    return _create_agent_plugin_version(name=name, body=body, request=request)
+
+
+def _get_agent_plugin_version(
+    name: str, version: str, organization: str = ""
+) -> AgentPluginVersionResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    return AgentPluginVersionResponse.from_entity(
+        _get_tracking_store().get_agent_plugin_version(
+            name=name,
+            version=version,
+            organization=organization,
+        )
+    )
+
+
+@agent_plugin_router.get(
+    "/@{organization}/{name}/versions/{version}", response_model=AgentPluginVersionResponse
+)
+def get_organization_agent_plugin_version(
+    organization: str,
+    name: AgentPluginNamePath,
+    version: str,
+) -> AgentPluginVersionResponse:
+    return _get_agent_plugin_version(name=name, version=version, organization=organization)
+
+
+@agent_plugin_router.get("/{name}/versions/{version}", response_model=AgentPluginVersionResponse)
+def get_agent_plugin_version(name: AgentPluginNamePath, version: str) -> AgentPluginVersionResponse:
+    return _get_agent_plugin_version(name=name, version=version)
+
+
+def _update_agent_plugin_version(
+    name: str,
+    version: str,
+    body: UpdateAgentPluginVersionRequest,
+    request: Request,
+    organization: str = "",
+) -> AgentPluginVersionResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    status = body.status if "status" in body.model_fields_set else NOT_SET
+    status_reason = body.status_reason if "status_reason" in body.model_fields_set else NOT_SET
+    updated = _get_tracking_store().update_agent_plugin_version(
+        name=name,
+        version=version,
+        organization=organization,
+        status=status,
+        status_reason=status_reason,
+        last_updated_by=getattr(request.state, "username", None),
+    )
+    return AgentPluginVersionResponse.from_entity(updated)
+
+
+@agent_plugin_router.patch(
+    "/@{organization}/{name}/versions/{version}", response_model=AgentPluginVersionResponse
+)
+def update_organization_agent_plugin_version(
+    organization: str,
+    name: AgentPluginNamePath,
+    version: str,
+    body: UpdateAgentPluginVersionRequest,
+    request: Request,
+) -> AgentPluginVersionResponse:
+    return _update_agent_plugin_version(
+        name=name,
+        version=version,
+        organization=organization,
+        body=body,
+        request=request,
+    )
+
+
+@agent_plugin_router.patch("/{name}/versions/{version}", response_model=AgentPluginVersionResponse)
+def update_agent_plugin_version(
+    name: AgentPluginNamePath,
+    version: str,
+    body: UpdateAgentPluginVersionRequest,
+    request: Request,
+) -> AgentPluginVersionResponse:
+    return _update_agent_plugin_version(
+        name=name,
+        version=version,
+        body=body,
+        request=request,
+    )
+
+
+def _register_agent_plugin(
+    body: RegisterAgentPluginRequest, request: Request
+) -> AgentPluginVersionResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    name = body.name or (body.plugin_json or {}).get("name")
+    if not isinstance(name, str):
+        raise MlflowException.invalid_parameter_value(
+            "A plugin name is required either in the request or plugin_json."
+        )
+    _validate_agent_plugin_path_identity(body.organization, name)
+    store = _get_tracking_store()
+    try:
+        store.get_agent_plugin(name=name, organization=body.organization)
+    except MlflowException as e:
+        if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            raise
+        try:
+            store.create_agent_plugin(
+                name=name,
+                organization=body.organization,
+                description=None,
+                icons=None,
+                created_by=getattr(request.state, "username", None),
+            )
+        except MlflowException as create_error:
+            if create_error.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
+                raise
+    return _create_agent_plugin_version(
+        name=name,
+        organization=body.organization,
+        body=body,
+        request=request,
+    )
+
+
+@agent_plugin_router.post("/register", response_model=AgentPluginVersionResponse)
+def register_agent_plugin(
+    body: RegisterAgentPluginRequest, request: Request
+) -> AgentPluginVersionResponse:
+    return _register_agent_plugin(body=body, request=request)
