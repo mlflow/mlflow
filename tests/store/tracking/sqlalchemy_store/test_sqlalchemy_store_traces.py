@@ -6348,7 +6348,8 @@ def test_log_spans_recompute_does_not_hold_all_stored_spans(store: SqlAlchemySto
 
 def test_log_spans_does_not_overwrite_finalized_trace_info(store: SqlAlchemyStore) -> None:
     """start_trace() sets TRACE_INFO_FINALIZED; subsequent log_spans() must not overwrite
-    request_time, execution_duration, session_id, token_usage, or cost.
+    request_time, execution_duration, or session_id. Token usage and cost are recomputed from
+    the spans.
     """
     experiment_id = store.create_experiment("test_trace_info_finalized")
     trace_id = f"tr-{uuid.uuid4().hex}"
@@ -6373,7 +6374,7 @@ def test_log_spans_does_not_overwrite_finalized_trace_info(store: SqlAlchemyStor
         },
     )
 
-    # log_spans() arrives with different values that should all be ignored.
+    # log_spans() arrives with different values.
     otel_span = create_test_otel_span(
         trace_id=trace_id,
         name="llm_call",
@@ -6408,55 +6409,37 @@ def test_log_spans_does_not_overwrite_finalized_trace_info(store: SqlAlchemyStor
     # Session ID unchanged
     assert trace_info.trace_metadata.get(TraceMetadataKey.TRACE_SESSION) == authoritative_session
 
-    # Token usage unchanged
-    assert trace_info.token_usage == authoritative_token_usage
-
-    # Cost unchanged
+    # Token usage and cost recomputed from the spans
+    assert trace_info.token_usage == {
+        "input_tokens": 999,
+        "output_tokens": 999,
+        "total_tokens": 1998,
+    }
     stored_cost = json.loads(trace_info.trace_metadata[TraceMetadataKey.COST])
-    assert stored_cost == authoritative_cost
+    assert stored_cost == {"input_cost": 9.99, "output_cost": 9.99, "total_cost": 19.98}
 
 
-def test_log_spans_skips_stored_spans_for_authoritative_analytics(
-    store: SqlAlchemyStore,
-) -> None:
-    experiment_id = store.create_experiment("test_skip_finalized_analytics_recomputation")
-    trace_id = f"tr-{uuid.uuid4().hex}"
-    authoritative_usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
-    authoritative_cost = {"input_cost": 0.1, "output_cost": 0.05, "total_cost": 0.15}
-    _create_trace(
-        store,
-        trace_id,
-        experiment_id,
-        trace_metadata={
-            TraceMetadataKey.TOKEN_USAGE: json.dumps(authoritative_usage),
-            TraceMetadataKey.COST: json.dumps(authoritative_cost),
-        },
-    )
-
-    with _capture_stored_span_content_queries(store) as queries:
-        store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 1, 100)])
-
-    assert queries == []
-    trace_info = store.get_trace_info(trace_id)
-    assert trace_info.token_usage == authoritative_usage
-    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == authoritative_cost
-
-
-@pytest.mark.parametrize("authoritative_group", ["token_usage", "cost", None])
-def test_log_spans_recomputes_missing_finalized_analytics_group(
-    store: SqlAlchemyStore, authoritative_group: str | None
+@pytest.mark.parametrize("start_trace_group", ["token_usage", "cost", None])
+def test_log_spans_recomputes_finalized_analytics_from_spans(
+    store: SqlAlchemyStore, start_trace_group: str | None
 ) -> None:
     experiment_id = store.create_experiment(
-        f"test_recompute_missing_finalized_analytics_{authoritative_group}"
+        f"test_recompute_finalized_analytics_{start_trace_group}"
     )
     trace_id = f"tr-{uuid.uuid4().hex}"
-    authoritative_usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
-    authoritative_cost = {"input_cost": 0.1, "output_cost": 0.05, "total_cost": 0.15}
     trace_metadata = {}
-    if authoritative_group == "token_usage":
-        trace_metadata[TraceMetadataKey.TOKEN_USAGE] = json.dumps(authoritative_usage)
-    elif authoritative_group == "cost":
-        trace_metadata[TraceMetadataKey.COST] = json.dumps(authoritative_cost)
+    if start_trace_group == "token_usage":
+        trace_metadata[TraceMetadataKey.TOKEN_USAGE] = json.dumps({
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "total_tokens": 15,
+        })
+    elif start_trace_group == "cost":
+        trace_metadata[TraceMetadataKey.COST] = json.dumps({
+            "input_cost": 0.1,
+            "output_cost": 0.05,
+            "total_cost": 0.15,
+        })
     _create_trace(store, trace_id, experiment_id, trace_metadata=trace_metadata)
 
     with _capture_stored_span_content_queries(store) as queries:
@@ -6464,61 +6447,11 @@ def test_log_spans_recomputes_missing_finalized_analytics_group(
 
     assert len(queries) == 1
     trace_info = store.get_trace_info(trace_id)
-    assert trace_info.token_usage == (
-        authoritative_usage
-        if authoritative_group == "token_usage"
-        else {"input_tokens": 2, "output_tokens": 2, "total_tokens": 4}
-    )
-    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == (
-        authoritative_cost
-        if authoritative_group == "cost"
-        else {"input_cost": 0.2, "output_cost": 0.2, "total_cost": 0.4}
-    )
-
-
-def test_log_spans_only_recomputes_non_authoritative_traces_in_batch(
-    store: SqlAlchemyStore,
-) -> None:
-    experiment_id = store.create_experiment("test_selective_analytics_recomputation")
-    authoritative_trace_id = f"tr-{uuid.uuid4().hex}"
-    recomputed_trace_id = f"tr-{uuid.uuid4().hex}"
-    authoritative_usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
-    authoritative_cost = {"input_cost": 0.1, "output_cost": 0.05, "total_cost": 0.15}
-    _create_trace(
-        store,
-        authoritative_trace_id,
-        experiment_id,
-        trace_metadata={
-            TraceMetadataKey.TOKEN_USAGE: json.dumps(authoritative_usage),
-            TraceMetadataKey.COST: json.dumps(authoritative_cost),
-        },
-    )
-    store.log_spans(experiment_id, [_span_with_usage_and_cost(recomputed_trace_id, 1, 1)])
-
-    with _capture_stored_span_content_queries(store) as queries:
-        store.log_spans(
-            experiment_id,
-            [
-                _span_with_usage_and_cost(authoritative_trace_id, 1, 100),
-                _span_with_usage_and_cost(recomputed_trace_id, 2, 2),
-            ],
-        )
-
-    assert len(queries) == 1
-    query_parameters = repr(queries[0][1])
-    assert recomputed_trace_id in query_parameters
-    assert authoritative_trace_id not in query_parameters
-    assert store.get_trace_info(authoritative_trace_id).token_usage == authoritative_usage
-    recomputed_trace_info = store.get_trace_info(recomputed_trace_id)
-    assert recomputed_trace_info.token_usage == {
-        "input_tokens": 3,
-        "output_tokens": 3,
-        "total_tokens": 6,
-    }
-    assert json.loads(recomputed_trace_info.trace_metadata[TraceMetadataKey.COST]) == {
-        "input_cost": pytest.approx(0.3),
-        "output_cost": pytest.approx(0.3),
-        "total_cost": pytest.approx(0.6),
+    assert trace_info.token_usage == {"input_tokens": 2, "output_tokens": 2, "total_tokens": 4}
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == {
+        "input_cost": 0.2,
+        "output_cost": 0.2,
+        "total_cost": 0.4,
     }
 
 
@@ -6580,6 +6513,32 @@ def test_log_spans_infers_usage_missing_from_finalized_trace(store: SqlAlchemySt
         "input_cost": 0.03,
         "output_cost": 0.02,
         "total_cost": 0.05,
+    }
+
+
+@pytest.mark.parametrize("start_trace_first", [True, False])
+def test_log_spans_aggregates_spans_logged_after_start_trace(
+    store: SqlAlchemyStore, start_trace_first: bool
+) -> None:
+    # With async trace logging, start_trace() and each span's log_spans() can be stored in any
+    # order. A span logged after start_trace() must still count toward the trace's analytics.
+    experiment_id = store.create_experiment(f"test_spans_after_start_trace_{start_trace_first}")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    if start_trace_first:
+        _create_trace(store, trace_id, experiment_id)
+        store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 1, 1)])
+    else:
+        store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 1, 1)])
+        _create_trace(store, trace_id, experiment_id)
+
+    store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 2, 2)])
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == {"input_tokens": 3, "output_tokens": 3, "total_tokens": 6}
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == {
+        "input_cost": pytest.approx(0.3),
+        "output_cost": pytest.approx(0.3),
+        "total_cost": pytest.approx(0.6),
     }
 
 
