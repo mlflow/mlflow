@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+from contextlib import contextmanager
 from typing import Any, Literal, get_args, get_origin
 
 from mlflow.entities.assessment import Feedback
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.decisions import _REFERENCE_PATTERN, _feedback
 from mlflow.metrics.genai.model_utils import _parse_model_uri
-from mlflow.protos.databricks_pb2 import BAD_REQUEST
+from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR
 from mlflow.tracing.constant import AssessmentMetadataKey
 
 _QUESTION_NAME = "evaluation"
@@ -41,6 +42,7 @@ def _gemini_decision_question(instructions: str, feedback_value_type: Any) -> di
     return {"type": "choice", "instructions": instructions, "criteria": dict.fromkeys(values, "")}
 
 
+@contextmanager
 def _gemini_client(base_url: str | None, extra_headers: dict[str, str] | None):
     try:
         from google import genai
@@ -52,12 +54,40 @@ def _gemini_client(base_url: str | None, extra_headers: dict[str, str] | None):
         raise MlflowException.invalid_parameter_value(
             "Update to google-genai>=3.2 to use Gemini Decisions judges."
         )
+    from google.genai import _interactions
+
     http_options = {}
     if base_url:
         http_options["base_url"] = base_url
     if extra_headers:
         http_options["headers"] = extra_headers
-    return genai.Client(http_options=http_options or None)
+    api_key = next(
+        (value for key, value in (extra_headers or {}).items() if key.lower() == "x-goog-api-key"),
+        None,
+    )
+    try:
+        client = genai.Client(vertexai=False, api_key=api_key, http_options=http_options or None)
+    except ValueError as e:
+        raise MlflowException.invalid_parameter_value(str(e)) from e
+
+    try:
+        with client:
+            yield client
+    except _interactions.APIStatusError as e:
+        error_code = BAD_REQUEST if e.status_code < 500 else INTERNAL_ERROR
+        raise MlflowException(
+            f"Gemini Decisions request failed with HTTP {e.status_code}.", error_code=error_code
+        ) from e
+    except _interactions.APITimeoutError as e:
+        raise MlflowException(
+            "Gemini Decisions request timed out.", error_code=INTERNAL_ERROR
+        ) from e
+    except _interactions.APIConnectionError as e:
+        raise MlflowException(
+            "Could not connect to the Gemini Decisions API.", error_code=INTERNAL_ERROR
+        ) from e
+    except _interactions.APIError as e:
+        raise _invalid_response() from e
 
 
 def _invalid_response() -> MlflowException:
@@ -88,9 +118,10 @@ def _invoke_gemini_decisions_judge(
             input=input_text,
             questions={_QUESTION_NAME: question},
         )
-    if getattr(getattr(response, "prompt_feedback", None), "block_reason", None):
+    if block_reason := getattr(getattr(response, "prompt_feedback", None), "block_reason", None):
         raise MlflowException(
-            "Gemini Decisions blocked the evaluation question.", error_code=BAD_REQUEST
+            f"Gemini Decisions blocked the evaluation question: {block_reason}.",
+            error_code=BAD_REQUEST,
         )
     answers = getattr(response, "answers", None)
     if not isinstance(answers, dict) or set(answers) != {_QUESTION_NAME}:

@@ -8,6 +8,7 @@ from unittest import mock
 import pytest
 
 from mlflow.exceptions import MlflowException
+from mlflow.genai.evaluation.rate_limiter import is_rate_limit_error
 from mlflow.genai.judges import ModelAPI, make_judge
 from mlflow.genai.judges import gemini_decisions as decisions
 from mlflow.genai.scorers.base import Scorer
@@ -155,7 +156,7 @@ def test_safety_block(monkeypatch):
         monkeypatch,
         SimpleNamespace(answers=None, prompt_feedback=SimpleNamespace(block_reason="safety")),
     )
-    with pytest.raises(MlflowException, match="blocked"):
+    with pytest.raises(MlflowException, match="blocked the evaluation question: safety"):
         _judge()(inputs="x", outputs="y")
 
 
@@ -174,40 +175,60 @@ def test_unsupported_options(kwargs):
         _judge(**kwargs)
 
 
-def test_sdk_http_contract(monkeypatch):
+@pytest.fixture
+def gemini_http(monkeypatch):
     genai = pytest.importorskip("google.genai", minversion="3.2.0")
     from google.genai import _api_client, types
 
     httpx = _api_client.httpx or _api_client.httpx2
-
     requests = []
+    handler = mock.Mock(
+        return_value=httpx.Response(
+            200, json={"answers": {"evaluation": {"type": "noul", "noul": 0.8, "confidence": 0.8}}}
+        )
+    )
 
     def handle(request):
         requests.append(request)
-        return httpx.Response(
-            200, json={"answers": {"evaluation": {"type": "noul", "noul": 0.8, "confidence": 0.8}}}
-        )
+        return handler(request)
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
-    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
     original = genai.Client
+    clients = []
 
     def client(**kwargs):
         options = kwargs["http_options"] or {}
         options["client_args"] = {"transport": httpx.MockTransport(handle)}
-        return original(http_options=types.HttpOptions(**options))
+        options["retry_options"] = {"attempts": 1}
+        kwargs["http_options"] = types.HttpOptions(**options)
+        result = original(**kwargs)
+        result.close = mock.Mock(wraps=result.close)
+        clients.append(result)
+        return result
 
     monkeypatch.setattr(genai, "Client", client)
     # The production guard checks the SDK class before constructing it.
     client.decisions = original.decisions
+    yield SimpleNamespace(httpx=httpx, requests=requests, handler=handler, clients=clients)
+    for result in clients:
+        result.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "enterprise_env", ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"]
+)
+def test_sdk_http_contract(monkeypatch, gemini_http, enterprise_env):
+    monkeypatch.setenv(enterprise_env, "true")
     feedback = _judge()(inputs="x", outputs="y")
     assert feedback.value is True
-    assert len(requests) == 1
-    body = json.loads(requests[0].content)
+    assert len(gemini_http.requests) == 1
+    request = gemini_http.requests[0]
+    body = json.loads(request.content)
     assert body["model"] == "models/gemini-decision-1"
     assert body["questions"]["evaluation"]["type"] == "noul"
-    assert requests[0].headers["x-goog-api-key"] == "test-key"
+    assert request.headers["x-goog-api-key"] == "test-key"
+    assert request.url.host == "generativelanguage.googleapis.com"
 
 
 @pytest.mark.parametrize(
@@ -235,7 +256,8 @@ def test_invalid_choice(monkeypatch, probabilities, choice):
 def test_missing_sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, "google", None)
     with pytest.raises(MlflowException, match="Install google-genai>=3.2"):
-        decisions._gemini_client(None, None)
+        with decisions._gemini_client(None, None):
+            pass
 
 
 def test_old_sdk(monkeypatch):
@@ -243,4 +265,67 @@ def test_old_sdk(monkeypatch):
         sys.modules, "google", SimpleNamespace(genai=SimpleNamespace(Client=type("Client", (), {})))
     )
     with pytest.raises(MlflowException, match="Update to google-genai>=3.2"):
-        decisions._gemini_client(None, None)
+        with decisions._gemini_client(None, None):
+            pass
+
+
+@pytest.mark.parametrize("header", ["x-goog-api-key", "X-Goog-Api-Key"])
+def test_sdk_header_api_key(monkeypatch, gemini_http, header):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    feedback = _judge(base_url="https://proxy.example.test", extra_headers={header: "proxy-key"})(
+        inputs="x", outputs="y"
+    )
+    assert feedback.value is True
+    request = gemini_http.requests[0]
+    assert request.url.host == "proxy.example.test"
+    assert request.headers["x-goog-api-key"] == "proxy-key"
+
+
+def test_sdk_missing_api_key(monkeypatch, gemini_http):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with pytest.raises(MlflowException, match="No API key") as exc:
+        _judge()(inputs="x", outputs="y")
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert isinstance(exc.value.__cause__, ValueError)
+    assert gemini_http.requests == []
+
+
+@pytest.mark.parametrize("status", [400, 401, 429, 500, 503])
+def test_sdk_http_errors(gemini_http, status):
+    gemini_http.handler.return_value = gemini_http.httpx.Response(
+        status, json={"error": {"code": status, "message": "provider error"}}
+    )
+    with pytest.raises(MlflowException, match=f"HTTP {status}") as exc:
+        _judge()(inputs="x", outputs="y")
+    assert exc.value.error_code == ("BAD_REQUEST" if status < 500 else "INTERNAL_ERROR")
+    assert exc.value.__cause__ is not None
+    assert is_rate_limit_error(exc.value) is (status == 429)
+
+
+@pytest.mark.parametrize("error_type", ["ConnectError", "ReadTimeout"])
+def test_sdk_transport_errors(gemini_http, error_type):
+    def fail(request):
+        raise getattr(gemini_http.httpx, error_type)("transport error", request=request)
+
+    gemini_http.handler.side_effect = fail
+    message = "Could not connect" if error_type == "ConnectError" else "timed out"
+    with pytest.raises(MlflowException, match=message) as exc:
+        _judge()(inputs="x", outputs="y")
+    assert exc.value.error_code == "INTERNAL_ERROR"
+    assert exc.value.__cause__ is not None
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type"),
+    [("invalid json", "application/json"), ("<html>not json</html>", "text/html")],
+)
+def test_sdk_response_validation_error(gemini_http, body, content_type):
+    gemini_http.handler.return_value = gemini_http.httpx.Response(
+        200, text=body, headers={"content-type": content_type}
+    )
+    with pytest.raises(MlflowException, match="invalid response") as exc:
+        _judge()(inputs="x", outputs="y")
+    assert exc.value.error_code == "BAD_REQUEST"
+    assert exc.value.__cause__ is not None
