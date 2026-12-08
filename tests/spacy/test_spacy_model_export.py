@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import random
@@ -10,6 +11,7 @@ import pytest
 import spacy
 import yaml
 from packaging.version import Version
+from spacy.training.callbacks import create_copy_from_base_model
 from spacy.util import compounding, minibatch
 
 import mlflow.pyfunc.scoring_server as pyfunc_scoring_server
@@ -521,6 +523,32 @@ def _mlflow_test_callback():
     return lambda nlp: nlp
 
 
+@spacy.registry.callbacks("mlflow_test_wrapped_callback.v1")
+@functools.wraps(create_copy_from_base_model)
+def _mlflow_test_wrapped_callback(tokenizer=None, vocab=None):
+    return lambda nlp: nlp
+
+
+_mlflow_test_misc_calls = []
+
+
+@spacy.registry.misc("mlflow_test_misc.v1")
+def _mlflow_test_misc():
+    _mlflow_test_misc_calls.append(1)
+
+
+_mlflow_test_language_inits = []
+
+
+@spacy.registry.languages("mlflow_test_lang")
+class _MlflowTestLanguage(spacy.language.Language):
+    lang = "mlflow_test_lang"
+
+    def __init__(self, *args, **kwargs):
+        _mlflow_test_language_inits.append(1)
+        super().__init__(*args, **kwargs)
+
+
 def test_load_model_with_spacy_components_when_model_code_execution_disallowed(
     spacy_model_with_data, model_path, monkeypatch
 ):
@@ -528,6 +556,19 @@ def test_load_model_with_spacy_components_when_model_code_execution_disallowed(
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
     loaded_model = mlflow.spacy.load_model(model_path)
     assert loaded_model.pipe_names == spacy_model_with_data.model.pipe_names
+
+
+def test_load_model_with_spacy_tokenizer_for_language_with_optional_default_tokenizer(
+    model_path, monkeypatch
+):
+    # The default Korean tokenizer needs MeCab, which the configured tokenizer doesn't use.
+    nlp = spacy.blank("ko", config={"nlp": {"tokenizer": {"@tokenizers": "spacy.Tokenizer.v1"}}})
+    mlflow.spacy.save_model(nlp, model_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with mock.patch(
+        "spacy.lang.ko.try_mecab_import", side_effect=ImportError("MeCab not installed")
+    ):
+        assert mlflow.spacy.load_model(model_path).lang == "ko"
 
 
 def _pipeline_with_custom_component():
@@ -542,11 +583,18 @@ def _pipeline_with_custom_callback():
     )
 
 
+def _pipeline_with_wrapped_callback():
+    return spacy.blank(
+        "en", config={"nlp": {"after_creation": {"@callbacks": "mlflow_test_wrapped_callback.v1"}}}
+    )
+
+
 @pytest.mark.parametrize(
     ("make_nlp", "untrusted"),
     [
         (_pipeline_with_custom_component, "component 'mlflow_test_component'"),
         (_pipeline_with_custom_callback, "'mlflow_test_callback.v1'"),
+        (_pipeline_with_wrapped_callback, "'mlflow_test_wrapped_callback.v1'"),
     ],
 )
 def test_load_model_refuses_non_spacy_functions_when_model_code_execution_disallowed(
@@ -560,3 +608,36 @@ def test_load_model_refuses_non_spacy_functions_when_model_code_execution_disall
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
     assert isinstance(mlflow.spacy.load_model(model_path), spacy.language.Language)
+
+
+def test_load_model_refuses_functions_referenced_from_other_sections(model_path, monkeypatch):
+    nlp = spacy.blank("en")
+    nlp.add_pipe("sentencizer")
+    mlflow.spacy.save_model(nlp, model_path)
+    config_path = Path(model_path, "model.spacy", "config.cfg")
+    config = config_path.read_text().replace(
+        "punct_chars = null", "punct_chars = ${initialize.mlflow_test}"
+    )
+    config_path.write_text(config + '\n[initialize.mlflow_test]\n@misc = "mlflow_test_misc.v1"\n')
+    _mlflow_test_misc_calls.clear()
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="'mlflow_test_misc.v1'"):
+        mlflow.spacy.load_model(model_path)
+    assert _mlflow_test_misc_calls == []
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
+    assert mlflow.spacy.load_model(model_path).pipe_names == ["sentencizer"]
+
+
+def test_load_model_refuses_untrusted_language_before_creating_it(model_path, monkeypatch):
+    mlflow.spacy.save_model(spacy.blank("mlflow_test_lang"), model_path)
+    _mlflow_test_language_inits.clear()
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="language 'mlflow_test_lang'"):
+        mlflow.spacy.load_model(model_path)
+    assert _mlflow_test_language_inits == []
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
+    assert mlflow.spacy.load_model(model_path).lang == "mlflow_test_lang"

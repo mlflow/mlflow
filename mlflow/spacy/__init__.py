@@ -10,6 +10,8 @@ spaCy (native) format
     `TextCategorizer <https://spacy.io/api/textcategorizer>`_.
 """
 
+import functools
+import importlib.util
 import logging
 import os
 from typing import Any
@@ -316,9 +318,27 @@ def _iter_registered_functions(config):
             yield from _iter_registered_functions(item)
 
 
+@functools.cache
+def _get_trusted_package_dirs() -> tuple[str, ...]:
+    return tuple(
+        os.path.realpath(d)
+        for name in _TRUSTED_PACKAGES
+        if (spec := importlib.util.find_spec(name))
+        for d in spec.submodule_search_locations or []
+    )
+
+
 def _is_defined_in_trusted_package(obj) -> bool:
     module = getattr(obj, "__module__", None) or ""
-    return module.partition(".")[0] in _TRUSTED_PACKAGES
+    if module.partition(".")[0] not in _TRUSTED_PACKAGES:
+        return False
+    # `functools.wraps` copies `__module__` from the wrapped function, so also check the file that
+    # defines a Python function. Cython functions report a relative file name and are skipped.
+    filename = getattr(getattr(obj, "__code__", None), "co_filename", None)
+    if filename and os.path.isabs(filename):
+        filename = os.path.realpath(filename)
+        return any(filename.startswith(d + os.sep) for d in _get_trusted_package_dirs())
+    return True
 
 
 def _is_from_trusted_package(func) -> bool:
@@ -334,15 +354,21 @@ def _get_untrusted_pipeline_parts(path) -> list[str]:
     with code outside of spaCy and thinc.
     """
     import spacy
+    from spacy.tokenizer import Tokenizer
 
-    config = spacy.util.load_config(os.path.join(path, "config.cfg"))
+    # `spacy.load` interpolates the component configs, so `${...}` references can pull in
+    # registered functions from other sections.
+    config = spacy.util.load_config(os.path.join(path, "config.cfg"), interpolate=True)
     nlp_config = config.get("nlp", {})
     components = config.get("components", {})
     lang_cls = spacy.util.get_lang_class(nlp_config.get("lang"))
-    untrusted = [] if _is_from_trusted_package(lang_cls) else [f"language {lang_cls.lang!r}"]
+    if not _is_from_trusted_package(lang_cls):
+        return [f"language {lang_cls.lang!r}"]
+    untrusted = []
     # Creating the language registers the components that packages provide through entry points,
-    # as `spacy.load` does before it creates the pipeline.
-    nlp = lang_cls()
+    # as `spacy.load` does before it creates the pipeline. A basic tokenizer avoids the language's
+    # default one, which may need optional dependencies the saved pipeline doesn't use.
+    nlp = lang_cls(create_tokenizer=lambda nlp: Tokenizer(nlp.vocab))
     for name, component in components.items():
         if "source" in component:
             untrusted.append(f"component {name!r} sourced from another pipeline")
