@@ -20,14 +20,17 @@ diff and description only; do not run or verify the PR's code.
 
 ## Procedure
 
+You run from the repository root; this skill lives in `.claude/skills/merge-risk/`.
+
 1. Compute the mechanical signals and save them:
 
    ```bash
-   python3 scripts/signals.py --pr-json <pr_json> --diff <diff> > <out_dir>/signals.json
+   python3 .claude/skills/merge-risk/scripts/signals.py \
+     --pr-json "$pr_json" --diff "$diff" > "$out_dir/signals.json"
    ```
 
 2. Judge the pull request per the rubric below, using the signals as evidence.
-3. Write `<out_dir>/verdict.json` following the [payload schema](payload.schema.yml)
+3. Write `$out_dir/verdict.json` following the [payload schema](payload.schema.yml)
    — exactly its fields, nothing else. Nothing validates it downstream, so the
    file you write is the contract.
 

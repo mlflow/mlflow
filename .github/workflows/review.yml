@@ -503,10 +503,10 @@ jobs:
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$notice"
           fi
 
-  # Merge-risk smoke test (rubric v3, Warp-style criteria): a silent Claude
+  # Merge-risk smoke test (simple floor-based rubric): a silent Claude
   # Code run per review, using the merge-risk skill like the other agent bots.
   # Read-only on GitHub — no labels, comments, or reactions while the rubric
-  # settles; the verdict (with per-category scores) lives on an MLflow trace
+  # settles; the verdict lives on an MLflow trace
   # for weekly calibration. Later the reviewer agent factors this into its
   # assessment. Off until the repo variable MERGE_RISK_MLFLOW_EXPERIMENT_ID
   # is set; classification is best-effort and never fails a review.
@@ -529,16 +529,20 @@ jobs:
           # Cone mode off: the list targets individual files and directories.
           sparse-checkout: |
             /.python-version
+            # pyproject.toml carries the uv version for the trace step's setup-python.
+            /pyproject.toml
             .claude/skills/merge-risk
             .claude/scripts
             .claude/sandbox
             .github/actions/setup-gateway
             .github/actions/mint-telemetry-token
+            .github/actions/setup-python
       - name: Install Claude Code
         run: |
           .claude/scripts/install-claude.sh
           claude --version
       - name: Fetch PR and diff
+        id: fetch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -547,13 +551,22 @@ jobs:
           gh api "repos/$REPO/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
           if ! gh pr diff "$PR_NUMBER" --repo "$REPO" \
             | .claude/scripts/mask-diff.sh > "$RUNNER_TEMP/pr.diff"; then
-            # GitHub declines to serve diffs over ~20k changed lines; an oversize
-            # marker forces the rubric's not-small verdict.
-            python3 -c "print('GitHub declined to serve the diff (oversize); not reviewed in full.' + 'x' * 60000)" \
+            # GitHub declines to serve diffs over ~20k changed lines. Write the
+            # not-small verdict directly instead of asking the model to honor a marker.
+            mkdir -p "$RUNNER_TEMP/merge-risk-out"
+            python3 -c "print('GitHub declined to serve the diff (oversize); not reviewed in full.')" \
               > "$RUNNER_TEMP/pr.diff"
+            python3 .claude/skills/merge-risk/scripts/signals.py \
+              --pr-json "$RUNNER_TEMP/pr.json" --diff "$RUNNER_TEMP/pr.diff" \
+              > "$RUNNER_TEMP/merge-risk-out/signals.json"
+            printf '%s\n' \
+              '{"small_change": false, "borderline": true, "rationale": "GitHub declined to serve the diff (oversize); not reviewed in full."}' \
+              > "$RUNNER_TEMP/merge-risk-out/verdict.json"
+            echo "oversize=true" >> "$GITHUB_OUTPUT"
           fi
       # A missing gateway task or telemetry config must never fail the review.
       - id: gateway
+        if: steps.fetch.outputs.oversize != 'true'
         uses: ./.github/actions/setup-gateway
         continue-on-error: true
         with:
@@ -613,12 +626,13 @@ jobs:
             --disallowed-tools "WebSearch,WebFetch,Task,Edit,NotebookEdit" \
             --print \
             "/merge-risk $RUNNER_TEMP/pr.json $RUNNER_TEMP/pr.diff $RUNNER_TEMP/merge-risk-out" \
-            > "$RUNNER_TEMP/merge-risk-claude.log" 2>&1 || { echo "::$token::"; exit 1; }
-          echo "::$token::"
+            > "$RUNNER_TEMP/merge-risk-claude.log" 2>&1 \
+            || { cat "$RUNNER_TEMP/merge-risk-claude.log"; echo "::$token::"; exit 1; }
           cat "$RUNNER_TEMP/merge-risk-claude.log"
+          echo "::$token::"
       - name: Check the merge-risk verdict
         id: verdict
-        if: steps.classify.outcome == 'success'
+        if: steps.fetch.outputs.oversize == 'true' || steps.classify.outcome == 'success'
         run: |
           v="$RUNNER_TEMP/merge-risk-out/verdict.json"
           s="$RUNNER_TEMP/merge-risk-out/signals.json"
@@ -628,7 +642,11 @@ jobs:
           fi
           # The agent follows payload.schema.yml by contract; nothing validates the shape here.
           echo "valid=true" >> "$GITHUB_OUTPUT"
+          # The rationale echoes untrusted PR data; print it with commands stopped.
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
           cat "$v"
+          echo "::$token::"
       - id: trace-token
         uses: ./.github/actions/mint-telemetry-token
         continue-on-error: true
@@ -636,6 +654,10 @@ jobs:
           host: ${{ secrets.DATABRICKS_HOST }}
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      # The trace step runs uv, which is only on the runner after this shared setup.
+      - name: Set up Python for the merge-risk trace
+        if: steps.verdict.outputs.valid == 'true' && steps.trace-token.outcome == 'success'
+        uses: ./.github/actions/setup-python
       - name: Write the merge-risk trace
         if: steps.verdict.outputs.valid == 'true' && steps.trace-token.outcome == 'success'
         continue-on-error: true
@@ -643,9 +665,6 @@ jobs:
           MERGE_RISK_MLFLOW_EXPERIMENT_ID: ${{ vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
-          # Same package cooldown as the rest of the repo: the trace step installs
-          # mlflow[databricks] from PyPI at runtime, so a fresh release must age out first.
-          UV_EXCLUDE_NEWER: P7D
           MODEL: ${{ vars.MERGE_RISK_MODEL || 'system.ai.claude-sonnet-5-5' }}
         run: |
           uv run --no-project --with 'mlflow[databricks]' \
