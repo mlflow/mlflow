@@ -391,7 +391,7 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.13,
-        "output_per_million_tokens": 0.65,
+        "output_per_million_tokens": 0.59,
         "cache_read_per_million_tokens": 0.002
       },
       "capabilities": {
@@ -401,7 +401,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-04"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
       "mode": "chat",

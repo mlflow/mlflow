@@ -1,4 +1,5 @@
 import base64
+from unittest import mock
 
 from pydantic import BaseModel
 
@@ -657,3 +658,52 @@ def test_attachment_size_limit_negative_treated_as_disabled(monkeypatch):
 
     assert span.inputs["image"].startswith("mlflow-attachment://")
     assert len(span._attachments) == 1
+
+
+# --- Unity Catalog traces ---
+
+UC_TRACE_ID = "trace:/catalog.schema.prefix/0123456789abcdef0123456789abcdef"
+
+
+def test_uc_trace_keeps_data_uri_inline():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"] == PNG_DATA_URI
+    assert len(span._attachments) == 0
+
+
+def test_uc_trace_keeps_provider_base64_inline():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    image_block = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": base64.b64encode(PNG_BYTES).decode(),
+        },
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [image_block]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == image_block
+    assert len(span._attachments) == 0
+
+
+def test_uc_trace_inlines_explicit_attachment():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert span.outputs["image"] == PNG_DATA_URI
+    assert len(span._attachments) == 0
+    mock_warning.assert_called_once()
+    assert "Unity Catalog" in mock_warning.call_args[0][0]
+
+
+def test_uc_trace_explicit_attachment_over_size_limit_is_discarded(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert "[Attachment too large:" in span.inputs["image"]
+    assert len(span._attachments) == 0

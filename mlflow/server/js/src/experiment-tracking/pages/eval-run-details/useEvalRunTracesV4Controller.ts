@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useServerInfo } from '../../hooks/useServerInfo';
 import {
   createTraceLocationForExperiment,
   doesTraceSupportV4API,
@@ -71,6 +72,8 @@ export interface UseEvalRunTracesV4ControllerResult {
   filterModel: TraceFilterModel;
   setFilterModel: (next: TraceFilterModel) => void;
   activeFilterCount: number;
+  /** True while the current query is fetching or still showing a prior query's rows. */
+  isResultsPending: boolean;
   /** Selected trace id, exposed only after the trace is known to belong to this run. */
   activeTraceId?: string;
   selectedTraceValidation: {
@@ -142,6 +145,8 @@ export const useEvalRunTracesV4Controller = ({
     [experimentId],
   );
   const { numericAssessmentKeys, recordTraces } = useNumericAssessmentKeys(persistenceId);
+  const { data: serverInfo } = useServerInfo();
+  const sourceRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const { serverFilterModel, assessmentFilters } = useMemo(
     () => splitEvalRunAssessmentFilters(filterModel),
     [filterModel],
@@ -153,11 +158,11 @@ export const useEvalRunTracesV4Controller = ({
         runUuid,
         searchQuery: url.search,
         extraClauses: [
-          ...compileFilterModel(serverFilterModel, numericAssessmentKeys),
+          ...compileFilterModel(serverFilterModel, numericAssessmentKeys, sourceRegexSupported),
           ...compileTagFilters(url.tagFilters),
         ],
       }),
-    [runUuid, url.search, url.tagFilters, serverFilterModel, numericAssessmentKeys],
+    [runUuid, url.search, url.tagFilters, serverFilterModel, numericAssessmentKeys, sourceRegexSupported],
   );
   const orderBy = useMemo(() => buildOrderBy(url.sort, url.dir), [url.sort, url.dir]);
   const queryPageSize = isGroupedBySession ? GROUPED_TRACES_LIMIT : url.pageSize;
@@ -226,7 +231,8 @@ export const useEvalRunTracesV4Controller = ({
     [page.isPreviousData, page.traces, selectedTraceId],
   );
   const isSelectedTraceOnPage = Boolean(selectedTraceOnPage);
-  const isPageSettled = !page.isLoading && !page.isFetching;
+  const isResultsPending = page.isFetching || page.isPreviousData;
+  const isPageSettled = !page.isLoading && !isResultsPending;
   const selectedTraceValidationEnabled = isPageSettled && isSelectedTraceIdValid && !isSelectedTraceOnPage;
   const selectedTraceValidationQuery = useQuery<ModelTraceInfoV3 | null, Error>({
     queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'eval-run-selected-trace-id', experimentId, runUuid, selectedTraceId],
@@ -319,7 +325,7 @@ export const useEvalRunTracesV4Controller = ({
 
   const activeFilterCount = countActiveFilters(filterModel) + url.tagFilters.length;
   const hasActiveFilters = url.search.trim().length > 0 || activeFilterCount > 0;
-  const hasNoResults = !page.isLoading && !page.isFetching && page.traces.length === 0;
+  const hasNoResults = !page.isLoading && !isResultsPending && page.traces.length === 0;
   const isEmptyPageBeyondFirst = hasNoResults && url.pageIndex > 1;
   const hasNoTracesAtAll = hasNoResults && !hasActiveFilters && !isEmptyPageBeyondFirst;
   const hasNoSearchResults = hasNoResults && hasActiveFilters && !isEmptyPageBeyondFirst;
@@ -335,6 +341,7 @@ export const useEvalRunTracesV4Controller = ({
     filterModel,
     setFilterModel,
     activeFilterCount,
+    isResultsPending,
     activeTraceId,
     selectedTraceValidation: {
       isLoading: selectedTraceValidationEnabled && selectedTraceValidationQuery.isLoading,

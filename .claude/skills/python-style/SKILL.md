@@ -1,6 +1,7 @@
 ---
 name: python-style
 description: Python coding and testing conventions for MLflow. Use when writing, modifying, or reviewing Python source files and tests in this repository.
+disable-model-invocation: false
 ---
 
 # Python Style Guide

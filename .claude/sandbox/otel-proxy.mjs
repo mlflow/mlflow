@@ -36,6 +36,7 @@ const routes = {
 };
 
 function handle(request, response) {
+  const receivedAt = new Date().toISOString();
   let local;
   try {
     local = new URL(request.url ?? "/", "http://localhost");
@@ -85,7 +86,12 @@ function handle(request, response) {
       },
       (incoming) => {
         process.stdout.write(
-          `${JSON.stringify({ path: local.pathname, bytes: body.length, status: incoming.statusCode })}\n`,
+          `${JSON.stringify({
+            received_at: receivedAt,
+            path: local.pathname,
+            bytes: body.length,
+            status: incoming.statusCode,
+          })}\n`,
         );
         response.writeHead(incoming.statusCode ?? 502, {
           "content-type": incoming.headers["content-type"] ?? "application/x-protobuf",
@@ -95,7 +101,9 @@ function handle(request, response) {
     );
     outgoing.setTimeout(60_000, () => outgoing.destroy(new Error("Telemetry upstream timeout")));
     outgoing.on("error", (err) => {
-      process.stdout.write(`${JSON.stringify({ path: local.pathname, error: err.message })}\n`);
+      process.stdout.write(
+        `${JSON.stringify({ received_at: receivedAt, path: local.pathname, error: err.message })}\n`,
+      );
       if (response.headersSent) response.destroy();
       else response.writeHead(502).end();
     });

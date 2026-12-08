@@ -18,7 +18,7 @@ from mlflow.entities.issue_evidence import (
     IssueEvidenceStep,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import BAD_REQUEST, RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import BAD_REQUEST, NOT_FOUND, RESOURCE_DOES_NOT_EXIST
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.distributed import (
     get_tracing_context_headers_for_http_request,
@@ -947,7 +947,11 @@ def test_log_assessment_on_finished_trace_not_yet_exported():
     assert assessments["expectation"].value == "MLflow"
 
 
-def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(trace_id):
+@pytest.mark.parametrize("error_code", [RESOURCE_DOES_NOT_EXIST, NOT_FOUND])
+@pytest.mark.parametrize("log_assessment", [mlflow.log_feedback, mlflow.log_expectation])
+def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(
+    trace_id, error_code, log_assessment
+):
     store_cls = type(TracingClient().store)
     original_create_assessment = store_cls.create_assessment
     calls = []
@@ -959,7 +963,7 @@ def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(trace_id
         if len(calls) == 1:
             raise MlflowException(
                 f"Trace with ID '{assessment.trace_id}' not found.",
-                error_code=RESOURCE_DOES_NOT_EXIST,
+                error_code=error_code,
             )
         return original_create_assessment(self, assessment)
 
@@ -967,7 +971,7 @@ def test_log_assessment_flushes_and_retries_when_trace_not_yet_exported(trace_id
         mock.patch.object(store_cls, "create_assessment", create_assessment),
         mock.patch("mlflow.flush_trace_async_logging") as mock_flush,
     ):
-        feedback = mlflow.log_feedback(trace_id=trace_id, name="feedback", value=1.0)
+        feedback = log_assessment(trace_id=trace_id, name="feedback", value=1.0)
 
     mock_flush.assert_called_once()
     assert calls == [trace_id, trace_id]

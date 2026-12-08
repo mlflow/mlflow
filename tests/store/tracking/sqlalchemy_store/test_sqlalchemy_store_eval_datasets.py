@@ -290,6 +290,28 @@ def test_dataset_search_name_in(store, filter_string, expected_names):
     assert [dataset.name for dataset in results] == expected_names
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name in ('dataset-a', 'dataset-c')", ["dataset-a", "dataset-c"]),
+        ("name like 'dataset-%'", ["dataset-a", "dataset-b", "dataset-c"]),
+        ("name ilike 'DATASET-A%'", ["dataset-a"]),
+        ("tags.stage like 'valid%'", ["dataset-a", "dataset-b"]),
+        ("tags.stage ilike 'TRAIN%'", ["dataset-c"]),
+    ],
+)
+def test_dataset_search_lowercase_comparators(store, filter_string, expected_names):
+    for name, stage in [
+        ("dataset-a", "validation"),
+        ("dataset-b", "validation"),
+        ("dataset-c", "training"),
+    ]:
+        store.create_dataset(name=name, tags={"stage": stage})
+
+    results = store.search_datasets(filter_string=filter_string, order_by=["name ASC"])
+    assert [dataset.name for dataset in results] == expected_names
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_dataset_search_name_list_requires_in(store, comparator, names):

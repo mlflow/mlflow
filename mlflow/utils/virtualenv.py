@@ -331,10 +331,30 @@ def _create_virtualenv(
                 "Installing additional dependencies specified by "
                 f"pip_requirements_override: {pip_requirements_override}"
             )
-            cmd = _join_commands(
-                activate_cmd,
-                f"{install_deps_cmd_prefix} --quiet {' '.join(pip_requirements_override)}",
+            # Invoke pip / uv directly without a shell so version specifiers (`<`, `>`) and
+            # markers are never mangled by shell quoting (e.g. list2cmdline + cmd /c on Windows).
+            env_python = (
+                env_dir / "Scripts" / "python.exe" if is_windows() else env_dir / "bin" / "python"
             )
+            if env_manager == em.VIRTUALENV:
+                cmd = [
+                    str(env_python),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--quiet",
+                    *pip_requirements_override,
+                ]
+            else:
+                cmd = [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(env_python),
+                    "--quiet",
+                    *pip_requirements_override,
+                ]
             _exec_cmd(cmd, capture_output=capture_output, extra_env=extra_env)
 
         return activate_cmd

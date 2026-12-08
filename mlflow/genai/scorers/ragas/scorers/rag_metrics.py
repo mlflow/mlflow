@@ -63,6 +63,9 @@ class NonLLMContextPrecisionWithReference(RagasScorer):
     """
     Deterministic metric that evaluates context precision using non-LLM methods using expectations.
 
+    The retrieved contexts are taken from the retriever spans of the trace and compared against
+    the documents given in ``expectations["expected_retrieved_context"]``.
+
     Args:
         **metric_kwargs: Additional metric-specific parameters
 
@@ -72,7 +75,12 @@ class NonLLMContextPrecisionWithReference(RagasScorer):
             from mlflow.genai.scorers.ragas import NonLLMContextPrecisionWithReference
 
             scorer = NonLLMContextPrecisionWithReference()
-            feedback = scorer(trace=trace)
+            feedback = scorer(
+                trace=trace,
+                expectations={
+                    "expected_retrieved_context": [{"content": "Expected document text"}]
+                },
+            )
     """
 
     metric_name: ClassVar[str] = "NonLLMContextPrecisionWithReference"
@@ -103,6 +111,9 @@ class NonLLMContextRecall(RagasScorer):
     """
     Deterministic metric that evaluates context recall without using an LLM.
 
+    The retrieved contexts are taken from the retriever spans of the trace and compared against
+    the documents given in ``expectations["expected_retrieved_context"]``.
+
     Args:
         **metric_kwargs: Additional metric-specific parameters
 
@@ -112,7 +123,12 @@ class NonLLMContextRecall(RagasScorer):
             from mlflow.genai.scorers.ragas import NonLLMContextRecall
 
             scorer = NonLLMContextRecall()
-            feedback = scorer(trace=trace)
+            feedback = scorer(
+                trace=trace,
+                expectations={
+                    "expected_retrieved_context": [{"content": "Expected document text"}]
+                },
+            )
     """
 
     metric_name: ClassVar[str] = "NonLLMContextRecall"
