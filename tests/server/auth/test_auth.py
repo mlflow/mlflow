@@ -9712,6 +9712,13 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
             auth=editor_auth,
         )
 
+    def delete_tag(key):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/delete-experiment-tag",
+            json={"experiment_id": experiment_id, "key": key},
+            auth=editor_auth,
+        )
+
     def create_experiment(key, value):
         return requests.post(
             f"{base}/api/2.0/mlflow/experiments/create",
@@ -9727,6 +9734,8 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 403
     assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
+    # Deleting the filter of an active schedule widens it to every trace.
+    assert delete_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER).status_code == 403
     # A filter with no active schedule never runs; turning a schedule on checks the stored filter.
     assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]").status_code == 200
     # Any other tag is an ordinary tag write.
@@ -9738,6 +9747,7 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 200
     assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
+    assert delete_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER).status_code == 200
     # Turning it back on is checked again.
     assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
 

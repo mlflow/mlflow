@@ -2125,6 +2125,17 @@ def validate_can_set_experiment_tag():
     ) and _can_schedule_issue_detection_by_experiment_tag(msg.experiment_id, msg.key, msg.value)
 
 
+def validate_can_delete_experiment_tag():
+    if not _get_permission_from_experiment_id().can_update:
+        return False
+    msg = _get_request_message(DeleteExperimentTag())
+    # Without a filter tag an active schedule analyzes every trace, so deleting it is checked like
+    # writing an empty filter. Deleting the schedule tag turns the schedule off, so it isn't.
+    if msg.key != MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER:
+        return True
+    return _can_schedule_issue_detection_by_experiment_tag(msg.experiment_id, msg.key, "")
+
+
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
 # become unreachable with their experiment, so the delete reaches them all the same -- and
 # ``_hard_delete_experiment`` (``mlflow gc``) destroys them outright through the scorers and
@@ -5436,7 +5447,7 @@ BEFORE_REQUEST_HANDLERS = {
     RestoreExperiment: validate_can_delete_experiment,
     UpdateExperiment: validate_can_update_experiment,
     SetExperimentTag: validate_can_set_experiment_tag,
-    DeleteExperimentTag: validate_can_update_experiment,
+    DeleteExperimentTag: validate_can_delete_experiment_tag,
     # Routes for runs
     CreateRun: validate_can_create_run,
     GetRun: validate_can_read_run,
