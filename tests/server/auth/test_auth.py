@@ -9525,11 +9525,11 @@ def test_cancel_issue_detection_run_needs_edit_whoever_started_the_run(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
-    # Without `model`, issues/detect runs on the model saved in the experiment's detection
-    # schedule, decrypting the stored secret it names into the job environment. That requires
-    # USE on the secret, as a secret named in the request does: EDIT on a shared experiment whose
-    # owner saved their own key in its schedule is not enough.
+def test_detect_issues_never_runs_on_the_schedule_secret(client):
+    # The model and the stored secret saved in an experiment's detection schedule belong to its
+    # scheduled runs. issues/detect never falls back to them, so a request without `model` is
+    # refused for everyone, and EDIT on a shared experiment gives no way to run on the key its
+    # owner saved in the schedule.
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
     collaborator, collaborator_pw = create_user(base)
@@ -9569,22 +9569,23 @@ def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
     url = f"{base}/api/3.0/mlflow/issues/detect"
     payload = {"experiment_id": exp_id}
 
-    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
-    assert resp.status_code == 403
-
-    grant_role_permission(base, collaborator, "gateway_secret", secret_id, "READ")
-    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
-    assert resp.status_code == 403
-
-    # With USE the auth gate passes. The handler may still fail later (job execution is not
-    # enabled in this test env), so only assert it is no longer a 403.
+    # Refused for the collaborator, with or without USE on the secret, and for its owner.
+    callers = [(collaborator, collaborator_pw), (owner, owner_pw)]
+    for auth in callers:
+        resp = requests.post(url, json=payload, auth=auth)
+        assert resp.status_code == 400
+        assert "Missing value for required parameter 'model'" in resp.json()["message"]
     grant_role_permission(base, collaborator, "gateway_secret", secret_id, "USE")
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
-    assert resp.status_code != 403
+    assert resp.status_code == 400
 
-    # The owner holds the secret, so their own schedule passes the gate.
-    resp = requests.post(url, json=payload, auth=(owner, owner_pw))
-    assert resp.status_code != 403
+    runs = requests.post(
+        f"{base}/api/2.0/mlflow/runs/search",
+        json={"experiment_ids": [exp_id]},
+        auth=(owner, owner_pw),
+    )
+    runs.raise_for_status()
+    assert runs.json().get("runs", []) == []
 
 
 @pytest.mark.parametrize(

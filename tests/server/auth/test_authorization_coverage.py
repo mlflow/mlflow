@@ -200,8 +200,7 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ("mlflow/store/tracking/sqlalchemy_store.py", "<module>"): (),
     ("mlflow/store/tracking/sqlalchemy_store.py", "_get_decrypted_secret"): (),
     ("mlflow/genai/discovery/job.py", "_fetch_provider_credentials"): (),
-    # ``secret_id`` from a DetectIssues request, or the schedule tag's ``secretId`` when the
-    # request names no ``model``.
+    # ``secret_id`` from a DetectIssues request. A request never uses the schedule tag's.
     ("mlflow/server/handlers.py", "_stored_provider_credentials"): ("validate_can_detect_issues",),
     # ``secretId`` from the schedule tag, checked on the routes that store the tag.
     ("mlflow/genai/discovery/scheduler.py", "_provider_credentials"): (

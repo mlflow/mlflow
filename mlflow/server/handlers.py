@@ -119,11 +119,7 @@ from mlflow.genai.discovery.constants import (
     SAMPLE_POOL_MULTIPLIER,
     SCHEDULED_ISSUE_DETECTION_JOB_NAME,
 )
-from mlflow.genai.discovery.schedule import (
-    ScheduleModel,
-    read_detection_schedule,
-    scheduled_detection_available,
-)
+from mlflow.genai.discovery.schedule import scheduled_detection_available
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.label_schemas.label_schemas import LabelSchemaType, _input_from_proto
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
@@ -5872,38 +5868,6 @@ def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[s
     return _fetch_provider_credentials(store, provider, secret_id)
 
 
-# The `flask.g` attribute carrying the detection schedule model the auth plugin checked.
-_AUTHORIZED_DETECTION_MODEL_ATTR = "mlflow_issue_detection_authorized_model"
-
-
-def _remember_authorized_detection_model(
-    experiment_id: str, saved_model: ScheduleModel | None
-) -> None:
-    """
-    Record the schedule model the auth plugin checked for this request's DetectIssues.
-
-    The handler reads the experiment again after authorization, and a schedule edit in between
-    could swap in a secret the caller was never checked for. Recording what was checked lets the
-    handler run on exactly that.
-    """
-    setattr(g, _AUTHORIZED_DETECTION_MODEL_ATTR, (experiment_id, saved_model))
-
-
-def _saved_detection_model(experiment) -> ScheduleModel | None:
-    """
-    The schedule model a DetectIssues run without an explicit ``model`` uses.
-
-    That is the one the auth plugin checked, when it checked one for this experiment. Otherwise,
-    on a server without authentication or for an admin, whom it doesn't check, it's read from the
-    experiment.
-    """
-    authorized = getattr(g, _AUTHORIZED_DETECTION_MODEL_ATTR, None)
-    if authorized is not None and authorized[0] == experiment.experiment_id:
-        return authorized[1]
-    schedule = read_detection_schedule(experiment)
-    return schedule.model if schedule is not None else None
-
-
 def _parse_detection_model(model: str) -> tuple[str, str]:
     """
     The provider and model name of a DetectIssues ``model``.
@@ -5917,41 +5881,25 @@ def _parse_detection_model(model: str) -> tuple[str, str]:
 
 
 def _resolve_issue_detection_model(
-    store, experiment, model: str | None, secret_id: str | None = None
+    store, model: str, secret_id: str | None = None
 ) -> tuple[str, dict[str, str | None] | None]:
     """
     The model URI a DetectIssues run analyzes with, and the credentials its job needs.
 
-    An explicit ``model`` runs on the stored secret ``secret_id`` names, the server's own keys
-    or, for ``gateway:/<endpoint>``, on the endpoint's. The auth plugin requires USE on a secret
-    named in the request. Without a ``model``, the run uses the model saved in the experiment's
-    detection schedule, including the stored secret a direct provider selection records, so a
-    caller can run detection the way the experiment is configured. The auth plugin requires USE
-    on that secret too, and the run uses the schedule model it checked.
+    The run uses the stored secret ``secret_id`` names, the server's own keys or, for
+    ``gateway:/<endpoint>``, the endpoint's. The auth plugin requires USE on a secret named in the
+    request. The model always comes from the request: a run never borrows the model or the secret
+    saved in the experiment's detection schedule, which belong to the scheduled runs.
     """
-    if model:
-        provider, model_name = _parse_detection_model(model)
-        credentials = None
-        if secret_id:
-            credentials = _stored_provider_credentials(store, provider, secret_id)
-        elif provider != "gateway":
-            _require_server_provider_credentials(provider)
-        # Rebuilt from its parsed parts, so the run's tag and its job see the same URI however
-        # the caller typed it.
-        return f"{provider}:/{model_name}", credentials
-
-    saved = _saved_detection_model(experiment)
-    if saved is None:
-        raise MlflowException.invalid_parameter_value(
-            "Specify `model`, or save a model in the experiment's issue detection schedule."
-        )
-    if saved.endpoint_name:
-        return saved.to_model_uri(), None
-    if saved.secret_id:
-        credentials = _stored_provider_credentials(store, saved.provider.lower(), saved.secret_id)
-        return saved.to_model_uri(), credentials
-    _require_server_provider_credentials(saved.provider)
-    return saved.to_model_uri(), None
+    provider, model_name = _parse_detection_model(model)
+    credentials = None
+    if secret_id:
+        credentials = _stored_provider_credentials(store, provider, secret_id)
+    elif provider != "gateway":
+        _require_server_provider_credentials(provider)
+    # Rebuilt from its parsed parts, so the run's tag and its job see the same URI however the
+    # caller typed it.
+    return f"{provider}:/{model_name}", credentials
 
 
 # The most trace IDs a DetectIssues request can name: as many traces as a filtered run fetches to
@@ -6020,7 +5968,7 @@ def _detect_issues():
         schema={
             "experiment_id": [_assert_required, _assert_string],
             "filter_string": [_assert_string],
-            "model": [_assert_string],
+            "model": [_assert_required, _assert_string],
             "trace_ids": [_assert_array, _assert_item_type_string],
             "idempotency_token": [_assert_string],
             "secret_id": [_assert_string],
@@ -6037,12 +5985,10 @@ def _detect_issues():
             "Set at most one of `filter_string` and `trace_ids`."
         )
     secret_id = request_message.secret_id or None
-    # Checked before any read, as the model's own parse is: a secret means nothing without a
-    # provider model to call, and a gateway endpoint carries its own credential. The provider is
-    # read as the run reads it, so the two can't disagree on what a gateway model is.
-    if secret_id and (
-        not request_message.model or _parse_detection_model(request_message.model)[0] == "gateway"
-    ):
+    # Checked before any read, as the model's own parse is: a gateway endpoint carries its own
+    # credential, so a secret means nothing with one. The provider is read as the run reads it, so
+    # the two can't disagree on what a gateway model is.
+    if secret_id and _parse_detection_model(request_message.model)[0] == "gateway":
         raise MlflowException.invalid_parameter_value(
             "`secret_id` needs a `model` of the form '<provider>:/<model>'."
         )
@@ -6087,9 +6033,7 @@ def _detect_issues():
             raise MlflowException.invalid_parameter_value(
                 f"{len(missing)} of `trace_ids` not found in experiment {experiment_id}: {shown}"
             )
-    model, credentials = _resolve_issue_detection_model(
-        store, experiment, request_message.model or None, secret_id
-    )
+    model, credentials = _resolve_issue_detection_model(store, request_message.model, secret_id)
 
     settings = read_detection_settings(experiment)
     tags = {
