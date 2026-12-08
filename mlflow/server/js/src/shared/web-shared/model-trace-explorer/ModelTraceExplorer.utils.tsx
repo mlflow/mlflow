@@ -1671,9 +1671,7 @@ export const parseTraceV4SerializedLocation = (locationString: string): ModelTra
   return { type: 'MLFLOW_EXPERIMENT', mlflow_experiment: { experiment_id: locationString } };
 };
 
-export const createTraceV4LongIdentifier = (
-  modelTraceInfo: Pick<ModelTraceInfoV3, 'trace_id' | 'trace_location'>,
-) => {
+export const createTraceV4LongIdentifier = (modelTraceInfo: Pick<ModelTraceInfoV3, 'trace_id' | 'trace_location'>) => {
   if (!modelTraceInfo.trace_location) {
     return modelTraceInfo.trace_id;
   }
