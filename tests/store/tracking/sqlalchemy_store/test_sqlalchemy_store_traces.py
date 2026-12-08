@@ -6170,14 +6170,20 @@ def test_stored_span_rows_query_locking_read_only_on_mysql(
 
     with store.ManagedSessionMaker() as session:
         with mock.patch.object(store, "db_type", db_type):
-            sql = str(
-                store._stored_span_rows_query(session, [trace_id]).statement.compile(
-                    dialect=dialects[db_type].dialect(),
-                    compile_kwargs={"literal_binds": True},
+            sqls = [
+                str(
+                    query.statement.compile(
+                        dialect=dialects[db_type].dialect(),
+                        compile_kwargs={"literal_binds": True},
+                    )
                 )
-            )
+                for query in [
+                    store._stored_span_rows_query(session, [trace_id]),
+                    store._stored_child_span_rows_query(session, [trace_id], ["span"]),
+                ]
+            ]
 
-    assert ("FOR UPDATE" in sql) == locking
+    assert [("FOR UPDATE" in sql) for sql in sqls] == [locking, locking]
 
 
 def test_log_spans_concurrent_calls_do_not_lose_token_usage(store: SqlAlchemyStore) -> None:
@@ -6540,6 +6546,53 @@ def test_log_spans_aggregates_spans_logged_after_start_trace(
         "output_cost": pytest.approx(0.3),
         "total_cost": pytest.approx(0.6),
     }
+
+
+@pytest.mark.parametrize("start_trace_first", [True, False])
+def test_log_spans_recomputes_analytics_when_usage_free_span_connects_rollup(
+    store: SqlAlchemyStore, start_trace_first: bool
+) -> None:
+    # A rollup parent (span 1) carries the cumulative usage/cost of its descendant LLM span (3),
+    # linked through a span without usage/cost (2). Until span 2 is stored, span 3 is a separate
+    # root and both values are counted, so span 2 arriving last must trigger a recompute.
+    experiment_id = store.create_experiment(f"test_usage_free_connecting_span_{start_trace_first}")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    usage = {"input_tokens": 60, "output_tokens": 40, "total_tokens": 100}
+    cost = {"input_cost": 0.6, "output_cost": 0.4, "total_cost": 1.0}
+    analytics = {SpanAttributeKey.CHAT_USAGE: usage, SpanAttributeKey.LLM_COST: cost}
+    rollup_parent, connecting_span, llm_span = (
+        create_test_span(
+            trace_id,
+            name=name,
+            span_id=span_id,
+            parent_id=parent_id,
+            span_type=span_type,
+            attributes=attributes,
+        )
+        for name, span_id, parent_id, span_type, attributes in [
+            ("agent", 1, None, "AGENT", analytics),
+            ("tool", 2, 1, "TOOL", {}),
+            ("llm", 3, 2, "LLM", analytics),
+        ]
+    )
+
+    if start_trace_first:
+        _create_trace(
+            store,
+            trace_id,
+            experiment_id,
+            trace_metadata={
+                TraceMetadataKey.TOKEN_USAGE: json.dumps(usage),
+                TraceMetadataKey.COST: json.dumps(cost),
+            },
+        )
+    store.log_spans(experiment_id, [rollup_parent])
+    store.log_spans(experiment_id, [llm_span])
+    store.log_spans(experiment_id, [connecting_span])
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == usage
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == cost
 
 
 def test_batch_get_traces_token_usage(store: SqlAlchemyStore) -> None:

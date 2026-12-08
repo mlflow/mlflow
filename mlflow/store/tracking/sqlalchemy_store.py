@@ -1259,6 +1259,27 @@ class SqlAlchemyStore(
             query = query.with_for_update()
         return query
 
+    def _stored_child_span_rows_query(
+        self, session, trace_ids: list[str], parent_span_ids: list[str]
+    ):
+        """
+        Fetch the stored spans of ``trace_ids`` whose parent is one of ``parent_span_ids``. Like
+        ``_stored_span_rows_query``, this is a locking read on MySQL so it sees spans committed by
+        a log_spans() call that held the trace row lock before us.
+        """
+        query = session.query(
+            SqlSpan.trace_id,
+            SqlSpan.span_id,
+            SqlSpan.parent_span_id,
+        ).filter(
+            SqlSpan.trace_id.in_(trace_ids),
+            SqlSpan.parent_span_id.in_(parent_span_ids),
+            SqlSpan.content != "",
+        )
+        if self.db_type == MYSQL:
+            query = query.with_for_update()
+        return query
+
     def _dataset_query(self, session):
         return self._get_query(session, SqlEvaluationDataset)
 
@@ -6431,6 +6452,26 @@ class SqlAlchemyStore(
             preexisting_trace_id_set = set(preexisting_trace_ids)
             recompute_token_usage_ids = trace_ids_with_token_usage & preexisting_trace_id_set
             recompute_cost_ids = trace_ids_with_cost & preexisting_trace_id_set
+            # A batch span without usage/cost can still change the tree-aware aggregate when it
+            # is the parent of an already-stored span: it reconnects a stored subtree to its
+            # stored rollup ancestor, so a total that counted both must be recomputed.
+            if connect_candidate_ids := sorted(
+                preexisting_trace_id_set - (recompute_token_usage_ids & recompute_cost_ids)
+            ):
+                connected_trace_ids = {
+                    row_trace_id
+                    for row_trace_id, row_span_id, row_parent_span_id in (
+                        self._stored_child_span_rows_query(
+                            session,
+                            connect_candidate_ids,
+                            sorted({span_id for _, span_id in batch_span_keys}),
+                        )
+                    )
+                    if (row_trace_id, row_parent_span_id) in batch_span_keys
+                    and (row_trace_id, row_span_id) not in batch_span_keys
+                }
+                recompute_token_usage_ids |= connected_trace_ids
+                recompute_cost_ids |= connected_trace_ids
             recompute_trace_ids = recompute_token_usage_ids | recompute_cost_ids
             stored_usage_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
             stored_cost_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
@@ -6533,36 +6574,36 @@ class SqlAlchemyStore(
                 # Always recompute token usage and cost from the spans, even when start_trace()
                 # has already finalized the trace: with async trace logging, spans can be stored
                 # after start_trace(), and the trace-level values must still include them.
-                if aggregated_token_usage := agg.aggregated_token_usage:
-                    if trace_id in created_trace_ids:
-                        trace_token_usage = aggregated_token_usage
-                    else:
-                        # Recompute over the full span tree (stored + batch) instead
-                        # of accumulating onto the stored value, so rollup parents
-                        # arriving in a different batch than their children are
-                        # de-duplicated. Spans logged by earlier calls are included
-                        # via stored_usage_nodes, so overwriting is lossless.
-                        trace_token_usage = aggregate_usage_from_span_nodes(
-                            agg.usage_nodes + stored_usage_nodes[trace_id]
-                        )
-                    if trace_token_usage:
-                        for key, column in TOKEN_COLUMN_BY_KEY.items():
-                            value = token_count_or_none(trace_token_usage.get(key))
-                            if value is not None:
-                                update_dict[getattr(SqlTraceInfo, column)] = value
+                trace_token_usage = None
+                if trace_id in created_trace_ids:
+                    trace_token_usage = agg.aggregated_token_usage
+                elif trace_id in recompute_token_usage_ids:
+                    # Recompute over the full span tree (stored + batch) instead
+                    # of accumulating onto the stored value, so rollup parents
+                    # arriving in a different batch than their children are
+                    # de-duplicated. Spans logged by earlier calls are included
+                    # via stored_usage_nodes, so overwriting is lossless.
+                    trace_token_usage = aggregate_usage_from_span_nodes(
+                        agg.usage_nodes + stored_usage_nodes[trace_id]
+                    )
+                if trace_token_usage:
+                    for key, column in TOKEN_COLUMN_BY_KEY.items():
+                        value = token_count_or_none(trace_token_usage.get(key))
+                        if value is not None:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
-                if aggregated_cost := agg.aggregated_cost:
-                    if trace_id in created_trace_ids:
-                        recorded_cost = aggregated_cost
-                    else:
-                        recorded_cost = aggregate_cost_from_span_nodes(
-                            agg.cost_nodes + stored_cost_nodes[trace_id]
-                        )
-                    if recorded_cost:
-                        for key, column in COST_COLUMN_BY_KEY.items():
-                            value = finite_float_or_none(recorded_cost.get(key))
-                            if value is not None:
-                                update_dict[getattr(SqlTraceInfo, column)] = value
+                recorded_cost = None
+                if trace_id in created_trace_ids:
+                    recorded_cost = agg.aggregated_cost
+                elif trace_id in recompute_cost_ids:
+                    recorded_cost = aggregate_cost_from_span_nodes(
+                        agg.cost_nodes + stored_cost_nodes[trace_id]
+                    )
+                if recorded_cost:
+                    for key, column in COST_COLUMN_BY_KEY.items():
+                        value = finite_float_or_none(recorded_cost.get(key))
+                        if value is not None:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
                 if agg.session_id and sql_trace_info.session_id is None:
                     update_dict[SqlTraceInfo.session_id] = agg.session_id
