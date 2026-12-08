@@ -725,3 +725,27 @@ def test_load_model_refuses_callback_that_loads_another_pipeline(tmp_path, model
         mlflow.spacy.load_model(model_path)
     assert "'spacy.copy_from_base_model.v1', which loads another pipeline" in str(e.value)
     mock_load_model.assert_not_called()
+
+
+@pytest.mark.parametrize("pkuseg_in", ["config", "model_files"])
+def test_load_model_refuses_chinese_tokenizer_with_pkuseg_model(pkuseg_in, model_path, monkeypatch):
+    mlflow.spacy.save_model(spacy.blank("zh"), model_path)
+    pipeline_path = Path(model_path, "model.spacy")
+    if pkuseg_in == "config":
+        config_path = pipeline_path / "config.cfg"
+        config = config_path.read_text()
+        assert 'segmenter = "char"' in config
+        config_path.write_text(config.replace('segmenter = "char"', 'segmenter = "pkuseg"'))
+    else:
+        pkuseg_model_path = pipeline_path / "tokenizer" / "pkuseg_model"
+        pkuseg_model_path.mkdir(parents=True)
+        pkuseg_model_path.joinpath("features.pkl").write_bytes(b"")
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("spacy.load") as mock_load,
+        pytest.raises(MlflowException, match="pkuseg tokenizer models") as e,
+    ):
+        mlflow.spacy.load_model(model_path)
+    assert "'spacy.zh.ChineseTokenizer' with a pkuseg model" in str(e.value)
+    mock_load.assert_not_called()

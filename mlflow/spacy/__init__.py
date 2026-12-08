@@ -424,6 +424,14 @@ def _get_untrusted_pipeline_parts(path) -> list[str]:
         func = spacy.registry.get(registry_name, func_name)
         if not _is_from_trusted_package(func) or func in framework_weight_layers:
             untrusted.append(f"{func_name!r}")
+    tokenizer = nlp_config.get("tokenizer") or {}
+    if tokenizer.get("@tokenizers") == "spacy.zh.ChineseTokenizer" and (
+        tokenizer.get("segmenter") == "pkuseg"
+        or os.path.exists(os.path.join(path, "tokenizer", "pkuseg_model"))
+    ):
+        # `ChineseTokenizer.from_disk` loads a saved pkuseg model whenever spacy-pkuseg is
+        # installed, and spacy-pkuseg falls back to unpickling `features.pkl` from the model files.
+        untrusted.append("'spacy.zh.ChineseTokenizer' with a pkuseg model")
     return untrusted
 
 
@@ -434,8 +442,9 @@ def _load_model(path):
     if not _is_model_code_loading_allowed() and (untrusted := _get_untrusted_pipeline_parts(path)):
         raise MlflowException(
             "Loading a spaCy pipeline that uses components or functions from packages other "
-            "than spaCy and thinc, layers that deserialize PyTorch or MXNet weights, or "
-            f"callbacks that load other pipelines ({', '.join(untrusted)}), is disallowed "
+            "than spaCy and thinc, layers that deserialize PyTorch or MXNet weights, pkuseg "
+            "tokenizer models, or callbacks that load other pipelines "
+            f"({', '.join(untrusted)}), is disallowed "
             "because they can run code supplied by the model. If you trust this model, set "
             f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
         )
