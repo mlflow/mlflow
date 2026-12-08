@@ -2482,6 +2482,65 @@ def test_log_batch_releases_validation_connection(store: SqlAlchemyStore, fail_m
         assert run.data.tags["tag"] == "value"
 
 
+@pytest.mark.parametrize(
+    ("operation", "expected_run_name"),
+    [
+        (lambda store, run_id: store.set_tag(run_id, RunTag(MLFLOW_RUN_NAME, "new")), "new"),
+        (
+            lambda store, run_id: store.log_batch(
+                run_id, metrics=[], params=[], tags=[RunTag(MLFLOW_RUN_NAME, "new")]
+            ),
+            "new",
+        ),
+        (
+            lambda store, run_id: store.log_inputs(
+                run_id,
+                datasets=[
+                    entities.DatasetInput(
+                        entities.Dataset(
+                            name="name", digest="digest", source_type="type", source="source"
+                        )
+                    )
+                ],
+            ),
+            None,
+        ),
+    ],
+    ids=["set_tag", "log_batch", "log_inputs"],
+)
+def test_run_writes_hold_single_connection(store: SqlAlchemyStore, operation, expected_run_name):
+    run = _run_factory(store)
+    run_id = run.info.run_id
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        operation(store, run_id)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert active_connections == 0
+    assert peak_connections == 1
+    updated_run = store.get_run(run_id)
+    if expected_run_name:
+        assert updated_run.info.run_name == expected_run_name
+        assert updated_run.data.tags[MLFLOW_RUN_NAME] == expected_run_name
+    else:
+        assert len(updated_run.inputs.dataset_inputs) == 1
+
+
 def test_log_batch_limits(store: SqlAlchemyStore):
     # Test that log batch at the maximum allowed request size succeeds (i.e doesn't hit
     # SQL limitations, etc)

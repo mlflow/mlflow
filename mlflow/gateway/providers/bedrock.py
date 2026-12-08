@@ -405,6 +405,7 @@ class AmazonBedrockProvider(BaseProvider):
         self, messages: list[dict[str, Any]], payload: dict[str, Any]
     ) -> dict[str, Any]:
         """Build kwargs for the Converse API call."""
+        guardrail_config = self._build_guardrail_config()
         system_prompts = []
         converse_messages = []
 
@@ -418,7 +419,15 @@ class AmazonBedrockProvider(BaseProvider):
             blocks = self._to_converse_cached_blocks(msg.get("content")) or [{"text": content}]
 
             if role == "system":
-                system_prompts.extend(blocks)
+                # Bedrock assesses a system prompt against the guardrail only when it is wrapped
+                # in ``guardContent``; a plain ``text`` block would let a caller smuggle input
+                # past the guardrail's checks by sending it with the system role.
+                system_prompts.extend(
+                    {"guardContent": {"text": {"text": block["text"]}}}
+                    if guardrail_config and "text" in block
+                    else block
+                    for block in blocks
+                )
             elif role == "assistant":
                 assistant_content = []
                 if tool_calls := msg.get("tool_calls"):
@@ -555,7 +564,24 @@ class AmazonBedrockProvider(BaseProvider):
             if bedrock_tools:
                 kwargs["toolConfig"] = {"tools": bedrock_tools}
 
+        if guardrail_config:
+            kwargs["guardrailConfig"] = guardrail_config
+
         return kwargs
+
+    def _build_guardrail_config(self) -> dict[str, str] | None:
+        """Build the Converse API ``guardrailConfig`` from the endpoint's guardrail settings."""
+        guardrail = self.bedrock_config.guardrail_config
+        if not guardrail:
+            return None
+
+        guardrail_config = {
+            "guardrailIdentifier": guardrail.guardrail_identifier,
+            "guardrailVersion": guardrail.guardrail_version,
+        }
+        if guardrail.trace:
+            guardrail_config["trace"] = guardrail.trace
+        return guardrail_config
 
     @staticmethod
     def _cache_controls(content: Any) -> list[dict[str, Any]]:
@@ -904,6 +930,21 @@ class AmazonBedrockProvider(BaseProvider):
 
         input_text = payload_dict.get("input", "")
         texts = input_text if isinstance(input_text, list) else [input_text]
+
+        if self._underlying_provider == AmazonBedrockModelProvider.COHERE:
+            # Cohere Embed takes the whole batch as `texts`, and Embed v3 rejects a request
+            # without `input_type`. With `embedding_types`, v3 and v4 both return the vectors
+            # under `embeddings.float`.
+            body = {
+                "texts": texts,
+                "input_type": "search_document",
+                "embedding_types": ["float"],
+            }
+            response = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: self._request(body)
+            )
+            response["embeddings"] = response["embeddings"]["float"]
+            return CohereAdapter.model_to_embeddings(response, self.config)
 
         embedding_data = []
         total_tokens = 0

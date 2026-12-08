@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 import sqlalchemy
 from opentelemetry import trace as trace_api
+from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from sqlalchemy.dialects import mssql, mysql, postgresql
@@ -298,6 +299,38 @@ def test_start_trace(store: SqlAlchemyStore):
         MLFLOW_ARTIFACT_LOCATION: artifact_location,
     }
     assert trace_info == store.get_trace_info(trace_id)
+
+
+@pytest.mark.parametrize("merge", [False, True])
+def test_start_trace_stringifies_non_string_tag_and_metadata_values(
+    store: SqlAlchemyStore, merge: bool
+):
+    experiment_id = store.create_experiment("test_experiment")
+    location = trace_location.TraceLocation.from_experiment_id(experiment_id)
+    if merge:
+        store.start_trace(
+            TraceInfo(
+                trace_id="tr-123", trace_location=location, request_time=1234, state=TraceState.OK
+            )
+        )
+    trace_info = TraceInfo(
+        trace_id="tr-123",
+        trace_location=location,
+        request_time=1234,
+        state=TraceState.OK,
+        tags={"is_eval": True, "doc_ids": ["d1", "d2"], "name": "apple"},
+        trace_metadata={"count": 3, "info": {"k": 3}, "user": "alice"},
+    )
+
+    store.start_trace(trace_info)
+
+    stored = store.get_trace_info("tr-123")
+    assert {"is_eval": "True", "doc_ids": "['d1', 'd2']", "name": "apple"}.items() <= (
+        stored.tags.items()
+    )
+    assert {"count": "3", "info": "{'k': 3}", "user": "alice"}.items() <= (
+        stored.trace_metadata.items()
+    )
 
 
 @pytest.mark.parametrize(
@@ -4399,6 +4432,49 @@ async def test_log_spans(store: SqlAlchemyStore, is_async: bool):
         )
 
 
+@pytest.mark.parametrize(
+    ("operation", "original_type", "expected_type"),
+    [
+        ("execute_tool", None, SpanType.TOOL),
+        ("generate_content", None, SpanType.LLM),
+        ("chat", None, SpanType.CHAT_MODEL),
+        ("execute_tool", SpanType.UNKNOWN, SpanType.TOOL),
+        ("execute_tool", SpanType.CHAIN, SpanType.CHAIN),
+        (None, SpanType.TOOL, SpanType.TOOL),
+        (None, None, SpanType.UNKNOWN),
+        (None, "", SpanType.UNKNOWN),
+    ],
+)
+def test_log_spans_persists_translated_otel_span_type(
+    store: SqlAlchemyStore, operation, original_type, expected_type
+):
+    experiment_id = store.create_experiment("translated_otel_span_type")
+    proto_span = OTelProtoSpan(
+        trace_id=bytes.fromhex("0123456789abcdef0123456789abcdef"),
+        span_id=bytes.fromhex("0123456789abcdef"),
+        name="otel_operation",
+        start_time_unix_nano=1_000_000_000,
+        end_time_unix_nano=2_000_000_000,
+    )
+    if operation is not None:
+        proto_span.attributes.add(key="gen_ai.operation.name").value.string_value = operation
+    if original_type is not None:
+        proto_span.attributes.add(key=SpanAttributeKey.SPAN_TYPE).value.string_value = original_type
+    span = Span.from_otel_proto(proto_span)
+    assert span.span_type == original_type
+
+    store.log_spans(experiment_id, [span])
+
+    with store.ManagedSessionMaker() as session:
+        saved_span = session.query(SqlSpan).filter_by(trace_id=span.trace_id).one()
+        assert saved_span.type == expected_type
+        if operation is not None:
+            attributes = json.loads(saved_span.content)["attributes"]
+            assert json.loads(attributes[SpanAttributeKey.SPAN_TYPE]) == expected_type
+            assert json.loads(attributes["gen_ai.operation.name"]) == operation
+    assert span.span_type == original_type
+
+
 @pytest.mark.parametrize("output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]"])
 def test_log_spans_preserves_json_looking_string_outputs(store: SqlAlchemyStore, output: str):
     experiment_id = store.create_experiment("test_json_looking_string_outputs")
@@ -6146,6 +6222,31 @@ def test_log_spans_concurrent_calls_do_not_lose_token_usage(store: SqlAlchemySto
                 future.result(timeout=60)
 
     assert store.get_trace_info(trace_id).token_usage["total_tokens"] == 600
+
+
+def test_log_spans_creates_new_traces_in_request_id_order(store: SqlAlchemyStore) -> None:
+    # Concurrent calls creating the same new traces must insert them in one global order, otherwise
+    # each holds a trace_info_pk entry the other waits on and the database reports a deadlock.
+    experiment_id = store.create_experiment("test_log_spans_new_trace_insert_order")
+    suffix = uuid.uuid4().hex
+    trace_ids = [f"tr-c{suffix}", f"tr-a{suffix}", f"tr-b{suffix}"]
+    spans = [
+        create_test_span(trace_id, span_id=i, trace_num=i)
+        for i, trace_id in enumerate(trace_ids, start=1)
+    ]
+
+    inserted = []
+
+    def record_insert(mapper, connection, target):
+        inserted.append(target.request_id)
+
+    sqlalchemy.event.listen(SqlTraceInfo, "after_insert", record_insert)
+    try:
+        store.log_spans(experiment_id, spans)
+    finally:
+        sqlalchemy.event.remove(SqlTraceInfo, "after_insert", record_insert)
+
+    assert inserted == sorted(trace_ids)
 
 
 def test_log_spans_recompute_reads_only_locked_traces(store: SqlAlchemyStore) -> None:

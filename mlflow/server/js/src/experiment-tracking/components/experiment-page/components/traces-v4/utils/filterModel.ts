@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { escapeRegExp } from 'lodash';
 import { useIntl, type IntlShape } from 'react-intl';
 import {
   FilterOp,
@@ -108,10 +109,27 @@ export const useMlflowTraceFilterFields = (
         : { valueInput: 'text' as const };
     const keyedFieldInput = (field: 'tag' | 'metadata') =>
       enhanced ? { keyInput: 'combobox' as const, keyOptions: traceSuggestions?.keyedValues[field].keys ?? [] } : {};
+    const traceGroup = intl.formatMessage({
+      defaultMessage: 'Trace',
+      description: 'Trace filter field dropdown section for trace-level fields',
+    });
+    const spansGroup = intl.formatMessage({
+      defaultMessage: 'Spans',
+      description: 'Trace filter field dropdown section for span fields',
+    });
+    const tagsAndMetadataGroup = intl.formatMessage({
+      defaultMessage: 'Tags and metadata',
+      description: 'Trace filter field dropdown section for tag and metadata fields',
+    });
+    const assessmentsGroup = intl.formatMessage({
+      defaultMessage: 'Assessments',
+      description: 'Trace filter field dropdown section for feedback and expectation fields',
+    });
 
     return [
       {
         id: 'state',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'State', description: 'Trace filter field: run state' }),
         operators: enhanced ? [FilterOp.EQUALS, FilterOp.NOT_EQUALS] : [FilterOp.EQUALS],
         valueInput: 'select',
@@ -119,6 +137,7 @@ export const useMlflowTraceFilterFields = (
       },
       {
         id: 'duration',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Duration', description: 'Trace filter field: execution time' }),
         operators: NUMERIC_OPERATORS,
         valueInput: 'number',
@@ -129,24 +148,28 @@ export const useMlflowTraceFilterFields = (
       },
       {
         id: 'trace_name',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Trace name', description: 'Trace filter field: trace name' }),
         operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
         ...scalarValueInput('trace_name'),
       },
       {
         id: 'user',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'User', description: 'Trace filter field: user' }),
         operators: enhanced ? [FilterOp.EQUALS, FilterOp.NOT_EQUALS] : [FilterOp.EQUALS],
         ...scalarValueInput('user'),
       },
       {
         id: 'session',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Session', description: 'Trace filter field: session id' }),
         operators: enhanced ? SESSION_OPERATORS : [FilterOp.EQUALS, FilterOp.CONTAINS],
         ...scalarValueInput('session'),
       },
       {
         id: 'run_name',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Run name', description: 'Trace filter field: run' }),
         operators: [FilterOp.EQUALS],
         ...scalarValueInput('run_name'),
@@ -161,36 +184,42 @@ export const useMlflowTraceFilterFields = (
       },
       {
         id: 'source',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Source', description: 'Trace filter field: source name' }),
         operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
         ...scalarValueInput('source'),
       },
       {
         id: 'input',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Input', description: 'Trace filter field: request/input' }),
         operators: [FilterOp.CONTAINS],
         ...scalarValueInput('input'),
       },
       {
         id: 'output',
+        group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Output', description: 'Trace filter field: response/output' }),
         operators: [FilterOp.CONTAINS],
         ...scalarValueInput('output'),
       },
       {
         id: 'span_name',
+        group: spansGroup,
         label: intl.formatMessage({ defaultMessage: 'Span name', description: 'Trace filter field: span name' }),
         operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
         valueInput: 'text',
       },
       {
         id: 'span_type',
+        group: spansGroup,
         label: intl.formatMessage({ defaultMessage: 'Span type', description: 'Trace filter field: span type' }),
         operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
         valueInput: 'text',
       },
       {
         id: 'span_status',
+        group: spansGroup,
         label: intl.formatMessage({ defaultMessage: 'Span status', description: 'Trace filter field: span status' }),
         operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
         valueInput: 'text',
@@ -199,6 +228,7 @@ export const useMlflowTraceFilterFields = (
       // user types the key and value, so these carry a free-text key sub-input (`requiresKey`).
       {
         id: 'tag',
+        group: tagsAndMetadataGroup,
         label: intl.formatMessage({ defaultMessage: 'Tag', description: 'Trace filter field: arbitrary tag key' }),
         operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
         ...keyedValueInput('tag'),
@@ -211,6 +241,7 @@ export const useMlflowTraceFilterFields = (
       },
       {
         id: 'metadata',
+        group: tagsAndMetadataGroup,
         label: intl.formatMessage({
           defaultMessage: 'Metadata',
           description: 'Trace filter field: trace metadata key',
@@ -229,6 +260,7 @@ export const useMlflowTraceFilterFields = (
       // managed V4 backend does not support null filters and their values are opaque.
       {
         id: 'assessment', // Stable for persisted filter models and v3 view compatibility.
+        group: assessmentsGroup,
         label: intl.formatMessage({
           defaultMessage: 'Feedback',
           description: 'Trace filter field: feedback assessment',
@@ -245,6 +277,7 @@ export const useMlflowTraceFilterFields = (
       },
       {
         id: 'expectation',
+        group: assessmentsGroup,
         label: intl.formatMessage({
           defaultMessage: 'Expectation',
           description: 'Trace filter field: expectation name',
@@ -307,6 +340,24 @@ const compileSpanTextClause = (field: string, operator: FilterOp, value: string)
 };
 
 /**
+ * The Source column shows only the last `/` segment, so equality operators match that segment as
+ * well as the full source name. A value containing `/` can only be the full name. Servers without
+ * regex support retain exact comparisons.
+ */
+const compileSourceClause = (operator: FilterOp, value: string, sourceRegexSupported: boolean): string => {
+  const field = 'request_metadata."mlflow.source.name"';
+  if (sourceRegexSupported && !value.includes('/')) {
+    const escaped = escapeFilterValue(escapeRegExp(value));
+    if (operator === FilterOp.EQUALS) return `${field} RLIKE '(^|/)${escaped}$'`;
+    if (operator === FilterOp.NOT_EQUALS) {
+      // The search grammar has no `NOT RLIKE` or `OR`, so negate both forms inside one supported regex.
+      return `${field} RLIKE '^(?!(?:.*/)?${escaped}$).*'`;
+    }
+  }
+  return compileContainsAwareClause(field, operator, value);
+};
+
+/**
  * The `tags.<key>` field reference, backticked only when the key contains a `.` or a space (matching
  * the shared `createMlflowSearchFilter` tag clause), so dotted/spaced keys survive.
  */
@@ -354,6 +405,7 @@ const compileClause = (
   clause: FilterClause,
   enhanced: boolean,
   numericAssessmentKeys: ReadonlySet<string>,
+  sourceRegexSupported: boolean,
 ): string | undefined => {
   if (!isClauseComplete(clause)) {
     return undefined;
@@ -387,7 +439,7 @@ const compileClause = (
     case 'run_name':
       return `attributes.run_id = '${v}'`;
     case 'source':
-      return compileContainsAwareClause('request_metadata."mlflow.source.name"', operator, value);
+      return compileSourceClause(operator, value, sourceRegexSupported);
     case 'input':
       return `span.content ILIKE '%${v}%'`;
     case 'output':
@@ -444,10 +496,11 @@ export const compileFilterModel = (
    * compare as numbers with the new evaluation runs UI.
    */
   numericAssessmentKeys: ReadonlySet<string> = NO_NUMERIC_ASSESSMENT_KEYS,
+  sourceRegexSupported = false,
 ): string[] => {
   const enhanced = shouldEnableNewEvalRunsUi();
   return model
-    .map((clause) => compileClause(clause, enhanced, numericAssessmentKeys))
+    .map((clause) => compileClause(clause, enhanced, numericAssessmentKeys, sourceRegexSupported))
     .filter((clause): clause is string => clause !== undefined);
 };
 

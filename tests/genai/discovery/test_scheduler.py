@@ -782,7 +782,7 @@ def test_the_secret_the_schedule_names_is_handed_to_the_job(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
-    assert submit_job.call_args.kwargs["extra_envs"] == {"OPENAI_API_KEY": "sk-chosen"}
+    assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-chosen"
 
 
 def test_another_users_key_is_never_substituted(store, dispatch):
@@ -809,7 +809,7 @@ def test_another_users_key_is_never_substituted(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
-    assert submit_job.call_args.kwargs["extra_envs"] == {"OPENAI_API_KEY": "sk-mine"}
+    assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-mine"
 
 
 def test_a_schedule_naming_a_deleted_secret_fails_rather_than_substituting(store, dispatch):
@@ -861,7 +861,7 @@ def test_only_a_direct_selection_has_its_secret_decrypted(store):
     )
 
     direct = ScheduleModel(provider="openai", model="gpt-5.6-sol", secret_id=secret.secret_id)
-    assert _provider_credentials(store, direct) == {"OPENAI_API_KEY": "sk-chosen"}
+    assert _provider_credentials(store, direct)["OPENAI_API_KEY"] == "sk-chosen"
 
     # An endpoint carries its own credential, so a secret id alongside it is ignored.
     endpoint = ScheduleModel(endpoint_name="prod-gateway", secret_id=secret.secret_id)

@@ -194,7 +194,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2026-12-23",
+      "last_updated_at": "2026-12-04"
     },
     "gpt-5.6-terra": {
       "mode": "responses",
@@ -209,7 +210,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2026-12-23",
+      "last_updated_at": "2026-12-04"
     },
     "gpt-6-astra": {
       "mode": "responses",

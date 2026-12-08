@@ -1384,3 +1384,23 @@ def test_supports_thought_signatures_only_for_gemini(model_name, expected):
         },
     )
     assert VertexAIProvider(endpoint_config)._supports_thought_signatures() is expected
+
+
+@pytest.mark.parametrize("location", [None, "global", "eu", "europe-west4"])
+@pytest.mark.parametrize("model", ["gemini-3.5-flash", "claude-sonnet-4-5", "mistral-large"])
+def test_vertex_provider_attributes_include_effective_location(location, model):
+    config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={
+            "provider": "vertex_ai",
+            "name": model,
+            "config": {"vertex_project": "test-project", "vertex_location": location},
+        },
+    )
+    provider = VertexAIProvider(config)
+    attributes = provider._get_provider_attributes()
+    assert attributes["mlflow.llm.provider"] == "vertex_ai"
+    assert attributes["mlflow.llm.region"] == (
+        location or ("us-central1" if model == "mistral-large" else "global")
+    )

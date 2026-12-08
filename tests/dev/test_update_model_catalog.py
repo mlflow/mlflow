@@ -835,3 +835,23 @@ def test_convert_migrates_legacy_pricing_in_preserved_models(tmp_path):
     assert "input_per_token" not in batch
     assert batch["input_per_million_tokens"] == pytest.approx(1.5)
     assert batch["output_per_million_tokens"] == pytest.approx(7.5)
+
+
+@pytest.mark.parametrize("multiplier", [None, 1.0, 1.1])
+def test_convert_regional_endpoint_uplift_multiplier(tmp_path, multiplier):
+    info = {
+        "litellm_provider": "vertex_ai",
+        "mode": "chat",
+        "input_cost_per_token": 1e-6,
+    }
+    if multiplier is not None:
+        info["regional_endpoint_uplift_multiplier"] = multiplier
+    convert({"vertex_ai/gemini-test": info}, tmp_path)
+    pricing = json.loads((tmp_path / "vertex_ai.json").read_text())["models"]["gemini-test"][
+        "pricing"
+    ]
+    if multiplier is None:
+        assert "regional_endpoint_uplift_multiplier" not in pricing
+    else:
+        assert pricing["regional_endpoint_uplift_multiplier"] == multiplier
+    assert pricing["input_per_million_tokens"] == 1.0

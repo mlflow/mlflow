@@ -71,7 +71,7 @@ describe('MlflowSpanExporter', () => {
       uploadTraceData: jest.fn().mockResolvedValue(undefined),
       exportOtlpSpans: jest.fn().mockResolvedValue(undefined),
     };
-    exporter = new MlflowSpanExporter(client as any);
+    exporter = new MlflowSpanExporter(client as any, 'http://localhost:5000');
   });
 
   it('sends OTLP spans to the tracking store without waiting for the artifact upload', async () => {
@@ -139,10 +139,7 @@ describe('MlflowSpanExporter', () => {
   });
 
   it('skips OTLP span ingestion for Databricks tracking URIs', async () => {
-    mockedGetConfig.mockReturnValue({
-      experimentId: 'exp-1',
-      trackingUri: 'databricks',
-    } as ReturnType<typeof getConfig>);
+    exporter = new MlflowSpanExporter(client as any, 'databricks');
     mockedSerialize.mockReturnValue(new Uint8Array([1]));
 
     exporter.export([makeRootSpan()], () => {});
@@ -281,4 +278,123 @@ describe('MlflowSpanExporter', () => {
     expect(client.exportOtlpSpans).not.toHaveBeenCalled();
     expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
   });
+
+  describe('when the SDK cannot write to the artifact location', () => {
+    const s3Location = 's3://bucket/mlflow/1/traces/tr-abc/artifacts';
+
+    beforeEach(() => {
+      client.createTrace.mockImplementation((info) =>
+        Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': s3Location } }),
+      );
+    });
+
+    it('skips the artifact upload and succeeds once the spans are ingested', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const bytes = new Uint8Array([1]);
+        mockedSerialize.mockReturnValue(bytes);
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).not.toHaveBeenCalled();
+        expect(client.exportOtlpSpans).toHaveBeenCalledWith('exp-1', bytes);
+        expect(errorSpy).not.toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('fails with one message when the server does not accept the spans', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        mockedSerialize.mockReturnValue(new Uint8Array([1]));
+        client.exportOtlpSpans.mockRejectedValue(new MlflowHttpError(501, 'Not Implemented', ''));
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const error = errorSpy.mock.calls[0][1] as Error;
+        expect(error.message).toContain('Trace tr-abc has no span data');
+        expect(error.message).toContain(`"${s3Location}"`);
+        expect(error.message).toContain('the tracking server did not accept the spans');
+
+        // The server latched as unsupported, so the next trace fails without another request.
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.exportOtlpSpans).toHaveBeenCalledTimes(1);
+        expect(errorSpy).toHaveBeenCalledTimes(2);
+        expect((errorSpy.mock.calls[1][1] as Error).message).toContain(
+          'the tracking server does not support span ingestion',
+        );
+      } finally {
+        errorSpy.mockRestore();
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('fails when no spans were sent', async () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        mockedSerialize.mockReturnValue(undefined);
+
+        exporter.export([makeRootSpan()], () => {});
+        await exporter.forceFlush();
+
+        expect(client.uploadTraceData).not.toHaveBeenCalled();
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect((errorSpy.mock.calls[0][1] as Error).message).toContain(
+          'the spans were not sent to the tracking server',
+        );
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('still uploads the artifact for Databricks tracking URIs', async () => {
+      exporter = new MlflowSpanExporter(client as any, 'databricks');
+
+      exporter.export([makeRootSpan()], () => {});
+      await exporter.forceFlush();
+
+      expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the tracking URI it was built with, not the current config', async () => {
+      exporter = new MlflowSpanExporter(client as any, 'databricks');
+      mockedGetConfig.mockReturnValue({
+        experimentId: 'exp-1',
+        trackingUri: 'http://localhost:5000',
+      } as ReturnType<typeof getConfig>);
+      mockedSerialize.mockReturnValue(new Uint8Array([1]));
+
+      exporter.export([makeRootSpan()], () => {});
+      await exporter.forceFlush();
+
+      expect(mockedSerialize).toHaveBeenCalledWith(expect.anything(), 'databricks');
+      expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+      expect(client.exportOtlpSpans).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each(['mlflow-artifacts:/1/traces/tr-abc/artifacts', '/tmp/mlruns/1/traces/tr-abc/artifacts'])(
+    'uploads the artifact for writable location %s',
+    async (location) => {
+      client.createTrace.mockImplementation((info) =>
+        Promise.resolve({ ...info, tags: { 'mlflow.artifactLocation': location } }),
+      );
+      mockedSerialize.mockReturnValue(new Uint8Array([1]));
+
+      exporter.export([makeRootSpan()], () => {});
+      await exporter.forceFlush();
+
+      expect(client.uploadTraceData).toHaveBeenCalledTimes(1);
+      expect(client.exportOtlpSpans).toHaveBeenCalledTimes(1);
+    },
+  );
 });

@@ -90,7 +90,7 @@ describe('filterEvalRunComparisonRows', () => {
         'mlflow.trace.service': 'Root',
         'mlflow.trace.user': 'alice',
         'mlflow.trace.session': 'session',
-        'mlflow.source.name': 'app',
+        'mlflow.source.name': '/Users/me/app',
         'mlflow.sourceRun': 'original',
       },
     });
