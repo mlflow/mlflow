@@ -502,3 +502,75 @@ jobs:
           elif [[ "$DRY_RUN" != true ]]; then
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$notice"
           fi
+
+  # Merge-risk smoke test (rubric v3, Warp-style criteria): one gateway call
+  # per review run, logged as an MLflow trace with per-category verdicts.
+  # Read-only on GitHub — no labels, comments, or reactions while the rubric
+  # settles; the verdict lives on the trace for weekly calibration. Later the
+  # reviewer agent factors this into its assessment. Off until the repo
+  # variable MERGE_RISK_MLFLOW_EXPERIMENT_ID is set.
+  merge-risk:
+    needs: gate
+    if: >-
+      needs.gate.outputs.allowed == 'true' &&
+      vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID != ''
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          # Cone mode off: the list targets individual files; setup-python
+          # reads the root .python-version.
+          sparse-checkout: |
+            /.python-version
+            /pyproject.toml
+            .github/workflows/merge-risk.py
+            .github/actions/setup-python
+            .github/actions/setup-gateway
+            .github/actions/mint-telemetry-token
+            .claude/scripts
+      - uses: ./.github/actions/setup-python
+      - name: Fetch PR and diff
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          gh pr diff "$PR_NUMBER" --repo "$REPO" \
+            | .claude/scripts/mask-diff.sh > "$RUNNER_TEMP/pr.diff"
+      # A missing gateway task or telemetry config must never fail the review.
+      - id: gateway
+        uses: ./.github/actions/setup-gateway
+        continue-on-error: true
+        with:
+          task: merge-risk-classifier
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - id: trace-token
+        uses: ./.github/actions/mint-telemetry-token
+        continue-on-error: true
+        with:
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Classify
+        if: steps.gateway.outcome == 'success'
+        env:
+          GATEWAY_BASE_URL: ${{ steps.gateway.outputs.base-url }}
+          GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          MERGE_RISK_MODEL: ${{ vars.MERGE_RISK_MODEL }}
+          MERGE_RISK_MLFLOW_EXPERIMENT_ID: ${{ vars.MERGE_RISK_MLFLOW_EXPERIMENT_ID }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
+        run: |
+          uv run --no-project --with 'mlflow[databricks]' \
+            python .github/workflows/merge-risk.py classify \
+            --pr-json "$RUNNER_TEMP/pr.json" --diff "$RUNNER_TEMP/pr.diff"
