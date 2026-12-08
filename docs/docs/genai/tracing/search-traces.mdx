@@ -26,7 +26,7 @@ When working with MLflow tracing in production environments, you'll often have t
 
 ## Filtering Traces in the UI
 
-The UI search supports all the same filter syntax as the API, allowing you to search by:
+The UI search supports a subset of the API filter syntax. Instead of `LIKE`, `ILIKE` and `RLIKE`, it offers a `CONTAINS` operator for case-insensitive substring matching on some fields, and it does not support `IS NULL` or `IS NOT NULL`. Use the [`search_traces` API](#search-query-syntax) for those operators. The UI lets you search by:
 
 - Trace inputs
 - Trace attributes: trace name, status, end time, execution time, run_id
