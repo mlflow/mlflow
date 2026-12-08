@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import flask
+import pytest
 
 import mlflow.server.auth as a
 from mlflow.protos.issues_pb2 import Issue as ProtoIssue
@@ -111,14 +112,20 @@ def test_detect_issues_requires_use_on_a_secret_named_in_the_request(monkeypatch
     assert _run_detect_issues(monkeypatch, body, can_use=True) == (True, ["s-2"])
 
 
-def test_detect_issues_checks_no_secret_when_the_request_names_none(monkeypatch):
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"experiment_id": "e1", "model": "openai:/gpt-5"},
+        {"experiment_id": "e1", "model": "gateway:/e"},
+        # A request without a model passes here and is refused by the handler, which requires one.
+        {"experiment_id": "e1"},
+    ],
+    ids=["provider_model", "gateway_model", "no_model"],
+)
+def test_detect_issues_checks_no_secret_when_the_request_names_none(monkeypatch, body):
     # The server's own key and a gateway endpoint's credential aren't the caller's to be checked
     # for. Neither is the secret saved in the detection schedule, which a run never uses.
-    for model in ("openai:/gpt-5", "gateway:/e"):
-        body = {"experiment_id": "e1", "model": model}
-        assert _run_detect_issues(monkeypatch, body) == (True, [])
-    # A request without a model passes here and is refused by the handler, which requires one.
-    assert _run_detect_issues(monkeypatch, {"experiment_id": "e1"}) == (True, [])
+    assert _run_detect_issues(monkeypatch, body) == (True, [])
 
 
 def _run_cancel_detection(monkeypatch, *, can_update=True, run=True):
