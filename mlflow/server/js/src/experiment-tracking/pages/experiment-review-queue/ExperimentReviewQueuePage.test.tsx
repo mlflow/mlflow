@@ -7,7 +7,6 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 import type { ModelTraceExplorerDisplayMode } from '@databricks/web-shared/model-trace-explorer';
-import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 
 import type { LabelSchema } from '../../components/label-schemas';
 import ExperimentReviewQueuePage from './ExperimentReviewQueuePage';
@@ -144,15 +143,13 @@ jest.mock('./FocusedReview', () => ({
 const renderPage = (search = '?selectedQueueId=rq-1&selectedItemId=tr-1') =>
   render(
     <IntlProvider locale="en">
-      <QueryClientProvider client={new QueryClient()}>
-        <DesignSystemProvider>
-          <MemoryRouter initialEntries={[`/experiments/exp-1/review-queues${search}`]}>
-            <Routes>
-              <Route path="/experiments/:experimentId/*" element={<ExperimentReviewQueuePage />} />
-            </Routes>
-          </MemoryRouter>
-        </DesignSystemProvider>
-      </QueryClientProvider>
+      <DesignSystemProvider>
+        <MemoryRouter initialEntries={[`/experiments/exp-1/review-queues${search}`]}>
+          <Routes>
+            <Route path="/experiments/:experimentId/*" element={<ExperimentReviewQueuePage />} />
+          </Routes>
+        </MemoryRouter>
+      </DesignSystemProvider>
     </IntlProvider>,
   );
 
@@ -235,7 +232,7 @@ describe('ExperimentReviewQueuePage', () => {
     expect(screen.queryByRole('button', { name: 'Create custom view' })).not.toBeInTheDocument();
   });
 
-  it('limits the personal-review question count to the selected source', async () => {
+  it('keeps the personal source questions and focused item isolated', async () => {
     mockReviewQueues = [queue, secondQueue];
     mockLabelSchemas = [
       { schema_id: 'schema-1', experiment_id: 'exp-1', name: 'Quality', type: 'FEEDBACK', input: {}, created_at: 1 },
@@ -251,9 +248,9 @@ describe('ExperimentReviewQueuePage', () => {
       failedSourceNames: [],
     };
 
-    renderPage('?reviewView=my-reviews&reviewSource=rq-1');
+    renderPage('?reviewView=my-reviews&reviewSource=rq-1&selectedItemId=rq-2%2Ftr-2');
 
     expect(await screen.findByText('1 question')).toBeInTheDocument();
-    expect(screen.queryByText('2 questions')).not.toBeInTheDocument();
+    expect(screen.queryByText(/focused tr-2/)).not.toBeInTheDocument();
   });
 });

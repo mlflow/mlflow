@@ -236,16 +236,6 @@ const ExperimentReviewQueuePage = () => {
     queueId: selectedQueueId ?? '',
     enabled: Boolean(selectedQueueId),
   });
-  const personalRowsByKey = useMemo(
-    () => new Map(personalReview.rows.map((row) => [row.key, row])),
-    [personalReview.rows],
-  );
-  const personalOpenRow = useMemo(() => {
-    if (!openItemId) {
-      return undefined;
-    }
-    return personalRowsByKey.get(openItemId) ?? personalReview.rows.find((row) => row.item.item_id === openItemId);
-  }, [openItemId, personalReview.rows, personalRowsByKey]);
   const effectiveReviewSource = personalReview.sourceQueues.some((queue) => queue.queue_id === reviewSource)
     ? reviewSource
     : ALL_REVIEW_SOURCES;
@@ -255,6 +245,10 @@ const ExperimentReviewQueuePage = () => {
         ? personalReview.rows
         : personalReview.rows.filter((row) => isInPersonalReviewSource(row.item, effectiveReviewSource)),
     [effectiveReviewSource, personalReview.rows],
+  );
+  const personalOpenRow = useMemo(
+    () => personalRows.find((row) => row.key === openItemId || row.item.item_id === openItemId),
+    [openItemId, personalRows],
   );
   const activeTraces = myReviewsSelected ? personalRows.map((row) => row.item) : traces;
   const activeItemsLoading = myReviewsSelected ? personalReview.isLoading : itemsLoading;
@@ -447,7 +441,11 @@ const ExperimentReviewQueuePage = () => {
   };
 
   const changePersonalSource = (source: string) => {
-    if (!personalOpenRow || isInPersonalReviewSource(personalOpenRow.item, source)) {
+    if (!personalOpenRow) {
+      setReviewSource(source, { openItemId: null });
+      return;
+    }
+    if (isInPersonalReviewSource(personalOpenRow.item, source)) {
       setReviewSource(source);
       return;
     }
