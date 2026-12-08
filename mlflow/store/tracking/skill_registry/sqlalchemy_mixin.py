@@ -339,24 +339,12 @@ class SqlAlchemySkillRegistryMixin:
                     dialect=self._get_dialect(),
                     readable_endpoint_ids=readable_endpoint_ids,
                 ).subquery()
-                # Several matching members or versions must still return the parent once.
-                matching_plugins = (
-                    sa
-                    .select(
-                        matching_versions.c.workspace,
-                        matching_versions.c.organization,
-                        matching_versions.c.name,
+                query = query.filter(
+                    sa.exists().where(
+                        matching_versions.c.workspace == SqlAgentPlugin.workspace,
+                        matching_versions.c.organization == SqlAgentPlugin.organization,
+                        matching_versions.c.name == SqlAgentPlugin.name,
                     )
-                    .distinct()
-                    .subquery()
-                )
-                query = query.join(
-                    matching_plugins,
-                    sa.and_(
-                        SqlAgentPlugin.workspace == matching_plugins.c.workspace,
-                        SqlAgentPlugin.organization == matching_plugins.c.organization,
-                        SqlAgentPlugin.name == matching_plugins.c.name,
-                    ),
                 )
             rows = query.order_by(*order_clauses).offset(offset).limit(max_results + 1).all()
             plugins = [plugin.to_mlflow_entity() for plugin in rows]
