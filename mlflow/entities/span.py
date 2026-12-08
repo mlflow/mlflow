@@ -26,7 +26,7 @@ from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.attachments import Attachment
-from mlflow.tracing.constant import TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
+from mlflow.tracing.constant import TRACE_ID_V4_PREFIX, TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
 from mlflow.tracing.utils import (
     build_otel_context,
     construct_trace_id_v4,
@@ -898,15 +898,28 @@ class LiveSpan(Span):
             _logger.warning(msg)
             self.record_exception(msg)
             return f"[Attachment too large: {size_bytes} bytes exceeds {max_size} bytes limit]"
+        if self._is_uc_trace():
+            _logger.warning(
+                "Traces stored in Unity Catalog can't store attachments yet, so the "
+                f"{attachment.content_type} attachment is kept inline in the span as base64."
+            )
+            encoded = _encode_bytes_to_base64(attachment.content_bytes)
+            return f"data:{attachment.content_type};base64,{encoded}"
         ref = attachment.ref(self.trace_id)
         self._attachments[attachment.id] = attachment
         return ref
 
-    @staticmethod
-    def _should_extract_base64() -> bool:
+    def _is_uc_trace(self) -> bool:
+        # Only Unity Catalog trace locations produce V4 trace IDs.
+        trace_id = self.trace_id
+        return isinstance(trace_id, str) and trace_id.startswith(TRACE_ID_V4_PREFIX)
+
+    def _should_extract_base64(self) -> bool:
         from mlflow.environment_variables import MLFLOW_TRACE_EXTRACT_ATTACHMENTS
 
-        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get()
+        # Unity Catalog traces have nowhere to upload attachments yet, so extracting their
+        # media would drop it. Keep the base64 inline instead.
+        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get() and not self._is_uc_trace()
 
     def _try_convert_data_uri(self, value: str) -> str | None:
         if not value.startswith("data:") or ";base64," not in value:
