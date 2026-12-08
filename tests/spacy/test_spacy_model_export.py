@@ -641,3 +641,30 @@ def test_load_model_refuses_untrusted_language_before_creating_it(model_path, mo
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
     assert mlflow.spacy.load_model(model_path).lang == "mlflow_test_lang"
+
+
+@pytest.mark.parametrize(
+    ("registry", "layer"),
+    [("architectures", "spacy.TorchBiLSTMEncoder.v1"), ("layers", "PyTorchWrapper.v2")],
+)
+def test_load_model_refuses_layers_that_deserialize_torch_weights(
+    registry, layer, model_path, monkeypatch
+):
+    nlp = spacy.blank("en")
+    nlp.add_pipe("tok2vec")
+    nlp.initialize()
+    mlflow.spacy.save_model(nlp, model_path)
+    config_path = Path(model_path, "model.spacy", "config.cfg")
+    config = config_path.read_text().replace(
+        '@architectures = "spacy.HashEmbedCNN.v2"', f'@{registry} = "{layer}"'
+    )
+    config_path.write_text(config)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("spacy.load") as mock_load,
+        pytest.raises(MlflowException, match="deserialize PyTorch") as e,
+    ):
+        mlflow.spacy.load_model(model_path)
+    assert repr(layer) in str(e.value)
+    mock_load.assert_not_called()

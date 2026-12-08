@@ -348,10 +348,38 @@ def _is_from_trusted_package(func) -> bool:
     return all(_is_defined_in_trusted_package(f) for f in [func, *closure] if callable(f))
 
 
+def _get_framework_weight_layers():
+    # These trusted layers wrap a PyTorch or MXNet model and restore its weights from the pipeline
+    # files with the framework's own deserializer. thinc calls `torch.load` without
+    # `weights_only`, which unpickles arbitrary objects with torch < 2.6 or when
+    # `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD` is set.
+    from spacy.ml.models.tok2vec import BiLSTMEncoder
+    from thinc.api import (
+        MXNetWrapper,
+        PyTorchLSTM,
+        PyTorchRNNWrapper,
+        PyTorchWrapper,
+        PyTorchWrapper_v2,
+        PyTorchWrapper_v3,
+        TorchScriptWrapper_v1,
+    )
+
+    return (
+        BiLSTMEncoder,
+        MXNetWrapper,
+        PyTorchLSTM,
+        PyTorchRNNWrapper,
+        PyTorchWrapper,
+        PyTorchWrapper_v2,
+        PyTorchWrapper_v3,
+        TorchScriptWrapper_v1,
+    )
+
+
 def _get_untrusted_pipeline_parts(path) -> list[str]:
     """
     Returns the parts of the spaCy pipeline config at ``path`` that ``spacy.load`` would create
-    with code outside of spaCy and thinc.
+    with code outside of spaCy and thinc, or with layers that deserialize PyTorch or MXNet weights.
     """
     import spacy
     from spacy.tokenizer import Tokenizer
@@ -378,8 +406,10 @@ def _get_untrusted_pipeline_parts(path) -> list[str]:
                 factory = internal_name
             if not _is_from_trusted_package(spacy.registry.get("factories", factory)):
                 untrusted.append(f"component {name!r}")
+    framework_weight_layers = _get_framework_weight_layers()
     for registry_name, func_name in _iter_registered_functions([nlp_config, components]):
-        if not _is_from_trusted_package(spacy.registry.get(registry_name, func_name)):
+        func = spacy.registry.get(registry_name, func_name)
+        if not _is_from_trusted_package(func) or func in framework_weight_layers:
             untrusted.append(f"{func_name!r}")
     return untrusted
 
@@ -391,7 +421,8 @@ def _load_model(path):
     if not _is_model_code_loading_allowed() and (untrusted := _get_untrusted_pipeline_parts(path)):
         raise MlflowException(
             "Loading a spaCy pipeline that uses components or functions from packages other "
-            f"than spaCy and thinc ({', '.join(untrusted)}) is disallowed because they can run "
+            "than spaCy and thinc, or layers that deserialize PyTorch or MXNet weights "
+            f"({', '.join(untrusted)}), is disallowed because they can run "
             "code supplied by the model. If you trust this model, set environment variable "
             f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
         )
