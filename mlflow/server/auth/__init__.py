@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import threading
+import unicodedata
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
@@ -2086,6 +2087,30 @@ _ISSUE_DETECTION_SCHEDULE_TAGS = (
 )
 
 
+def _collation_folded(key: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", key)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().rstrip(" ")
+
+
+_FOLDED_ISSUE_DETECTION_SCHEDULE_TAGS = {
+    _collation_folded(tag) for tag in _ISSUE_DETECTION_SCHEDULE_TAGS
+}
+
+
+def _is_near_miss_of_schedule_tag(key: str) -> bool:
+    """Whether ``key`` isn't a schedule tag but a database could match it to one.
+
+    ``experiment_tags.key`` keeps the backend's default collation, which on MySQL and SQL Server
+    compares keys ignoring case, accents and (in some collations) trailing spaces. A write or
+    delete under such a key would skip the exact-key checks below yet still change the stored
+    schedule tag, so it is refused.
+    """
+    return (
+        key not in _ISSUE_DETECTION_SCHEDULE_TAGS
+        and _collation_folded(key) in _FOLDED_ISSUE_DETECTION_SCHEDULE_TAGS
+    )
+
+
 def _can_schedule_issue_detection_by_experiment_tag(
     experiment_id: str, key: str, value: str
 ) -> bool:
@@ -2127,6 +2152,8 @@ def validate_can_set_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
     msg = _get_request_message(SetExperimentTag())
+    if _is_near_miss_of_schedule_tag(msg.key):
+        return False
     return _can_use_secret_named_by_experiment_tag(
         msg.key, msg.value
     ) and _can_schedule_issue_detection_by_experiment_tag(msg.experiment_id, msg.key, msg.value)
@@ -2136,6 +2163,8 @@ def validate_can_delete_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
     msg = _get_request_message(DeleteExperimentTag())
+    if _is_near_miss_of_schedule_tag(msg.key):
+        return False
     # Without a filter tag an active schedule analyzes every trace, so deleting it is checked like
     # writing an empty filter. Deleting the schedule tag turns the schedule off, so it isn't.
     if msg.key != MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER:

@@ -9758,6 +9758,55 @@ def test_issue_detection_schedule_requires_what_detect_issues_requires(client, d
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
+@pytest.mark.parametrize(
+    "key",
+    [
+        MLFLOW_ISSUE_DETECTION_SCHEDULE.upper(),
+        MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER.upper(),
+        MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER + " ",
+        MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER.replace("e", "\u00e9"),
+    ],
+)
+def test_issue_detection_schedule_tag_near_misses_are_refused(client, key):
+    # MySQL and SQL Server match tag keys under a case- and accent-insensitive collation by
+    # default, so these keys could change the stored schedule tags without their checks.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    editor, editor_pw = create_user(base)
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": random_str()},
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    experiment_id = resp.json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", experiment_id, "EDIT")
+
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+        json={"experiment_id": experiment_id, "key": key, "value": "[]"},
+        auth=(editor, editor_pw),
+    )
+    assert resp.status_code == 403
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/delete-experiment-tag",
+        json={"experiment_id": experiment_id, "key": key},
+        auth=(editor, editor_pw),
+    )
+    assert resp.status_code == 403
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+        json={"experiment_id": experiment_id, "key": "notes", "value": "[]"},
+        auth=(editor, editor_pw),
+    )
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_issue_detection_schedule_tag_is_checked_with_the_stored_trace_filter(client):
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
