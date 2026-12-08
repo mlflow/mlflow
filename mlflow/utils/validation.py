@@ -1553,6 +1553,21 @@ def _iter_judge_pydantic_data(value: Any) -> Iterator[tuple[str, dict[str, Any]]
             yield from _iter_judge_pydantic_data(nested)
 
 
+# LiteLLM resolves string kwargs with these prefixes through ``get_secret``, which reads the
+# named environment variable or file on the host running the call.
+_LITELLM_SECRET_REFERENCE_PREFIXES = ("os.environ/", "oidc/")
+
+
+def _contains_litellm_secret_reference(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.startswith(_LITELLM_SECRET_REFERENCE_PREFIXES)
+    if isinstance(value, dict):
+        return any(map(_contains_litellm_secret_reference, value.values()))
+    if isinstance(value, list):
+        return any(map(_contains_litellm_secret_reference, value))
+    return False
+
+
 def _validate_judge_inference_params(
     serialized_scorer: dict[str, Any], *, show_value: bool = True
 ) -> None:
@@ -1564,8 +1579,10 @@ def _validate_judge_inference_params(
     third-party scorer kwargs are rejected here too, at any nesting depth and inside any
     wrapping scorer. Providers build request hosts from the region keys, so those must be bare
     region names, and Vertex AI service account keys must pass
-    ``_load_gateway_vertex_credentials``. ``show_value=False`` leaves a rejected region value
-    out of the error message.
+    ``_load_gateway_vertex_credentials``. Values that LiteLLM would resolve from the server's
+    environment or files are rejected too, since the judge's reply and errors can carry them
+    back to the caller. ``show_value=False`` leaves a rejected region value out of the error
+    message.
     """
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
         params = data.get("inference_params")
@@ -1581,6 +1598,12 @@ def _validate_judge_inference_params(
                 "these options choose where the judge's LLM client sends requests. Configure "
                 "the judge endpoint on the server instead, for example through a gateway "
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
+            )
+        if _contains_litellm_secret_reference(params):
+            raise MlflowException.invalid_parameter_value(
+                f"{field}.inference_params must not contain values starting with "
+                f"{' or '.join(map(repr, _LITELLM_SECRET_REFERENCE_PREFIXES))}: LiteLLM replaces "
+                "these with the server's environment variables or files."
             )
         _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
         # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.

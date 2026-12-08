@@ -1497,6 +1497,46 @@ def test_validate_judge_inference_params_rejects_non_object_params():
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
+@pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (_instructions_judge, "instructions_judge_pydantic_data"),
+        (_builtin_judge, "builtin_scorer_pydantic_data"),
+    ],
+)
+@pytest.mark.parametrize(
+    "inference_params",
+    [
+        {"mock_response": "os.environ/MY_SECRET"},
+        {"mock_response": "os.environ/oidc/file//etc/hostname"},
+        {"model": "oidc/env_path/MY_PATH"},
+        {"extra_body": {"user": "os.environ/MY_SECRET"}},
+        {"metadata": [["tag", "os.environ/MY_SECRET"]]},
+    ],
+)
+def test_validate_judge_inference_params_rejects_litellm_secret_references(
+    make_scorer, field, inference_params
+):
+    with pytest.raises(
+        MlflowException,
+        match=f"{field}.inference_params must not contain values starting with 'os.environ/'",
+    ) as exc:
+        _validate_judge_inference_params(make_scorer(inference_params))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "inference_params",
+    [
+        {"temperature": 0.0, "max_tokens": 128, "stop": ["\n"]},
+        {"user": "my os.environ/ value"},
+        {"extra_body": {"tags": ["oidc"]}},
+    ],
+)
+def test_validate_judge_inference_params_accepts_plain_values(inference_params):
+    _validate_judge_inference_params(_instructions_judge(inference_params))
+
+
 def test_validate_judge_inference_params_names_every_offending_key():
     with pytest.raises(MlflowException, match="'api_base', 'custom_llm_provider'"):
         _validate_judge_inference_params(
