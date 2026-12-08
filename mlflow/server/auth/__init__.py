@@ -67,7 +67,7 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
-from mlflow.genai.discovery.schedule import read_detection_schedule, scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import scheduled_detection_secret_id
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -453,7 +453,6 @@ from mlflow.server.handlers import (
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
-    _remember_authorized_detection_model,
     catch_mlflow_exception,
     get_endpoints,
     get_service_endpoints,
@@ -5976,18 +5975,14 @@ def validate_can_detect_issues():
     Detection creates a run in the request's experiment, so this requires what creating a run
     does. Its job then searches and reads the experiment's traces with ``filter_string`` straight
     from the store, so it also requires what searching them with that filter does. That covers
-    ``trace_ids`` too, since the handler rejects a trace outside the experiment. Without an
-    explicit ``model``, the run uses the model saved in the experiment's detection schedule, and
-    when the run would decrypt a stored gateway secret for it the caller also needs USE on it. So
-    does a ``secret_id`` in the request.
+    ``trace_ids`` too, since the handler rejects a trace outside the experiment. The run decrypts
+    a stored gateway secret only when the request names one in ``secret_id``, and then the caller
+    also needs USE on it. A run never uses the secret saved in the experiment's detection schedule,
+    so that one isn't checked here.
 
     The job also reads the traces' assessments and logs its own straight through the store, so an
     explicit DENY on assessments refuses the request. Absent an assessment grant the experiment
     governs, as it does for the assessments a trace read returns.
-
-    The handler runs on the schedule model checked here rather than reading the schedule again,
-    so a schedule edit landing between this check and the handler can't swap in a secret the
-    caller was never checked for.
     """
     message = _get_request_message(DetectIssues())
     if not message.experiment_id:
@@ -6005,22 +6000,7 @@ def validate_can_detect_issues():
     if message.secret_id:
         # The handler decrypts a secret named in the request, so it needs USE.
         return _get_gateway_secret_permission(message.secret_id).can_use
-    if message.model:
-        return True
-    try:
-        experiment = _get_tracking_store().get_experiment(message.experiment_id)
-    except MlflowException as e:
-        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return False
-        raise
-    schedule = read_detection_schedule(experiment)
-    saved_model = schedule.model if schedule is not None else None
-    _remember_authorized_detection_model(message.experiment_id, saved_model)
-    if saved_model is None:
-        return True
-    if not (secret_id := saved_model.credential_secret_id):
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
+    return True
 
 
 def validate_can_cancel_issue_detection_run():

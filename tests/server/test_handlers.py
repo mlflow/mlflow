@@ -11321,40 +11321,45 @@ def test_detect_issues_handler_runs_bedrock_on_the_servers_aws_credentials(
     assert submit_kwargs["extra_envs"] is None
 
 
-def test_detect_issues_handler_uses_the_schedule_model_and_its_secret(
-    monkeypatch, mock_tracking_store, detect_issues_client
+@pytest.mark.parametrize(
+    "saved_model",
+    [
+        ScheduleModel(provider="openai", model="gpt-5", secret_id="secret-1"),
+        ScheduleModel(endpoint_name="saved-endpoint"),
+    ],
+    ids=["provider_model_and_secret", "gateway_endpoint"],
+)
+def test_detect_issues_handler_requires_a_model_whatever_the_schedule_saved(
+    monkeypatch, mock_tracking_store, detect_issues_client, saved_model
 ):
+    # The model and the secret saved in the detection schedule belong to the scheduled runs. A
+    # request never falls back to them, so one without a model is refused and no secret is read.
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "server-key")
     mock_tracking_store.get_experiment.return_value = _detection_experiment(
-        _detection_schedule_tags(
-            ScheduleModel(provider="openai", model="gpt-5", secret_id="secret-1")
-        )
+        _detection_schedule_tags(saved_model)
     )
 
     with (
-        mock.patch(
-            "mlflow.genai.discovery.job._fetch_provider_credentials",
-            return_value={"OPENAI_API_KEY": "stored-key"},
-        ) as mock_fetch_creds,
-        mock.patch(
-            "mlflow.server.jobs.submit_job", return_value=_make_detect_issues_job()
-        ) as mock_submit_job,
+        mock.patch("mlflow.genai.discovery.job._fetch_provider_credentials") as mock_fetch_creds,
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
         app.test_client() as c,
     ):
         resp = c.post("/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123"})
 
-    assert resp.status_code == 200
-    mock_fetch_creds.assert_called_once_with(mock_tracking_store, "openai", "secret-1")
-    submit_kwargs = mock_submit_job.call_args.kwargs
-    assert submit_kwargs["params"]["model"] == "openai:/gpt-5"
-    assert submit_kwargs["extra_envs"] == {"OPENAI_API_KEY": "stored-key"}
+    assert resp.status_code == 400
+    assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "Missing value for required parameter 'model'" in resp.get_json()["message"]
+    mock_fetch_creds.assert_not_called()
+    detect_issues_client.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
 
 
 def test_detect_issues_handler_runs_a_provider_model_on_a_named_secret(
     monkeypatch, mock_tracking_store, detect_issues_client
 ):
     # The Issues tab's dialog names the stored secret it picked, which takes precedence over the
-    # server's own key and over the schedule's model and secret.
+    # server's own key. The schedule's model and secret play no part.
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     mock_tracking_store.get_experiment.return_value = _detection_experiment(
@@ -11388,7 +11393,6 @@ def test_detect_issues_handler_runs_a_provider_model_on_a_named_secret(
 @pytest.mark.parametrize(
     "body",
     [
-        {"experiment_id": "exp-123", "secret_id": "secret-1"},
         {"experiment_id": "exp-123", "model": "gateway:/e", "secret_id": "secret-1"},
         {"experiment_id": "exp-123", "model": "Gateway:/e", "secret_id": "secret-1"},
         # Read as the run reads the model, which drops whitespace around the provider.
@@ -11396,7 +11400,7 @@ def test_detect_issues_handler_runs_a_provider_model_on_a_named_secret(
         {"experiment_id": "exp-123", "model": "gateway :/e", "secret_id": "secret-1"},
     ],
 )
-def test_detect_issues_handler_rejects_a_secret_without_a_provider_model(
+def test_detect_issues_handler_rejects_a_secret_with_a_gateway_model(
     monkeypatch, mock_tracking_store, detect_issues_client, body
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
@@ -11416,26 +11420,13 @@ def test_detect_issues_handler_rejects_a_secret_without_a_provider_model(
     mock_submit_job.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("schedule_tags", "body"),
-    [
-        (None, {"experiment_id": "exp-123", "model": "bedrock:/claude", "secret_id": "secret-1"}),
-        (
-            _detection_schedule_tags(
-                ScheduleModel(provider="bedrock", model="claude", secret_id="secret-1")
-            ),
-            {"experiment_id": "exp-123"},
-        ),
-    ],
-    ids=["named_secret", "schedule_secret"],
-)
 def test_detect_issues_handler_starts_a_run_on_a_secret_that_adds_no_credentials(
-    monkeypatch, mock_tracking_store, detect_issues_client, schedule_tags, body
+    monkeypatch, mock_tracking_store, detect_issues_client
 ):
     # A Bedrock secret that uses the server's own AWS identity gives the job nothing to add to its
     # environment. That is a valid secret, so the run starts.
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.get_experiment.return_value = _detection_experiment(schedule_tags)
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
 
     with (
         mock.patch(
@@ -11446,7 +11437,10 @@ def test_detect_issues_handler_starts_a_run_on_a_secret_that_adds_no_credentials
         ) as mock_submit_job,
         app.test_client() as c,
     ):
-        resp = c.post("/api/3.0/mlflow/issues/detect", json=body)
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={"experiment_id": "exp-123", "model": "bedrock:/claude", "secret_id": "secret-1"},
+        )
 
     assert resp.status_code == 200
     mock_fetch_creds.assert_called_once_with(mock_tracking_store, "bedrock", "secret-1")
@@ -11477,27 +11471,6 @@ def test_detect_issues_handler_rejects_a_secret_for_an_unsupported_provider(
     mock_fetch_creds.assert_not_called()
     detect_issues_client.create_run.assert_not_called()
     mock_submit_job.assert_not_called()
-
-
-def test_detect_issues_handler_uses_the_schedule_gateway_endpoint(
-    monkeypatch, mock_tracking_store, detect_issues_client
-):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.get_experiment.return_value = _detection_experiment(
-        _detection_schedule_tags(ScheduleModel(endpoint_name="saved-endpoint"))
-    )
-
-    with (
-        mock.patch(
-            "mlflow.server.jobs.submit_job", return_value=_make_detect_issues_job()
-        ) as mock_submit_job,
-        app.test_client() as c,
-    ):
-        resp = c.post("/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123"})
-
-    assert resp.status_code == 200
-    assert mock_submit_job.call_args.kwargs["params"]["model"] == "gateway:/saved-endpoint"
-    assert mock_submit_job.call_args.kwargs["extra_envs"] is None
 
 
 def _trace_info_in(trace_id: str, experiment_id: str) -> TraceInfo:
@@ -11658,8 +11631,8 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             {},
             {},
             "INVALID_PARAMETER_VALUE",
-            "save a model in the experiment's issue detection schedule",
-            id="no_model_and_no_saved_model",
+            "Missing value for required parameter 'model'",
+            id="no_model",
         ),
         pytest.param(
             {"experiment_id": "exp-123", "model": "openai:/gpt-5-mini"},

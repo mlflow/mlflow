@@ -3833,7 +3833,7 @@ def test_create_classification_folds_duplicate_prompt_tags_last_wins(
     [
         (CREATE_PROMPTLAB_RUN, "validate_can_create_promptlab_run", {}),
         (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
-        # An explicit model, so the check is the run veto alone and not the schedule's secret.
+        # No `secret_id`, so the check is the run veto alone.
         ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
     ],
 )
