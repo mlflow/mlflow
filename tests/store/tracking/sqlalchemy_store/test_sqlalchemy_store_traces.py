@@ -6555,11 +6555,16 @@ def test_log_spans_recomputes_analytics_when_usage_free_span_connects_rollup(
     # A rollup parent (span 1) carries the cumulative usage/cost of its descendant LLM span (3),
     # linked through a span without usage/cost (2). Until span 2 is stored, span 3 is a separate
     # root and both values are counted, so span 2 arriving last must trigger a recompute.
+    # Span 3 also reports cache tokens that span 1 omits; the recompute must clear them.
     experiment_id = store.create_experiment(f"test_usage_free_connecting_span_{start_trace_first}")
     trace_id = f"tr-{uuid.uuid4().hex}"
     usage = {"input_tokens": 60, "output_tokens": 40, "total_tokens": 100}
     cost = {"input_cost": 0.6, "output_cost": 0.4, "total_cost": 1.0}
     analytics = {SpanAttributeKey.CHAT_USAGE: usage, SpanAttributeKey.LLM_COST: cost}
+    llm_analytics = {
+        **analytics,
+        SpanAttributeKey.CHAT_USAGE: {**usage, "cache_read_input_tokens": 20},
+    }
     rollup_parent, connecting_span, llm_span = (
         create_test_span(
             trace_id,
@@ -6572,7 +6577,7 @@ def test_log_spans_recomputes_analytics_when_usage_free_span_connects_rollup(
         for name, span_id, parent_id, span_type, attributes in [
             ("agent", 1, None, "AGENT", analytics),
             ("tool", 2, 1, "TOOL", {}),
-            ("llm", 3, 2, "LLM", analytics),
+            ("llm", 3, 2, "LLM", llm_analytics),
         ]
     )
 

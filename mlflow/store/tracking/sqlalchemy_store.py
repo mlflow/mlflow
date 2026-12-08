@@ -6589,7 +6589,9 @@ class SqlAlchemyStore(
                 if trace_token_usage:
                     for key, column in TOKEN_COLUMN_BY_KEY.items():
                         value = token_count_or_none(trace_token_usage.get(key))
-                        if value is not None:
+                        # Clear optional (cache) keys absent from the recomputed aggregate, so a
+                        # counter written before a rollup parent covered its span doesn't linger.
+                        if value is not None or key not in trace_token_usage:
                             update_dict[getattr(SqlTraceInfo, column)] = value
 
                 recorded_cost = None
