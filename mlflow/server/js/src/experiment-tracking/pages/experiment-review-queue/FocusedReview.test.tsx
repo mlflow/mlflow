@@ -137,7 +137,7 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
 
   it('rechecks pending candidates after the status write', async () => {
     let finishStatusWrite!: () => void;
-    const onSetStatus = jest.fn(() => new Promise<void>((resolve) => (finishStatusWrite = resolve)));
+    const onSetStatus = jest.fn((_status: string) => new Promise<void>((resolve) => (finishStatusWrite = resolve)));
     const resolveNextPendingItem = jest.fn(async (_candidates: ReviewQueueItem[]) => ({}));
     const nextItem = { ...pendingItem, item_id: 'tr-2' };
     renderFocused([passFailSchema()], onSetStatus, {
