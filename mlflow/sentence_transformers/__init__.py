@@ -47,6 +47,7 @@ from mlflow.utils.environment import (
 from mlflow.utils.file_utils import get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_model_code_loading_allowed,
     _copy_extra_files,
     _download_artifact_from_uri,
     _get_flavor_configuration_from_uri,
@@ -442,6 +443,26 @@ def _get_load_kwargs():
     return load_kwargs
 
 
+def _check_modules_are_built_in(model_dir):
+    # Sentence Transformers < 6.0 imports a module class that `modules.json` names from the
+    # Python files in a local model directory even when `trust_remote_code` is False.
+    if _is_model_code_loading_allowed():
+        return
+    modules_json = pathlib.Path(model_dir, "modules.json")
+    if not modules_json.exists():
+        return
+    modules = json.loads(modules_json.read_text())
+    class_refs = [module.get("type") if isinstance(module, dict) else module for module in modules]
+    if custom_refs := [
+        ref
+        for ref in class_refs
+        if not (isinstance(ref, str) and ref.startswith("sentence_transformers."))
+    ]:
+        _check_model_code_loading_allowed(
+            f"a Sentence Transformers model with custom modules {custom_refs}"
+        )
+
+
 def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
     """
     Load PyFunc implementation for SentenceTransformer. Called by ``pyfunc.load_model``.
@@ -451,6 +472,7 @@ def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
     """
     import sentence_transformers
 
+    _check_modules_are_built_in(path)
     load_kwargs = _get_load_kwargs()
     model = sentence_transformers.SentenceTransformer(path, **load_kwargs)
     model_config = model_config or {}
@@ -495,6 +517,7 @@ def load_model(model_uri: str, dst_path: str | None = None):
 
     _add_code_from_conf_to_system_path(local_model_path, flavor_config)
 
+    _check_modules_are_built_in(local_model_dir)
     load_kwargs = _get_load_kwargs()
     return sentence_transformers.SentenceTransformer(str(local_model_dir), **load_kwargs)
 

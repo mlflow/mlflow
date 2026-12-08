@@ -146,6 +146,42 @@ def test_load_kwargs_do_not_trust_remote_code_when_model_code_execution_is_disal
     assert not mlflow.sentence_transformers._get_load_kwargs().get("trust_remote_code")
 
 
+def test_load_model_refuses_custom_modules_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch
+):
+    model_data_path = model_path.joinpath(
+        mlflow.sentence_transformers.SENTENCE_TRANSFORMERS_DATA_PATH
+    )
+    model_data_path.mkdir(parents=True)
+    mlflow_model = Model()
+    mlflow_model.add_flavor(
+        mlflow.sentence_transformers.FLAVOR_NAME,
+        sentence_transformers_version=sentence_transformers.__version__,
+    )
+    mlflow_model.save(model_path.joinpath("MLmodel"))
+    model_data_path.joinpath("modules.json").write_text(
+        json.dumps([{"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}])
+    )
+    marker = tmp_path.joinpath("marker")
+    model_data_path.joinpath("custom_module.py").write_text(f"open({str(marker)!r}, 'w').close()")
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    with pytest.raises(MlflowException, match=r"custom modules \['custom_module.CustomModule'\]"):
+        mlflow.sentence_transformers.load_model(model_path)
+    assert not marker.exists()
+
+
+def test_model_save_and_load_when_model_code_execution_is_disallowed(
+    model_path, basic_model, monkeypatch
+):
+    mlflow.sentence_transformers.save_model(model=basic_model, path=model_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    loaded_model = mlflow.sentence_transformers.load_model(model_path)
+
+    assert len(loaded_model.encode("hello world")) == 384
+
+
 def test_dependency_mapping():
     pip_requirements = mlflow.sentence_transformers.get_default_pip_requirements()
 
