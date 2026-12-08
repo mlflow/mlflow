@@ -429,7 +429,8 @@ currently used only by Databricks Model Serving. Supported keys:
   MLflow records the value with ``source: user``.
 
 If ``None`` (the default) or empty, nothing is recorded, and serving systems don't batch the
-model. An unknown key or a non-boolean value raises an error.
+model, except for ONNX models, whose batchability MLflow detects when they are saved (recorded
+with ``source: detected``). An unknown key or a non-boolean value raises an error.
 
 ``inference`` is not ``model_config``: ``model_config`` holds settings that the model itself
 reads at runtime and that can be overridden when the model is loaded, while ``inference``
