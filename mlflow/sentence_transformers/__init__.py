@@ -444,6 +444,30 @@ def _get_load_kwargs():
     return load_kwargs
 
 
+def _find_custom_module_refs(model_dir):
+    custom_refs = []
+    pending = [pathlib.Path(model_dir).resolve()]
+    visited = set()
+    while pending:
+        directory = pending.pop()
+        if directory in visited:
+            continue
+        visited.add(directory)
+        modules_json = directory.joinpath("modules.json")
+        if not modules_json.is_file():
+            continue
+        for module in json.loads(modules_json.read_text()):
+            ref = module.get("type") if isinstance(module, dict) else module
+            if not (isinstance(ref, str) and ref.startswith("sentence_transformers.")):
+                custom_refs.append(ref)
+            elif isinstance(module, dict) and isinstance(module.get("path"), str):
+                # A built-in module such as `SentenceTransformer` can load a nested model from its
+                # path, and older Sentence Transformers import that model's custom modules through
+                # a reference that the patch below doesn't replace.
+                pending.append(directory.joinpath(module["path"]).resolve())
+    return custom_refs
+
+
 @contextmanager
 def _refuse_custom_modules_unless_allowed(model_dir):
     # Sentence Transformers < 6.0 imports module classes named in the model's configs (e.g.
@@ -453,18 +477,10 @@ def _refuse_custom_modules_unless_allowed(model_dir):
         yield
         return
 
-    modules_json = pathlib.Path(model_dir, "modules.json")
-    if modules_json.exists():
-        modules = json.loads(modules_json.read_text())
-        class_refs = [m.get("type") if isinstance(m, dict) else m for m in modules]
-        if custom_refs := [
-            ref
-            for ref in class_refs
-            if not (isinstance(ref, str) and ref.startswith("sentence_transformers."))
-        ]:
-            _check_model_code_loading_allowed(
-                f"a Sentence Transformers model with custom modules {custom_refs}"
-            )
+    if custom_refs := _find_custom_module_refs(model_dir):
+        _check_model_code_loading_allowed(
+            f"a Sentence Transformers model with custom modules {custom_refs}"
+        )
 
     # Nested modules (e.g. `Router` sub-modules, `WordEmbeddings` tokenizers) are resolved through
     # `sentence_transformers.util.import_module_class`, which imports this function lazily.

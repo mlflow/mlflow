@@ -146,7 +146,7 @@ def test_load_kwargs_do_not_trust_remote_code_when_model_code_execution_is_disal
     assert not mlflow.sentence_transformers._get_load_kwargs().get("trust_remote_code")
 
 
-def _save_model_with_custom_module(model_path, marker, configs):
+def _save_model_with_custom_module(model_path, marker, configs, custom_module_dir=""):
     model_data_path = model_path.joinpath(
         mlflow.sentence_transformers.SENTENCE_TRANSFORMERS_DATA_PATH
     )
@@ -158,14 +158,26 @@ def _save_model_with_custom_module(model_path, marker, configs):
     )
     mlflow_model.save(model_path.joinpath("MLmodel"))
     for name, config in configs.items():
-        model_data_path.joinpath(name).write_text(json.dumps(config))
-    model_data_path.joinpath("custom_module.py").write_text(
+        config_path = model_data_path.joinpath(name)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(json.dumps(config))
+    model_data_path.joinpath(custom_module_dir, "custom_module.py").write_text(
         f"open({str(marker)!r}, 'w').close()\n\nclass CustomModule:\n    pass\n"
     )
 
 
+@pytest.mark.parametrize(
+    "load",
+    [
+        mlflow.sentence_transformers.load_model,
+        lambda model_path: mlflow.sentence_transformers._load_pyfunc(
+            str(model_path.joinpath(mlflow.sentence_transformers.SENTENCE_TRANSFORMERS_DATA_PATH))
+        ),
+    ],
+    ids=["load_model", "_load_pyfunc"],
+)
 def test_load_model_refuses_custom_modules_when_model_code_execution_is_disallowed(
-    model_path, tmp_path, monkeypatch
+    model_path, tmp_path, monkeypatch, load
 ):
     marker = tmp_path.joinpath("marker")
     _save_model_with_custom_module(
@@ -176,6 +188,35 @@ def test_load_model_refuses_custom_modules_when_model_code_execution_is_disallow
                 {"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}
             ]
         },
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    with pytest.raises(MlflowException, match=r"custom modules \['custom_module.CustomModule'\]"):
+        load(model_path)
+    assert not marker.exists()
+
+
+def test_load_model_refuses_custom_modules_in_nested_models_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch
+):
+    marker = tmp_path.joinpath("marker")
+    _save_model_with_custom_module(
+        model_path,
+        marker,
+        {
+            "modules.json": [
+                {
+                    "idx": 0,
+                    "name": "0",
+                    "path": "nested",
+                    "type": "sentence_transformers.SentenceTransformer",
+                }
+            ],
+            "nested/modules.json": [
+                {"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}
+            ],
+        },
+        custom_module_dir="nested",
     )
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
 
