@@ -83,9 +83,11 @@ const renderFocused = (
     canReview?: boolean;
     onAssignSelf?: () => void;
     item?: ReviewQueueItem;
+    items?: ReviewQueueItem[];
     onSelect?: () => void;
     onBack?: () => void;
     eventCallback?: (e: { componentId: string }) => void;
+    resolveNextPendingItem?: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
   } = {},
 ) => {
   const item = opts.item ?? pendingItem;
@@ -95,7 +97,7 @@ const renderFocused = (
         <DesignSystemProvider>
           <FocusedReview
             item={item}
-            items={[item]}
+            items={opts.items ?? [item]}
             schemas={schemas}
             completedBy="tester"
             isSettingStatus={false}
@@ -104,6 +106,7 @@ const renderFocused = (
             onBack={opts.onBack ?? jest.fn()}
             onSelect={opts.onSelect ?? jest.fn()}
             onSetStatus={onSetStatus}
+            resolveNextPendingItem={opts.resolveNextPendingItem}
           />
         </DesignSystemProvider>
       </IntlProvider>
@@ -139,6 +142,28 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
     expect(mockCreateAssessment).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Looks good?', value: true, assessmentKind: 'feedback' }),
     );
+  });
+
+  it('rechecks pending candidates after the status write', async () => {
+    const calls: string[] = [];
+    const nextItem = { ...pendingItem, item_id: 'tr-2' };
+    renderFocused(
+      [passFailSchema()],
+      async () => {
+        calls.push('status');
+      },
+      {
+        items: [pendingItem, nextItem],
+        resolveNextPendingItem: async () => {
+          calls.push('resolve');
+          return {};
+        },
+      },
+    );
+
+    fireEvent.click(screen.getByText('Pass'));
+
+    await waitFor(() => expect(calls).toEqual(['status', 'resolve']));
   });
 
   it('keeps the Submit button and does not auto-submit with more than one question', () => {

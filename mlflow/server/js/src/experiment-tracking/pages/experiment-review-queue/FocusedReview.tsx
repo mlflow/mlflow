@@ -395,9 +395,8 @@ export const FocusedReview = ({
         );
         return;
       }
-      const pendingCheck = resolveNextPendingItem?.(pendingCandidates).catch(() => undefined);
       await onSetStatus('COMPLETE');
-      const checked = await pendingCheck;
+      const checked = await resolveNextPendingItem?.(pendingCandidates).catch(() => undefined);
       // Keep the reviewer moving: jump to the next still-pending trace, or
       // return to the queue list once everything has been reviewed.
       const nextItemKey = checked ? checked.nextItemKey : nextPendingItemId;

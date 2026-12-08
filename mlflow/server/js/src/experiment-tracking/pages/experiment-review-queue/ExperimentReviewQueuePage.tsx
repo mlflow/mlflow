@@ -1,4 +1,4 @@
-import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, Modal, PlusIcon, TableSkeleton } from '@databricks/design-system';
 import {
@@ -251,11 +251,12 @@ const ExperimentReviewQueuePage = () => {
     [openItemId, personalRows],
   );
   const activeTraces = myReviewsSelected ? personalRows.map((row) => row.item) : traces;
+  const orderingTraces = myReviewsSelected ? personalReview.rows.map((row) => row.item) : activeTraces;
   const activeItemsLoading = myReviewsSelected ? personalReview.isLoading : itemsLoading;
   // Each trace's own creation time, to order the queue by when traces were
   // produced (not when they were added to the queue). Shares the cache with the
   // trace-list preview fetch.
-  const { data: orderingTraceData } = useGetTracesById(activeTraces.map((t) => t.item_id));
+  const { data: orderingTraceData } = useGetTracesById(orderingTraces.map((t) => t.item_id));
   const traceCreatedMsById = useMemo(() => {
     const map = new Map<string, number>();
     (orderingTraceData ?? []).forEach((t) => {
@@ -267,18 +268,21 @@ const ExperimentReviewQueuePage = () => {
     });
     return map;
   }, [orderingTraceData]);
+  const byTraceNewest = useCallback(
+    (a: ReviewQueueItem, b: ReviewQueueItem) =>
+      (traceCreatedMsById.get(b.item_id) ?? 0) - (traceCreatedMsById.get(a.item_id) ?? 0),
+    [traceCreatedMsById],
+  );
   // Queue order for review: completed (terminal) traces first, then the to-do
   // (pending) traces, each by trace creation time (newest first). This puts the
   // to-do traces contiguous at the end so "Start review" lands on the first
   // to-do and Next walks the rest through to the end. The same order drives both
   // the list display and the focused view's prev/next.
   const orderedTraces = useMemo(() => {
-    const byTraceNewest = (a: ReviewQueueItem, b: ReviewQueueItem) =>
-      (traceCreatedMsById.get(b.item_id) ?? 0) - (traceCreatedMsById.get(a.item_id) ?? 0);
     const done = activeTraces.filter((t) => t.status !== 'PENDING').sort(byTraceNewest);
     const todo = activeTraces.filter((t) => t.status === 'PENDING').sort(byTraceNewest);
     return [...done, ...todo];
-  }, [activeTraces, traceCreatedMsById]);
+  }, [activeTraces, byTraceNewest]);
 
   // A `?startReview=true` deep link mirrors the "Start review" button: once
   // the selected queue's items are in, jump to the first to-do trace (or stay
@@ -449,7 +453,9 @@ const ExperimentReviewQueuePage = () => {
       setReviewSource(source);
       return;
     }
-    const rows = personalReview.rows.filter((row) => isInPersonalReviewSource(row.item, source));
+    const rows = personalReview.rows
+      .filter((row) => isInPersonalReviewSource(row.item, source))
+      .sort((a, b) => byTraceNewest(a.item, b.item));
     const first = rows.find((row) => row.item.status === 'PENDING') ?? rows[0];
     setReviewSource(source, { openItemId: first?.key ?? null });
   };
