@@ -488,9 +488,10 @@ def run_scheduled_issue_detection_job(
     failed run leaves the next occurrence to cover this window again.
 
     The experiment's saved detection priorities -- its category selection and its free-text
-    instructions -- are read by the dispatcher and handed over here, since there is no browser to
-    send them, so a scheduled run analyzes an experiment the way its owner configured it. Its
-    credentials arrive the same way, resolved by the dispatcher from the model's provider.
+    instructions -- are read by the dispatcher and handed over here, as the ``DetectIssues``
+    handler hands them to an ad-hoc run, so a scheduled run analyzes an experiment the way its
+    owner configured it. Its credentials arrive the same way, resolved by the dispatcher from the
+    model's provider.
     """
     client = MlflowClient()
     # The bounds arrive fixed at dispatch time, but this job may have waited behind another
