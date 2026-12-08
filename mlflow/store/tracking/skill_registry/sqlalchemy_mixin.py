@@ -724,6 +724,9 @@ class SqlAlchemySkillRegistryMixin:
                     "last_updated_at",
                 ],
             )
+            if new_status is SkillStatus.DELETED:
+                self._delete_agent_plugin_aliases_for_version(session, plugin_version)
+                return plugin_version.to_mlflow_entity(alias_names=[])
             return plugin_version.to_mlflow_entity()
 
     def delete_agent_plugin_version(

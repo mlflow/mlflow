@@ -291,14 +291,25 @@ def test_agent_plugin_alias_stops_resolving_when_target_is_withdrawn(store, plug
     }
 
 
-def test_soft_deleting_a_version_removes_its_aliases(store, plugin):
+@pytest.mark.parametrize("delete_through_status_update", [False, True])
+def test_soft_deleting_a_version_removes_its_aliases(store, plugin, delete_through_status_update):
     _create_plugin_version(store, "1.0.0")
     _create_plugin_version(store, "2.0.0")
     store.set_agent_plugin_alias("developer-tools", "production", "1.0.0", organization="acme")
     store.set_agent_plugin_alias("developer-tools", "staging", "1.0.0", organization="acme")
     store.set_agent_plugin_alias("developer-tools", "canary", "2.0.0", organization="acme")
 
-    _delete_plugin_version(store, "1.0.0")
+    if delete_through_status_update:
+        store.update_agent_plugin_version(
+            "developer-tools", "1.0.0", organization="acme", status=SkillStatus.DEPRECATED
+        )
+        deleted = store.update_agent_plugin_version(
+            "developer-tools", "1.0.0", organization="acme", status=SkillStatus.DELETED
+        )
+        assert deleted.status == SkillStatus.DELETED
+        assert deleted.aliases == []
+    else:
+        _delete_plugin_version(store, "1.0.0")
 
     assert store.get_agent_plugin("developer-tools", organization="acme").aliases == {
         "canary": "2.0.0"
