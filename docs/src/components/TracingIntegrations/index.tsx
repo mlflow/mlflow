@@ -222,6 +222,13 @@ const TRACING_INTEGRATIONS: TracingIntegration[] = [
     link: '/genai/tracing/integrations/listing/watsonx-orchestrate',
     category: 'Agent Frameworks (Python)',
   },
+  {
+    id: 'locus',
+    name: 'Locus',
+    logoPath: '/images/logos/locus-logo.svg',
+    link: '/genai/tracing/integrations/listing/locus',
+    category: 'Agent Frameworks (Python)',
+  },
   // Agent Frameworks (TypeScript)
   {
     id: 'langchain-ts',
