@@ -421,7 +421,7 @@ from mlflow.telemetry.utils import (
     fetch_ui_telemetry_config,
     is_telemetry_disabled,
 )
-from mlflow.tracing.constant import SpansLocation, TraceTagKey
+from mlflow.tracing.constant import SpansLocation, TraceMetadataKey, TraceTagKey
 from mlflow.tracing.trace_archival_config import get_trace_archival_server_config
 from mlflow.tracing.utils.artifact_utils import (
     TRACE_DATA_FILE_NAME,
@@ -2926,6 +2926,23 @@ def _drop_blocked_trace_tags(tags: dict[str, str]) -> dict[str, str]:
     return {key: value for key, value in tags.items() if key not in _HANDLER_BLOCKED_TRACE_TAGS}
 
 
+# Gateway and auth metadata are recorded by the server itself when it serves a gateway request,
+# and gateway budget policies sum the cost of traces carrying them, so clients must not set them.
+_HANDLER_BLOCKED_TRACE_METADATA = frozenset({
+    TraceMetadataKey.GATEWAY_ENDPOINT_ID,
+    TraceMetadataKey.GATEWAY_REQUEST_TYPE,
+    TraceMetadataKey.GATEWAY_CALLER,
+    TraceMetadataKey.AUTH_USER_ID,
+    TraceMetadataKey.AUTH_USERNAME,
+})
+
+
+def _drop_blocked_trace_metadata(metadata: dict[str, str]) -> dict[str, str]:
+    return {
+        key: value for key, value in metadata.items() if key not in _HANDLER_BLOCKED_TRACE_METADATA
+    }
+
+
 def _validate_trace_tag_handler_mutation(key: str, operation: str) -> None:
     # `mlflow.trace.archivalFailure` is system-managed for writes, but deleting it is the
     # supported way to clear a terminal archival failure and allow a later retry.
@@ -4608,9 +4625,10 @@ def _start_trace_v3():
         schema={"trace": [_assert_required]},
     )
     trace_info = TraceInfo.from_proto(request_message.trace.trace_info)
-    # Trace tags such as the artifact location are system-managed, so drop blocked tags from
-    # client requests the same way the V2 end-trace handler does.
+    # Trace tags such as the artifact location and gateway metadata are system-managed, so drop
+    # them from client requests the same way the V2 handlers do.
     trace_info.tags = _drop_blocked_trace_tags(trace_info.tags)
+    trace_info.trace_metadata = _drop_blocked_trace_metadata(trace_info.trace_metadata)
     trace_info = _get_tracking_store().start_trace(trace_info)
     response_message = StartTraceV3.Response(trace=ProtoTrace(trace_info=trace_info.to_proto()))
     return _wrap_trace_info_response(response_message)
@@ -6603,7 +6621,9 @@ def _deprecated_start_trace_v2():
             "tags": [_assert_map_key_present],
         },
     )
-    request_metadata = {e.key: e.value for e in request_message.request_metadata}
+    request_metadata = _drop_blocked_trace_metadata({
+        e.key: e.value for e in request_message.request_metadata
+    })
     tags = _drop_blocked_trace_tags({e.key: e.value for e in request_message.tags})
 
     trace_info = _get_tracking_store().deprecated_start_trace_v2(
@@ -6632,7 +6652,9 @@ def _deprecated_end_trace_v2(request_id):
             "tags": [_assert_map_key_present],
         },
     )
-    request_metadata = {e.key: e.value for e in request_message.request_metadata}
+    request_metadata = _drop_blocked_trace_metadata({
+        e.key: e.value for e in request_message.request_metadata
+    })
     # Legacy clients send back all trace tags, including server-managed ones, so drop
     # blocked tags instead of rejecting the request.
     tags = _drop_blocked_trace_tags({e.key: e.value for e in request_message.tags})
