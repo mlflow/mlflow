@@ -255,6 +255,47 @@ def test_load_model_refuses_nested_custom_modules_when_model_code_execution_is_d
     )
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
 
+    # Sentence Transformers < 5.7 imports the type without searching the model directory, and
+    # >= 6.0 refuses the module itself.
+    with pytest.raises((MlflowException, ValueError, ImportError), match="custom_module"):
+        mlflow.sentence_transformers.load_model(model_path)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(
+    Version(sentence_transformers.__version__) < Version("5.0"),
+    reason="Router was added in Sentence Transformers 5.0",
+)
+def test_load_model_refuses_router_sub_model_custom_modules_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch
+):
+    router = sentence_transformers.models.Router
+    marker = tmp_path.joinpath("marker")
+    _save_model_with_custom_module(
+        model_path,
+        marker,
+        {
+            "modules.json": [
+                {
+                    "idx": 0,
+                    "name": "0",
+                    "path": "",
+                    "type": f"{router.__module__}.{router.__name__}",
+                }
+            ],
+            "router_config.json": {
+                "types": {"q": "sentence_transformers.SentenceTransformer"},
+                "structure": {"query": ["q"]},
+                "parameters": {},
+            },
+            "q/modules.json": [
+                {"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}
+            ],
+        },
+        custom_module_dir="q",
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
     # Sentence Transformers >= 6.0 refuses the module itself.
     with pytest.raises((MlflowException, ValueError), match="custom_module.CustomModule"):
         mlflow.sentence_transformers.load_model(model_path)

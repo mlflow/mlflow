@@ -2,6 +2,7 @@ import json
 import logging
 import pathlib
 import re
+import sys
 from contextlib import contextmanager
 from typing import Any
 
@@ -492,11 +493,24 @@ def _refuse_custom_modules_unless_allowed(model_dir):
         )
 
     original = dynamic_module_utils.get_class_from_dynamic_module
+    # Sentence Transformers < 5.7 binds the function at import time in the module that loads
+    # `modules.json` entries, including those of nested models under a `Router`.
+    bound_in = ("sentence_transformers.SentenceTransformer", "sentence_transformers.base.model")
+    patched_modules = [
+        module
+        for name in bound_in
+        if (module := sys.modules.get(name)) is not None
+        and getattr(module, "get_class_from_dynamic_module", None) is original
+    ]
     dynamic_module_utils.get_class_from_dynamic_module = _refuse
+    for module in patched_modules:
+        module.get_class_from_dynamic_module = _refuse
     try:
         yield
     finally:
         dynamic_module_utils.get_class_from_dynamic_module = original
+        for module in patched_modules:
+            module.get_class_from_dynamic_module = original
 
 
 def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
