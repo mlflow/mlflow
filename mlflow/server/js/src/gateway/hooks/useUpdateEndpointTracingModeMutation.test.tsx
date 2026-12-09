@@ -8,6 +8,7 @@ import {
 } from './useUpdateEndpointTracingModeMutation';
 import { GatewayApi } from '../api';
 import { GatewayQueryKeys } from './queryKeys';
+import type { GetEndpointResponse } from '../types';
 
 function setup() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -74,6 +75,38 @@ describe('useUpdateEndpointTracingModeMutation', () => {
       usage_tracking: true,
       exclude_content: true,
     });
+  });
+
+  test('keeps the saved mode when an earlier endpoint fetch finishes', async () => {
+    const previous: GetEndpointResponse = {
+      endpoint: {
+        endpoint_id: 'ep-1',
+        name: 'ep',
+        created_at: 0,
+        last_updated_at: 0,
+        model_mappings: [],
+        usage_tracking: true,
+        exclude_content: false,
+      },
+    };
+    const saved: GetEndpointResponse = { endpoint: { ...previous.endpoint, exclude_content: true } };
+    jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue(saved);
+    const { queryClient, result } = setup();
+    const endpointKey = GatewayQueryKeys.endpoint('ep-1');
+    queryClient.setQueryData(endpointKey, previous);
+    let finishFetch!: (response: GetEndpointResponse) => void;
+    const staleResponse = new Promise<GetEndpointResponse>((resolve) => (finishFetch = resolve));
+    const fetch = queryClient.fetchQuery(endpointKey, () => staleResponse).catch(() => undefined);
+    expect(queryClient.isFetching(endpointKey)).toBe(1);
+
+    await act(() => result.current.mutateAsync('metadata_only'));
+
+    expect(queryClient.getQueryData(endpointKey)).toEqual(saved);
+    await act(async () => {
+      finishFetch(previous);
+      await fetch;
+    });
+    expect(queryClient.getQueryData(endpointKey)).toEqual(saved);
   });
 
   test('clears redaction explicitly when the cached endpoint was stale and the server still redacts', async () => {
