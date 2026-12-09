@@ -49,22 +49,14 @@ export const useUpdateEndpointTracingModeMutation = (endpointId: string) => {
     },
     onSuccess: async (response: UpdateEndpointResponse) => {
       queryClient.invalidateQueries(GatewayQueryKeys.endpoints);
-      if (response?.endpoint) {
-        // A fetch of the endpoint still in flight (e.g. on window focus) may predate the
-        // update, and would overwrite the saved mode with the old one when it resolves.
-        await queryClient.cancelQueries(endpointKey);
-        queryClient.setQueryData<GetEndpointResponse>(endpointKey, { endpoint: response.endpoint });
-      }
+      // A fetch of the endpoint still in flight (e.g. on window focus) may predate the
+      // update, and would overwrite the saved mode with the old one when it resolves.
+      await queryClient.cancelQueries(endpointKey);
+      queryClient.setQueryData<GetEndpointResponse>(endpointKey, { endpoint: response.endpoint });
     },
-    onSettled: (response: UpdateEndpointResponse | undefined, error: unknown) => {
-      if (error) {
-        // The stored mode shows again; refetch in case the server state changed meanwhile.
-        queryClient.invalidateQueries(endpointKey);
-        return undefined;
-      }
-      // Without the endpoint in the response, stay loading (showing the saved mode) until the
-      // refetch has it, instead of flicking back to the old mode.
-      return response?.endpoint ? undefined : queryClient.invalidateQueries(endpointKey);
+    onError: () => {
+      // The stored mode shows again; refetch in case the server state changed meanwhile.
+      queryClient.invalidateQueries(endpointKey);
     },
   });
 };

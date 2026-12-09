@@ -8,7 +8,19 @@ import {
 } from './useUpdateEndpointTracingModeMutation';
 import { GatewayApi } from '../api';
 import { GatewayQueryKeys } from './queryKeys';
-import type { GetEndpointResponse } from '../types';
+import type { GetEndpointResponse, UpdateEndpointResponse } from '../types';
+
+const endpointResponse: UpdateEndpointResponse = {
+  endpoint: {
+    endpoint_id: 'ep-1',
+    name: 'ep',
+    created_at: 0,
+    last_updated_at: 0,
+    model_mappings: [],
+    usage_tracking: true,
+    exclude_content: false,
+  },
+};
 
 function setup() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -36,7 +48,7 @@ describe('useUpdateEndpointTracingModeMutation', () => {
     ['full', true, { usage_tracking: true, exclude_content: false }],
     ['metadata_only', false, { usage_tracking: true, exclude_content: true }],
   ] as const)('sends the flags for %s (stored exclude_content=%s)', async (mode, storedExclude, flags) => {
-    const updateEndpoint = jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue({} as any);
+    const updateEndpoint = jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue(endpointResponse);
     const { queryClient, result } = setup();
     if (storedExclude !== undefined) {
       queryClient.setQueryData(GatewayQueryKeys.endpoint('ep-1'), {
@@ -132,29 +144,28 @@ describe('useUpdateEndpointTracingModeMutation', () => {
     expect(queryClient.getQueryData<any>(GatewayQueryKeys.endpoint('ep-1')).endpoint.exclude_content).toBe(false);
   });
 
-  test('stays loading until the endpoint is refetched when the response has none', async () => {
-    jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue({} as any);
+  test('stays loading until the update returns the saved endpoint', async () => {
+    let finishUpdate!: (response: UpdateEndpointResponse) => void;
+    jest.spyOn(GatewayApi, 'updateEndpoint').mockReturnValue(
+      new Promise<UpdateEndpointResponse>((resolve) => {
+        finishUpdate = resolve;
+      }),
+    );
     const { queryClient, result } = setup();
-    let finishRefetch: () => void = () => {};
-    const invalidateQueries = jest
-      .spyOn(queryClient, 'invalidateQueries')
-      .mockImplementation(((key: unknown) =>
-        JSON.stringify(key) === JSON.stringify(GatewayQueryKeys.endpoint('ep-1'))
-          ? new Promise<void>((resolve) => (finishRefetch = resolve))
-          : Promise.resolve()) as any);
 
     let mutation: Promise<unknown> = Promise.resolve();
     act(() => {
       mutation = result.current.mutateAsync('full');
     });
-    await waitFor(() => expect(invalidateQueries).toHaveBeenCalledWith(GatewayQueryKeys.endpoint('ep-1')));
-    expect(result.current.isLoading).toBe(true);
+    await waitFor(() => expect(result.current.isLoading).toBe(true));
+    expect(queryClient.getQueryData(GatewayQueryKeys.endpoint('ep-1'))).toBeUndefined();
 
     await act(async () => {
-      finishRefetch();
+      finishUpdate(endpointResponse);
       await mutation;
     });
     await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(queryClient.getQueryData(GatewayQueryKeys.endpoint('ep-1'))).toEqual(endpointResponse);
   });
 
   test('is tracked per endpoint with a mutation key', () => {
@@ -201,7 +212,7 @@ describe('useEndpointTracingModeUpdates', () => {
     jest
       .spyOn(GatewayApi, 'updateEndpoint')
       .mockRejectedValueOnce(new Error('first'))
-      .mockResolvedValueOnce({} as any);
+      .mockResolvedValueOnce(endpointResponse);
     const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     jest.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
     const { result } = renderUpdates(queryClient);
