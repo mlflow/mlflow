@@ -1,13 +1,15 @@
 import { Button, CopyIcon, PencilIcon, Tooltip, Typography, useDesignSystemTheme } from '@databricks/design-system';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { KeyValueTag } from '../../../common/components/KeyValueTag';
 import { useTagAssignmentModal } from '../../../common/hooks/useTagAssignmentModal';
 import type { KeyValueEntity } from '../../../common/types';
 import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
+import { useLocation } from '../../../common/utils/RoutingUtils';
 import { isUserFacingTag } from '../../../common/utils/TagUtils';
 import { CopyButton } from '../../../shared/building_blocks/CopyButton';
 import { ExperimentViewArtifactLocation } from '../../components/experiment-page/components/ExperimentViewArtifactLocation';
+import { EXPERIMENT_SETTINGS_TAGS_HASH } from '../../components/experiment-page/components/header/ExperimentViewManageTagsButton';
 import { MlflowService } from '../../sdk/MlflowService';
 import type { ExperimentEntity } from '../../types';
 import { ExperimentSettingsNameInput } from './ExperimentSettingsNameInput';
@@ -46,6 +48,13 @@ const ExperimentSettingsTags = ({ experiment, refetchExperiment }: ExperimentSet
   const { theme } = useDesignSystemTheme();
   const [isSavingTags, setIsSavingTags] = useState(false);
   const [saveTagsError, setSaveTagsError] = useState<string>();
+  const { hash } = useLocation();
+  const editTagsRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (hash === EXPERIMENT_SETTINGS_TAGS_HASH) {
+      editTagsRef.current?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [hash]);
   // The tags the server has after a partly failed save. The experiment isn't refetched then (that
   // would reset the editor and drop the failed edits), so the editor keeps diffing against the tags
   // it opened with, and the retry diffs its result against these instead.
@@ -65,6 +74,7 @@ const ExperimentSettingsTags = ({ experiment, refetchExperiment }: ExperimentSet
     },
     disableSaveWithoutValidChanges: true,
     catchSubmitError: true,
+    showAddTagButton: true,
     onSubmit: async (newTags: KeyValueEntity[], deletedTags: KeyValueEntity[]) => {
       const experimentId = experiment.experimentId;
       const openedWith = new Map(userFacingTags.map(({ key, value }) => [key, value]));
@@ -139,14 +149,16 @@ const ExperimentSettingsTags = ({ experiment, refetchExperiment }: ExperimentSet
               <KeyValueTag key={tag.key} tag={tag} enableFullViewModal />
             ))}
             <Tooltip componentId="mlflow.experiment_settings.tags.edit_tooltip" content={editTagsLabel}>
-              <Button
-                componentId="mlflow.experiment_settings.tags.edit"
-                type="tertiary"
-                size="small"
-                icon={<PencilIcon />}
-                aria-label={editTagsLabel}
-                onClick={showTagAssignmentModal}
-              />
+              <span ref={editTagsRef}>
+                <Button
+                  componentId="mlflow.experiment_settings.tags.edit"
+                  type="tertiary"
+                  size="small"
+                  icon={<PencilIcon />}
+                  aria-label={editTagsLabel}
+                  onClick={showTagAssignmentModal}
+                />
+              </span>
             </Tooltip>
           </div>
           {TagAssignmentModal}

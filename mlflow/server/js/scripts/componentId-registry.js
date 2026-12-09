@@ -1273,6 +1273,7 @@ module.exports = {
   "mlflow.experiment_page.breadcrumb.experiment_name_tooltip": "",
   "mlflow.experiment_page.breadcrumb.experiments": "",
   "mlflow.experiment_page.breadcrumb.leaf_name_tooltip": "",
+  "mlflow.experiment_page.breadcrumb.manage_tags": "",
   "mlflow.experiment_page.breadcrumb.tab": "",
   "mlflow.experiment_page.grouped_runs.open_runs_in_new_tab": "",
   "mlflow.experiment_page.mode.artifact": "",
@@ -1370,6 +1371,7 @@ module.exports = {
   "mlflow.experiment_view.header.experiment_kind_inference_popover.dismiss": "",
   "mlflow.experiment_view.header.experiment_kind_selector": "",
   "mlflow.experiment_view.header.experiment_kind_selector.tooltip": "",
+  "mlflow.experiment_view.header.manage_tags_button": "",
   "mlflow.experiment_view.header.trace_archival_badge": "",
   "mlflow.experiment_view.header.trace_archival_badge_tooltip": "",
 
@@ -2542,6 +2544,9 @@ module.exports = {
   "mlflow.unified-search.edit-filter-tooltip": "",
   "mlflow.unified-search.remove-filter": "",
   "mlflow.unified-search.submit": "",
+
+  // -- mlflow.unified-tagging-form --
+  "mlflow.unified-tagging-form.add-tag-button": "",
 
   // -- mlflow.usage --
   "mlflow.usage.metrics_filter": "",
