@@ -10,7 +10,8 @@ class SecretsStoreMixin:
 
     Secrets hold encrypted model provider credentials and are surfaced as "LLM connections"
     in the MLflow UI. They are shared by every feature that calls a model provider (the AI
-    Gateway, the MLflow Assistant, issue detection, etc.).
+    Gateway, the MLflow Assistant, issue detection, etc.), so they are available whether or
+    not the AI Gateway is enabled.
 
     All methods raise NotImplementedError rather than using @abstractmethod, following the
     GatewayStoreMixin pattern, so stores without secret support (e.g., FileStore) work without

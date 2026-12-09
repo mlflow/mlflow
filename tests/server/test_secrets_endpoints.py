@@ -17,6 +17,12 @@ def set_kek_passphrase(monkeypatch):
     monkeypatch.setenv("MLFLOW_CRYPTO_KEK_PASSPHRASE", "test-passphrase-for-secret-endpoints")
 
 
+@pytest.fixture(params=[True, False], ids=["gateway-enabled", "gateway-disabled"])
+def gateway_enabled(request, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_AI_GATEWAY", "true" if request.param else "false")
+    return request.param
+
+
 @pytest.fixture
 def store(tmp_path: Path, db_uri: str, monkeypatch):
     store = SqlAlchemyStore(db_uri, (tmp_path / "artifacts").as_uri())
@@ -25,7 +31,7 @@ def store(tmp_path: Path, db_uri: str, monkeypatch):
 
 
 @pytest.fixture
-def client(store):
+def client(store, gateway_enabled):
     app = Flask(__name__)
     for rule, view_func, methods in get_endpoints():
         app.add_url_rule(rule, view_func=view_func, methods=methods)
@@ -116,6 +122,45 @@ def test_secrets_config_route(client):
         response = client.get(path)
         assert response.status_code == 200
         assert response.get_json() == {"secrets_available": True, "using_default_passphrase": False}
+
+
+def test_provider_metadata_routes_used_by_llm_connections(client):
+    providers = client.get("/ajax-api/3.0/mlflow/gateway/supported-providers")
+    assert providers.status_code == 200
+    assert "openai" in providers.get_json()["providers"]
+
+    config = client.get(
+        "/ajax-api/3.0/mlflow/gateway/provider-config", query_string={"provider": "openai"}
+    )
+    assert config.status_code == 200
+    assert config.get_json()["auth_modes"]
+
+    models = client.get(
+        "/ajax-api/3.0/mlflow/gateway/supported-models", query_string={"provider": "openai"}
+    )
+    assert models.status_code == 200
+
+
+def test_gateway_endpoints_still_follow_ai_gateway_flag(client, store, gateway_enabled):
+    secret = store.create_secret(
+        secret_name="k", secret_value={"api_key": _API_KEY}, provider="openai"
+    )
+
+    response = client.post(
+        "/api/3.0/mlflow/gateway/model-definitions/create",
+        json={
+            "name": "gpt",
+            "secret_id": secret.secret_id,
+            "provider": "openai",
+            "model_name": "gpt-4o",
+        },
+    )
+
+    if gateway_enabled:
+        assert response.status_code == 200, response.get_data(as_text=True)
+    else:
+        assert response.status_code == 501
+        assert response.get_json()["error_code"] == "NOT_IMPLEMENTED"
 
 
 def test_create_secret_validates_request(client, store):
