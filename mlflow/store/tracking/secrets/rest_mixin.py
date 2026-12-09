@@ -17,7 +17,8 @@ class RestSecretsStoreMixin:
     """Mixin class providing the secrets API for REST-based tracking stores.
 
     Requests go to each RPC's first proto endpoint (``/api/3.0/mlflow/gateway/secrets/*``),
-    which every server version that supports secrets serves.
+    which every server version that supports secrets serves. Newer servers also serve the same
+    RPCs at ``/api/3.0/mlflow/secrets/*``.
 
     The mixin expects the implementing class to provide:
     - _call_endpoint(api, json_body): Method to make REST API calls
