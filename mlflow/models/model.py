@@ -1726,6 +1726,10 @@ def set_model(model) -> None:
     When logging model as code, this function can be used to set the model object
     to be logged.
 
+    Call this function each time the model code file is executed. If the model is
+    defined in another module, import the model object and call ``set_model`` in
+    the model code file rather than relying on an import-time call in that module.
+
     Args:
         model: The model object to be logged. Supported model types are:
 

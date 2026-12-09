@@ -2,6 +2,8 @@ import datetime
 import os
 import random
 import re
+import sys
+import uuid
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -733,6 +735,30 @@ def test_load_model_code_path_requires_registration_for_each_load(tmp_path):
     second_model = _load_model_code_path(str(valid_path), None)
     assert second_model([2]) == [2]
     assert second_model is not first_model
+
+
+@pytest.mark.parametrize("register_in_code", [True, False])
+def test_load_model_code_path_with_cached_helper(tmp_path, monkeypatch, register_in_code):
+    helper_name = f"registration_helper_{uuid.uuid4().hex}"
+    (tmp_path / f"{helper_name}.py").write_text(
+        "import mlflow\nmodel = lambda data: data\nmlflow.models.set_model(model)\n"
+    )
+    code_path = tmp_path / "model.py"
+    code_path.write_text(
+        f"import mlflow\nfrom {helper_name} import model\n"
+        + ("mlflow.models.set_model(model)\n" if register_in_code else "")
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    try:
+        first_model = _load_model_code_path(str(code_path), None)
+        if register_in_code:
+            assert _load_model_code_path(str(code_path), None) is first_model
+        else:
+            with pytest.raises(MlflowException, match="ensure the model is set"):
+                _load_model_code_path(str(code_path), None)
+    finally:
+        sys.modules.pop(helper_name, None)
 
 
 @pytest.mark.parametrize("register_outer", [True, False])
