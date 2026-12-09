@@ -875,20 +875,39 @@ def test_load_keras_model_checks_resolved_path_when_model_code_execution_disallo
     keras_module = types.SimpleNamespace(__name__="tf_keras", __version__="2.15.0")
     keras_models = mock.Mock(load_model=mock.Mock(return_value=mock.sentinel.model))
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    # A zipped `.keras` model is resolved from the "tf" save format
+    load_save_format = "tf" if save_format == "keras" else save_format
+    with (
+        mock.patch(
+            "mlflow.tensorflow.importlib.import_module", return_value=keras_models
+        ) as mock_import,
+        pytest.raises(MlflowException, match="Loading this Keras model is disallowed"),
+    ):
+        mlflow.tensorflow._load_keras_model(str(data_path), keras_module, load_save_format)
+    keras_models.load_model.assert_not_called()
+    mock_import.assert_called_once_with("tf_keras.models")
+
+
+def test_load_keras_model_allows_resolved_keras_zip_path_when_model_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    data_path = tmp_path / "data"
+    data_path.mkdir()
+    with zipfile.ZipFile(data_path / "model.keras", "w") as zf:
+        zf.writestr("config.json", "{}")
+
+    keras_module = types.SimpleNamespace(__name__="keras", __version__="3.11.0")
+    keras_models = mock.Mock(load_model=mock.Mock(return_value=mock.sentinel.model))
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
     with mock.patch(
         "mlflow.tensorflow.importlib.import_module", return_value=keras_models
     ) as mock_import:
-        if save_format == "keras":
-            loaded = mlflow.tensorflow._load_keras_model(str(data_path), keras_module, "tf")
-            assert loaded is mock.sentinel.model
-            keras_models.load_model.assert_called_once_with(
-                str(data_path / "model.keras"), custom_objects={}
-            )
-        else:
-            with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
-                mlflow.tensorflow._load_keras_model(str(data_path), keras_module, save_format)
-            keras_models.load_model.assert_not_called()
-    mock_import.assert_called_once_with("tf_keras.models")
+        loaded = mlflow.tensorflow._load_keras_model(str(data_path), keras_module, "tf")
+    assert loaded is mock.sentinel.model
+    keras_models.load_model.assert_called_once_with(
+        str(data_path / "model.keras"), custom_objects={}
+    )
+    mock_import.assert_called_once_with("keras.models")
 
 
 def test_load_checkpoint_checks_keras_model_loading_allowed(tmp_path):
