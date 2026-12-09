@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import pathlib
-from enum import StrEnum
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -113,6 +113,9 @@ class GatewayRequestType(StrEnum):
     PASSTHROUGH_MODEL_GEMINI_GENERATE_CONTENT = "passthrough/model/gemini-generateContent"
     PASSTHROUGH_MODEL_TYPESAFE_SYSTEM_ONE = "passthrough/model/typesafe-systemone"
     RAW_PROXY = "proxy/raw"
+
+    # REST trace metadata persists str(member), including the historical class-name prefix.
+    __str__ = Enum.__str__
 
 
 class CohereConfig(ConfigModel):

@@ -7,7 +7,10 @@ import pytest
 
 import mlflow
 from mlflow.entities import SpanStatus, SpanStatusCode, SpanType
+from mlflow.entities.trace_info import TraceInfo
+from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
+from mlflow.gateway.config import GatewayRequestType
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER
 from mlflow.gateway.schemas.chat import StreamResponsePayload
 from mlflow.gateway.tracing_utils import (
@@ -17,6 +20,7 @@ from mlflow.gateway.tracing_utils import (
     aggregate_chat_stream_chunks,
     aggregate_gemini_stream_generate_content_chunks,
     aggregate_openai_responses_stream_chunks,
+    build_gateway_trace_metadata,
     maybe_traced_gateway_call,
     openai_responses_stream_status,
 )
@@ -60,6 +64,22 @@ def endpoint_config_no_experiment():
         experiment_id=None,
         models=[],
     )
+
+
+def test_gateway_request_type_trace_metadata(endpoint_config):
+    info = TraceInfo(
+        trace_id="tr-123",
+        trace_location=TraceLocation.from_experiment_id(endpoint_config.experiment_id),
+        request_time=0,
+        state=TraceState.OK,
+        trace_metadata=build_gateway_trace_metadata(
+            endpoint_config, request_type=GatewayRequestType.UNIFIED_CHAT
+        ),
+    )
+
+    key = TraceMetadataKey.GATEWAY_REQUEST_TYPE
+    assert info.trace_metadata[key] == "unified/chat"
+    assert info.to_proto().trace_metadata[key] == "GatewayRequestType.UNIFIED_CHAT"
 
 
 async def mock_async_func(payload):
