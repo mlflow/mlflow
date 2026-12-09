@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -32,8 +33,8 @@ from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -528,7 +529,8 @@ def test_delete_gateway_model_definition_in_use_raises(store: SqlAlchemyStore):
 
     with pytest.raises(MlflowException, match="currently in use") as exc:
         store.delete_gateway_model_definition(model_def.model_definition_id)
-    assert exc.value.error_code == ErrorCode.Name(INVALID_STATE)
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_CONFLICT)
+    assert exc.value.get_http_status_code() == 409
 
 
 # =============================================================================
@@ -1715,24 +1717,30 @@ def _create_cached_endpoint(store: SqlAlchemyStore, name: str):
     )
 
 
-def test_endpoint_config_reflects_tracing_changes_made_by_another_store_or_worker(
-    store: SqlAlchemyStore, tmp_path: Path
+@pytest.mark.parametrize("setting", ["exclude_content", "usage_tracking"])
+def test_endpoint_config_reflects_tracing_changes_after_cache_expiry(
+    store: SqlAlchemyStore, tmp_path: Path, setting: str
 ):
-    # Each server worker (and, within one, the REST handlers and the gateway routes) has its
-    # own store and cache. A config cached by one must not keep the tracing mode after the
-    # endpoint was changed through another.
     gateway_store = type(store)(store.db_uri, (tmp_path / "gateway-artifacts").as_uri())
     endpoint = _create_cached_endpoint(store, "cross-worker-endpoint")
-    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-    assert (config.usage_tracking, config.exclude_content) == (True, False)
+    cached_at = time.time()
+    with mock.patch("mlflow.store.tracking._secret_cache.time.time", return_value=cached_at):
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        assert (config.usage_tracking, config.exclude_content) == (True, False)
 
-    store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=True)
-    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-    assert (config.usage_tracking, config.exclude_content) == (True, True)
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
+        )
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        assert (config.usage_tracking, config.exclude_content) == (True, False)
 
-    store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, usage_tracking=False)
-    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-    assert (config.usage_tracking, config.exclude_content) == (False, False)
+    with mock.patch(
+        "mlflow.store.tracking._secret_cache.time.time",
+        return_value=cached_at + gateway_store.secret_cache._ttl + 1,
+    ):
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        expected_settings = (True, True) if setting == "exclude_content" else (False, False)
+        assert (config.usage_tracking, config.exclude_content) == expected_settings
 
 
 def test_get_gateway_endpoint_config_with_auth_config(store: SqlAlchemyStore):
@@ -2061,21 +2069,19 @@ def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
     )
 
     # First call populates the cache
-    config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+    with mock.patch.object(
+        store, "ManagedSessionMaker", wraps=store.ManagedSessionMaker
+    ) as mock_session:
+        config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+        mock_session.assert_called_once_with()
     assert config1.endpoint_name == endpoint.name
 
-    # Second call is served from the cache: only the endpoint's tracing settings are looked up
-    # (one session, one primary-key query), without re-reading model definitions or decrypting
-    # secrets.
-    original_session_maker = store.ManagedSessionMaker
     with (
-        mock.patch.object(
-            store, "ManagedSessionMaker", wraps=original_session_maker
-        ) as mock_session,
+        mock.patch.object(store, "ManagedSessionMaker") as mock_session,
         mock.patch("mlflow.store.tracking.gateway.config_resolver._decrypt_secret") as mock_decrypt,
     ):
         config2 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
-        mock_session.assert_called_once()
+        mock_session.assert_not_called()
         mock_decrypt.assert_not_called()
 
     assert config2.endpoint_name == config1.endpoint_name

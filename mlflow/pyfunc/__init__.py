@@ -3504,6 +3504,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Pyfunc model with custom inference logic and optional data dependencies as an MLflow
@@ -3732,6 +3733,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
 
     Returns:
         A :py:class:`ModelInfo <mlflow.models.model.ModelInfo>` instance that contains the
@@ -3769,6 +3771,7 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
         # only used for checking python model type
         flavor_name=flavor_name,
     )

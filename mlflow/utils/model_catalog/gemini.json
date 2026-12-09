@@ -1534,7 +1534,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "deprecation_date": "2026-12-15",
+      "last_updated_at": "2026-12-03"
     },
     "gemini-4-carbon": {
       "mode": "chat",
@@ -1974,6 +1975,43 @@
         "response_schema": false
       },
       "last_updated_at": "2026-10-27"
+    },
+    "gemini-nano-banana-3": {
+      "mode": "image_generation",
+      "context_window": {
+        "max_input": 131072,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75
+          }
+        },
+        "modality": {
+          "image": {
+            "output_per_million_tokens": 30.0
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_low": 0.014,
+            "search_context_size_medium": 0.014,
+            "search_context_size_high": 0.014
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
     },
     "gemini-omni-1.1-flash": {
       "mode": "chat",
@@ -2551,7 +2589,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-15",
+      "last_updated_at": "2026-12-09"
     },
     "nano-banana-pro-preview": {
       "mode": "image_generation",

@@ -143,8 +143,10 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
                 if SpanAttributeKey.MODEL_PROVIDER in attributes
                 else None
             )
+            region = try_json_loads(attributes.get(SpanAttributeKey.MODEL_REGION))
+            region_kwargs = {"model_region": region} if region else {}
             if cost := calculate_cost_by_model_and_token_usage(
-                model_name, token_usage, model_provider
+                model_name, token_usage, model_provider, **region_kwargs
             ):
                 attributes[SpanAttributeKey.LLM_COST] = dump_span_attribute_value(cost)
         except Exception:

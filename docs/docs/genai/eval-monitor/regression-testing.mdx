@@ -150,6 +150,8 @@ def test_answers_concisely_in_english(agent):
 
 `result.passed` is `True` only when `predict_fn` succeeded for every row and every scorer passed for every row. `result.reason` names the failing scorers and their rationales, along with how many rows were not scored because `predict_fn` raised, so when the assertion fails, pytest shows you _why_ without a second run.
 
+`result.passed` reads the scores from each row's trace. If MLflow cannot log a row's scores, for example because the trace could not be read back, it counts the row in the `assessment_logging_error_count` metric, and `result.passed` does not check that row's scores. To fail the test in that case as well, also assert `"assessment_logging_error_count" not in result.metrics`.
+
 You can use the full range of MLflow scorers here, including [built-in LLM judges](/genai/eval-monitor/scorers/llm-judge/predefined), [custom judges](/genai/eval-monitor/scorers/llm-judge/custom-judges), and [code-based scorers](/genai/eval-monitor/scorers/custom).
 
 ### Step 3: Run it
@@ -183,7 +185,7 @@ for trace in traces:
 ```
 
 :::note
-Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or a tracking server. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
+Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or an MLflow server with a SQL backend. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
 :::
 
 Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"question": "What are your support hours?"}}]` in Step 2, and add scorers that check the behavior the user expected. Pinning the inputs in the test, instead of searching traces when the test runs, keeps the suite deterministic and the failure covered even after the original trace is deleted.
@@ -221,7 +223,7 @@ pytest -n 4           # fixed number of workers
 
 ## Running in CI
 
-Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent tracking server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the root `conftest.py` hook from the previous section to keep all results on one run.
+Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent MLflow server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the root `conftest.py` hook from the previous section to keep all results on one run.
 
 ```yaml
 # .github/workflows/agent-regression.yml

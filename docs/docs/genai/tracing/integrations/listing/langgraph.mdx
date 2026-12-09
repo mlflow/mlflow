@@ -112,7 +112,7 @@ result = graph.invoke({"messages": [{"role": "user", "content": "what is the wea
 
 ### 5. View the trace in the MLflow UI
 
-Visit `http://localhost:5000` (or your custom MLflow tracking server URL) to view the trace in the MLflow UI.
+Visit `http://localhost:5000` (or your custom MLflow server URL) to view the trace in the MLflow UI.
 
   </TabItem>
   <TabItem value="typescript" label="JS / TS">
@@ -141,7 +141,7 @@ import * as CallbackManagerModule from "@langchain/core/callbacks/manager";
 const provider = new NodeTracerProvider(
   {
     spanProcessors: [new SimpleSpanProcessor(new OTLPTraceExporter({
-      // Set MLflow tracking server URL with `/v1/traces` path. You can also use the OTEL_EXPORTER_OTLP_TRACES_ENDPOINT environment variable instead.
+      // Set MLflow server URL with `/v1/traces` path. You can also use the OTEL_EXPORTER_OTLP_TRACES_ENDPOINT environment variable instead.
       url: "http://localhost:5000/v1/traces",
       // Set the experiment ID in the header. You can also use the OTEL_EXPORTER_OTLP_TRACES_HEADERS environment variable instead.
       headers: {
@@ -163,7 +163,7 @@ Define the LangGraph agent following the [LangGraph example](https://docs.langch
 
 ### 5. View the trace in the MLflow UI
 
-Visit `http://localhost:5000` (or your custom MLflow tracking server URL) to view the trace in the MLflow UI.
+Visit `http://localhost:5000` (or your custom MLflow server URL) to view the trace in the MLflow UI.
 
   </TabItem>
 </Tabs>

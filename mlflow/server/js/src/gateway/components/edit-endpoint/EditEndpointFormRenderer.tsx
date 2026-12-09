@@ -30,6 +30,7 @@ import type { CodingAgentType } from '../../types';
 import { EditableEndpointName } from './EditableEndpointName';
 import { UsageTrackingModeSelect } from './UsageTrackingConfigurator';
 import { GatewayUsageSection } from './GatewayUsageSection';
+import { TryInPlaygroundButton } from './TryInPlaygroundButton';
 import type { Endpoint, EndpointModelMapping } from '../../types';
 import { hasMixedTypeSafeProviders, type UsageTrackingMode } from '../../utils/gatewayUtils';
 import { getGatewayFeatureFilterOption } from '../../utils/gatewayFeatures';
@@ -256,7 +257,13 @@ export const EditEndpointFormRenderer = ({
           </Breadcrumb.Item>
         </Breadcrumb>
         <div
-          css={{ marginTop: theme.spacing.sm, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          css={{
+            marginTop: theme.spacing.sm,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: theme.spacing.md,
+          }}
         >
           <EditableEndpointName
             endpoint={endpoint}
@@ -264,6 +271,13 @@ export const EditEndpointFormRenderer = ({
             onNameUpdate={onNameUpdate}
             isSubmitting={isSubmitting}
           />
+          {endpoint &&
+            !endpoint.model_mappings.some(
+              ({ model_definition }) =>
+                model_definition?.provider === 'typesafe' ||
+                (model_definition?.provider === 'openrouter' &&
+                  /^~?typesafe\/jev-(?:latest|\d+(?:\.\d+)*)$/.test(model_definition.model_name)),
+            ) && <TryInPlaygroundButton endpointName={endpoint.name} experimentId={experimentId} />}
         </div>
       </div>
 

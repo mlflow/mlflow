@@ -286,6 +286,7 @@ _MODEL_SPAN_ATTRIBUTE_KEYS = [
     SpanAttributeKey.LLM_COST,
     SpanAttributeKey.MODEL,
     SpanAttributeKey.MODEL_PROVIDER,
+    SpanAttributeKey.MODEL_REGION,
 ]
 
 

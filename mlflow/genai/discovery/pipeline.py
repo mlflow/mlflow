@@ -1060,8 +1060,9 @@ def discover_issues(
             )
         if triage.unclassified_trace_ids:
             _logger.warning(
-                "%d/%d traces were left unclassified because their scorer returned no value, so "
-                "neither pass nor fail was established and they support no conclusion either way",
+                "%d/%d traces were left unclassified because their scorer returned no value or a "
+                "value with no readable pass/fail verdict, so neither pass nor fail was "
+                "established and they support no conclusion either way",
                 len(triage.unclassified_trace_ids),
                 len(triage_traces),
             )

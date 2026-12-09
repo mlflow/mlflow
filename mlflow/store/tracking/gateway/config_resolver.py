@@ -163,40 +163,6 @@ def _tracing_settings(
     }
 
 
-def _has_current_tracing_settings(store: SqlAlchemyStore, cached: dict[str, Any]) -> bool:
-    """Whether a cached endpoint config still has the endpoint's current tracing settings.
-
-    The cache is per process and only cleared by mutations made in that process, so on a server
-    with several workers a config cached before another worker changed the endpoint would
-    otherwise keep being served until it expires. The tracing settings decide whether request
-    and response content is recorded (``exclude_content``), so they are checked on every
-    request with one primary-key lookup, against the primary for the same reason as the full
-    read. Other endpoint changes take effect when the cache expires, as before.
-    """
-    with store.ManagedSessionMaker(read_only=False) as session:
-        row = (
-            store
-            ._get_query(session, SqlGatewayEndpoint)
-            .filter(SqlGatewayEndpoint.endpoint_id == cached.get("endpoint_id"))
-            .with_entities(
-                SqlGatewayEndpoint.name,
-                SqlGatewayEndpoint.usage_tracking,
-                SqlGatewayEndpoint.exclude_content,
-                SqlGatewayEndpoint.experiment_id,
-            )
-            .one_or_none()
-        )
-    if row is None:
-        return False
-    current = _tracing_settings(
-        name=row.name,
-        usage_tracking=row.usage_tracking,
-        exclude_content=row.exclude_content,
-        experiment_id=row.experiment_id,
-    )
-    return all(cached.get(key) == value for key, value in current.items())
-
-
 def get_endpoint_config(
     endpoint_name: str,
     store: SqlAlchemyStore | None = None,
@@ -235,14 +201,10 @@ def get_endpoint_config(
 
     workspace = get_request_workspace() or ""
     cache_key = f"endpoint_config:{workspace}:{endpoint_name}"
-    if (cached := store.secret_cache.get(cache_key)) and _has_current_tracing_settings(
-        store, cached
-    ):
+    if cached := store.secret_cache.get(cache_key):
         return GatewayEndpointConfig.from_dict(cached)
 
-    # From the primary rather than a read replica, which could still return the endpoint as it
-    # was before an update that was just committed.
-    with store.ManagedSessionMaker(read_only=False) as session:
+    with store.ManagedSessionMaker() as session:
         sql_endpoint = store._get_entity_or_raise(
             session,
             SqlGatewayEndpoint,

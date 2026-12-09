@@ -81,6 +81,8 @@ def _extract_base_pricing(info: dict[str, Any]) -> dict[str, Any]:
     # correct rate based on the request's cache duration.
     if (v := info.get("cache_creation_input_token_cost_above_1hr")) is not None:
         pricing["cache_write_1hr_per_million_tokens"] = _to_per_million(v)
+    if (v := info.get("regional_endpoint_uplift_multiplier")) is not None:
+        pricing["regional_endpoint_uplift_multiplier"] = v
     return pricing
 
 
@@ -170,9 +172,14 @@ _TIER_PATTERNS = {
 }
 
 _TIER_CACHE_PATTERNS = {
-    "batch": re.compile(r"^cache_read_input_token_cost_(batches|batch_requests)$"),
-    "flex": re.compile(r"^cache_read_input_token_cost_flex$"),
-    "priority": re.compile(r"^cache_read_input_token_cost_priority$"),
+    "batch": re.compile(r"^(cache_read|cache_creation)_input_token_cost_(batches|batch_requests)$"),
+    "flex": re.compile(r"^(cache_read|cache_creation)_input_token_cost_flex$"),
+    "priority": re.compile(r"^(cache_read|cache_creation)_input_token_cost_priority$"),
+}
+
+_TIER_CACHE_FIELDS = {
+    "cache_read": "cache_read_per_million_tokens",
+    "cache_creation": "cache_write_per_million_tokens",
 }
 
 
@@ -189,10 +196,9 @@ def _extract_service_tiers(info: dict[str, Any]) -> dict[str, dict[str, float]]:
 
     for tier_name, pattern in _TIER_CACHE_PATTERNS.items():
         for k, v in info.items():
-            if pattern.match(k):
-                tiers.setdefault(tier_name, {})["cache_read_per_million_tokens"] = _to_per_million(
-                    v
-                )
+            if m := pattern.match(k):
+                field = _TIER_CACHE_FIELDS[m.group(1)]
+                tiers.setdefault(tier_name, {})[field] = _to_per_million(v)
 
     return tiers
 
