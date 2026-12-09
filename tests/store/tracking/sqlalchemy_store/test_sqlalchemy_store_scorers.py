@@ -2029,10 +2029,16 @@ def test_gateway_scorer_methods_with_single_connection_pool(store: SqlAlchemySto
                 ),
                 *(s.serialized_scorer for s in store.get_active_online_scorers()),
             ]
+            config = store.upsert_online_scoring_config(
+                experiment_id=experiment_id, scorer_name="judge", sample_rate=0.25
+            )
+            store.delete_scorer(experiment_id, "judge")
     finally:
         engine.dispose()
 
     assert [_judge_model(m) for m in models] == ["gateway:/judge-endpoint"] * 7
+    assert config.sample_rate == 0.25
+    assert store.list_scorers(experiment_id) == []
 
 
 @pytest.mark.parametrize(

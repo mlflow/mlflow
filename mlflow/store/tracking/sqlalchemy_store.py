@@ -3417,11 +3417,12 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker(read_only=False) as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # get_experiment opens its own session, so run it before the outer session checks out a
+        # connection; nesting them deadlocks a bounded connection pool.
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker(read_only=False) as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3696,10 +3697,12 @@ class SqlAlchemyStore(
             # Validate the filter string syntax before storing
             SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
 
-        with self.ManagedSessionMaker(read_only=False) as session:
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # get_experiment opens its own session, so run it before the outer session checks out a
+        # connection; nesting them deadlocks a bounded connection pool.
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker(read_only=False) as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), scorer_name)
             if scorer is None:
                 raise MlflowException(
