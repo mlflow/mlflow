@@ -98,7 +98,7 @@ const server = setupServer(
     );
   }),
   rest.get('*/ajax-api/3.0/mlflow/gateway/endpoints/list', (_req, res, ctx) => res(ctx.json({ endpoints: [] }))),
-  rest.get('*/ajax-api/3.0/mlflow/gateway/secrets/list', (_req, res, ctx) =>
+  rest.get('*/ajax-api/3.0/mlflow/secrets/list', (_req, res, ctx) =>
     res(ctx.json({ secrets: [{ secret_id: 'sec-1', secret_name: 'key', provider: 'openai' }] })),
   ),
   rest.get('*/ajax-api/3.0/mlflow/gateway/provider-config', (_req, res, ctx) =>

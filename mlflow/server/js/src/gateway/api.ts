@@ -112,7 +112,7 @@ export const GatewayApi = {
   // Secrets Management
   createSecret: (request: CreateSecretRequest) => {
     return fetchEndpoint({
-      relativeUrl: 'ajax-api/3.0/mlflow/gateway/secrets/create',
+      relativeUrl: 'ajax-api/3.0/mlflow/secrets/create',
       method: 'POST',
       body: JSON.stringify(request),
       error: defaultErrorHandler,
@@ -122,7 +122,7 @@ export const GatewayApi = {
   getSecret: (secretId: string) => {
     const params = new URLSearchParams();
     params.append('secret_id', secretId);
-    const relativeUrl = ['ajax-api/3.0/mlflow/gateway/secrets/get', params.toString()].join('?');
+    const relativeUrl = ['ajax-api/3.0/mlflow/secrets/get', params.toString()].join('?');
     return fetchEndpoint({
       relativeUrl,
       error: defaultErrorHandler,
@@ -131,7 +131,7 @@ export const GatewayApi = {
 
   updateSecret: (request: UpdateSecretRequest) => {
     return fetchEndpoint({
-      relativeUrl: 'ajax-api/3.0/mlflow/gateway/secrets/update',
+      relativeUrl: 'ajax-api/3.0/mlflow/secrets/update',
       method: 'POST',
       body: JSON.stringify(request),
       error: defaultErrorHandler,
@@ -140,7 +140,7 @@ export const GatewayApi = {
 
   deleteSecret: (secretId: string) => {
     return fetchEndpoint({
-      relativeUrl: 'ajax-api/3.0/mlflow/gateway/secrets/delete',
+      relativeUrl: 'ajax-api/3.0/mlflow/secrets/delete',
       method: 'DELETE',
       body: JSON.stringify({ secret_id: secretId }),
       error: defaultErrorHandler,
@@ -152,7 +152,7 @@ export const GatewayApi = {
     if (provider) {
       params.append('provider', provider);
     }
-    const relativeUrl = ['ajax-api/3.0/mlflow/gateway/secrets/list', params.toString()].join('?');
+    const relativeUrl = ['ajax-api/3.0/mlflow/secrets/list', params.toString()].join('?');
     return fetchEndpoint({
       relativeUrl,
       error: defaultErrorHandler,
@@ -331,7 +331,7 @@ export const GatewayApi = {
   // Configuration
   getSecretsConfig: () => {
     return fetchEndpoint({
-      relativeUrl: 'ajax-api/3.0/mlflow/gateway/secrets/config',
+      relativeUrl: 'ajax-api/3.0/mlflow/secrets/config',
       error: defaultErrorHandler,
     }) as Promise<SecretsConfigResponse>;
   },

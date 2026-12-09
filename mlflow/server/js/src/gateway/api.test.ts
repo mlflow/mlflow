@@ -36,7 +36,7 @@ describe('GatewayApi', () => {
   describe('Secrets Management', () => {
     it('should properly return error when createSecret API fails', async () => {
       server.use(
-        rest.post('/ajax-api/3.0/mlflow/gateway/secrets/create', (req, res, ctx) =>
+        rest.post('/ajax-api/3.0/mlflow/secrets/create', (req, res, ctx) =>
           res(
             ctx.status(400),
             ctx.json({
@@ -56,7 +56,7 @@ describe('GatewayApi', () => {
     });
 
     it('should properly return error when listSecrets API responds with bare status', async () => {
-      server.use(rest.get('/ajax-api/3.0/mlflow/gateway/secrets/list', (req, res, ctx) => res(ctx.status(403))));
+      server.use(rest.get('/ajax-api/3.0/mlflow/secrets/list', (req, res, ctx) => res(ctx.status(403))));
 
       await expect(GatewayApi.listSecrets()).rejects.toThrow();
     });
