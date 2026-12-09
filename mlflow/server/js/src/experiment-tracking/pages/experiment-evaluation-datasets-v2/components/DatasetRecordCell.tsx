@@ -96,10 +96,10 @@ type JsonColors = {
 /* eslint-disable @databricks/no-hardcoded-colors */
 const getJsonColors = (isDarkMode: boolean, textPrimary: string, textSecondary: string): JsonColors => ({
   key: isDarkMode ? '#5DFAFC' : '#39adb5',
-  string: isDarkMode ? '#ffffff' : textPrimary,
+  string: textPrimary,
   number: isDarkMode ? '#3AACE2' : '#f5871f',
-  boolean: isDarkMode ? '#ffffff' : textPrimary,
-  null: isDarkMode ? '#ffffff' : textPrimary,
+  boolean: textPrimary,
+  null: textPrimary,
   punctuation: textSecondary,
 });
 /* eslint-enable @databricks/no-hardcoded-colors */
