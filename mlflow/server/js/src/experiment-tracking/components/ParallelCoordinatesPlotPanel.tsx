@@ -167,7 +167,7 @@ const mapStateToProps = (state: any, ownProps: any) => {
   const { paramsByRunUuid } = state.entities;
   const diffParamKeys = getDiffParams(allParamKeys, runUuids, paramsByRunUuid);
   const colorByRunUuid = state.entities.colorByRunUuid || {};
-  const legendRuns: LegendRun[] = runUuids.map((runUuid: string) => ({
+  const legendRuns: LegendRun[] = (allRunUuids ?? []).map((runUuid: string) => ({
     runUuid,
     color: colorByRunUuid[runUuid] || getStableColorForRun(runUuid),
     startTime: getRunInfo(runUuid, state)?.startTime,
