@@ -796,8 +796,6 @@ def test_load_model_refuses_keras2_legacy_format_when_model_code_execution_disal
 @pytest.mark.parametrize(
     ("keras_module", "file_name", "is_zip"),
     [
-        (types.SimpleNamespace(__version__="2.15.0"), "model.keras", True),
-        (types.SimpleNamespace(), "model.keras", True),
         (types.SimpleNamespace(__version__="3.11.0"), "model.keras", True),
         (types.SimpleNamespace(__version__="3.11.3"), "model.h5", False),
     ],
@@ -816,19 +814,28 @@ def test_check_keras_model_loading_allows_safe_format_when_model_code_execution_
     mlflow.tensorflow._check_keras_model_loading_allowed(keras_module, str(model_path))
 
 
-@pytest.mark.parametrize("keras_version", ["3.0.0", "3.10.0"])
-def test_check_keras_model_loading_refuses_keras3_before_3_11_zip_when_code_execution_disallowed(
-    tmp_path, monkeypatch, keras_version
+@pytest.mark.parametrize(
+    "keras_module",
+    [
+        types.SimpleNamespace(__version__="2.15.0"),
+        types.SimpleNamespace(),
+        types.SimpleNamespace(__version__="3.0.0"),
+        types.SimpleNamespace(__version__="3.10.0"),
+    ],
+)
+def test_check_keras_model_loading_refuses_unsafe_zip_when_code_execution_disallowed(
+    tmp_path, monkeypatch, keras_module
 ):
+    # Keras 2 and version-less loaders (e.g. `tf_keras`, `tensorflow.python.keras`) do not reliably
+    # enforce `safe_mode` on a zipped `.keras` model, and Keras 3 before 3.11.0 has `safe_mode`
+    # bypasses, so the zipped `.keras` format is not trusted for any of them.
     model_path = tmp_path / "model.keras"
     with zipfile.ZipFile(model_path, "w") as zf:
         zf.writestr("config.json", "{}")
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
-    with pytest.raises(MlflowException, match="Keras 3 earlier than 3.11.0"):
-        mlflow.tensorflow._check_keras_model_loading_allowed(
-            types.SimpleNamespace(__version__=keras_version), str(model_path)
-        )
+    with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
+        mlflow.tensorflow._check_keras_model_loading_allowed(keras_module, str(model_path))
 
 
 @pytest.mark.parametrize(
@@ -847,7 +854,7 @@ def test_check_keras_model_loading_refuses_unsafe_format_when_model_code_executi
     model_path.write_bytes(b"not a zip")
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
-    with pytest.raises(MlflowException, match="re-save the model in the zipped `.keras` format"):
+    with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
         mlflow.tensorflow._check_keras_model_loading_allowed(keras_module, str(model_path))
 
 
