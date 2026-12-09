@@ -18,14 +18,15 @@ import posixpath
 import tempfile
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.types import Receive, Scope, Send
 
 from mlflow.exceptions import MlflowException
 from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
 )
-from mlflow.store.artifact.artifact_repo import ARTIFACT_STREAM_CHUNK_SIZE, StreamUploadMixin
+from mlflow.store.artifact.artifact_repo import StreamUploadMixin
 from mlflow.store.tracking.skill_registry.artifact_paths import is_skill_upload_namespace
 from mlflow.utils.mime_type_utils import _guess_mime_type
 from mlflow.utils.uri import validate_path_is_safe
@@ -33,6 +34,22 @@ from mlflow.utils.uri import validate_path_is_safe
 _logger = logging.getLogger(__name__)
 
 artifact_router = APIRouter()
+
+
+class _TempFileResponse(FileResponse):
+    """A ``FileResponse`` that removes its temporary directory once sending ends."""
+
+    def __init__(self, path: str, tmp_dir: tempfile.TemporaryDirectory, **kwargs):
+        super().__init__(path, **kwargs)
+        self._tmp_dir = tmp_dir
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # `finally` (not a background task) so the directory is also removed when the
+        # client disconnects mid-download.
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._tmp_dir.cleanup()
 
 
 def _is_serving_proxied_artifacts() -> bool:
@@ -114,23 +131,13 @@ async def download_artifact(artifact_path: str):
             tmp_dir.cleanup()
             raise
 
-        mime_type = _guess_mime_type(dst)
-        filename = os.path.basename(artifact_path)
-
-        def _stream_file():
-            """Sync generator — Starlette iterates it in a threadpool automatically."""
-            try:
-                with open(dst, "rb") as f:
-                    while chunk := f.read(ARTIFACT_STREAM_CHUNK_SIZE):
-                        yield chunk
-            finally:
-                tmp_dir.cleanup()
-
-        return StreamingResponse(
-            _stream_file(),
+        # FileResponse honors Range requests, matching the Flask handler.
+        return _TempFileResponse(
+            dst,
+            tmp_dir,
             headers={
-                "Content-Type": mime_type,
-                "Content-Disposition": _content_disposition(filename),
+                "Content-Type": _guess_mime_type(dst),
+                "Content-Disposition": _content_disposition(os.path.basename(artifact_path)),
                 "X-Content-Type-Options": "nosniff",
             },
         )

@@ -469,13 +469,20 @@ def test_find_fastapi_validator_handles_static_prefix(monkeypatch):
 
 
 @pytest.mark.parametrize("method", ["GET", "PUT"])
-def test_find_fastapi_validator_handles_prefixed_artifact_paths(monkeypatch, method):
-    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, "/mlflow")
-    artifact_path = "/api/2.0/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+# Prefixes that overlap the API paths must not break the unprefixed artifact routes.
+@pytest.mark.parametrize("static_prefix", ["/mlflow", "/api", "/ajax-api"])
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_find_fastapi_validator_handles_prefixed_artifact_paths(
+    monkeypatch, method, static_prefix, api_prefix
+):
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, static_prefix)
+    artifact_path = f"{api_prefix}/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
     qualname = "_get_fastapi_proxy_artifact_validator.<locals>.validator"
 
     assert _find_fastapi_validator(artifact_path, method).__qualname__ == qualname
-    assert _find_fastapi_validator(f"/mlflow{artifact_path}", method).__qualname__ == qualname
+    assert (
+        _find_fastapi_validator(f"{static_prefix}{artifact_path}", method).__qualname__ == qualname
+    )
 
 
 def test_proxy_artifact_mpu_path_detection():

@@ -3,6 +3,7 @@ from unittest import mock
 import pytest
 from fastapi import FastAPI
 from flask import Response as FlaskResponse
+from flask import request as flask_request
 from starlette.responses import Response as StarletteResponse
 from starlette.testclient import TestClient
 from werkzeug.datastructures import Authorization
@@ -202,3 +203,20 @@ def test_custom_auth_passes_request_context_correctly(mock_starlette_request):
 
     assert captured_path == "/api/2.0/mlflow-artifacts/artifacts/model.pkl"
     assert captured_method == "GET"
+
+
+@pytest.mark.parametrize("host", ["10.0.0.5", None])
+def test_custom_auth_bridge_passes_client_address(mock_starlette_request, host):
+    mock_starlette_request.client = mock.MagicMock(host=host) if host else None
+    remote_addrs = []
+
+    def fake_authenticate_request():
+        remote_addrs.append(flask_request.remote_addr)
+        return Authorization("basic", {"username": None})
+
+    with mock.patch(
+        "mlflow.server.auth.authenticate_request", side_effect=fake_authenticate_request
+    ):
+        _authenticate_custom_for_fastapi(mock_starlette_request)
+
+    assert remote_addrs == [host]

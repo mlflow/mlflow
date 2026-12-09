@@ -1,3 +1,4 @@
+import os
 from unittest import mock
 
 import pytest
@@ -73,6 +74,35 @@ def test_download_remote_path_returns_streaming_response(client, tmp_path):
     assert resp.content == test_data
     assert "attachment" in resp.headers["Content-Disposition"]
     mock_repo.download_artifacts.assert_called_once()
+
+
+def test_download_remote_path_honors_range_and_cleans_up(client):
+    download_dirs = []
+
+    def fake_download_artifacts(artifact_path, dst_path):
+        download_dirs.append(dst_path)
+        dst = os.path.join(dst_path, "model.pkl")
+        with open(dst, "wb") as f:
+            f.write(b"0123456789")
+        return dst
+
+    with mock.patch("mlflow.server.artifact_router._get_artifact_repo") as mock_get_repo:
+        mock_repo = mock.MagicMock()
+        mock_repo.get_local_path.return_value = None
+        mock_repo.download_artifacts.side_effect = fake_download_artifacts
+        mock_get_repo.return_value = mock_repo
+
+        resp = client.get(
+            "/api/2.0/mlflow-artifacts/artifacts/nested/model.pkl",
+            headers={"Range": "bytes=2-4"},
+        )
+
+    assert resp.status_code == 206
+    assert resp.content == b"234"
+    assert resp.headers["Content-Range"] == "bytes 2-4/10"
+    assert "attachment" in resp.headers["Content-Disposition"]
+    assert len(download_dirs) == 1
+    assert not os.path.exists(download_dirs[0])
 
 
 def test_download_ajax_prefix_also_works(client, tmp_path):

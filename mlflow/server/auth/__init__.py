@@ -8913,6 +8913,7 @@ def _authenticate_custom_for_fastapi(
         method=request.method,
         headers=headers,
         query_string=request.url.query or "",
+        environ_overrides={"REMOTE_ADDR": request.client.host} if request.client else None,
     ):
         authorization = authenticate_request()
         if isinstance(authorization, Response):
@@ -9779,7 +9780,10 @@ def _find_fastapi_validator(
         return _get_assistant_validator(unprefixed, method)
 
     # `artifact_router` serves both the prefixed and the unprefixed paths under
-    # `--static-prefix`; `unprefixed` equals `path` for the latter.
+    # `--static-prefix`. Match the raw path first so an unprefixed request still
+    # resolves when the prefix overlaps the API path (e.g. `--static-prefix /api`).
+    if _is_native_fastapi_proxy_artifact_path(path, method):
+        return _get_fastapi_proxy_artifact_validator(path, method)
     if _is_native_fastapi_proxy_artifact_path(unprefixed, method):
         return _get_fastapi_proxy_artifact_validator(unprefixed, method)
 
