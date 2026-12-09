@@ -376,6 +376,19 @@ def test_fastapi_health_exempt_from_host_validation_with_static_prefix(
         ("fc00:evil.com", False),
         ("fd00:evil.com:5000", False),
         ("fc00::1%evil.com", False),
+        ("mlflow-mlflow.mlflow.svc.cluster.local", True),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:5000", True),
+        ("MLFLOW.DEFAULT.SVC.CLUSTER.LOCAL:443", True),
+        ("a.b.svc.cluster.local", True),
+        ("svc.cluster.local", False),
+        ("mlflow.svc.cluster.local", False),
+        ("mlflow.ns.svc.cluster.local:evil.com", False),
+        ("mlflow.ns.svc.cluster.local:", False),
+        ("mlflow.ns.svc.cluster.local.evil.com", False),
+        ("mlflow.ns.svc.cluster.local.", False),
+        ("-mlflow.ns.svc.cluster.local", False),
+        ("mlflow.-ns.svc.cluster.local", False),
+        ("pod.mlflow.ns.svc.cluster.local", False),
     ],
 )
 def test_host_validation(hostname, expected_valid):
@@ -424,6 +437,8 @@ def test_host_validation_ip_shaped_patterns(pattern, host_header, expected_valid
         ("10.0.0.5:5000", 200),
         ("10.example.com:5000", 403),
         ("192.168.example.com", 403),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:5000", 200),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:evil.com", 403),
     ],
 )
 def test_flask_default_hosts_match_private_ranges_by_ip(test_app, host_header, expected_status):
@@ -440,6 +455,8 @@ def test_flask_default_hosts_match_private_ranges_by_ip(test_app, host_header, e
         ("10.example.com:5000", 403),
         ("192.168.example.com", 403),
         ("fc00:evil.com", 403),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:5000", 200),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:evil.com", 403),
     ],
 )
 def test_fastapi_default_hosts_match_private_ranges_by_ip(host_header, expected_status):

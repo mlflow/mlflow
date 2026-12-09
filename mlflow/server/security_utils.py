@@ -43,7 +43,17 @@ PRIVATE_172_RANGE_END = 32
 
 _PRIVATE_IPV6_PATTERNS = ("fc00:*", "fd00:*")
 
+_KUBERNETES_SVC_PATTERNS = ("*.svc.cluster.local", "*.svc.cluster.local:*")
+
 _IPV4_PREFIX_GLOB = re.compile(r"(?:[0-9]+\.)+\*(?:\.(?:[0-9]+|\*))*(?::[0-9*]+)?")
+
+# Kubernetes Service FQDN: <service>.<namespace>.svc.cluster.local with optional numeric port.
+# .local is RFC 6762 reserved and cannot be registered on public DNS.
+_KUBERNETES_SVC_HOST = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"\.svc\.cluster\.local(?::[0-9]{1,5})?$",
+    re.IGNORECASE,
+)
 
 # Regex patterns for localhost origins
 LOCALHOST_ORIGIN_PATTERNS = [
@@ -180,6 +190,8 @@ def _is_ipv6_host(host: str) -> bool:
 
 
 def _matches_host_pattern(host: str, pattern: str) -> bool:
+    if pattern in _KUBERNETES_SVC_PATTERNS:
+        return fnmatch.fnmatch(host.lower(), pattern) and bool(_KUBERNETES_SVC_HOST.fullmatch(host))
     if not fnmatch.fnmatch(host, pattern):
         return False
     # An IP-shaped pattern such as the default ``10.*`` or ``192.168.*:5000`` is meant to cover IP
@@ -218,4 +230,9 @@ def get_default_allowed_hosts() -> list[str]:
         else:
             wildcard_hosts.append(f"{host}:*")
 
-    return get_localhost_addresses() + wildcard_hosts + get_private_ip_patterns()
+    return (
+        get_localhost_addresses()
+        + wildcard_hosts
+        + get_private_ip_patterns()
+        + list(_KUBERNETES_SVC_PATTERNS)
+    )
