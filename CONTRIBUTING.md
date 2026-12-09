@@ -7,7 +7,7 @@ We welcome community contributions to MLflow. This page provides useful informat
 - [Governance](#governance)
 - [Core Members](#core-members)
 - [Contribution process](#contribution-process)
-  - [Why only maintainers and collaborators can file pull requests](#why-only-maintainers-and-collaborators-can-file-pull-requests)
+  - [Why only collaborators can file pull requests](#why-only-collaborators-can-file-pull-requests)
   - [Bug reports](#bug-reports)
   - [Feature requests](#feature-requests)
 - [Contribution guidelines](#contribution-guidelines)
@@ -78,16 +78,15 @@ build and fix. Details about each issue type and the issue lifecycle are in
 the [MLflow Issue
 Policy](https://github.com/mlflow/mlflow/blob/master/ISSUE_POLICY.md).
 
-**Only maintainers and collaborators can file pull requests.** To implement a
-feature yourself, have its issue assigned to you, which makes you a
-collaborator.
+**Only collaborators can file pull requests.** Collaborators are maintainers,
+plus contributors with a feature request assigned to them.
 
-|                 | File an issue | File a pull request                |
-| --------------- | ------------- | ---------------------------------- |
-| Bug report      | ✅            | Maintainers and collaborators only |
-| Feature request | ✅            | ✅ (once assigned to you)          |
+|                 | File an issue | File a pull request       |
+| --------------- | ------------- | ------------------------- |
+| Bug report      | ✅            | MLflow team               |
+| Feature request | ✅            | ✅ (once assigned to you) |
 
-### Why only maintainers and collaborators can file pull requests
+### Why only collaborators can file pull requests
 
 With coding agents, implementing a fix is quick. Understanding the problem,
 reproducing it, and choosing the right solution are the hard parts, and
