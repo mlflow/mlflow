@@ -55,6 +55,11 @@ server:
     # Number of gunicorn worker processes.
     workers: 4
 
+    # Comma-separated list of allowed Host headers. Setting this replaces MLflow's
+    # default list (localhost, private IPs, *.svc.cluster.local), so include in-cluster
+    # Service names or pod IP patterns if garbage collection or metrics scraping is enabled.
+    # allowed_hosts: "mlflow.example.com,mlflow-mlflow.mlflow.svc.cluster.local:*,10.*"
+
   # flag_options: bare flags rendered as --flag (no value).
   # Each item is a CLI flag name (hyphens or underscores both accepted).
   # Example: [serve_artifacts, no_serve_artifacts]
