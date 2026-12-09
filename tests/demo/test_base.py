@@ -1,5 +1,6 @@
 import pytest
 
+import mlflow
 from mlflow.demo.base import (
     DEMO_EXPERIMENT_NAME,
     DEMO_PROMPT_PREFIX,
@@ -105,6 +106,21 @@ def test_is_generated_true_when_data_and_version_match(stub_generator):
     stub_generator.stored_version_value = 1
     stub_generator.version = 1
     assert stub_generator.is_generated() is True
+
+
+def test_is_generated_with_legacy_version_tag(another_stub_generator, monkeypatch):
+    generator = another_stub_generator
+    monkeypatch.setattr(generator, "_data_exists", lambda: True)
+    mlflow.create_experiment(
+        DEMO_EXPERIMENT_NAME,
+        tags={"mlflow.demo.version.DemoFeature.EVALUATION": str(generator.version)},
+    )
+    assert generator.is_generated()
+
+    generator.version += 1
+    assert not generator.is_generated()
+    generator.store_version()
+    assert generator.is_generated()
 
 
 def test_is_generated_false_when_version_mismatch(stub_generator):

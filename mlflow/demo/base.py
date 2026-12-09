@@ -119,6 +119,11 @@ class BaseDemoGenerator(ABC):
             if experiment is None:
                 return None
             version_tag = experiment.tags.get(f"mlflow.demo.version.{self.name}")
+            if version_tag is None and isinstance(self.name, DemoFeature):
+                # Before StrEnum, Python 3.11+ formatted the suffix as e.g. DemoFeature.TRACES.
+                version_tag = experiment.tags.get(
+                    f"mlflow.demo.version.DemoFeature.{self.name.name}"
+                )
             return int(version_tag) if version_tag else None
         except Exception:
             _logger.debug("Failed to get stored version for %s", self.name, exc_info=True)
