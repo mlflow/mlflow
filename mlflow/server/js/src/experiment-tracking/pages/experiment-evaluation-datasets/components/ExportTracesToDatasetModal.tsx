@@ -1,5 +1,6 @@
 import { Modal, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
+import type { IntlShape } from 'react-intl';
 import { useCallback, useState } from 'react';
 import { getModelTraceId } from '@databricks/web-shared/model-trace-explorer';
 import type { ModelTrace } from '@databricks/web-shared/model-trace-explorer';
@@ -8,8 +9,82 @@ import { extractDatasetInfoFromTraces } from '../utils/datasetUtils';
 import { useUpsertDatasetRecordsMutation } from '../hooks/useUpsertDatasetRecordsMutation';
 import { useFetchTraces } from '../hooks/useFetchTraces';
 import Utils from '@mlflow/mlflow/src/common/utils/Utils';
+import { Link } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
+import Routes from '@mlflow/mlflow/src/experiment-tracking/routes';
 import { EMPTY_EVALUATION_DATASET_PICKER_STATE, EvaluationDatasetPicker } from './EvaluationDatasetPicker';
 import type { EvaluationDatasetPickerState } from './EvaluationDatasetPicker';
+import type { EvaluationDataset } from '../types';
+
+// Long enough to reach the links; the playground's add-to-dataset toast uses the same.
+const ADDED_TO_DATASETS_NOTIFICATION_DURATION_SECONDS = 10;
+
+// Some callers, like the Gateway usage page, live outside the experiment, so the toast links to each dataset.
+const displayAddedToDatasetsNotification = ({
+  intl,
+  experimentId,
+  datasets,
+  traceCount,
+  skippedTraceCount,
+  updatedExistingRecords,
+}: {
+  intl: IntlShape;
+  experimentId: string;
+  datasets: EvaluationDataset[];
+  traceCount: number;
+  skippedTraceCount: number;
+  updatedExistingRecords: boolean;
+}) => {
+  const datasetLinks = intl.formatList(
+    datasets.map((dataset) => (
+      <Link
+        key={dataset.dataset_id}
+        componentId="mlflow.export-traces-to-dataset-modal.success-toast.dataset-link"
+        to={Routes.getExperimentPageDatasetDetailRoute(experimentId, dataset.dataset_id)}
+      >
+        {dataset.name}
+      </Link>
+    )),
+    { type: 'conjunction' },
+  );
+  // The upsert matches records on their inputs, so re-adding a trace updates its record rather than adding one.
+  const message = updatedExistingRecords
+    ? intl.formatMessage(
+        {
+          defaultMessage:
+            'Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.',
+          description:
+            'Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links',
+        },
+        { traceCount, datasets: datasetLinks },
+      )
+    : intl.formatMessage(
+        {
+          defaultMessage: 'Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.',
+          description: 'Success toast after adding traces to evaluation datasets; datasets is a list of dataset links',
+        },
+        { traceCount, datasets: datasetLinks },
+      );
+  const skippedTracesMessage =
+    skippedTraceCount > 0
+      ? intl.formatMessage(
+          {
+            defaultMessage:
+              'Skipped {skippedTraceCount, plural, one {# incomplete or unavailable trace} other {# incomplete or unavailable traces}}.',
+            description:
+              'Appended to the add-to-evaluation-datasets success toast when some selected traces produced no dataset record',
+          },
+          { skippedTraceCount },
+        )
+      : null;
+
+  Utils.displayGlobalInfoNotification(
+    <span>
+      {message}
+      {skippedTracesMessage && ` ${skippedTracesMessage}`}
+    </span>,
+    ADDED_TO_DATASETS_NOTIFICATION_DURATION_SECONDS,
+  );
+};
 
 export const ExportTracesToDatasetModal = ({
   experimentId,
@@ -52,6 +127,16 @@ export const ExportTracesToDatasetModal = ({
       // includes current assessments.
       const { data: freshTraces } = await refetchTraces({ throwOnError: true });
       const datasetRowsToExport = extractDatasetInfoFromTraces(compact(freshTraces));
+      // Traces that could not be fetched, or that have no root span, produce no rows.
+      if (datasetRowsToExport.length === 0) {
+        Utils.displayGlobalErrorNotification(
+          intl.formatMessage({
+            defaultMessage: 'None of the selected traces could be added because they are incomplete or unavailable.',
+            description: 'Error toast when none of the selected traces can be turned into evaluation dataset records',
+          }),
+        );
+        return;
+      }
       const results = await Promise.allSettled(
         selectedDatasets.map((dataset) =>
           upsertDatasetRecordsMutationAsync({
@@ -68,6 +153,16 @@ export const ExportTracesToDatasetModal = ({
         throw new Error('Failed to add traces to datasets.');
       }
       setVisible(false);
+      displayAddedToDatasetsNotification({
+        intl,
+        experimentId,
+        datasets: selectedDatasets,
+        traceCount: datasetRowsToExport.length,
+        skippedTraceCount: selectedTraceInfos.length - datasetRowsToExport.length,
+        updatedExistingRecords: results.some(
+          (result) => result.status === 'fulfilled' && Boolean(result.value.updated_count),
+        ),
+      });
     } catch {
       Utils.displayGlobalErrorNotification(
         intl.formatMessage({
@@ -78,7 +173,16 @@ export const ExportTracesToDatasetModal = ({
     } finally {
       setIsExporting(false);
     }
-  }, [selectedDatasets, upsertDatasetRecordsMutationAsync, invalidateAfterUpsert, refetchTraces, intl, setVisible]);
+  }, [
+    experimentId,
+    selectedTraceInfos.length,
+    selectedDatasets,
+    upsertDatasetRecordsMutationAsync,
+    invalidateAfterUpsert,
+    refetchTraces,
+    intl,
+    setVisible,
+  ]);
 
   return (
     <Modal
