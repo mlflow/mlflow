@@ -2,6 +2,7 @@ import re
 from copy import deepcopy
 
 import pytest
+from sqlalchemy import event
 
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.skill_source import GitSource, MlflowSource, OCISource, ZipSource
@@ -326,6 +327,33 @@ def test_skill_resolution_freezes_alias_and_active_latest(store):
         assert pinned.skills == ("skills:/review/2",)
         assert aliased.skills == ("skills:/review/3",)
         assert _prepare(store, session, skills=["skills:/review"]).skills == ("skills:/review/5",)
+
+
+def test_skill_parents_lock_in_cascade_order_and_pins_keep_request_order(store):
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _skill(session, organization="tools", name="format")
+        _skill(session, organization="acme", name="review")
+        _skill(session, organization="acme", name="lint")
+        locked = []
+
+        @event.listens_for(session, "after_bulk_update")
+        def record_skill_lock(update):
+            if update.mapper.class_ is SqlSkill:
+                skill = update.query.one()
+                locked.append((skill.organization, skill.name))
+
+        result = _prepare(
+            store,
+            session,
+            skills=["skills:/@tools/format", "skills:/@acme/review", "skills:/@acme/lint"],
+        )
+
+    assert locked == [("acme", "lint"), ("acme", "review"), ("tools", "format")]
+    assert result.skills == (
+        "skills:/@tools/format/1",
+        "skills:/@acme/review/1",
+        "skills:/@acme/lint/1",
+    )
 
 
 @pytest.mark.parametrize("status", ["draft", "deprecated", "deleted"])

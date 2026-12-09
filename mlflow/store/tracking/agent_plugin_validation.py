@@ -252,39 +252,31 @@ def _query(store, session, model, workspace):
 def _resolve_skills(store, session, workspace, skills, source):
     if skills is not None and not isinstance(skills, list):
         raise _invalid("skills must be a list of Skill URI strings.")
-    pins = []
-    names = set()
+    members_by_name = {}
     for uri in skills or []:
         parsed = parse_skill_uri(uri)
-        if parsed.name in names:
+        if parsed.name in members_by_name:
             raise _invalid(
                 f"Duplicate Skill member name {parsed.name!r}, regardless of organization."
             )
-        names.add(parsed.name)
-        # Match Skill deletion's parent-first lock order. The no-op update is
-        # needed on SQL Server, where ``with_for_update`` does not render a
-        # locking clause, and also serializes writers on SQLite.
-        skill = (
-            _query(store, session, SqlSkill, workspace)
-            .filter(
-                SqlSkill.name == parsed.name,
-                SqlSkill.organization == parsed.organization,
-            )
-            .with_for_update()
-            .one_or_none()
+        members_by_name[parsed.name] = parsed
+
+    # Match cascade deletion's lock order, regardless of the submitted member order.
+    for parsed in sorted(members_by_name.values(), key=lambda m: (m.organization, m.name)):
+        parent = _query(store, session, SqlSkill, workspace).filter_by(
+            name=parsed.name, organization=parsed.organization
         )
-        if skill is None:
+        if parent.with_for_update().one_or_none() is None:
             raise _missing(f"Skill member {parsed.name!r} was not found.")
-        locked = (
-            _query(store, session, SqlSkill, workspace)
-            .filter(
-                SqlSkill.name == parsed.name,
-                SqlSkill.organization == parsed.organization,
-            )
-            .update({SqlSkill.last_updated_at: SqlSkill.last_updated_at}, synchronize_session=False)
+        # SQL Server and SQLite need a write to acquire the lock.
+        locked = parent.update(
+            {SqlSkill.last_updated_at: SqlSkill.last_updated_at}, synchronize_session=False
         )
         if locked != 1:
             raise _missing(f"Skill member {parsed.name!r} was not found.")
+
+    pins = []
+    for parsed in members_by_name.values():
         query = _query(store, session, SqlSkillVersion, workspace).filter(
             SqlSkillVersion.name == parsed.name,
             SqlSkillVersion.organization == parsed.organization,
