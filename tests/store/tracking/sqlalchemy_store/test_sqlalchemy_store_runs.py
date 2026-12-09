@@ -2545,6 +2545,7 @@ def test_create_run_holds_single_connection(store: SqlAlchemyStore):
     experiment_id = _create_experiments(store, "create_run_single_conn")
     active_connections = 0
     peak_connections = 0
+    session_calls = []
 
     def checkout(*_args):
         nonlocal active_connections, peak_connections
@@ -2555,20 +2556,30 @@ def test_create_run_holds_single_connection(store: SqlAlchemyStore):
         nonlocal active_connections
         active_connections -= 1
 
+    orig_session_maker = store.ManagedSessionMaker
+
+    @contextlib.contextmanager
+    def tracked_session_maker(*args, **kwargs):
+        session_calls.append((args, kwargs))
+        with orig_session_maker(*args, **kwargs) as session:
+            yield session
+
     sqlalchemy.event.listen(store.engine, "checkout", checkout)
     sqlalchemy.event.listen(store.engine, "checkin", checkin)
     try:
-        run = store.create_run(
-            experiment_id=experiment_id,
-            user_id="user",
-            start_time=get_current_time_millis(),
-            tags=[RunTag("k", "v")],
-            run_name="single-conn-run",
-        )
+        with mock.patch.object(store, "ManagedSessionMaker", tracked_session_maker):
+            run = store.create_run(
+                experiment_id=experiment_id,
+                user_id="user",
+                start_time=get_current_time_millis(),
+                tags=[RunTag("k", "v")],
+                run_name="single-conn-run",
+            )
     finally:
         sqlalchemy.event.remove(store.engine, "checkout", checkout)
         sqlalchemy.event.remove(store.engine, "checkin", checkin)
 
+    assert session_calls == [((), {"read_only": False})]
     assert active_connections == 0
     assert peak_connections == 1
     fetched = store.get_run(run.info.run_id)
