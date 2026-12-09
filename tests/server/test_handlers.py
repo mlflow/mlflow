@@ -150,6 +150,8 @@ from mlflow.protos.service_pb2 import (
     LinkPromptsToTrace,
     ListScorers,
     ListScorerVersions,
+    LogMetric,
+    LogParam,
     QueryTraceMetrics,
     RegisterScorer,
     SearchExperiments,
@@ -158,6 +160,7 @@ from mlflow.protos.service_pb2 import (
     SearchTraces,
     SearchTracesV3,
     SetExperimentTag,
+    SetTag,
     SetTraceTag,
     SetTraceTagV3,
     StartTrace,
@@ -165,6 +168,7 @@ from mlflow.protos.service_pb2 import (
     TraceLocation,
     TraceTag,
     UpdateGatewaySecret,
+    UpdateRun,
 )
 from mlflow.protos.service_pb2 import (
     FallbackStrategy as ProtoFallbackStrategy,
@@ -939,6 +943,30 @@ def test_get_request_message_accepts_a_single_json_name_spelling():
     msg = _get_request_message(UpdateGatewaySecret(), flask_request=request)
     assert msg.secret_id == "victim"
     assert dict(msg.auth_config) == {"api_base": "x"}
+
+
+@pytest.mark.parametrize(
+    ("request_message", "body"),
+    [
+        (SetTag(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (LogParam(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (
+            LogMetric(),
+            {"run_uuid": "a", "key": "k", "value": 1.0, "dataset_digest": "\ud800", "run_id": "b"},
+        ),
+        (UpdateRun(), {"run_uuid": "a", "run_name": "\ud800", "run_id": "b"}),
+    ],
+)
+def test_get_request_message_rejects_partially_parsed_messages(request_message, body):
+    request = mock.MagicMock()
+    request.method = "POST"
+    request.content_type = "application/json"
+    request.get_json = mock.MagicMock()
+    request.get_json.return_value = body
+    with pytest.raises(MlflowException, match="Invalid request") as exc:
+        _get_request_message(request_message, flask_request=request)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    request.get_json.assert_called_once_with(force=True, silent=True)
 
 
 def test_can_parse_post_json_with_content_type_params():
