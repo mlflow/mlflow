@@ -51,12 +51,12 @@ beforeEach(() => {
   runStartedAtMs = Date.now();
 });
 
-describe('useLatestIssueDetection, when job submission failed', () => {
+describe('useLatestIssueDetection, when a running run has no job ID', () => {
   test('a RUNNING run that never got a job ID stops counting as a detection in flight', async () => {
-    // Reported in review: the invoke endpoint creates the run and then tags it with the job
-    // ID. If submission fails in between, the run stays RUNNING with no job, and every
-    // surface derives "in flight" from the run alone -- so Detect was disabled forever with
-    // nothing to cancel, recoverable only by editing the database.
+    // Reported in review: a run can stay RUNNING with no job ID, when the ID couldn't be
+    // recorded on it or when the former invoke endpoint's submission failed. Every surface
+    // derives "in flight" from the run alone -- so Detect was disabled forever with nothing to
+    // cancel, recoverable only by editing the database.
     runTags = [];
     runStartedAtMs = Date.now() - 10 * 60 * 1000;
 
