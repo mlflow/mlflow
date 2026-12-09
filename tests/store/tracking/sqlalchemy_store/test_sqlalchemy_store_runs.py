@@ -56,6 +56,7 @@ from mlflow.store.tracking.dbmodels.models import (
 from mlflow.store.tracking.sqlalchemy_store import (
     _RUN_DELETE_CASCADE_MODELS,
     SqlAlchemyStore,
+    _supports_window_functions,
 )
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.utils import mlflow_tags
@@ -3403,8 +3404,8 @@ def test_get_metric_history_bulk_interval_python_fallback_is_bounded(store: SqlA
         )
 
     max_results = 100
-    with mock.patch.object(
-        SqlAlchemyStore, "_supports_window_functions", return_value=False
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store._supports_window_functions", return_value=False
     ) as supports:
         result = store.get_metric_history_bulk_interval(
             run_ids=[run_id],
@@ -3434,15 +3435,13 @@ def test_get_metric_history_bulk_interval_python_fallback_is_bounded(store: SqlA
         (MYSQL, None, False, True),
     ],
 )
-def test_supports_window_functions(
-    store: SqlAlchemyStore, db_type, server_version_info, is_mariadb, expected
-):
+def test_supports_window_functions(db_type, server_version_info, is_mariadb, expected):
     session = mock.Mock()
     dialect = session.get_bind.return_value.dialect
     dialect.server_version_info = server_version_info
     dialect._is_mariadb = is_mariadb
-    with mock.patch.object(store, "db_type", db_type):
-        assert store._supports_window_functions(session) is expected
+    dialect.name = db_type
+    assert _supports_window_functions(session) is expected
 
 
 def test_get_metric_history_bulk_interval_fewer_than_max_results_returns_all(

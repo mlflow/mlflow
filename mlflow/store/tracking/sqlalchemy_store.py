@@ -13,7 +13,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache, reduce
-from itertools import groupby
+from itertools import groupby, islice
 from pathlib import PurePath
 from typing import Any, Iterable, Literal, TypedDict, TypeVar
 from urllib.parse import urlparse
@@ -1992,19 +1992,6 @@ class SqlAlchemyStore(
                 )
         return metrics_with_run_ids
 
-    def _supports_window_functions(self, session) -> bool:
-        # NTILE / ROW_NUMBER are available on every backend MLflow targets except MySQL < 8.0 and
-        # MariaDB < 10.2, both of which MLflow still supports (e.g. MySQL 5.7).
-        if self.db_type != MYSQL:
-            return True
-        dialect = session.get_bind().dialect
-        version = getattr(dialect, "server_version_info", None)
-        if not version:
-            return True
-        if getattr(dialect, "_is_mariadb", False):
-            return version >= (10, 2)
-        return version >= (8, 0)
-
     def _sample_metric_history_single_run(
         self, session, run_id, metric_key, max_results, start_step, end_step
     ) -> list[MetricWithRunId]:
@@ -2017,7 +2004,7 @@ class SqlAlchemyStore(
         # sampling deterministic and preserve a NaN boundary point on ties.
         order_by = [SqlMetric.step, SqlMetric.timestamp, SqlMetric.value, SqlMetric.is_nan]
 
-        if self._supports_window_functions(session):
+        if _supports_window_functions(session):
             rows = self._sample_rows_with_window_functions(session, filters, order_by, max_results)
         else:
             rows = self._sample_rows_in_python(session, filters, order_by, max_results)
@@ -11195,6 +11182,16 @@ _MAX_LINKED_SKILLS = 20
 _MAX_LINKED_SKILLS_JSON_CHARS = 3800
 
 
+def _supports_window_functions(session: Session) -> bool:
+    # MySQL 5.7 and MariaDB before 10.2 do not support window functions.
+    dialect = session.get_bind().dialect
+    if dialect.name != MYSQL or not (version := getattr(dialect, "server_version_info", None)):
+        return True
+    if getattr(dialect, "_is_mariadb", False):
+        return version >= (10, 2)
+    return version >= (8, 0)
+
+
 def _get_linked_skill_tags(session: Session, trace_ids: list[str]) -> dict[str, dict[str, str]]:
     # Only inspect links for the caller's already-scoped page of traces. Count each
     # concrete identity once, even when many spans observed it in different roles.
@@ -11212,32 +11209,40 @@ def _get_linked_skill_tags(session: Session, trace_ids: list[str]) -> dict[str, 
         .subquery()
     )
     cols = versions.c
-    ranked = select(
-        versions,
-        func.count().over(partition_by=cols.trace_id).label("total"),
-        func
-        .row_number()
-        .over(
-            partition_by=cols.trace_id,
-            order_by=(
-                cols.skill_workspace,
-                cols.skill_organization,
-                cols.skill_name,
-                cols.skill_version,
-            ),
-        )
-        .label("position"),
-    ).subquery()
-    rows = session.execute(
-        select(ranked)
-        .where(ranked.c.position <= _MAX_LINKED_SKILLS)
-        .order_by(ranked.c.trace_id, ranked.c.position)
+    skill_order = (
+        cols.skill_workspace,
+        cols.skill_organization,
+        cols.skill_name,
+        cols.skill_version,
     )
+    use_window_functions = _supports_window_functions(session)
+    if use_window_functions:
+        ranked = select(
+            versions,
+            func.count().over(partition_by=cols.trace_id).label("total"),
+            func
+            .row_number()
+            .over(partition_by=cols.trace_id, order_by=skill_order)
+            .label("position"),
+        ).subquery()
+        query = (
+            select(ranked)
+            .where(ranked.c.position <= _MAX_LINKED_SKILLS)
+            .order_by(ranked.c.trace_id, ranked.c.position)
+        )
+    else:
+        # Stream the distinct identities so counting all versions uses bounded memory.
+        query = (
+            select(versions).order_by(cols.trace_id, *skill_order).execution_options(yield_per=1000)
+        )
+
     tags = {}
-    for (trace_id, total), skills in groupby(rows, key=lambda row: (row.trace_id, row.total)):
+    for trace_id, skills in groupby(session.execute(query), key=lambda row: row.trace_id):
+        prefix = list(islice(skills, _MAX_LINKED_SKILLS))
+        total = prefix[0].total if use_window_functions else len(prefix) + sum(1 for _ in skills)
         entries = []
         size = 1  # Opening bracket. Each entry also needs a comma or the closing bracket.
-        for skill in skills:
+        for skill in prefix:
             entry = json.dumps(
                 {
                     "workspace": skill.skill_workspace,

@@ -4382,6 +4382,26 @@ def test_upsert_span_skill_links_identity_and_trace_unchanged(store_and_trace_in
     assert len(_stored_skill_links(store, other.trace_id)) == 1
 
 
+@pytest.fixture(params=["default", "without-window-functions"])
+def skill_summary_backend(request):
+    if request.param == "default":
+        yield
+        return
+    with (
+        mock.patch.object(
+            sqlalchemy_store_module, "_supports_window_functions", return_value=False
+        ) as supports,
+        mock.patch.object(
+            sqlalchemy.sql.functions.FunctionElement,
+            "over",
+            side_effect=AssertionError("Window functions are unavailable"),
+        ),
+    ):
+        yield
+    supports.assert_called()
+
+
+@pytest.mark.usefixtures("skill_summary_backend")
 def test_linked_skills_across_trace_reads(store):
     experiment_id = store.create_experiment("linked-skills")
     activation = create_test_span("tr-linked", span_id=1)
@@ -4439,6 +4459,7 @@ def test_skill_summary_tags_cannot_be_supplied_via_trace_or_span(store):
         assert key not in store.get_trace_info(trace_id).tags
 
 
+@pytest.mark.usefixtures("skill_summary_backend")
 @pytest.mark.parametrize("long_names", [False, True], ids=["version-limit", "json-limit"])
 def test_linked_skill_tag_is_a_bounded_prefix_with_exact_total(store_and_trace_info, long_names):
     store, trace = store_and_trace_info
