@@ -7,6 +7,8 @@ We welcome community contributions to MLflow. This page provides useful informat
 - [Governance](#governance)
 - [Core Members](#core-members)
 - [Contribution process](#contribution-process)
+  - [Bug reports](#bug-reports)
+  - [Feature requests](#feature-requests)
 - [Contribution guidelines](#contribution-guidelines)
   - [Write designs for significant changes](#write-designs-for-significant-changes)
   - [Make changes backwards compatible](#make-changes-backwards-compatible)
@@ -75,22 +77,43 @@ documentation fixes, and installation issues. Details about each issue
 type and the issue lifecycle are discussed in the [MLflow Issue
 Policy](https://github.com/mlflow/mlflow/blob/master/ISSUE_POLICY.md).
 
-MLflow committers actively [triage](ISSUE_TRIAGE.rst) and respond to
-GitHub issues. In general, we recommend waiting for feedback from an
-MLflow committer or community member before proceeding to implement a
-feature or patch. This is particularly important for [significant
-changes](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#write-designs-for-significant-changes),
-and will typically be labeled during triage with `needs design`.
+Only maintainers and collaborators can file pull requests. Community
+contributors are added as collaborators when a feature request is assigned to
+them.
 
-After you have agreed upon an implementation strategy for your feature
-or patch with an MLflow committer, the next step is to introduce your
-changes (see [developing
-changes](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#developing-and-testing-mlflow))
-as a pull request against the MLflow Repository (we recommend pull
-requests be filed from a non-master branch on a repository fork) or as a
-standalone MLflow Plugin. MLflow committers actively review pull
-requests and are also happy to provide implementation guidance for
-Plugins.
+|                 | File an issue | File a pull request                |
+| --------------- | ------------- | ---------------------------------- |
+| Bug report      | ✅            | Maintainers and collaborators only |
+| Feature request | ✅            | ✅ (once assigned to you)          |
+
+### Bug reports
+
+Bug fixes are filed by the MLflow team. Coding agents now fix routine bugs
+quickly, so a clear bug report with a minimal reproduction is the most
+valuable contribution.
+
+1. File a bug report.
+2. An automated triage agent responds and files a pull request with the fix.
+3. An MLflow committer reviews and merges it, which closes the issue.
+
+### Feature requests
+
+You can file a pull request for a feature request once it is labeled `ready`
+and assigned to you.
+
+1. File a feature request.
+2. An automated triage agent responds. Trivial features follow the bug flow
+   above.
+3. Otherwise, a committer triages the request and labels it `ready` if it is
+   reasonable. [Significant changes](#write-designs-for-significant-changes)
+   are labeled `needs design` first.
+4. Comment on the issue to have it assigned to you. Unclaimed issues are
+   labeled `help wanted`.
+5. Once assigned, you are temporarily added as a repository collaborator,
+   which lets you file a pull request (see [developing
+   changes](#developing-and-testing-mlflow)).
+6. A committer reviews and merges it, which closes the issue and removes your
+   collaborator access.
 
 Once your pull request against the MLflow Repository has been merged,
 your corresponding changes will be automatically included in the next
