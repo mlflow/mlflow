@@ -797,13 +797,26 @@ class SqlAlchemyGatewayStoreMixin:
 
         Returns:
             Updated Endpoint entity.
+
+        Raises:
+            MlflowException: If the endpoint is not found (RESOURCE_DOES_NOT_EXIST), or if
+                ``name`` would rename an endpoint that already has logged traces
+                (RESOURCE_CONFLICT).
         """
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_endpoint = self._get_entity_or_raise(
                 session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
             )
 
-            if name is not None:
+            if name is not None and name != sql_endpoint.name:
+                # Logged traces record the endpoint name at request time, so renaming would
+                # leave existing traces showing a name that no longer matches the endpoint.
+                if self._gateway_endpoint_has_traces(session, endpoint_id):
+                    raise MlflowException(
+                        f"Cannot rename endpoint '{sql_endpoint.name}' because it has logged "
+                        "traces that reference its current name.",
+                        error_code=RESOURCE_CONFLICT,
+                    )
                 sql_endpoint.name = name
 
             # Handle usage_tracking update
@@ -898,6 +911,21 @@ class SqlAlchemyGatewayStoreMixin:
 
             self._invalidate_secret_cache()
             return sql_endpoint.to_mlflow_entity()
+
+    def _gateway_endpoint_has_traces(self, session, endpoint_id: str) -> bool:
+        # Match on the trace metadata rather than the endpoint's experiment: the experiment
+        # can be changed after traces were logged, but the endpoint ID on each trace cannot.
+        return (
+            self
+            ._trace_query(session)
+            .join(SqlTraceMetadata, SqlTraceMetadata.request_id == SqlTraceInfo.request_id)
+            .filter(
+                SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
+                SqlTraceMetadata.value == endpoint_id,
+            )
+            .first()
+            is not None
+        )
 
     @record_usage_event(GatewayDeleteEndpointEvent)
     def delete_gateway_endpoint(self, endpoint_id: str) -> None:

@@ -288,7 +288,8 @@ class GatewayStoreMixin:
 
         Args:
             endpoint_id: ID of the endpoint to update.
-            name: Optional new name for the endpoint.
+            name: Optional new name for the endpoint. Renaming is rejected once the
+                endpoint has logged traces, since those traces record the current name.
             updated_by: Username of the updater.
             routing_strategy: Optional new routing strategy for the endpoint.
             fallback_config: Optional fallback configuration (includes strategy and max_attempts).

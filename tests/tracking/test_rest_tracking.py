@@ -74,7 +74,7 @@ from mlflow.genai.datasets import (
     remove_dataset_from_experiments,
 )
 from mlflow.models import Model
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import RESOURCE_CONFLICT, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.server import handlers
 from mlflow.server.fastapi_app import app
 from mlflow.server.handlers import initialize_backend_stores
@@ -83,6 +83,7 @@ from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import (
     TRACE_SCHEMA_VERSION_KEY,
+    TraceMetadataKey,
     TraceMetricDimensionKey,
     TraceMetricKey,
 )
@@ -4699,6 +4700,74 @@ def test_update_endpoint(mlflow_client_with_secrets):
     assert updated.fallback_config.strategy == FallbackStrategy.SEQUENTIAL
     assert updated.fallback_config.max_attempts == 3
     assert len(updated.model_mappings) == 2
+
+
+def test_update_endpoint_rejects_rename_when_traces_exist(mlflow_client_with_secrets):
+    store = mlflow_client_with_secrets._tracking_client.store
+
+    secret = store.create_gateway_secret(
+        secret_name="rename-traced-key",
+        secret_value={"api_key": "sk-test-rename"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name="rename-traced-model-def",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="traced-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+    update_url = (
+        f"{mlflow_client_with_secrets.tracking_uri}/ajax-api/3.0/mlflow/gateway/endpoints/update"
+    )
+
+    # Renaming is still allowed while no traces reference the endpoint.
+    response = requests.post(
+        update_url, json={"endpoint_id": endpoint.endpoint_id, "name": "renamed-endpoint"}
+    )
+    assert response.status_code == 200
+    assert response.json()["endpoint"]["name"] == "renamed-endpoint"
+
+    store.start_trace(
+        TraceInfo(
+            trace_id="tr-rename-traced-endpoint",
+            trace_location=TraceLocation.from_experiment_id(endpoint.experiment_id),
+            request_time=1000,
+            execution_duration=10,
+            state=TraceState.OK,
+            trace_metadata={TraceMetadataKey.GATEWAY_ENDPOINT_ID: endpoint.endpoint_id},
+        )
+    )
+
+    response = requests.post(
+        update_url, json={"endpoint_id": endpoint.endpoint_id, "name": "another-name"}
+    )
+    assert response.status_code == 409
+    assert response.json()["error_code"] == ErrorCode.Name(RESOURCE_CONFLICT)
+    assert "Cannot rename endpoint 'renamed-endpoint'" in response.json()["message"]
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).name == "renamed-endpoint"
+
+    # Resubmitting the current name with other changes, as the UI edit form does, still works.
+    response = requests.post(
+        update_url,
+        json={
+            "endpoint_id": endpoint.endpoint_id,
+            "name": "renamed-endpoint",
+            "usage_tracking": False,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["endpoint"]["usage_tracking"] is False
 
 
 def test_list_endpoints(mlflow_client_with_secrets):
