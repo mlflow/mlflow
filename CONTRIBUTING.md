@@ -94,7 +94,7 @@ valuable contribution.
 
 1. File a bug report.
 2. An automated triage agent responds and files a pull request with the fix.
-3. An MLflow committer reviews and merges it, which closes the issue.
+3. An MLflow maintainer reviews and merges it, which closes the issue.
 
 ### Feature requests
 
@@ -104,7 +104,7 @@ and assigned to you.
 1. File a feature request.
 2. An automated triage agent responds. Trivial features follow the bug flow
    above.
-3. Otherwise, a committer triages the request and labels it `ready` if it is
+3. Otherwise, a maintainer triages the request and labels it `ready` if it is
    reasonable. [Significant changes](#write-designs-for-significant-changes)
    are labeled `needs design` first.
 4. Comment on the issue to have it assigned to you. Unclaimed issues are
@@ -112,7 +112,7 @@ and assigned to you.
 5. Once assigned, you are temporarily added as a repository collaborator,
    which lets you file a pull request (see [developing
    changes](#developing-and-testing-mlflow)).
-6. A committer reviews and merges it, which closes the issue and removes your
+6. A maintainer reviews and merges it, which closes the issue and removes your
    collaborator access.
 
 Once your pull request against the MLflow Repository has been merged,
