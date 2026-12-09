@@ -1225,9 +1225,11 @@ def otlp_client(skill_link_store, monkeypatch):
         yield client
 
 
-@pytest.mark.parametrize("producer", ["sdk", "plain-otel"])
+@pytest.mark.parametrize(
+    ("producer", "version"), [("sdk", 3), ("plain-otel", 3), ("plain-otel", "3")]
+)
 @pytest.mark.parametrize("encoding", ["protobuf", "json"])
-def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, encoding):
+def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, version, encoding):
     experiment_id = skill_link_store.create_experiment("otlp-skill-links")
     provider = TracerProvider()
     otel_span = provider.get_tracer("test").start_span("review")
@@ -1236,7 +1238,9 @@ def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, 
     request = ExportTraceServiceRequest()
     proto_spans = request.resource_spans.add().scope_spans.add().spans
     if producer == "sdk":
-        span.link_skill(name="code-review", version=3, workspace="shared", organization="acme")
+        span.link_skill(
+            name="code-review", version=version, workspace="shared", organization="acme"
+        )
         span.end()
         proto_spans.append(span.to_otel_proto(serialize_strings=True))
     else:
@@ -1248,7 +1252,7 @@ def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, 
             start_time_unix_nano=otel_span.start_time,
             end_time_unix_nano=otel_span.end_time,
         )
-        for key, value in _skill_attributes(organization="acme").items():
+        for key, value in _skill_attributes(organization="acme", version=version).items():
             attr = proto.attributes.add(key=key)
             _set_otel_proto_anyvalue(attr.value, value)
 
@@ -1285,7 +1289,7 @@ def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, 
 @pytest.mark.parametrize(
     "invalid_attributes",
     [
-        pytest.param({"version": "3"}, id="string-version"),
+        pytest.param({"version": "3.5"}, id="fractional-version"),
         pytest.param({"workspace": "sha\x00red"}, id="nul-workspace"),
         pytest.param({"organization": "ac\x00me"}, id="nul-organization"),
         pytest.param({"name": "code\x00review"}, id="nul-name"),
