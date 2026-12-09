@@ -293,6 +293,27 @@ def test_log_model_refuses_when_model_code_execution_is_disallowed(monkeypatch):
     mock_model_log.assert_not_called()
 
 
+def test_adding_libraries_is_allowed_in_databricks_managed_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=True
+        ) as mock_managed_environment,
+        mock.patch.object(Model, "log") as mock_model_log,
+        mock.patch(
+            "mlflow.models.wheeled_model._download_artifact_from_uri",
+            side_effect=RuntimeError("download started"),
+        ) as mock_download_artifact,
+    ):
+        WheeledModel.log_model("models:/test-model/1")
+        with pytest.raises(RuntimeError, match="download started"):
+            WheeledModel("models:/test-model/1").save_model(tmp_path / "model")
+
+    assert mock_managed_environment.call_count == 2
+    mock_model_log.assert_called_once()
+    mock_download_artifact.assert_called_once()
+
+
 def test_add_libraries_to_model_refusal_leaves_source_run_untouched(sklearn_knn_model, monkeypatch):
     model_name = f"wheels-test-{random_int()}"
     with mlflow.start_run() as run:
