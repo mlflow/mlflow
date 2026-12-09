@@ -174,6 +174,8 @@ MLFLOW_ASSISTANT_SANDBOX_CLI_IMAGE = _EnvironmentVariable(
 #: current generation just launched. Not intended to be set by users.
 _MLFLOW_SERVER_BOOT_ID = _EnvironmentVariable("_MLFLOW_SERVER_BOOT_ID", str, None)
 
+_MLFLOW_SERVER_FILE_STORE = _EnvironmentVariable("_MLFLOW_SERVER_FILE_STORE", str, None)
+
 #: Internal. Set by ``mlflow server --app-name basic-auth`` for its worker processes once the
 #: admin user has been bootstrapped in the CLI process, so each worker skips the redundant
 #: bootstrap and legacy-password checks (each one a PBKDF2 hash comparison against the primary
@@ -1773,6 +1775,10 @@ MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY = _EnvironmentVariable(
 #: Specifies the path to the YAML config file for MLflow server-owned trace archival.
 #: (default: ``None``)
 MLFLOW_TRACE_ARCHIVAL_CONFIG = _EnvironmentVariable("MLFLOW_TRACE_ARCHIVAL_CONFIG", str, None)
+
+#: Selects a server-side trace store by URI scheme through ``mlflow.trace_stores``.
+#: The implementation receives the full URI. When unset, defaults to the resolved tracking URI.
+MLFLOW_TRACE_STORE_URI = _EnvironmentVariable("MLFLOW_TRACE_STORE_URI", str, None)
 
 #: Enables opt-in SQL daily rollups for trace analytics. When ``true``, the query planner serves
 #: eligible daily aggregate requests from precomputed rollup tables, falling back to the raw path

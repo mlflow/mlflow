@@ -31,6 +31,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_TRACE_STORE_URI,
     MLFLOW_WORKSPACE,
 )
 from mlflow.exceptions import MlflowException
@@ -1052,16 +1053,15 @@ def initialize_periodic_tasks_tracking_store():
             "Periodic server tasks require MLFLOW_BACKEND_STORE_URI to be set."
         )
 
+    from mlflow.tracing.trace_rollup_service import validate_sql_trace_rollup_store
     from mlflow.tracking._tracking_service.utils import _get_store
 
     tracking_store = _get_store(
         store_uri=backend_store_uri,
         artifact_uri=os.environ.get("MLFLOW_DEFAULT_ARTIFACT_ROOT"),
+        trace_store_uri=MLFLOW_TRACE_STORE_URI.get(),
     )
-    if MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get() and getattr(tracking_store, "engine", None) is None:
-        raise MlflowException.invalid_parameter_value(
-            "SQL trace rollups require MLFLOW_BACKEND_STORE_URI to identify a SQL tracking store."
-        )
+    validate_sql_trace_rollup_store(tracking_store)
     return tracking_store
 
 
