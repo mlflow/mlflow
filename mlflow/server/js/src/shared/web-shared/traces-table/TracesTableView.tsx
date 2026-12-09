@@ -270,7 +270,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
   const isLoading = Boolean(props.isLoading);
   const isTableShown = !customEmptyState && (viewState === 'loading' || viewState === 'ready');
   const [tableIsLoading, setTableIsLoading] = useState(isLoading);
-  const committedTableRef = useRef<{ element: React.ReactElement; isShown: boolean }>(undefined);
+  const committedTableRef = useRef<{ element: React.ReactElement; isShown: boolean } | undefined>(undefined);
   const committedTable = committedTableRef.current;
   const keepsCommittedTable = Boolean(
     props.deferLoadingStart && isLoading && !tableIsLoading && isTableShown && committedTable?.isShown,
