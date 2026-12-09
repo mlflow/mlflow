@@ -756,6 +756,7 @@ const TracesV4PageContentBody = ({
     initialColumnSizing: columnSizing.columnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
     isLoading: controller.isResultsPending,
+    deferLoadingStart: true,
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
     onTraceSelected: handleTraceSelected,
