@@ -70,6 +70,7 @@ def mock_starlette_request():
     request = mock.MagicMock()
     request.url.path = "/api/2.0/mlflow-artifacts/artifacts/model.pkl"
     request.url.query = "run_id=abc123"
+    request.url.scheme = "http"
     request.method = "GET"
     request.headers = {"Authorization": "Bearer mytoken", "Host": "localhost"}
     return request
@@ -220,3 +221,20 @@ def test_custom_auth_bridge_passes_client_address(mock_starlette_request, host):
         _authenticate_custom_for_fastapi(mock_starlette_request)
 
     assert remote_addrs == [host]
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_custom_auth_bridge_passes_url_scheme(mock_starlette_request, scheme):
+    mock_starlette_request.url.scheme = scheme
+    observed = []
+
+    def fake_authenticate_request():
+        observed.append((flask_request.scheme, flask_request.is_secure))
+        return Authorization("basic", {"username": None})
+
+    with mock.patch(
+        "mlflow.server.auth.authenticate_request", side_effect=fake_authenticate_request
+    ):
+        _authenticate_custom_for_fastapi(mock_starlette_request)
+
+    assert observed == [(scheme, scheme == "https")]

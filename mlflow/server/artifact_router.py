@@ -17,8 +17,9 @@ import os
 import posixpath
 import tempfile
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from mlflow.exceptions import MlflowException
@@ -45,11 +46,12 @@ class _TempFileResponse(FileResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # `finally` (not a background task) so the directory is also removed when the
-        # client disconnects mid-download.
+        # client disconnects mid-download. The shield keeps cancellation from skipping it.
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self._tmp_dir.cleanup()
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._tmp_dir.cleanup)
 
 
 def _is_serving_proxied_artifacts() -> bool:
@@ -117,6 +119,7 @@ async def download_artifact(artifact_path: str):
                     "Content-Type": mime_type,
                     "Content-Disposition": _content_disposition(filename),
                     "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-cache",
                 },
             )
 
@@ -131,6 +134,13 @@ async def download_artifact(artifact_path: str):
             tmp_dir.cleanup()
             raise
 
+        if os.path.isdir(dst):
+            await asyncio.to_thread(tmp_dir.cleanup)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Artifact path refers to a directory, not a file: '{artifact_path}'",
+            )
+
         # FileResponse honors Range requests, matching the Flask handler.
         return _TempFileResponse(
             dst,
@@ -139,6 +149,7 @@ async def download_artifact(artifact_path: str):
                 "Content-Type": _guess_mime_type(dst),
                 "Content-Disposition": _content_disposition(os.path.basename(artifact_path)),
                 "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-cache",
             },
         )
     except HTTPException:
@@ -202,7 +213,8 @@ async def upload_artifact(artifact_path: str, request: Request):
                     artifact_repo.log_artifact, tmp_path, artifact_path=head or None
                 )
 
-        return Response(status_code=200)
+        # Match the Flask handler, which returns an empty `UploadArtifact.Response` as JSON.
+        return JSONResponse(content={})
     except MlflowException as e:
         return JSONResponse(
             status_code=e.get_http_status_code(),

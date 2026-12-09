@@ -8913,7 +8913,10 @@ def _authenticate_custom_for_fastapi(
         method=request.method,
         headers=headers,
         query_string=request.url.query or "",
-        environ_overrides={"REMOTE_ADDR": request.client.host} if request.client else None,
+        environ_overrides={
+            "wsgi.url_scheme": request.url.scheme,
+            **({"REMOTE_ADDR": request.client.host} if request.client else {}),
+        },
     ):
         authorization = authenticate_request()
         if isinstance(authorization, Response):
