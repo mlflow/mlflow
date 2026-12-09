@@ -2073,3 +2073,16 @@ def test_gateway_endpoint_resolution_propagates_database_errors(store: SqlAlchem
         resolve(store, experiment_id)
     mock_get.assert_called_once()
     assert e.value.error_code == "TEMPORARILY_UNAVAILABLE"
+
+
+def test_register_scorer_does_not_look_up_endpoint_after_commit(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("register_scorer_single_endpoint_lookup")
+    error = MlflowException("database unavailable", TEMPORARILY_UNAVAILABLE)
+    with mock.patch.object(
+        store, "get_gateway_endpoint", side_effect=[_mock_gateway_endpoint(), error]
+    ) as mock_get:
+        scorer_version = store.register_scorer(experiment_id, "judge", _gateway_model_scorer_json())
+
+    mock_get.assert_called_once_with(name="my-endpoint")
+    assert scorer_version.scorer_version == 1
+    assert _judge_model(scorer_version._serialized_scorer) == "gateway:/my-endpoint"

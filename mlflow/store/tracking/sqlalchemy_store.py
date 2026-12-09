@@ -3099,8 +3099,22 @@ class SqlAlchemyStore(
 
             entity = sql_scorer_version.to_mlflow_entity()
 
-        # Resolve gateway endpoint ID to name before returning
-        return self.resolve_endpoint_in_scorer(entity)
+        if endpoint_id is None:
+            return entity
+        # Reuse the endpoint fetched before the write. Looking it up again after the commit could
+        # fail and report an error for a version that is already registered, so a retry would
+        # create a duplicate version.
+        serialized_data = update_model_in_serialized_scorer(
+            serialized_data, build_gateway_model(endpoint.name)
+        )
+        return ScorerVersion(
+            experiment_id=entity.experiment_id,
+            scorer_id=entity.scorer_id,
+            scorer_version=entity.scorer_version,
+            scorer_name=entity.scorer_name,
+            serialized_scorer=json.dumps(serialized_data),
+            creation_time=entity.creation_time,
+        )
 
     @property
     def supports_scorer_list_scope(self) -> bool:
