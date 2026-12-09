@@ -2,8 +2,9 @@ name: Remove Experimental Decorators
 
 on:
   schedule:
-    # Run on the 1st day of every month at 00:00 UTC
-    - cron: "0 0 1 * *"
+    # Run on the 1st day of every month at 09:00 JST
+    - cron: "0 9 1 * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch: # Allow manual triggering
   pull_request:
     paths:

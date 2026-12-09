@@ -74,9 +74,10 @@ def write_step_outputs(**values: str) -> None:
 
 
 def collect(args: argparse.Namespace) -> int:
-    if re.match(r"/review\s+--", args.comment, re.ASCII):
+    comment = re.sub(r"<!--.*?-->", " ", args.comment, flags=re.DOTALL)
+    if re.match(r"/review\s+--", comment, re.ASCII):
         raise ValueError("Options are no longer supported; use plain /review.")
-    if not re.fullmatch(r"/review\s*", args.comment, re.ASCII):
+    if not re.fullmatch(r"/review\s*", comment, re.ASCII):
         sys.stdout.write("Not a /review command.\n")
         return 0
     context = json.loads(
@@ -109,7 +110,7 @@ def media_command(media_dir: Path) -> tuple[str | Path, ...]:
 
 
 def validate(args: argparse.Namespace) -> int:
-    # The diff stays on the verification runner, so the publisher skips the position check.
+    # The diff stays on the review runner, so the publisher skips the position check.
     diff_args = () if args.diff_path is None else ("--diff", args.diff_path)
     command(
         sys.executable,
@@ -138,8 +139,7 @@ def embed(args: argparse.Namespace) -> int:
             *media_command(args.media_dir),
             "--repository-id",
             os.environ["REPOSITORY_ID"],
-            # A failed upload must fail this step so the publisher posts the
-            # incomplete-verification notice instead of a review missing its evidence.
+            # A failed upload must stop publication of a review missing its evidence.
             "--strict",
             input=text,
         )
@@ -157,30 +157,23 @@ def publish(args: argparse.Namespace) -> int:
     if pr["state"] != "open":
         write_step_summary("PR closed; no review will be posted.")
         return 0
-    # Verification can run long enough for a new push to land, and a stale approval is
-    # not dismissed on push.
+    payload = json.loads(args.payload_path.read_text())
+    event = payload["event"]
+    notice = f"> [Review run]({args.run_url})."
     if pr["head"]["sha"] != args.head_sha:
-        write_step_summary("PR head changed during verification; run /review again.")
-        return 0
-    notice = f"> [Verification run]({args.run_url})."
-    # Without a payload, verification did not produce a publishable review.
-    if args.payload_path is not None:
-        payload = json.loads(args.payload_path.read_text())
-        review = {
-            "commit_id": args.head_sha,
-            "event": payload["event"],
-            "body": f"{notice}\n\n{payload['body']}",
-            "comments": payload["comments"],
-        }
-    else:
-        review = {
-            "commit_id": args.head_sha,
-            "event": "COMMENT",
-            "body": f"{notice}\n\nVerification did not complete. See the workflow run for details.",
-        }
-    fields = review.copy()
-    comments = fields.pop("comments", [])
-    sections = ["## Review", summary_block(**fields), "## Comments"]
+        # Publish the review without approving commits the reviewer hasn't seen.
+        event = "COMMENT"
+        notice += (
+            f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
+            " started. Run `/review` again to cover the latest changes."
+        )
+    review = {
+        "commit_id": args.head_sha,
+        "event": event,
+        "body": f"{notice}\n\n{payload['body']}",
+    }
+    comments = payload["comments"]
+    sections = ["## Review", summary_block(**review), "## Comments"]
     sections.extend([summary_block(**comment) for comment in comments] or ["No inline comments."])
     write_step_summary("\n\n".join(sections) + "\n")
     if args.dry_run:
@@ -188,14 +181,15 @@ def publish(args: argparse.Namespace) -> int:
             "Dry run: no review or media was published. Local media paths are not GitHub links."
         )
     else:
-        sys.stdout.write(api(f"{endpoint}/reviews", data=review)["html_url"] + "\n")
+        posted = api(f"{endpoint}/reviews", data={**review, "comments": comments})
+        sys.stdout.write(posted["html_url"] + "\n")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify workflow commands")
+    parser = argparse.ArgumentParser(description="Review workflow commands")
     commands = parser.add_subparsers(dest="command", required=True)
-    collection = commands.add_parser("collect", help="Snapshot the PR for verification")
+    collection = commands.add_parser("collect", help="Snapshot the PR for review")
     collection.add_argument("--repo", required=True)
     collection.add_argument("--pr-number", required=True)
     collection.add_argument("--comment", required=True)
@@ -215,7 +209,7 @@ def main() -> int:
     publication.add_argument("--pr-number", required=True)
     publication.add_argument("--head-sha", required=True)
     publication.add_argument("--run-url", required=True)
-    publication.add_argument("--payload", dest="payload_path", type=Path)
+    publication.add_argument("--payload", dest="payload_path", type=Path, required=True)
     publication.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     publication.set_defaults(func=publish)
     args = parser.parse_args()
@@ -226,7 +220,7 @@ def main() -> int:
         sys.stderr.write((error.stdout or "") + (error.stderr or str(error)) + "\n")
         return 1
     except (RuntimeError, ValueError, KeyError, TypeError, OSError) as error:
-        sys.stderr.write(f"Verify failed: {error}\n")
+        sys.stderr.write(f"Review failed: {error}\n")
         return 1
 
 

@@ -30,6 +30,7 @@ from mlflow.genai.evaluation.harness import (
     AUTO_INITIAL_RPS,
     NoOpRateLimiter,
     _get_new_expectations,
+    _log_assessments,
     _run_predict,
     _run_score,
     _ScoreSubmitter,
@@ -434,6 +435,42 @@ def test_evaluate_passed_respects_scorer_pass_if(server_config):
     )
     assert not failing.passed
     assert "confidence" in failing.reason
+
+
+def test_evaluate_passed_respects_pass_if_for_named_feedback(server_config):
+    @scorer(pass_if=lambda v: v >= 0.8)
+    def quality_check(outputs):
+        return Feedback(name="answer_quality", value=0.9 if outputs == "good" else 0.5)
+
+    passing = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "good"}],
+        scorers=[quality_check],
+    )
+    assert passing.passed, passing.reason
+
+    failing = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "bad"}],
+        scorers=[quality_check],
+    )
+    assert not failing.passed
+    assert failing.reason == "answer_quality: value=0.5"
+
+
+def test_evaluate_passed_does_not_apply_pass_if_to_another_scorers_feedback(server_config):
+    @scorer(pass_if=lambda v: v != "unsafe")
+    def categorical(outputs):
+        return Feedback(name="safety", value="safe")
+
+    @scorer
+    def safety(outputs):
+        return Feedback(name="policy_check", value="no")
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "good"}],
+        scorers=[categorical, safety],
+    )
+    assert not result.passed
+    assert result.reason == "policy_check: value='no'"
 
 
 @pytest.mark.parametrize(
@@ -878,7 +915,7 @@ def test_evaluate_warns_with_store_error_when_tagged_trace_cannot_be_read(server
         "mlflow.tracing.client.TracingClient.get_trace",
         side_effect=MlflowException("The request result is too large to return."),
     ) as mock_get_trace:
-        mlflow.genai.evaluate(
+        result = mlflow.genai.evaluate(
             predict_fn=predict_fn,
             data=[{"inputs": {"question": "What is MLflow?"}}],
             scorers=[has_trace],
@@ -890,6 +927,7 @@ def test_evaluate_warns_with_store_error_when_tagged_trace_cannot_be_read(server
     assert f"Failed to read the trace from the tracking store (trace_id={trace_id})" in caplog.text
     assert "The request result is too large to return." in caplog.text
     assert "no trace tagged with" not in caplog.text
+    assert result.metrics == {"has_trace/mean": 0.0, "assessment_logging_error_count": 1}
 
 
 def test_evaluate_logs_store_error_when_predict_fn_also_fails(server_config, caplog):
@@ -2588,6 +2626,66 @@ def test_backpressure_limits_in_flight_items(monkeypatch):
     # The semaphore bounds in-flight items. Without backpressure all
     # num_items would pile up.
     assert observed_max == buffer
+
+
+def test_evaluate_logs_assessment_logging_error_count(caplog):
+    caplog.set_level(logging.WARNING, logger="mlflow.genai.evaluation.harness")
+
+    def fail_for_q0(*, trace, **kwargs):
+        if json.loads(trace.data.request) == {"q": "q0"}:
+            raise MlflowException("boom")
+        return _log_assessments(trace=trace, **kwargs)
+
+    data = [{"inputs": {"q": f"q{i}"}, "outputs": f"a{i}"} for i in range(3)]
+    with mock.patch(
+        "mlflow.genai.evaluation.harness._log_assessments", side_effect=fail_for_q0
+    ) as mock_log:
+        result = mlflow.genai.evaluate(data=data, scorers=[always_pass])
+
+    assert mock_log.call_count == 3
+    assert result.metrics == {"always_pass/mean": 1.0, "assessment_logging_error_count": 1}
+    assert mlflow.get_run(result.run_id).data.metrics["assessment_logging_error_count"] == 1
+    assert result.passed
+    assert "Assessments were not logged to MLflow for 1 of 3 rows" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "failing_call",
+    [
+        "mlflow.genai.evaluation.harness._log_assessments",
+        "mlflow.tracing.client.TracingClient.get_trace",
+    ],
+)
+def test_evaluate_does_not_count_predict_errors_as_assessment_logging_errors(failing_call):
+    def predict_fn(q):
+        if q == "boom":
+            raise ValueError("predict exploded")
+        return q
+
+    data = [
+        {"inputs": {"q": "hello"}},
+        {"inputs": {"q": "boom"}, "expectations": {"expected": "BOOM"}},
+    ]
+    with mock.patch(failing_call, side_effect=MlflowException("boom")) as mock_failing_call:
+        result = mlflow.genai.evaluate(data=data, scorers=[always_pass], predict_fn=predict_fn)
+
+    assert mock_failing_call.call_count == 2
+    assert result.metrics == {
+        "always_pass/mean": 1.0,
+        "predict_error_count": 1,
+        "assessment_logging_error_count": 1,
+    }
+
+
+def test_evaluate_counts_a_session_with_unlogged_scores_as_one_row():
+    traces = [_create_trace_with_session(q, s) for s in ["s1", "s2"] for q in ["q1", "q2"]]
+    with mock.patch(
+        "mlflow.genai.evaluation.harness._log_assessments", side_effect=MlflowException("boom")
+    ) as mock_log:
+        result = mlflow.genai.evaluate(data=traces, scorers=[WorkingSessionScorer()])
+
+    assert mock_log.call_count == 6
+    assert result.metrics["assessment_logging_error_count"] == 2
 
 
 def test_evaluate_skips_scorers_on_rows_where_predict_fn_raised():

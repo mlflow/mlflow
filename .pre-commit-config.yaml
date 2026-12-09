@@ -320,6 +320,6 @@ repos:
         name: skills
         entry: uv run --only-group lint dev/check_skills.py
         language: system
-        files: '(^|/)SKILL\.md$'
+        files: '(^|/)(SKILL\.md|agents/openai\.yaml)$'
         stages: [pre-commit]
-        require_serial: true
+        pass_filenames: false

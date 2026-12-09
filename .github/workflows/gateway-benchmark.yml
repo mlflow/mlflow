@@ -8,8 +8,9 @@ name: MLflow Gateway Benchmark
 
 on:
   schedule:
-    # Run daily at 06:00 UTC (off-peak; slow-tests runs at 13:00)
-    - cron: "0 6 * * *"
+    # Run daily at 15:00 JST (off-peak; slow-tests runs at 02:00)
+    - cron: "0 15 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
       requests:

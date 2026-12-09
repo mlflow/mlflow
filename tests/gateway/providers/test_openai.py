@@ -240,6 +240,12 @@ def chat_stream_response_incomplete():
     ]
 
 
+def chat_stream_response_without_space():
+    # The SSE spec makes the space after "data:" optional, and some OpenAI-compatible
+    # servers omit it.
+    return [chunk.replace(b"data: ", b"data:", 1) for chunk in chat_stream_response()]
+
+
 async def _run_test_chat_stream(resp, provider):
     mock_client = mock_http_client(MockAsyncStreamingResponse(resp))
 
@@ -323,7 +329,14 @@ async def _run_test_chat_stream(resp, provider):
         )
 
 
-@pytest.mark.parametrize("resp", [chat_stream_response(), chat_stream_response_incomplete()])
+@pytest.mark.parametrize(
+    "resp",
+    [
+        chat_stream_response(),
+        chat_stream_response_incomplete(),
+        chat_stream_response_without_space(),
+    ],
+)
 @pytest.mark.asyncio
 async def test_chat_stream(resp):
     config = chat_config()

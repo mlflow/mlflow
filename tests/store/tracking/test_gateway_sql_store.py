@@ -33,8 +33,8 @@ from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -529,7 +529,8 @@ def test_delete_gateway_model_definition_in_use_raises(store: SqlAlchemyStore):
 
     with pytest.raises(MlflowException, match="currently in use") as exc:
         store.delete_gateway_model_definition(model_def.model_definition_id)
-    assert exc.value.error_code == ErrorCode.Name(INVALID_STATE)
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_CONFLICT)
+    assert exc.value.get_http_status_code() == 409
 
 
 # =============================================================================
