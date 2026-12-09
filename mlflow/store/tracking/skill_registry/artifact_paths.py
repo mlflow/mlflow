@@ -35,6 +35,7 @@ from mlflow.utils.validation import (
     _validate_skill_artifact_path,
     _validate_skill_name,
 )
+from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACES_DIR_NAME
 
 MLFLOW_ARTIFACTS_URI_PREFIX = "mlflow-artifacts:/"
 SKILL_UPLOAD_ROOT = "skills"
@@ -138,7 +139,11 @@ def new_agent_plugin_upload_path(name: str, organization: str = "") -> str:
 
 
 def registry_upload_root(
-    source_type: str | None, source: str | None, subpath: str | None = None
+    source_type: str | None,
+    source: str | None,
+    subpath: str | None = None,
+    *,
+    workspace: str = DEFAULT_WORKSPACE_NAME,
 ) -> str | None:
     """Identify the upload containing the directory selected by a stored source and subpath."""
     if (
@@ -154,12 +159,21 @@ def registry_upload_root(
         prefix = None
     try:
         uri = urlsplit(source)
-        if uri.netloc or uri.query or uri.fragment:
+        if uri.netloc or uri.query:
             return None
-        path = uri.path
+        path = _decode(uri.path).strip("/")
+        parts = path.split("/") if path else []
+        # Named workspaces expose their upload tree through either spelling. The default
+        # workspace serves unprefixed uploads at the legacy root.
+        if (
+            workspace != DEFAULT_WORKSPACE_NAME
+            and len(parts) >= 2
+            and parts[0].lower() == WORKSPACES_DIR_NAME
+            and parts[1] == workspace
+        ):
+            parts = parts[2:]
         if prefix:
-            path = f"{path.rstrip('/')}/{prefix}"
-        parts = _decode(path).strip("/").split("/")
+            parts.extend(_decode(prefix).split("/"))
     except ValueError:
         return None
     if len(parts) < 3 or (root := parts.pop(0)) not in (

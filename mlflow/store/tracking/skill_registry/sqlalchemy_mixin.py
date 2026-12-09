@@ -1670,7 +1670,10 @@ class SqlAlchemySkillRegistryMixin:
                 for version in versions
                 if (
                     path := registry_upload_root(
-                        version.source_type, version.source, version.subpath
+                        version.source_type,
+                        version.source,
+                        version.subpath,
+                        workspace=parent.workspace,
                     )
                 )
             }

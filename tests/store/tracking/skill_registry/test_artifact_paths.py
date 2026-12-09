@@ -9,11 +9,20 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
     new_skill_upload_path,
     owned_skill_upload_path,
     parse_skill_upload_path,
+    registry_upload_root,
     to_artifact_uri,
     validate_referenced_mlflow_source,
 )
 
 _TOKEN = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    ("workspace", "prefix"), [("team-a", "workspaces/team-b"), ("default", "workspaces/default")]
+)
+def test_other_and_default_workspace_prefixes_do_not_alias_upload_roots(workspace, prefix):
+    source = to_artifact_uri(f"{prefix}/agent-plugins/tools/{_TOKEN}")
+    assert registry_upload_root("mlflow", source, workspace=workspace) is None
 
 
 @pytest.mark.parametrize(

@@ -48,7 +48,7 @@ def check_package_reference(
     source: str | None,
     subpath: str | None,
 ) -> None:
-    if path := registry_upload_root(source_type, source, subpath):
+    if path := registry_upload_root(source_type, source, subpath, workspace=workspace):
         upload = lock_upload(session, workspace, path)
         if upload is not None and upload.retired:
             raise MlflowException(f"Package upload '{path}' has been retired.", RESOURCE_CONFLICT)
@@ -59,17 +59,19 @@ def release_unreferenced_uploads(
 ) -> list[str]:
     if not uploads:
         return []
+    workspace = uploads[0].workspace
     unreferenced = {upload.path: upload for upload in uploads}
     # Inspect stored package URIs once for the batch, including soft-deleted versions.
     # Nested and percent-encoded URIs can refer to the same tree as the original upload.
     for model in (SqlAgentPluginVersion, SqlSkillVersion):
         sources = session.query(model.source, model.subpath).filter(
-            model.workspace == uploads[0].workspace,
+            model.workspace == workspace,
             model.source_type == "mlflow",
             model.source.startswith(MLFLOW_ARTIFACTS_URI_PREFIX),
         )
         for source, subpath in sources:
-            unreferenced.pop(registry_upload_root("mlflow", source, subpath), None)
+            path = registry_upload_root("mlflow", source, subpath, workspace=workspace)
+            unreferenced.pop(path, None)
             if not unreferenced:
                 return []
     # Reject future registrations racing with post-commit cleanup.
