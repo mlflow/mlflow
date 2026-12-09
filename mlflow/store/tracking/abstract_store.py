@@ -1,7 +1,6 @@
 import bisect
 import json
 from abc import abstractmethod
-from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any, Literal
 
 from mlflow.entities import (
@@ -69,28 +68,40 @@ class AbstractStore(
     This class defines the API interface for front ends to connect with various types of backends.
     """
 
-    def __init__(self, trace_store: AbstractTraceStore | None = None):
-        """
-        Initialize shared tracking-store state.
-
-        Args:
-            trace_store: Optional backend requiring explicit host support. The tracking-store
-                factory binds its context after the constructor finishes.
-        """
-        if trace_store is not None and not self.supports_trace_stores():
-            raise MlflowException.invalid_parameter_value(
-                "This tracking store does not support trace stores."
-            )
-        self._trace_stores = [trace_store] if trace_store is not None else []
+    def __init__(self):
+        self._trace_store: AbstractTraceStore | None = None
         self._async_logging_queue = AsyncLoggingQueue(logging_func=self.log_batch)
 
     @staticmethod
     def supports_trace_stores() -> bool:
         return False
 
-    def use_default_trace_store(self) -> AbstractContextManager[None]:
-        """Temporarily use native operations; supporting hosts must preserve context isolation."""
-        raise MlflowNotImplementedException()
+    def attach_trace_store(self, trace_store: AbstractTraceStore) -> None:
+        """Bind the plugin to this fully constructed host before routing operations to it."""
+        if not self.supports_trace_stores():
+            raise MlflowException.invalid_parameter_value(
+                "This tracking store does not support trace stores."
+            )
+        if self.supports_workspaces and not trace_store.supports_workspaces:
+            raise MlflowException.invalid_parameter_value(
+                f"Trace store {type(trace_store).__name__} does not support workspaces."
+            )
+        trace_store.set_tracking_store(self)
+        self._trace_store = trace_store
+
+    @property
+    def trace_store(self) -> AbstractTraceStore:
+        if self._trace_store is None:
+            raise MlflowNotImplementedException(
+                f"{type(self).__name__} has no attached trace store."
+            )
+        return self._trace_store
+
+    def validate_tracking_store(self, tracking_store: "AbstractStore") -> None:
+        raise MlflowException.invalid_parameter_value(
+            f"{type(self).__name__} cannot serve as a separate trace store for "
+            f"{type(tracking_store).__name__}."
+        )
 
     @property
     def supports_workspaces(self) -> bool:

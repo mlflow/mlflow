@@ -28,7 +28,6 @@ from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import SpanAttributeKey
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils import find_free_port
 from mlflow.utils.workspace_context import WorkspaceContext
 
@@ -176,7 +175,7 @@ def test_installed_trace_plugin_over_http_survives_server_restart(
         client.link_traces_to_run([trace_id], run.info.run_id)
 
     store_class = WorkspaceAwareSqlAlchemyStore if trace_workspace_mode else SqlAlchemyStore
-    native_store = _build_tracking_store(store_class, db_uri, tmp_path.as_uri())
+    native_store = store_class(db_uri, tmp_path.as_uri())
     try:
         with native_store.ManagedSessionMaker() as session:
             assert session.query(SqlTraceInfo).count() == 0

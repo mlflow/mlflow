@@ -41,7 +41,6 @@ from mlflow.store.tracking.file_store import FileStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore as WorkspaceSqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils.os import is_windows
 from mlflow.utils.process import ShellCommandException
 from mlflow.utils.rest_utils import augmented_raise_for_status
@@ -291,6 +290,17 @@ def test_server_trace_store_selection(monkeypatch, tmp_path, args, environment, 
     assert os.environ.get("MLFLOW_TRACE_STORE_URI") == environment
     initialize.assert_called_once()
     run_server.assert_called_once()
+
+
+@pytest.mark.parametrize("command", [server, gc])
+@pytest.mark.parametrize("value", ["", "  "])
+@pytest.mark.parametrize("from_env", [False, True])
+def test_trace_store_option_rejects_blank_uri(command, value, from_env):
+    args = [] if from_env else ["--trace-store-uri", value]
+    env = {"MLFLOW_TRACE_STORE_URI": value} if from_env else {}
+    result = CliRunner().invoke(command, args, env=env)
+    assert result.exit_code == 2
+    assert "Trace store URI cannot be blank" in result.output
 
 
 def test_server_trace_store_rejects_artifacts_only(monkeypatch):
@@ -949,7 +959,7 @@ def test_registry_store_uri_different_from_tracking_store(command):
 @pytest.fixture
 def sqlite_store(db_uri: str, tmp_path: Path) -> tuple[SqlAlchemyStore, str]:
     artifact_uri = (tmp_path / "artifacts").as_uri()
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, artifact_uri)
+    store = SqlAlchemyStore(db_uri, artifact_uri)
     return (store, db_uri)
 
 
@@ -1221,15 +1231,17 @@ def test_mlflow_gc_experiments(get_store_details, request):
 
 
 @pytest.mark.parametrize("workspace_mode", [False, True])
+@pytest.mark.parametrize("explicit", [False, True])
 def test_gc_constructs_host_with_backend_without_server_markers(
-    monkeypatch, db_uri, tmp_path, workspace_mode
+    monkeypatch, db_uri, tmp_path, workspace_mode, explicit
 ):
     monkeypatch.delenv("_MLFLOW_SERVER_BOOT_ID", raising=False)
     monkeypatch.delenv("_MLFLOW_SERVER_JOB_ID", raising=False)
-    monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", "test://host/traces")
+    uri = "test://host/traces"
+    monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", "unused://ignored" if explicit else uri)
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace_mode).lower())
     cls = WorkspaceAwareSqlAlchemyStore if workspace_mode else SqlAlchemyStore
-    store = _build_tracking_store(cls, db_uri, tmp_path.as_uri())
+    store = cls(db_uri, tmp_path.as_uri())
     backend = MemoryTraceStore()
     registry = TraceStoreRegistry()
     builder = mock.Mock(return_value=backend)
@@ -1251,7 +1263,8 @@ def test_gc_constructs_host_with_backend_without_server_markers(
             store.delete_experiment(exp_id)
             result = CliRunner().invoke(
                 gc,
-                ["--backend-store-uri", db_uri, "--experiment-ids", exp_id],
+                ["--backend-store-uri", db_uri, "--experiment-ids", exp_id]
+                + (["--trace-store-uri", uri] if explicit else []),
                 catch_exceptions=False,
             )
         assert result.exit_code == 0
@@ -1314,7 +1327,7 @@ def sqlite_store_with_s3_artifact_repository(
     db_path = tmp_path / "mlflow.db"
     db_uri = f"sqlite:///{db_path}"
     s3_uri = "s3://mlflow"
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, s3_uri)
+    store = SqlAlchemyStore(db_uri, s3_uri)
     return (store, db_uri, s3_uri)
 
 
@@ -1823,7 +1836,7 @@ def sqlite_store_with_jobs(
     db_uri: str, tmp_path: Path
 ) -> tuple[SqlAlchemyStore, SqlAlchemyJobStore, str]:
     artifact_uri = (tmp_path / "artifacts").as_uri()
-    tracking_store = _build_tracking_store(SqlAlchemyStore, db_uri, artifact_uri)
+    tracking_store = SqlAlchemyStore(db_uri, artifact_uri)
     job_store = SqlAlchemyJobStore(db_uri)
     return (tracking_store, job_store, db_uri)
 

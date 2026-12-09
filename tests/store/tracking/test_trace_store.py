@@ -18,45 +18,56 @@ from mlflow.store.tracing.sqlalchemy_workspace_store import (
     WorkspaceAwareSqlAlchemyTraceStore,
 )
 from mlflow.store.tracking.abstract_store import AbstractStore
-from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.file_store import FileStore
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import TrackingStoreRegistry, _build_tracking_store
+from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.tracking._tracking_service.registry import TrackingStoreRegistry
 from mlflow.tracking._tracking_service.utils import _get_sqlalchemy_store
 
 
-def test_direct_sql_constructor_leaves_trace_binding_to_factory(db_uri, tmp_path):
+def test_direct_sql_constructor_supports_native_tracing(monkeypatch, db_uri, tmp_path):
+    registry = TraceStoreRegistry()
+    builder = mock.Mock(return_value=AbstractTraceStore())
+    registry.register("sqlite", builder)
+    monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", registry)
     store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     try:
-        assert not hasattr(store.trace_store, "_tracking_store")
+        experiment_id = store.create_experiment("direct")
+        assert store.search_traces([experiment_id]) == ([], None)
+        builder.assert_not_called()
     finally:
         store._dispose_engine()
 
 
-def test_factory_binds_after_subclass_constructor_finishes(db_uri, tmp_path):
+def test_factory_binds_after_subclass_constructor_finishes(monkeypatch, db_uri, tmp_path):
+    events = []
+
     class CustomSqlStore(SqlAlchemyStore):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            assert not hasattr(self.trace_store, "_tracking_store")
-            assert not hasattr(self._default_trace_store, "_tracking_store")
-            self.ready = True
+        def __init__(self, store_uri, artifact_uri):
+            super().__init__(store_uri, artifact_uri)
+            assert isinstance(self.trace_store, SqlAlchemyTraceStore)
+            events.append("host ready")
 
     class CustomTraceStore(AbstractTraceStore):
-        def set_tracking_store(self, tracking_store):
-            assert tracking_store.ready
-            super().set_tracking_store(tracking_store)
+        def validate_tracking_store(self, tracking_store):
+            assert isinstance(tracking_store.trace_store, SqlAlchemyTraceStore)
+            events.append("validated")
 
-    trace_store = CustomTraceStore()
-    with mock.patch.object(
-        trace_store, "set_tracking_store", wraps=trace_store.set_tracking_store
-    ) as bind:
-        store = _build_tracking_store(
-            CustomSqlStore, db_uri, tmp_path.as_uri(), trace_store=trace_store
-        )
+    def build_plugin(uri):
+        events.append("plugin created")
+        return CustomTraceStore()
+
+    trace_registry = TraceStoreRegistry()
+    trace_registry.register("test", build_plugin)
+    monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", trace_registry)
+    registry = TrackingStoreRegistry()
+    registry.register("sqlite", CustomSqlStore)
+    store = registry.get_store(db_uri, tmp_path.as_uri(), trace_store_uri="test://data")
     try:
-        bind.assert_called_once_with(store)
-        assert store._default_trace_store._tracking_store is store
+        assert events == ["host ready", "plugin created", "validated"]
+        assert isinstance(store.trace_store, CustomTraceStore)
+        assert store.trace_store._tracking_store is store
     finally:
         store._dispose_engine()
 
@@ -94,9 +105,10 @@ def test_registry_binds_default_once_and_does_not_cache_failed_binding(
 
 def test_factory_binds_non_sql_tracking_plugin_after_construction(monkeypatch):
     class CustomStore(RestStore):
-        def __init__(self, store_uri, artifact_uri, trace_store):
-            AbstractStore.__init__(self, trace_store=trace_store)
-            self.ready = True
+        supports_workspaces = False
+
+        def __init__(self, store_uri, artifact_uri):
+            AbstractStore.__init__(self)
 
         @staticmethod
         def supports_trace_stores():
@@ -113,7 +125,7 @@ def test_factory_binds_non_sql_tracking_plugin_after_construction(monkeypatch):
         trace_store, "set_tracking_store", wraps=trace_store.set_tracking_store
     ) as bind:
         store = registry.get_store("custom://tracking", trace_store_uri="traces://data")
-    assert store.ready
+    assert store.trace_store is trace_store
     assert trace_store._tracking_store is store
     bind.assert_called_once_with(store)
     trace_builder.assert_called_once_with("traces://data")
@@ -125,9 +137,7 @@ def test_factory_binds_non_sql_tracking_plugin_after_construction(monkeypatch):
         ("test://explicit", "test://environment", "sqlite:///tracking.db", "test://explicit"),
         (None, "test://environment", "sqlite:///tracking.db", "test://environment"),
         (None, None, "sqlite:///tracking.db", "sqlite:///tracking.db"),
-        (None, "", "https://tracking.example.com", "https://tracking.example.com"),
         (None, None, "file:///tracking", "file:///tracking"),
-        ("", "test://environment", "sqlite:///tracking.db", ""),
     ],
 )
 def test_trace_store_uri_resolution_matches_workspace_precedence(
@@ -169,26 +179,38 @@ def test_registry_constructs_builtin_sql_trace_stores_by_uri(
     assert not hasattr(store, "_tracking_store")
 
 
-@pytest.mark.parametrize(
-    ("tracking_uri", "expected_class"),
-    [
-        ("https://tracking.example.com", RestStore),
-        ("http://tracking.example.com", RestStore),
-        ("databricks", DatabricksTracingRestStore),
-        ("databricks://profile", DatabricksTracingRestStore),
-    ],
-)
-def test_registry_defaults_to_tracking_uri_for_native_clients(
-    monkeypatch, tracking_uri, expected_class
-):
-    monkeypatch.delenv("MLFLOW_TRACE_STORE_URI", raising=False)
-    assert type(get_trace_store(tracking_uri=tracking_uri)) is expected_class
+@pytest.mark.parametrize("uri", ["https://host", "http://host", "databricks", "file:///traces"])
+def test_registry_rejects_tracking_only_schemes(uri):
+    with pytest.raises(MlflowException, match="Unknown trace store scheme"):
+        get_trace_store(uri)
 
 
-def test_registry_defaults_to_file_tracking_uri(monkeypatch, tmp_path):
-    monkeypatch.delenv("MLFLOW_TRACE_STORE_URI", raising=False)
-    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
-    assert isinstance(get_trace_store(tracking_uri=tmp_path.as_uri()), FileStore)
+def test_tracking_store_as_trace_plugin_rejects_host_before_binding(monkeypatch, db_uri, tmp_path):
+    plugin = RestStore(lambda: None)
+    trace_registry = TraceStoreRegistry()
+    trace_registry.register("external", lambda uri: plugin)
+    monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", trace_registry)
+    registry = TrackingStoreRegistry()
+    registry.register("sqlite", _get_sqlalchemy_store)
+    with pytest.raises(
+        MlflowException,
+        match="RestStore cannot serve as a separate trace store for SqlAlchemyStore",
+    ):
+        registry.get_store(db_uri, tmp_path.as_uri(), trace_store_uri="external://host")
+    assert not hasattr(plugin, "_tracking_store")
+
+
+def test_attach_rejects_trace_store_without_workspace_support(db_uri, tmp_path):
+    store = WorkspaceAwareSqlAlchemyStore(db_uri, tmp_path.as_uri())
+    native = store.trace_store
+    plugin = AbstractTraceStore()
+    try:
+        with pytest.raises(MlflowException, match="AbstractTraceStore does not support workspaces"):
+            store.attach_trace_store(plugin)
+        assert store.trace_store is native
+        assert not hasattr(plugin, "_tracking_store")
+    finally:
+        store._dispose_engine()
 
 
 @pytest.mark.parametrize("supports_trace_stores", [False, True])
@@ -200,45 +222,62 @@ def test_sql_tracking_default_is_selected_by_registry(
     builder = mock.Mock(return_value=trace_store)
     registry.register("sqlite", builder)
     monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", registry)
+    tracking_registry = TrackingStoreRegistry()
+    tracking_registry.register("sqlite", _get_sqlalchemy_store)
     monkeypatch.setattr(
         SqlAlchemyStore, "supports_trace_stores", staticmethod(lambda: supports_trace_stores)
     )
     if not supports_trace_stores:
         with pytest.raises(MlflowException, match="does not support trace stores"):
-            _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
-        builder.assert_called_once_with(db_uri)
+            tracking_registry.get_store(db_uri, tmp_path.as_uri())
+        builder.assert_not_called()
         assert not hasattr(trace_store, "_tracking_store")
         return
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
+    store = tracking_registry.get_store(db_uri, tmp_path.as_uri())
     try:
         assert store.trace_store is trace_store
         assert trace_store._tracking_store is store
         builder.assert_called_once_with(db_uri)
-        with store.use_default_trace_store():
-            assert isinstance(store.trace_store, SqlAlchemyTraceStore)
-            assert store.trace_store._tracking_store is store
     finally:
         store._dispose_engine()
 
 
 def test_sql_trace_store_rejects_a_different_database(db_uri, tmp_path):
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    native = store.trace_store
     trace_store = SqlAlchemyTraceStore("sqlite:///other.db")
     try:
         with pytest.raises(MlflowException, match="same database URI"):
-            trace_store.set_tracking_store(store)
+            store.attach_trace_store(trace_store)
+        assert not hasattr(trace_store, "_tracking_store")
+        assert store.trace_store is native
+    finally:
+        store._dispose_engine()
+
+
+def test_native_sql_factory_rejects_non_sql_host():
+    with pytest.raises(MlflowException, match="requires a SQLAlchemy tracking store"):
+        SqlAlchemyTraceStore.from_tracking_store(RestStore(lambda: None))
+
+
+def test_sql_trace_store_rejects_mismatched_workspace_mode(db_uri, tmp_path):
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    trace_store = WorkspaceAwareSqlAlchemyTraceStore(db_uri)
+    try:
+        with pytest.raises(MlflowException, match="same workspace mode"):
+            store.attach_trace_store(trace_store)
         assert not hasattr(trace_store, "_tracking_store")
     finally:
         store._dispose_engine()
 
 
-def test_sql_trace_store_rejects_mismatched_workspace_mode(db_uri, tmp_path):
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
-    trace_store = WorkspaceAwareSqlAlchemyTraceStore(db_uri)
+def test_attached_native_trace_store_preserves_sql_count_ordering(db_uri, tmp_path):
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     try:
-        with pytest.raises(MlflowException, match="same workspace mode"):
-            trace_store.set_tracking_store(store)
-        assert not hasattr(trace_store, "_tracking_store")
+        native = SqlAlchemyTraceStore(db_uri)
+        store.attach_trace_store(native)
+        assert store.trace_store is native
+        assert store.search_issues(include_trace_count=True) == []
     finally:
         store._dispose_engine()
 
@@ -275,7 +314,8 @@ BACKEND_OPERATIONS = [
     for name, value in vars(AbstractTraceStore).items()
     if not name.startswith("_")
     and inspect.isfunction(value)
-    and name not in ("set_tracking_store", "on_traces_deleted", "log_spans_async")
+    and name
+    not in ("validate_tracking_store", "set_tracking_store", "on_traces_deleted", "log_spans_async")
 ]
 
 
@@ -297,18 +337,6 @@ def test_store_backend_support_is_explicit():
     assert SqlAlchemyStore.supports_trace_stores() is True
     for store_class in (FileStore, RestStore, SqlAlchemyStore):
         assert not inspect.isabstract(store_class)
-
-
-def test_sql_subclass_opt_out_is_checked_before_database_initialization():
-    class UnsupportedSqlStore(SqlAlchemyStore):
-        @staticmethod
-        def supports_trace_stores():
-            return False
-
-    with pytest.raises(MlflowException, match="does not support trace stores"):
-        UnsupportedSqlStore(
-            "not-a-database-uri", "unused-artifacts", trace_store=AbstractTraceStore()
-        )
 
 
 def test_backend_is_bound_once_to_one_store():

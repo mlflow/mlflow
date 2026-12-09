@@ -45,15 +45,14 @@ def test_supports_trace_archival_defaults_to_false(store):
     assert store.supports_trace_archival is False
 
 
-def test_base_constructor_rejects_backend_without_host_support():
+def test_attach_trace_store_rejects_backend_without_host_support(store):
     backend = mock.create_autospec(AbstractTraceStore, instance=True)
-    with patch.object(AbstractStore, "__abstractmethods__", set()):
-        with pytest.raises(MlflowException, match="does not support trace stores"):
-            AbstractStore(trace_store=backend)
+    with pytest.raises(MlflowException, match="does not support trace stores"):
+        store.attach_trace_store(backend)
     backend.set_tracking_store.assert_not_called()
 
 
-def test_base_constructor_accepts_supported_backend_without_binding_early():
+def test_attach_trace_store_binds_before_changing_routing():
     class SupportingStore(AbstractStore):
         @staticmethod
         def supports_trace_stores():
@@ -61,9 +60,17 @@ def test_base_constructor_accepts_supported_backend_without_binding_early():
 
     backend = mock.create_autospec(AbstractTraceStore, instance=True)
     with patch.object(SupportingStore, "__abstractmethods__", set()):
-        store = SupportingStore(trace_store=backend)
-    assert store._async_logging_queue is not None
-    backend.set_tracking_store.assert_not_called()
+        store = SupportingStore()
+    store.attach_trace_store(backend)
+    backend.set_tracking_store.assert_called_once_with(store)
+    failing = mock.create_autospec(AbstractTraceStore, instance=True)
+    with mock.patch.object(
+        failing, "set_tracking_store", side_effect=ValueError("bind failed")
+    ) as bind:
+        with pytest.raises(ValueError, match="bind failed"):
+            store.attach_trace_store(failing)
+        bind.assert_called_once_with(store)
+    assert store.trace_store is backend
 
 
 class _SyncOnlySpanStore(AbstractStore, ABC):

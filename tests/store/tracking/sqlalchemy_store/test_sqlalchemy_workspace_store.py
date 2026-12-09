@@ -87,7 +87,6 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.utils import generate_request_id_v2
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils.mlflow_tags import MLFLOW_DATASET_CONTEXT
 from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import WorkspaceContext
@@ -160,9 +159,7 @@ def workspace_tracking_store(tmp_path, db_uri, monkeypatch):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
     artifact_dir = tmp_path / "artifacts"
     artifact_dir.mkdir()
-    store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
     store.tracking_uri = db_uri
     store.artifact_root_uri = artifact_dir.as_uri()
     try:
@@ -175,9 +172,7 @@ def test_sqlalchemy_store_returns_workspace_aware_when_enabled(tmp_path, db_uri,
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
     artifact_dir = tmp_path / "artifacts"
     artifact_dir.mkdir()
-    store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
     try:
         assert isinstance(store, WorkspaceAwareSqlAlchemyStore)
         assert store.supports_workspaces is True
@@ -190,9 +185,7 @@ def test_sqlalchemy_store_is_single_tenant_when_disabled(tmp_path, db_uri, monke
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
     artifact_dir = tmp_path / "artifacts"
     artifact_dir.mkdir()
-    store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
     try:
         assert not isinstance(store, WorkspaceAwareSqlAlchemyStore)
         assert store.supports_workspaces is False
@@ -852,7 +845,7 @@ def test_default_workspace_experiment_allows_single_tenant_fallback(tmp_path, db
     artifact_dir.mkdir()
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
-    workspace_store = _build_tracking_store(SqlAlchemyStore, db_uri, artifact_dir.as_uri())
+    workspace_store = SqlAlchemyStore(db_uri, artifact_dir.as_uri())
     try:
         with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
             default_ws_experiment = workspace_store.get_experiment_by_name(
@@ -864,7 +857,7 @@ def test_default_workspace_experiment_allows_single_tenant_fallback(tmp_path, db
         workspace_store._dispose_engine()
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
-    single_tenant_store = _build_tracking_store(SqlAlchemyStore, db_uri, artifact_dir.as_uri())
+    single_tenant_store = SqlAlchemyStore(db_uri, artifact_dir.as_uri())
     try:
         fallback_experiment = single_tenant_store.get_experiment(
             SqlAlchemyStore.DEFAULT_EXPERIMENT_ID
@@ -1426,7 +1419,7 @@ def test_workspace_startup_rejects_root_ending_with_workspaces(tmp_path, db_uri,
         MlflowException,
         match="ends with the reserved 'workspaces' segment",
     ) as excinfo:
-        _build_tracking_store(tracking_utils._get_sqlalchemy_store, db_uri, bad_root.as_uri())
+        tracking_utils._get_sqlalchemy_store(db_uri, bad_root.as_uri())
     assert excinfo.value.error_code == "INVALID_STATE"
     SqlAlchemyStore._engine_map.pop(db_uri, None)
 
@@ -1440,7 +1433,7 @@ def test_workspace_startup_rejects_root_already_scoped(tmp_path, db_uri, monkeyp
         MlflowException,
         match="is already scoped under the reserved 'workspaces/<name>' prefix",
     ) as excinfo:
-        _build_tracking_store(tracking_utils._get_sqlalchemy_store, db_uri, bad_root.as_uri())
+        tracking_utils._get_sqlalchemy_store(db_uri, bad_root.as_uri())
     assert excinfo.value.error_code == "INVALID_STATE"
     SqlAlchemyStore._engine_map.pop(db_uri, None)
 
@@ -1452,9 +1445,7 @@ def test_workspace_startup_ignores_default_experiment_reserved_location(
     base_root.mkdir()
 
     monkeypatch.delenv(MLFLOW_ENABLE_WORKSPACES.name, raising=False)
-    legacy_store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, base_root.as_uri()
-    )
+    legacy_store = tracking_utils._get_sqlalchemy_store(db_uri, base_root.as_uri())
     legacy_store.tracking_uri = db_uri
     legacy_store.artifact_root_uri = base_root.as_uri()
 
@@ -1472,9 +1463,7 @@ def test_workspace_startup_ignores_default_experiment_reserved_location(
     legacy_store._dispose_engine()
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
-    workspace_store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, base_root.as_uri()
-    )
+    workspace_store = tracking_utils._get_sqlalchemy_store(db_uri, base_root.as_uri())
     workspace_store._dispose_engine()
     SqlAlchemyStore._engine_map.pop(db_uri, None)
 
@@ -1484,9 +1473,7 @@ def test_workspace_startup_succeeds_when_default_experiment_renamed(tmp_path, db
     artifact_dir.mkdir()
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
-    store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
     with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
         store.rename_experiment(SqlAlchemyStore.DEFAULT_EXPERIMENT_ID, "renamed-default")
     store._dispose_engine()
@@ -1495,9 +1482,7 @@ def test_workspace_startup_succeeds_when_default_experiment_renamed(tmp_path, db
     # Re-initializing the store (simulating a server restart) must not crash on the renamed
     # default experiment. The by-ID bootstrap guard should find experiment 0 and skip re-creating
     # it, rather than colliding on the primary key.
-    restarted_store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    restarted_store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
     try:
         with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
             default_experiment = restarted_store.get_experiment(
@@ -1517,9 +1502,7 @@ def test_workspace_startup_reraises_when_default_slot_taken_and_id_zero_missing(
     artifact_dir.mkdir()
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
-    store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
 
     # Put the DB into a corrupt state: experiment 0 is gone, but a different experiment already
     # occupies the (default workspace, "Default") slot. Re-creating experiment 0 will then trip
@@ -1551,7 +1534,7 @@ def test_workspace_startup_reraises_when_default_slot_taken_and_id_zero_missing(
     # The wrapped message is the driver's error string, whose class name is dialect-specific:
     # "IntegrityError" on sqlite/pymysql/pyodbc but "UniqueViolation" on psycopg2 (Postgres).
     with pytest.raises(MlflowException, match="IntegrityError|UniqueViolation"):
-        _build_tracking_store(tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri())
+        tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
     SqlAlchemyStore._engine_map.pop(db_uri, None)
 
 
@@ -1562,9 +1545,7 @@ def test_single_tenant_startup_rejects_non_default_workspace_experiments(
     artifact_root.mkdir()
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
-    workspace_store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_root.as_uri()
-    )
+    workspace_store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_root.as_uri())
 
     with WorkspaceContext("team-startup"):
         workspace_store.create_experiment("team-exp")
@@ -1577,7 +1558,7 @@ def test_single_tenant_startup_rejects_non_default_workspace_experiments(
         MlflowException,
         match="Cannot disable workspaces because experiments exist outside the default workspace",
     ) as excinfo:
-        _build_tracking_store(SqlAlchemyStore, db_uri, artifact_root.as_uri())
+        SqlAlchemyStore(db_uri, artifact_root.as_uri())
 
     assert excinfo.value.error_code == "INVALID_STATE"
     SqlAlchemyStore._engine_map.pop(db_uri, None)

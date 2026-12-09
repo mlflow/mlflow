@@ -35,7 +35,6 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
 from mlflow.tracking._tracking_service import utils as tracking_utils
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.tracking.fluent import _get_experiment_id
 from mlflow.utils.workspace_context import WorkspaceContext
 
@@ -44,9 +43,9 @@ _REGISTRY_STORE_FUNC = "mlflow.server.handlers._get_model_registry_store"
 
 
 def _with_trace_store(store, backend):
-    return _build_tracking_store(
-        SqlAlchemyStore, store.db_uri, store.artifact_root_uri, trace_store=backend
-    )
+    host = SqlAlchemyStore(store.db_uri, store.artifact_root_uri)
+    host.attach_trace_store(backend)
+    return host
 
 
 @dataclasses.dataclass
@@ -77,7 +76,7 @@ class _CostTraceStore(AbstractTraceStore):
 
 @pytest.fixture
 def backend_tracking_store(db_uri, tmp_path):
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     try:
         yield store
     finally:
@@ -455,9 +454,7 @@ def test_maybe_refresh_keeps_other_workspaces_windows(tmp_path, db_uri, monkeypa
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
     artifact_dir = tmp_path / "artifacts"
     artifact_dir.mkdir()
-    store = _build_tracking_store(
-        tracking_utils._get_sqlalchemy_store, db_uri, artifact_dir.as_uri()
-    )
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
 
     policy_ids = {}
     for workspace in ("budget-refresh-a", "budget-refresh-b"):

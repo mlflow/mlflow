@@ -20,7 +20,6 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import DEADLINE_EXCEEDED, ErrorCode
 from mlflow.store.db.db_types import MYSQL, POSTGRES
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -34,7 +33,7 @@ _SLEEP_CONDITIONS = {
 def store(tmp_path: Path):
     artifact_uri = tmp_path / "artifacts"
     artifact_uri.mkdir()
-    store = _build_tracking_store(SqlAlchemyStore, MLFLOW_TRACKING_URI.get(), artifact_uri.as_uri())
+    store = SqlAlchemyStore(MLFLOW_TRACKING_URI.get(), artifact_uri.as_uri())
     try:
         yield store
     finally:

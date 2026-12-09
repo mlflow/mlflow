@@ -60,7 +60,6 @@ from mlflow.tracing.constant import (
     TraceMetricKey,
     TraceTagKey,
 )
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 
 from tests.store.tracking.sqlalchemy_store.conftest import create_test_span
 
@@ -80,7 +79,7 @@ SOURCE = AssessmentSource(source_type=AssessmentSourceType.HUMAN, source_id="tes
 def store(tmp_path: Path, db_uri: str) -> SqlAlchemyStore:
     artifact_uri = tmp_path / "artifacts"
     artifact_uri.mkdir()
-    return _build_tracking_store(SqlAlchemyStore, db_uri, artifact_uri.as_uri())
+    return SqlAlchemyStore(db_uri, artifact_uri.as_uri())
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +94,7 @@ def maintenance_store(request, tmp_path):
     uri = os.environ.get("MLFLOW_ROLLUP_TEST_POSTGRES_URI")
     if not uri:
         pytest.skip("Set MLFLOW_ROLLUP_TEST_POSTGRES_URI to a disposable PostgreSQL database")
-    return _build_tracking_store(SqlAlchemyStore, uri, (tmp_path / "artifacts").as_uri())
+    return SqlAlchemyStore(uri, (tmp_path / "artifacts").as_uri())
 
 
 def _day_of(timestamp_ms: int):

@@ -1053,6 +1053,7 @@ def initialize_periodic_tasks_tracking_store():
             "Periodic server tasks require MLFLOW_BACKEND_STORE_URI to be set."
         )
 
+    from mlflow.tracing.trace_rollup_service import validate_sql_trace_rollup_store
     from mlflow.tracking._tracking_service.utils import _get_store
 
     tracking_store = _get_store(
@@ -1060,10 +1061,7 @@ def initialize_periodic_tasks_tracking_store():
         artifact_uri=os.environ.get("MLFLOW_DEFAULT_ARTIFACT_ROOT"),
         trace_store_uri=MLFLOW_TRACE_STORE_URI.get(),
     )
-    if MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get() and getattr(tracking_store, "engine", None) is None:
-        raise MlflowException.invalid_parameter_value(
-            "SQL trace rollups require MLFLOW_BACKEND_STORE_URI to identify a SQL tracking store."
-        )
+    validate_sql_trace_rollup_store(tracking_store)
     return tracking_store
 
 

@@ -23,7 +23,8 @@ export MLFLOW_TRACE_STORE_URI=my-traces://host/namespace
 mlflow server --backend-store-uri postgresql://...
 ```
 
-The CLI option takes precedence over `MLFLOW_TRACE_STORE_URI`. Remote clients keep their existing
+Both `mlflow server` and `mlflow gc` accept `--trace-store-uri`, which takes precedence over
+`MLFLOW_TRACE_STORE_URI`. Use the same trace store for both. Remote clients keep their existing
 tracking URI and V3 tracing code. The URI scheme (`my-traces` above) selects the implementation.
 Plugins define the meaning of the host, path, and query parameters, and can also read their own
 environment variables or configuration files. Prefer those mechanisms for credentials rather
@@ -36,6 +37,9 @@ silently falling back to SQL.
 
 SQL-backed servers support trace plugins; custom tracking stores must explicitly opt in.
 File and REST tracking stores retain their native handling but cannot host an independent plugin.
+Only SQLAlchemy trace stores are built in. To support workspaces, enforce isolation and set
+`supports_workspaces = True`. Trace plugins accept any opted-in host unless `validate_tracking_store`
+raises `MlflowException`; full tracking stores used as trace plugins reject all hosts by default.
 
 Implement `AbstractTraceStore` and register a builder under its URI scheme in your package:
 
@@ -70,33 +74,39 @@ def build_store(store_uri):
 ```
 
 The builder receives the full URI unchanged. Plugins can register new schemes or override built-in
-registrations. The tracking-store factory calls `set_tracking_store` after the tracking-store
-constructor finishes, providing access for metadata queries or hybrid storage. Tracking-store
-plugins should pass their `trace_store` argument to `AbstractStore.__init__`; they do not need to
-bind it themselves. Each trace store instance belongs to one tracking store instance.
+registrations. The registry constructs the tracking store first, then calls `attach_trace_store`
+if a plugin is selected. Attachment checks workspace support and binds the plugin to the host
+before routing calls to it. Each trace store instance belongs to one tracking store instance.
 
-Direct SQL tracking-store construction does not bind trace stores. Internal callers that need a
-fully initialized store should use the tracking-store registry or `_build_tracking_store`.
+Direct SQL tracking-store construction always starts with native SQL tracing. Custom tracking
+stores can opt in with `supports_trace_stores()` and delegate trace operations to `self.trace_store`;
+their constructors do not need a plugin argument.
 
 Implement the lifecycle hooks to clean up plugin-owned data when runs, experiments, or workspaces
 are deleted. `on_run_deleted` and `on_experiment_deleted` receive `permanent=True` for permanent
 deletion; otherwise, preserve restorable trace data. Permanent cleanup must work after the parent
-records are gone. After deleting
-traces, call `on_traces_deleted` with the IDs actually deleted to clean up tracking-store references.
+records are gone. Report the IDs actually deleted through `on_traces_deleted`, including during
+permanent experiment deletion, so the host can remove trace associations and queue items.
 
 ### Reuse Native SQL Storage
 
-Hybrid plugins can explicitly select the default SQL trace store for an operation:
+Hybrid plugins can construct a SQL hot tier when they bind to a SQLAlchemy host:
 
 ```python
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
+
+
 class HybridTraceStore(AbstractTraceStore):
+    def set_tracking_store(self, tracking_store):
+        super().set_tracking_store(tracking_store)
+        self.hot_store = SqlAlchemyTraceStore.from_tracking_store(tracking_store)
+
     def get_trace_info(self, trace_id):
-        with self._tracking_store.use_default_trace_store():
-            return self._tracking_store.get_trace_info(trace_id)
+        return self.hot_store.get_trace_info(trace_id)
 ```
 
-Routing is restored when the block exits, including on exceptions. Workspace access checks remain
-in effect. Ordinary experiment and run metadata queries do not need this context.
+The hot tier uses the host's existing database sessions and workspace scope. It does not open a
+second engine or change the host's active trace store.
 
 See the [AbstractTraceStore interface](https://github.com/mlflow/mlflow/blob/master/mlflow/store/tracing/abstract_store.py)
 for operation and lifecycle contracts.
@@ -104,6 +114,7 @@ for operation and lifecycle contracts.
 ## Limitations
 
 - Legacy V2 writes and workspace reassignment are not supported with a separate trace store.
+- SQL trace rollups require the built-in SQLAlchemy trace store.
 - Implement `get_issue_trace_counts` to count distinct traces referencing each issue in the current
   workspace. With a separate trace store, issue searches using `include_trace_count=true` require
   an explicit `order_by`; the built-in SQL store does not.

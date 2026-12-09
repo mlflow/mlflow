@@ -6,6 +6,7 @@ import pytest
 from mlflow.entities import Feedback
 from mlflow.entities.assessment import AssessmentSource
 from mlflow.entities.entity_type import EntityAssociationType
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.dbmodels.models import (
@@ -14,7 +15,6 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceInfo,
     SqlTraceMetricDailyRollup,
 )
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils.workspace_context import WorkspaceContext
 
 from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import (
@@ -26,9 +26,8 @@ from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import 
 @pytest.fixture
 def backend_store(store):
     backend = MemoryTraceStore()
-    host = _build_tracking_store(
-        type(store), store.db_uri, store.artifact_root_uri, trace_store=backend
-    )
+    host = type(store)(store.db_uri, store.artifact_root_uri)
+    host.attach_trace_store(backend)
     try:
         yield host, backend
     finally:
@@ -68,6 +67,7 @@ def test_soft_experiment_deletion_preserves_traces_and_issues(backend_store):
     exp_id = store.create_experiment("experiment-hooks")
     run = store.create_run(exp_id, "user", 1, [], "run")
     create_trace(store, exp_id, "tr-a")
+    store.link_prompts_to_trace("tr-a", [PromptVersion("prompt", 1, "hello")])
     issue = store.create_issue(exp_id, "Issue", "")
     store.create_assessment(
         Feedback(
@@ -95,6 +95,33 @@ def test_soft_experiment_deletion_preserves_traces_and_issues(backend_store):
     assert backend.traces == {}
     with store.ManagedSessionMaker() as session:
         assert session.query(SqlIssue).count() == 0
+        assert session.query(SqlEntityAssociation).count() == 0
+
+
+def test_large_trace_cleanup_stays_within_bind_limit(backend_store, limit_sqlite_variables):
+    store, _ = backend_store
+    limit_sqlite_variables(store.engine)
+    exp_id = store.create_experiment("bulk-cleanup")
+    run = store.create_run(exp_id, "user", 1, [], "run")
+    queue = store.create_review_queue(exp_id, name="Review", queue_type="custom")
+    trace_ids = [f"tr-{i}" for i in range(1200)]
+    for trace_id in trace_ids:
+        create_trace(store, exp_id, trace_id)
+    last = trace_ids[-1]
+    store.link_traces_to_run([last], run.info.run_id)
+    store.link_prompts_to_trace(last, [PromptVersion("prompt", 1, "hello")])
+    store.add_items_to_review_queue(queue.queue_id, item_ids=[last])
+
+    store.unlink_traces_from_run(trace_ids, run.info.run_id)
+    with store.ManagedSessionMaker() as session:
+        assert (
+            session.query(SqlEntityAssociation).one().destination_type
+            == EntityAssociationType.PROMPT_VERSION
+        )
+    store.on_traces_deleted(trace_ids)
+    assert store.list_review_queue_items(queue.queue_id) == []
+    with store.ManagedSessionMaker() as session:
+        assert session.query(SqlEntityAssociation).count() == 0
 
 
 def test_issue_only_experiment_cleanup_does_not_depend_on_traces(backend_store):

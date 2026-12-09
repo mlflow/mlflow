@@ -230,11 +230,30 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
     def __init__(self, db_uri: str):
         self.db_uri = db_uri
 
+    @staticmethod
+    def from_tracking_store(tracking_store: AbstractStore) -> SqlAlchemyTraceStore:
+        """Create a native SQL trace store using the host's sessions and workspace scope.
+
+        This does not change the host's active trace store.
+        """
+        from mlflow.store.tracing.registry import _get_sqlalchemy_trace_store
+        from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+        if not isinstance(tracking_store, SqlAlchemyStore):
+            raise MlflowException.invalid_parameter_value(
+                "Native SQL tracing requires a SQLAlchemy tracking store."
+            )
+        store = _get_sqlalchemy_trace_store(
+            tracking_store.db_uri, workspace_aware=tracking_store.supports_workspaces
+        )
+        store.set_tracking_store(tracking_store)
+        return store
+
     @property
     def supports_workspaces(self) -> bool:
         return False
 
-    def set_tracking_store(self, tracking_store: AbstractStore) -> None:
+    def validate_tracking_store(self, tracking_store: AbstractStore) -> None:
         from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
         if not isinstance(tracking_store, SqlAlchemyStore) or tracking_store.db_uri != self.db_uri:
@@ -246,7 +265,6 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             raise MlflowException.invalid_parameter_value(
                 "The SQL trace store and tracking store must use the same workspace mode."
             )
-        super().set_tracking_store(tracking_store)
 
     @property
     def supports_trace_archival(self) -> bool:

@@ -11,13 +11,14 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceMetricDailyRollup,
     SqlTraceRollupRebuild,
 )
+from mlflow.utils import chunk_list
 
 
 def delete_trace_associations(session: Session, trace_ids: list[str]) -> None:
-    if trace_ids:
+    for ids in chunk_list(trace_ids, 500):
         session.query(SqlEntityAssociation).filter(
             SqlEntityAssociation.source_type == EntityAssociationType.TRACE,
-            SqlEntityAssociation.source_id.in_(trace_ids),
+            SqlEntityAssociation.source_id.in_(ids),
         ).delete(synchronize_session=False)
 
 

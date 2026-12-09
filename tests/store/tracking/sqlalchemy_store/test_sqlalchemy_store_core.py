@@ -22,7 +22,6 @@ from mlflow.store.tracking.sqlalchemy_store import (
     _get_orderby_clauses,
 )
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils.uri import extract_db_type_from_uri
 
 from tests.integration.utils import invoke_cli_runner
@@ -167,7 +166,7 @@ def test_metrics_materialization_upgrade_succeeds_and_produces_expected_latest_m
     invoke_cli_runner(mlflow.db.commands, ["upgrade", db_url])
     artifact_uri = tmp_path / "artifacts"
     artifact_uri.mkdir(exist_ok=True)
-    store = _build_tracking_store(SqlAlchemyStore, db_url, artifact_uri.as_uri())
+    store = SqlAlchemyStore(db_url, artifact_uri.as_uri())
     with open(expected_metric_values_path) as f:
         expected_metric_values = json.load(f)
 
@@ -182,7 +181,7 @@ def test_sqlalchemy_store_behaves_as_expected_with_inmemory_sqlite_db(
     monkeypatch.setenv("MLFLOW_SQLALCHEMYSTORE_POOLCLASS", "SingletonThreadPool")
     _clear_in_memory_engine()
     store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
-    store = _build_tracking_store(store_cls, "sqlite:///:memory:", ARTIFACT_URI)
+    store = store_cls("sqlite:///:memory:", ARTIFACT_URI)
     experiment_id = store.create_experiment(name="exp1")
     run = store.create_run(
         experiment_id=experiment_id,
@@ -207,10 +206,10 @@ def test_sqlalchemy_store_behaves_as_expected_with_inmemory_sqlite_db(
 def test_sqlalchemy_store_can_be_initialized_when_default_experiment_has_been_deleted(
     tmp_sqlite_uri,
 ):
-    store = _build_tracking_store(SqlAlchemyStore, tmp_sqlite_uri, ARTIFACT_URI)
+    store = SqlAlchemyStore(tmp_sqlite_uri, ARTIFACT_URI)
     store.delete_experiment("0")
     assert store.get_experiment("0").lifecycle_stage == entities.LifecycleStage.DELETED
-    _build_tracking_store(SqlAlchemyStore, tmp_sqlite_uri, ARTIFACT_URI)
+    SqlAlchemyStore(tmp_sqlite_uri, ARTIFACT_URI)
 
 
 def test_sqlalchemy_store_does_not_create_artifact_root_directory_on_init(tmp_path, db_uri):
@@ -225,7 +224,7 @@ def test_sqlalchemy_store_does_not_create_artifact_root_directory_on_init(tmp_pa
     """
     artifact_root = tmp_path / "artifacts"
 
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, str(artifact_root))
+    store = SqlAlchemyStore(db_uri, str(artifact_root))
 
     assert not artifact_root.exists()
 
@@ -238,9 +237,7 @@ def test_sqlalchemy_store_creates_artifact_directory_on_log_artifact(tmp_path, d
 
     artifact_root = tmp_path / "artifacts"
 
-    store = _build_tracking_store(
-        SqlAlchemyStore, db_uri, path_to_local_file_uri(str(artifact_root))
-    )
+    store = SqlAlchemyStore(db_uri, path_to_local_file_uri(str(artifact_root)))
     exp_id = store.create_experiment("test")
     run = store.create_run(exp_id, user_id="user", start_time=0, tags=[], run_name="run")
 
@@ -323,7 +320,7 @@ def test_get_attribute_name():
 
 
 def test_get_orderby_clauses(tmp_sqlite_uri):
-    store = _build_tracking_store(SqlAlchemyStore, tmp_sqlite_uri, ARTIFACT_URI)
+    store = SqlAlchemyStore(tmp_sqlite_uri, ARTIFACT_URI)
     with store.ManagedSessionMaker() as session:
         # test that ['runs.start_time DESC', 'SqlRun.run_uuid'] is returned by default
         parsed = [str(x) for x in _get_orderby_clauses([], session)[1]]

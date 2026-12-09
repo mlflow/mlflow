@@ -10,6 +10,7 @@ from typing import Generator
 
 from mlflow.environment_variables import (
     _MLFLOW_SERVER_BOOT_ID,
+    _MLFLOW_SERVER_FILE_STORE,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_TRACE_STORE_URI,
     MLFLOW_TRACKING_URI,
@@ -186,7 +187,7 @@ def _get_file_store(store_uri, **_):
     return FileStore(store_uri, store_uri)
 
 
-def _get_sqlalchemy_store(store_uri, artifact_uri, trace_store=None):
+def _get_sqlalchemy_store(store_uri, artifact_uri):
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
     from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 
@@ -200,8 +201,6 @@ def _get_sqlalchemy_store(store_uri, artifact_uri, trace_store=None):
         )
 
     store_cls = WorkspaceAwareSqlAlchemyStore if MLFLOW_ENABLE_WORKSPACES.get() else SqlAlchemyStore
-    if trace_store is not None:
-        return store_cls(store_uri, artifact_uri, trace_store=trace_store)
     return store_cls(store_uri, artifact_uri)
 
 
@@ -278,7 +277,7 @@ def _get_store(store_uri=None, artifact_uri=None, *, trace_store_uri=None):
             if _should_configure_trace_store(store_uri)
             else _resolve_tracking_uri(store_uri)
         )
-    if trace_store_uri:
+    if trace_store_uri is not None:
         return _tracking_store_registry.get_store(
             store_uri, artifact_uri, trace_store_uri=trace_store_uri
         )
@@ -287,14 +286,16 @@ def _get_store(store_uri=None, artifact_uri=None, *, trace_store_uri=None):
 
 def _should_configure_trace_store(store_uri: str | None = None) -> bool:
     """Route server-owned clients to the trace store only for the server's own database URI."""
+    worker_uri = _MLFLOW_SERVER_FILE_STORE.get()
     return bool(
         MLFLOW_TRACE_STORE_URI.get()
         and (
-            os.environ.get("_MLFLOW_SERVER_JOB_ID")
+            worker_uri
+            or os.environ.get("_MLFLOW_SERVER_JOB_ID")
             or _MLFLOW_SERVER_BOOT_ID.get() is not None
             or getattr(sys.modules.get("mlflow.server"), "is_running_as_server", False)
         )
-        and (backend_uri := os.environ.get("MLFLOW_BACKEND_STORE_URI"))
+        and (backend_uri := worker_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI"))
         and _resolve_tracking_uri(store_uri) == backend_uri
     )
 

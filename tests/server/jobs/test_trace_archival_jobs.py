@@ -37,7 +37,6 @@ from mlflow.tracing.trace_archival_service import (
     _run_trace_archival_scheduler as run_trace_archival_scheduler,
 )
 from mlflow.tracing.utils import TraceJSONEncoder
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
@@ -85,9 +84,7 @@ def _create_tracking_store(tmp_path: Path, *, workspaces_enabled: bool):
     store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
     artifact_root = tmp_path / "artifacts"
     artifact_root.mkdir()
-    store = _build_tracking_store(
-        store_cls, f"sqlite:///{tmp_path / 'mlflow.db'}", artifact_root.as_uri()
-    )
+    store = store_cls(f"sqlite:///{tmp_path / 'mlflow.db'}", artifact_root.as_uri())
     try:
         yield store
     finally:
