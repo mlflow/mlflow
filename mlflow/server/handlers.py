@@ -7302,7 +7302,7 @@ def _create_gateway_secret():
     secret_value = dict(request_message.secret_value)
     _validate_gateway_secret_value(secret_value)
 
-    secret = _get_tracking_store().create_gateway_secret(
+    secret = _get_tracking_store().create_secret(
         secret_name=request_message.secret_name,
         secret_value=secret_value,
         provider=request_message.provider or None,
@@ -7350,7 +7350,7 @@ def _update_gateway_secret():
     secret_value = dict(request_message.secret_value) or None
     _validate_gateway_secret_value(secret_value)
 
-    secret = _get_tracking_store().update_gateway_secret(
+    secret = _get_tracking_store().update_secret(
         secret_id=request_message.secret_id,
         secret_value=secret_value,
         auth_config=auth_config,
@@ -7371,7 +7371,7 @@ def _delete_gateway_secret():
             "secret_id": [_assert_required, _assert_string],
         },
     )
-    _get_tracking_store().delete_gateway_secret(request_message.secret_id)
+    _get_tracking_store().delete_secret(request_message.secret_id)
     response_message = DeleteGatewaySecret.Response()
     return _wrap_response(response_message)
 

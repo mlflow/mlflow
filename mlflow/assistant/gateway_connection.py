@@ -47,13 +47,13 @@ def ensure_gateway_connection(vendor: str, api_key: str) -> str:
         except MlflowException as e:
             if e.error_code != _NOT_FOUND:
                 raise
-            secret = store.create_gateway_secret(
+            secret = store.create_secret(
                 secret_name=name,
                 secret_value={"api_key": api_key},
                 provider=vendor,
             )
         else:
-            store.update_gateway_secret(
+            store.update_secret(
                 secret_id=secret.secret_id,
                 secret_value={"api_key": api_key},
             )

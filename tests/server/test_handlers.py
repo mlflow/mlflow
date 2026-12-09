@@ -13841,8 +13841,8 @@ def test_gateway_secret_handlers_reject_unsafe_api_base(
     body = json.loads(response.get_data())
     assert body["error_code"] == "INVALID_PARAMETER_VALUE"
     assert expected_match in body["message"]
-    mock_tracking_store.create_gateway_secret.assert_not_called()
-    mock_tracking_store.update_gateway_secret.assert_not_called()
+    mock_tracking_store.create_secret.assert_not_called()
+    mock_tracking_store.update_secret.assert_not_called()
 
 
 def test_create_gateway_secret_accepts_public_api_base(
@@ -13850,7 +13850,7 @@ def test_create_gateway_secret_accepts_public_api_base(
 ):
     auth_config = {"auth_mode": "api_key", "api_base": "https://my-resource.openai.azure.com"}
     mock_get_request_message.return_value = _create_gateway_secret_request(auth_config)
-    mock_tracking_store.create_gateway_secret.return_value = _gateway_secret_info(auth_config)
+    mock_tracking_store.create_secret.return_value = _gateway_secret_info(auth_config)
 
     with mock.patch(
         "mlflow.utils.validation.socket.getaddrinfo",
@@ -13859,7 +13859,7 @@ def test_create_gateway_secret_accepts_public_api_base(
         response = _create_gateway_secret()
 
     assert response.status_code == 200
-    _, kwargs = mock_tracking_store.create_gateway_secret.call_args
+    _, kwargs = mock_tracking_store.create_secret.call_args
     assert kwargs["auth_config"] == auth_config
     assert json.loads(response.get_data())["secret"]["secret_id"] == "s-123"
 
@@ -13869,7 +13869,7 @@ def test_update_gateway_secret_accepts_public_api_base(
 ):
     auth_config = {"auth_mode": "api_key", "api_base": "https://my-resource.openai.azure.com"}
     mock_get_request_message.return_value = _update_gateway_secret_request(auth_config)
-    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
+    mock_tracking_store.update_secret.return_value = _gateway_secret_info(auth_config)
 
     with mock.patch(
         "mlflow.utils.validation.socket.getaddrinfo",
@@ -13878,7 +13878,7 @@ def test_update_gateway_secret_accepts_public_api_base(
         response = _update_gateway_secret()
 
     assert response.status_code == 200
-    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    _, kwargs = mock_tracking_store.update_secret.call_args
     assert kwargs["auth_config"] == auth_config
 
 
@@ -13886,9 +13886,7 @@ def test_gateway_secret_handlers_skip_api_base_validation_when_unset(
     mock_get_request_message, mock_tracking_store
 ):
     mock_get_request_message.return_value = _create_gateway_secret_request({"auth_mode": "api_key"})
-    mock_tracking_store.create_gateway_secret.return_value = _gateway_secret_info({
-        "auth_mode": "api_key"
-    })
+    mock_tracking_store.create_secret.return_value = _gateway_secret_info({"auth_mode": "api_key"})
     with mock.patch("mlflow.utils.validation.socket.getaddrinfo") as mock_getaddrinfo:
         response = _create_gateway_secret()
 
@@ -13908,7 +13906,7 @@ def test_create_gateway_secret_rejects_api_base_in_secret_value(
 
     assert response.status_code == 400
     assert "secret_value must not contain 'api_base'" in json.loads(response.get_data())["message"]
-    mock_tracking_store.create_gateway_secret.assert_not_called()
+    mock_tracking_store.create_secret.assert_not_called()
 
 
 def test_update_gateway_secret_rejects_api_base_in_secret_value(
@@ -13921,7 +13919,7 @@ def test_update_gateway_secret_rejects_api_base_in_secret_value(
 
     assert response.status_code == 400
     assert "secret_value must not contain 'api_base'" in json.loads(response.get_data())["message"]
-    mock_tracking_store.update_gateway_secret.assert_not_called()
+    mock_tracking_store.update_secret.assert_not_called()
 
 
 def test_create_gateway_secret_drops_blank_api_base_before_storing(
@@ -13931,13 +13929,11 @@ def test_create_gateway_secret_drops_blank_api_base_before_storing(
         "auth_mode": "api_key",
         "api_base": "   ",
     })
-    mock_tracking_store.create_gateway_secret.return_value = _gateway_secret_info({
-        "auth_mode": "api_key"
-    })
+    mock_tracking_store.create_secret.return_value = _gateway_secret_info({"auth_mode": "api_key"})
     response = _create_gateway_secret()
 
     assert response.status_code == 200
-    _, kwargs = mock_tracking_store.create_gateway_secret.call_args
+    _, kwargs = mock_tracking_store.create_secret.call_args
     assert kwargs["auth_config"] == {"auth_mode": "api_key"}
 
 
@@ -13945,11 +13941,11 @@ def test_update_gateway_secret_blank_api_base_alone_clears_auth_config(
     mock_get_request_message, mock_tracking_store
 ):
     mock_get_request_message.return_value = _update_gateway_secret_request({"api_base": ""})
-    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(None)
+    mock_tracking_store.update_secret.return_value = _gateway_secret_info(None)
     response = _update_gateway_secret()
 
     assert response.status_code == 200
-    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    _, kwargs = mock_tracking_store.update_secret.call_args
     assert kwargs["auth_config"] == {}
 
 
@@ -13964,7 +13960,7 @@ def test_create_gateway_secret_rejects_base_url_alias_in_auth_config(
 
     assert response.status_code == 400
     assert "auth_config must not contain 'base_url'" in json.loads(response.get_data())["message"]
-    mock_tracking_store.create_gateway_secret.assert_not_called()
+    mock_tracking_store.create_secret.assert_not_called()
 
 
 def test_update_gateway_secret_rejects_model_list_in_auth_config(
@@ -13978,7 +13974,7 @@ def test_update_gateway_secret_rejects_model_list_in_auth_config(
 
     assert response.status_code == 400
     assert "auth_config must not contain 'model_list'" in json.loads(response.get_data())["message"]
-    mock_tracking_store.update_gateway_secret.assert_not_called()
+    mock_tracking_store.update_secret.assert_not_called()
 
 
 def test_issue_handlers_extended_fields_and_authenticated_actor():

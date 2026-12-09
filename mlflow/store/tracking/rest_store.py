@@ -167,6 +167,7 @@ from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
     reject_unsupported_scorer_scope,
 )
+from mlflow.store.tracking.secrets.rest_mixin import RestSecretsStoreMixin
 from mlflow.store.tracking.skill_registry.rest_mixin import RestSkillRegistryMixin
 from mlflow.store.workspace_rest_store_mixin import WorkspaceRestStoreMixin
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
@@ -202,13 +203,14 @@ _logger = logging.getLogger(__name__)
 _UPSERT_DATASET_RECORDS_CHUNK_SIZE = 1000
 
 
-# MRO Note: RestGatewayStoreMixin must be listed before AbstractStore in the inheritance chain.
-# AbstractStore inherits from GatewayStoreMixin which defines abstract Gateway methods.
-# RestGatewayStoreMixin provides concrete implementations of those methods. For Python's MRO
-# to correctly resolve the Gateway methods to RestGatewayStoreMixin's implementations,
-# RestGatewayStoreMixin must appear first in the parent class list.
+# MRO Note: RestSecretsStoreMixin and RestGatewayStoreMixin must be listed before AbstractStore in
+# the inheritance chain. AbstractStore inherits from SecretsStoreMixin and GatewayStoreMixin, which
+# define abstract methods. The Rest* mixins provide concrete implementations of those methods. For
+# Python's MRO to correctly resolve the methods to the Rest* implementations, the Rest* mixins must
+# appear first in the parent class list.
 class RestStore(
     WorkspaceRestStoreMixin,
+    RestSecretsStoreMixin,
     RestGatewayStoreMixin,
     RestMCPServerRegistryMixin,
     RestSkillRegistryMixin,
@@ -226,8 +228,8 @@ class RestStore(
     _METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _REST_API_PATH_PREFIX)
     _V3_METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _V3_REST_API_PATH_PREFIX)
 
-    # Set of v3 APIs - includes Gateway APIs from mixin
-    _V3_APIS = RestGatewayStoreMixin._V3_GATEWAY_APIS
+    # Set of v3 APIs - includes secrets and Gateway APIs from mixins
+    _V3_APIS = RestSecretsStoreMixin._V3_SECRETS_APIS | RestGatewayStoreMixin._V3_GATEWAY_APIS
 
     def __init__(self, get_host_creds):
         super().__init__()
