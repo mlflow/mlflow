@@ -8908,15 +8908,23 @@ def _authenticate_custom_for_fastapi(
             matching Flask ``_before_request`` failure semantics.
     """
     headers = dict(request.headers)
-    with app.test_request_context(
-        path=request.url.path,
-        method=request.method,
-        headers=headers,
-        query_string=request.url.query or "",
-        environ_overrides={
-            "wsgi.url_scheme": request.url.scheme,
-            **({"REMOTE_ADDR": request.client.host} if request.client else {}),
-        },
+    # Flask resolves the workspace before calling the auth function, but this bridge runs
+    # before the FastAPI middleware does, so bind it here for plugins that read it.
+    workspace = resolve_workspace_for_request_if_enabled(
+        get_routed_asgi_path(request), request.headers.get(WORKSPACE_HEADER_NAME)
+    )
+    with (
+        workspace_context.ServerWorkspaceContext(workspace.name if workspace else None),
+        app.test_request_context(
+            path=request.url.path,
+            method=request.method,
+            headers=headers,
+            query_string=request.url.query or "",
+            environ_overrides={
+                "wsgi.url_scheme": request.url.scheme,
+                **({"REMOTE_ADDR": request.client.host} if request.client else {}),
+            },
+        ),
     ):
         authorization = authenticate_request()
         if isinstance(authorization, Response):
