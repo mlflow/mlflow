@@ -50,5 +50,4 @@ describe('unit tests', () => {
     };
     expect(getDiffParams(allParamKeys, runUuids, paramsByRunId)).toEqual(['param2', 'param3']);
   });
-
 });

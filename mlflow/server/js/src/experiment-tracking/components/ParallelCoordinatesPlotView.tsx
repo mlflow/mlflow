@@ -7,9 +7,8 @@
 
 import React from 'react';
 import { connect } from 'react-redux';
-import { findLast, invert, isEqual, range, sortBy, uniq } from 'lodash';
+import { invert, isEqual, range, sortBy, uniq } from 'lodash';
 import { LazyPlot } from './LazyPlot';
-import { getStableColorForRun } from '../utils/RunNameUtils';
 
 const AXIS_LABEL_CLS = '.pcp-plot .parcoords .y-axis .axis-heading .axis-title';
 export const UNKNOWN_TERM = 'unknown';
@@ -67,12 +66,6 @@ export class ParallelCoordinatesPlotView extends React.Component<
 
   static getLabelElementsFromDom = () => Array.from(document.querySelectorAll(AXIS_LABEL_CLS));
 
-  findLastKeyFromState(keys: any) {
-    const { sequence } = this.state;
-    const keySet = new Set(keys);
-    return findLast(sequence, (key) => keySet.has(key));
-  }
-
   static getRunColorScaleConfigs(runColors: string[]) {
     const numRuns = runColors.length;
     if (numRuns === 0) return null;
@@ -111,19 +104,15 @@ export class ParallelCoordinatesPlotView extends React.Component<
       });
   };
 
-  maybeUpdateStateForColorScale = (currentSequenceFromPlotly: any) => {
-    const rightmostMetricKeyFromState = this.findLastKeyFromState(this.props.metricKeys);
-    const metricsKeySet = new Set(this.props.metricKeys);
-    const rightmostMetricKeyFromPlotly = findLast(currentSequenceFromPlotly, (key) => metricsKeySet.has(key));
-    // Preserve the new Plotly axis order across re-renders when the rightmost metric changes.
-    if (rightmostMetricKeyFromState !== rightmostMetricKeyFromPlotly) {
+  updateAxisOrder = (currentSequenceFromPlotly: string[]) => {
+    if (!isEqual(this.state.sequence, currentSequenceFromPlotly)) {
       this.setState({ sequence: currentSequenceFromPlotly });
     }
   };
 
   handlePlotUpdate = ({ data: [{ dimensions }] }: any) => {
     this.updateMetricAxisLabelStyle();
-    this.maybeUpdateStateForColorScale(dimensions.map((d: any) => d.label));
+    this.updateAxisOrder(dimensions.map((d: any) => d.label));
   };
 
   render() {
@@ -237,13 +226,11 @@ const styles = {
 const mapStateToProps = (state: any, ownProps: any) => {
   const { runUuids, paramKeys, metricKeys } = ownProps;
   const { latestMetricsByRunUuid, paramsByRunUuid } = state.entities;
-  const colorByRunUuid = state.entities.colorByRunUuid || {};
   const paramDimensions = paramKeys.map((paramKey: any) => createDimension(paramKey, runUuids, paramsByRunUuid));
   const metricDimensions = metricKeys.map((metricKey: any) =>
     createDimension(metricKey, runUuids, latestMetricsByRunUuid),
   );
-  const runColors = runUuids.map((runUuid: string) => colorByRunUuid[runUuid] || getStableColorForRun(runUuid));
-  return { paramDimensions, metricDimensions, runColors };
+  return { paramDimensions, metricDimensions };
 };
 
 export default connect(mapStateToProps)(ParallelCoordinatesPlotView);

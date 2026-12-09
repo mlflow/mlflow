@@ -5,7 +5,7 @@
  * annotations are already looking good, please remove this comment.
  */
 
-import { describe, beforeEach, test, expect, jest } from '@jest/globals';
+import { describe, beforeEach, test, expect } from '@jest/globals';
 import React from 'react';
 import { shallow } from 'enzyme';
 import {
@@ -17,8 +17,6 @@ import {
 } from './ParallelCoordinatesPlotView';
 
 describe('unit tests', () => {
-  let wrapper;
-  let instance;
   let mininumProps: any;
 
   beforeEach(() => {
@@ -79,24 +77,11 @@ describe('unit tests', () => {
     });
   });
 
-  test('maybeUpdateStateForColorScale should trigger setState when last metric change', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
-    instance = wrapper.instance();
-    instance.findLastMetricFromState = jest.fn(() => 'metric_1');
-    // @ts-expect-error -- TODO(FEINF-4162)
-    jest.spyOn(instance, 'setState').mockImplementation();
-    instance.maybeUpdateStateForColorScale(['metric_1', 'metric_0']); // rightmost metric changes
-    expect(instance.setState).toHaveBeenCalled();
-  });
-
-  test('maybeUpdateStateForColorScale should not trigger setState when last metric stays', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
-    instance = wrapper.instance();
-    instance.findLastMetricFromState = jest.fn(() => 'metric_1');
-    // @ts-expect-error -- TODO(FEINF-4162)
-    jest.spyOn(instance, 'setState').mockImplementation();
-    instance.maybeUpdateStateForColorScale(['metric_0', 'metric_1']); // rightmost metric stays
-    expect(instance.setState).not.toHaveBeenCalled();
+  test('retains reordered parameter axes even when the last metric stays in place', () => {
+    const wrapper = shallow<ParallelCoordinatesPlotView>(<ParallelCoordinatesPlotView {...mininumProps} />);
+    const sequence = ['param_1', 'param_0', 'metric_0', 'metric_1'];
+    wrapper.instance().updateAxisOrder(sequence);
+    expect(wrapper.state('sequence')).toEqual(sequence);
   });
 
   test('generateAttributesForCategoricalDimension', () => {

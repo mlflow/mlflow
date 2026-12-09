@@ -120,6 +120,7 @@ export class ParallelCoordinatesPlotPanel extends React.Component<
         {!isEmpty(selectedParamKeys) || !isEmpty(selectedMetricKeys) ? (
           <ParallelCoordinatesPlotView
             runUuids={runUuids}
+            runColors={legendRuns.map((run) => run.color)}
             paramKeys={selectedParamKeys}
             metricKeys={selectedMetricKeys}
           />
