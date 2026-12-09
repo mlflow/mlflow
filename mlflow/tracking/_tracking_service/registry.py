@@ -1,32 +1,12 @@
 from __future__ import annotations
 
-import inspect
 import threading
-from collections.abc import Callable
 from functools import lru_cache
-from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
+from mlflow.exceptions import MlflowException
 from mlflow.tracking.registry import StoreRegistry
 
-if TYPE_CHECKING:
-    from mlflow.store.tracking.abstract_store import AbstractStore
-
-_P = ParamSpec("_P")
-_Store = TypeVar("_Store", bound="AbstractStore")
 _building_store_lock = threading.Lock()
-
-
-def _build_tracking_store(
-    builder: Callable[_P, _Store], *args: _P.args, **kwargs: _P.kwargs
-) -> _Store:
-    """Construct the entire tracking store before binding its trace stores."""
-    from mlflow.store.tracking.abstract_store import AbstractStore
-
-    store = builder(*args, **kwargs)
-    if isinstance(store, AbstractStore):
-        for trace_store in store._trace_stores:
-            trace_store.set_tracking_store(store)
-    return store
 
 
 class TrackingStoreRegistry(StoreRegistry):
@@ -57,9 +37,8 @@ class TrackingStoreRegistry(StoreRegistry):
             artifact_uri: Artifact repository URI. Passed through to the tracking store
                 implementation.
             trace_store_uri: Explicit trace store URI. Otherwise, use MLFLOW_TRACE_STORE_URI
-                or the resolved tracking URI. Its scheme selects the trace implementation.
-                Independent trace stores are passed to the tracking-store builder through the
-                trace_store constructor keyword.
+                or the resolved tracking URI. A selected plugin is attached after the
+                tracking-store builder returns; otherwise the host keeps its native tracing.
 
         Returns:
             An instance of `mlflow.store.tracking.AbstractStore` that fulfills the store URI
@@ -76,44 +55,25 @@ class TrackingStoreRegistry(StoreRegistry):
         )
 
     @lru_cache(maxsize=100)
-    def _get_store_with_resolved_uri(
-        self, resolved_store_uri, artifact_uri=None, trace_store_uri=None
-    ):
+    def _get_store_with_resolved_uri(self, resolved_store_uri, artifact_uri, trace_store_uri):
         """
         Retrieve the store associated with a resolved (non-None) store URI and an artifact URI.
         Caching is done on resolved URIs because the meaning of an unresolved (None) URI may change
         depending on external configuration, such as environment variables
         """
+        from mlflow.store.tracing.registry import _get_trace_store_registry
+        from mlflow.store.tracking.abstract_store import AbstractStore
+
         with _building_store_lock:
             builder = self.get_store_builder(resolved_store_uri)
-            if trace_store_uri is not None and trace_store_uri != resolved_store_uri:
-                # Imported only for explicit server/admin selection to avoid client import cycles.
-                from mlflow.exceptions import MlflowException
-                from mlflow.store.tracing.registry import _get_trace_store_registry
-
-                try:
-                    inspect.signature(builder).bind(
-                        store_uri=resolved_store_uri,
-                        artifact_uri=artifact_uri,
-                        trace_store=None,
-                    )
-                except TypeError as e:
-                    raise MlflowException.invalid_parameter_value(
-                        "The selected tracking-store builder does not accept a trace_store "
-                        "constructor argument."
-                    ) from e
-                backend = _get_trace_store_registry().get_store(trace_store_uri)
-                store = _build_tracking_store(
-                    builder,
-                    store_uri=resolved_store_uri,
-                    artifact_uri=artifact_uri,
-                    trace_store=backend,
-                )
-                if not store.supports_trace_stores():
+            store = builder(store_uri=resolved_store_uri, artifact_uri=artifact_uri)
+            registry = _get_trace_store_registry()
+            if trace_store_uri != resolved_store_uri or registry.has_plugin(trace_store_uri):
+                if not isinstance(store, AbstractStore) or not store.supports_trace_stores():
                     raise MlflowException.invalid_parameter_value(
                         "The selected tracking store does not support trace stores."
                     )
-                return store
-            return _build_tracking_store(
-                builder, store_uri=resolved_store_uri, artifact_uri=artifact_uri
-            )
+                store.attach_trace_store(
+                    registry.get_store(trace_store_uri, workspace_aware=store.supports_workspaces)
+                )
+            return store

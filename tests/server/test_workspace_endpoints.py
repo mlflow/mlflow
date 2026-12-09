@@ -12,7 +12,6 @@ from mlflow.server import handlers
 from mlflow.server.handlers import get_endpoints
 from mlflow.store.tracing.registry import TraceStoreRegistry
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 
 from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import MemoryTraceStore
 
@@ -515,12 +514,26 @@ def test_backend_workspace_hooks_run_through_host(
         store._dispose_engine()
 
 
+def test_plugin_pre_delete_failure_is_not_reported_as_unsupported_provider(
+    app, mock_workspace_store, mock_tracking_store
+):
+    app.testing = True
+    mock_tracking_store.before_workspace_deleted.side_effect = NotImplementedError("plugin hook")
+    with app.test_client() as client, pytest.raises(NotImplementedError, match="plugin hook"):
+        client.delete("/api/3.0/mlflow/workspaces/team-e")
+    mock_tracking_store.before_workspace_deleted.assert_called_once_with(
+        "team-e", WorkspaceDeletionMode.RESTRICT
+    )
+    mock_workspace_store.delete_workspace.assert_not_called()
+
+
 def test_backend_workspace_cleanup_failure_is_logged_after_provider_success(
     app, mock_workspace_store, monkeypatch, db_uri, tmp_path, caplog
 ):
     monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", "test://host/traces")
     backend = MemoryTraceStore()
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
     try:
         with (
             mock.patch(

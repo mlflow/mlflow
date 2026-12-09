@@ -10,9 +10,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from contextlib import nullcontext
 from functools import reduce
 from pathlib import PurePath
 from typing import Any, Literal, TypedDict, TypeVar
@@ -107,11 +105,6 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.db.db_types import MSSQL, MYSQL, SQLITE
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.store.tracing.abstract_store import AbstractTraceStore
-from mlflow.store.tracing.registry import (
-    _get_sqlalchemy_trace_store,
-    get_trace_store,
-)
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
@@ -324,7 +317,6 @@ class SqlAlchemyStore(
         db_uri,
         default_artifact_root,
         read_db_uri=None,
-        trace_store: AbstractTraceStore | None = None,
     ):
         """
         Create a database backed store.
@@ -341,11 +333,8 @@ class SqlAlchemyStore(
                 read operations (e.g. search_runs, get_experiment) are routed to this URI
                 while write operations use ``db_uri``. If not provided, all operations
                 use ``db_uri``.
-            trace_store: Optional independently constructed trace store. Its tracking-store
-                context is bound by the tracking-store factory after construction succeeds.
         """
-        self._trace_store_disabled = ContextVar("mlflow_trace_store_disabled", default=False)
-        super().__init__(trace_store=trace_store)
+        super().__init__()
         self.db_uri = db_uri
         self.db_type = extract_db_type_from_uri(db_uri)
         self.artifact_root_uri = resolve_uri_if_local(default_artifact_root)
@@ -386,24 +375,8 @@ class SqlAlchemyStore(
         # This avoids permission errors in read-only environments (e.g., K8s containers)
         # when the artifact root is local but never actually used.
 
-        self._trace_store = (
-            trace_store
-            if trace_store is not None
-            else get_trace_store(db_uri, workspace_aware=self.supports_workspaces)
-        )
-        # Keep native SQL support for transactional cleanup and explicit hybrid access.
-        self._default_trace_store = (
-            self._trace_store
-            if isinstance(self._trace_store, SqlAlchemyTraceStore)
-            else _get_sqlalchemy_trace_store(db_uri, workspace_aware=self.supports_workspaces)
-        )
-        if self._has_external_trace_store and not self.supports_trace_stores():
-            raise MlflowException.invalid_parameter_value(
-                "This tracking store does not support trace stores."
-            )
-        self._trace_stores = [self._default_trace_store]
-        if self._trace_store is not self._default_trace_store:
-            self._trace_stores.append(self._trace_store)
+        self._sql_trace_store = SqlAlchemyTraceStore.from_tracking_store(self)
+        self._trace_store = self._sql_trace_store
         self._initialize_store_state()
 
     @staticmethod
@@ -411,25 +384,8 @@ class SqlAlchemyStore(
         return True
 
     @property
-    def trace_store(self) -> AbstractTraceStore:
-        return self._default_trace_store if self._trace_store_disabled.get() else self._trace_store
-
-    @property
     def _has_external_trace_store(self) -> bool:
-        return self.trace_store is not self._default_trace_store
-
-    @contextmanager
-    def use_default_trace_store(self) -> Iterator[None]:
-        """Use native store operations in this store's current context without changing scope.
-
-        Nested blocks and exceptions restore the prior routing state. Async tasks and
-        ``asyncio.to_thread`` inherit context; do not spawn unrelated background work here.
-        """
-        token = self._trace_store_disabled.set(True)
-        try:
-            yield
-        finally:
-            self._trace_store_disabled.reset(token)
+        return type(self.trace_store) is not type(self._sql_trace_store)
 
     @property
     def supports_workspaces(self) -> bool:
@@ -1063,22 +1019,28 @@ class SqlAlchemyStore(
         """
         if entity_type == EntityAssociationType.TRACE:
             if not self._has_external_trace_store:
-                return self._default_trace_store._filter_trace_ids_in_session(session, entity_ids)
-            return self._filter_trace_ids(session, entity_ids)
+                return self._sql_trace_store._filter_trace_ids_in_session(session, entity_ids)
+            return self._filter_trace_ids(entity_ids, session)
         return entity_ids
 
-    def _filter_trace_ids(self, session: Session, trace_ids: list[str]) -> list[str]:
+    def _filter_trace_ids(self, trace_ids: list[str], session: Session | None = None) -> list[str]:
+        if not trace_ids:
+            return []
         infos = [
             info
-            for ids in chunk_list(trace_ids, 500)
+            for ids in chunk_list(trace_ids, self._ID_CHUNK_SIZE)
             for info in self.trace_store.batch_get_trace_infos(ids)
         ]
-        allowed = {
-            str(experiment_id)
-            for experiment_id in self._filter_experiment_ids(
-                session, list({str(info.experiment_id) for info in infos})
-            )
-        }
+        session_context = (
+            nullcontext(session) if session is not None else self.ManagedSessionMaker()
+        )
+        with session_context as session:
+            allowed = {
+                str(experiment_id)
+                for experiment_id in self._filter_experiment_ids(
+                    session, list({str(info.experiment_id) for info in infos})
+                )
+            }
         found = {info.trace_id for info in infos if str(info.experiment_id) in allowed}
         return [trace_id for trace_id in trace_ids if trace_id in found]
 
@@ -1219,7 +1181,7 @@ class SqlAlchemyStore(
                 delete_trace_associations(session, trace_ids)
 
     def _mark_run_deleted(self, session, run):
-        self._default_trace_store.delete_run_assessments(session, run.run_uuid)
+        self._sql_trace_store.delete_run_assessments(session, run.run_uuid)
 
         run.lifecycle_stage = LifecycleStage.DELETED
         run.deleted_time = get_current_time_millis()
@@ -4223,16 +4185,17 @@ class SqlAlchemyStore(
         if not trace_ids:
             return
         queues = self._get_query(session, SqlReviewQueue).with_entities(SqlReviewQueue.queue_id)
-        (
-            session
-            .query(SqlReviewQueueItem)
-            .filter(
-                SqlReviewQueueItem.queue_id.in_(queues),
-                SqlReviewQueueItem.item_type == ReviewItemType.TRACE.value,
-                SqlReviewQueueItem.item_id.in_(trace_ids),
+        for ids in chunk_list(trace_ids, self._ID_CHUNK_SIZE):
+            (
+                session
+                .query(SqlReviewQueueItem)
+                .filter(
+                    SqlReviewQueueItem.queue_id.in_(queues),
+                    SqlReviewQueueItem.item_type == ReviewItemType.TRACE.value,
+                    SqlReviewQueueItem.item_id.in_(ids),
+                )
+                .delete(synchronize_session=False)
             )
-            .delete(synchronize_session=False)
-        )
 
     def link_traces_to_run(self, trace_ids: list[str], run_id: str) -> None:
         """
@@ -4256,10 +4219,7 @@ class SqlAlchemyStore(
             )
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            if self._has_external_trace_store:
-                self._get_run(session, run_id)
-            else:
-                self._validate_run_accessible(session, run_id)
+            self._get_run(session, run_id)
 
             trace_ids = self._filter_entity_ids(
                 session, EntityAssociationType.TRACE, list(trace_ids)
@@ -4298,20 +4258,19 @@ class SqlAlchemyStore(
             return
         with self.ManagedSessionMaker(read_only=False) as session:
             self._get_run(session, run_id)
-            trace_ids = self._filter_entity_ids(
-                session, EntityAssociationType.TRACE, list(trace_ids)
-            )
-            (
-                session
-                .query(SqlEntityAssociation)
-                .filter(
-                    SqlEntityAssociation.source_type == EntityAssociationType.TRACE,
-                    SqlEntityAssociation.source_id.in_(trace_ids),
-                    SqlEntityAssociation.destination_type == EntityAssociationType.RUN,
-                    SqlEntityAssociation.destination_id == run_id,
+            for ids in chunk_list(trace_ids, self._ID_CHUNK_SIZE):
+                visible = self._filter_entity_ids(session, EntityAssociationType.TRACE, ids)
+                (
+                    session
+                    .query(SqlEntityAssociation)
+                    .filter(
+                        SqlEntityAssociation.source_type == EntityAssociationType.TRACE,
+                        SqlEntityAssociation.source_id.in_(visible),
+                        SqlEntityAssociation.destination_type == EntityAssociationType.RUN,
+                        SqlEntityAssociation.destination_id == run_id,
+                    )
+                    .delete(synchronize_session=False)
                 )
-                .delete(synchronize_session=False)
-            )
 
     def link_prompts_to_trace(self, trace_id: str, prompt_versions: list[PromptVersion]) -> None:
         """
@@ -4331,7 +4290,7 @@ class SqlAlchemyStore(
                 )
             else:
                 trace_exists = (
-                    self._default_trace_store
+                    self._sql_trace_store
                     ._trace_query(session)
                     .with_entities(SqlTraceInfo.request_id)
                     .filter(SqlTraceInfo.request_id == trace_id)
@@ -4405,105 +4364,76 @@ class SqlAlchemyStore(
         if isinstance(entity_ids, str):
             entity_ids = [entity_ids]
 
+        assoc = SqlEntityAssociation
+        if search_direction == "forward":
+            source_field = assoc.source_id
+            order_field = assoc.destination_id
+            types = (assoc.source_type == entity_type, assoc.destination_type == target_type)
+        else:
+            source_field = assoc.destination_id
+            order_field = assoc.source_id
+            types = (assoc.destination_type == entity_type, assoc.source_type == target_type)
+
+        external_source = (
+            self._has_external_trace_store and entity_type == EntityAssociationType.TRACE
+        )
+        external_target = (
+            self._has_external_trace_store and target_type == EntityAssociationType.TRACE
+        )
+        if external_source:
+            entity_ids = self._filter_trace_ids(entity_ids)
         with self.ManagedSessionMaker() as session:
-            if (
-                self._has_external_trace_store
-                and entity_type == EntityAssociationType.PROMPT_VERSION
-                and target_type == EntityAssociationType.TRACE
+            # Registry-owned prompts are scoped through visible trace results.
+            if not external_source and not (
+                external_target and entity_type == EntityAssociationType.PROMPT_VERSION
             ):
-                pass  # Registry-owned prompt identities are scoped through visible trace results.
-            else:
                 entity_ids = self._filter_entity_ids(session, entity_type, entity_ids)
-            query = session.query(SqlEntityAssociation)
-
-            if search_direction == "forward":
-                query = query.filter(
-                    SqlEntityAssociation.source_type == entity_type,
-                    SqlEntityAssociation.source_id.in_(entity_ids),
-                    SqlEntityAssociation.destination_type == target_type,
-                )
-                order_field = SqlEntityAssociation.destination_id
-                result_field = "destination_id"
-            else:
-                query = query.filter(
-                    SqlEntityAssociation.destination_type == entity_type,
-                    SqlEntityAssociation.destination_id.in_(entity_ids),
-                    SqlEntityAssociation.source_type == target_type,
-                )
-                order_field = SqlEntityAssociation.source_id
-                result_field = "source_id"
-
-            # Shared SQL filters in this session; external traces need metadata visibility
-            # checks before filling a page.
-            if target_type == EntityAssociationType.TRACE and self._has_external_trace_store:
-                return self._search_external_trace_associations(
-                    session,
-                    query,
-                    order_field,
-                    result_field,
-                    max_results,
-                    page_token,
-                )
-            query = self._filter_association_query(session, query, target_type, order_field)
-
-            offset = SearchUtils.parse_start_offset_from_page_token(page_token)
-
-            query = query.order_by(SqlEntityAssociation.created_time, order_field)
-            query = query.offset(offset)
-
-            if max_results is not None:
-                query = query.limit(max_results + 1)
-
-            associations = query.all()
-
-            next_token = None
-            if max_results is not None and len(associations) == max_results + 1:
-                final_offset = offset + max_results
-                next_token = SearchUtils.create_page_token(final_offset)
-                associations = associations[:max_results]
-
-            results = list(dict.fromkeys([getattr(assoc, result_field) for assoc in associations]))
-            return PagedList(results, next_token)
+            filters = (*types, source_field.in_(entity_ids))
+            if not external_target:
+                query = session.query(assoc).filter(*filters)
+                query = self._filter_association_query(session, query, target_type, order_field)
+                offset = SearchUtils.parse_start_offset_from_page_token(page_token)
+                query = query.order_by(assoc.created_time, order_field).offset(offset)
+                if max_results is not None:
+                    query = query.limit(max_results + 1)
+                associations = query.all()
+                next_token = None
+                if max_results is not None and len(associations) == max_results + 1:
+                    next_token = SearchUtils.create_page_token(offset + max_results)
+                    associations = associations[:max_results]
+                results = list(dict.fromkeys(getattr(row, order_field.key) for row in associations))
+                return PagedList(results, next_token)
+        query = (
+            select(order_field)
+            .where(*filters)
+            .group_by(order_field)
+            .order_by(func.min(assoc.created_time), order_field)
+        )
+        return self._search_external_trace_associations(query, max_results, page_token)
 
     def _search_external_trace_associations(
         self,
-        session,
         query,
-        order_field,
-        result_field: str,
         max_results: int | None,
         page_token: str | None,
     ) -> PagedList[str]:
-        first_association_time = func.min(SqlEntityAssociation.created_time)
-        query = (
-            query
-            .with_entities(order_field.label(result_field))
-            .group_by(order_field)
-            .order_by(first_association_time, order_field)
-        )
         self._validate_max_results_param(max_results, allow_null=True)
         offset = SearchUtils.parse_start_offset_from_page_token(page_token)
         results = []
         next_offset = offset
         while True:
-            rows = query.offset(offset).limit(500).all()
-            visible = set(
-                self._filter_entity_ids(
-                    session,
-                    EntityAssociationType.TRACE,
-                    list({getattr(row, result_field) for row in rows}),
-                )
-            )
-            for index, row in enumerate(rows):
-                trace_id = getattr(row, result_field)
+            with self.ManagedSessionMaker() as session:
+                ids = session.scalars(query.offset(offset).limit(self._ID_CHUNK_SIZE)).all()
+            visible = set(self._filter_trace_ids(list(ids)))
+            for index, trace_id in enumerate(ids):
                 if trace_id in visible:
                     if max_results is not None and len(results) == max_results:
                         return PagedList(results, SearchUtils.create_page_token(next_offset))
                     results.append(trace_id)
                     next_offset = offset + index + 1
-            if len(rows) < 500:
+            if len(ids) < self._ID_CHUNK_SIZE:
                 return PagedList(results, None)
-            offset += len(rows)
+            offset += len(ids)
 
     def search_entities_by_source(
         self,
@@ -5712,7 +5642,7 @@ class SqlAlchemyStore(
                 # A correlated subquery avoids GROUP BY, which SQL Server rejects unless every
                 # selected column is grouped (it ignores primary-key functional dependency).
                 trace_count_label = (
-                    self._default_trace_store
+                    self._sql_trace_store
                     ._issue_trace_count_query(session)
                     .filter(SqlAssessments.name == SqlIssue.issue_id)
                     .scalar_subquery()

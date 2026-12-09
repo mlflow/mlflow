@@ -34,7 +34,6 @@ from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import TraceTagKey
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, _set_otel_proto_anyvalue
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
@@ -70,7 +69,8 @@ def _make_test_client():
 def test_otlp_ingestion_routes_to_trace_store(monkeypatch, db_uri, tmp_path):
     backend = mock.create_autospec(AbstractTraceStore, instance=True)
     backend.log_spans_async.return_value = []
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
     monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
     response = _make_test_client().post(
         OTLP_TRACES_PATH,
@@ -654,7 +654,7 @@ def test_otlp_drops_system_managed_trace_tag_attributes(monkeypatch):
 )
 def test_otlp_json_string_attributes(monkeypatch, db_uri, tmp_path, key, sent_value, expected):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     experiment_id = store.create_experiment("otlp-json-string-attributes")
     monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
 
@@ -683,7 +683,7 @@ def test_otlp_json_string_attributes(monkeypatch, db_uri, tmp_path, key, sent_va
 )
 def test_otlp_roundtrip_of_client_span_outputs(monkeypatch, db_uri, tmp_path, output):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     experiment_id = store.create_experiment("otlp-client-outputs")
     monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
 
@@ -715,7 +715,7 @@ def test_otlp_roundtrip_of_client_span_outputs(monkeypatch, db_uri, tmp_path, ou
 @pytest.mark.parametrize("compressed", [False, True])
 def test_otlp_json_span_links_preserved(monkeypatch, db_uri, tmp_path, content_type, compressed):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri())
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     experiment_id = store.create_experiment("otlp-json-links")
     monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
     monkeypatch.setattr("mlflow.server.handlers._tracking_store", store)
@@ -1151,7 +1151,7 @@ def test_otlp_response_encoding_matches_request(
 
 def test_otlp_span_kind_preserved_in_batch_get(monkeypatch, tmp_path, db_uri):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.joinpath("artifacts").as_uri())
+    store = SqlAlchemyStore(db_uri, tmp_path.joinpath("artifacts").as_uri())
     monkeypatch.setattr("mlflow.server.handlers._tracking_store", store)
 
     trace_id = bytes.fromhex("0af7651916cd43dd8448eb211c80319c")

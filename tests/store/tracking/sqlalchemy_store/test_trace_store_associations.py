@@ -1,11 +1,13 @@
-import asyncio
 import inspect
 import sqlite3
 from collections import defaultdict
 from unittest import mock
 
 import pytest
+from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import QueuePool
 
 from mlflow.entities import IssueReference, IssueSeverity, IssueStatus, TraceInfo, ViewType
 from mlflow.entities.entity_type import EntityAssociationType
@@ -16,6 +18,7 @@ from mlflow.entities.workspace import WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.store.db.db_types import SQLITE
+from mlflow.store.db.utils import _get_managed_session_maker
 from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracing.sqlalchemy_workspace_store import (
@@ -30,13 +33,16 @@ from mlflow.store.tracking.dbmodels.models import (
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.tracing.constant import AssessmentMetadataKey, SpansLocation, TraceTagKey
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 from mlflow.utils.validation import validate_delete_traces_parameters
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 
 
 class MemoryTraceStore(AbstractTraceStore):
     """Test plugin storing traces and assessments outside SQL."""
+
+    @property
+    def supports_workspaces(self):
+        return True
 
     def __init__(self):
         self.traces = {}
@@ -158,7 +164,8 @@ class MemoryTraceStore(AbstractTraceStore):
 def backend_store(db_uri, tmp_path, workspaces_enabled):
     backend = MemoryTraceStore()
     cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
-    store = _build_tracking_store(cls, db_uri, tmp_path.as_uri(), trace_store=backend)
+    store = cls(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
     try:
         yield store, backend
     finally:
@@ -310,6 +317,13 @@ def test_default_sql_trace_store_shares_tracking_context(store):
     get_info.assert_called_once_with(trace_id="tr-default")
 
 
+@pytest.mark.parametrize("external", [False, True])
+def test_link_requires_existing_run(store, backend_store, external):
+    host = backend_store[0] if external else store
+    with pytest.raises(MlflowException, match="not found"):
+        host.link_traces_to_run(["tr-a"], "missing")
+
+
 def test_issue_trace_counts_exclude_other_workspaces(store):
     if not store.supports_workspaces:
         pytest.skip("Cross-workspace counts require workspace mode")
@@ -348,8 +362,8 @@ def test_native_association_writes_use_primary_when_replica_lags(store, tmp_path
         primary.backup(replica)
 
     create_trace(store, exp_id, "tr-new")
-    host = _build_tracking_store(
-        type(store), store.db_uri, store.artifact_root_uri, read_db_uri=f"sqlite:///{replica_path}"
+    host = type(store)(
+        store.db_uri, store.artifact_root_uri, read_db_uri=f"sqlite:///{replica_path}"
     )
     try:
         assert host.batch_get_trace_infos(["tr-new"]) == []
@@ -375,65 +389,16 @@ def test_native_association_writes_use_primary_when_replica_lags(store, tmp_path
         host.read_engine.dispose()
 
 
-def test_context_bypass_is_nested_exception_safe_and_store_local(backend_store, db_uri, tmp_path):
-    store, backend = backend_store
-    other_backend = MemoryTraceStore()
-    other = _build_tracking_store(type(store), db_uri, tmp_path.as_uri(), trace_store=other_backend)
-
-    def fail_inside_bypass():
-        with store.use_default_trace_store():
-            assert store.trace_store is store._default_trace_store
-            assert other.trace_store is other_backend
-            with store.use_default_trace_store():
-                assert store.trace_store is store._default_trace_store
-            assert store.trace_store is store._default_trace_store
-            raise RuntimeError("restore")
-
-    try:
-        assert store.trace_store is backend
-        with pytest.raises(RuntimeError, match="restore"):
-            fail_inside_bypass()
-        assert store.trace_store is backend
-    finally:
-        other._dispose_engine()
-
-
-@pytest.mark.asyncio
-async def test_context_bypass_is_task_local_and_propagates_to_threads(backend_store):
-    store, backend = backend_store
-    disabled = asyncio.Event()
-    release = asyncio.Event()
-
-    async def native_task():
-        with store.use_default_trace_store():
-            disabled.set()
-            await release.wait()
-            assert store.trace_store is store._default_trace_store
-            assert await asyncio.to_thread(lambda: store.trace_store) is store._default_trace_store
-
-    task = asyncio.create_task(native_task())
-    try:
-        await asyncio.wait_for(disabled.wait(), timeout=5)
-        assert store.trace_store is backend
-    finally:
-        release.set()
-        await task
-    assert store.trace_store is backend
-
-
 def test_hybrid_backend_can_call_native_methods_without_recursion(backend_store):
     store, backend = backend_store
     exp_id = store.create_experiment("hybrid")
+    hot_store = SqlAlchemyTraceStore.from_tracking_store(store)
+    assert hot_store.supports_workspaces == store.supports_workspaces
 
-    def native_start(trace_info):
-        with store.use_default_trace_store():
-            return store.start_trace(trace_info)
-
-    with mock.patch.object(backend, "start_trace", side_effect=native_start) as start:
+    with mock.patch.object(backend, "start_trace", side_effect=hot_store.start_trace) as start:
         info = create_trace(store, exp_id, "tr-native")
     start.assert_called_once()
-    with store.use_default_trace_store():
-        assert store.get_trace_info(info.trace_id).trace_id == "tr-native"
+    assert hot_store.get_trace_info(info.trace_id).trace_id == "tr-native"
     assert store.trace_store is backend
 
 
@@ -458,12 +423,29 @@ def test_reverse_association_search_batches_visibility_and_pages_over_hidden_ids
             )
             for index, trace_id in enumerate(ids)
         )
-    with mock.patch.object(
-        backend, "batch_get_trace_infos", wraps=backend.batch_get_trace_infos
-    ) as batch:
-        first = store.search_entities_by_destination(
-            run.info.run_id, EntityAssociationType.RUN, EntityAssociationType.TRACE, max_results=1
-        )
+    # The plugin loads experiment metadata through the host during its point reads.
+    engine = create_engine(
+        store.engine.url, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=0.1
+    )
+    try:
+        with (
+            mock.patch.object(
+                store,
+                "ManagedSessionMaker",
+                _get_managed_session_maker(sessionmaker(bind=engine), store.db_type),
+            ),
+            mock.patch.object(
+                backend, "batch_get_trace_infos", wraps=backend.batch_get_trace_infos
+            ) as batch,
+        ):
+            first = store.search_entities_by_destination(
+                run.info.run_id,
+                EntityAssociationType.RUN,
+                EntityAssociationType.TRACE,
+                max_results=1,
+            )
+    finally:
+        engine.dispose()
     assert list(first) == ["tr-visible-a"]
     assert batch.call_count == 2
     assert all(len(call.args[0]) <= 500 for call in batch.call_args_list)
@@ -530,15 +512,14 @@ def test_host_enforces_workspace_isolation_with_backend_only_traces(backend_stor
         for name, value in vars(AbstractTraceStore).items()
         if inspect.isfunction(value)
         and not name.startswith(("_", "on_", "before_"))
-        and name not in ("set_tracking_store", "log_spans_async")
+        and name not in ("validate_tracking_store", "set_tracking_store", "log_spans_async")
     ],
 )
 @pytest.mark.parametrize("positional", [False, True])
 def test_host_routes_complete_trace_contract_with_all_arguments(store, operation, positional):
     backend = mock.create_autospec(AbstractTraceStore, instance=True)
-    host = _build_tracking_store(
-        type(store), store.db_uri, store.artifact_root_uri, trace_store=backend
-    )
+    host = type(store)(store.db_uri, store.artifact_root_uri)
+    host.attach_trace_store(backend)
     try:
         backend.set_tracking_store.assert_called_once_with(host)
         method = getattr(backend, operation)
@@ -611,9 +592,8 @@ def test_host_associations_work_with_default_batch_metadata_implementation(store
         batch_get_trace_infos = AbstractTraceStore.batch_get_trace_infos
 
     backend = PointReadBackend()
-    host = _build_tracking_store(
-        type(store), store.db_uri, store.artifact_root_uri, trace_store=backend
-    )
+    host = type(store)(store.db_uri, store.artifact_root_uri)
+    host.attach_trace_store(backend)
     try:
         exp_id = host.create_experiment("point-read-backend")
         run = host.create_run(exp_id, "user", 1, [], "run")

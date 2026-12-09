@@ -65,6 +65,24 @@ from mlflow.utils.workspace_utils import resolve_workspace_store_uri
 _logger = logging.getLogger(__name__)
 
 
+def _validate_trace_store_uri(ctx, param, value):
+    # Click treats an empty environment variable as unset.
+    if value is None:
+        value = MLFLOW_TRACE_STORE_URI.get()
+    if value is not None and not value.strip():
+        raise click.BadParameter("Trace store URI cannot be blank.")
+    return value
+
+
+_trace_store_uri_option = click.option(
+    "--trace-store-uri",
+    envvar=MLFLOW_TRACE_STORE_URI.name,
+    callback=_validate_trace_store_uri,
+    metavar="URI",
+    help="Trace store URI. Defaults to the backend store URI.",
+)
+
+
 class AliasedGroup(click.Group):
     def get_command(self, ctx, cmd_name):
         # `mlflow ui` is an alias for `mlflow server`
@@ -509,14 +527,7 @@ def _validate_static_prefix(ctx, param, value):
     default=None,
     help=("Path to the YAML config file for server-owned trace archival."),
 )
-@click.option(
-    "--trace-store-uri",
-    envvar=MLFLOW_TRACE_STORE_URI.name,
-    default=None,
-    metavar="URI",
-    help="URI to which to persist trace data. If not specified, `backend-store-uri` is used. "
-    "Set this to a trace store plugin URI to store traces separately from experiments and runs.",
-)
+@_trace_store_uri_option
 @click.option(
     "--secrets-cache-ttl",
     type=click.IntRange(10, 300),
@@ -1159,6 +1170,7 @@ def _resolve_gc_workspaces(
     default=os.environ.get("MLFLOW_TRACKING_URI"),
     help="Tracking URI to use for deleting 'deleted' runs e.g. http://127.0.0.1:8080",
 )
+@_trace_store_uri_option
 @click.option(
     "--workspace",
     envvar=MLFLOW_WORKSPACE.name,
@@ -1186,6 +1198,7 @@ def gc(
     jobs,
     job_ids,
     tracking_uri,
+    trace_store_uri,
     workspace,
     all_workspaces,
 ):
@@ -1251,7 +1264,7 @@ def gc(
     if (workspace or all_workspaces) and not MLFLOW_ENABLE_WORKSPACES.get():
         os.environ[MLFLOW_ENABLE_WORKSPACES.name] = "true"
     backend_store = _get_store(
-        backend_store_uri, artifacts_destination, trace_store_uri=MLFLOW_TRACE_STORE_URI.get()
+        backend_store_uri, artifacts_destination, trace_store_uri=trace_store_uri
     )
     # Only error if --workspace was explicitly provided on CLI (not from env var)
     workspace_from_cli = ctx.get_parameter_source("workspace") == ParameterSource.COMMANDLINE

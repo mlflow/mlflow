@@ -10,11 +10,10 @@ from mlflow.gateway.tracing_utils import maybe_traced_gateway_call
 from mlflow.server import app, handlers
 from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracing.registry import TraceStoreRegistry
-from mlflow.store.tracking.dbmodels.models import SqlIssue
+from mlflow.store.tracking.dbmodels.models import SqlIssue, SqlTraceInfo
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracking._tracking_service import utils
-from mlflow.tracking._tracking_service.registry import _build_tracking_store
 
 from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import (
     MemoryTraceStore,
@@ -74,33 +73,46 @@ def test_invalid_backend_fails_server_construction(monkeypatch, db_uri, tmp_path
 
 
 @pytest.mark.parametrize("async_export", [False, True])
-def test_gateway_generated_traces_use_host_backend(monkeypatch, db_uri, tmp_path, async_export):
+def test_gateway_generated_traces_use_host_backend(monkeypatch, db_uri, async_export):
     backend = MemoryTraceStore()
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
+    registry = TraceStoreRegistry()
+    registry.register("test", lambda uri: backend)
+    monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", registry)
+    monkeypatch.setenv("_MLFLOW_SERVER_FILE_STORE", db_uri)
+    monkeypatch.delenv("MLFLOW_BACKEND_STORE_URI", raising=False)
+    monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", "test://gateway")
+    mlflow.set_tracking_uri(db_uri)
+    store = utils._get_store()
     experiment_id = store.create_experiment("gateway-backend")
     monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", str(async_export).lower())
     try:
-        with mock.patch.object(
-            utils._tracking_store_registry, "get_store", return_value=store
-        ) as get_store:
-            call = maybe_traced_gateway_call(
-                lambda payload: {"result": payload},
-                GatewayEndpointConfig(
-                    endpoint_id="endpoint",
-                    endpoint_name="test",
-                    experiment_id=experiment_id,
-                    usage_tracking=True,
-                    models=[],
-                ),
-            )
-            assert call("hello") == {"result": "hello"}
-            mlflow.flush_trace_async_logging()
-            get_store.assert_called()
+        call = maybe_traced_gateway_call(
+            lambda payload: {"result": payload},
+            GatewayEndpointConfig(
+                endpoint_id="endpoint",
+                endpoint_name="test",
+                experiment_id=experiment_id,
+                usage_tracking=True,
+                models=[],
+            ),
+        )
+        assert call("hello") == {"result": "hello"}
+        mlflow.flush_trace_async_logging()
         assert len(backend.traces) == 1
-        with store.use_default_trace_store():
-            assert store.search_traces([experiment_id])[0] == []
+        with store.ManagedSessionMaker() as session:
+            assert session.query(SqlTraceInfo).count() == 0
     finally:
         store._dispose_engine()
+
+
+def test_server_rejects_sql_rollups_with_external_trace_store(
+    monkeypatch, selected_backend, db_uri, tmp_path
+):
+    monkeypatch.setenv("MLFLOW_SQL_TRACE_ROLLUPS_ENABLED", "true")
+    monkeypatch.setattr(handlers, "_tracking_store", None)
+    with pytest.raises(MlflowException, match="built-in SQLAlchemy trace store"):
+        handlers.initialize_backend_stores(db_uri, db_uri, tmp_path.as_uri())
+    selected_backend.assert_called_once_with("test://host/traces")
 
 
 @pytest.mark.parametrize(
@@ -114,7 +126,8 @@ def test_legacy_writes_cannot_fall_through_to_sql(
     monkeypatch, db_uri, tmp_path, method, path, payload
 ):
     backend = MemoryTraceStore()
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
     monkeypatch.setattr(handlers, "_tracking_store", store)
     try:
         with app.test_client() as client:
@@ -129,9 +142,8 @@ def test_legacy_writes_cannot_fall_through_to_sql(
 
 
 def test_unsupported_trace_mutation_returns_structured_501(monkeypatch, db_uri, tmp_path):
-    store = _build_tracking_store(
-        SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=AbstractTraceStore()
-    )
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(AbstractTraceStore())
     monkeypatch.setattr(handlers, "_tracking_store", store)
     try:
         with app.test_client() as client:
@@ -145,9 +157,8 @@ def test_unsupported_trace_mutation_returns_structured_501(monkeypatch, db_uri, 
 
 
 def test_issue_search_without_plugin_count_support(monkeypatch, db_uri, tmp_path):
-    store = _build_tracking_store(
-        SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=AbstractTraceStore()
-    )
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(AbstractTraceStore())
     monkeypatch.setattr(handlers, "_tracking_store", store)
     try:
         exp_id = store.create_experiment("no-count-support")
@@ -171,7 +182,8 @@ def test_issue_search_without_plugin_count_support(monkeypatch, db_uri, tmp_path
 
 def test_issue_http_crud_uses_tracking_and_counts_use_trace_store(monkeypatch, db_uri, tmp_path):
     backend = MemoryTraceStore()
-    store = _build_tracking_store(SqlAlchemyStore, db_uri, tmp_path.as_uri(), trace_store=backend)
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
     monkeypatch.setattr(handlers, "_tracking_store", store)
     try:
         exp_id = store.create_experiment("backend-http-issues")

@@ -30,18 +30,27 @@ class AbstractTraceStore(ABC):
     other tracking metadata, associations, and cross-store lifecycle coordination.
     """
 
+    def validate_tracking_store(self, tracking_store: "AbstractStore") -> None:
+        """Raise an MlflowException if this host is incompatible. By default, accept any host."""
+
     def set_tracking_store(self, tracking_store: "AbstractStore") -> None:
         """Bind optional host context from the factory after the tracking constructor finishes.
 
-        Overrides should call ``super().set_tracking_store(tracking_store)``. Hybrid backends can
-        use ``with tracking_store.use_default_trace_store():`` for native host trace operations.
+        Overrides must call ``super().set_tracking_store(tracking_store)`` before using the host.
+        For SQL delegation, use ``SqlAlchemyTraceStore.from_tracking_store``.
         A backend instance must not be shared between tracking store instances.
         """
         if hasattr(self, "_tracking_store") and self._tracking_store is not tracking_store:
             raise MlflowException.invalid_parameter_value(
                 "A trace store instance cannot be shared between tracking stores."
             )
+        self.validate_tracking_store(tracking_store)
         self._tracking_store = tracking_store
+
+    @property
+    def supports_workspaces(self) -> bool:
+        """Whether the store enforces workspace isolation for its trace operations."""
+        return False
 
     def deprecated_start_trace_v2(
         self,
@@ -94,7 +103,8 @@ class AbstractTraceStore(ABC):
 
         For soft deletion, remove assessments produced by experiment runs and preserve
         restorable trace data. If permanent, remove all experiment trace data and aggregates.
-        The experiment and its runs may already be gone.
+        The experiment and its runs may already be gone. Report the actual deleted trace IDs
+        through ``on_traces_deleted`` so the host can remove references to plugin-only traces.
         """
         raise MlflowNotImplementedException()
 
@@ -133,7 +143,9 @@ class AbstractTraceStore(ABC):
 
         Scope counts to the current workspace. IDs with no matching traces may be omitted.
         """
-        raise MlflowNotImplementedException("This trace store does not support issue trace counts.")
+        raise MlflowNotImplementedException(
+            f"{type(self).__name__} does not support issue trace counts."
+        )
 
     def start_trace(self, trace_info: TraceInfo) -> TraceInfo:
         """
