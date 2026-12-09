@@ -1253,9 +1253,7 @@ def _get_scoped_registered_model_filter() -> str | None:
     return getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) if has_request_context() else None
 
 
-def _get_request_message(
-    request_message, flask_request=request, schema=None, *, raise_on_parse_error=False
-):
+def _get_request_message(request_message, flask_request=request, schema=None):
     # Flask dispatches HEAD to the ListScorers GET view. Keep its selector parsing
     # identical without changing method policy for unrelated endpoints.
     if (
@@ -1292,6 +1290,10 @@ def _get_request_message(
                 request_json[field.name] = value
     else:
         request_json = _get_normalized_request_json(flask_request)
+        # A non-object body carries no fields. Treat it as empty, as the authorization
+        # layer does, so both layers act on the same (empty) request.
+        if not isinstance(request_json, dict):
+            request_json = {}
 
     _reject_conflicting_field_aliases(request_json, request_message.DESCRIPTOR)
     proto_parsing_succeeded = True
@@ -1303,8 +1305,10 @@ def _get_request_message(
         parse_error = e
 
     _validate_request_json_with_schema(request_json, schema, proto_parsing_succeeded)
-    # Auth scopers must reject partial messages before rewriting authorization fields.
-    if raise_on_parse_error and parse_error is not None:
+    # `ParseDict` stops at the first invalid field, leaving the message partially populated.
+    # Refuse it rather than act on a message that differs from the request body, which the
+    # authorization layer may have read.
+    if parse_error is not None:
         raise MlflowException.invalid_parameter_value(
             f"Invalid request: {parse_error}"
         ) from parse_error
@@ -4115,7 +4119,13 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
             "Ensure X-MLFLOW-WORKSPACE is set or call mlflow.set_workspace()."
         )
 
-    normalized = artifact_path.lstrip("/") if artifact_path else ""
+    # The artifact store resolves `.` segments, so `./workspaces/<ws>` names the same directory
+    # as `workspaces/<ws>`. Drop them before matching the reserved prefix.
+    normalized = (
+        "/".join(segment for segment in artifact_path.split("/") if segment != ".").lstrip("/")
+        if artifact_path
+        else ""
+    )
     base = posixpath.join("workspaces", workspace)
 
     if not normalized:
@@ -4125,7 +4135,7 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
 
     # Case-insensitive because a case-insensitive local store serves ``WORKSPACES/`` as
     # ``workspaces/``.
-    if workspace == DEFAULT_WORKSPACE_NAME and not normalized.lower().startswith("workspaces/"):
+    if workspace == DEFAULT_WORKSPACE_NAME and normalized.split("/", 1)[0].lower() != "workspaces":
         # Legacy default-workspace artifacts never had the workspace prefix; allow them to be served
         # without rewriting as long as the path isn't trying to opt into the reserved namespace.
         return artifact_path
@@ -4142,9 +4152,19 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
                 f"Artifact path targets workspace '{requested_workspace}' "
                 f"but the workspace specified in the request is '{workspace}'."
             )
-        return normalized
+        # Keep everything after the prefix as sent: object stores such as S3 keep `.` segments in
+        # keys, so resolving them would address a different object than the one uploaded.
+        segments = artifact_path.split("/")
+        index = 0
+        # Skip to `workspaces`, then past it to the workspace name.
+        while segments[index] in ("", "."):
+            index += 1
+        index += 1
+        while segments[index] == ".":
+            index += 1
+        return "/".join([leading_segments[0], requested_workspace, *segments[index + 1 :]])
 
-    return posixpath.join(base, normalized)
+    return posixpath.join(base, artifact_path.lstrip("/"))
 
 
 @catch_mlflow_exception
@@ -4241,6 +4261,13 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     artifact_path = validate_path_is_safe(artifact_path)
     _reject_skill_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
+    # The artifact root, the shared `workspaces` directory and each workspace root hold Skill
+    # uploads, which must not be deleted.
+    segments = [segment for segment in artifact_path.split("/") if segment not in ("", ".")]
+    if not segments or (len(segments) <= 2 and segments[0].lower() == "workspaces"):
+        raise MlflowException.invalid_parameter_value(
+            "Cannot delete the artifact root or a workspace root."
+        )
     _get_request_message(DeleteArtifact())
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     artifact_repo.delete_artifacts(artifact_path)
@@ -7443,6 +7470,9 @@ def _create_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when enabled (False is the default), so stores that predate the
+        # parameter, e.g. plugin stores, keep working for requests that don't use it.
+        **({"exclude_content": True} if request_message.exclude_content else {}),
     )
     response_message = CreateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7524,6 +7554,12 @@ def _update_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when set, as for create; an explicit False is how redaction is turned off.
+        **(
+            {"exclude_content": request_message.exclude_content}
+            if request_message.HasField("exclude_content")
+            else {}
+        ),
     )
     response_message = UpdateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())

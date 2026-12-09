@@ -4909,6 +4909,66 @@ async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyS
     assert jspan.parent_id == gspan.span_id
 
 
+@pytest.mark.asyncio
+async def test_embeddings_guardrail_spans_follow_exclude_content(store: SqlAlchemyStore):
+    endpoint_name = "ep-embed-guardrail-redacted"
+    experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
+    secret = store.create_gateway_secret(
+        secret_name=f"key-{endpoint_name}",
+        secret_value={"api_key": "sk-test"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"model-{endpoint_name}",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="text-embedding-3-small",
+    )
+    store.create_gateway_endpoint(
+        name=endpoint_name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+        experiment_id=experiment_id,
+    )
+    _setup_db_guardrail(store, endpoint_name, "BEFORE", "VALIDATION", name="safety-check")
+
+    mock_request = create_mock_request()
+    mock_request.json = AsyncMock(
+        return_value={"model": endpoint_name, "input": "SECRET embedding input"}
+    )
+    mock_response = {
+        "object": "list",
+        "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": 5, "total_tokens": 5},
+    }
+    with (
+        patch(
+            "mlflow.genai.scorers.base.Scorer.model_validate",
+            return_value=_SimpleScorer(passing=True),
+        ),
+        mock.patch("mlflow.gateway.providers.openai.send_request", return_value=mock_response),
+    ):
+        await openai_passthrough_embeddings(mock_request)
+
+    # The guardrail runs inside the gateway trace instead of starting its own trace, so
+    # its spans are redacted along with the rest of the gateway call.
+    [trace] = TracingClient().search_traces(locations=[experiment_id])
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    assert "SECRET" not in trace.to_json()
+    span_map = {s.name: s for s in trace.data.spans}
+    [root] = [s for s in trace.data.spans if s.parent_id is None]
+    assert span_map["guardrail/safety-check"].parent_id == root.span_id
+    assert span_map["judge"].parent_id == span_map["guardrail/safety-check"].span_id
+
+
 # ==================== Per-user budget: username derivation ====================
 
 

@@ -3774,9 +3774,7 @@ def _is_supported_experiment_grant_id(value: str) -> bool:
 
 
 def _scope_experiment_search_query() -> None:
-    message = _get_request_message(
-        SearchExperiments(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
-    )
+    message = _get_request_message(SearchExperiments(), schema={"filter": [_assert_string]})
     # Validate before composing so caller comments cannot swallow the authorization clause.
     SearchExperimentsUtils.parse_search_filter(message.filter)
     scope = _get_resource_read_scope_for_user(
@@ -3802,9 +3800,7 @@ _MAX_SCOPED_SEARCH_NAMES = 900
 
 
 def _scope_registered_model_search_query() -> None:
-    message = _get_request_message(
-        SearchRegisteredModels(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
-    )
+    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
     # Validate before composing so caller comments cannot swallow the authorization clause.
     parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
     # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
@@ -3894,7 +3890,6 @@ def _scope_batch_trace_query() -> None:
     message = _get_request_message(
         message,
         schema={"experiment_ids": [_assert_array, _assert_item_type_string]},
-        raise_on_parse_error=True,
     )
     scoped_ids = _scope_experiment_ids(message, allow_missing=True)
     if scoped_ids is None:
@@ -3911,7 +3906,6 @@ def _scope_logged_model_query() -> None:
     message = _get_request_message(
         SearchLoggedModels(),
         schema={"experiment_ids": [_assert_array, _assert_item_type_string, _assert_required]},
-        raise_on_parse_error=True,
     )
     experiment_ids = _scope_experiment_ids(message, allow_missing=False)
     if experiment_ids is None:
@@ -5827,11 +5821,10 @@ def validate_can_delete_dataset():
 
 
 def _experiment_ids_from_request(request_message) -> list[str]:
-    # Use the handler's request-source normalization; reject partial parses for authorization.
+    # Use the handler's request-source normalization.
     message = _get_request_message(
         request_message,
         schema={"experiment_ids": [_assert_array, _assert_item_type_string]},
-        raise_on_parse_error=True,
     )
     return list(message.experiment_ids)
 

@@ -30,6 +30,9 @@ class TraceMetadataKey:
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
     GATEWAY_REQUEST_TYPE = "mlflow.gateway.requestType"
     GATEWAY_CALLER = "mlflow.gateway.caller"
+    # "true" on traces of endpoints with `exclude_content` enabled: request/response content
+    # was removed from every span before export.
+    GATEWAY_EXCLUDE_CONTENT = "mlflow.gateway.excludeContent"
     # Store the user ID/name from authentication
     AUTH_USER_ID = "mlflow.auth.userId"
     AUTH_USERNAME = "mlflow.auth.username"

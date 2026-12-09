@@ -151,6 +151,8 @@ from mlflow.protos.service_pb2 import (
     LinkPromptsToTrace,
     ListScorers,
     ListScorerVersions,
+    LogMetric,
+    LogParam,
     QueryTraceMetrics,
     RegisterScorer,
     SearchExperiments,
@@ -159,14 +161,17 @@ from mlflow.protos.service_pb2 import (
     SearchTraces,
     SearchTracesV3,
     SetExperimentTag,
+    SetTag,
     SetTraceTag,
     SetTraceTagV3,
     StartTrace,
     StartTraceV3,
     TraceLocation,
     TraceTag,
+    UpdateGatewayEndpoint,
     UpdateGatewayModelDefinition,
     UpdateGatewaySecret,
+    UpdateRun,
 )
 from mlflow.protos.service_pb2 import (
     FallbackStrategy as ProtoFallbackStrategy,
@@ -199,6 +204,7 @@ from mlflow.server.handlers import (
     _create_artifact_file_response,
     _create_dataset_handler,
     _create_experiment,
+    _create_gateway_endpoint,
     _create_gateway_model_definition,
     _create_gateway_secret,
     _create_issue,
@@ -279,6 +285,7 @@ from mlflow.server.handlers import (
     _set_trace_tag_v3,
     _start_trace_v3,
     _transition_stage,
+    _update_gateway_endpoint,
     _update_gateway_model_definition,
     _update_gateway_secret,
     _update_issue,
@@ -943,6 +950,30 @@ def test_get_request_message_accepts_a_single_json_name_spelling():
     msg = _get_request_message(UpdateGatewaySecret(), flask_request=request)
     assert msg.secret_id == "victim"
     assert dict(msg.auth_config) == {"api_base": "x"}
+
+
+@pytest.mark.parametrize(
+    ("request_message", "body"),
+    [
+        (SetTag(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (LogParam(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (
+            LogMetric(),
+            {"run_uuid": "a", "key": "k", "value": 1.0, "dataset_digest": "\ud800", "run_id": "b"},
+        ),
+        (UpdateRun(), {"run_uuid": "a", "run_name": "\ud800", "run_id": "b"}),
+    ],
+)
+def test_get_request_message_rejects_partially_parsed_messages(request_message, body):
+    request = mock.MagicMock()
+    request.method = "POST"
+    request.content_type = "application/json"
+    request.get_json = mock.MagicMock()
+    request.get_json.return_value = body
+    with pytest.raises(MlflowException, match="Invalid request") as exc:
+        _get_request_message(request_message, flask_request=request)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    request.get_json.assert_called_once_with(force=True, silent=True)
 
 
 def test_can_parse_post_json_with_content_type_params():
@@ -6279,6 +6310,45 @@ def test_create_gateway_endpoint_accepts_specified_linkage_type(
     mock_tracking_store.create_gateway_endpoint.assert_called_once()
 
 
+@pytest.mark.parametrize("exclude_content", [None, True, False])
+def test_gateway_endpoint_handlers_pass_exclude_content_only_when_set(
+    mock_get_request_message, mock_tracking_store, exclude_content
+):
+    # Stores whose create/update methods predate the parameter (e.g. plugins) keep working
+    # for requests that don't use it. Update still forwards an explicit False, which turns
+    # redaction off.
+    mock_endpoint = mock.MagicMock()
+    mock_endpoint.to_proto.return_value = GatewayEndpoint(endpoint_id="ep-123")
+    mock_tracking_store.create_gateway_endpoint.return_value = mock_endpoint
+    mock_tracking_store.update_gateway_endpoint.return_value = mock_endpoint
+
+    create_msg = CreateGatewayEndpoint(name="valid-name")
+    config = create_msg.model_configs.add()
+    config.model_definition_id = "d-123"
+    config.linkage_type = ProtoGatewayModelLinkageType.PRIMARY
+    update_msg = UpdateGatewayEndpoint(endpoint_id="ep-123")
+    if exclude_content is not None:
+        create_msg.exclude_content = exclude_content
+        update_msg.exclude_content = exclude_content
+
+    mock_get_request_message.return_value = create_msg
+    assert _create_gateway_endpoint().status_code == 200
+    mock_get_request_message.return_value = update_msg
+    assert _update_gateway_endpoint().status_code == 200
+
+    create_kwargs = mock_tracking_store.create_gateway_endpoint.call_args.kwargs
+    if exclude_content:
+        assert create_kwargs["exclude_content"] is True
+    else:
+        assert "exclude_content" not in create_kwargs
+
+    update_kwargs = mock_tracking_store.update_gateway_endpoint.call_args.kwargs
+    if exclude_content is None:
+        assert "exclude_content" not in update_kwargs
+    else:
+        assert update_kwargs["exclude_content"] is exclude_content
+
+
 def test_update_gateway_endpoint_rejects_unspecified_linkage_type(
     mock_get_request_message, mock_tracking_store
 ):
@@ -8175,6 +8245,63 @@ def test_skill_content_cannot_be_mutated_through_flask_artifact_handlers(
     get_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("enable_workspaces", [False, True])
+@pytest.mark.parametrize("path", [".", "%2E", "./", "./."])
+def test_delete_artifact_mlflow_artifacts_rejects_artifact_root(
+    enable_serve_artifacts, monkeypatch, enable_workspaces, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(enable_workspaces).lower())
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext(DEFAULT_WORKSPACE_NAME),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces/", "Workspaces", "workspaces/team-a"])
+def test_delete_artifact_mlflow_artifacts_rejects_workspaces_dir_without_workspaces(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    with (
+        app.test_request_context(method="DELETE"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [".", "./", "workspaces/team-a", "./workspaces/team-a/."])
+def test_delete_artifact_mlflow_artifacts_rejects_workspace_root(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext("team-a"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "handler",
     [
@@ -9381,6 +9508,54 @@ def test_get_workspace_scoped_repo_path_if_enabled_prefix_ignores_case(
             _get_workspace_scoped_repo_path_if_enabled(f"{prefix}/{workspace}/data.txt")
             == f"{prefix}/{workspace}/data.txt"
         )
+
+
+@pytest.mark.parametrize("workspace", [DEFAULT_WORKSPACE_NAME, "team-a"])
+@pytest.mark.parametrize(
+    "path",
+    ["./workspaces/team-b/data.txt", ".//workspaces/team-b/data.txt", "workspaces/./team-b/x"],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_resolves_dot_segments(
+    monkeypatch, workspace, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        with pytest.raises(MlflowException, match="targets workspace 'team-b'"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
+        assert (
+            _get_workspace_scoped_repo_path_if_enabled(f"./workspaces/{workspace}/data.txt")
+            == f"workspaces/{workspace}/data.txt"
+        )
+
+
+@pytest.mark.parametrize(
+    ("workspace", "path", "expected"),
+    [
+        ("team-a", "reports/./out.txt", "workspaces/team-a/reports/./out.txt"),
+        ("team-a", "workspaces/team-a/reports/./out.txt", "workspaces/team-a/reports/./out.txt"),
+        ("team-a", "./workspaces/./team-a/./out.txt", "workspaces/team-a/./out.txt"),
+        ("default", "./workspaces/./default/./out.txt", "workspaces/default/./out.txt"),
+    ],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_keeps_dot_segments_after_prefix(
+    monkeypatch, workspace, path, expected
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        assert _get_workspace_scoped_repo_path_if_enabled(path) == expected
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces", "WORKSPACES/"])
+def test_get_workspace_scoped_repo_path_if_enabled_default_rejects_workspaces_root(
+    monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
+        with pytest.raises(MlflowException, match="must include a workspace name"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
 
 
 def test_get_workspace_scoped_repo_path_if_enabled_requires_active_workspace(monkeypatch):
