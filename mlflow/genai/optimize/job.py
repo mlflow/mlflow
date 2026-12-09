@@ -1,7 +1,7 @@
 import inspect
 import logging
 from dataclasses import asdict, dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Callable
 
 from mlflow.entities.model_registry import PromptVersion
@@ -61,7 +61,7 @@ def _validate_dataset_inputs(df: Any) -> None:
         _validate_no_format_options(inputs)
 
 
-class OptimizerType(str, Enum):
+class OptimizerType(StrEnum):
     """Supported prompt optimizer types."""
 
     GEPA = "gepa"

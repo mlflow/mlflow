@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from opentelemetry import trace as trace_api
 from opentelemetry.proto.trace.v1.trace_pb2 import Status as OtelStatus
@@ -10,7 +10,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 
 
-class SpanStatusCode(str, Enum):
+class SpanStatusCode(StrEnum):
     """Enum for status code of a span"""
 
     # Uses the same set of status codes as OpenTelemetry

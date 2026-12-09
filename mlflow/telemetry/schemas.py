@@ -2,13 +2,13 @@ import json
 import platform
 import sys
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from mlflow.version import IS_MLFLOW_SKINNY, IS_TRACING_SDK_ONLY, VERSION
 
 
-class Status(str, Enum):
+class Status(StrEnum):
     UNKNOWN = "unknown"
     SUCCESS = "success"
     FAILURE = "failure"
@@ -46,7 +46,7 @@ class Record:
         return result
 
 
-class Environment(str, Enum):
+class Environment(StrEnum):
     KAGGLE = "kaggle"
     COLAB = "colab"
     AZURE_ML = "azure_ml"
@@ -56,7 +56,7 @@ class Environment(str, Enum):
     DEMO = "demo"
 
 
-class CodingAgent(str, Enum):
+class CodingAgent(StrEnum):
     CLAUDE_CODE = "claude-code"
     CLINE = "cline"
     CODEX = "codex"
@@ -86,7 +86,7 @@ ENV_VAR_TO_ENVIRONMENT_MAP = {
 }
 
 
-class SourceSDK(str, Enum):
+class SourceSDK(StrEnum):
     MLFLOW_TRACING = "mlflow-tracing"
     MLFLOW = "mlflow"
     MLFLOW_SKINNY = "mlflow-skinny"

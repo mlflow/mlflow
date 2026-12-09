@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import StrEnum
 from typing import cast
 
 from opentelemetry import trace as trace_api
@@ -6,7 +6,7 @@ from opentelemetry import trace as trace_api
 from mlflow.protos import service_pb2 as pb
 
 
-class TraceState(str, Enum):
+class TraceState(StrEnum):
     """Enum representing the state of a trace.
 
     - ``STATE_UNSPECIFIED``: Unspecified trace state.
@@ -19,9 +19,6 @@ class TraceState(str, Enum):
     OK = "OK"
     ERROR = "ERROR"
     IN_PROGRESS = "IN_PROGRESS"
-
-    def __str__(self) -> str:
-        return self.value
 
     def to_proto(self) -> int:
         # `EnumTypeWrapper.Value` is untyped upstream, hence the cast.

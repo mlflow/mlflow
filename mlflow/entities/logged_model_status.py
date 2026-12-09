@@ -1,19 +1,16 @@
-from enum import Enum
+from enum import StrEnum
 
 from mlflow.exceptions import MlflowException
 from mlflow.protos import service_pb2 as pb2
 
 
-class LoggedModelStatus(str, Enum):
+class LoggedModelStatus(StrEnum):
     """Enum for status of an :py:class:`mlflow.entities.LoggedModel`."""
 
     UNSPECIFIED = "UNSPECIFIED"
     PENDING = "PENDING"
     READY = "READY"
     FAILED = "FAILED"
-
-    def __str__(self):
-        return self.value
 
     @staticmethod
     def is_finalized(status) -> bool:

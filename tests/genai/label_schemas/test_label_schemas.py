@@ -385,10 +385,7 @@ def test_label_schema_type_enum_values(enum_member, expected_value):
     ],
 )
 def test_label_schema_type_enum_membership(value, should_be_member):
-    if should_be_member:
-        assert value in LabelSchemaType
-    else:
-        assert value not in LabelSchemaType
+    assert (value in list(LabelSchemaType)) == should_be_member
 
 
 # LabelSchema tests

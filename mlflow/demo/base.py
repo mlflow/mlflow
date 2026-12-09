@@ -1,7 +1,7 @@
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from mlflow.tracking._tracking_service.utils import _get_store
 
@@ -11,7 +11,7 @@ DEMO_EXPERIMENT_NAME = "MLflow Demo"
 DEMO_PROMPT_PREFIX = "mlflow-demo"
 
 
-class DemoFeature(str, Enum):
+class DemoFeature(StrEnum):
     """Enumeration of demo features that can be generated."""
 
     TRACES = "traces"

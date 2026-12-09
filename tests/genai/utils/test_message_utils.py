@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import StrEnum
 
 import pydantic
 import pytest
@@ -240,7 +240,7 @@ def test_pydantic_to_response_format_sets_additional_properties_on_nested_object
 
 
 def test_pydantic_to_response_format_removes_keywords_from_ref_nodes():
-    class Severity(str, Enum):
+    class Severity(StrEnum):
         LOW = "low"
         HIGH = "high"
 

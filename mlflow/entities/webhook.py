@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import StrEnum
 from typing import Literal, Self, TypeAlias
 
 from mlflow.exceptions import MlflowException
@@ -11,12 +11,9 @@ from mlflow.protos.webhooks_pb2 import WebhookTestResult as ProtoWebhookTestResu
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
 
-class WebhookStatus(str, Enum):
+class WebhookStatus(StrEnum):
     ACTIVE = "ACTIVE"
     DISABLED = "DISABLED"
-
-    def __str__(self) -> str:
-        return self.value
 
     @classmethod
     def from_proto(cls, proto: int) -> Self:
@@ -33,7 +30,7 @@ class WebhookStatus(str, Enum):
         return self == WebhookStatus.ACTIVE
 
 
-class WebhookEntity(str, Enum):
+class WebhookEntity(StrEnum):
     REGISTERED_MODEL = "registered_model"
     MODEL_VERSION = "model_version"
     MODEL_VERSION_TAG = "model_version_tag"
@@ -44,9 +41,6 @@ class WebhookEntity(str, Enum):
     PROMPT_VERSION_TAG = "prompt_version_tag"
     PROMPT_ALIAS = "prompt_alias"
     BUDGET_POLICY = "budget_policy"
-
-    def __str__(self) -> str:
-        return self.value
 
     @classmethod
     def from_proto(cls, proto: int) -> Self:
@@ -59,15 +53,12 @@ class WebhookEntity(str, Enum):
         return ProtoWebhookEntity.Value(proto_name)
 
 
-class WebhookAction(str, Enum):
+class WebhookAction(StrEnum):
     CREATED = "created"
     UPDATED = "updated"
     DELETED = "deleted"
     SET = "set"
     EXCEEDED = "exceeded"
-
-    def __str__(self) -> str:
-        return self.value
 
     @classmethod
     def from_proto(cls, proto: int) -> Self:

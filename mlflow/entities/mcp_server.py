@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from mlflow.exceptions import MlflowException
@@ -13,14 +13,11 @@ if TYPE_CHECKING:
     from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 
 
-class MCPStatus(str, Enum):
+class MCPStatus(StrEnum):
     DRAFT = "draft"
     ACTIVE = "active"
     DEPRECATED = "deprecated"
     DELETED = "deleted"
-
-    def __str__(self):
-        return self.value
 
 
 VALID_STATUS_TRANSITIONS: dict[MCPStatus, set[MCPStatus]] = {
@@ -30,12 +27,9 @@ VALID_STATUS_TRANSITIONS: dict[MCPStatus, set[MCPStatus]] = {
 }
 
 
-class MCPRemoteTransportType(str, Enum):
+class MCPRemoteTransportType(StrEnum):
     STREAMABLE_HTTP = "streamable-http"
     SSE = "sse"
-
-    def __str__(self):
-        return self.value
 
 
 _MCP_SERVER_NAME_NAMESPACE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$")

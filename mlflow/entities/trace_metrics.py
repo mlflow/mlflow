@@ -1,18 +1,15 @@
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import cast
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos import service_pb2 as pb
 
 
-class MetricViewType(str, Enum):
+class MetricViewType(StrEnum):
     TRACES = "TRACES"
     SPANS = "SPANS"
     ASSESSMENTS = "ASSESSMENTS"
-
-    def __str__(self) -> str:
-        return self.value
 
     def to_proto(self) -> int:
         # `EnumTypeWrapper.Value` is untyped upstream, hence the cast.
@@ -23,16 +20,13 @@ class MetricViewType(str, Enum):
         return cls(pb.MetricViewType.Name(proto))
 
 
-class AggregationType(str, Enum):
+class AggregationType(StrEnum):
     COUNT = "COUNT"
     SUM = "SUM"
     AVG = "AVG"
     PERCENTILE = "PERCENTILE"
     MIN = "MIN"
     MAX = "MAX"
-
-    def __str__(self) -> str:
-        return self.value
 
     def to_proto(self) -> int:
         # `EnumTypeWrapper.Value` is untyped upstream, hence the cast.

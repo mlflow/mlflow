@@ -1,6 +1,6 @@
 import os
 import time
-from enum import Enum
+from enum import StrEnum
 from typing import NamedTuple
 
 import mlflow
@@ -138,7 +138,7 @@ class _OpenAIApiConfig(NamedTuple):
 
 # See https://github.com/openai/openai-python/blob/cf03fe16a92cd01f2a8867537399c12e183ba58e/openai/__init__.py#L30-L38
 # for the list of environment variables that openai-python uses
-class _OpenAIEnvVar(str, Enum):
+class _OpenAIEnvVar(StrEnum):
     OPENAI_API_TYPE = "OPENAI_API_TYPE"
     OPENAI_BASE_URL = "OPENAI_BASE_URL"
     OPENAI_API_BASE = "OPENAI_API_BASE"

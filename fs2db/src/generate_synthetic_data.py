@@ -73,7 +73,7 @@ SIZES: dict[Size, SizeConfig] = {
 }
 
 
-class Feature(str, enum.Enum):
+class Feature(enum.StrEnum):
     DATASETS = "datasets"
     TRACES = "traces"
     ASSESSMENTS = "assessments"

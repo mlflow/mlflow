@@ -410,6 +410,7 @@ select = [
   "UP030",   # format-literals
   "UP031",   # printf-string-format
   "UP034",   # extraneous-parenthesis
+  "UP042",   # replace-str-enum
   "UP045",   # non-pep604-annotation-optional
   "W",       # warning
 ]

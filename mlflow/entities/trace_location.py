@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from mlflow.entities._mlflow_object import _MlflowObject
@@ -237,7 +237,7 @@ class UnityCatalog(TraceLocationBase):
         return uc_table_prefix_location_from_proto(proto)
 
 
-class TraceLocationType(str, Enum):
+class TraceLocationType(StrEnum):
     TRACE_LOCATION_TYPE_UNSPECIFIED = "TRACE_LOCATION_TYPE_UNSPECIFIED"
     MLFLOW_EXPERIMENT = "MLFLOW_EXPERIMENT"
     INFERENCE_TABLE = "INFERENCE_TABLE"

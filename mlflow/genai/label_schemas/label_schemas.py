@@ -1,10 +1,10 @@
 import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, TypeVar
 
 from mlflow.exceptions import MlflowException
-from mlflow.genai.utils.enum_utils import StrEnum
 from mlflow.protos import label_schemas_pb2 as _ls_pb
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 

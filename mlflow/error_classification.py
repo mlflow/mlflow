@@ -38,10 +38,10 @@ When to override at a raise site:
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 
-class SqlState(str, Enum):
+class SqlState(StrEnum):
     """SQLSTATE codes for MLflow error classification."""
 
     # Client system errors (XXM0x)
@@ -82,7 +82,7 @@ class SqlState(str, Enum):
         return result.value if result is not None else None
 
 
-class ErrorClass(str, Enum):
+class ErrorClass(StrEnum):
     """Error class names for MLflow error classification."""
 
     # Client error classes

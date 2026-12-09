@@ -14,7 +14,8 @@ directly.
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from enum import StrEnum
+from typing import NamedTuple, TypeVar
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.review_queues.review_queues import (
@@ -58,30 +59,27 @@ def _validate_non_empty_string(value: object, field: str, max_length: int) -> No
         raise _invalid(f"`{field}` must be at most {max_length} characters; got {len(value)}.")
 
 
+_E = TypeVar("_E", bound=StrEnum)
+
+
+def _coerce_enum(enum_type: type[_E], value: object, field: str) -> _E:
+    try:
+        return enum_type(value)
+    except ValueError:
+        valid_values = [member.value for member in enum_type]
+        raise _invalid(f"`{field}` must be one of {valid_values}; got {value!r}.") from None
+
+
 def coerce_queue_type(queue_type: object) -> ReviewQueueType:
-    if isinstance(queue_type, ReviewQueueType):
-        return queue_type
-    if queue_type not in ReviewQueueType:
-        raise _invalid(
-            f"`queue_type` must be one of {ReviewQueueType.values()}; got {queue_type!r}."
-        )
-    return ReviewQueueType(queue_type)
+    return _coerce_enum(ReviewQueueType, queue_type, "queue_type")
 
 
 def coerce_item_type(item_type: object) -> ReviewItemType:
-    if isinstance(item_type, ReviewItemType):
-        return item_type
-    if item_type not in ReviewItemType:
-        raise _invalid(f"`item_type` must be one of {ReviewItemType.values()}; got {item_type!r}.")
-    return ReviewItemType(item_type)
+    return _coerce_enum(ReviewItemType, item_type, "item_type")
 
 
 def coerce_status(status: object) -> ReviewStatus:
-    if isinstance(status, ReviewStatus):
-        return status
-    if status not in ReviewStatus:
-        raise _invalid(f"`status` must be one of {ReviewStatus.values()}; got {status!r}.")
-    return ReviewStatus(status)
+    return _coerce_enum(ReviewStatus, status, "status")
 
 
 def normalize_user(user: object) -> str:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.service_pb2 import FallbackConfig as ProtoFallbackConfig
@@ -26,13 +26,13 @@ from mlflow.protos.service_pb2 import RoutingStrategy as ProtoRoutingStrategy
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
 
-class GatewayResourceType(str, Enum):
+class GatewayResourceType(StrEnum):
     """Valid MLflow resource types that can use gateway endpoints."""
 
     SCORER = "scorer"
 
 
-class RoutingStrategy(str, Enum):
+class RoutingStrategy(StrEnum):
     """Routing strategy for gateway endpoints."""
 
     REQUEST_BASED_TRAFFIC_SPLIT = "REQUEST_BASED_TRAFFIC_SPLIT"
@@ -49,7 +49,7 @@ class RoutingStrategy(str, Enum):
         return ProtoRoutingStrategy.Value(self.value)
 
 
-class FallbackStrategy(str, Enum):
+class FallbackStrategy(StrEnum):
     """Fallback strategy for routing."""
 
     SEQUENTIAL = "SEQUENTIAL"
@@ -66,7 +66,7 @@ class FallbackStrategy(str, Enum):
         return ProtoFallbackStrategy.Value(self.value)
 
 
-class GatewayModelLinkageType(str, Enum):
+class GatewayModelLinkageType(StrEnum):
     """Type of linkage between endpoint and model definition."""
 
     PRIMARY = "PRIMARY"

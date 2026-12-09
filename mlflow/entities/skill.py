@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any, NotRequired, TypedDict
 
 from mlflow.entities.skill_source import SkillSourceType
@@ -23,14 +23,11 @@ class RegistryIcon(TypedDict):
     theme: NotRequired[str]
 
 
-class SkillStatus(str, Enum):
+class SkillStatus(StrEnum):
     DRAFT = "draft"
     ACTIVE = "active"
     DEPRECATED = "deprecated"
     DELETED = "deleted"
-
-    def __str__(self):
-        return self.value
 
 
 VALID_SKILL_STATUS_TRANSITIONS: dict[SkillStatus, set[SkillStatus]] = {

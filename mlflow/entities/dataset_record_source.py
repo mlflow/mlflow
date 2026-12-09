@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any, cast
 
 from mlflow.entities._mlflow_object import _MlflowObject
@@ -16,7 +16,7 @@ from mlflow.protos.datasets_pb2 import DatasetRecordSource as ProtoDatasetRecord
 _PROTO_UNSPECIFIED_SOURCE_TYPE_NAME = "SOURCE_TYPE_UNSPECIFIED"
 
 
-class DatasetRecordSourceType(str, Enum):
+class DatasetRecordSourceType(StrEnum):
     """
     Enumeration for dataset record source types.
 

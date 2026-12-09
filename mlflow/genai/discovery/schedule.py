@@ -18,7 +18,7 @@ import logging
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -67,7 +67,7 @@ def _has_control_char(text: str) -> bool:
 MAX_MODEL_IDENTIFIER_LENGTH = 200
 
 
-class DetectionCadence(str, Enum):
+class DetectionCadence(StrEnum):
     """How often a schedule runs. ``off`` is not a cadence -- it is the absence of a schedule."""
 
     HOURLY = "hourly"

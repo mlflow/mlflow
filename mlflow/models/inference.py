@@ -18,7 +18,7 @@ MLflow versions can add fields without breaking older ones.
 """
 
 import copy
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal, TypedDict
 
 from mlflow.exceptions import MlflowException
@@ -30,7 +30,7 @@ SOURCE = "source"
 BATCHABLE_UNKNOWN: Literal["unknown"] = "unknown"
 
 
-class BatchableSource(str, Enum):
+class BatchableSource(StrEnum):
     """Who determined the ``batchable`` value."""
 
     # The user passed ``inference={"batchable": ...}`` when logging the model.

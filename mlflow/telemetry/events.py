@@ -1,7 +1,7 @@
 import inspect
 import sys
 from collections import Counter
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import urlparse
 
@@ -865,7 +865,7 @@ class GatewayListSecretsEvent(Event):
 
 
 # Gateway Invocation Events
-class GatewayInvocationType(str, Enum):
+class GatewayInvocationType(StrEnum):
     """Type of gateway invocation endpoint."""
 
     MLFLOW_INVOCATIONS = "mlflow_invocations"
@@ -967,7 +967,7 @@ class TraceAttachmentsEvent(Event):
         return None
 
 
-class TraceSource(str, Enum):
+class TraceSource(StrEnum):
     """Source of a trace received by the MLflow server."""
 
     MLFLOW_PYTHON_CLIENT = "MLFLOW_PYTHON_CLIENT"

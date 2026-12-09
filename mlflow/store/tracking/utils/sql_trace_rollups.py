@@ -31,7 +31,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
@@ -103,18 +103,15 @@ MAX_RAW_RANGES = 8
 SUPPORTED_PERCENTILE_VALUES = frozenset({50.0, 90.0, 99.0})
 
 
-class RollupFamily(str, Enum):
+class RollupFamily(StrEnum):
     """Rollup table family, persisted in ``sql_trace_rollup_rebuild_queue.rollup_family``."""
 
     TRACE_METRIC = "trace_metric"
     SPAN_COST = "span_cost"
     ASSESSMENT = "assessment"
 
-    def __str__(self) -> str:
-        return self.value
 
-
-class GroupingSet(str, Enum):
+class GroupingSet(StrEnum):
     """Dimension set a rollup row aggregates. Persisted in ``grouping_set`` columns.
 
     ``global`` aggregates across all rows for the experiment and day without an optional dimension;
@@ -126,9 +123,6 @@ class GroupingSet(str, Enum):
     MODEL = "model"
     PROVIDER = "provider"
     MODEL_PROVIDER = "model_provider"
-
-    def __str__(self) -> str:
-        return self.value
 
 
 VIEW_TYPE_TO_FAMILY: dict[MetricViewType, RollupFamily] = {

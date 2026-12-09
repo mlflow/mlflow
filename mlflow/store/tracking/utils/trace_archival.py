@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from mlflow.entities import TraceInfo
 from mlflow.exceptions import MlflowException
@@ -24,7 +24,7 @@ _TRACE_ARCHIVAL_DURATION_MULTIPLIER_MILLIS = {
 _TRACE_ARCHIVAL_EXPERIMENT_ID_CHUNK_SIZE = 1000
 
 
-class _ArchiveNowRemainingState(str, Enum):
+class _ArchiveNowRemainingState(StrEnum):
     DONE = "done"
     ARCHIVABLE = "archivable"
     TRANSIENT = "transient"

@@ -1,9 +1,9 @@
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlencode
 
-from mlflow.genai.utils.enum_utils import StrEnum
 from mlflow.tracking import get_tracking_uri
 from mlflow.utils.annotations import experimental
 from mlflow.utils.databricks_utils import (

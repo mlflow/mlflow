@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, AsyncIterable
 
 import numpy as np
@@ -18,7 +18,7 @@ from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
 
 
-class PassthroughAction(str, Enum):
+class PassthroughAction(StrEnum):
     """
     Enum for passthrough endpoint actions.
     """

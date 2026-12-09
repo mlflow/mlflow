@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import cast
 
 from mlflow.entities._mlflow_object import _MlflowObject
@@ -14,7 +14,7 @@ from mlflow.protos.service_pb2 import GatewayBudgetPolicy as ProtoGatewayBudgetP
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
 
-class BudgetDurationUnit(str, Enum):
+class BudgetDurationUnit(StrEnum):
     """Duration unit for budget policy fixed windows."""
 
     MINUTES = "MINUTES"
@@ -35,7 +35,7 @@ class BudgetDurationUnit(str, Enum):
         return cast(ProtoBudgetDurationUnit, ProtoBudgetDurationUnit.Value(self.value))
 
 
-class BudgetTargetScope(str, Enum):
+class BudgetTargetScope(StrEnum):
     """Target scope for a budget policy."""
 
     GLOBAL = "GLOBAL"
@@ -55,7 +55,7 @@ class BudgetTargetScope(str, Enum):
         return cast(ProtoBudgetTargetScope, ProtoBudgetTargetScope.Value(self.value))
 
 
-class BudgetAction(str, Enum):
+class BudgetAction(StrEnum):
     """Action to take when a budget is exceeded."""
 
     ALERT = "ALERT"
@@ -73,7 +73,7 @@ class BudgetAction(str, Enum):
         return cast(ProtoBudgetAction, ProtoBudgetAction.Value(self.value))
 
 
-class BudgetUnit(str, Enum):
+class BudgetUnit(StrEnum):
     """Budget measurement unit."""
 
     USD = "USD"

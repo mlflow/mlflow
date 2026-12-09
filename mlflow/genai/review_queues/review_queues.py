@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from mlflow.exceptions import MlflowException
-from mlflow.genai.utils.enum_utils import StrEnum
 from mlflow.protos import review_queues_pb2 as _rq_pb
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils.annotations import experimental

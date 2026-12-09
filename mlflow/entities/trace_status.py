@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import StrEnum
 from typing import cast
 
 from opentelemetry import trace as trace_api
@@ -9,7 +9,7 @@ from mlflow.utils.annotations import deprecated
 
 
 @deprecated(alternative="mlflow.entities.trace_state.TraceState")
-class TraceStatus(str, Enum):
+class TraceStatus(StrEnum):
     """Enum for status of an :py:class:`mlflow.entities.TraceInfo`."""
 
     UNSPECIFIED = "TRACE_STATUS_UNSPECIFIED"

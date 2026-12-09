@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Iterator
 
 from mlflow.entities._job import Job, JobProgress
@@ -19,7 +19,7 @@ class JobTerminalStateUpdateException(MlflowException):
         )
 
 
-class JobUpdateStatus(str, Enum):
+class JobUpdateStatus(StrEnum):
     """Outcome of a conditional job state transition."""
 
     APPLIED = "APPLIED"

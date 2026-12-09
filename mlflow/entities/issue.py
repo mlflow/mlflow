@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from functools import cached_property
 from typing import Any
 
@@ -9,7 +9,7 @@ from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.issues_pb2 import Issue as ProtoIssue
 
 
-class IssueCategory(str, Enum):
+class IssueCategory(StrEnum):
     """Built-in issue categories. Custom categories can be supplied as strings."""
 
     CORRECTNESS = "correctness"
@@ -20,31 +20,22 @@ class IssueCategory(str, Enum):
     SAFETY = "safety"
     COST = "cost"
 
-    def __str__(self) -> str:
-        return self.value
 
-
-class IssueStatus(str, Enum):
+class IssueStatus(StrEnum):
     """Enum for status of an :py:class:`mlflow.entities.Issue`."""
 
     PENDING = "pending"
     REJECTED = "rejected"
     RESOLVED = "resolved"
 
-    def __str__(self) -> str:
-        return self.value
 
-
-class IssueSeverity(str, Enum):
+class IssueSeverity(StrEnum):
     """Enum for severity level of an :py:class:`mlflow.entities.Issue`."""
 
     NOT_AN_ISSUE = "not_an_issue"
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
-
-    def __str__(self) -> str:
-        return self.value
 
     @cached_property
     def _rank(self) -> int:

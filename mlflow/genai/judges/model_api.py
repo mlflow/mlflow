@@ -1,7 +1,8 @@
 """API selection for custom judge models."""
 
+from enum import StrEnum
+
 from mlflow.exceptions import MlflowException
-from mlflow.genai.utils.enum_utils import StrEnum
 
 
 class ModelAPI(StrEnum):

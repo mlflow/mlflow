@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from mlflow.protos.service_pb2 import Workspace as ProtoWorkspace
 
 
-class WorkspaceDeletionMode(str, Enum):
+class WorkspaceDeletionMode(StrEnum):
     """Controls what happens to resources when a workspace is deleted."""
 
     SET_DEFAULT = "SET_DEFAULT"

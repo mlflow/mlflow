@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import pathlib
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from mlflow.deployments.server.config import Endpoint
 
 
-class Provider(str, Enum):
+class Provider(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     COHERE = "cohere"
@@ -93,13 +93,13 @@ class TypeSafeConfig(ConfigModel):
         return _resolve_api_key_from_input(value)
 
 
-class EndpointType(str, Enum):
+class EndpointType(StrEnum):
     LLM_V1_COMPLETIONS = "llm/v1/completions"
     LLM_V1_CHAT = "llm/v1/chat"
     LLM_V1_EMBEDDINGS = "llm/v1/embeddings"
 
 
-class GatewayRequestType(str, Enum):
+class GatewayRequestType(StrEnum):
     """
     Gateway request types for the Gateway endpoints.
     """
@@ -140,7 +140,7 @@ class MosaicMLConfig(ConfigModel):
         return _resolve_api_key_from_input(value)
 
 
-class OpenAIAPIType(str, Enum):
+class OpenAIAPIType(StrEnum):
     OPENAI = "openai"
     AZURE = "azure"
     AZUREAD = "azuread"

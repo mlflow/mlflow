@@ -1,21 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from mlflow.exceptions import MlflowException
 from mlflow.utils.annotations import experimental
 
 
-class SkillSourceType(str, Enum):
+class SkillSourceType(StrEnum):
     GIT = "git"
     OCI = "oci"
     ZIP = "zip"
     MLFLOW = "mlflow"
-
-    def __str__(self):
-        return self.value
 
 
 @experimental(version="3.18.0")

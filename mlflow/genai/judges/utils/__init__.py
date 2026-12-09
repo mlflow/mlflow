@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -28,7 +29,6 @@ from mlflow.genai.judges.utils.prompt_utils import (
     format_prompt,
     format_type,
 )
-from mlflow.genai.utils.enum_utils import StrEnum
 from mlflow.utils.uri import is_databricks_uri
 
 

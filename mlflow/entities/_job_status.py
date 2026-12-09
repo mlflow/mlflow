@@ -1,10 +1,10 @@
-from enum import Enum
+from enum import StrEnum
 
 from mlflow.exceptions import MlflowException
 from mlflow.protos.jobs_pb2 import JobStatus as ProtoJobStatus
 
 
-class JobStatus(str, Enum):
+class JobStatus(StrEnum):
     """Enum for status of a Job."""
 
     PENDING = "PENDING"
@@ -67,9 +67,6 @@ class JobStatus(str, Enum):
             JobStatus.CANCELED: ProtoJobStatus.JOB_STATUS_CANCELED,
         }
         return mapping.get(self, ProtoJobStatus.JOB_STATUS_UNSPECIFIED)
-
-    def __str__(self) -> str:
-        return self.name
 
     @staticmethod
     def is_finalized(status: "JobStatus") -> bool:

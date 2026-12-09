@@ -178,7 +178,7 @@ def _enforce_remote_access(request: Request, provider: AssistantProvider | None)
 #                        are not tool execution and so are not gated on a safe provider/the sandbox
 #   DENY               — always block remote access (stays localhost-only regardless of mode)
 #   NONE               — no gating (e.g. GET /config, which redacts secrets instead)
-class _RemoteAccessPolicy(str, enum.Enum):
+class _RemoteAccessPolicy(enum.StrEnum):
     ONLY_SAFE_PROVIDER = "only_safe_provider"
     AUTHENTICATED = "authenticated"
     DENY = "deny"

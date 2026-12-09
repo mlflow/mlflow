@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import cast
 
 from mlflow.entities._mlflow_object import _MlflowObject
@@ -13,12 +13,9 @@ from mlflow.protos.service_pb2 import GuardrailStage as ProtoGuardrailStage
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
 
-class GuardrailStage(str, Enum):
+class GuardrailStage(StrEnum):
     BEFORE = "BEFORE"
     AFTER = "AFTER"
-
-    def __str__(self) -> str:
-        return self.value
 
     @classmethod
     def from_proto(cls, proto: ProtoGuardrailStage) -> GuardrailStage:
@@ -29,12 +26,9 @@ class GuardrailStage(str, Enum):
         return cast(ProtoGuardrailStage, ProtoGuardrailStage.Value(self.value))
 
 
-class GuardrailAction(str, Enum):
+class GuardrailAction(StrEnum):
     VALIDATION = "VALIDATION"
     SANITIZATION = "SANITIZATION"
-
-    def __str__(self) -> str:
-        return self.value
 
     @classmethod
     def from_proto(cls, proto: ProtoGuardrailAction) -> GuardrailAction:

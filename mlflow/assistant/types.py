@@ -1,5 +1,5 @@
 import json
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -51,7 +51,7 @@ class Message(BaseModel):
     content: str | list[ContentBlock] = Field(description="Content of the message")
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     MESSAGE = "message"
     STREAM_EVENT = "stream_event"
     DONE = "done"
@@ -59,9 +59,6 @@ class EventType(str, Enum):
     INTERRUPTED = "interrupted"
     PERMISSION_REQUEST = "permission_request"
     CLIENT_TOOL_CALL = "client_tool_call"
-
-    def __str__(self):
-        return self.value
 
 
 class Event(BaseModel):

@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import StrEnum
 
 
 # NB: These keys are placeholders and subject to change
@@ -162,7 +162,7 @@ class TraceExperimentTagKey:
     ARCHIVE_NOW = "mlflow.trace.archiveNow"
 
 
-class TraceArchivalFailureReason(str, Enum):
+class TraceArchivalFailureReason(StrEnum):
     MALFORMED_TRACE = "MALFORMED_TRACE"
     UNSUPPORTED_ARCHIVE_REPOSITORY = "UNSUPPORTED_ARCHIVE_REPOSITORY"
 
@@ -227,7 +227,7 @@ ASSESSMENT_ID_PREFIX = "a-"
 
 # The location of the spans in the trace.
 # This is used to determine where the spans are stored when exporting.
-class SpansLocation(str, Enum):
+class SpansLocation(StrEnum):
     TRACKING_STORE = "TRACKING_STORE"
     ARTIFACT_REPO = "ARTIFACT_REPO"
     ARCHIVE_REPO = "ARCHIVE_REPO"

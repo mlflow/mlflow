@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.issues_pb2 import IssueDetectionRun as ProtoIssueDetectionRun
 
 
-class IssueDetectionRunStatus(str, Enum):
+class IssueDetectionRunStatus(StrEnum):
     """
     Status of an issue detection run.
 
@@ -22,9 +22,6 @@ class IssueDetectionRunStatus(str, Enum):
     FAILED = "failed"
     CANCELED = "canceled"
     UNKNOWN = "unknown"
-
-    def __str__(self) -> str:
-        return self.value
 
     @classmethod
     def _missing_(cls, value: object) -> IssueDetectionRunStatus:
