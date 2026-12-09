@@ -9778,10 +9778,10 @@ def _find_fastapi_validator(
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
 
-    # `artifact_router` is not registered under `--static-prefix`, so this matches the
-    # raw path; prefixed artifact requests fall through to Flask, which owns their auth.
-    if _is_native_fastapi_proxy_artifact_path(path, method):
-        return _get_fastapi_proxy_artifact_validator(path, method)
+    # `artifact_router` serves both the prefixed and the unprefixed paths under
+    # `--static-prefix`; `unprefixed` equals `path` for the latter.
+    if _is_native_fastapi_proxy_artifact_path(unprefixed, method):
+        return _get_fastapi_proxy_artifact_validator(unprefixed, method)
 
     if is_mcp_server_api_path(path):
         return _get_mcp_server_validator(path)

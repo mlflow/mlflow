@@ -141,7 +141,7 @@ def is_api_endpoint(path: str) -> bool:
             _add_static_prefix(AJAX_API_PATH_PREFIX),
             # gateway_router is mounted at the top level rather than under /api/ or /ajax-api/
             _add_static_prefix(GATEWAY_PATH_PREFIX),
-            # artifact_router serves these unprefixed even under `--static-prefix`
+            # artifact_router also serves these unprefixed under `--static-prefix`
             "/api/2.0/mlflow-artifacts/artifacts",
             "/ajax-api/2.0/mlflow-artifacts/artifacts",
         ))

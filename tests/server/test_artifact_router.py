@@ -6,6 +6,7 @@ from starlette.testclient import TestClient
 from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR
 from mlflow.server import app as flask_app
 from mlflow.server.fastapi_app import create_fastapi_app
+from mlflow.server.handlers import STATIC_PREFIX_ENV_VAR
 from mlflow.store.artifact.artifact_repo import ARTIFACT_STREAM_CHUNK_SIZE, ArtifactRepository
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 
@@ -125,6 +126,29 @@ def test_upload_with_stream_upload_mixin(client):
     args, kwargs = mock_repo.log_artifact_from_async_stream.call_args
     assert args[1] == "model.pkl"
     assert kwargs["artifact_path"] == "nested"
+
+
+@pytest.mark.parametrize("static_prefix", ["", "/mlflow"])
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_upload_under_static_prefix_is_served_natively(monkeypatch, static_prefix, api_prefix):
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "/tmp/mlflow-artifacts-test")
+    monkeypatch.setenv("MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE", "true")
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, "/mlflow")
+    client = TestClient(create_fastapi_app())
+
+    mock_repo = mock.MagicMock(spec=LocalArtifactRepository)
+    with mock.patch(
+        "mlflow.server.artifact_router._get_artifact_repo", return_value=mock_repo
+    ) as mock_get_repo:
+        resp = client.put(
+            f"{static_prefix}{api_prefix}/mlflow-artifacts/artifacts/nested/model.pkl",
+            content=b"uploaded artifact",
+        )
+
+    assert resp.status_code == 200
+    mock_get_repo.assert_called_once()
+    mock_repo.log_artifact_from_async_stream.assert_awaited_once()
 
 
 @pytest.mark.parametrize("prefix", ["/api/2.0", "/ajax-api/2.0"])
