@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useEditEndpointForm, type TrafficSplitModel } from './useEditEndpointForm';
 import { useEndpointQuery } from './useEndpointQuery';
 import { useEndpointsQuery } from './useEndpointsQuery';
+import { useEndpointHasTracesQuery } from './useEndpointHasTracesQuery';
 import { useUpdateEndpointMutation } from './useUpdateEndpointMutation';
 import { useCreateModelDefinitionMutation } from './useCreateModelDefinitionMutation';
 import { useUpdateModelDefinitionMutation } from './useUpdateModelDefinitionMutation';
@@ -14,6 +15,7 @@ jest.mock('@mlflow/mlflow/src/common/utils/reactQueryHooks', () => ({
 }));
 jest.mock('./useEndpointsQuery');
 jest.mock('./useEndpointQuery');
+jest.mock('./useEndpointHasTracesQuery');
 jest.mock('./useUpdateEndpointMutation');
 jest.mock('./useCreateModelDefinitionMutation');
 jest.mock('./useUpdateModelDefinitionMutation');
@@ -36,6 +38,7 @@ describe('useEditEndpointForm', () => {
     jest.clearAllMocks();
     jest.mocked(useEndpointsQuery).mockReturnValue({ data: [] } as any);
     jest.mocked(useEndpointQuery).mockReturnValue({ data: undefined, isLoading: false, error: null } as any);
+    jest.mocked(useEndpointHasTracesQuery).mockReturnValue({ data: undefined } as any);
     jest.mocked(useUpdateEndpointMutation).mockReturnValue(mockMutation());
     jest.mocked(useCreateModelDefinitionMutation).mockReturnValue(mockMutation());
     jest.mocked(useUpdateModelDefinitionMutation).mockReturnValue(mockMutation());
@@ -54,5 +57,18 @@ describe('useEditEndpointForm', () => {
       result.current.form.setValue('trafficSplitModels', [buildModel('rkskek')]);
     });
     expect(result.current.isFormComplete).toBe(true);
+  });
+
+  test('reports whether the loaded endpoint has traces', () => {
+    const endpoint = { endpoint_id: 'ep-1', name: 'ep', experiment_id: 'exp-1', model_mappings: [] };
+    jest.mocked(useEndpointQuery).mockReturnValue({ data: { endpoint }, isLoading: false, error: null } as any);
+
+    const { result, rerender } = renderHook(() => useEditEndpointForm('ep-1'));
+    expect(useEndpointHasTracesQuery).toHaveBeenCalledWith('ep-1', 'exp-1');
+    expect(result.current.hasTraces).toBe(false);
+
+    jest.mocked(useEndpointHasTracesQuery).mockReturnValue({ data: true } as any);
+    rerender();
+    expect(result.current.hasTraces).toBe(true);
   });
 });

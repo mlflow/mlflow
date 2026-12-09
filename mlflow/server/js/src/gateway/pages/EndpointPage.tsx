@@ -16,6 +16,7 @@ const EndpointPage = () => {
     mutationError,
     endpoint,
     existingEndpoints,
+    hasTraces,
     isFormComplete,
     hasChanges,
     handleSubmit,
@@ -35,6 +36,7 @@ const EndpointPage = () => {
         errorMessage={getReadableErrorMessage(mutationError)}
         endpoint={endpoint}
         existingEndpoints={existingEndpoints}
+        hasTraces={hasTraces}
         isFormComplete={isFormComplete}
         hasChanges={hasChanges}
         onSubmit={handleSubmit}

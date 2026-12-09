@@ -4,6 +4,7 @@ import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks'
 import { useEffect, useCallback, useMemo } from 'react';
 import { useEndpointsQuery } from './useEndpointsQuery';
 import { useEndpointQuery } from './useEndpointQuery';
+import { useEndpointHasTracesQuery } from './useEndpointHasTracesQuery';
 import { useUpdateEndpointMutation } from './useUpdateEndpointMutation';
 import { useCreateModelDefinitionMutation } from './useCreateModelDefinitionMutation';
 import { useUpdateModelDefinitionMutation } from './useUpdateModelDefinitionMutation';
@@ -64,6 +65,7 @@ export interface UseEditEndpointFormResult {
   mutationError: Error | null;
   endpoint: Endpoint | undefined;
   existingEndpoints: Endpoint[] | undefined;
+  hasTraces: boolean;
   isFormComplete: boolean;
   hasChanges: boolean;
   handleSubmit: (values: EditEndpointFormData) => Promise<void>;
@@ -430,6 +432,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
   }, [endpoint, name, trafficSplitModels, fallbackModels]);
 
   const { data: existingEndpoints } = useEndpointsQuery();
+  const { data: hasTraces = false } = useEndpointHasTracesQuery(endpoint?.endpoint_id, endpoint?.experiment_id);
 
   return {
     form,
@@ -439,6 +442,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     mutationError,
     endpoint,
     existingEndpoints,
+    hasTraces,
     isFormComplete,
     hasChanges,
     handleSubmit,
