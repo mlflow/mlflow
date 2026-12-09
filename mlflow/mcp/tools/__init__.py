@@ -8,12 +8,13 @@ exposed to MCP clients.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from mlflow.mcp.tools import experiments, runs, scorers, traces
 
 ToolCategory = Literal["traces", "scorers", "experiments", "runs"]
+ToolCapability = Literal["trace_archival"]
 
 
 @dataclass(frozen=True)
@@ -25,12 +26,16 @@ class SharedTool:
         category: The ``MLFLOW_MCP_TOOLS`` category the tool belongs to.
         read_only: Whether the tool leaves the store unchanged.
         destructive: Whether the tool deletes data.
+        required_capability: Server capability needed to register the tool.
+        parameter_capabilities: Server capabilities needed to expose optional parameters.
     """
 
     fn: Callable[..., Any]
     category: ToolCategory
     read_only: bool = False
     destructive: bool = False
+    required_capability: ToolCapability | None = None
+    parameter_capabilities: dict[str, ToolCapability] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
@@ -53,8 +58,12 @@ SHARED_TOOLS: tuple[SharedTool, ...] = (
     SharedTool(scorers.list_scorers, "scorers", read_only=True),
     SharedTool(scorers.register_llm_judge_scorer, "scorers"),
     # Experiments
-    SharedTool(experiments.create_experiment, "experiments"),
-    SharedTool(experiments.update_experiment, "experiments"),
+    SharedTool(
+        experiments.create_experiment,
+        "experiments",
+        parameter_capabilities={"trace_archival_retention": "trace_archival"},
+    ),
+    SharedTool(experiments.update_experiment, "experiments", required_capability="trace_archival"),
     SharedTool(experiments.search_experiments, "experiments", read_only=True),
     SharedTool(experiments.get_experiment, "experiments", read_only=True),
     SharedTool(experiments.delete_experiment, "experiments", destructive=True),

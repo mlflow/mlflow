@@ -34,9 +34,10 @@ def _tracking_http_client(creds, signer, **kwargs):
 
     # Never forward tracking credentials or plugin headers to a redirected endpoint.
     kwargs["follow_redirects"] = False
+    if (verify := creds.verify) is not None:
+        kwargs["verify"] = verify
     return httpx.AsyncClient(
         **kwargs,
-        verify=creds.verify,
         cert=creds.client_cert_path,
         event_hooks={"request": [sign]} if signer else None,
     )

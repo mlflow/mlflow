@@ -135,9 +135,10 @@ def search_experiments(
     max_results: Annotated[
         int | None,
         Field(
-            description="Maximum number of experiments in one page (default 1000). Pass the "
+            description="Experiments per page (1–1000; default 1000). Pass the "
             "returned next_page_token as page_token for more.",
             ge=1,
+            le=SEARCH_MAX_RESULTS_DEFAULT,
         ),
     ] = SEARCH_MAX_RESULTS_DEFAULT,
     page_token: PageToken = None,

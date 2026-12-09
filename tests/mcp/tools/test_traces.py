@@ -63,6 +63,20 @@ def test_search_traces_rejects_unknown_fields(ctx, experiment_id, field):
         search_traces(ctx, experiment_id, extract_fields=[field])
 
 
+def test_search_traces_allows_wildcard_fields_absent_from_entire_page(ctx, experiment_id):
+    trace_id = _log_trace()
+    page = search_traces(
+        ctx,
+        experiment_id,
+        extract_fields=[
+            "info.trace_id",
+            "info.assessments.*.name",
+            "data.spans.*.attributes.llm.model",
+        ],
+    )
+    assert page.traces == [{"info": {"trace_id": trace_id}}]
+
+
 def test_search_traces_projects_serialized_duration(ctx, experiment_id):
     trace_id = _log_trace()
     duration = get_trace(ctx, trace_id).trace["info"]["execution_duration_ms"]
@@ -111,6 +125,16 @@ def test_update_preserves_concurrent_changes_and_uses_write_response(ctx, experi
     assert updated.rationale == "reason"
     assert updated.metadata == {"round": "1"}
     assert get_trace_assessment(ctx, trace_id, initial.assessment_id) == updated
+
+
+@pytest.mark.parametrize("changes", [{"rationale": "reason"}, {"rationale": "", "value": 2}])
+def test_update_rejects_expectation_rationale_before_write(ctx, experiment_id, changes):
+    trace_id = _log_trace()
+    initial = log_trace_expectation(ctx, trace_id, "answer", value=1)
+    with patch.object(ctx.tracing.store, "update_assessment") as write:
+        with pytest.raises(MlflowException, match="Only feedback assessments support rationale"):
+            update_trace_assessment(ctx, trace_id, initial.assessment_id, **changes)
+        write.assert_not_called()
 
 
 @pytest.mark.parametrize("tool", [log_trace_feedback, log_trace_expectation])

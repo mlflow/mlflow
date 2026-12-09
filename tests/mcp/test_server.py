@@ -1,4 +1,7 @@
 import asyncio
+import subprocess
+import sys
+import textwrap
 from contextlib import asynccontextmanager
 
 import anyio
@@ -17,12 +20,13 @@ from werkzeug.datastructures import Authorization
 import mlflow
 from mlflow.cli import server
 from mlflow.environment_variables import (
+    MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_SERVER_ENABLE_MCP,
     MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.mcp.cli import cli as mcp_cli
-from mlflow.mcp.http_server import _REST_ROUTES, _ASGIStore, _caller_headers, _tracking_route
+from mlflow.mcp.http_server import _ALLOWED_OPERATIONS, _ASGIStore, _caller_headers, _tracking_route
 from mlflow.mcp.tools import SHARED_TOOLS
 from mlflow.protos import service_pb2 as api
 from mlflow.server import app as flask_app
@@ -152,13 +156,59 @@ def test_ambiguous_identity_or_workspace_is_not_forwarded(name, second_header):
 
 
 @pytest.mark.parametrize(
-    "name", ["*", "Host", "Content-Length", "Content-Type", "Connection", "Transfer-Encoding"]
+    "name",
+    [
+        "*",
+        "Host",
+        "Content-Length",
+        "Content-Type",
+        "Connection",
+        "Transfer-Encoding",
+        "X-MLflow-Internal-Gateway-Token",
+        "X-MLflow-Assistant-Delegation",
+        "Cookie",
+        "Origin",
+    ],
 )
 def test_unsafe_forwarded_header_rejected_at_startup(monkeypatch, name):
     monkeypatch.setenv(MLFLOW_SERVER_ENABLE_MCP.name, "true")
     monkeypatch.setenv(MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS.name, name)
-    with pytest.raises(MlflowException, match="Invalid or reserved header"):
+    with pytest.raises(MlflowException, match="Invalid or reserved header") as exc:
         create_fastapi_app()
+    assert repr(name.lower()) in str(exc.value)
+
+
+def test_basic_auth_constructs_only_its_own_mcp_app(monkeypatch, tmp_path):
+    monkeypatch.setenv(MLFLOW_SERVER_ENABLE_MCP.name, "true")
+    monkeypatch.setenv("_MLFLOW_SGI_NAME", "uvicorn")
+    monkeypatch.setenv("MLFLOW_FLASK_SERVER_SECRET_KEY", "test-key")
+    monkeypatch.setenv("MLFLOW_AUTH_CONFIG_PATH", str(write_isolated_auth_config(tmp_path)))
+    # A fresh interpreter is essential: the duplicate was constructed at module import time.
+    subprocess.check_call(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+                from unittest.mock import patch
+                from mlflow.mcp import http_server
+
+                with patch.object(http_server, "create_server_mcp_app",
+                                  wraps=http_server.create_server_mcp_app) as create_mcp:
+                    from mlflow.server.auth import create_app
+                    app = create_app()
+                    create_mcp.assert_called_once_with("/mcp", app)
+                    assert any(
+                        route.app is app.state.tracking_mcp
+                        for route in app.routes if getattr(route, "path", "") == "/mcp"
+                    )
+
+                    from mlflow.server.fastapi_app import app as default_app
+                    from uvicorn.importer import import_from_string
+                    assert import_from_string("mlflow.server.fastapi_app:app") is default_app
+                    assert default_app is not app
+            """),
+        ],
+    )
 
 
 @pytest.mark.parametrize("flag", ["--artifacts-only", "--gunicorn-opts=", "--waitress-opts="])
@@ -169,7 +219,22 @@ def test_enable_mcp_rejects_non_tracking_asgi_server(flag, monkeypatch):
     assert "--enable-mcp requires" in result.output
 
 
-@pytest.mark.parametrize("operation", _REST_ROUTES, ids=lambda operation: operation.__name__)
+@pytest.mark.asyncio
+async def test_tracking_mcp_with_presigned_only_artifacts(tmp_path, db_uri):
+    with _init_server(
+        backend_uri=db_uri,
+        root_artifact_uri=(tmp_path / "artifacts").as_uri(),
+        extra_env={
+            MLFLOW_SERVER_ENABLE_MCP.name: "true",
+            MLFLOW_ARTIFACTS_PRESIGNED_ONLY.name: "true",
+        },
+    ) as url:
+        async with Client(f"{url}/mcp") as client:
+            result = await client.call_tool("get_experiment", {"experiment_id": "0"})
+            assert result.structured_content["experiment"]["experiment_id"] == "0"
+
+
+@pytest.mark.parametrize("operation", _ALLOWED_OPERATIONS, ids=lambda operation: operation.__name__)
 def test_tracking_route_matches_registered_operation(operation):
     ids = {"trace_id": "tr-example", "request_id": "tr-example", "assessment_id": "a-example"}
     method, path = _tracking_route(operation, {**ids, "assessment": ids})

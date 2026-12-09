@@ -102,6 +102,44 @@ def test_create_run_rejects_a_parent_argument_and_tag_that_disagree(ctx, experim
 
 
 @pytest.mark.parametrize(
+    "target", [{"experiment_id": "0"}, {"experiment_name": "Default"}, {"experiment_name": "new"}]
+)
+def test_parent_must_belong_to_target_experiment(ctx, experiment_id, target):
+    parent = create_run(ctx, experiment_id=experiment_id)
+    with pytest.raises(
+        MlflowException, match=r"^The parent run must belong to the requested experiment\.$"
+    ):
+        create_run(ctx, parent_run_id=parent.run_id, **target)
+    assert MlflowClient().get_experiment_by_name("new") is None
+    assert MlflowClient().search_runs(["0"]) == []
+
+
+def test_failed_run_creation_reports_new_experiment(ctx):
+    with patch.object(
+        TrackingServiceClient, "create_run", side_effect=MlflowException("creation failed")
+    ) as create:
+        with pytest.raises(MlflowException, match="creation failed") as exc:
+            create_run(ctx, experiment_name="new")
+        create.assert_called_once()
+    experiment_id = MlflowClient().get_experiment_by_name("new").experiment_id
+    assert f"Created experiment {experiment_id}, but run creation failed" in str(exc.value)
+
+
+def test_failed_finalization_reports_created_run(ctx, experiment_id):
+    with patch.object(
+        ctx.tracking.store,
+        "update_run_info",
+        side_effect=MlflowException.invalid_parameter_value("bad update"),
+    ) as update:
+        with pytest.raises(MlflowException, match="bad update") as exc:
+            create_run(ctx, experiment_id=experiment_id)
+        update.assert_called_once()
+    (created,) = MlflowClient().search_runs([experiment_id])
+    assert f"Created run {created.info.run_id}, but could not finalize" in str(exc.value)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
     ("kwargs", "match"),
     [
         ({}, "exactly one of experiment_id or experiment_name"),

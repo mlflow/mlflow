@@ -72,20 +72,6 @@ def register_llm_judge_scorer(
     description: Annotated[
         str | None, Field(description="Description of what the judge evaluates.")
     ] = None,
-    base_url: Annotated[
-        str | None,
-        Field(
-            description="Base URL to route LLM requests through. Not persisted with the "
-            "registered judge."
-        ),
-    ] = None,
-    extra_headers: Annotated[
-        dict[str, str] | None,
-        Field(
-            description="Additional HTTP headers for the LLM provider. "
-            "Not persisted with the registered judge."
-        ),
-    ] = None,
 ) -> RegisteredScorer:
     """Create an LLM judge from natural-language instructions and register it in an experiment."""
     judge = make_judge(
@@ -94,8 +80,6 @@ def register_llm_judge_scorer(
         model=model,
         description=description,
         feedback_value_type=str,
-        base_url=base_url,
-        extra_headers=extra_headers,
     )
     if isinstance(ctx, StdioToolContext):
         registered = judge.register(experiment_id=experiment_id)

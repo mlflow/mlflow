@@ -151,6 +151,9 @@ MLFLOW_ENABLE_ASSISTANT_SANDBOX = _BooleanEnvironmentVariable(
 #: (default: ``False``)
 MLFLOW_SERVER_ENABLE_MCP = _BooleanEnvironmentVariable("MLFLOW_SERVER_ENABLE_MCP", False)
 
+#: Register only read-only tools on the tracking server's HTTP MCP endpoint (default: ``False``).
+MLFLOW_SERVER_MCP_READ_ONLY = _BooleanEnvironmentVariable("MLFLOW_SERVER_MCP_READ_ONLY", False)
+
 #: Additional request header names to forward from HTTP MCP calls to the tracking API,
 #: separated by commas. Authorization and X-MLFLOW-WORKSPACE are forwarded by default.
 MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS = _EnvironmentVariable(
