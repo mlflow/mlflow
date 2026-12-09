@@ -308,7 +308,9 @@ jobs:
           ANTHROPIC_CUSTOM_HEADERS: |-
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
-          ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5-5
+          # Used by the auto mode classifier when the server does not review. Given Sonnet 5.5, it
+          # requests a bare `claude-sonnet-5`, which the gateway does not serve.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
           # WebFetch reads fetched pages with this model. Without it, the main model reads them.
           ANTHROPIC_DEFAULT_HAIKU_MODEL: system.ai.claude-haiku-5-5
           MODEL: ${{ inputs.model || 'system.ai.claude-opus-5-5' }}
