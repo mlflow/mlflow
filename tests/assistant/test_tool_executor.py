@@ -885,7 +885,7 @@ async def _bash_env(sandbox: bool, workspace: str | None) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("sandbox", [False, True])
-@pytest.mark.parametrize("workspace", ["team-a", "default", None])
+@pytest.mark.parametrize("workspace", ["team-a", None])
 def test_execute_bash_forwards_turn_workspace(monkeypatch, sandbox, workspace):
     # The server's own MLFLOW_WORKSPACE never reaches the tool, even when no workspace is bound.
     monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")

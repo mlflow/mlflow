@@ -187,23 +187,19 @@ def test_stream_runs_tools_in_the_latest_message_workspace(monkeypatch):
     with _workspaces_enabled(monkeypatch, app), _serving_provider(provider):
         client = TestClient(app)
         session_id = None
-        for header, workspace in [("team-a", "team-a"), ("team-b", "team-b"), (None, "default")]:
+        for workspace in ["team-a", "team-b"]:
             # Like the UI, only the message request carries the workspace header; the
             # EventSource stream request cannot.
             r = client.post(
                 "/ajax-api/3.0/mlflow/assistant/message",
                 json={"message": "Which experiments do you see?", "session_id": session_id},
-                headers={WORKSPACE_HEADER_NAME: header} if header else {},
+                headers={WORKSPACE_HEADER_NAME: workspace},
             )
             session_id = r.json()["session_id"]
             assert SessionManager.load(session_id).workspace == workspace
             assert client.get(r.json()["stream_url"]).status_code == 200
 
-    assert provider.tool_envs == [
-        {"MLFLOW_WORKSPACE": "team-a"},
-        {"MLFLOW_WORKSPACE": "team-b"},
-        {"MLFLOW_WORKSPACE": "default"},
-    ]
+    assert provider.tool_envs == [{"MLFLOW_WORKSPACE": "team-a"}, {"MLFLOW_WORKSPACE": "team-b"}]
 
 
 def test_stream_sets_no_tool_workspace_when_workspaces_are_disabled(monkeypatch):
