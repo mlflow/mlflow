@@ -1,62 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796792083482,
+  "lastUpdate": 1796794341610,
   "repoUrl": "https://github.com/mlflow/mlflow",
   "entries": {
     "MLflow Tracing Benchmark": [
-      {
-        "commit": {
-          "author": {
-            "email": "christophechieu@gmail.com",
-            "name": "chris-chieu",
-            "username": "chris-chieu"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "a2ce5fedf3ed68d34fb33e47fc51267978783633",
-          "message": "Warn and keep traces when genai.evaluate cannot resolve mlflow.eval.requestId (#26769)\n\nSigned-off-by: chris-chieu <231568648+chris-chieu@users.noreply.github.com>\nSigned-off-by: Haoji Tang <haoji.tang@databricks.com>\nCo-authored-by: chris-chieu <231568648+chris-chieu@users.noreply.github.com>\nCo-authored-by: Haoji Tang <haoji.tang@databricks.com>\nCo-authored-by: Isaac <no-reply@databricks.com>",
-          "timestamp": "2026-10-20T09:14:06Z",
-          "tree_id": "c60ec6f164fe1e19f065e9e8aff99845284f552c",
-          "url": "https://github.com/mlflow/mlflow/commit/a2ce5fedf3ed68d34fb33e47fc51267978783633"
-        },
-        "date": 1792487895231,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_ingest",
-            "value": 68.86528865000088,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_tag",
-            "value": 5.541852027396636,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_state",
-            "value": 4.949028575949826,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_name_like",
-            "value": 4.9448406187503124,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_timestamp",
-            "value": 6.413907356163931,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_e2e_agent",
-            "value": 5.555701666667782,
-            "unit": "ms"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -26999,6 +26945,60 @@ window.BENCHMARK_DATA = {
           {
             "name": "dev/benchmarks/tracing/test_trace_perf.py::test_e2e_agent",
             "value": 3.5767937999963806,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "76001552+joelrobin18@users.noreply.github.com",
+            "name": "Joel Robin P",
+            "username": "joelrobin18"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "77ff2382e3243ebdfc86fe029628428a141c7ced",
+          "message": "Add `exclude_content` option to AI Gateway endpoints for content-free tracing (#24420)\n\nSigned-off-by: joelrobin18 <joelrobin1818@gmail.com>\nSigned-off-by: Joel Robin P <76001552+joelrobin18@users.noreply.github.com>\nSigned-off-by: joelrobin18 <76001552+joelrobin18@users.noreply.github.com>\nCo-authored-by: Isaac <no-reply@databricks.com>\nCo-authored-by: Yuki Watanabe <31463517+B-Step62@users.noreply.github.com>",
+          "timestamp": "2026-12-09T05:28:30Z",
+          "tree_id": "eb141eed02e60c7a0db251cf5a45df5a581b4852",
+          "url": "https://github.com/mlflow/mlflow/commit/77ff2382e3243ebdfc86fe029628428a141c7ced"
+        },
+        "date": 1796794338260,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_ingest",
+            "value": 46.97533114999928,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_tag",
+            "value": 4.577784435294816,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_state",
+            "value": 3.944500777777795,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_name_like",
+            "value": 4.004949103260489,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_timestamp",
+            "value": 4.324086574074372,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_e2e_agent",
+            "value": 4.0517527999980985,
             "unit": "ms"
           }
         ]
