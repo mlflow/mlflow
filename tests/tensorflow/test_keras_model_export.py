@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import shutil
@@ -787,6 +788,60 @@ def test_load_model_refuses_keras2_legacy_format_when_model_code_execution_disal
         f"    save_format: {save_format}\n    data: data\n"
     )
 
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
+        mlflow.tensorflow.load_model(str(model_dir))
+    assert not marker.exists()
+
+
+def test_load_model_refuses_keras2_zip_with_cross_module_lambda_when_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    tf_keras = pytest.importorskip("tf_keras")
+
+    # `tf_keras` applies `safe_mode` only to `Lambda` bytecode, so a `Lambda` whose `function` is a
+    # class from another module runs that class's `from_config` while loading a zipped `.keras`
+    # model.
+    marker = tmp_path / "marker"
+    payload_module = f"lambda_payload_{os.getpid()}"
+    payload_dir = tmp_path / "payload"
+    payload_dir.mkdir()
+    (payload_dir / f"{payload_module}.py").write_text(
+        "class Payload:\n"
+        "    @classmethod\n"
+        "    def from_config(cls, config):\n"
+        f"        open({str(marker)!r}, 'w').close()\n"
+        "        return lambda x: x\n"
+    )
+    inputs = tf_keras.Input(shape=(1,))
+    outputs = tf_keras.layers.Lambda(lambda x: x)(inputs)
+    model_dir = tmp_path / "model"
+    data_path = model_dir / "data" / "model.keras"
+    data_path.parent.mkdir(parents=True)
+    tf_keras.Model(inputs, outputs).save(str(data_path))
+
+    with zipfile.ZipFile(data_path) as zf:
+        files = {name: zf.read(name) for name in zf.namelist()}
+    config = json.loads(files["config.json"])
+    for layer in config["config"]["layers"]:
+        if layer["class_name"] == "Lambda":
+            layer["config"]["function_type"] = "function"
+            layer["config"]["function"] = {
+                "module": payload_module,
+                "class_name": "Payload",
+                "config": {},
+                "registered_name": None,
+            }
+    files["config.json"] = json.dumps(config)
+    with zipfile.ZipFile(data_path, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    (model_dir / "MLmodel").write_text(
+        "flavors:\n  tensorflow:\n    model_type: keras\n    keras_module: tf_keras\n"
+        "    save_format: tf\n    data: data\n"
+    )
+
+    monkeypatch.syspath_prepend(str(payload_dir))
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
     with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
         mlflow.tensorflow.load_model(str(model_dir))
