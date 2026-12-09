@@ -50,7 +50,7 @@ def _parse_abfss_uri(uri):
         parsed = urllib.parse.urlparse(uri)
     except ValueError as e:
         # `urlparse` raises ValueError for some malformed authorities (such as brackets).
-        raise MlflowException(form_error) from e
+        raise MlflowException.invalid_parameter_value(form_error) from e
     if parsed.scheme != "abfss":
         raise MlflowException(f"Not an ABFSS URI: {uri}")
 
@@ -66,7 +66,7 @@ def _parse_abfss_uri(uri):
     )
 
     if match is None:
-        raise MlflowException(form_error)
+        raise MlflowException.invalid_parameter_value(form_error)
     filesystem = match.group(1)
     account_name = match.group(2)
     domain_suffix = match.group(3)

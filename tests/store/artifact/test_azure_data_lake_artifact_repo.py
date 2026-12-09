@@ -17,6 +17,7 @@ from azure.storage.filedatalake import (
 
 from mlflow.exceptions import MlflowException, MlflowTraceDataCorrupted
 from mlflow.protos.databricks_artifacts_pb2 import ArtifactCredentialInfo
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.protos.service_pb2 import FileInfo
 from mlflow.store.artifact.artifact_repo import try_read_trace_data
 from mlflow.store.artifact.azure_data_lake_artifact_repo import (
@@ -171,8 +172,9 @@ def test_parse_valid_abfss_uri(uri, filesystem, account, region_suffix, path):
     ],
 )
 def test_parse_invalid_abfss_uri(uri):
-    with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
+    with pytest.raises(MlflowException, match="ABFSS URI must be of the form") as exc_info:
         _parse_abfss_uri(uri)
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
 def test_non_azure_host_is_rejected_before_creating_client(monkeypatch):
