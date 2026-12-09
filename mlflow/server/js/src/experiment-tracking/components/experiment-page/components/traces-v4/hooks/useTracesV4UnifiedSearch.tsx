@@ -2,16 +2,17 @@ import { useCallback, useMemo, useState, type RefObject } from 'react';
 import type { InputRef } from '@databricks/design-system';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type TraceFilterModel } from '@databricks/web-shared/traces-table';
-import { TracesV4Search } from '../components/TracesV4Search';
+import { TracesV4DraftSearch, TracesV4Search } from '../components/TracesV4Search';
 import type { TracesV4ToolbarSlots } from '../components/TracesV4Toolbar';
 import type { UseDebouncedSearchInputResult } from './useDebouncedSearchInput';
+import type { UseTracesV4SearchDraftResult } from './useTracesV4SearchDraft';
 
 interface UseTracesV4UnifiedSearchParams {
   filterModel: TraceFilterModel;
   setFilterModel: (next: TraceFilterModel) => void;
   tagFilters: { key: string; value: string }[];
   setTagFilters: (filters: { key: string; value: string }[]) => void;
-  searchInput: UseDebouncedSearchInputResult;
+  searchInput: UseTracesV4SearchDraftResult | UseDebouncedSearchInputResult;
 }
 
 interface RenderSearchControlParams {
@@ -94,25 +95,28 @@ export const useTracesV4UnifiedSearch = ({
     inputRef,
     resetKey,
     isSearchPending,
-  }: RenderSearchControlParams) =>
-    renderFilterEditor((openEditor) => (
-      <TracesV4Search
-        key={resetKey}
-        traces={traces}
-        value={searchInput.input}
-        onChange={searchInput.setInput}
-        onClear={searchInput.clear}
-        onSubmit={searchInput.submit}
-        filterModel={searchFilterModel}
-        onOpenFilter={openEditor}
-        onRemoveFilter={(index) => setSearchFilters(searchFilterModel.filter((_, i) => i !== index))}
-        onRunTextSearch={runTextSearch}
-        onApplyFilter={addSearchFilter}
-        onMinimumWidthChange={setSearchMinimumWidth}
-        inputRef={inputRef}
-        isSearchPending={isSearchPending}
-      />
-    ));
+  }: RenderSearchControlParams) => {
+    const commonProps = {
+      traces,
+      onChange: searchInput.setInput,
+      onClear: searchInput.clear,
+      onSubmit: searchInput.submit,
+      filterModel: searchFilterModel,
+      onRemoveFilter: (index: number) => setSearchFilters(searchFilterModel.filter((_, i) => i !== index)),
+      onRunTextSearch: runTextSearch,
+      onApplyFilter: addSearchFilter,
+      onMinimumWidthChange: setSearchMinimumWidth,
+      inputRef,
+      isSearchPending,
+    };
+    return renderFilterEditor((openEditor) =>
+      'draft' in searchInput ? (
+        <TracesV4DraftSearch {...commonProps} key={resetKey} draft={searchInput.draft} onOpenFilter={openEditor} />
+      ) : (
+        <TracesV4Search {...commonProps} key={resetKey} value={searchInput.input} onOpenFilter={openEditor} />
+      ),
+    );
+  };
 
   return { searchFilterModel, setSearchFilters, searchMinimumWidth, renderSearchControl };
 };
