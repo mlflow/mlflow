@@ -288,7 +288,7 @@ def _prepare_job_subprocess(
     job_id: str,
     job_name: str,
     workspace: str | None,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
 ) -> _PreparedJobSubprocess:
     from mlflow.server.jobs._job_env_setup import _get_incomplete_marker_path
     from mlflow.utils.process import _join_commands
@@ -366,6 +366,8 @@ def _prepare_job_subprocess(
         MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR: str(os.getpid()),
         **(extra_envs or {}),
     }
+    # A ``None`` in ``extra_envs`` removes a variable the job would otherwise inherit.
+    job_env = {name: value for name, value in job_env.items() if value is not None}
 
     if workspace is None:
         job_env.pop(MLFLOW_WORKSPACE.name, None)
@@ -391,7 +393,7 @@ def _exec_job_in_subproc(
     job_id: str,
     job_name: str,
     workspace: str | None,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
 ) -> _SubprocessJobResult | None:
     """
     Executes the job function in a subprocess,
@@ -493,7 +495,7 @@ def _exec_job(
     params: dict[str, Any],
     timeout: float | None,
     exclusive: bool | list[str] = False,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
 ) -> None:
     """
     Execute a job in a subprocess.
@@ -508,7 +510,7 @@ def _exec_job(
             at a time. If a list of parameter names, only those parameters are considered
             for exclusivity.
         extra_envs: Optional dictionary of additional environment variables to set
-            before executing the job.
+            before executing the job. A ``None`` value removes the variable instead.
     """
     from mlflow.server.handlers import _get_job_store
 

@@ -53,11 +53,62 @@ def test_prompt_variables_extraction(template, expected):
         ("Hello, {{ person.name.first }}", "Hello, {person.name.first}"),
         ("Hello, {{name1}}", "Hello, {name1}"),
         ("Hello, {name}", "Hello, {name}"),
+        (
+            'Reply as {"answer": "..."}. Question: {{question}}',
+            'Reply as {{"answer": "..."}}. Question: {question}',
+        ),
+        ('{"a": {"b": {{ x }}}}', '{{"a": {{"b": {x}}}}}'),
+        ("if (ok) { return {{value}}; }", "if (ok) {{ return {value}; }}"),
     ],
 )
 def test_prompt_to_single_brace_format(template, expected):
     prompt = PromptVersion(name="test", version=1, template=template)
     assert prompt.to_single_brace_format() == expected
+
+
+def test_prompt_to_single_brace_format_keeps_literal_braces_when_formatted():
+    prompt = PromptVersion(
+        name="test", version=1, template='Reply as {"answer": "..."}. Question: {{question}}'
+    )
+    single_brace = prompt.to_single_brace_format()
+    assert single_brace.format(question="2+2?") == 'Reply as {"answer": "..."}. Question: 2+2?'
+
+
+def test_chat_prompt_to_single_brace_format_escapes_literal_braces():
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template=[
+            {"role": "system", "content": 'Reply with {"ok": true}.'},
+            {"role": "user", "content": [{"type": "text", "text": "{{ question }}"}]},
+        ],
+    )
+    assert prompt.to_single_brace_format() == [
+        {"role": "system", "content": 'Reply with {{"ok": true}}.'},
+        {"role": "user", "content": [{"type": "text", "text": "{question}"}]},
+    ]
+
+
+def test_chat_prompt_to_single_brace_format_keeps_tool_calls():
+    tool_calls = [
+        {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "get_weather", "arguments": '{"city": "SF"}'},
+        }
+    ]
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template=[
+            {"role": "assistant", "content": "", "tool_calls": tool_calls},
+            {"role": "user", "content": "{{ q }}"},
+        ],
+    )
+    assert prompt.to_single_brace_format() == [
+        {"role": "assistant", "content": "", "tool_calls": tool_calls},
+        {"role": "user", "content": "{q}"},
+    ]
 
 
 def test_prompt_format():
@@ -131,6 +182,174 @@ def test_prompt_format_chat_backslash_escape(style: str, question: str, expected
         {"role": "user", "content": expected_content},
     ]
     assert result == expected
+
+
+_TOOL_CALL = {
+    "id": "call_1",
+    "type": "function",
+    "function": {"name": "weather", "arguments": "{}"},
+}
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        # Content parts
+        (
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Describe {{thing}}"},
+                        {"type": "image_url", "image_url": {"url": "{{picture}}"}},
+                    ],
+                }
+            ],
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Describe this chart"},
+                        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+                    ],
+                }
+            ],
+        ),
+        # None content and tool calls
+        (
+            [
+                {"role": "user", "content": "Describe {{thing}}"},
+                {"role": "assistant", "content": None, "tool_calls": [_TOOL_CALL]},
+            ],
+            [
+                {"role": "user", "content": "Describe this chart"},
+                {"role": "assistant", "content": None, "tool_calls": [_TOOL_CALL]},
+            ],
+        ),
+        # Missing content
+        (
+            [
+                {"role": "user", "content": "Describe {{thing}}"},
+                {"role": "assistant", "tool_calls": [_TOOL_CALL]},
+            ],
+            [
+                {"role": "user", "content": "Describe this chart"},
+                {"role": "assistant", "tool_calls": [_TOOL_CALL]},
+            ],
+        ),
+        # Tool fields alongside string content
+        (
+            [
+                {"role": "assistant", "content": "Checking {{thing}}", "tool_calls": [_TOOL_CALL]},
+                {"role": "tool", "content": "{{picture}}", "tool_call_id": "call_1"},
+            ],
+            [
+                {"role": "assistant", "content": "Checking this chart", "tool_calls": [_TOOL_CALL]},
+                {"role": "tool", "content": "https://example.com/a.png", "tool_call_id": "call_1"},
+            ],
+        ),
+    ],
+)
+def test_prompt_format_chat_non_string_content_and_tool_fields(template, expected):
+    prompt = PromptVersion(name="test", version=1, template=template)
+
+    result = prompt.format(thing="this chart", picture="https://example.com/a.png")
+
+    assert result == expected
+
+
+def test_prompt_format_chat_ignores_placeholders_in_tool_calls():
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": '{"city": "{{city}}"}'},
+    }
+    template = [
+        {"role": "user", "content": "Describe {{thing}}"},
+        {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+    ]
+    prompt = PromptVersion(name="test", version=1, template=template)
+
+    assert prompt.variables == {"thing"}
+    assert prompt.format(thing="this chart") == [
+        {"role": "user", "content": "Describe this chart"},
+        {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+    ]
+
+
+def test_prompt_format_chat_content_parts_partial():
+    template = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe {{thing}}"},
+                {"type": "image_url", "image_url": {"url": "{{picture}}"}},
+            ],
+        }
+    ]
+    prompt = PromptVersion(name="test", version=1, template=template)
+
+    partial = prompt.format(thing="this chart", allow_partial=True)
+
+    assert isinstance(partial, PromptVersion)
+    assert partial.template == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe this chart"},
+                {"type": "image_url", "image_url": {"url": "{{picture}}"}},
+            ],
+        }
+    ]
+    assert partial.variables == {"picture"}
+    assert partial.format(picture="https://example.com/a.png") == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe this chart"},
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+            ],
+        }
+    ]
+
+
+def test_prompt_format_chat_jinja_non_string_content_and_tool_fields():
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template=[
+            {"role": "user", "content": "{% if city %}Weather in {{ city }}{% endif %}"},
+            {"role": "user", "content": [{"type": "text", "text": "Hi {{ city }}"}]},
+            {"role": "assistant", "content": None, "tool_calls": [_TOOL_CALL]},
+            {"role": "tool", "content": "22 C", "tool_call_id": "call_1"},
+        ],
+    )
+
+    result = prompt.format(city="Patna")
+
+    assert result == [
+        {"role": "user", "content": "Weather in Patna"},
+        {"role": "user", "content": [{"type": "text", "text": "Hi Patna"}]},
+        {"role": "assistant", "content": None, "tool_calls": [_TOOL_CALL]},
+        {"role": "tool", "content": "22 C", "tool_call_id": "call_1"},
+    ]
+
+
+def test_prompt_format_chat_jinja_detected_in_content_parts():
+    prompt = PromptVersion(
+        name="test",
+        version=1,
+        template=[
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "{% for x in items %}{{ x }}{% endfor %}"}],
+            }
+        ],
+    )
+
+    assert prompt.format(items=["a", "b"]) == [
+        {"role": "user", "content": [{"type": "text", "text": "ab"}]}
+    ]
 
 
 def test_prompt_from_model_version():
@@ -357,3 +576,38 @@ def test_prompt_model_config_empty():
     assert config.temperature is None
     assert config.max_tokens is None
     assert config.to_dict() == {}
+
+
+@pytest.mark.parametrize("ttl", ["1h", "24h"])
+def test_chat_prompt_with_cache_control_round_trips(ttl):
+    template = [
+        {
+            "role": "system",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "You answer questions about {{topic}}.",
+                    "cache_control": {"type": "ephemeral", "ttl": ttl},
+                }
+            ],
+        },
+        {"role": "user", "content": "{{question}}"},
+    ]
+
+    prompt = PromptVersion(name="test", version=1, template=template)
+
+    assert not prompt.is_text_prompt
+    assert prompt.template == template
+    assert prompt.format(topic="MLflow", question="What is a run?") == [
+        {
+            "role": "system",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "You answer questions about MLflow.",
+                    "cache_control": {"type": "ephemeral", "ttl": ttl},
+                }
+            ],
+        },
+        {"role": "user", "content": "What is a run?"},
+    ]

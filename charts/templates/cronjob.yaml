@@ -72,8 +72,9 @@ spec:
                     {{- end }}
                     ;
               env:
+                {{- $staticPrefix := .Values.server.staticPrefix | trimSuffix "/" }}
                 - name: MLFLOW_TRACKING_URI
-                  value: {{ printf "%s://%s.%s.svc.cluster.local:%s" (ternary "https" "http" .Values.tls.enabled) (include "mlflow.fullname" .) .Release.Namespace (include "mlflow.servicePort" .) | quote }}
+                  value: {{ printf "%s://%s.%s.svc.cluster.local:%s%s" (ternary "https" "http" .Values.tls.enabled) (include "mlflow.fullname" .) .Release.Namespace (include "mlflow.servicePort" .) $staticPrefix | quote }}
                 {{- if .Values.mlflow.backendStoreUriFrom }}
                 - name: MLFLOW_BACKEND_STORE_URI
                   valueFrom:

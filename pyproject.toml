@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlflow"
-version = "3.18.1.dev0"
+version = "3.18.2.dev0"
 description = "MLflow is an open source platform for the complete machine learning lifecycle"
 readme = "README.md"
 keywords = ["mlflow", "ai", "databricks"]
@@ -36,7 +36,7 @@ dependencies = [
   "aiohttp<4,>=3.7.0",
   "alembic<2,!=1.10.0",
   "anyio<5,>=3.6.2,!=4.15.0",
-  "cachetools<8,>=5.0.0",
+  "cachetools<9,>=5.0.0",
   "click<9,>=7.0",
   "cloudpickle<4",
   "cryptography<51,>=43.0.0",
@@ -47,7 +47,6 @@ dependencies = [
   "graphene<4",
   "gunicorn<27; platform_system != 'Windows'",
   "huey<4,>=2.5.4",
-  "importlib_metadata<11,>=3.7.0,!=4.7.0",
   "matplotlib<4",
   "numpy<3",
   "opentelemetry-api<3,>=1.9.0",
@@ -347,6 +346,7 @@ select = [
   "FURB167", # regex-flag-alias
   "FURB188", # slice-to-remove-prefix-or-suffix
   "FURB192", # sorted-min-max
+  "G010",    # logging-warn
   "C4",      # flake8-comprehensions
   "I",       # isort
   "ISC001",  # single-line-implicit-string-concatenation

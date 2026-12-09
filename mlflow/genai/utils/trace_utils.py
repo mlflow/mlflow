@@ -257,7 +257,7 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
             arguments=tool_span.inputs or None,
-            outputs=tool_span.outputs or None,
+            outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )
         tools_called.append(tool_info)
@@ -1049,7 +1049,7 @@ def construct_eval_result_df(
         trace_id_column = df.pop("trace_id")
         return pd.concat([trace_id_column, assessments, df], axis=1)
     except Exception as e:
-        _logger.debug(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
+        _logger.warning(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
 
 
 def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> dict[str, Any]:

@@ -4,12 +4,12 @@ from collections import OrderedDict
 from typing import Any
 from unittest import mock
 
-import httpx
 import numpy as np
 import openai
 import pandas as pd
 import pytest
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
+from packaging.version import Version
 
 import mlflow
 from mlflow.entities.assessment import Expectation
@@ -52,6 +52,12 @@ from mlflow.types.responses import ResponsesAgentResponse
 
 from tests.tracing.helper import create_test_trace_info, get_traces, purge_traces
 
+# openai>=3 sends requests through `httpx2` instead of `httpx`.
+if Version(openai.__version__).major >= 3:
+    import httpx2 as httpx
+else:
+    import httpx
+
 
 def httpx_send_patch(request, *args, **kwargs):
     return httpx.Response(
@@ -83,11 +89,12 @@ def get_openai_predict_fn(with_tracing=False):
         mlflow.openai.autolog()
 
     def predict_fn(request):
-        with mock.patch("httpx.Client.send", side_effect=httpx_send_patch):
+        with mock.patch.object(httpx.Client, "send", side_effect=httpx_send_patch) as mock_send:
             response = openai.OpenAI().chat.completions.create(
                 messages=request["messages"],
                 model="gpt-4o-mini",
             )
+            mock_send.assert_called_once()
             return response.choices[0].message.content
 
     return predict_fn
@@ -1216,6 +1223,24 @@ def test_parse_tool_call_messages_from_trace_tool_without_outputs():
         "role": "tool",
         "content": "Tool: my_tool\nInputs: {'param': 'value'}",
     }
+
+
+def test_extract_tools_called_from_trace_keeps_falsy_outputs():
+    with mlflow.start_span(name="root") as root_span:
+        with mlflow.start_span(name="is_in_stock", span_type=SpanType.TOOL) as tool_span:
+            tool_span.set_inputs({"item": "apple"})
+            tool_span.set_outputs(False)
+        with mlflow.start_span(name="count_orders", span_type=SpanType.TOOL) as tool_span:
+            tool_span.set_inputs({"user": "bob"})
+            tool_span.set_outputs(0)
+
+    trace = mlflow.get_trace(root_span.trace_id)
+
+    assert [call.outputs for call in extract_tools_called_from_trace(trace)] == [False, 0]
+    assert [m["content"] for m in parse_tool_call_messages_from_trace(trace)] == [
+        "Tool: is_in_stock\nInputs: {'item': 'apple'}\nOutputs: False",
+        "Tool: count_orders\nInputs: {'user': 'bob'}\nOutputs: 0",
+    ]
 
 
 def test_extract_tool_name_from_span_uses_span_name_by_default():

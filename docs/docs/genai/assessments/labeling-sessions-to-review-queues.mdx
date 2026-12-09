@@ -1,0 +1,128 @@
+---
+sidebar_label: Moving from Labeling Sessions
+description: Move labeling session code on Databricks to review queues. Migrate existing sessions, find the review queue call for each labeling session call, and see what works differently.
+---
+
+import { APILink } from "@site/src/components/APILink";
+
+# Moving from Labeling Sessions to Review Queues
+
+On Databricks, review queues replace labeling sessions for collecting human feedback on traces. This page is for code that uses the labeling session SDK (`mlflow.genai.create_labeling_session`, `LabelingSession` and `mlflow.genai.label_schemas`) and is moving to the Databricks review queue SDK, `mlflow.genai.databricks.review_queues`. For review queues on an MLflow server, see [Review Queues](/genai/assessments/review-queues).
+
+:::note[Experimental]
+The Databricks review queue SDK is experimental and may change in a future release. Migrating sessions and passing them to review queue functions need MLflow 3.19.0 or later and a Databricks tracking URI.
+:::
+
+There are two ways to move, and you can use both:
+
+- **Migrate your sessions.** <APILink fn="mlflow.genai.databricks.review_queues.migrate_labeling_session">`migrate_labeling_session`</APILink> copies a session's questions, assigned users and items to a review queue in the same experiment.
+- **Change your code first.** Many review queue functions also accept a `LabelingSession`, so code can switch to review queue calls before its sessions are migrated. After migrating, replace the session with the queue's `experiment_id` and `queue_id`.
+
+## Migrate a labeling session
+
+`migrate_labeling_session` copies a session to a `CUSTOM` review queue in the same experiment and leaves the session in place. A dry run shows what will be copied and lists anything that can't be. Confirming with its `plan_token` migrates exactly that plan.
+
+```python
+import mlflow
+from mlflow.genai.databricks.review_queues import migrate_labeling_session
+
+session = mlflow.genai.get_labeling_session(run_id="<run-id>")
+
+preview = migrate_labeling_session(session.experiment_id, session.labeling_session_id, dry_run=True)
+for issue in preview.issues:
+    print(issue.severity, issue.message)
+
+# There's no token when an issue blocks the migration.
+if preview.plan_token is not None:
+    result = migrate_labeling_session(
+        session.experiment_id,
+        session.labeling_session_id,
+        plan_token=preview.plan_token,
+    )
+    print(result.review_queue.url)
+```
+
+- Each label schema becomes a review question titled with the schema's name, so answers keep the name they're saved under. The schema's title, which reviewers saw, moves into the question's instruction.
+- Items from dataset records are added as the records' source traces. Records without a source trace are left out.
+- Parts of a session that review queues don't have are left out and reported as warnings, such as the session's agent, chat history and text-list questions.
+- The caller needs CAN_MANAGE on the experiment. Migrating the same session again updates the same queue with only what changed.
+- Migration is rolling out gradually and may not be available in every workspace yet. Where it isn't, `migrate_labeling_session` raises an `MlflowException` with error code `FEATURE_DISABLED`. You can still change your code first.
+
+After migrating, the session and the queue are separate: changes to one don't reach the other unless you migrate again.
+
+## Find the review queue call
+
+Review queue functions take the `experiment_id` explicitly, rather than using the active experiment. For a session, it's `session.experiment_id`.
+
+| Labeling session SDK                                                                                                 | Review queue SDK                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_labeling_session(name, assigned_users=..., label_schemas=...)`                                               | `create_review_queue(experiment_id, display_name=name, question_ids=..., members=...)`                                                    |
+| `get_labeling_session(run_id)`                                                                                       | `get_review_queue(experiment_id, queue_id)`. For a session not yet migrated, `get_review_queue(experiment_id, run_id=...)` returns it.    |
+| `get_labeling_sessions()`                                                                                            | `list_review_queues(experiment_id)`, which lists queues only                                                                              |
+| `delete_labeling_session(session)`                                                                                   | `delete_review_queue(experiment_id, queue_id)`                                                                                            |
+| `session.url`                                                                                                        | `queue.url`                                                                                                                               |
+| `session.assigned_users`                                                                                             | `list_review_queue_members(experiment_id, queue_id)`                                                                                      |
+| `session.set_assigned_users(users)`                                                                                  | `set_review_queue_members(experiment_id, queue_id, users)`, or `add_review_queue_members` and `remove_review_queue_member` to change some |
+| `session.add_traces(traces)`                                                                                         | `add_review_queue_items(experiment_id, queue_id, traces=traces)`                                                                          |
+| `session.add_dataset(dataset_name, record_ids=...)`                                                                  | `add_review_queue_items(experiment_id, queue_id, dataset=dataset_name, dataset_record_ids=...)`                                           |
+| `session.sync(to_dataset)`                                                                                           | `sync_review_queue_to_dataset(experiment_id, queue_id, dataset_name)`                                                                     |
+| `session.label_schemas`                                                                                              | `resolve_effective_review_questions(experiment_id, queue_id)`                                                                             |
+| `create_label_schema(name, type="feedback", input=..., overwrite=True)`                                              | `create_review_question(experiment_id, title=name, type="FEEDBACK", input=..., overwrite=True)`                                           |
+| `get_label_schema(name)`                                                                                             | `get_review_question(experiment_id, title=name)`                                                                                          |
+| `delete_label_schema(name)`                                                                                          | `delete_review_question(experiment_id, get_review_question(experiment_id, title=name).question_id)`                                       |
+| `InputCategorical`, `InputText`, `InputNumeric`, `InputPassFail`                                                     | The same classes in `mlflow.genai.databricks.review_queues`                                                                               |
+| `InputCategoricalList(options)`                                                                                      | `InputCategorical(options, multi_select=True)`                                                                                            |
+| `InputTextList`                                                                                                      | None                                                                                                                                      |
+| `create_labeling_session(agent=..., enable_multi_turn_chat=..., custom_inputs=...)`, `get_review_app()`, `ReviewApp` | None                                                                                                                                      |
+
+## Pass a labeling session to review queue functions
+
+These functions also accept a `LabelingSession` in place of `experiment_id` and `queue_id`, with the other arguments passed by keyword. They call the session's own methods, so the session behaves exactly as it does today.
+
+- `add_review_queue_member`, `add_review_queue_members`, `remove_review_queue_member`, `set_review_queue_members` and `list_review_queue_members`
+- `add_review_queue_items`, which returns `None` for a session, because sessions don't return the items they add
+- `sync_review_queue_to_dataset`
+- `delete_review_queue`
+
+`get_review_queue(experiment_id, run_id=...)` returns the session for an MLflow run, searching the given experiment rather than the active one.
+
+```python
+import mlflow
+from mlflow.genai.databricks.review_queues import (
+    add_review_queue_items,
+    set_review_queue_members,
+)
+
+session = mlflow.genai.get_labeling_session(run_id="<run-id>")
+traces = mlflow.search_traces(max_results=10)
+
+# The same as session.set_assigned_users(...) and session.add_traces(...):
+set_review_queue_members(session, users=["alice@example.com", "bob@example.com"])
+add_review_queue_items(session, traces=traces)
+
+# After migrating, pass the queue's IDs instead:
+set_review_queue_members("<experiment-id>", "<queue-id>", ["alice@example.com", "bob@example.com"])
+add_review_queue_items("<experiment-id>", "<queue-id>", traces=traces)
+```
+
+A session argument always acts on the session itself, never on a queue it was migrated to. Calling these functions with a session needs `databricks-agents`, as the session's own methods do; `pip install mlflow[databricks]` installs it.
+
+The other functions that act on one queue work on review queues only. Given a session, `update_review_queue`, `remove_review_queue_items`, `list_review_queue_items`, `set_review_queue_item_status` and `resolve_effective_review_questions` raise an error pointing to `migrate_labeling_session`.
+
+## What works differently
+
+- **Answer names.** A labeling session saved answers under the label schema's name, and its `title` was only display text. A review queue saves answers under the question's title. Migrated questions are titled with the schema's name, so their answers keep their names. When you create questions yourself, title them with the name you read answers by, and put the text reviewers see in `instruction`.
+- **Question titles aren't unique.** Label schema names were unique, but several questions can share a title. `get_review_question(experiment_id, title=...)` and `create_review_question(..., overwrite=True)` raise if more than one question has the title, and list their IDs.
+- **Overwriting a question updates it.** `create_label_schema(..., overwrite=True)` deleted the schema and created it again. `create_review_question(..., overwrite=True)` updates the question in place, so it keeps its ID and the queues it's in. A question's type can't change, so a different `type` raises.
+- **No text-list questions.** `InputTextList` has no review queue equivalent, and migration leaves those questions out.
+- **Dataset records stay records.** Without an agent, `session.add_dataset` added each record's source trace. `add_review_queue_items(..., dataset=...)` adds the records themselves. On a record, reviewers answer only expectation questions, and the answer is saved as the record's expectation in its dataset. To review the source traces instead, add the traces.
+- **Traces from other experiments.** `session.add_traces` copied a trace from another experiment into the session's experiment. A queue holds only its own experiment's traces. `add_review_queue_items(..., traces=...)` raises for a trace from another experiment, but IDs passed with `trace_ids=` aren't checked, so make sure they're from the queue's experiment.
+- **Syncing to a dataset.** `session.sync` copied the traces the Review App recorded on a session's items. `sync_review_queue_to_dataset` copies every trace in the queue whatever its review status, with its expectations and tags, so a trace nobody has reviewed yet becomes a record without expectations. It skips dataset records, whose answers are already in their dataset.
+- **Reviewer access.** Adding members or items to a queue grants reviewers the access they need to review them, as the review queue UI does. Pass `grant_access=False` to skip it.
+- **No agents or chat.** Reviewing by chatting with an agent, multi-turn chat, custom inputs and the review app object have no review queue equivalent.
+- **Limits.** Review queues limit how many members and items a queue can have. Adding past a limit raises the server's error.
+
+## Next steps
+
+- **<APILink fn="mlflow.genai.databricks.review_queues" hash="module-mlflow.genai.databricks.review_queues">Databricks review queue API reference</APILink>**: every function, with its parameters.
+- **[Review Queues](/genai/assessments/review-queues)**: how reviewers work through a queue in the UI, and how answers are logged to traces.

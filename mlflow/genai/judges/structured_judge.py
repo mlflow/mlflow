@@ -19,6 +19,7 @@ from mlflow.genai.judges.adapters.utils import ChatCompletionError
 from mlflow.genai.judges.model_api import ModelAPI, _parse_model_api, _select_model_api_mode
 from mlflow.genai.judges.typesafe import (
     _GATEWAY_PROVIDER,
+    _SUPPORTED_PROVIDERS,
     _GatewayEndpointNotSystemOne,
     _invoke_typesafe_judge,
     _is_typesafe_model,
@@ -109,6 +110,12 @@ def _invoke_structured_builtin_judge(
     if model_api is not None:
         mode = _select_model_api_mode(model_uri, _parse_model_api(model_api))
         if mode is ModelAPI.DECISIONS:
+            provider = model_uri.partition(":/")[0]
+            if provider not in _SUPPORTED_PROVIDERS:
+                raise MlflowException.invalid_parameter_value(
+                    "Built-in judges support model_api='decisions' only for typesafe:/, "
+                    f"gateway:/, and databricks:/ models, got {model_uri!r}."
+                )
             return _invoke_typesafe_judge(model_uri, **params)
         if mode is ModelAPI.CHAT_COMPLETIONS:
             return chat_invoker()

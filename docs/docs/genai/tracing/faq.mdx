@@ -234,7 +234,7 @@ There are multiple possible reasons why a trace may not be viewable in the MLflo
 
 2. **The browser cache is outdated**: When you upgrade MLflow to a new version, the browser cache may contain outdated data and prevent the UI from displaying traces correctly. Clear your browser cache (Shift+F5) and refresh the page.
 
-3. **MLflow server connectivity**: Ensure your MLflow tracking server is running and accessible:
+3. **MLflow server connectivity**: Ensure your MLflow server is running and accessible:
 
    ```bash
    mlflow server --host 0.0.0.0 --port 5000
@@ -474,7 +474,7 @@ Traces are stored in your MLflow tracking backend:
 
 **Local filesystem**: When using `mlflow server` locally, traces are stored in the `mlruns` directory
 
-**Remote tracking server**: When using a remote MLflow server, traces are stored in the configured backend database
+**Remote MLflow server**: When using a remote MLflow server, traces are stored in the configured backend database
 
 **Database**: Both trace metadata (`TraceInfo`) and span data (`TraceData`) are stored in the MLflow tracking database. Trace metadata is stored in the `trace_info` table, while individual spans are stored in the `spans` table with their content serialized as JSON
 

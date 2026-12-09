@@ -5,9 +5,30 @@ See the System Tags section in the MLflow Tracking documentation for information
 meaning of these tags.
 """
 
+from enum import StrEnum
+
 MLFLOW_EXPERIMENT_SOURCE_ID = "mlflow.experiment.sourceId"
 MLFLOW_EXPERIMENT_SOURCE_TYPE = "mlflow.experiment.sourceType"
 MLFLOW_EXPERIMENT_IS_GATEWAY = "mlflow.experiment.isGateway"
+MLFLOW_EXPERIMENT_KIND = "mlflow.experimentKind"
+
+
+# Values of the `MLFLOW_EXPERIMENT_KIND` tag. Mirrors `ExperimentKind` in
+# mlflow/server/js/src/experiment-tracking/constants.ts.
+class ExperimentKind(StrEnum):
+    GENAI_DEVELOPMENT = "genai_development"
+    CUSTOM_MODEL_DEVELOPMENT = "custom_model_development"
+    GENAI_DEVELOPMENT_INFERRED = "genai_development_inferred"
+    CUSTOM_MODEL_DEVELOPMENT_INFERRED = "custom_model_development_inferred"
+    NO_INFERRED_TYPE = "no_inferred_type"
+    FINETUNING = "finetuning"
+    FORECASTING = "forecasting"
+    CLASSIFICATION = "classification"
+    REGRESSION = "regression"
+    AUTOML = "automl"
+    EMPTY = ""
+
+
 MLFLOW_RUN_NAME = "mlflow.runName"
 MLFLOW_RUN_NOTE = "mlflow.note.content"
 MLFLOW_PARENT_RUN_ID = "mlflow.parentRunId"
@@ -42,6 +63,10 @@ MLFLOW_RUN_TYPE_TEST = "test"
 
 # The ID of the job that is running issue detection
 MLFLOW_ISSUE_DETECTION_JOB_ID = "mlflow.issueDetection.jobId"
+
+# A hash of the caller and the idempotency token a DetectIssues request started the run with, so a
+# retry with the same token finds the run without the server storing the token
+MLFLOW_ISSUE_DETECTION_IDEMPOTENCY_KEY = "mlflow.issueDetection.idempotencyKey"
 
 # An experiment's recurring issue-detection schedule: its cadence, timezone and paused flag
 MLFLOW_ISSUE_DETECTION_SCHEDULE = "mlflow.issueDetection.schedule"
@@ -156,7 +181,7 @@ MLFLOW_EXPERIMENT_DATABRICKS_TRACE_LOG_STORAGE_TABLE = (
     "mlflow.experiment.databricksTraceLogStorageTable"
 )
 MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ANNOTATIONS_TABLE = (
-    "mlflow.experiment.databricksTraceAnnotationsTable"
+    "mlflow.experiment.databricksTraceAnnotationStorageTable"
 )
 # Prefix for experiment tags that store saved custom trace views. The versioned UI key is
 # `mlflow.customView.view.v1.<id>`; keeping the backend prefix version-agnostic ensures future

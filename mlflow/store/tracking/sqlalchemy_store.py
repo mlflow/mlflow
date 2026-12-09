@@ -70,7 +70,7 @@ from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.entities.logged_model_tag import LoggedModelTag
 from mlflow.entities.metric import Metric, MetricWithRunId
 from mlflow.entities.model_registry import PromptVersion
-from mlflow.entities.span import LazySpan
+from mlflow.entities.span import LazySpan, SpanType
 from mlflow.entities.span_status import SpanStatusCode
 from mlflow.entities.trace import Span
 from mlflow.entities.trace_info_v2 import TraceInfoV2
@@ -82,7 +82,10 @@ from mlflow.entities.trace_metrics import (
 )
 from mlflow.entities.trace_state import TraceState
 from mlflow.entities.trace_status import TraceStatus
-from mlflow.environment_variables import MLFLOW_TRACE_DELETE_MAX_WORKERS
+from mlflow.environment_variables import (
+    MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS,
+    MLFLOW_TRACE_DELETE_MAX_WORKERS,
+)
 from mlflow.exceptions import (
     MlflowException,
     MlflowTraceArchivalMalformedTrace,
@@ -118,6 +121,7 @@ from mlflow.genai.scorers.scorer_utils import (
     validate_scorer_name,
 )
 from mlflow.protos.databricks_pb2 import (
+    DEADLINE_EXCEEDED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
@@ -128,7 +132,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.analytics import trace_correlation
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
-from mlflow.store.db.db_types import MSSQL, MYSQL, SQLITE
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
@@ -188,6 +192,7 @@ from mlflow.store.tracking.gateway.sqlalchemy_mixin import SqlAlchemyGatewayStor
 from mlflow.store.tracking.mcp_server_registry.sqlalchemy_mixin import (
     SqlAlchemyMCPServerRegistryMixin,
 )
+from mlflow.store.tracking.scorer_list_scope import ScorerListScope
 from mlflow.store.tracking.skill_registry.sqlalchemy_mixin import (
     SqlAlchemySkillRegistryMixin,
 )
@@ -325,6 +330,7 @@ from mlflow.utils.validation import (
     _validate_param,
     _validate_param_keys_unique,
     _validate_run_id,
+    _validate_scorer_destination_options,
     _validate_tag,
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
@@ -347,6 +353,10 @@ _METRIC_DEDUP_CHUNK_SIZE = 100
 # Deterministic key ordering is the primary defense; this bounded retry is the safety net.
 _DB_WRITE_MAX_DEADLOCK_RETRIES = 2
 
+# Max insert attempts in _log_model_metrics when rows that already exist (or are committed
+# concurrently) violate the primary key.
+_LOGGED_MODEL_METRIC_MAX_INSERT_ATTEMPTS = 3
+
 # For each database table, fetch its columns and define an appropriate attribute for each column
 # on the table's associated object representation (Mapper). This is necessary to ensure that
 # columns defined via backreference are available as Mapper instance attributes (e.g.,
@@ -365,6 +375,26 @@ class DatasetFilter(TypedDict, total=False):
 
     dataset_name: str
     dataset_digest: str
+
+
+def _get_search_traces_timeout_seconds() -> float | None:
+    """
+    Returns the configured trace search timeout, or None when no limit applies. Zero, negative,
+    and non-finite values (``inf``, ``nan``) all mean no limit.
+    """
+    timeout_seconds = MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.get()
+    if timeout_seconds is None or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        return None
+    return timeout_seconds
+
+
+def _stringify_trace_value(value: Any) -> str | None:
+    # Match `TraceInfo.to_proto()`, which stringifies tag and metadata values on the REST path.
+    # Pass `str` subclasses (e.g. `(str, Enum)` members) through as-is, because `str()` on them
+    # returns the member name (`Cls.MEMBER`) rather than the underlying value.
+    if value is None or isinstance(value, str):
+        return value
+    return str(value)
 
 
 class SqlAlchemyStore(
@@ -436,9 +466,9 @@ class SqlAlchemyStore(
         self.db_type = extract_db_type_from_uri(db_uri)
         self.artifact_root_uri = resolve_uri_if_local(default_artifact_root)
         self.engine = self._get_or_create_engine(db_uri)
-        # On a completely fresh MLflow installation against an empty database (verify database
-        # emptiness by checking that 'experiments' etc aren't in the list of table names), run all
-        # DB migrations
+        # Create the tables and run all DB migrations when any ORM-defined table is missing. This
+        # covers an empty database and an existing database created by an older MLflow version,
+        # which is migrated to the latest schema in place.
         if not mlflow.store.db.utils._all_tables_exist(self.engine):
             mlflow.store.db.utils._initialize_tables(self.engine)
 
@@ -1076,6 +1106,13 @@ class SqlAlchemyStore(
             experiment.name = new_name
             experiment.last_update_time = get_current_time_millis()
             session.add(experiment)
+            try:
+                session.flush()
+            except sqlalchemy.exc.IntegrityError as e:
+                raise MlflowException(
+                    f"Experiment(name={new_name}) already exists.",
+                    RESOURCE_ALREADY_EXISTS,
+                ) from e
 
     def create_run(self, experiment_id, user_id, start_time, tags, run_name):
         with self.ManagedSessionMaker(read_only=False) as session:
@@ -1222,6 +1259,27 @@ class SqlAlchemyStore(
             query = query.with_for_update()
         return query
 
+    def _stored_child_span_rows_query(
+        self, session, trace_ids: list[str], parent_span_ids: list[str]
+    ):
+        """
+        Fetch the stored spans of ``trace_ids`` whose parent is one of ``parent_span_ids``. Like
+        ``_stored_span_rows_query``, this is a locking read on MySQL so it sees spans committed by
+        a log_spans() call that held the trace row lock before us.
+        """
+        query = session.query(
+            SqlSpan.trace_id,
+            SqlSpan.span_id,
+            SqlSpan.parent_span_id,
+        ).filter(
+            SqlSpan.trace_id.in_(trace_ids),
+            SqlSpan.parent_span_id.in_(parent_span_ids),
+            SqlSpan.content != "",
+        )
+        if self.db_type == MYSQL:
+            query = query.with_for_update()
+        return query
+
     def _dataset_query(self, session):
         return self._get_query(session, SqlEvaluationDataset)
 
@@ -1294,22 +1352,23 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
-            if run_status is not None:
-                run.status = RunStatus.to_string(run_status)
-            if end_time is not None:
-                run.end_time = end_time
-            if run_name:
-                run.name = run_name
-                run_name_tag = self._try_get_run_tag(session, run_id, MLFLOW_RUN_NAME)
-                if run_name_tag is None:
-                    run.tags.append(SqlTag(key=MLFLOW_RUN_NAME, value=run_name))
-                else:
-                    run_name_tag.value = run_name
+            return self._update_run_info(session, run, run_status, end_time, run_name)
 
-            session.add(run)
-            run = run.to_mlflow_entity()
+    def _update_run_info(self, session, run, run_status, end_time, run_name):
+        if run_status is not None:
+            run.status = RunStatus.to_string(run_status)
+        if end_time is not None:
+            run.end_time = end_time
+        if run_name:
+            run.name = run_name
+            run_name_tag = self._try_get_run_tag(session, run.run_uuid, MLFLOW_RUN_NAME)
+            if run_name_tag is None:
+                run.tags.append(SqlTag(key=MLFLOW_RUN_NAME, value=run_name))
+            else:
+                run_name_tag.value = run_name
 
-            return run.info
+        session.add(run)
+        return run.to_mlflow_entity().info
 
     def _try_get_run_tag(self, session, run_id, tagKey, eager=False):
         query_options = self._get_eager_run_query_options() if eager else []
@@ -1604,37 +1663,35 @@ class SqlAlchemyStore(
                 for metric, value in sanitized_metrics
             ]
 
-            try:
-                session.add_all(metric_instances)
-                session.commit()
-            except sqlalchemy.exc.IntegrityError:
-                # Primary key can be violated if it is tried to log a metric with same value,
-                # timestamp, step, and key within the same run.
-                session.rollback()
-                metric_keys = [m.metric_name for m in metric_instances]
-                metric_key_batches = (
-                    metric_keys[i : i + 100] for i in range(0, len(metric_keys), 100)
-                )
-                for batch in metric_key_batches:
-                    existing_metrics = (
-                        session
-                        .query(SqlLoggedModelMetric)
-                        .filter(
-                            SqlLoggedModelMetric.run_id == run_id,
-                            SqlLoggedModelMetric.metric_name.in_(batch),
-                        )
-                        .all()
+            # Primary key can be violated if it is tried to log a metric with same value,
+            # timestamp, step, and key within the same run. Rows committed concurrently between
+            # the existence query and the commit (e.g. by async logging) can violate it again,
+            # so the dedup is retried a bounded number of times.
+            for attempt in range(_LOGGED_MODEL_METRIC_MAX_INSERT_ATTEMPTS):
+                try:
+                    session.add_all(metric_instances)
+                    session.commit()
+                    return
+                except sqlalchemy.exc.IntegrityError:
+                    session.rollback()
+                    if attempt == _LOGGED_MODEL_METRIC_MAX_INSERT_ATTEMPTS - 1:
+                        raise
+                    existing_metrics = _get_existing_logged_model_metric_ids(
+                        session, run_id, metric_instances
                     )
-                    # Compare column values rather than ``Metric`` entities because NaN != NaN.
-                    # ``metric_value`` is included so that a conflicting value for an existing
-                    # primary key is still rejected.
-                    existing_metrics = {_logged_model_metric_id(m) for m in existing_metrics}
-                    non_existing_metrics = [
+                    remaining = [
                         m
                         for m in metric_instances
                         if _logged_model_metric_id(m) not in existing_metrics
                     ]
-                    session.add_all(non_existing_metrics)
+                    if not remaining:
+                        return
+                    if len(remaining) == len(metric_instances):
+                        # No row in the batch matches a stored one, so the violation is not a
+                        # duplicate (e.g. a different value for an existing primary key) and
+                        # retrying would fail the same way.
+                        raise
+                    metric_instances = remaining
 
     def _update_latest_metrics_if_necessary(self, logged_metrics, session):
         def _compare_metrics(metric_a, metric_b):
@@ -2243,8 +2300,7 @@ class SqlAlchemyStore(
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
             if tag.key == MLFLOW_RUN_NAME:
-                run_status = RunStatus.from_string(run.status)
-                self.update_run_info(run_id, run_status, run.end_time, tag.value)
+                self._update_run_info(session, run, None, None, tag.value)
             else:
                 # NB: Updating the run_info will set the tag. No need to do it twice.
                 session.merge(SqlTag(run_uuid=run_id, key=tag.key, value=tag.value))
@@ -2283,9 +2339,9 @@ class SqlAlchemyStore(
                     for tag in tags:
                         # NB: If the run name tag is explicitly set, update the run info attribute
                         # and do not resubmit the tag for overwrite as the tag will be set within
-                        # `set_tag()` with a call to `update_run_info()`
+                        # `_update_run_info()`
                         if tag.key == MLFLOW_RUN_NAME:
-                            self.set_tag(run_id, tag)
+                            self._update_run_info(session, run, None, None, tag.value)
                         else:
                             current_tag = current_tags.get(tag.key)
                             new_tag = new_tag_dict.get(tag.key)
@@ -2514,12 +2570,13 @@ class SqlAlchemyStore(
             run = self._get_run(run_uuid=run_id, session=session)
             experiment_id = run.experiment_id
             self._check_run_is_active(run)
-            try:
-                self._log_inputs_impl(experiment_id, run_id, datasets, models)
-            except MlflowException as e:
-                raise e
-            except Exception as e:
-                raise MlflowException(e, INTERNAL_ERROR)
+        # `_log_inputs_impl` owns its transaction, so release the validation connection first.
+        try:
+            self._log_inputs_impl(experiment_id, run_id, datasets, models)
+        except MlflowException as e:
+            raise e
+        except Exception as e:
+            raise MlflowException(e, INTERNAL_ERROR)
 
     def _log_inputs_impl(
         self,
@@ -3042,12 +3099,20 @@ class SqlAlchemyStore(
             # Resolve gateway endpoint ID to name before returning
             return self.resolve_endpoint_in_scorer(entity)
 
-    def list_scorers(self, experiment_id) -> list[ScorerVersion]:
+    @property
+    def supports_scorer_list_scope(self) -> bool:
+        # Subclasses overriding listing must preserve enforcement or opt out.
+        return True
+
+    def list_scorers(
+        self, experiment_id, *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         List all scorers for an experiment.
 
         Args:
             experiment_id: The experiment ID.
+            scorer_scope: Private authorization scope; None adds no restriction.
 
         Returns:
             List of mlflow.entities.scorer.ScorerVersion objects
@@ -3058,7 +3123,8 @@ class SqlAlchemyStore(
         # ``scorer_name`` because every row shares the same ``experiment_id``.
         experiment = self.get_experiment(experiment_id)
         self._check_experiment_is_active(experiment)
-        return self.list_scorers_across_experiments([experiment.experiment_id])
+        kwargs = {} if scorer_scope is None else {"scorer_scope": scorer_scope}
+        return self.list_scorers_across_experiments([experiment.experiment_id], **kwargs)
 
     # SQLite caps bound parameters at 999 by default; pick a chunk size well
     # below that so callers passing large ID lists (e.g. the admin scorer
@@ -3073,14 +3139,103 @@ class SqlAlchemyStore(
     # bound-parameter cap so their combined bindings remain safe.
     _TRACE_BATCH_QUERY_ID_CHUNK_SIZE = 400
 
-    def list_scorers_across_experiments(self, experiment_ids: list[str]) -> list[ScorerVersion]:
+    _SCORER_METADATA_PAGE_SIZE = 500
+
+    def _filter_valid_scorer_experiment_ids(self, experiment_ids) -> list[str]:
+        # Grant-derived identities, not caller selectors. Bound length before int/binds.
+        maximum = 2**63 - 1 if self.engine.dialect.name == "sqlite" else 2**31 - 1
+        return [
+            e
+            for e in experiment_ids
+            if isinstance(e, str)
+            and 0 < len(e) <= len(str(maximum))
+            and e.isascii()
+            and e.isdecimal()
+            and 0 <= int(e) <= maximum
+        ]
+
+    def _get_scorer_names_by_ids(self, scorer_ids: list[str]) -> dict[str, str]:
+        # Auth must still enforce scorer vetoes after experiment soft deletion.
+        # A scorer with no versions left has no code to protect; omit only that case.
+        names = {}
+        with self.ManagedSessionMaker() as session:
+            for chunk in chunk_list(list(dict.fromkeys(scorer_ids)), min(self._ID_CHUNK_SIZE, 400)):
+                rows = (
+                    session
+                    .query(SqlScorer.scorer_id, SqlScorer.scorer_name)
+                    .join(SqlExperiment, SqlScorer.experiment_id == SqlExperiment.experiment_id)
+                    .filter(
+                        SqlScorer.scorer_id.in_(chunk),
+                        SqlScorer.scorer_versions.any(),
+                        *self._experiment_where_clauses(),
+                    )
+                    .all()
+                )
+                names.update(rows)
+        return names
+
+    def _scorer_identity_page(self, session, selector, after):
+        query = (
+            session
+            .query(SqlScorer.scorer_id, SqlScorer.experiment_id, SqlScorer.scorer_name)
+            .join(SqlExperiment, SqlScorer.experiment_id == SqlExperiment.experiment_id)
+            .filter(
+                selector,
+                SqlExperiment.lifecycle_stage == LifecycleStage.ACTIVE,
+                *self._experiment_where_clauses(),
+            )
+        )
+        if after is not None:
+            query = query.filter(SqlScorer.scorer_id > after)
+        # all() drains/closes each bounded page before the next statement, including MySQL.
+        return query.order_by(SqlScorer.scorer_id).limit(self._SCORER_METADATA_PAGE_SIZE).all()
+
+    def _selected_scorer_ids(self, session, experiment_ids, scope):
+        requested = set(experiment_ids)
+        whole = (
+            requested
+            if scope is None or scope.experiment_ids is None
+            else (
+                requested
+                & {int(e) for e in self._filter_valid_scorer_experiment_ids(scope.experiment_ids)}
+            )
+        )
+        pairs = []
+        if scope is not None:
+            valid = set(self._filter_valid_scorer_experiment_ids(e for e, _ in scope.scorer_pairs))
+            pairs = sorted(
+                (int(e), n)
+                for e, n in scope.scorer_pairs
+                if e in valid and int(e) in requested and int(e) not in whole
+            )
+        selected = set()
+        # Reserve ample room for workspace/lifecycle/continuation/limit/offset binds.
+        size = min(self._ID_CHUNK_SIZE, 400)
+        selectors = [
+            SqlScorer.experiment_id.in_(chunk) for chunk in chunk_list(sorted(whole), size)
+        ] + [
+            or_(*[and_(SqlScorer.experiment_id == e, SqlScorer.scorer_name == n) for e, n in chunk])
+            for chunk in chunk_list(pairs, max(1, size // 2))
+        ]
+        for selector in selectors:
+            after = None
+            while page := self._scorer_identity_page(session, selector, after):
+                for scorer_id, e, name in page:
+                    # SQL name equality is only coarse preselection under some collations.
+                    if scope is None or scope.permits(str(e), name):
+                        selected.add(scorer_id)
+                after = page[-1].scorer_id
+        return sorted(selected)
+
+    def list_scorers_across_experiments(
+        self, experiment_ids: list[str], *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         Batched ``list_scorers``: returns the latest-version scorer for every
         ``(experiment_id, scorer_name)`` pair across the given experiments in
-        a single query plan per chunk. Used by the RBAC admin scorer picker
-        to avoid N+1 round trips. ``experiment_id`` validation and
-        active-status checks are skipped — the caller is expected to have
-        already filtered.
+        bounded metadata pages followed by approved-ID latest payload SQL. Exact
+        membership applies all exclusions before any version or payload is loaded.
+        Workspace and active lifecycle constrain both stages, including direct calls.
         """
         if not experiment_ids:
             return []
@@ -3092,23 +3247,13 @@ class SqlAlchemyStore(
         # as ``_get_experiment``.
         experiment_ids = _parse_experiment_ids(experiment_ids)
         with self.ManagedSessionMaker() as session:
-            scorer_ids: list[str] = []
-            for chunk_start in range(0, len(experiment_ids), self._ID_CHUNK_SIZE):
-                chunk = experiment_ids[chunk_start : chunk_start + self._ID_CHUNK_SIZE]
-                scorer_ids.extend(
-                    row.scorer_id
-                    for row in session
-                    .query(SqlScorer.scorer_id)
-                    .filter(SqlScorer.experiment_id.in_(chunk))
-                    .all()
-                )
+            scorer_ids = self._selected_scorer_ids(session, experiment_ids, scorer_scope)
             if not scorer_ids:
                 return []
             # ``scorer_ids`` is also chunked for the same reason; build the
             # latest-version subquery + final query per chunk and concat.
-            sql_scorer_versions: list[SqlScorerVersion] = []
-            for chunk_start in range(0, len(scorer_ids), self._ID_CHUNK_SIZE):
-                chunk = scorer_ids[chunk_start : chunk_start + self._ID_CHUNK_SIZE]
+            sql_scorer_versions = []
+            for chunk in chunk_list(scorer_ids, min(self._ID_CHUNK_SIZE, 400)):
                 latest_versions = (
                     session
                     .query(
@@ -3121,34 +3266,37 @@ class SqlAlchemyStore(
                 )
                 sql_scorer_versions.extend(
                     session
-                    .query(SqlScorerVersion)
+                    .query(SqlScorerVersion, SqlScorer.experiment_id, SqlScorer.scorer_name)
                     .join(
                         latest_versions,
                         (SqlScorerVersion.scorer_id == latest_versions.c.scorer_id)
                         & (SqlScorerVersion.scorer_version == latest_versions.c.max_version),
                     )
                     .join(SqlScorer, SqlScorerVersion.scorer_id == SqlScorer.scorer_id)
+                    .join(SqlExperiment, SqlScorer.experiment_id == SqlExperiment.experiment_id)
+                    .filter(
+                        SqlExperiment.lifecycle_stage == LifecycleStage.ACTIVE,
+                        *self._experiment_where_clauses(),
+                    )
                     .order_by(SqlScorer.experiment_id, SqlScorer.scorer_name)
                     .all()
                 )
             # Per-chunk order_by isn't globally stable across chunks, so
             # restore deterministic (experiment_id, scorer_name) ordering.
-            sql_scorer_versions.sort(
-                key=lambda sv: (sv.scorer.experiment_id, sv.scorer.scorer_name)
-            )
+            sql_scorer_versions.sort(key=lambda row: (row.experiment_id, row.scorer_name))
             resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                sv.serialized_scorer for sv in sql_scorer_versions
+                row[0].serialized_scorer for row in sql_scorer_versions
             ])
             return [
                 ScorerVersion(
-                    experiment_id=str(sv.scorer.experiment_id),
+                    experiment_id=str(e),
                     scorer_id=sv.scorer_id,
                     scorer_version=sv.scorer_version,
-                    scorer_name=sv.scorer.scorer_name,
+                    scorer_name=name,
                     serialized_scorer=resolved_scorers[i],
                     creation_time=sv.creation_time,
                 )
-                for i, sv in enumerate(sql_scorer_versions)
+                for i, (sv, e, name) in enumerate(sql_scorer_versions)
             ]
 
     def filter_active_experiment_ids(self, experiment_ids: list[str]) -> list[str]:
@@ -3529,8 +3677,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If sample_rate is not a number, if sample_rate is outside
                 the range [0.0, 1.0], if filter_string is not a string, if the
-                filter_string syntax is invalid, if the scorer is not found, or if the
-                scorer does not use a gateway model. When online scoring runs custom scorers
+                filter_string syntax is invalid, if the scorer is not found, if the scorer's
+                options set where its LLM client sends requests (for example ``api_base`` in a
+                judge's ``inference_params``), or if the scorer does not use a gateway model.
+                These checks apply only when sample_rate is greater than zero, so a scorer can
+                always be turned off. When online scoring runs custom scorers
                 in job containers, a custom scorer is accepted instead, unless custom scorers
                 are disabled on the server, it has no source code, it is not a single custom
                 scorer (for example, an ensemble that includes one), or it requires
@@ -3573,6 +3724,17 @@ class SqlAlchemyStore(
             )
             if latest_version is not None and sample_rate > 0:
                 serialized_data = json.loads(latest_version.serialized_scorer)
+                # The register handler rejects these options, but versions stored before it did
+                # can still carry them, and online scoring skips such scorers. Disabling (a zero
+                # sample rate) is still allowed so such a scorer can be turned off.
+                try:
+                    _validate_scorer_destination_options(serialized_data, show_value=False)
+                except MlflowException as e:
+                    raise MlflowException(
+                        f"Scorer '{scorer_name}' cannot be used for automatic evaluation: "
+                        f"{e.message} Register a new version of the scorer without these options.",
+                        INVALID_PARAMETER_VALUE,
+                    ) from None
                 # Without job containers, a custom scorer gets the judge checks, so it keeps the
                 # "does not use a gateway model" error on servers that do not run custom scorers.
                 if (
@@ -4016,7 +4178,7 @@ class SqlAlchemyStore(
             )
 
             tags = [
-                SqlTraceTag(request_id=trace_id, key=k, value=v)
+                SqlTraceTag(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                 for k, v in trace_info.tags.items()
                 if k != TraceTagKey.TRACE_NAME
             ] + [self._get_trace_artifact_location_tag(experiment, trace_id)]
@@ -4025,9 +4187,8 @@ class SqlAlchemyStore(
             for key in PROMOTED_TRACE_METADATA_KEYS:
                 request_metadata.pop(key, None)
 
-            # Signal that start_trace() has finalized top-level trace fields. Optional analytics
-            # groups are authoritative only when supplied, so log_spans() may still fill missing
-            # session, token usage, or cost values.
+            # Signal that start_trace() has finalized top-level trace fields. log_spans() may still
+            # fill a missing session and always recomputes token usage and cost from the spans.
             request_metadata[TraceMetadataKey.TRACE_INFO_FINALIZED] = "true"
 
             # The caller may not always specify a trace_id on each assessment when
@@ -4056,7 +4217,7 @@ class SqlAlchemyStore(
                 # trace_request_metadata PK-index locks in a consistent order across
                 # transactions and cannot deadlock.
                 sql_trace_info.request_metadata = [
-                    SqlTraceMetadata(request_id=trace_id, key=k, value=v)
+                    SqlTraceMetadata(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                     for k, v in sorted(request_metadata.items())
                 ]
                 session.add(sql_trace_info)
@@ -4212,7 +4373,11 @@ class SqlAlchemyStore(
                 # Merge in sorted key order to keep PK-index lock acquisition consistent
                 # across transactions and avoid deadlocks.
                 for k, v in sorted(request_metadata.items()):
-                    session.merge(SqlTraceMetadata(request_id=trace_id, key=k, value=v))
+                    session.merge(
+                        SqlTraceMetadata(
+                            request_id=trace_id, key=k, value=_stringify_trace_value(v)
+                        )
+                    )
                 session.query(SqlSpan).filter(SqlSpan.trace_id == trace_id).update(
                     {SqlSpan.experiment_id: int(trace_info.experiment_id)},
                     synchronize_session=False,
@@ -4442,14 +4607,27 @@ class SqlAlchemyStore(
             # one that ends on the boundary, and every other paginated search in this store
             # already looks ahead this way.
             stmt = stmt.order_by(*parsed_orderby).offset(offset).limit(max_results + 1)
+            stmt = self._apply_search_traces_timeout(session, stmt)
 
-            trace_rows = stmt.all()
-            has_more = len(trace_rows) > max_results
-            # Built after trimming: the look-ahead row is only ever counted, and building its
-            # trace info would read its tags, assessments and request metadata for nothing.
-            trace_infos = _build_trace_infos_from_rows(session, trace_rows[:max_results])
+            try:
+                trace_rows = stmt.all()
+                # Built after trimming: the look-ahead row is only ever counted, and building its
+                # trace info would read its tags, assessments and request metadata for nothing.
+                trace_infos = _build_trace_infos_from_rows(session, trace_rows[:max_results])
+            except sqlalchemy.exc.DBAPIError as e:
+                if self._is_search_traces_timeout_error(e):
+                    raise MlflowException(
+                        "The trace search was cancelled because it ran longer than the "
+                        f"{_get_search_traces_timeout_seconds()} second "
+                        f"limit set by {MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS}. "
+                        "Narrow the search, for example with a shorter time range or a more "
+                        "selective filter, or increase the limit.",
+                        error_code=DEADLINE_EXCEEDED,
+                    ) from e
+                raise
 
             # Compute next search token
+            has_more = len(trace_rows) > max_results
             if has_more:
                 final_offset = offset + max_results
                 next_token = SearchTraceUtils.create_page_token(final_offset)
@@ -4457,6 +4635,36 @@ class SqlAlchemyStore(
                 next_token = None
 
             return trace_infos, next_token
+
+    def _apply_search_traces_timeout(self, session: Session, stmt: Query) -> Query:
+        timeout_seconds = _get_search_traces_timeout_seconds()
+        if timeout_seconds is None:
+            return stmt
+        # Both databases treat 0 as "no limit", so never round a positive timeout down to it.
+        timeout_ms = max(1, int(timeout_seconds * 1000))
+        if self.db_type == POSTGRES:
+            # `set_config(..., true)` is `SET LOCAL`: the limit ends with the search transaction
+            # instead of staying on the pooled connection. Unlike `SET`, it accepts a bind param.
+            session.execute(
+                sql.text("SELECT set_config('statement_timeout', :timeout, true)"),
+                {"timeout": str(timeout_ms)},
+            )
+        elif self.db_type == MYSQL:
+            stmt = stmt.prefix_with(f"/*+ MAX_EXECUTION_TIME({timeout_ms}) */")
+        return stmt
+
+    def _is_search_traces_timeout_error(self, error: sqlalchemy.exc.DBAPIError) -> bool:
+        if _get_search_traces_timeout_seconds() is None:
+            return False
+        orig = error.orig
+        if self.db_type == POSTGRES:
+            # SQLSTATE 57014 (query_canceled): psycopg2 exposes it as `pgcode`, psycopg as
+            # `sqlstate`.
+            return "57014" in (getattr(orig, "pgcode", None), getattr(orig, "sqlstate", None))
+        if self.db_type == MYSQL:
+            # ER_QUERY_TIMEOUT (3024): maximum statement execution time exceeded.
+            return bool(getattr(orig, "args", None)) and orig.args[0] == 3024
+        return False
 
     def find_completed_sessions(
         self,
@@ -4752,6 +4960,10 @@ class SqlAlchemyStore(
         page_token: str | None = None,
     ) -> PagedList[list[MetricDataPoint]]:
         validate_query_trace_metrics_params(view_type, metric_name, aggregations, dimensions)
+        # A dimension backed by a join (e.g. gateway_caller) would otherwise join the same aliased
+        # table once per repeat, which is invalid SQL.
+        if dimensions:
+            dimensions = list(dict.fromkeys(dimensions))
 
         if time_interval_seconds and (start_time_ms is None or end_time_ms is None):
             raise MlflowException.invalid_parameter_value(
@@ -5480,7 +5692,8 @@ class SqlAlchemyStore(
         Delete an assessment from a trace.
 
         If the deleted assessment was overriding another assessment, the overridden
-        assessment will be restored to valid=True.
+        assessment will be restored to valid=True unless another assessment still
+        overrides it.
 
         Args:
             trace_id: The ID of the trace containing the assessment.
@@ -5508,10 +5721,31 @@ class SqlAlchemyStore(
             )
 
             # If this assessment was overriding another assessment, restore the original
-            if assessment_to_delete.overrides:
-                session.query(SqlAssessments).filter_by(
-                    assessment_id=assessment_to_delete.overrides
-                ).update({"valid": True})
+            # unless another assessment still overrides it
+            if overridden_id := assessment_to_delete.overrides:
+                # Lock the trace row, as create_assessment() does after acquiring the queue key,
+                # so that concurrent override creations and deletions on this trace serialize
+                # before reading or locking any assessment rows.
+                self._get_sql_trace_info(session, trace_id, for_update=True)
+                original_query = session.query(SqlAssessments).filter_by(
+                    trace_id=trace_id, assessment_id=overridden_id
+                )
+                # SQLite ignores row locks, so take its write lock with a no-op UPDATE before
+                # checking for other overrides.
+                original_query.update({"valid": SqlAssessments.valid}, synchronize_session=False)
+                other_override_query = session.query(SqlAssessments.assessment_id).filter(
+                    SqlAssessments.trace_id == trace_id,
+                    SqlAssessments.overrides == overridden_id,
+                    SqlAssessments.assessment_id != assessment_id,
+                )
+                # Under InnoDB's REPEATABLE READ, a plain SELECT reads the snapshot taken before
+                # the trace row lock and could miss an override committed while we waited. The
+                # other backends already see committed rows once the lock wait ends.
+                if self.db_type == MYSQL:
+                    other_override_query = other_override_query.with_for_update()
+                has_other_override = other_override_query.first() is not None
+                if not has_other_override:
+                    original_query.update({"valid": True})
 
             session.delete(assessment_to_delete)
             session.commit()
@@ -5911,6 +6145,9 @@ class SqlAlchemyStore(
                 content_json = json.dumps(
                     span_dict, cls=TraceJSONEncoder, ensure_ascii=self.db_type == MSSQL
                 )
+                if span_type := span_attributes.get(SpanAttributeKey.SPAN_TYPE):
+                    span_type = _try_parse_json_string(span_type)
+                span_type = span_type or span.span_type or SpanType.UNKNOWN
 
                 model_name = bounded_model_dimension(
                     _try_parse_json_string(span_attributes.get(SpanAttributeKey.MODEL))
@@ -5932,7 +6169,7 @@ class SqlAlchemyStore(
                     "span_id": span.span_id,
                     "parent_span_id": span.parent_id,
                     "name": span.name,
-                    "type": span.span_type,
+                    "type": span_type,
                     "status": span.status.status_code,
                     "start_time_unix_nano": span.start_time_ns,
                     "end_time_unix_nano": span.end_time_ns,
@@ -6075,9 +6312,12 @@ class SqlAlchemyStore(
             # their batch-local aggregates are authoritative (no recompute needed later).
             created_trace_ids: set[str] = set()
             if any(tid not in existing_traces for tid in all_trace_ids):
-                experiment = self.get_experiment(location)
+                # Reuse the write session instead of waiting for a second pooled connection.
+                experiment = self._get_experiment(session, location, ViewType.ALL)
                 for _attempt in range(_LOG_SPANS_MAX_TRACE_CREATE_RETRIES):
-                    pending = [tid for tid in all_trace_ids if tid not in existing_traces]
+                    # Insert in request_id order, matching Phase 1's lock order, so concurrent
+                    # calls creating the same new traces in a different order cannot deadlock.
+                    pending = sorted(tid for tid in all_trace_ids if tid not in existing_traces)
                     if not pending:
                         break
                     conflict = None
@@ -6180,8 +6420,8 @@ class SqlAlchemyStore(
                 tid for tid in all_trace_ids if trace_aggregates[tid].session_id
             }
 
-            # Traces where start_trace() has already written the authoritative values.
-            # log_spans() must not accumulate on top of those to avoid double-counting.
+            # Traces where start_trace() has already written the authoritative timestamp and
+            # duration, which log_spans() must not overwrite.
             finalized_trace_ids: set[str] = set()
             if trace_ids_with_token_usage or trace_ids_with_cost or trace_ids_with_session:
                 all_finalized_ids = sorted(
@@ -6198,23 +6438,6 @@ class SqlAlchemyStore(
                 )
                 finalized_trace_ids.update(row.request_id for row in rows)
 
-            authoritative_token_usage_ids = {
-                trace_id
-                for trace_id in trace_ids_with_token_usage & finalized_trace_ids
-                if any(
-                    getattr(existing_traces[trace_id], column) is not None
-                    for column in TOKEN_COLUMN_BY_KEY.values()
-                )
-            }
-            authoritative_cost_ids = {
-                trace_id
-                for trace_id in trace_ids_with_cost & finalized_trace_ids
-                if any(
-                    getattr(existing_traces[trace_id], column) is not None
-                    for column in COST_COLUMN_BY_KEY.values()
-                )
-            }
-
             # For traces that existed before this call, the batch-local aggregate is not
             # authoritative: a rollup parent and its children may arrive in separate
             # batches (e.g. BatchSpanProcessor exports of a distributed trace), and
@@ -6227,12 +6450,29 @@ class SqlAlchemyStore(
             # uncommitted spans, and keeps recompute_trace_ids a subset of the locked rows by
             # construction rather than by coincidence.
             preexisting_trace_id_set = set(preexisting_trace_ids)
-            recompute_token_usage_ids = (
-                trace_ids_with_token_usage & preexisting_trace_id_set
-            ) - authoritative_token_usage_ids
-            recompute_cost_ids = (
-                trace_ids_with_cost & preexisting_trace_id_set
-            ) - authoritative_cost_ids
+            recompute_token_usage_ids = trace_ids_with_token_usage & preexisting_trace_id_set
+            recompute_cost_ids = trace_ids_with_cost & preexisting_trace_id_set
+            # A batch span without usage/cost can still change the tree-aware aggregate when it
+            # is the parent of an already-stored span: it reconnects a stored subtree to its
+            # stored rollup ancestor, so a total that counted both must be recomputed.
+            if connect_candidate_ids := sorted(
+                preexisting_trace_id_set - (recompute_token_usage_ids & recompute_cost_ids)
+            ):
+                batch_span_ids = sorted({span_id for _, span_id in batch_span_keys})
+                connected_trace_ids = {
+                    row_trace_id
+                    for trace_id_batch in chunk_list(
+                        connect_candidate_ids, _TRACE_CHILD_QUERY_BATCH_SIZE
+                    )
+                    for span_id_batch in chunk_list(batch_span_ids, _TRACE_CHILD_QUERY_BATCH_SIZE)
+                    for row_trace_id, row_span_id, row_parent_span_id in (
+                        self._stored_child_span_rows_query(session, trace_id_batch, span_id_batch)
+                    )
+                    if (row_trace_id, row_parent_span_id) in batch_span_keys
+                    and (row_trace_id, row_span_id) not in batch_span_keys
+                }
+                recompute_token_usage_ids |= connected_trace_ids
+                recompute_cost_ids |= connected_trace_ids
             recompute_trace_ids = recompute_token_usage_ids | recompute_cost_ids
             stored_usage_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
             stored_cost_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
@@ -6332,39 +6572,41 @@ class SqlAlchemyStore(
                 if TraceTagKey.TRACE_NAME in agg.trace_tags:
                     update_dict[SqlTraceInfo.trace_name] = agg.trace_tags[TraceTagKey.TRACE_NAME]
 
-                # start_trace() values take precedence over values inferred from spans.
-                if aggregated_token_usage := agg.aggregated_token_usage:
-                    if trace_id not in authoritative_token_usage_ids:
-                        if trace_id in created_trace_ids:
-                            trace_token_usage = aggregated_token_usage
-                        else:
-                            # Recompute over the full span tree (stored + batch) instead
-                            # of accumulating onto the stored value, so rollup parents
-                            # arriving in a different batch than their children are
-                            # de-duplicated. Spans logged by earlier calls are included
-                            # via stored_usage_nodes, so overwriting is lossless.
-                            trace_token_usage = aggregate_usage_from_span_nodes(
-                                agg.usage_nodes + stored_usage_nodes[trace_id]
-                            )
-                        if trace_token_usage:
-                            for key, column in TOKEN_COLUMN_BY_KEY.items():
-                                value = token_count_or_none(trace_token_usage.get(key))
-                                if value is not None:
-                                    update_dict[getattr(SqlTraceInfo, column)] = value
+                # Always recompute token usage and cost from the spans, even when start_trace()
+                # has already finalized the trace: with async trace logging, spans can be stored
+                # after start_trace(), and the trace-level values must still include them.
+                trace_token_usage = None
+                if trace_id in created_trace_ids:
+                    trace_token_usage = agg.aggregated_token_usage
+                elif trace_id in recompute_token_usage_ids:
+                    # Recompute over the full span tree (stored + batch) instead
+                    # of accumulating onto the stored value, so rollup parents
+                    # arriving in a different batch than their children are
+                    # de-duplicated. Spans logged by earlier calls are included
+                    # via stored_usage_nodes, so overwriting is lossless.
+                    trace_token_usage = aggregate_usage_from_span_nodes(
+                        agg.usage_nodes + stored_usage_nodes[trace_id]
+                    )
+                if trace_token_usage:
+                    for key, column in TOKEN_COLUMN_BY_KEY.items():
+                        value = token_count_or_none(trace_token_usage.get(key))
+                        # Clear optional (cache) keys absent from the recomputed aggregate, so a
+                        # counter written before a rollup parent covered its span doesn't linger.
+                        if value is not None or key not in trace_token_usage:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
-                if aggregated_cost := agg.aggregated_cost:
-                    if trace_id not in authoritative_cost_ids:
-                        if trace_id in created_trace_ids:
-                            recorded_cost = aggregated_cost
-                        else:
-                            recorded_cost = aggregate_cost_from_span_nodes(
-                                agg.cost_nodes + stored_cost_nodes[trace_id]
-                            )
-                        if recorded_cost:
-                            for key, column in COST_COLUMN_BY_KEY.items():
-                                value = finite_float_or_none(recorded_cost.get(key))
-                                if value is not None:
-                                    update_dict[getattr(SqlTraceInfo, column)] = value
+                recorded_cost = None
+                if trace_id in created_trace_ids:
+                    recorded_cost = agg.aggregated_cost
+                elif trace_id in recompute_cost_ids:
+                    recorded_cost = aggregate_cost_from_span_nodes(
+                        agg.cost_nodes + stored_cost_nodes[trace_id]
+                    )
+                if recorded_cost:
+                    for key, column in COST_COLUMN_BY_KEY.items():
+                        value = finite_float_or_none(recorded_cost.get(key))
+                        if value is not None:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
                 if agg.session_id and sql_trace_info.session_id is None:
                     update_dict[SqlTraceInfo.session_id] = agg.session_id
@@ -8478,6 +8720,11 @@ class SqlAlchemyStore(
                 profile = json.loads(dataset.profile) if dataset.profile else {}
                 new_count = max(0, profile.get("num_records", 0) - deleted_count)
                 dataset.profile = json.dumps({"num_records": new_count} if new_count > 0 else None)
+                # Refresh the digest so runs logged after the deletion don't reuse the
+                # dataset input entry recorded for the previous contents.
+                current_time = get_current_time_millis()
+                dataset.last_update_time = current_time
+                dataset.digest = self._compute_dataset_digest(dataset.name, current_time)
 
             return deleted_count
 
@@ -9155,21 +9402,18 @@ class SqlAlchemyStore(
             query = self._get_query(session, SqlIssue)
 
             if include_trace_count:
-                trace_count_label = func.count(func.distinct(SqlAssessments.trace_id)).label(
-                    "trace_count"
-                )
-                query = (
-                    query
-                    .add_columns(trace_count_label)
-                    .outerjoin(
-                        SqlAssessments,
-                        and_(
-                            SqlAssessments.name == SqlIssue.issue_id,
-                            SqlAssessments.assessment_type == "issue",
-                        ),
+                # A correlated subquery avoids GROUP BY, which SQL Server rejects unless every
+                # selected column is grouped (it ignores primary-key functional dependency).
+                trace_count_label = (
+                    select(func.count(func.distinct(SqlAssessments.trace_id)))
+                    .where(
+                        SqlAssessments.name == SqlIssue.issue_id,
+                        SqlAssessments.assessment_type == "issue",
                     )
-                    .group_by(SqlIssue.issue_id)
+                    .scalar_subquery()
+                    .label("trace_count")
                 )
+                query = query.add_columns(trace_count_label)
 
             if experiment_id is not None:
                 query = query.filter(SqlIssue.experiment_id == _parse_experiment_id(experiment_id))
@@ -10426,7 +10670,9 @@ class SqlAlchemyStore(
             return row.to_mlflow_entity()
 
 
-def _logged_model_metric_id(metric: SqlLoggedModelMetric) -> tuple[Any, ...]:
+def _logged_model_metric_id(
+    metric: SqlLoggedModelMetric | sqlalchemy.Row[Any],
+) -> tuple[Any, ...]:
     return (
         metric.model_id,
         metric.metric_name,
@@ -10437,6 +10683,44 @@ def _logged_model_metric_id(metric: SqlLoggedModelMetric) -> tuple[Any, ...]:
         metric.dataset_name,
         metric.dataset_digest,
     )
+
+
+def _get_existing_logged_model_metric_ids(
+    session: Session, run_id: str, metric_instances: list[SqlLoggedModelMetric]
+) -> set[tuple[Any, ...]]:
+    """
+    Returns the identities (see ``_logged_model_metric_id``) of the ``logged_model_metrics`` rows
+    already stored for the keys in ``metric_instances``.
+
+    Columns are selected rather than entities so that the rows are not loaded into the session's
+    identity map, where they would conflict with the batch's instances when those are re-added.
+    """
+    existing: set[tuple[Any, ...]] = set()
+    metric_keys = list(dict.fromkeys(m.metric_name for m in metric_instances))
+    for i in range(0, len(metric_keys), 100):
+        rows = (
+            session
+            .query(
+                SqlLoggedModelMetric.model_id,
+                SqlLoggedModelMetric.metric_name,
+                SqlLoggedModelMetric.metric_timestamp_ms,
+                SqlLoggedModelMetric.metric_step,
+                SqlLoggedModelMetric.run_id,
+                SqlLoggedModelMetric.metric_value,
+                SqlLoggedModelMetric.dataset_name,
+                SqlLoggedModelMetric.dataset_digest,
+            )
+            .filter(
+                SqlLoggedModelMetric.run_id == run_id,
+                SqlLoggedModelMetric.metric_name.in_(metric_keys[i : i + 100]),
+            )
+            .all()
+        )
+        # Compare column values rather than ``Metric`` entities because NaN != NaN.
+        # ``metric_value`` is included so that a conflicting value for an existing primary key
+        # is still rejected.
+        existing.update(_logged_model_metric_id(row) for row in rows)
+    return existing
 
 
 def _get_logged_model_metric_datasets_filter(
@@ -11197,9 +11481,12 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                         )
                 else:
                     span_column = getattr(SqlSpan, key_name)
-                    val_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
-                        span_column, value
+                    escape = (
+                        "\\" if key_name in {"name", "type"} and comparator == "ILIKE" else None
                     )
+                    val_filter = SearchTraceUtils.get_sql_comparison_func(
+                        comparator, dialect, ilike_escape=escape
+                    )(span_column, value)
                 span_attribute_filters.append(val_filter)
                 continue
             elif SearchTraceUtils.is_assessment(key_type, key_name, comparator):

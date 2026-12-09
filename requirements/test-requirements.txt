@@ -59,7 +59,8 @@ testcontainers
 # required for testing cost tracking
 litellm
 # required for testing Redis budget tracker
-fakeredis[lua]
+# fakeredis<2.41.0 fails on redis>=8.2 (https://github.com/cunla/fakeredis-py/issues/636).
+fakeredis[lua]>=2.41.0
 # required for testing claude_code tracing
 claude-agent-sdk
 # required for testing zstd-compressed gateway request bodies

@@ -64,6 +64,7 @@ from mlflow.server.workspace_helpers import (
     WORKSPACE_HEADER_NAME,
     resolve_workspace_for_request_if_enabled,
 )
+from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
 from mlflow.utils.workspace_context import (
     clear_server_request_workspace,
     set_server_request_workspace,
@@ -368,17 +369,8 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     # FastAPI >= 0.142 natively instruments requests and exports spans to
     # OTEL_EXPORTER_OTLP_ENDPOINT, which can point back at this server's `/v1/traces`
     # endpoint and create a feedback loop. Disable it for the tracking server.
-    extra_kwargs = (
-        {
-            "telemetry": {
-                "tracing": False,
-                "metrics": False,
-                "logs": False,
-                "auto_configure": False,
-            }
-        }
-        if "telemetry" in inspect.signature(FastAPI.__init__).parameters
-        else {}
+    extra_kwargs = fastapi_telemetry_kwargs(
+        tracing=False, metrics=False, logs=False, auto_configure=False
     )
 
     # Create FastAPI app with metadata
@@ -417,8 +409,12 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     fastapi_app.include_router(assistant_router, prefix=static_prefix)
 
     # Include native artifact upload/download router for ASGI streaming
-    # This provides /api/2.0/mlflow-artifacts/artifacts/* and /ajax-api/2.0/... routes
+    # This provides /api/2.0/mlflow-artifacts/artifacts/* and /ajax-api/2.0/... routes.
+    # The unprefixed routes are kept for backward compatibility; without the prefixed ones,
+    # uploads under --static-prefix fall through to Flask and are buffered in memory.
     fastapi_app.include_router(artifact_router)
+    if static_prefix:
+        fastapi_app.include_router(artifact_router, prefix=static_prefix)
 
     add_registry_exception_handlers(fastapi_app)
     for route_prefix in get_mcp_server_api_route_prefixes():

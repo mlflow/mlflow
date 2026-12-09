@@ -35,7 +35,7 @@ from mlflow.genai.discovery.schedule import (
     write_detection_schedule_state,
 )
 from mlflow.genai.discovery.settings import read_detection_settings
-from mlflow.genai.discovery.utils import in_flight_detection_run
+from mlflow.genai.discovery.utils import in_flight_scheduled_detection_run
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
 from mlflow.utils.workspace_context import ServerWorkspaceContext
@@ -99,7 +99,9 @@ def _scheduled_experiments(store: AbstractStore) -> list[Experiment]:
     return experiments
 
 
-def _provider_credentials(store: AbstractStore, model: ScheduleModel | None) -> dict[str, str]:
+def _provider_credentials(
+    store: AbstractStore, model: ScheduleModel | None
+) -> dict[str, str | None]:
     """
     The credential environment a scheduled run needs for its chosen model.
 
@@ -118,11 +120,11 @@ def _provider_credentials(store: AbstractStore, model: ScheduleModel | None) -> 
     """
     from mlflow.genai.discovery.job import _fetch_provider_credentials
 
-    if model is None or model.endpoint_name or not model.provider or not model.secret_id:
+    if model is None or not (secret_id := model.credential_secret_id):
         return {}
     if not hasattr(store, "_get_decrypted_secret"):
         return {}
-    return _fetch_provider_credentials(store, model.provider.lower(), model.secret_id)
+    return _fetch_provider_credentials(store, model.provider.lower(), secret_id)
 
 
 def _submit_occurrence(
@@ -199,14 +201,16 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
     if fire_time_ms is None:
         return
 
-    # Not claimed, so this occurrence is retried on the next poll rather than lost. Overlapping
-    # an ad-hoc run would analyze its traces twice and file the same findings twice; waiting
-    # costs nothing because the watermark only advances when a run finishes, so whenever this
-    # occurrence does run its window still reaches back over everything it would have covered.
-    if in_flight_run_id := in_flight_detection_run(store, experiment.experiment_id, now_ms):
+    # Not claimed while the previous scheduled run is still going, so this occurrence is retried
+    # on the next poll rather than lost. Waiting costs nothing because the watermark only advances
+    # when a run finishes, so whenever this occurrence does run its window still reaches back
+    # over everything it would have covered. Ad-hoc runs don't hold it up.
+    if in_flight_run_id := in_flight_scheduled_detection_run(
+        store, experiment.experiment_id, now_ms
+    ):
         _logger.info(
-            "Issue detection for experiment %s is due at %d but run %s is still going; leaving "
-            "the occurrence unclaimed for a later pass",
+            "Issue detection for experiment %s is due at %d but scheduled run %s is still going; "
+            "leaving the occurrence unclaimed for a later pass",
             experiment.experiment_id,
             fire_time_ms,
             in_flight_run_id,
