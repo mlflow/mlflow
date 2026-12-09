@@ -21,8 +21,6 @@ input::-ms-reveal {
   box-sizing: border-box;
 }
 html {
-  font-family: sans-serif;
-  line-height: 1.15;
   -webkit-text-size-adjust: 100%;
   -ms-text-size-adjust: 100%;
   -ms-overflow-style: scrollbar;
@@ -33,14 +31,14 @@ html {
 }
 body {
   margin: 0;
-  color: rgba(0, 0, 0, 0.85);
+  color: var(--db-text-base);
   font-size: 13px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  font-family: var(--db-font-family);
   font-variant: tabular-nums;
-  line-height: 18px;
+  line-height: var(--db-line-height-base);
   font-weight: 400;
   box-shadow: none;
-  background-color: #fff;
+  background-color: var(--db-surface-base);
   font-feature-settings: 'tnum';
 }
 [tabindex='-1']:focus {
@@ -59,7 +57,7 @@ h5,
 h6 {
   margin-top: 0;
   margin-bottom: 0.5em;
-  font-weight: 500;
+  font-weight: var(--db-font-weight-semibold);
 }
 p {
   margin-top: 0;
@@ -97,7 +95,7 @@ ul ol {
   margin-bottom: 0;
 }
 dt {
-  font-weight: 500;
+  font-weight: var(--db-font-weight-semibold);
 }
 dd {
   margin-bottom: 0.5em;
@@ -111,15 +109,15 @@ dfn {
 }
 b,
 strong {
-  font-weight: bolder;
+  font-weight: var(--db-font-weight-semibold);
 }
 small {
-  font-size: 80%;
+  font-size: var(--db-font-size-xs);
 }
 sub,
 sup {
   position: relative;
-  font-size: 75%;
+  font-size: var(--db-font-size-xs);
   line-height: 0;
   vertical-align: baseline;
 }
@@ -130,7 +128,6 @@ sup {
   top: -0.5em;
 }
 a {
-  color: #1890ff;
   text-decoration: none;
   background-color: transparent;
   outline: none;
@@ -138,11 +135,8 @@ a {
   transition: color 0.3s;
   -webkit-text-decoration-skip: objects;
 }
-a:hover {
-  color: #40a9ff;
-}
 a:active {
-  color: #096dd9;
+  color: var(--db-accent-text);
 }
 a:active,
 a:hover {
@@ -153,8 +147,11 @@ a:focus {
   text-decoration: none;
   outline: 0;
 }
+a:focus-visible {
+  text-decoration: underline;
+}
 a[disabled] {
-  color: rgba(0, 0, 0, 0.25);
+  color: var(--db-text-disabled);
   cursor: not-allowed;
 }
 pre,
@@ -162,7 +159,7 @@ code,
 kbd,
 samp {
   font-size: 1em;
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
+  font-family: var(--db-mono-font-family);
 }
 pre {
   margin-top: 0;
@@ -196,7 +193,7 @@ table {
 caption {
   padding-top: 0.75em;
   padding-bottom: 0.3em;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--db-text-subtle);
   text-align: left;
   caption-side: bottom;
 }
@@ -260,7 +257,7 @@ legend {
   margin-bottom: 0.5em;
   padding: 0;
   color: inherit;
-  font-size: 1.5em;
+  font-size: var(--db-font-size-lg);
   line-height: inherit;
   white-space: normal;
 }
@@ -297,15 +294,16 @@ template {
 }
 mark {
   padding: 0.2em;
-  background-color: #feffe6;
+  color: var(--db-text-base);
+  background-color: var(--db-caution-surface);
 }
 ::-moz-selection {
-  color: #fff;
-  background: #1890ff;
+  color: var(--db-text-on-accent-surface);
+  background: var(--db-accent-surface);
 }
 ::selection {
-  color: #fff;
-  background: #1890ff;
+  color: var(--db-text-on-accent-surface);
+  background: var(--db-accent-surface);
 }
 .clearfix::before {
   display: table;
