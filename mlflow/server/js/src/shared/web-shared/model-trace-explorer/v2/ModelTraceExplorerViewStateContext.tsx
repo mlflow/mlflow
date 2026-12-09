@@ -315,7 +315,7 @@ export const ModelTraceExplorerViewStateProvider = ({
     setActiveTab((currentTab) =>
       currentTab === 'links' && (selectedNode?.links?.length ?? 0) > 0 ? currentTab : defaultActiveTab,
     );
-  }, [selectedNode, evidenceTab]);
+  }, [selectedNode, evidenceTab, selectedSpanRequestOnRender]);
 
   const value = useMemo(
     () => ({
