@@ -11,11 +11,9 @@ class TraceMetadataKey:
     SIZE_STATS = "mlflow.trace.sizeStats"
     # Aggregated token usage information in a single trace, stored as a dumped JSON string.
     TOKEN_USAGE = "mlflow.trace.tokenUsage"
-    # Set by start_trace() when it writes the authoritative (DFS-dedup) TOKEN_USAGE / COST
-    # so that concurrent log_spans() calls do not accumulate on top of them.
-    # Set by start_trace() after writing authoritative trace-level values (TOKEN_USAGE,
-    # COST, session ID, request_time, execution_duration) so that concurrent log_spans()
-    # calls do not overwrite them.
+    # Set by start_trace() after writing authoritative trace-level values (session ID,
+    # request_time, execution_duration) so that concurrent log_spans() calls do not overwrite
+    # them. log_spans() still recomputes TOKEN_USAGE and COST from the stored spans.
     TRACE_INFO_FINALIZED = "mlflow.trace.infoFinalized"
     # Aggregated cost information in a single trace, stored as a dumped JSON string (USD).
     COST = "mlflow.trace.cost"
