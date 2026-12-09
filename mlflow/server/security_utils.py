@@ -47,11 +47,10 @@ _KUBERNETES_SVC_PATTERNS = ("*.svc.cluster.local", "*.svc.cluster.local:*")
 
 _IPV4_PREFIX_GLOB = re.compile(r"(?:[0-9]+\.)+\*(?:\.(?:[0-9]+|\*))*(?::[0-9*]+)?")
 
-# Kubernetes Service FQDN: <service>.<namespace>.svc.cluster.local with optional numeric port.
+# Kubernetes Service/pod DNS under .svc.cluster.local with optional numeric port.
 # .local is RFC 6762 reserved and cannot be registered on public DNS.
 _KUBERNETES_SVC_HOST = re.compile(
-    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-    r"\.svc\.cluster\.local(?::[0-9]{1,5})?$",
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+svc\.cluster\.local(?::[0-9]{1,5})?$",
     re.IGNORECASE,
 )
 
