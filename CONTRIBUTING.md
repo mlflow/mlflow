@@ -72,15 +72,15 @@ MLflow is currently maintained by the following core members with significant co
 
 ## Contribution process
 
-The MLflow contribution process starts with filing a GitHub issue.
-MLflow defines four categories of issues: feature requests, bug reports,
-documentation fixes, and installation issues. Details about each issue
-type and the issue lifecycle are discussed in the [MLflow Issue
+We welcome community contributions through GitHub issues. Bug reports,
+root-cause analyses, feature requests, and design discussions shape what we
+build and fix. Details about each issue type and the issue lifecycle are in
+the [MLflow Issue
 Policy](https://github.com/mlflow/mlflow/blob/master/ISSUE_POLICY.md).
 
-Only maintainers and collaborators can file pull requests. Community
-contributors are added as collaborators when a feature request is assigned to
-them.
+**Only maintainers and collaborators can file pull requests.** To implement a
+feature yourself, have its issue assigned to you, which makes you a
+collaborator.
 
 |                 | File an issue | File a pull request                |
 | --------------- | ------------- | ---------------------------------- |
@@ -89,43 +89,38 @@ them.
 
 ### Why only maintainers and collaborators can file pull requests
 
-With coding agents, implementing a fix is comparatively quick. Understanding
-the problem, reproducing it, and choosing the right solution are the hard
-parts. Reviewing and iterating on an external pull request often takes longer
-than implementing the fix directly, which diverts maintainers from
-higher-priority work.
+With coding agents, implementing a fix is quick. Understanding the problem,
+reproducing it, and choosing the right solution are the hard parts, and
+reviewing an external pull request often takes longer than making the change
+directly.
 
-The community helps most through detailed bug reports, reproduction steps,
-root-cause analysis, and design discussions in issues. Feature work benefits
-from the people who need it, so we continue to welcome pull requests for
-feature requests that have been triaged and assigned.
+Feature work is different: it benefits from the people who need it, so we
+welcome pull requests for feature requests that have been triaged and
+assigned.
 
 ### Bug reports
 
-Bug fixes are filed by the MLflow team.
-
-1. File a bug report.
-2. An automated triage agent responds and files a pull request with the fix.
-3. An MLflow maintainer reviews and merges it, which closes the issue.
+1. File a bug report with steps to reproduce.
+2. An automated triage agent responds with its findings. For simple,
+   reproducible bugs, it also files a pull request with the fix.
+3. Other bugs are investigated by a maintainer, who may ask for more details.
+4. A maintainer reviews and merges the fix, which closes the issue.
 
 ### Feature requests
 
-You can file a pull request for a feature request once it is labeled `ready`
-and assigned to you.
-
 1. File a feature request.
-2. An automated triage agent responds. Trivial features follow the bug flow
-   above.
-3. Otherwise, a maintainer triages the request and labels it `ready` if it is
-   reasonable. [Significant changes](#write-designs-for-significant-changes)
-   are labeled `needs design` first.
+2. An automated triage agent responds with an initial assessment.
+3. A maintainer labels the request `ready` if it is reasonable. [Significant
+   changes](#write-designs-for-significant-changes) are labeled
+   `needs design` first. For small features, the maintainer may have the
+   agent implement it.
 4. Comment on the issue to have it assigned to you. Unclaimed issues are
    labeled `help wanted`.
-5. Once assigned, you are temporarily added as a repository collaborator,
-   which lets you file a pull request (see [developing
-   changes](#developing-and-testing-mlflow)).
-6. A maintainer reviews and merges it, which closes the issue and removes your
-   collaborator access.
+5. Once assigned, you are temporarily added as a collaborator. File a pull
+   request that closes the issue (`Closes #123`). See [developing
+   changes](#developing-and-testing-mlflow).
+6. A maintainer reviews and merges it, and your collaborator access is
+   removed.
 
 Once your pull request against the MLflow Repository has been merged,
 your corresponding changes will be automatically included in the next
