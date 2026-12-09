@@ -7,6 +7,7 @@ We welcome community contributions to MLflow. This page provides useful informat
 - [Governance](#governance)
 - [Core Members](#core-members)
 - [Contribution process](#contribution-process)
+  - [Why only maintainers and collaborators can file pull requests](#why-only-maintainers-and-collaborators-can-file-pull-requests)
   - [Bug reports](#bug-reports)
   - [Feature requests](#feature-requests)
 - [Contribution guidelines](#contribution-guidelines)
@@ -86,11 +87,22 @@ them.
 | Bug report      | ✅            | Maintainers and collaborators only |
 | Feature request | ✅            | ✅ (once assigned to you)          |
 
+### Why only maintainers and collaborators can file pull requests
+
+With coding agents, implementing a fix is comparatively quick. Understanding
+the problem, reproducing it, and choosing the right solution are the hard
+parts. Reviewing and iterating on an external pull request often takes longer
+than implementing the fix directly, which diverts maintainers from
+higher-priority work.
+
+The community helps most through detailed bug reports, reproduction steps,
+root-cause analysis, and design discussions in issues. Feature work benefits
+from the people who need it, so we continue to welcome pull requests for
+feature requests that have been triaged and assigned.
+
 ### Bug reports
 
-Bug fixes are filed by the MLflow team. Coding agents now fix routine bugs
-quickly, so a clear bug report with a minimal reproduction is the most
-valuable contribution.
+Bug fixes are filed by the MLflow team.
 
 1. File a bug report.
 2. An automated triage agent responds and files a pull request with the fix.
