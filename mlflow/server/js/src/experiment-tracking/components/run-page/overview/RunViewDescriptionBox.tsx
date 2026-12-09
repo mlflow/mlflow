@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { EditableNote } from '../../../../common/components/EditableNote';
+import { LazyEditableNote } from '../../../../common/components/LazyEditableNote';
 import type { KeyValueEntity } from '../../../../common/types';
 import { NOTE_CONTENT_TAG } from '../../../utils/NoteUtils';
 import { Button, PencilIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
@@ -121,7 +121,7 @@ export const RunViewDescriptionBox = ({
               }}
             >
               {showNoteEditor ? (
-                <EditableNote
+                <LazyEditableNote
                   defaultMarkdown={noteContent}
                   onSubmit={handleSubmitEditNote}
                   onCancel={handleCancelEditNote}
@@ -129,7 +129,7 @@ export const RunViewDescriptionBox = ({
                 />
               ) : (
                 <CollapsibleContainer isExpanded={isExpanded} setIsExpanded={setIsExpanded} maxHeight={100}>
-                  <EditableNote
+                  <LazyEditableNote
                     defaultMarkdown={noteContent}
                     onSubmit={handleSubmitEditNote}
                     onCancel={handleCancelEditNote}
@@ -153,7 +153,7 @@ export const RunViewDescriptionBox = ({
             )}
           </div>
         ) : showNoteEditor ? (
-          <EditableNote
+          <LazyEditableNote
             defaultMarkdown={noteContent}
             onSubmit={handleSubmitEditNote}
             onCancel={handleCancelEditNote}
@@ -161,7 +161,7 @@ export const RunViewDescriptionBox = ({
           />
         ) : (
           <CollapsibleContainer isExpanded={isExpanded} setIsExpanded={setIsExpanded} maxHeight={100}>
-            <EditableNote
+            <LazyEditableNote
               defaultMarkdown={noteContent}
               onSubmit={handleSubmitEditNote}
               onCancel={handleCancelEditNote}
