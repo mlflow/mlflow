@@ -103,7 +103,10 @@ def import_plugin(store, metadata, *, content=None, created_by=None):
                 delete_artifact_tree_best_effort(upload_path)
                 raise
         try:
-            return store.import_agent_plugin(**fields)
+            import_upload = getattr(
+                store, "import_uploaded_agent_plugin", store.import_agent_plugin
+            )
+            return import_upload(**fields)
         except MlflowException as e:
             if e.error_code in _DEFINITE_REJECTIONS:
                 delete_artifact_tree_best_effort(upload_path)

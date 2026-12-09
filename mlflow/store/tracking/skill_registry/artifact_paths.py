@@ -153,10 +153,13 @@ def registry_upload_root(
         # Older rows may have an invalid subpath. Still retain a tree named by the source itself.
         prefix = None
     try:
-        uri = urlsplit(f"{source.rstrip('/')}/{prefix}" if prefix else source)
+        uri = urlsplit(source)
         if uri.netloc or uri.query or uri.fragment:
             return None
-        parts = _decode(uri.path).strip("/").split("/")
+        path = uri.path
+        if prefix:
+            path = f"{path.rstrip('/')}/{prefix}"
+        parts = _decode(path).strip("/").split("/")
     except ValueError:
         return None
     if len(parts) < 3 or (root := parts.pop(0)) not in (
@@ -260,8 +263,8 @@ def validate_referenced_mlflow_source(source: str | None, subpath: str | None) -
     """
     Validate a Skill reference into an MLflow-stored agent plugin package tree.
 
-    The returned source and subpath are canonical values for persistence. The package tree is
-    owned by the plugin version and is therefore never returned by ``owned_skill_upload_path``.
+    The returned source and subpath are canonical values for persistence. Shared package
+    ownership is tracked separately from standalone Skill uploads.
     """
     canonical_source = validate_agent_plugin_upload_source(source)
     if (normalized_subpath := normalize_subpath(subpath)) is None:

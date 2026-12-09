@@ -457,6 +457,10 @@ class SqlAlchemySkillRegistryMixin:
             created_by=created_by,
         )
 
+    def import_uploaded_agent_plugin(self, **fields):
+        """Record ownership of a server-generated upload in the same transaction as its import."""
+        return import_agent_plugin(self, record_upload=True, **fields)
+
     def _validate_agent_plugin_version_request(self, status, status_reason):
         self._validate_agent_plugin_status_reason(status_reason)
         try:
@@ -1568,6 +1572,10 @@ class SqlAlchemySkillRegistryMixin:
         self.delete_skill_and_collect_artifacts(name, organization)
 
     def record_agent_plugin_upload(self, path: str) -> None:
+        with self.ManagedSessionMaker(read_only=False) as session:
+            self._record_agent_plugin_upload(session, path)
+
+    def _record_agent_plugin_upload(self, session, path: str | None) -> None:
         if (
             not path
             or not path.startswith(f"{AGENT_PLUGIN_UPLOAD_ROOT}/")
@@ -1576,12 +1584,9 @@ class SqlAlchemySkillRegistryMixin:
             raise MlflowException.invalid_parameter_value(
                 "Expected a generated plugin upload path."
             )
-        with self.ManagedSessionMaker(read_only=False) as session:
-            session.add(
-                SqlAgentPluginUpload(
-                    workspace=self._get_active_workspace(), path=path, retired=False
-                )
-            )
+        session.add(
+            SqlAgentPluginUpload(workspace=self._get_active_workspace(), path=path, retired=False)
+        )
 
     def delete_agent_plugin_and_collect_artifacts(
         self, name: str, organization: str = "", *, cascade: bool = False

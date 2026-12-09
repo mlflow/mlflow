@@ -16,6 +16,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlSkill,
     SqlSkillVersion,
 )
+from mlflow.store.tracking.skill_registry.artifact_paths import artifact_path_from_uri
 from mlflow.store.tracking.skill_registry.constants import (
     SKILL_VERSION_DIGEST_LENGTH,
     SKILL_VERSION_SOURCE_MAX_LENGTH,
@@ -94,6 +95,7 @@ def import_agent_plugin(
     status="active",
     status_reason=None,
     created_by=None,
+    record_upload=False,
 ):
     definitions = validate_member_skills(member_skills)
     status = store._validate_skill_version_status(status)
@@ -125,6 +127,7 @@ def import_agent_plugin(
                 ref=ref,
                 subpath=subpath,
                 created_by=created_by,
+                record_upload=record_upload,
             )
         except MlflowException as e:
             if not isinstance(e.__cause__, IntegrityError):
@@ -145,7 +148,9 @@ def import_agent_plugin(
                 ) from None
 
 
-def _import_once(store, definitions, status, status_reason, *, created_by=None, **kwargs):
+def _import_once(
+    store, definitions, status, status_reason, *, created_by=None, record_upload=False, **kwargs
+):
     name = kwargs["name"]
     organization = kwargs["organization"]
     workspace = store._get_active_workspace()
@@ -168,6 +173,10 @@ def _import_once(store, definitions, status, status_reason, *, created_by=None, 
         if prepared.source is None:
             raise MlflowException.invalid_parameter_value(
                 "Plugin import requires a package source."
+            )
+        if record_upload:
+            store._record_agent_plugin_upload(
+                session, artifact_path_from_uri(prepared.source.source)
             )
         existing = (
             store

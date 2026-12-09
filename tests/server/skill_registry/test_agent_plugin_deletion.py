@@ -152,14 +152,18 @@ def test_mcp_only_package_can_be_deleted_after_endpoint_disappears(
         assert session.query(SqlAgentPluginVersionMCPMember).count() == 0
 
 
-@pytest.mark.parametrize("split_source", [False, True], ids=["full-uri", "parent-and-token"])
+@pytest.mark.parametrize(
+    ("split_source", "directory"),
+    [(False, None), (True, None), (False, "plugins/c#-tools")],
+    ids=["full-uri", "parent-and-token", "literal-hash-in-directory"],
+)
 def test_zero_member_reimport_retains_package_until_soft_deleted_reference_is_removed(
-    store, artifact_root, package, split_source
+    store, artifact_root, package, split_source, directory
 ):
     uri = store_agent_plugin_tree(package, "tools", "acme")
     path = uri.removeprefix("mlflow-artifacts:/")
     tree = artifact_root / path
-    source, subpath = uri.rsplit("/", 1) if split_source else (uri, None)
+    source, subpath = uri.rsplit("/", 1) if split_source else (uri, directory)
     for name in ("tools", "importer"):
         store.create_agent_plugin(name, organization="acme")
     _version(store, "tools", source=uri)
