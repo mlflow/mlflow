@@ -2586,6 +2586,32 @@ def test_create_run_holds_single_connection(store: SqlAlchemyStore):
     assert fetched.info.run_name == "single-conn-run"
     assert fetched.data.tags["k"] == "v"
 
+    store.delete_experiment(experiment_id)
+    session_calls.clear()
+    peak_connections = 0
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        with (
+            mock.patch.object(store, "ManagedSessionMaker", tracked_session_maker),
+            pytest.raises(MlflowException, match="must be in the 'active' state") as exc_info,
+        ):
+            store.create_run(
+                experiment_id=experiment_id,
+                user_id="user",
+                start_time=get_current_time_millis(),
+                tags=[],
+                run_name="deleted-exp-run",
+            )
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert session_calls == [((), {"read_only": False})]
+    assert active_connections == 0
+    assert peak_connections == 1
+
 
 def test_log_batch_limits(store: SqlAlchemyStore):
     # Test that log batch at the maximum allowed request size succeeds (i.e doesn't hit
