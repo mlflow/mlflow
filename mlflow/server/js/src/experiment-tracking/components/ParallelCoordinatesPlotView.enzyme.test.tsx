@@ -78,7 +78,7 @@ describe('unit tests', () => {
   });
 
   test('retains reordered parameter axes even when the last metric stays in place', () => {
-    const wrapper = shallow<ParallelCoordinatesPlotView>(<ParallelCoordinatesPlotView {...mininumProps} />);
+    const wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
     const sequence = ['param_1', 'param_0', 'metric_0', 'metric_1'];
     wrapper.instance().updateAxisOrder(sequence);
     expect(wrapper.state('sequence')).toEqual(sequence);
