@@ -27,6 +27,7 @@ from opentelemetry.sdk.trace import (
 )
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import Decision, StaticSampler
 from opentelemetry.trace import SpanKind, StatusCode
 
 from mlflow.entities import Workspace
@@ -45,6 +46,24 @@ _MCP_ATTRIBUTES = (
     SpanAttributeKey.MCP_SERVER_VERSION,
     SpanAttributeKey.MCP_TOOL_NAME,
 )
+
+
+class _DropSeamMarkerSampler(StaticSampler):
+    def should_sample(
+        self,
+        parent_context,
+        trace_id,
+        name,
+        kind=None,
+        attributes=None,
+        links=None,
+        trace_state=None,
+    ):
+        attributes = dict(attributes or {})
+        attributes.pop("fastmcp.span.seam", None)
+        return super().should_sample(
+            parent_context, trace_id, name, kind, attributes, links, trace_state
+        )
 
 
 @pytest.fixture
@@ -219,6 +238,17 @@ async def test_instrument_fastmcp_stamps_each_retry_attempt(otel_provider):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "otel_provider",
+    [
+        pytest.param(TracerProvider, id="default-sampler"),
+        pytest.param(
+            lambda: TracerProvider(sampler=_DropSeamMarkerSampler(Decision.RECORD_AND_SAMPLE)),
+            id="sampler-drops-seam-marker",
+        ),
+    ],
+    indirect=True,
+)
 async def test_fastmcp_client_propagates_trace_to_server_span(otel_provider):
     _, exporter = otel_provider
     server = _tool_server()
@@ -232,7 +262,8 @@ async def test_fastmcp_client_propagates_trace_to_server_span(otel_provider):
         tracer = otel_trace.get_tracer("weather-agent")
         async with Client(server_url) as client:
             with tracer.start_as_current_span("agent.run") as agent_span:
-                await client.call_tool("forecast", {"city": "Seattle"})
+                result = await client.call_tool("forecast", {"city": "Seattle"})
+                assert result.content[0].text == "Forecast for Seattle"
 
     spans = exporter.get_finished_spans()
     agent_span = next(span for span in spans if span.name == "agent.run")

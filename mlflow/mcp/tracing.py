@@ -115,11 +115,10 @@ def instrument_fastmcp(
         class _MCPServerIdentityMiddleware(Middleware):
             async def on_call_tool(self, context: MiddlewareContext, call_next: CallNext) -> Any:
                 entry_span: otel_trace.Span | None = otel_trace.get_current_span()
-                # FastMCP 4 can open the request span before middleware and add the
-                # tool name before lookup. An already-named span belongs to an outer call.
+                # FastMCP 4 can reuse the entry span by adding the tool name before lookup.
+                # Keep excluding spans that already had a tool name at middleware entry.
                 if (
                     isinstance(entry_span, SDKSpan)
-                    and entry_span.attributes.get("fastmcp.span.seam") is True
                     and GenAiSemconvKey.TOOL_NAME not in entry_span.attributes
                 ):
                     entry_span = None
