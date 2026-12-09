@@ -1,6 +1,7 @@
 import { Button, TagIcon, Tooltip } from '@databricks/design-system';
 import { useIntl } from 'react-intl';
 import { useNavigate } from '../../../../../common/utils/RoutingUtils';
+import { shouldEnableExperimentSettingsPage } from '../../../../../common/utils/FeatureUtils';
 import { ExperimentPageTabName } from '../../../../constants';
 import Routes from '../../../../routes';
 
@@ -18,6 +19,10 @@ export const ExperimentViewManageTagsButton = ({ experimentId, componentId }: Ex
     defaultMessage: 'Manage experiment tags',
     description: 'Label for the experiment header button that opens Settings to edit experiment tags',
   });
+
+  if (!shouldEnableExperimentSettingsPage()) {
+    return null;
+  }
 
   return (
     <Tooltip componentId={`${componentId}.tooltip`} content={label}>
