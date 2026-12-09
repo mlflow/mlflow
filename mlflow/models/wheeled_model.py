@@ -20,7 +20,10 @@ from mlflow.utils.environment import (
     _mlflow_additional_pip_env,
     _overwrite_pip_deps,
 )
-from mlflow.utils.model_utils import _validate_and_prepare_target_save_path
+from mlflow.utils.model_utils import (
+    _check_model_code_loading_allowed,
+    _validate_and_prepare_target_save_path,
+)
 from mlflow.utils.uri import get_databricks_profile_uri_from_artifact_uri
 
 _WHEELS_FOLDER_NAME = "wheels"
@@ -101,6 +104,9 @@ class WheeledModel:
         """
         from mlflow.pyfunc import ENV, FLAVOR_NAME, _extract_conda_env
 
+        # pip can build source distributions named by the model's requirements, which runs
+        # their build backends, so refuse before downloading the model.
+        _check_model_code_loading_allowed("a model to add its libraries")
         path = os.path.abspath(path)
         _validate_and_prepare_target_save_path(path)
 
