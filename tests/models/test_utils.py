@@ -3,7 +3,10 @@ import os
 import random
 import re
 import sys
+import types
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -759,6 +762,42 @@ def test_load_model_code_path_with_cached_helper(tmp_path, monkeypatch, register
                 _load_model_code_path(str(code_path), None)
     finally:
         sys.modules.pop(helper_name, None)
+
+
+@pytest.mark.parametrize("register_first", [True, False])
+def test_load_model_code_path_concurrent_registration(tmp_path, monkeypatch, register_first):
+    coordination = types.ModuleType(f"model_loading_{uuid.uuid4().hex}")
+    coordination.first_registered = Event()
+    coordination.second_loaded = Event()
+    monkeypatch.setitem(sys.modules, coordination.__name__, coordination)
+    first_path = tmp_path / "first.py"
+    first_path.write_text(
+        f"import mlflow\nimport {coordination.__name__} as coordination\n"
+        + ("mlflow.models.set_model(lambda data: 'first')\n" if register_first else "")
+        + "coordination.first_registered.set()\n"
+        "assert coordination.second_loaded.wait(timeout=10)\n"
+    )
+    second_path = tmp_path / "second.py"
+    second_path.write_text("import mlflow\nmlflow.models.set_model(lambda data: 'second')\n")
+
+    def load_second():
+        assert coordination.first_registered.wait(timeout=10)
+        try:
+            return _load_model_code_path(str(second_path), None)
+        finally:
+            coordination.second_loaded.set()
+
+    with ThreadPoolExecutor(
+        max_workers=2, thread_name_prefix="model-code-registration"
+    ) as executor:
+        first = executor.submit(_load_model_code_path, str(first_path), None)
+        second = executor.submit(load_second)
+        assert second.result(timeout=15)(None) == "second"
+        if register_first:
+            assert first.result(timeout=15)(None) == "first"
+        else:
+            with pytest.raises(MlflowException, match="ensure the model is set"):
+                first.result(timeout=15)
 
 
 @pytest.mark.parametrize("register_outer", [True, False])
