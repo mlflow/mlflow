@@ -834,12 +834,23 @@ def test_same_trace_in_two_queues_has_independent_status(store):
 # --------------------------------------------------------------------------
 
 
-def test_list_traces_filtered_by_status(store):
+@pytest.mark.parametrize(
+    ("queue_type", "item_type", "complete_status"),
+    [
+        pytest.param("custom", "trace", "complete", id="strings"),
+        pytest.param(
+            ReviewQueueType.CUSTOM, ReviewItemType.TRACE, ReviewStatus.COMPLETE, id="enums"
+        ),
+    ],
+)
+def test_list_traces_filtered_by_status(store, queue_type, item_type, complete_status):
     exp_id = _create_experiments(store, "list_traces_status")
-    queue = store.create_review_queue(exp_id, name="q", queue_type="custom")
-    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2", "tr-3"])
+    queue = store.create_review_queue(exp_id, name="q", queue_type=queue_type)
+    store.add_items_to_review_queue(
+        queue.queue_id, item_ids=["tr-1", "tr-2", "tr-3"], item_type=item_type
+    )
     store.set_review_queue_item_status(
-        queue.queue_id, item_id="tr-1", status="complete", completed_by="bob"
+        queue.queue_id, item_id="tr-1", status=complete_status, completed_by="bob"
     )
     store.set_review_queue_item_status(
         queue.queue_id, item_id="tr-2", status="declined", completed_by="carol"
@@ -847,7 +858,9 @@ def test_list_traces_filtered_by_status(store):
 
     pending = {i.item_id for i in store.list_review_queue_items(queue.queue_id, status="pending")}
     assert pending == {"tr-3"}
-    complete = {i.item_id for i in store.list_review_queue_items(queue.queue_id, status="complete")}
+    complete = {
+        i.item_id for i in store.list_review_queue_items(queue.queue_id, status=complete_status)
+    }
     assert complete == {"tr-1"}
     declined = {i.item_id for i in store.list_review_queue_items(queue.queue_id, status="declined")}
     assert declined == {"tr-2"}
