@@ -60,8 +60,7 @@ const DesignTokenCompatibilityStyles = () => {
           '--db-text-subtle': theme.colors.textSecondary,
           '--db-text-disabled': theme.isDarkMode ? '#5F7281' : '#A2A2A2',
           '--db-negative-text': theme.colors.textValidationDanger,
-          '--db-elevation-low':
-            '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
+          '--db-elevation-low': '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
         },
       }}
     />
