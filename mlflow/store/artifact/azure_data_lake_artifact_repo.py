@@ -58,9 +58,11 @@ def _parse_abfss_uri(uri):
     # Lake Storage endpoints. Storage account names are lowercase letters and digits; host
     # names ignore case.
     match = re.fullmatch(
-        r"([^@]+)@([A-Za-z0-9]+)"
+        r"([^@]+)@([a-z0-9]+)"
         r"\.((?:privatelink\.)?dfs\.core\.(?:windows\.net|chinacloudapi\.cn|usgovcloudapi\.net))",
         parsed.netloc,
+        # re.ASCII keeps case folding from matching non-ASCII lookalikes such as the Kelvin sign.
+        flags=re.IGNORECASE | re.ASCII,
     )
 
     if match is None:

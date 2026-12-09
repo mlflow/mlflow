@@ -126,6 +126,13 @@ def mock_file_client(mock_directory_client):
             "a/b",
         ),
         (
+            "abfss://filesystem@Acct.DFS.Core.Windows.NET/a/b",
+            "filesystem",
+            "Acct",
+            "DFS.Core.Windows.NET",
+            "a/b",
+        ),
+        (
             "abfss://filesystem@acct.dfs.core.windows.net/Pharma/Marketing%20Navigator",
             "filesystem",
             "acct",
@@ -160,6 +167,7 @@ def test_parse_valid_abfss_uri(uri, filesystem, account, region_suffix, path):
         "abfss://filesystem@acct.blob.core.windows.net/path",
         "abfss://filesystem@user@acct.dfs.core.windows.net/path",
         "abfss://filesystem@[acct.dfs.core.windows.net/path",
+        "abfss://filesystem@acct.privatelin\u212a.dfs.core.windows.net/path",
     ],
 )
 def test_parse_invalid_abfss_uri(uri):
