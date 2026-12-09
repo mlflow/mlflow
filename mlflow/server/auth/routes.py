@@ -1,6 +1,8 @@
 from mlflow.server.handlers import _add_static_prefix, _get_ajax_path, _get_rest_path
 
 HOME = "/"
+# Bare like HOME: callers apply the static prefix themselves.
+SERVER_VERSION = "/version"
 SIGNUP = "/signup"
 CREATE_USER = _get_rest_path("/mlflow/users/create")
 AJAX_CREATE_USER = _get_ajax_path("/mlflow/users/create")
@@ -92,7 +94,8 @@ GATEWAY_SECRETS_CONFIG = _get_ajax_path("/mlflow/gateway/secrets/config", versio
 INVOKE_SCORER = _get_ajax_path("/mlflow/scorer/invoke", version=3)
 JOB_GET = _get_ajax_path("/mlflow/jobs/<job_id>", version=3)
 JOB_CANCEL = _get_ajax_path("/mlflow/jobs/cancel/<job_id>", version=3)
-INVOKE_ISSUE_DETECTION = _get_ajax_path("/mlflow/issues/invoke", version=3)
+SYNC_ISSUE_DETECTION_SCHEDULE_STATE = _get_ajax_path("/mlflow/issues/schedule/state", version=3)
 INVOKE_GENAI_EVALUATE = _get_ajax_path("/mlflow/genai/evaluate/invoke", version=3)
 DEMO_GENERATE = _get_ajax_path("/mlflow/demo/generate", version=3)
 DEMO_DELETE = _get_ajax_path("/mlflow/demo/delete", version=3)
+UI_TELEMETRY = _get_ajax_path("/mlflow/ui-telemetry", version=3)

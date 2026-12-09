@@ -331,10 +331,30 @@ def _create_virtualenv(
                 "Installing additional dependencies specified by "
                 f"pip_requirements_override: {pip_requirements_override}"
             )
-            cmd = _join_commands(
-                activate_cmd,
-                f"{install_deps_cmd_prefix} --quiet {' '.join(pip_requirements_override)}",
+            # Invoke pip / uv directly without a shell so version specifiers (`<`, `>`) and
+            # markers are never mangled by shell quoting (e.g. list2cmdline + cmd /c on Windows).
+            env_python = (
+                env_dir / "Scripts" / "python.exe" if is_windows() else env_dir / "bin" / "python"
             )
+            if env_manager == em.VIRTUALENV:
+                cmd = [
+                    str(env_python),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--quiet",
+                    *pip_requirements_override,
+                ]
+            else:
+                cmd = [
+                    "uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    str(env_python),
+                    "--quiet",
+                    *pip_requirements_override,
+                ]
             _exec_cmd(cmd, capture_output=capture_output, extra_env=extra_env)
 
         return activate_cmd
@@ -372,6 +392,30 @@ def _get_virtualenv_extra_env_vars(env_root_dir=None):
 
 _VIRTUALENV_ENVS_DIR = "virtualenv_envs"
 _PYENV_ROOT_DIR = "pyenv_root"
+
+
+def _normalize_env_symlinks(env_root_dir):
+    """Make environment symlinks relocatable before distributing an archive."""
+    env_root = Path(env_root_dir).resolve()
+    for directory, subdirectories, files in os.walk(env_root):
+        for name in subdirectories + files:
+            path = Path(directory) / name
+            if not path.is_symlink():
+                continue
+
+            target = path.resolve()
+            # Spark's safe archive extraction requires relative symlinks whose targets
+            # stay inside the archive. External targets must be bundled as regular files.
+            if target.is_relative_to(env_root):
+                if path.readlink().is_absolute():
+                    path.unlink()
+                    path.symlink_to(os.path.relpath(target, path.parent))
+            else:
+                path.unlink()
+                if target.is_dir():
+                    shutil.copytree(target, path)
+                else:
+                    shutil.copy2(target, path)
 
 
 def _get_or_create_virtualenv(

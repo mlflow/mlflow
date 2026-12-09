@@ -40,6 +40,7 @@ def test_list_provider_names_returns_bundled_providers():
     assert "openai" in providers
     assert "anthropic" in providers
     assert "bedrock" in providers
+    assert providers == sorted(providers)
 
 
 def test_list_provider_names_excludes_non_json():
@@ -67,6 +68,46 @@ def test_load_provider_returns_empty_for_unknown(monkeypatch):
     monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
     _load_bundled_provider.cache_clear()
     assert _load_provider("nonexistent_provider_xyz") == {}
+
+
+def test_typesafe_models_and_credentials(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    assert "typesafe" in get_all_providers()
+    models = get_models("typesafe")
+    assert {model["model"] for model in models} == {
+        "jev-latest",
+        "jev-preview",
+        "jev-1.13.0",
+    }
+    for model in models:
+        assert model["mode"] == "evaluation"
+        assert model["input_cost_per_token"] == pytest.approx(0.042 / 1_000_000)
+        assert model["output_cost_per_token"] == 0
+        assert model["supports_vision"] is False
+        assert model["supports_function_calling"] is False
+
+    config = get_provider_config_response("typesafe")
+    assert config["default_mode"] == "api_key"
+    assert config["auth_modes"][0]["secret_fields"] == [
+        {"name": "api_key", "type": "string", "description": "TypeSafe API Key", "required": True}
+    ]
+    assert config["auth_modes"][0]["config_fields"] == [
+        {
+            "name": "api_base",
+            "type": "string",
+            "description": "TypeSafe API Base URL (defaults to https://api.typesafe.ai/v1)",
+            "required": False,
+        }
+    ]
+
+    input_cost, output_cost = cost_per_token(
+        model="jev-preview",
+        prompt_tokens=1_000_000,
+        completion_tokens=0,
+        custom_llm_provider="typesafe",
+    )
+    assert input_cost == pytest.approx(0.042)
+    assert output_cost == 0
 
 
 def test_load_provider_flattens_pricing(monkeypatch):
@@ -154,6 +195,23 @@ def test_get_models_filters_by_consolidated_provider():
         openai_models = get_models(provider="openai")
         assert len(openai_models) == 1
         assert openai_models[0]["model"] == "gpt-4o"
+
+
+def test_get_models_includes_responses_mode_and_excludes_unsupported_modes():
+    data = {
+        "bedrock_mantle": {
+            "openai.gpt-5.6-sol": {"mode": "responses"},
+            "openai.gpt-oss-120b": {"mode": "chat"},
+            "some-audio-model": {"mode": "audio_transcription"},
+        },
+    }
+    with _mock_catalog(data)[0], _mock_catalog(data)[1]:
+        models = get_models(provider="bedrock_mantle")
+        model_names = {m["model"] for m in models}
+
+        assert "openai.gpt-5.6-sol" in model_names
+        assert "openai.gpt-oss-120b" in model_names
+        assert "some-audio-model" not in model_names
 
 
 def test_get_models_does_not_modify_other_providers():
@@ -273,10 +331,29 @@ _MOCK_PROVIDER_DATA = {
             "output_cost_per_token": 2e-6,
             "cache_read_input_token_cost": 5e-7,
             "cache_creation_input_token_cost": 3e-6,
+            "cache_creation_input_token_cost_above_1hr": 4.8e-6,
+        },
+        "mistralai/test-provider-model": {
+            "input_cost_per_token": 9e-6,
+            "output_cost_per_token": 9e-6,
         },
     },
     "openai": {
         "test-provider-model": {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 2e-6,
+        },
+    },
+    "vertex_ai": {
+        "zai-org/glm-5.2-maas": {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 2e-6,
+        },
+        "mistralai/codestral-2": {
+            "input_cost_per_token": 9e-6,
+            "output_cost_per_token": 9e-6,
+        },
+        "codestral-2": {
             "input_cost_per_token": 1e-6,
             "output_cost_per_token": 2e-6,
         },
@@ -335,6 +412,41 @@ def test_cost_per_token_strips_provider_prefix(mock_model_cost):
     assert output_cost == pytest.approx(0.001)
 
 
+@pytest.mark.parametrize("custom_llm_provider", ["vertex_ai", None])
+def test_cost_per_token_matches_publisher_prefixed_catalog_key(
+    mock_model_cost, custom_llm_provider
+):
+    input_cost, output_cost = cost_per_token(
+        model="zai-org/glm-5.2-maas",
+        prompt_tokens=1000,
+        completion_tokens=500,
+        custom_llm_provider=custom_llm_provider,
+    )
+    assert input_cost == pytest.approx(0.001)
+    assert output_cost == pytest.approx(0.001)
+
+
+def test_cost_per_token_prefers_stripped_name_over_full_name(mock_model_cost):
+    input_cost, output_cost = cost_per_token(
+        model="mistralai/codestral-2",
+        prompt_tokens=1000,
+        completion_tokens=500,
+        custom_llm_provider="vertex_ai",
+    )
+    assert input_cost == pytest.approx(0.001)
+    assert output_cost == pytest.approx(0.001)
+
+
+def test_cost_per_token_prefers_stripped_name_across_providers(mock_model_cost):
+    # "test_provider" is scanned first and keys the full name, but "openai" keys the stripped
+    # name, which takes precedence.
+    input_cost, output_cost = cost_per_token(
+        model="mistralai/test-provider-model", prompt_tokens=1000, completion_tokens=500
+    )
+    assert input_cost == pytest.approx(0.001)
+    assert output_cost == pytest.approx(0.001)
+
+
 def test_cost_per_token_cache_read_tokens(mock_model_cost):
     input_cost, output_cost = cost_per_token(
         model="test-model",
@@ -359,6 +471,75 @@ def test_cost_per_token_cache_creation_tokens(mock_model_cost):
     # cache_creation: 300 * 3e-6 = 0.0009
     assert input_cost == pytest.approx(0.0016)
     assert output_cost == pytest.approx(0.001)
+
+
+def test_cost_per_token_cache_creation_no_1hr_uses_default_rate(mock_model_cost):
+    input_cost, _ = cost_per_token(
+        model="test-model",
+        prompt_tokens=1000,
+        cache_creation_input_tokens=300,
+    )
+    # regular: 700 * 1e-6 = 0.0007; cache_creation: 300 * 3e-6 = 0.0009
+    assert input_cost == pytest.approx(0.0016)
+
+
+def test_cost_per_token_cache_creation_1hr_subset_uses_1hr_rate(mock_model_cost):
+    input_cost, _ = cost_per_token(
+        model="test-model",
+        prompt_tokens=1000,
+        cache_creation_input_tokens=300,
+        cache_creation_input_tokens_above_1hr=100,
+    )
+    # regular: 700 * 1e-6 = 0.0007
+    # 5m cache_creation: (300-100) * 3e-6 = 0.0006
+    # 1h cache_creation: 100 * 4.8e-6 = 0.00048
+    assert input_cost == pytest.approx(0.00178)
+
+
+def test_cost_per_token_cache_creation_all_1hr_uses_1hr_rate(mock_model_cost):
+    input_cost, _ = cost_per_token(
+        model="test-model",
+        prompt_tokens=1000,
+        cache_creation_input_tokens=300,
+        cache_creation_input_tokens_above_1hr=300,
+    )
+    # regular: 700 * 1e-6 = 0.0007; 1h cache_creation: 300 * 4.8e-6 = 0.00144
+    assert input_cost == pytest.approx(0.00214)
+
+
+def test_cost_per_token_1hr_subset_falls_back_to_default_cache_rate():
+    no_1hr_data = {
+        "no_1hr_provider": {
+            "test-model": {
+                "input_cost_per_token": 1e-6,
+                "output_cost_per_token": 2e-6,
+                "cache_creation_input_token_cost": 3e-6,
+            }
+        }
+    }
+    with (
+        mock.patch(
+            "mlflow.utils.providers._load_provider",
+            side_effect=lambda p: no_1hr_data.get(p, {}),
+        ),
+        mock.patch(
+            "mlflow.utils.providers._load_bundled_provider",
+            side_effect=lambda p: no_1hr_data.get(p, {}),
+        ),
+        mock.patch(
+            "mlflow.utils.providers._list_provider_names",
+            return_value=list(no_1hr_data.keys()),
+        ),
+    ):
+        input_cost, _ = cost_per_token(
+            model="test-model",
+            prompt_tokens=1000,
+            cache_creation_input_tokens=300,
+            cache_creation_input_tokens_above_1hr=100,
+        )
+        # No 1hr rate published, the 1h subset falls back to the 5-minute cache-creation rate
+        # regular: 700 * 1e-6 = 0.0007; cache_creation: 300 * 3e-6 = 0.0009
+        assert input_cost == pytest.approx(0.0016)
 
 
 def test_cost_per_token_zero_tokens(mock_model_cost):
@@ -429,6 +610,7 @@ def test_flatten_catalog_entry():
             "output_per_million_tokens": 10.0,
             "cache_read_per_million_tokens": 1.25,
             "cache_write_per_million_tokens": 5.0,
+            "cache_write_1hr_per_million_tokens": 8.0,
         },
         "capabilities": {
             "function_calling": True,
@@ -447,6 +629,7 @@ def test_flatten_catalog_entry():
     assert info["output_cost_per_token"] == pytest.approx(1e-5)
     assert info["cache_read_input_token_cost"] == pytest.approx(1.25e-6)
     assert info["cache_creation_input_token_cost"] == pytest.approx(5e-6)
+    assert info["cache_creation_input_token_cost_above_1hr"] == pytest.approx(8e-6)
     assert info["supports_function_calling"] is True
     assert info["supports_vision"] is True
     assert info["supports_reasoning"] is False
@@ -568,3 +751,108 @@ def test_fetch_remote_provider_supports_file_url(tmp_path, monkeypatch):
     result = _fetch_remote_provider("test_provider")
     assert result is not None
     assert "test-model" in result
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        None,
+        "",
+        "global",
+        "GLOBAL",
+        "eu",
+        "europe-west4",
+        "bogus",
+        123,
+        True,
+        1.5,
+        ["eu"],
+        {"region": "eu"},
+    ],
+)
+@pytest.mark.parametrize("multiplier", [None, 1.1])
+def test_cost_per_token_regional_uplift(location, multiplier):
+    pricing = {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 2.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 3.0,
+        "cache_write_1hr_per_million_tokens": 4.0,
+    }
+    if multiplier is not None:
+        pricing["regional_endpoint_uplift_multiplier"] = multiplier
+    info = _flatten_catalog_entry({"pricing": pricing})
+    assert info.get("regional_endpoint_uplift_multiplier") == multiplier
+    with mock.patch(
+        "mlflow.utils.providers._lookup_model_info", return_value=info
+    ) as lookup_model_info:
+        input_cost, output_cost = cost_per_token(
+            "gemini-test",
+            prompt_tokens=1000,
+            completion_tokens=500,
+            cache_read_input_tokens=200,
+            cache_creation_input_tokens=100,
+            cache_creation_input_tokens_above_1hr=40,
+            vertex_location=location,
+        )
+    lookup_model_info.assert_called_once_with("gemini-test", None)
+    uplift = multiplier if location in ("eu", "europe-west4", "bogus") and multiplier else 1.0
+    assert input_cost == pytest.approx((700e-6 + 200 * 0.1e-6 + 60 * 3e-6 + 40 * 4e-6) * uplift)
+    assert output_cost == pytest.approx(0.001 * uplift)
+
+
+def test_bundled_gemini_regional_uplift(monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    base = cost_per_token("gemini-3.5-flash", 1000, 500, custom_llm_provider="vertex_ai")
+    regional = cost_per_token(
+        "gemini-3.5-flash", 1000, 500, custom_llm_provider="vertex_ai", vertex_location="eu"
+    )
+    assert regional == pytest.approx(tuple(cost * 1.1 for cost in base))
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-1@default",
+        "claude-fable-5-2",
+        "claude-fable-5-2@default",
+        "claude-fable-5@default",
+        "claude-haiku-4-5",
+        "claude-haiku-4-5@20251001",
+        "claude-haiku-5-5",
+        "claude-haiku-5-5@default",
+        "claude-mythos-5-2",
+        "claude-mythos-5-2@default",
+        "claude-opus-4-5",
+        "claude-opus-4-5@20251101",
+        "claude-opus-4-6",
+        "claude-opus-4-6@default",
+        "claude-opus-4-7",
+        "claude-opus-4-7@default",
+        "claude-opus-4-8",
+        "claude-opus-4-8@default",
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-opus-5-5@default",
+        "claude-opus-5@default",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-5@20250929",
+        "claude-sonnet-4-6",
+        "claude-sonnet-4-6@default",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-5@default",
+        "claude-sonnet-5@default",
+    ],
+)
+def test_bundled_vertex_claude_regional_uplift(model, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    info = _load_bundled_provider("vertex_ai")[model]
+    assert info["regional_endpoint_uplift_multiplier"] == 1.1
+    base = cost_per_token(model, 1000, 500, custom_llm_provider="vertex_ai")
+    regional = cost_per_token(
+        model, 1000, 500, custom_llm_provider="vertex_ai", vertex_location="us-east5"
+    )
+    assert regional == pytest.approx(tuple(cost * 1.1 for cost in base))

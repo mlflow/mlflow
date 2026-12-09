@@ -6,6 +6,8 @@ security implementations.
 """
 
 import fnmatch
+import ipaddress
+import re
 from urllib.parse import urlparse
 
 from mlflow.environment_variables import (
@@ -26,6 +28,7 @@ HEALTH_ENDPOINTS = ["/health", "/version"]
 # API path prefixes for MLflow endpoints
 API_PATH_PREFIX = "/api/"
 AJAX_API_PATH_PREFIX = "/ajax-api/"
+GATEWAY_PATH_PREFIX = "/gateway/"
 
 # Test-only endpoints that should not have CORS blocking
 TEST_ENDPOINTS = ["/test", "/api/test"]
@@ -37,6 +40,19 @@ CORS_LOCALHOST_HOSTS = ["localhost", "127.0.0.1", "[::1]", "::1"]
 # Private IP range start values for 172.16.0.0/12
 PRIVATE_172_RANGE_START = 16
 PRIVATE_172_RANGE_END = 32
+
+_PRIVATE_IPV6_PATTERNS = ("fc00:*", "fd00:*")
+
+_KUBERNETES_SVC_PATTERNS = ("*.svc.cluster.local", "*.svc.cluster.local:*")
+
+_IPV4_PREFIX_GLOB = re.compile(r"(?:[0-9]+\.)+\*(?:\.(?:[0-9]+|\*))*(?::[0-9*]+)?")
+
+# Kubernetes Service/pod DNS under .svc.cluster.local with optional numeric port.
+# .local is RFC 6762 reserved and cannot be registered on public DNS.
+_KUBERNETES_SVC_HOST = re.compile(
+    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+svc\.cluster\.local(?::[0-9]{1,5})?$",
+    re.IGNORECASE,
+)
 
 # Regex patterns for localhost origins
 LOCALHOST_ORIGIN_PATTERNS = [
@@ -71,8 +87,7 @@ def get_private_ip_patterns() -> list[str]:
         "192.168.*",
         "10.*",
         *[f"172.{i}.*" for i in range(PRIVATE_172_RANGE_START, PRIVATE_172_RANGE_END)],
-        "fc00:*",
-        "fd00:*",
+        *_PRIVATE_IPV6_PATTERNS,
     ]
 
 
@@ -133,12 +148,59 @@ def is_api_endpoint(path: str) -> bool:
         path.startswith((
             _add_static_prefix(API_PATH_PREFIX),
             _add_static_prefix(AJAX_API_PATH_PREFIX),
+            # gateway_router is mounted at the top level rather than under /api/ or /ajax-api/
+            _add_static_prefix(GATEWAY_PATH_PREFIX),
             # artifact_router serves these unprefixed even under `--static-prefix`
             "/api/2.0/mlflow-artifacts/artifacts",
             "/ajax-api/2.0/mlflow-artifacts/artifacts",
         ))
         and path not in TEST_ENDPOINTS
     )
+
+
+def is_health_endpoint(path: str) -> bool:
+    """Check if a path is a health endpoint that is exempt from host validation."""
+    # Imported lazily to keep this shared module's own import graph light.
+    from mlflow.server.handlers import _add_static_prefix
+
+    # Health routes are registered via ``_add_static_prefix``, so under
+    # ``--static-prefix`` they exist only at e.g. ``/mlflow/health``; the bare path
+    # has no route behind it and would only 404. Match the registered form alone so
+    # the exemption is never wider than the routes that exist. ``_add_static_prefix``
+    # is the identity when no prefix is set.
+    return any(path == _add_static_prefix(endpoint) for endpoint in HEALTH_ENDPOINTS)
+
+
+def _is_ipv4_host(host: str) -> bool:
+    try:
+        ipaddress.IPv4Address(host.partition(":")[0])
+    except ValueError:
+        return False
+    return True
+
+
+def _is_ipv6_host(host: str) -> bool:
+    try:
+        address = ipaddress.IPv6Address(host)
+    except ValueError:
+        return False
+    # ``IPv6Address`` accepts any text after ``%`` as a zone ID, such as ``fc00::1%evil.com``.
+    return address.scope_id is None
+
+
+def _matches_host_pattern(host: str, pattern: str) -> bool:
+    if pattern in _KUBERNETES_SVC_PATTERNS:
+        return fnmatch.fnmatch(host.lower(), pattern) and bool(_KUBERNETES_SVC_HOST.fullmatch(host))
+    if not fnmatch.fnmatch(host, pattern):
+        return False
+    # An IP-shaped pattern such as the default ``10.*`` or ``192.168.*:5000`` is meant to cover IP
+    # addresses, so it doesn't match host names that begin with the same digits.
+    if _IPV4_PREFIX_GLOB.fullmatch(pattern):
+        return _is_ipv4_host(host)
+    # Only the default IPv6 patterns get this check, since ``db:*`` names a host on any port.
+    if pattern in _PRIVATE_IPV6_PATTERNS:
+        return _is_ipv6_host(host)
+    return True
 
 
 def is_allowed_host_header(allowed_hosts: list[str], host: str) -> bool:
@@ -151,7 +213,7 @@ def is_allowed_host_header(allowed_hosts: list[str], host: str) -> bool:
         return True
 
     return any(
-        fnmatch.fnmatch(host, allowed) if "*" in allowed else host == allowed
+        _matches_host_pattern(host, allowed) if "*" in allowed else host == allowed
         for allowed in allowed_hosts
     )
 
@@ -167,4 +229,9 @@ def get_default_allowed_hosts() -> list[str]:
         else:
             wildcard_hosts.append(f"{host}:*")
 
-    return get_localhost_addresses() + wildcard_hosts + get_private_ip_patterns()
+    return (
+        get_localhost_addresses()
+        + wildcard_hosts
+        + get_private_ip_patterns()
+        + list(_KUBERNETES_SVC_PATTERNS)
+    )

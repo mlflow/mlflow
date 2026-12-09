@@ -9,9 +9,9 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE,
     MLFLOW_SERVER_X_FRAME_OPTIONS,
 )
+from mlflow.server.asgi_utils import get_route_path
 from mlflow.server.security_utils import (
     CORS_BLOCKED_MSG,
-    HEALTH_ENDPOINTS,
     INVALID_HOST_MSG,
     LOCALHOST_ORIGIN_PATTERNS,
     get_allowed_hosts_from_env,
@@ -19,6 +19,7 @@ from mlflow.server.security_utils import (
     get_default_allowed_hosts,
     is_allowed_host_header,
     is_api_endpoint,
+    is_health_endpoint,
     should_block_cors_request,
 )
 from mlflow.tracing.constant import TRACE_RENDERER_ASSET_PATH
@@ -37,7 +38,7 @@ class HostValidationMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        if scope["path"] in HEALTH_ENDPOINTS:
+        if is_health_endpoint(scope["path"]):
             return await self.app(scope, receive, send)
 
         headers = dict(scope.get("headers", []))
@@ -110,7 +111,7 @@ class CORSBlockingMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        if not is_api_endpoint(scope["path"]):
+        if not is_api_endpoint(get_route_path(scope)):
             return await self.app(scope, receive, send)
 
         method = scope["method"]

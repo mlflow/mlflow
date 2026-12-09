@@ -17,7 +17,8 @@ import { useCreateSecret } from '../../../../../gateway/hooks/useCreateSecret';
 import { SelectTracesModal } from '../../../SelectTracesModal';
 import { useEndpointsQuery } from '../../../../../gateway/hooks/useEndpointsQuery';
 import { useApiKeyConfiguration } from '../../../../../gateway/components/model-configuration/hooks/useApiKeyConfiguration';
-import { ALL_ISSUE_CATEGORIES } from './IssueDetectionCategories';
+import { useIssueDetectionSettings } from '../../../../pages/experiment-issues/useIssueDetectionSettings';
+import { noFocusAreaSelected } from '../../../../pages/experiment-issues/issueDetectionSettings';
 import { useInvokeIssueDetection } from './hooks/useInvokeIssueDetection';
 import { recordSubmittedIssueDetectionJob } from './IssueDetectionJobNotifications';
 import { estimateIssueDetectionCostUsd, formatEstimatedCostUsd } from './issueDetectionCostEstimate';
@@ -26,6 +27,7 @@ import {
   IssueDetectionModelDropdown,
   type IssueDetectionModelSelection,
 } from './IssueDetectionModelDropdown';
+import { useActiveWorkspace } from '../../../../../workspaces/utils/WorkspaceUtils';
 import heroImg from '../../../../../common/static/issue-detection-empty.svg';
 
 interface IssueDetectionModalProps {
@@ -38,6 +40,8 @@ interface IssueDetectionModalProps {
 
 const QUICK_SELECT_TRACE_COUNT = 50;
 const MIN_RECOMMENDED_TRACE_COUNT = 10;
+// The most traces `DetectIssues` takes in one request: `_MAX_DETECTION_TRACE_IDS` on the server.
+const MAX_TRACE_COUNT = 500;
 
 const MISSING_API_KEY_ERROR_FRAGMENT = 'No API key available';
 
@@ -52,6 +56,7 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
+  const workspace = useActiveWorkspace();
 
   // Without an explicit table selection, default to the most recent traces
   const [selectedTraceIds, setSelectedTraceIds] = useState<string[]>(() => {
@@ -65,6 +70,14 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
   const [isSelectTracesModalOpen, setIsSelectTracesModalOpen] = useState(false);
 
   const { data: endpoints, isLoading: isLoadingEndpoints } = useEndpointsQuery();
+
+  // Read only for what the dialog discloses about them: the run itself uses the settings saved on
+  // the experiment, which the server reads.
+  const { data: detectionSettings } = useIssueDetectionSettings(experimentId ?? '', Boolean(experimentId));
+  // The one case where what is stored and what runs differ, so it is disclosed here as well
+  // as in the settings modal: this is where the run is actually started, and someone who saved
+  // the setting a week ago is not looking at that modal now.
+  const savedSettingsSelectNothing = noFocusAreaSelected(detectionSettings);
 
   // Default to the first gateway endpoint, else the first core provider
   useEffect(() => {
@@ -90,6 +103,9 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
 
   const hasNoTraces = selectedTraceIds.length === 0 && availableTraceIds.length === 0;
   const showLowTraceWarning = selectedTraceIds.length > 0 && selectedTraceIds.length < MIN_RECOMMENDED_TRACE_COUNT;
+  // A selection made in the traces table arrives here uncapped, so it can exceed what the server
+  // takes. The run is blocked with the reason shown, instead of failing once it is submitted.
+  const exceedsMaxTraceCount = selectedTraceIds.length > MAX_TRACE_COUNT;
   const estimatedCost = estimateIssueDetectionCostUsd(selectedTraceIds.length);
 
   const {
@@ -117,6 +133,7 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
 
   const isFormValid =
     selectedTraceIds.length > 0 &&
+    !exceedsMaxTraceCount &&
     Boolean(
       selection && (selection.mode === 'endpoint' ? selection.endpointName : selection.provider && selection.model),
     );
@@ -128,7 +145,6 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
       {
         experimentId,
         traceIds: selectedTraceIds,
-        categories: ALL_ISSUE_CATEGORIES,
         provider: selection.provider,
         model: selection.model,
         secret_id: selection.mode === 'direct' ? (secretIdOverride ?? existingSecrets[0]?.secret_id) : undefined,
@@ -136,14 +152,18 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
       },
       {
         onSuccess: (response) => {
-          const traceCount = selectedTraceIds.length;
+          // Without a job there is nothing to follow, so the run is left to the surfaces that
+          // show the latest one, which the hook refreshes.
+          if (response.job_id) {
+            recordSubmittedIssueDetectionJob({
+              workspace,
+              experimentId,
+              jobId: response.job_id,
+              runId: response.run_id,
+              traceCount: selectedTraceIds.length,
+            });
+          }
           onClose();
-          recordSubmittedIssueDetectionJob({
-            experimentId,
-            jobId: response.job_id,
-            runId: response.run_id,
-            traceCount,
-          });
         },
       },
     );
@@ -186,6 +206,17 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
       backgroundColor: theme.colors.actionTertiaryBackgroundHover,
       borderColor: theme.colors.actionDefaultBorderHover,
     },
+  } as const;
+
+  const warningBoxCss = {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
+    padding: theme.spacing.sm,
+    backgroundColor: theme.colors.backgroundWarning,
+    border: `1px solid ${theme.colors.borderWarning}`,
+    borderRadius: theme.borders.borderRadiusMd,
   } as const;
 
   const renderMainView = () => (
@@ -279,20 +310,33 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
           )}
         </div>
       </div>
+      {savedSettingsSelectNothing && (
+        <Alert
+          componentId="mlflow.traces.issue-detection-modal.no-focus-area-selected"
+          type="info"
+          css={{ marginTop: theme.spacing.md }}
+          message={intl.formatMessage({
+            defaultMessage:
+              "This experiment's issue detection settings have no focus area selected, so this run considers all of them.",
+            description: 'Note in the issue detection modal shown when the saved settings deselect every focus area',
+          })}
+          closable={false}
+        />
+      )}
+      {exceedsMaxTraceCount && (
+        <div data-testid="too-many-traces-warning" css={warningBoxCss}>
+          <LightbulbIcon css={{ color: theme.colors.textValidationWarning, marginTop: 2 }} />
+          <Typography.Text>
+            <FormattedMessage
+              defaultMessage="You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue."
+              description="Warning shown when more traces are selected than one issue detection run accepts"
+              values={{ count: selectedTraceIds.length, max: MAX_TRACE_COUNT }}
+            />
+          </Typography.Text>
+        </div>
+      )}
       {showLowTraceWarning && (
-        <div
-          data-testid="low-trace-warning"
-          css={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: theme.spacing.sm,
-            marginTop: theme.spacing.md,
-            padding: theme.spacing.sm,
-            backgroundColor: theme.colors.backgroundWarning,
-            border: `1px solid ${theme.colors.borderWarning}`,
-            borderRadius: theme.borders.borderRadiusMd,
-          }}
-        >
+        <div data-testid="low-trace-warning" css={warningBoxCss}>
           <LightbulbIcon css={{ color: theme.colors.textValidationWarning, marginTop: 2 }} />
           <Typography.Text>
             <FormattedMessage
@@ -379,7 +423,13 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
       <Tooltip
         componentId="mlflow.traces.issue-detection-modal.submit.tooltip"
         content={
-          isFormValid ? null : hasNoTraces ? (
+          isFormValid ? null : exceedsMaxTraceCount ? (
+            <FormattedMessage
+              defaultMessage="Select at most {max} traces."
+              description="Tooltip on the disabled Run button when more traces are selected than one run accepts"
+              values={{ max: MAX_TRACE_COUNT }}
+            />
+          ) : hasNoTraces ? (
             <FormattedMessage
               defaultMessage="No traces to analyze. Log traces to this experiment first."
               description="Tooltip on the disabled Run button when the experiment has no traces"
@@ -452,6 +502,7 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
               setIsSelectTracesModalOpen(false);
             }}
             initialTraceIdsSelected={selectedTraceIds}
+            maxTraceCount={MAX_TRACE_COUNT}
             defaultGroupBySession={defaultGroupBySession}
           />
         )}

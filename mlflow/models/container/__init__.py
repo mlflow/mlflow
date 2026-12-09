@@ -23,6 +23,7 @@ from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.pyfunc import _extract_conda_env, scoring_server
 from mlflow.utils import env_manager as em
 from mlflow.utils.environment import _PythonEnv
+from mlflow.utils.model_utils import _check_model_code_loading_allowed
 from mlflow.utils.virtualenv import _get_or_create_virtualenv
 from mlflow.version import VERSION as MLFLOW_VERSION
 
@@ -116,6 +117,7 @@ def _install_model_dependencies_to_env(model_path, env_manager) -> list[str]:
         Empty list if local environment, otherwise a list of bash commands to activate the
         virtualenv or conda environment.
     """
+    _check_model_code_loading_allowed("a PyFunc model")
     model_config_path = os.path.join(model_path, MLMODEL_FILE_NAME)
     model = Model.load(model_config_path)
 
@@ -140,6 +142,10 @@ def _install_model_dependencies_to_env(model_path, env_manager) -> list[str]:
             raise Exception("Failed to install model dependencies.")
         return []
 
+    # Checked before the environment file is copied below, so an unsupported manager fails
+    # with this message rather than partway through a copy it was never going to use.
+    em.validate_for_container(env_manager)
+
     _logger.info("creating and activating custom environment")
 
     env = _extract_conda_env(env_conf)
@@ -150,8 +156,8 @@ def _install_model_dependencies_to_env(model_path, env_manager) -> list[str]:
     shutil.copy2(os.path.join(MODEL_PATH, env), env_path_dst)
 
     if env_manager == em.CONDA:
-        conda_create_model_env = f"conda env create -n custom_env -f {env_path_dst}"
-        if Popen(["bash", "-c", conda_create_model_env]).wait() != 0:
+        conda_create_model_env = ["conda", "env", "create", "-n", "custom_env", "-f", env_path_dst]
+        if Popen(conda_create_model_env).wait() != 0:
             raise Exception("Failed to create model environment.")
         activate_cmd = ["source /miniconda/bin/activate custom_env"]
 
@@ -207,9 +213,18 @@ def _serve_pyfunc(model, env_manager):
 
     cpu_count = multiprocessing.cpu_count()
     nworkers = int(os.environ.get("MLFLOW_MODELS_WORKERS", cpu_count))
-    port = DEFAULT_INFERENCE_SERVER_PORT
+    if start_nginx:
+        # nginx listens on DEFAULT_NGINX_SERVER_PORT and proxies to uvicorn on localhost.
+        host = None
+        port = DEFAULT_INFERENCE_SERVER_PORT
+    else:
+        # Without nginx, uvicorn must be reachable from outside the container.
+        host = "0.0.0.0"
+        port = DEFAULT_SAGEMAKER_SERVER_PORT
 
-    cmd, cmd_env = scoring_server.get_cmd(model_uri=MODEL_PATH, nworkers=nworkers, port=port)
+    cmd, cmd_env = scoring_server.get_cmd(
+        model_uri=MODEL_PATH, nworkers=nworkers, port=port, host=host
+    )
 
     bash_cmds.append(cmd)
     inference_server_process = Popen(["/bin/bash", "-c", " && ".join(bash_cmds)], env=cmd_env)

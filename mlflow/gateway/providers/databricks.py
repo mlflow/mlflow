@@ -35,12 +35,15 @@ class DatabricksConfig(ConfigModel):
         token: Databricks Personal Access Token.
         client_id: OAuth M2M client ID (Service Principal).
         client_secret: OAuth M2M client secret (Service Principal).
+        auth_type: Databricks SDK authentication type (e.g., "pat" or "oauth-m2m"). When set,
+            the SDK uses only this method instead of the default credential chain.
     """
 
     host: str | None = None
     token: str | None = None
     client_id: str | None = None
     client_secret: str | None = None
+    auth_type: str | None = None
 
 
 class DatabricksAdapter(OpenAICompatibleAdapter):
@@ -66,6 +69,20 @@ class DatabricksAdapter(OpenAICompatibleAdapter):
             if msg := choice.get("message"):
                 msg["content"] = cls._normalize_content(msg.get("content"))
         return super().model_to_chat(resp, config)
+
+    @classmethod
+    def model_to_chat_streaming(
+        cls, resp: dict[str, Any], config: EndpointConfig
+    ) -> chat.StreamResponsePayload:
+        # Streaming deltas can also carry a list of typed parts (e.g. a "reasoning"
+        # part), but the stream schema only accepts string content, so keep the text.
+        for choice in resp.get("choices", []):
+            delta = choice.get("delta") or {}
+            if isinstance(content := delta.get("content"), list):
+                delta["content"] = (
+                    "".join(p.get("text", "") for p in content if p.get("type") == "text") or None
+                )
+        return super().model_to_chat_streaming(resp, config)
 
 
 class DatabricksProvider(OpenAICompatibleProvider):

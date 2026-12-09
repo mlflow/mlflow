@@ -50,28 +50,36 @@ from mlflow.environment_variables import (
     MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT,
     MLFLOW_GENAI_EVAL_SCORER_RATE_LIMIT,
 )
+from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation import context
+from mlflow.genai.evaluation.constant import (
+    ASSESSMENT_LOGGING_ERROR_COUNT_METRIC,
+    PREDICT_ERROR_COUNT_METRIC,
+)
 from mlflow.genai.evaluation.entities import (
     EvalItem,
     EvalResult,
     EvaluationResult,
     ScorerStat,
 )
+from mlflow.genai.evaluation.quality_criteria import QualityCriteriaRule
 from mlflow.genai.evaluation.rate_limiter import (
     NoOpRateLimiter,
     RateLimiter,
     RPSRateLimiter,
     call_with_retry,
     eval_retry_context,
+    scorer_rate_limit_context,
 )
 from mlflow.genai.evaluation.session_utils import (
     classify_scorers,
     evaluate_session_level_scorers,
-    group_traces_by_session,
+    group_sessions_by_scorer_level,
 )
 from mlflow.genai.evaluation.telemetry import emit_metric_usage_event
 from mlflow.genai.evaluation.utils import (
     PGBAR_FORMAT,
+    add_scorer_metadata,
     is_none_or_nan,
     make_code_type_assessment_source,
     standardize_scorer_value,
@@ -87,7 +95,9 @@ from mlflow.genai.utils.trace_utils import (
     create_minimal_trace,
 )
 from mlflow.pyfunc.context import Context, set_prediction_context
+from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceTagKey
+from mlflow.tracing.fluent import _EVAL_REQUEST_ID_TO_TRACE_ID
 from mlflow.tracing.utils.copy import copy_trace_to_experiment
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
@@ -387,8 +397,7 @@ class _ScoreSubmitter:
         self,
         eval_items: list[EvalItem],
         single_turn_scorers: list[Scorer],
-        multi_turn_scorers: list[Scorer],
-        session_groups: dict[str, list[EvalItem]],
+        session_buckets: list[tuple[dict[str, list[EvalItem]], list[Scorer]]],
         run_id: str | None,
         max_retries: int,
         rps: float | None,
@@ -400,10 +409,9 @@ class _ScoreSubmitter:
         Args:
             eval_items: Items to evaluate — indexed by position for score dispatch.
             single_turn_scorers: Scorers applied to each item individually.
-            multi_turn_scorers: Scorers applied to session groups after the
-                single-turn pipeline completes.
-            session_groups: Mapping of session_id to ordered list of eval items
-                for multi-turn scoring.
+            session_buckets: One (session_groups, scorers) pair per session_level,
+                where session_groups maps session key to ordered list of eval items
+                for multi-turn scoring with that bucket's scorers.
             run_id: MLflow run ID for trace/assessment logging.
             max_retries: Max 429-retry attempts per scorer call.
             rps: Requests-per-second for the scorer rate limiter, or None to disable.
@@ -413,8 +421,7 @@ class _ScoreSubmitter:
         """
         self._eval_items = eval_items
         self._single_turn_scorers = single_turn_scorers
-        self._multi_turn_scorers = multi_turn_scorers
-        self._session_groups = session_groups
+        self._session_buckets = session_buckets
         self._run_id = run_id
         self._max_retries = max_retries
         self._limiter = _make_rate_limiter(
@@ -478,6 +485,7 @@ class _ScoreSubmitter:
                 assessments=eval_result.assessments,
             )
         except Exception as e:
+            _record_assessment_logging_failure(eval_result)
             trace = eval_result.eval_item.trace
             trace_id = trace.info.trace_id if trace else "<unknown>"
             _logger.warning(f"Failed to log multi-turn assessments for trace {trace_id}: {e}")
@@ -485,36 +493,40 @@ class _ScoreSubmitter:
             self._times.append(time.monotonic() - start)
         return eval_result
 
-    def run_multi_turn(self, multi_turn_eval_results: dict[str, EvalResult], progress_bar) -> None:
-        if not self._multi_turn_scorers or not self._session_groups:
-            return
+    def run_multi_turn(
+        self, multi_turn_eval_results: dict[str, list[EvalResult]], progress_bar
+    ) -> None:
         futures = []
-        for session_id, session_items in self._session_groups.items():
-            # Session groups are built before prediction; a clone read-back miss can null an
-            # item's trace afterwards. Drop those items here since session scoring dereferences
-            # trace (e.g. get_first_trace_in_session reads trace.info.request_time), and skip
-            # sessions left with no scorable trace.
-            scorable_items = [item for item in session_items if item.trace is not None]
-            if not scorable_items:
-                _logger.warning(f"Skipping multi-turn session {session_id} with no traces.")
+        for session_groups, scorers in self._session_buckets:
+            if not scorers:
                 continue
-            futures.append(
-                self._pool.submit(
-                    self._timed_multi_turn_score,
-                    session_id=session_id,
-                    session_items=scorable_items,
-                    multi_turn_scorers=self._multi_turn_scorers,
-                    scorer_rate_limiter=self._limiter,
-                    max_retries=self._max_retries,
+            for session_id, session_items in session_groups.items():
+                # Session groups are built before prediction; a clone read-back miss can null an
+                # item's trace afterwards. Drop those items here since session scoring
+                # dereferences trace (e.g. get_first_trace_in_session reads
+                # trace.info.request_time), and skip sessions left with no scorable trace.
+                scorable_items = [item for item in session_items if item.trace is not None]
+                if not scorable_items:
+                    _logger.warning(f"Skipping multi-turn session {session_id} with no traces.")
+                    continue
+                futures.append(
+                    self._pool.submit(
+                        self._timed_multi_turn_score,
+                        session_id=session_id,
+                        session_items=scorable_items,
+                        multi_turn_scorers=scorers,
+                        scorer_rate_limiter=self._limiter,
+                        max_retries=self._max_retries,
+                    )
                 )
-            )
         for future in as_completed(futures):
             eval_result = future.result()
             if eval_result.eval_item.trace is None:
                 _logger.warning("Skipping multi-turn result with no trace.")
                 continue
             trace_id = eval_result.eval_item.trace.info.trace_id
-            multi_turn_eval_results[trace_id] = eval_result
+            # Level groups sharing an anchor trace must not overwrite each other.
+            multi_turn_eval_results.setdefault(trace_id, []).append(eval_result)
             if progress_bar:
                 progress_bar.update(1)
 
@@ -524,11 +536,10 @@ def _run_pipeline(
     eval_results: list[EvalResult | None],
     predict_fn: Callable[..., Any] | None,
     single_turn_scorers: list[Scorer],
-    multi_turn_scorers: list[Scorer],
-    session_groups: dict[str, list[EvalItem]],
+    session_buckets: list[tuple[dict[str, list[EvalItem]], list[Scorer]]],
     run_id: str | None,
     progress_bar,
-    multi_turn_eval_results: dict[str, EvalResult],
+    multi_turn_eval_results: dict[str, list[EvalResult]],
     experiment_id: str | None,
 ) -> tuple[list[float], list[float]]:
     """Run the predict→score pipeline and multi-turn scoring.
@@ -540,7 +551,8 @@ def _run_pipeline(
     _warmup_databricks_sdk()
 
     predict_rps, predict_adaptive = _parse_rate_limit(MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT.get())
-    num_scorers = len(single_turn_scorers) + len(multi_turn_scorers)
+    num_multi_turn_scorers = sum(len(scorers) for _, scorers in session_buckets)
+    num_scorers = len(single_turn_scorers) + num_multi_turn_scorers
     scorer_rps, scorer_adaptive = _get_scorer_rate_config(
         predict_rps, predict_adaptive, num_scorers
     )
@@ -563,8 +575,7 @@ def _run_pipeline(
     scorer_submitter = _ScoreSubmitter(
         eval_items,
         single_turn_scorers,
-        multi_turn_scorers,
-        session_groups,
+        session_buckets,
         run_id,
         max_retries,
         rps=scorer_rps,
@@ -665,6 +676,9 @@ def run(
     predict_fn=None,
     scorers=None,
     run_id: str | None = None,
+    dataset: Any | None = None,
+    extra_aggregations: dict[str, list[str]] | None = None,
+    quality_criteria: list[QualityCriteriaRule] | None = None,
 ) -> EvaluationResult:
     """
     Runs GenAI evaluation harness to the given dataset.
@@ -672,6 +686,9 @@ def run(
     Rate limiting is controlled via environment variables:
     - MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT: max predict_fn calls/second
     - MLFLOW_GENAI_EVAL_SCORER_RATE_LIMIT: max scorer calls/second
+    - ENABLE_RETRIEVAL_JUDGE_PER_REQUEST_RATE_LIMITING: Databricks
+      only; whether RetrievalRelevance with databricks-agents SDK is rate limited
+      based on scorer invocation or per-chunk requests.
     """
     eval_items = [EvalItem.from_dataset_row(row) for row in eval_df.to_dict(orient="records")]
     eval_start_time = int(time.time() * 1000)
@@ -680,11 +697,15 @@ def run(
     experiment_id = mlflow.get_run(run_id).info.experiment_id
 
     single_turn_scorers, multi_turn_scorers = classify_scorers(scorers)
-    session_groups = group_traces_by_session(eval_items) if multi_turn_scorers else {}
+    session_buckets = (
+        group_sessions_by_scorer_level(eval_items, multi_turn_scorers, experiment_id)
+        if multi_turn_scorers
+        else []
+    )
     # Every eval item goes through the score pool (even with no single-turn
     # scorers, _run_score still logs expectations and tags), so each item
     # contributes one progress update.
-    total_tasks = len(eval_items) + len(session_groups)
+    total_tasks = len(eval_items) + sum(len(groups) for groups, _ in session_buckets)
 
     progress_bar = (
         tqdm(
@@ -698,7 +719,7 @@ def run(
     )
 
     eval_results = [None] * len(eval_items)
-    multi_turn_eval_results: dict[str, EvalResult] = {}
+    multi_turn_eval_results: dict[str, list[EvalResult]] = {}
     scorer_stats: dict[str, ScorerStat] = {}
     predict_times: list[float] = []
     score_times: list[float] = []
@@ -709,8 +730,7 @@ def run(
             eval_results=eval_results,
             predict_fn=predict_fn,
             single_turn_scorers=single_turn_scorers,
-            multi_turn_scorers=multi_turn_scorers,
-            session_groups=session_groups,
+            session_buckets=session_buckets,
             run_id=run_id,
             progress_bar=progress_bar,
             multi_turn_eval_results=multi_turn_eval_results,
@@ -735,8 +755,9 @@ def run(
         if result.eval_item.trace is None:
             continue
         trace_id = result.eval_item.trace.info.trace_id
-        if trace_id in multi_turn_eval_results:
-            result.assessments.extend(multi_turn_eval_results[trace_id].assessments)
+        for mt_result in multi_turn_eval_results.get(trace_id, []):
+            result.assessments.extend(mt_result.assessments)
+            result.scorer_names_by_feedback.update(mt_result.scorer_names_by_feedback)
 
     # Link traces to the run if the backend support it
     batch_link_traces_to_run(run_id=run_id, eval_results=eval_results)
@@ -756,18 +777,48 @@ def run(
     # Aggregate scorer stats from multi-turn results.
     # Use EvalResult.scorer_stats so that we count one invocation per scorer call/session
     # rather than one per emitted feedback assessment.
-    for mt_result in multi_turn_eval_results.values():
-        _merge_scorer_stats_dicts(scorer_stats, mt_result.scorer_stats)
+    for mt_results in multi_turn_eval_results.values():
+        for mt_result in mt_results:
+            _merge_scorer_stats_dicts(scorer_stats, mt_result.scorer_stats)
 
     # Check for scorer failures and log a summary warning
     _log_scorer_failure_summary(scorer_stats)
 
     # Aggregate metrics and log to MLflow run
-    aggregated_metrics = compute_aggregated_metrics(eval_results, scorers=scorers)
-    mlflow.log_metrics(aggregated_metrics)
+    aggregated_metrics = compute_aggregated_metrics(
+        eval_results,
+        scorers=scorers,
+        extra_aggregations=extra_aggregations,
+        scorer_stats=scorer_stats,
+    )
+    if predict_error_count := sum(
+        result is not None and result.eval_item.predict_failed for result in eval_results
+    ):
+        aggregated_metrics[PREDICT_ERROR_COUNT_METRIC] = predict_error_count
+    if assessment_logging_error_count := sum(
+        result is not None and result.eval_item.assessment_logging_failed for result in eval_results
+    ):
+        aggregated_metrics[ASSESSMENT_LOGGING_ERROR_COUNT_METRIC] = assessment_logging_error_count
+        _logger.warning(
+            f"Assessments were not logged to MLflow for {assessment_logging_error_count} of "
+            f"{len(eval_items)} rows. The run metrics still include their scores, but "
+            "result.passed does not check them. See the warnings above for each row's error."
+        )
+    mlflow.log_metrics(aggregated_metrics, dataset=dataset)
 
     try:
-        emit_metric_usage_event(scorers, len(eval_items), len(session_groups), aggregated_metrics)
+        num_session_groups = sum(len(groups) for groups, _ in session_buckets)
+        session_count_by_scorer = {
+            id(scorer): len(groups) for groups, bucket in session_buckets for scorer in bucket
+        }
+        emit_metric_usage_event(
+            scorers,
+            len(eval_items),
+            num_session_groups,
+            aggregated_metrics,
+            session_count_by_scorer=session_count_by_scorer,
+            scored_trace_count=len(eval_items) - predict_error_count,
+        )
     except Exception as e:
         _logger.debug(f"Failed to emit metric usage event: {e}", exc_info=True)
 
@@ -785,8 +836,23 @@ def run(
         if result.eval_item.trace is not None
     }
 
+    # If any predict_fn row produced no tagged eval trace, skip deleting untagged
+    # run traces so the failure is missing assessments rather than deleted traces.
+    missed_eval_trace = any(
+        result is not None
+        and result.eval_item.trace is None
+        and result.eval_item.error_message is None
+        for result in eval_results
+    )
+
     # Clean up noisy traces generated during evaluation
-    clean_up_extra_traces(traces, eval_start_time, experiment_id, input_trace_ids)
+    clean_up_extra_traces(
+        traces,
+        eval_start_time,
+        experiment_id,
+        input_trace_ids,
+        keep_untagged_run_traces=missed_eval_trace,
+    )
 
     # Carry each scorer's pass_if predicate so EvaluationResult.passed can decide
     # pass/fail for non-yes/no values. In-process only; not persisted.
@@ -796,11 +862,33 @@ def run(
         if getattr(scorer, "pass_if", None) is not None
     }
 
+    # result_df also carries dataset expectations and feedback logged on the traces outside
+    # this run, so tell EvaluationResult.passed which columns of each row are this run's scorer
+    # verdicts. eval_results already includes the session-level feedback attached above.
+    # A scorer can name its feedback differently from itself (e.g. Feedback(name=...)), and
+    # result_df columns use the feedback name, so also record which scorer produced each
+    # feedback on each row to look up the right pass_if.
+    scorer_feedback_names_by_trace: dict[str, set[str]] = {}
+    scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = {}
+    for result in eval_results:
+        if result is None or result.eval_item.trace is None:
+            continue
+        trace_id = result.eval_item.trace.info.trace_id
+        scorer_feedback_names_by_trace.setdefault(trace_id, set()).update(
+            assessment.name for assessment in result.assessments if isinstance(assessment, Feedback)
+        )
+        scorer_names_by_feedback_by_trace.setdefault(trace_id, {}).update(
+            result.scorer_names_by_feedback
+        )
+
     return EvaluationResult(
         run_id=run_id,
         result_df=construct_eval_result_df(run_id, traces, eval_results),
         metrics=aggregated_metrics,
         pass_criteria=pass_criteria,
+        quality_criteria=quality_criteria or [],
+        scorer_feedback_names_by_trace=scorer_feedback_names_by_trace,
+        scorer_names_by_feedback_by_trace=scorer_names_by_feedback_by_trace,
     )
 
 
@@ -831,11 +919,37 @@ def _run_predict(
                     max_retries,
                 )
             except Exception as e:
+                eval_item.predict_failed = True
                 eval_item.error_message = (
                     f"Failed to invoke the predict_fn with {eval_item.inputs}: {e}"
                 )
 
-        eval_item.trace = mlflow.get_trace(eval_request_id, silent=True)
+        # A trace from the dataset row must not stand in for predict_fn's missing trace.
+        eval_item.trace = None
+        # The exporter records this mapping only for traces tagged with the eval request ID, so
+        # a mapped trace that cannot be read back is a store failure, not a missing tag.
+        if trace_id := _EVAL_REQUEST_ID_TO_TRACE_ID.get(eval_request_id):
+            try:
+                eval_item.trace = TracingClient().get_trace(trace_id)
+            except MlflowException as e:
+                read_error = (
+                    f"Failed to read the trace from the tracking store (trace_id={trace_id}): {e}"
+                )
+                if eval_item.error_message is None:
+                    eval_item.error_message = read_error
+                else:
+                    # predict_fn's error takes precedence for the row, so log the read error
+                    # separately to keep the store failure visible.
+                    _logger.warning(read_error)
+        elif eval_item.error_message is None:
+            _logger.warning(
+                "Failed to log trace and assessments to MLflow: no trace tagged with "
+                "%s was found for this item (inputs=%s). A common cause is predict_fn "
+                "starting the agent on another thread; submit that work with "
+                "contextvars.copy_context().run.",
+                TraceTagKey.EVAL_REQUEST_ID,
+                eval_item.inputs,
+            )
     elif eval_item.trace is not None:
         if _should_clone_trace(eval_item.trace, run_id, experiment_id):
             try:
@@ -875,10 +989,13 @@ def _run_score(
         ctx = context.get_context()
         ctx.set_mlflow_run_id(run_id)
 
+    # A row whose predict_fn raised has no output to judge, so its scorers are skipped. The row
+    # still logs its expectations and tags, and is counted in the predict_error_count metric.
+    scorers_to_run = [] if eval_item.predict_failed else scorers
     with eval_retry_context():
         eval_result = _compute_eval_scores(
             eval_item=eval_item,
-            scorers=scorers,
+            scorers=scorers_to_run,
             rate_limiter=scorer_rate_limiter,
             max_retries=max_retries,
         )
@@ -886,6 +1003,16 @@ def _run_score(
 
     tags = eval_item.tags if not is_none_or_nan(eval_item.tags) else {}
     validate_tags(tags)
+
+    if eval_item.trace is None:
+        # No trace to attach tags/assessments to (e.g. predict_fn raised before producing one).
+        # Surface the underlying error instead of failing on the missing trace.
+        _record_assessment_logging_failure(eval_result)
+        _logger.warning(
+            "Skipping logging tags and assessments to MLflow because no trace is available"
+            + (f": {eval_item.error_message}" if eval_item.error_message else ".")
+        )
+        return eval_result
 
     for key in tags.keys() - IMMUTABLE_TAGS:
         try:
@@ -900,9 +1027,17 @@ def _run_score(
             assessments=eval_result.assessments,
         )
     except Exception as e:
+        _record_assessment_logging_failure(eval_result)
         _logger.warning(f"Failed to log trace and assessments to MLflow: {e}")
 
     return eval_result
+
+
+def _record_assessment_logging_failure(eval_result: EvalResult) -> None:
+    # Only scores count. Expectations alone don't affect the run metrics, and rows where
+    # predict_fn raised log only expectations and are already counted in predict_error_count.
+    if any(isinstance(assessment, Feedback) for assessment in eval_result.assessments):
+        eval_result.eval_item.assessment_logging_failed = True
 
 
 def _invoke_scorer(scorer_func: Callable[..., Any], eval_item: EvalItem):
@@ -935,9 +1070,10 @@ def _compute_eval_scores(
                     scorer_func
                 )
 
-            value = call_with_retry(
-                lambda: _invoke_scorer(scorer_func, eval_item), rate_limiter, max_retries
-            )
+            with scorer_rate_limit_context(scorer, rate_limiter) as invocation_limiter:
+                value = call_with_retry(
+                    lambda: _invoke_scorer(scorer_func, eval_item), invocation_limiter, max_retries
+                )
             feedbacks = standardize_scorer_value(scorer.name, value)
 
         except Exception as e:
@@ -952,6 +1088,8 @@ def _compute_eval_scores(
                     ),
                 )
             ]
+
+        add_scorer_metadata(scorer, feedbacks)
 
         # Record the trace ID for the scorer function call.
         if should_trace and (trace_id := mlflow.get_last_active_trace_id(thread_local=True)):
@@ -994,6 +1132,7 @@ def _compute_eval_scores(
             raise
 
     # Track scorer stats and collect assessments
+    scorer_names_by_feedback: dict[str, str] = {}
     scorer_stats: dict[str, ScorerStat] = {}
     assessments = []
     for scorer, feedbacks in results:
@@ -1002,8 +1141,15 @@ def _compute_eval_scores(
             scorer_stats[scorer_name] = ScorerStat()
         failed = len(feedbacks) == 1 and feedbacks[0].error is not None
         scorer_stats[scorer_name].record_invocation(failed=failed)
+        for feedback in feedbacks:
+            scorer_names_by_feedback[feedback.name] = scorer_name
         assessments.extend(feedbacks)
-    return EvalResult(eval_item=eval_item, assessments=assessments, scorer_stats=scorer_stats)
+    return EvalResult(
+        eval_item=eval_item,
+        assessments=assessments,
+        scorer_stats=scorer_stats,
+        scorer_names_by_feedback=scorer_names_by_feedback,
+    )
 
 
 def _get_new_expectations(eval_item: EvalItem) -> list[Expectation]:
@@ -1023,9 +1169,13 @@ def _log_assessments(
     run_id: str | None,
     trace: Trace,
     assessments: list[Assessment],
+    client: TracingClient | None = None,
 ) -> None:
     """
     Log assessments to a trace.
+
+    Uses ``client`` when given (for example one bound to a specific tracking store), otherwise the
+    active tracking URI.
     """
     for assessment in assessments:
         # Ensure that if we created a new trace, that the updated trace_id is reflected in
@@ -1043,7 +1193,10 @@ def _log_assessments(
         else:
             _logger.debug(f"No root span found for trace {trace.info.trace_id}")
 
-        mlflow.log_assessment(trace_id=assessment.trace_id, assessment=assessment)
+        if client is None:
+            mlflow.log_assessment(trace_id=assessment.trace_id, assessment=assessment)
+        else:
+            client.log_assessment(assessment.trace_id, assessment)
 
 
 def _refresh_eval_result_traces(eval_results: list[EvalResult]) -> None:

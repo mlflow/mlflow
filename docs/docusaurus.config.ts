@@ -49,14 +49,12 @@ const config: Config = {
     locales: ['en'],
   },
 
-  // NB: docusaurus does not automatically prepend the
-  // baseURL to relative paths in script srcs. please
-  // make sure to append this yourself.
   scripts: [
     {
-      // runllm
-      src: baseUrl + 'js/runllm.js',
-      defer: true,
+      // Hook for the Ask MLflow docs assistant, shared by every docs version.
+      // It's served from mlflow.org (mlflow/mlflow-website) and is empty until the assistant launches.
+      src: 'https://mlflow.org/ask-mlflow.js',
+      async: true,
     },
   ],
 
@@ -371,6 +369,10 @@ const config: Config = {
           {
             to: '/self-hosting/webhooks',
             from: ['/ml/webhooks'],
+          },
+          {
+            to: '/self-hosting/job-containers',
+            from: ['/genai/eval-monitor/scorers/custom/job-containers'],
           },
           // Redirect to the new self-hosting guide
           {

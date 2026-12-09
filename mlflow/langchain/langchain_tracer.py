@@ -1,7 +1,7 @@
 import ast
 import logging
 from contextvars import ContextVar
-from typing import Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 from uuid import UUID
 
 import pydantic
@@ -34,9 +34,8 @@ from mlflow.tracing.utils import (
 from mlflow.tracing.utils.token import SpanWithToken
 from mlflow.types.chat import ChatTool, FunctionToolDefinition
 from mlflow.utils.autologging_utils import ExceptionSafeAbstractClass
-from mlflow.version import IS_TRACING_SDK_ONLY
 
-if not IS_TRACING_SDK_ONLY:
+if TYPE_CHECKING:
     from mlflow.pyfunc.context import Context
 
 
@@ -303,8 +302,11 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         self._run_span_mapping = {}
         self._run_audio_format = {}
 
-    def _assign_span_name(self, serialized: dict[str, Any], default_name="unknown") -> str:
-        return serialized.get("name", serialized.get("id", [default_name])[-1])
+    def _assign_span_name(self, serialized: dict[str, Any] | None, default_name="unknown") -> str:
+        # LangGraph passes `serialized=None` for some runnables (e.g. a lambda used as a
+        # conditional edge path in async execution), and `name` may be present but `None`.
+        serialized = serialized or {}
+        return serialized.get("name") or (serialized.get("id") or [default_name])[-1]
 
     def on_chat_model_start(
         self,

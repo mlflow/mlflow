@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import copy
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -24,14 +25,42 @@ from mlflow.prompt.constants import (
 # Alias type
 PromptVersionTag = ModelVersionTag
 
+_VARIABLE_NAME = r"[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*"
+# Matches a {{variable}}, an existing {variable}, or any other single brace.
+_SINGLE_BRACE_CONVERSION_PATTERN = re.compile(
+    rf"\{{\{{\s*({_VARIABLE_NAME})\s*\}}\}}|\{{({_VARIABLE_NAME})\}}|[{{}}]"
+)
+
 
 def _is_jinja2_template(template: str | list[dict[str, Any]]) -> bool:
     """Check if template uses Jinja2 control flow syntax ({% %})."""
     if isinstance(template, str):
         return "{%" in template and "%}" in template
-    return any(
-        "{%" in msg.get("content", "") and "%}" in msg.get("content", "") for msg in template
-    )
+    return any(_is_jinja2_template(json.dumps(msg.get("content"))) for msg in template)
+
+
+def _format_content(content: Any, format_fn: Callable[[str], str]) -> Any:
+    # Content can be a string, a list of content parts (e.g. text and image_url), or None.
+    if isinstance(content, str):
+        return format_fn(content)
+    if isinstance(content, list):
+        return [_format_content(part, format_fn) for part in content]
+    if isinstance(content, dict):
+        return {key: _format_content(value, format_fn) for key, value in content.items()}
+    return content
+
+
+def _format_chat_messages(
+    messages: list[dict[str, Any]], format_fn: Callable[[str], str]
+) -> list[dict[str, Any]]:
+    formatted = []
+    for message in messages:
+        # Keep every other field (e.g. tool_calls, tool_call_id) and only format the content.
+        new_message = copy.deepcopy(message)
+        if "content" in new_message:
+            new_message["content"] = _format_content(new_message["content"], format_fn)
+        formatted.append(new_message)
+    return formatted
 
 
 class PromptModelConfig(BaseModel):
@@ -211,7 +240,7 @@ class PromptVersion(_ModelRegistryEntity):
         self._creation_time: int = creation_timestamp or 0
 
         # Initialize tags first
-        tags = tags or {}
+        tags = dict(tags or {})
 
         # Determine prompt type and set it
         if isinstance(template, list) and len(template) > 0:
@@ -247,7 +276,12 @@ class PromptVersion(_ModelRegistryEntity):
         # Store the tags dict
         self._tags: dict[str, str] = tags
 
-        template_text = template if isinstance(template, str) else json.dumps(template)
+        # Only content is formatted for chat prompts, so ignore other fields like tool_calls.
+        template_text = (
+            template
+            if isinstance(template, str)
+            else json.dumps([message.get("content") for message in template])
+        )
         self._variables = set(PROMPT_TEMPLATE_VARIABLE_PATTERN.findall(template_text))
         self._last_updated_timestamp: int | None = last_updated_timestamp
         self._description: str | None = commit_message
@@ -333,10 +367,24 @@ class PromptVersion(_ModelRegistryEntity):
             The template with variables converted from {{variable}} to {variable} format.
             For text prompts, returns a string. For chat prompts, returns a list of messages.
         """
-        t = self.template if self.is_text_prompt else json.dumps(self.template)
-        for var in self.variables:
-            t = re.sub(r"\{\{\s*" + var + r"\s*\}\}", "{" + var + "}", t)
-        return t if self.is_text_prompt else json.loads(t)
+        variables = self.variables
+
+        def convert(match: re.Match[str]) -> str:
+            if (var := match.group(1)) is not None:
+                return "{" + var + "}" if var in variables else match.group(0)
+            if match.group(2) is not None:
+                # Already a single-brace placeholder, e.g. "{name}". Keep it as is.
+                return match.group(0)
+            # A literal brace, e.g. in a JSON example. Escape it so that single-brace
+            # formatters such as LangChain's don't read it as a placeholder.
+            return match.group(0) * 2
+
+        def to_single_brace(text: str) -> str:
+            return _SINGLE_BRACE_CONVERSION_PATTERN.sub(convert, text)
+
+        if self.is_text_prompt:
+            return to_single_brace(self.template)
+        return _format_chat_messages(self.template, to_single_brace)
 
     @staticmethod
     def convert_response_format_to_dict(
@@ -363,6 +411,7 @@ class PromptVersion(_ModelRegistryEntity):
         """
         Return a list of variables in the template text.
         The value must be enclosed in double curly braces, e.g. {{variable}}.
+        For chat prompts, only variables in each message's ``content`` are reported.
         """
         return self._variables
 
@@ -456,7 +505,9 @@ class PromptVersion(_ModelRegistryEntity):
         """
         Format the template with the given keyword arguments.
         By default, it raises an error if there are missing variables. To format
-        the prompt partially, set `allow_partial=True`.
+        the prompt partially, set `allow_partial=True`. For chat prompts, only each
+        message's ``content`` is formatted; other fields such as ``tool_calls`` are
+        returned unchanged, including any placeholders they contain.
 
         Example:
 
@@ -527,13 +578,9 @@ class PromptVersion(_ModelRegistryEntity):
                 return tmpl.render(**kwargs)
             else:
                 # Jinja2 rendering for chat prompts
-                return [
-                    {
-                        "role": message["role"],
-                        "content": env.from_string(message.get("content", "")).render(**kwargs),
-                    }
-                    for message in self.template
-                ]
+                return _format_chat_messages(
+                    self.template, lambda text: env.from_string(text).render(**kwargs)
+                )
 
         # Double-brace template formatting (native MLflow format)
         if self.is_text_prompt:
@@ -541,13 +588,9 @@ class PromptVersion(_ModelRegistryEntity):
         else:
             # For chat prompts, we need to handle JSON properly
             # Instead of working with JSON strings, work with the Python objects directly
-            template = [
-                {
-                    "role": message["role"],
-                    "content": format_prompt(message.get("content"), **kwargs),
-                }
-                for message in self.template
-            ]
+            template = _format_chat_messages(
+                self.template, lambda text: format_prompt(text, **kwargs)
+            )
 
         input_keys = set(kwargs.keys())
         if missing_keys := self.variables - input_keys:

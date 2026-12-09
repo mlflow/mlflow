@@ -1,8 +1,10 @@
 import React from 'react';
 import { describe, expect, jest, test } from '@jest/globals';
 import { useForm } from 'react-hook-form';
-import { MemoryRouter } from '../../../common/utils/RoutingUtils';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from '../../../common/utils/RoutingUtils';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
+import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import { EditEndpointFormRenderer } from './EditEndpointFormRenderer';
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import type { Endpoint } from '../../types';
@@ -37,12 +39,24 @@ const endpoint: Endpoint = {
   model_mappings: [],
 };
 
-const TestHarness = ({ experimentId, initialEntry }: { experimentId: string; initialEntry: string }) => {
+const TestHarness = ({
+  experimentId,
+  initialEntry,
+  trafficSplitModels = [],
+  fallbackModels = [],
+  hasChanges = false,
+}: {
+  experimentId: string;
+  initialEntry: string;
+  trafficSplitModels?: EditEndpointFormData['trafficSplitModels'];
+  fallbackModels?: EditEndpointFormData['fallbackModels'];
+  hasChanges?: boolean;
+}) => {
   const form = useForm<EditEndpointFormData>({
     defaultValues: {
       name: endpoint.name,
-      trafficSplitModels: [],
-      fallbackModels: [],
+      trafficSplitModels,
+      fallbackModels,
       usageTracking: Boolean(experimentId),
       experimentId,
     },
@@ -50,6 +64,7 @@ const TestHarness = ({ experimentId, initialEntry }: { experimentId: string; ini
 
   return (
     <MemoryRouter initialEntries={[initialEntry]}>
+      <CurrentLocation />
       <EditEndpointFormRenderer
         form={form}
         isLoadingEndpoint={false}
@@ -60,7 +75,7 @@ const TestHarness = ({ experimentId, initialEntry }: { experimentId: string; ini
         endpoint={endpoint}
         existingEndpoints={[endpoint]}
         isFormComplete
-        hasChanges={false}
+        hasChanges={hasChanges}
         onSubmit={jest.fn(async () => {})}
         onCancel={jest.fn()}
         onNameUpdate={jest.fn(async () => {})}
@@ -70,7 +85,37 @@ const TestHarness = ({ experimentId, initialEntry }: { experimentId: string; ini
   );
 };
 
+const CurrentLocation = () => {
+  const location = useLocation();
+  return <div data-testid="current-location">{`${location.pathname}${location.search}`}</div>;
+};
+
 describe('EditEndpointFormRenderer', () => {
+  test('prevents saving a TypeSafe endpoint with a chat model fallback', () => {
+    const model = {
+      modelDefinitionName: 'jev',
+      provider: 'typesafe',
+      modelName: 'jev-latest',
+      secretMode: 'existing' as const,
+      existingSecretId: 'secret-1',
+      newSecret: { name: '', authMode: '', secretFields: {}, configFields: {} },
+    };
+    renderWithDesignSystem(
+      <TestHarness
+        experimentId=""
+        initialEntry="/?tab=overview"
+        trafficSplitModels={[{ ...model, weight: 100 }]}
+        fallbackModels={[{ ...model, provider: 'openai', modelName: 'gpt-4o', fallbackOrder: 1 }]}
+        hasChanges
+      />,
+    );
+
+    expect(
+      screen.getByText('TypeSafe endpoints require all primary and fallback models to use TypeSafe.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
   test('disables Guardrails tab when experiment id is missing', () => {
     renderWithDesignSystem(<TestHarness experimentId="" initialEntry="/?tab=overview" />);
     expect(screen.getByRole('tab', { name: 'Guardrails' })).toBeDisabled();
@@ -79,5 +124,43 @@ describe('EditEndpointFormRenderer', () => {
   test('keeps Guardrails tab enabled when requested directly in URL', () => {
     renderWithDesignSystem(<TestHarness experimentId="" initialEntry="/?tab=guardrails" />);
     expect(screen.getByRole('tab', { name: 'Guardrails' })).not.toBeDisabled();
+  });
+
+  test('Try in Playground opens the experiment playground with the endpoint preselected', async () => {
+    renderWithDesignSystem(<TestHarness experimentId="exp-1" initialEntry="/?tab=overview" />);
+    expect(screen.queryByRole('link', { name: 'Try in Playground' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try in Playground' }));
+
+    expect(screen.getByTestId('current-location')).toHaveTextContent(
+      '/experiments/exp-1/playground?endpoint=test-endpoint',
+    );
+  });
+
+  test('Try in Playground keeps the active workspace', async () => {
+    setActiveWorkspace('team-a');
+    try {
+      renderWithDesignSystem(<TestHarness experimentId="exp-1" initialEntry="/?tab=overview" />);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Try in Playground' }));
+
+      const [pathname, search] = (screen.getByTestId('current-location').textContent ?? '').split('?');
+      expect(pathname).toBe('/experiments/exp-1/playground');
+      const params = new URLSearchParams(search);
+      expect(params.get('endpoint')).toBe('test-endpoint');
+      expect(params.get('workspace')).toBe('team-a');
+    } finally {
+      setActiveWorkspace(null);
+    }
+  });
+
+  test('disables Try in Playground when the endpoint has no experiment', async () => {
+    renderWithDesignSystem(<TestHarness experimentId="" initialEntry="/?tab=overview" />);
+    const button = screen.getByRole('button', { name: 'Try in Playground' });
+    expect(button).toBeDisabled();
+
+    await userEvent.click(button);
+
+    expect(screen.getByTestId('current-location')).toHaveTextContent('/?tab=overview');
   });
 });

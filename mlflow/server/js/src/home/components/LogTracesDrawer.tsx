@@ -22,6 +22,7 @@ import OpenAiLogoDark from '../../common/static/logos/openai-dark.svg';
 import LangChainLogo from '../../common/static/logos/langchain.svg';
 import LangChainLogoDark from '../../common/static/logos/langchain-dark.png';
 import LangGraphLogo from '../../common/static/logos/langgraph.svg';
+import LangGraphLogoDark from '../../common/static/logos/langgraph-dark.svg';
 import AnthropicLogo from '../../common/static/logos/anthropic.svg';
 import AnthropicLogoDark from '../../common/static/logos/anthropic-dark.png';
 import DspyLogo from '../../common/static/logos/dspy.png';
@@ -59,6 +60,7 @@ const frameworks: FrameworkDefinition[] = [
     id: 'langgraph',
     message: 'LangGraph',
     logo: LangGraphLogo,
+    selectedLogo: LangGraphLogoDark,
   },
   {
     id: 'dspy',
@@ -147,10 +149,10 @@ export const LogTracesDrawer = () => {
           >
             <span
               css={{
-                borderRadius: theme.borders.borderRadiusSm,
+                borderRadius: theme.borders.borderRadiusMd,
                 background: theme.colors.actionDefaultBackgroundHover,
                 padding: theme.spacing.xs,
-                color: theme.colors.blue500,
+                color: theme.colors.actionLinkDefault,
                 height: 'min-content',
                 display: 'flex',
                 alignItems: 'center',
@@ -192,7 +194,8 @@ export const LogTracesDrawer = () => {
           >
             {frameworks.map((framework) => {
               const isSelected = framework.id === selectedFramework;
-              const logoSrc = isSelected && framework.selectedLogo ? framework.selectedLogo : framework.logo;
+              const useLightLogo = isSelected || theme.isDarkMode;
+              const logoSrc = useLightLogo && framework.selectedLogo ? framework.selectedLogo : framework.logo;
               return (
                 <button
                   key={framework.id}
@@ -220,7 +223,7 @@ export const LogTracesDrawer = () => {
                         : theme.colors.actionDefaultBackgroundHover,
                     },
                     '&:focus-visible': {
-                      outline: `2px solid ${theme.colors.actionPrimaryBackgroundHover}`,
+                      outline: `2px solid ${theme.colors.actionDefaultBorderFocus}`,
                       outlineOffset: 2,
                     },
                   }}
@@ -263,7 +266,7 @@ export const LogTracesDrawer = () => {
               borderRadius: theme.borders.borderRadiusLg,
               padding: theme.spacing.lg,
               backgroundColor: theme.colors.backgroundPrimary,
-              boxShadow: theme.shadows.xs,
+              boxShadow: '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
             }}
           >
             <section

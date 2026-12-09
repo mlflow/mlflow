@@ -11,11 +11,9 @@ class TraceMetadataKey:
     SIZE_STATS = "mlflow.trace.sizeStats"
     # Aggregated token usage information in a single trace, stored as a dumped JSON string.
     TOKEN_USAGE = "mlflow.trace.tokenUsage"
-    # Set by start_trace() when it writes the authoritative (DFS-dedup) TOKEN_USAGE / COST
-    # so that concurrent log_spans() calls do not accumulate on top of them.
-    # Set by start_trace() after writing authoritative trace-level values (TOKEN_USAGE,
-    # COST, session ID, request_time, execution_duration) so that concurrent log_spans()
-    # calls do not overwrite them.
+    # Set by start_trace() after writing authoritative trace-level values (session ID,
+    # request_time, execution_duration) so that concurrent log_spans() calls do not overwrite
+    # them. log_spans() still recomputes TOKEN_USAGE and COST from the stored spans.
     TRACE_INFO_FINALIZED = "mlflow.trace.infoFinalized"
     # Aggregated cost information in a single trace, stored as a dumped JSON string (USD).
     COST = "mlflow.trace.cost"
@@ -32,6 +30,9 @@ class TraceMetadataKey:
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
     GATEWAY_REQUEST_TYPE = "mlflow.gateway.requestType"
     GATEWAY_CALLER = "mlflow.gateway.caller"
+    # "true" on traces of endpoints with `exclude_content` enabled: request/response content
+    # was removed from every span before export.
+    GATEWAY_EXCLUDE_CONTENT = "mlflow.gateway.excludeContent"
     # Store the user ID/name from authentication
     AUTH_USER_ID = "mlflow.auth.userId"
     AUTH_USERNAME = "mlflow.auth.username"
@@ -61,6 +62,10 @@ class TokenUsageKey:
     TOTAL_TOKENS = "total_tokens"
     CACHE_READ_INPUT_TOKENS = "cache_read_input_tokens"
     CACHE_CREATION_INPUT_TOKENS = "cache_creation_input_tokens"
+    # Subset of CACHE_CREATION_INPUT_TOKENS written with the extended 1-hour cache TTL
+    # (Anthropic's usage.cache_creation.ephemeral_1h_input_tokens). Tracked separately so
+    # cost can price these tokens at the model's 1-hour cache-creation rate.
+    CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR = "cache_creation_input_tokens_above_1hr"
 
     @classmethod
     def all_keys(cls):
@@ -70,11 +75,16 @@ class TokenUsageKey:
             cls.TOTAL_TOKENS,
             cls.CACHE_READ_INPUT_TOKENS,
             cls.CACHE_CREATION_INPUT_TOKENS,
+            cls.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR,
         ]
 
     @classmethod
     def cache_keys(cls):
-        return [cls.CACHE_READ_INPUT_TOKENS, cls.CACHE_CREATION_INPUT_TOKENS]
+        return [
+            cls.CACHE_READ_INPUT_TOKENS,
+            cls.CACHE_CREATION_INPUT_TOKENS,
+            cls.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR,
+        ]
 
 
 class CostKey:
@@ -105,11 +115,14 @@ class SpanAttributeKey:
     # means the span was not classified.
     LOG_LEVEL = "mlflow.spanLogLevel"
     FUNCTION_NAME = "mlflow.spanFunctionName"
+    DESCRIPTION = "mlflow.spanDescription"
     START_TIME_NS = "mlflow.spanStartTimeNs"
     CHAT_TOOLS = "mlflow.chat.tools"
     # This attribute is used to store token usage information from LLM responses.
     # Stored in {"input_tokens": int, "output_tokens": int, "total_tokens": int,
-    #   "cache_read_input_tokens"?: int, "cache_creation_input_tokens"?: int} format.
+    #   "cache_read_input_tokens"?: int, "cache_creation_input_tokens"?: int,
+    #   "cache_creation_input_tokens_above_1hr"?: int} format. The last is a subset of
+    #   cache_creation_input_tokens written with the 1-hour cache TTL (used for cost pricing).
     CHAT_USAGE = "mlflow.chat.tokenUsage"
     # This attribute stores cost information calculated from token usage and model pricing.
     # Stored in {"input_cost": float, "output_cost": float, "total_cost": float} format (USD).
@@ -117,6 +130,8 @@ class SpanAttributeKey:
     # This attribute stores the model name extracted from span inputs/attributes.
     MODEL = "mlflow.llm.model"
     MODEL_PROVIDER = "mlflow.llm.provider"
+    # Endpoint location used for model pricing, not the application's deployment region.
+    MODEL_REGION = "mlflow.llm.region"
     # This attribute indicates which flavor/format generated the LLM span. This is
     # used by downstream (e.g., UI) to determine the message format for parsing.
     MESSAGE_FORMAT = "mlflow.message.format"
@@ -165,6 +180,13 @@ class AssessmentMetadataKey:
     JUDGE_OUTPUT_TOKENS = "mlflow.assessment.judgeOutputTokens"
     # When the scorer generates a trace for assessment scoring, log the trace ID here.
     SCORER_TRACE_ID = "mlflow.assessment.scorerTraceId"
+    # The registered scorer name and version that generated the assessment.
+    SCORER_NAME = "mlflow.assessment.scorerName"
+    SCORER_VERSION = "mlflow.assessment.scorerVersion"
+    SCORER_RESOURCE_NAME = "mlflow.assessment.scorerResourceName"
+    SCORER_RESOURCE_NAME_TYPE = "mlflow.assessment.scorerResourceNameType"
+    # Digest of the definition of the scorer that generated the assessment, registered or not.
+    SCORER_DIGEST = "mlflow.assessment.scorerDigest"
     # When the assessment is generated by online scoring, log the session ID here.
     ONLINE_SCORING_SESSION_ID = "mlflow.assessment.onlineScoringSessionId"
 
@@ -250,6 +272,9 @@ class TraceMetricDimensionKey:
 
     TRACE_NAME = "trace_name"
     TRACE_STATUS = "trace_status"
+    # Who made an AI Gateway request, from the trace's ``mlflow.gateway.caller`` metadata.
+    # Traces without it (non-gateway traces) are left out of the results.
+    GATEWAY_CALLER = "gateway_caller"
 
 
 class SpanMetricKey:
@@ -278,6 +303,8 @@ class SpanMetricDimensionKey:
     SPAN_STATUS = "span_status"
     SPAN_MODEL_NAME = "span_model_name"
     SPAN_MODEL_PROVIDER = "span_model_provider"
+    # The caller of the AI Gateway request the span belongs to (a trace-level value).
+    GATEWAY_CALLER = TraceMetricDimensionKey.GATEWAY_CALLER
 
 
 class AssessmentMetricKey:
@@ -392,5 +419,7 @@ class GenAiSemconvKey:
     REQUEST_STOP_SEQUENCES = "gen_ai.request.stop_sequences"
     RESPONSE_FINISH_REASONS = "gen_ai.response.finish_reasons"
     TOOL_DEFINITIONS = "gen_ai.tool.definitions"
+    TOOL_NAME = "gen_ai.tool.name"
     TOOL_CALL_ARGUMENTS = "gen_ai.tool.call.arguments"
     TOOL_CALL_RESULT = "gen_ai.tool.call.result"
+    AGENT_NAME = "gen_ai.agent.name"

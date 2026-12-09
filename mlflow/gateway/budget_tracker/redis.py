@@ -25,7 +25,11 @@ from mlflow.gateway.budget_tracker import (
     BudgetWindow,
     _compute_window_end,
     _compute_window_start,
+    _current_window,
     _policy_applies,
+    _trackable_policies,
+    _window_as_of,
+    is_trackable_duration,
 )
 
 _logger = logging.getLogger(__name__)
@@ -33,8 +37,10 @@ _logger = logging.getLogger(__name__)
 # Redis key prefix for all budget tracker keys
 _KEY_PREFIX = "mlflow:budget:"
 
-# Lua script: atomically initialize or roll a window only if the stored
-# window_start differs (or the key doesn't exist).
+# Lua script: atomically initialize or roll a window only if the stored window
+# no longer describes the same budget period (or the key doesn't exist).
+# The duration is stored with the bounds so that a duration edit rolls the
+# window even when the new bounds happen to start at the same instant.
 # Returns {created, cumulative_spend, exceeded} so callers don't need a
 # separate round-trip to read back the state.
 _ENSURE_WINDOW_LUA = """
@@ -42,9 +48,13 @@ local wkey = KEYS[1]
 local new_start = ARGV[1]
 local new_end = ARGV[2]
 local ttl = tonumber(ARGV[3])
+local duration_unit = ARGV[4]
+local duration_value = ARGV[5]
 
-local current_start = redis.call('HGET', wkey, 'window_start')
-if current_start == new_start then
+local current = redis.call('HMGET', wkey, 'window_start', 'duration_unit', 'duration_value')
+if current[1] == new_start
+    and current[2] == duration_unit
+    and current[3] == duration_value then
     local spend = redis.call('HGET', wkey, 'cumulative_spend') or '0.0'
     local exceeded = redis.call('HGET', wkey, 'exceeded') or '0'
     return {0, spend, exceeded}
@@ -53,6 +63,8 @@ end
 redis.call('HSET', wkey,
     'window_start', new_start,
     'window_end', new_end,
+    'duration_unit', duration_unit,
+    'duration_value', duration_value,
     'cumulative_spend', '0.0',
     'exceeded', '0')
 
@@ -86,6 +98,76 @@ return {tostring(new_spend), 0}
 """
 
 
+def _window_duration_matches(stored: dict[str, str], policy: GatewayBudgetPolicy) -> bool:
+    """Whether a stored window's bounds were computed from this policy's duration.
+
+    Window bounds come from the duration, so a window written by a process that has
+    not picked up a duration edit yet describes a different budget period than the
+    one this policy defines.
+    """
+    stored_duration = (stored.get("duration_unit"), stored.get("duration_value"))
+    return stored_duration == (policy.duration.unit.value, str(policy.duration.value))
+
+
+# Lua script: seed a window's spend from trace history and set the exceeded flag,
+# reporting whether this call was the one that flipped it. Mirrors _RECORD_COST_LUA
+# so that a crossing first observed through backfill is reported exactly once, even
+# when several gateway processes refresh at the same time.
+#
+# Takes max(stored, seeded) like InMemoryBudgetTracker.backfill_spend: this hash is
+# the shared counter record_cost bumps with HINCRBYFLOAT, and the trace history the
+# seed comes from lags behind it. Writing the seed unconditionally would regress the
+# counter, which un-sets exceeded, lets the same window alert twice as live spend
+# re-crosses the limit, and drops a REJECT policy below its limit until it does.
+#
+# The caller can pass the start and duration of the window the seed was calculated for
+# (ARGV[3..5]). If the stored window no longer has them, another process rolled it to a
+# new period or duration since, and the seed belongs to a window that is gone.
+#
+# Returns {flipped, cumulative_spend, window_start, window_end} so the caller can
+# build the window from this same atomic read rather than a second round-trip that
+# could observe a rolled window.
+_BACKFILL_SPEND_LUA = """
+local wkey = KEYS[1]
+local spend = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+
+if redis.call('EXISTS', wkey) == 0 then
+    return {0, '0', '', ''}
+end
+
+if ARGV[3] then
+    local current = redis.call('HMGET', wkey, 'window_start', 'duration_unit', 'duration_value')
+    if current[1] ~= ARGV[3] or current[2] ~= ARGV[4] or current[3] ~= ARGV[5] then
+        return {0, '0', '', ''}
+    end
+end
+
+local was_exceeded = redis.call('HGET', wkey, 'exceeded')
+local current = tonumber(redis.call('HGET', wkey, 'cumulative_spend') or '0')
+local new_spend = math.max(current, spend)
+
+local exceeded = '0'
+if new_spend >= limit then
+    exceeded = '1'
+end
+
+redis.call('HSET', wkey, 'cumulative_spend', tostring(new_spend), 'exceeded', exceeded)
+
+local flipped = 0
+if exceeded == '1' and was_exceeded ~= '1' then
+    flipped = 1
+end
+
+return {
+    flipped,
+    tostring(new_spend),
+    redis.call('HGET', wkey, 'window_start'),
+    redis.call('HGET', wkey, 'window_end'),
+}
+"""
+
+
 def _window_key(policy_id: str) -> str:
     return f"{_KEY_PREFIX}window:{policy_id}"
 
@@ -112,6 +194,14 @@ def _serialize_policy(policy: GatewayBudgetPolicy) -> str:
         "created_at": policy.created_at,
         "last_updated_at": policy.last_updated_at,
     })
+
+
+@dataclass(frozen=True)
+class _CachedPolicy:
+    """A deserialized policy and the stored form it was read from."""
+
+    data: str
+    policy: GatewayBudgetPolicy
 
 
 def _deserialize_policy(data: str) -> GatewayBudgetPolicy:
@@ -144,9 +234,9 @@ class RedisBudgetTracker(BudgetTracker):
 
     _redis_url: str = "redis://localhost:6379/0"
     _client: redis.Redis | None = field(default=None, repr=False)
-    # In-process cache of deserialized policies, populated by refresh_policies
-    # to avoid repeated Redis round-trips and JSON deserialization in record_cost.
-    _policy_cache: dict[str, GatewayBudgetPolicy] = field(default_factory=dict, repr=False)
+    # In-process cache of deserialized policies, populated by refresh_policies, so that
+    # record_cost and should_reject_request only deserialize a policy that changed.
+    _policy_cache: dict[str, _CachedPolicy] = field(default_factory=dict, repr=False)
 
     def __post_init__(self):
         if self._client is None:
@@ -184,6 +274,8 @@ class RedisBudgetTracker(BudgetTracker):
             window_start.isoformat(),
             window_end.isoformat(),
             ttl_seconds,
+            policy.duration.unit.value,
+            str(policy.duration.value),
         )
 
         created = int(result[0])
@@ -201,6 +293,8 @@ class RedisBudgetTracker(BudgetTracker):
 
     def refresh_policies(self, policies: list[GatewayBudgetPolicy]) -> list[BudgetWindow]:
         now = datetime.now(timezone.utc)
+        # Dropped policies are also removed from Redis below, so no process computes their windows.
+        policies = _trackable_policies(policies, now)
         fresh_windows: list[BudgetWindow] = []
 
         new_policy_ids = {p.budget_policy_id for p in policies}
@@ -217,19 +311,17 @@ class RedisBudgetTracker(BudgetTracker):
             pipe.execute()
 
         # Write new/updated policy data and update the policy set
+        cached = {p.budget_policy_id: _CachedPolicy(_serialize_policy(p), p) for p in policies}
         pipe = self._client.pipeline()
-        for policy in policies:
-            pipe.hset(
-                _policy_key(policy.budget_policy_id),
-                mapping={"data": _serialize_policy(policy)},
-            )
+        for pid, entry in cached.items():
+            pipe.hset(_policy_key(pid), mapping={"data": entry.data})
         pipe.execute()
 
         if new_policy_ids:
             self._client.sadd(_policy_set_key(), *new_policy_ids)
 
         # Update in-process policy cache
-        self._policy_cache = {p.budget_policy_id: p for p in policies}
+        self._policy_cache = cached
 
         for policy in policies:
             window, created = self._ensure_window(policy, now)
@@ -239,25 +331,56 @@ class RedisBudgetTracker(BudgetTracker):
         self.mark_refreshed()
         return fresh_windows
 
+    def _tracked_policies(self, now: datetime) -> list[GatewayBudgetPolicy]:
+        """The policies to record and enforce against, as currently stored in Redis.
+
+        Another process's refresh can store a version of a policy that this process has not
+        refreshed into its cache yet: a duration edit, or (from a process without the
+        trackability check, e.g. one not yet upgraded) a duration whose windows can't be
+        computed. Acting on the cached version would recreate and enforce a window for a
+        duration the policy no longer has, so the cache only saves deserializing a policy
+        whose stored form is unchanged.
+        """
+        policy_ids = sorted(self._client.smembers(_policy_set_key()))
+        pipe = self._client.pipeline()
+        for pid in policy_ids:
+            pipe.hget(_policy_key(pid), "data")
+
+        policies = []
+        for pid, data in zip(policy_ids, pipe.execute()):
+            if data is None:
+                continue
+            cached = self._policy_cache.get(pid)
+            if cached is not None and cached.data == data:
+                policy = cached.policy
+            else:
+                stored = _deserialize_policy(data)
+                # A refresh that read the database before this process's own last refresh
+                # can still land after it, so keep whichever version is newer.
+                if cached is not None and cached.policy.last_updated_at > stored.last_updated_at:
+                    policy = cached.policy
+                else:
+                    policy = stored
+                    self._policy_cache[pid] = _CachedPolicy(data, stored)
+
+            # Computing the window of an untrackable policy raises, which would stop budget
+            # tracking for every policy.
+            if is_trackable_duration(policy.duration, now):
+                policies.append(policy)
+        return policies
+
     def record_cost(
         self,
         cost_usd: float,
         workspace: str | None = None,
         endpoint_id: str | None = None,
+        username: str | None = None,
     ) -> list[BudgetWindow]:
         now = datetime.now(timezone.utc)
         newly_exceeded: list[BudgetWindow] = []
 
-        policy_ids = self._client.smembers(_policy_set_key())
-
-        for pid in policy_ids:
-            # Use in-process cache when available to avoid Redis round-trips
-            if not (policy := self._policy_cache.get(pid)):
-                if not (policy_data := self._client.hget(_policy_key(pid), "data")):
-                    continue
-                policy = _deserialize_policy(policy_data)
-
-            if not _policy_applies(policy, workspace, endpoint_id):
+        for policy in self._tracked_policies(now):
+            if not _policy_applies(policy, workspace, endpoint_id=endpoint_id, username=username):
                 continue
 
             window, _created = self._ensure_window(policy, now)
@@ -266,7 +389,7 @@ class RedisBudgetTracker(BudgetTracker):
             result = self._client.eval(
                 _RECORD_COST_LUA,
                 1,
-                _window_key(pid),
+                _window_key(policy.budget_policy_id),
                 str(cost_usd),
                 str(policy.budget_amount),
             )
@@ -284,24 +407,25 @@ class RedisBudgetTracker(BudgetTracker):
         self,
         workspace: str | None = None,
         endpoint_id: str | None = None,
+        username: str | None = None,
     ) -> tuple[bool, BudgetWindow | None]:
         now = datetime.now(timezone.utc)
 
-        policy_ids = self._client.smembers(_policy_set_key())
-
-        for pid in policy_ids:
-            if not (policy := self._policy_cache.get(pid)):
-                if not (policy_data := self._client.hget(_policy_key(pid), "data")):
-                    continue
-                policy = _deserialize_policy(policy_data)
-
-            if not _policy_applies(policy, workspace, endpoint_id):
+        for policy in self._tracked_policies(now):
+            if not _policy_applies(policy, workspace, endpoint_id=endpoint_id, username=username):
                 continue
 
             if policy.budget_action != BudgetAction.REJECT:
                 continue
 
-            if not (stored := self._client.hgetall(_window_key(pid))):
+            if not (stored := self._client.hgetall(_window_key(policy.budget_policy_id))):
+                continue
+
+            if not _window_duration_matches(stored, policy):
+                # The window was written by a process still on an older version of this
+                # policy. Its bounds and this budget_amount measure different periods,
+                # so the next refresh or recorded cost has to roll it before it can be
+                # compared against this limit.
                 continue
 
             window = self._build_window(policy, stored)
@@ -314,29 +438,82 @@ class RedisBudgetTracker(BudgetTracker):
 
         return False, None
 
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> None:
-        pipe = self._client.pipeline()
+    def backfill_spend(
+        self,
+        spend_by_policy: dict[str, float],
+        windows: list[BudgetWindow] | None = None,
+    ) -> list[BudgetWindow]:
+        newly_exceeded: list[BudgetWindow] = []
+        calculated_for = {w.policy.budget_policy_id: w for w in windows or []}
 
         for budget_policy_id, spend in spend_by_policy.items():
-            wkey = _window_key(budget_policy_id)
-            if not self._client.exists(wkey):
-                continue
-
             if not (policy_data := self._client.hget(_policy_key(budget_policy_id), "data")):
                 continue
             policy = _deserialize_policy(policy_data)
+            # Another process can store a new version of the policy while its spend is read
+            # from trace history. Spend read for the old duration's window would then be
+            # judged against the new version, and could report a crossing that pairs the new
+            # duration with the old window's bounds.
+            window = calculated_for.get(budget_policy_id)
+            if window is not None and window.policy.duration != policy.duration:
+                continue
+            if not is_trackable_duration(policy.duration):
+                continue
 
-            exceeded = "1" if spend >= policy.budget_amount else "0"
-            pipe.hset(wkey, mapping={"cumulative_spend": str(spend), "exceeded": exceeded})
+            expected_window = ()
+            if window is not None:
+                expected_window = (
+                    window.window_start.isoformat(),
+                    window.policy.duration.unit.value,
+                    str(window.policy.duration.value),
+                )
 
-        pipe.execute()
+            # The window may be absent (never created, or expired) or no longer the one the
+            # spend was calculated for; the script writes nothing in either case.
+            flipped, new_spend, window_start, window_end = self._client.eval(
+                _BACKFILL_SPEND_LUA,
+                1,
+                _window_key(budget_policy_id),
+                str(spend),
+                str(policy.budget_amount),
+                *expected_window,
+            )
+
+            if int(flipped):
+                newly_exceeded.append(
+                    BudgetWindow(
+                        policy=policy,
+                        window_start=datetime.fromisoformat(window_start),
+                        window_end=datetime.fromisoformat(window_end),
+                        cumulative_spend=float(new_spend),
+                        exceeded=True,
+                    )
+                )
+
+        return newly_exceeded
 
     def get_all_windows(self) -> list[BudgetWindow]:
-        return [
-            window
-            for pid in self._client.smembers(_policy_set_key())
-            if (window := self._get_window_info(pid))
-        ]
+        now = datetime.now(timezone.utc)
+        windows: list[BudgetWindow] = []
+        for pid in self._client.smembers(_policy_set_key()):
+            # Read the window before the policy: a refresh deletes both at once, so finding the
+            # policy afterwards means a missing window was not removed along with it.
+            stored = self._client.hgetall(_window_key(pid))
+            if not (policy_data := self._client.hget(_policy_key(pid), "data")):
+                continue
+            policy = _deserialize_policy(policy_data)
+            # Stored back by a process without the trackability check: its current window
+            # can't be computed, and a stored one is left over from its previous duration.
+            if not is_trackable_duration(policy.duration, now):
+                continue
+            if stored:
+                windows.append(_window_as_of(self._build_window(policy, stored), now))
+            else:
+                # The window hash expires an hour after its window ends, while the policy stays
+                # until a refresh drops it. Recording a cost recreates the hash, so without one
+                # the tracker has no spend for the current window.
+                windows.append(_current_window(policy, now))
+        return windows
 
     def _build_window(self, policy: GatewayBudgetPolicy, stored: dict[str, str]) -> BudgetWindow:
         return BudgetWindow(
@@ -355,4 +532,9 @@ class RedisBudgetTracker(BudgetTracker):
         if not (policy_data := self._client.hget(_policy_key(budget_policy_id), "data")):
             return None
 
-        return self._build_window(_deserialize_policy(policy_data), stored)
+        policy = _deserialize_policy(policy_data)
+        # Stored back by a process without the trackability check: the window left over
+        # from its previous duration no longer describes it.
+        if not is_trackable_duration(policy.duration):
+            return None
+        return self._build_window(policy, stored)

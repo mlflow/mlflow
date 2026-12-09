@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import aliased, joinedload
 
 from mlflow.entities import (
     FallbackConfig,
@@ -38,8 +38,8 @@ from mlflow.entities.gateway_guardrail import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -63,7 +63,6 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayGuardrailConfig,
     SqlGatewayModelDefinition,
     SqlGatewaySecret,
-    SqlSpanMetrics,
     SqlTraceInfo,
     SqlTraceMetadata,
 )
@@ -87,7 +86,7 @@ from mlflow.telemetry.events import (
     GatewayUpdateSecretEvent,
 )
 from mlflow.telemetry.track import record_usage_event
-from mlflow.tracing.constant import SpanMetricKey, TraceMetadataKey
+from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.crypto import (
     KEKManager,
     _encrypt_secret,
@@ -100,6 +99,7 @@ from mlflow.utils.mlflow_tags import (
 )
 from mlflow.utils.search_utils import SearchUtils
 from mlflow.utils.time import get_current_time_millis
+from mlflow.utils.validation import _parse_experiment_id
 
 
 def _validate_one_of(
@@ -113,7 +113,17 @@ def _validate_one_of(
         )
 
 
-_TARGETED_BUDGET_SCOPES = (BudgetTargetScope.ENDPOINT.value,)
+def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool) -> None:
+    # Rejected rather than dropped: silently storing False would leave a caller who asked
+    # for exclusion logging full content once usage tracking is enabled.
+    if exclude_content and not usage_tracking:
+        raise MlflowException(
+            "exclude_content can only be enabled when usage_tracking is enabled",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
+_TARGETED_BUDGET_SCOPES = (BudgetTargetScope.ENDPOINT.value, BudgetTargetScope.USER.value)
 
 
 def _normalize_budget_target_value(
@@ -121,10 +131,10 @@ def _normalize_budget_target_value(
 ) -> str | None:
     """Enforce the budget policy target_value/target_scope invariant at the store layer.
 
-    ENDPOINT-scoped policies must carry a ``target_value`` (the ID of the endpoint to
-    match; without one the policy silently never matches any request and thus never
-    enforces). Policies with any other scope must not carry one, so a stray
-    ``target_value`` is dropped. This mirrors the REST handler validation so
+    ENDPOINT- and USER-scoped policies must carry a ``target_value`` (the endpoint ID
+    or username to match; without one the policy silently never matches any request
+    and thus never enforces). Policies with any other scope must not carry one, so a
+    stray ``target_value`` is dropped. This mirrors the REST handler validation so
     direct/programmatic store callers cannot persist a policy that violates the
     invariant.
     """
@@ -590,7 +600,7 @@ class SqlAlchemyGatewayStoreMixin:
 
         Raises:
             MlflowException: If the model definition is not found (RESOURCE_DOES_NOT_EXIST),
-                or if it is currently in use by endpoints (INVALID_STATE).
+                or if it is currently in use by endpoints (RESOURCE_CONFLICT).
         """
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_model_def = self._get_entity_or_raise(
@@ -608,7 +618,7 @@ class SqlAlchemyGatewayStoreMixin:
                 raise MlflowException(
                     "Cannot delete model definition that is currently in use by endpoints. "
                     "Detach it from all endpoints first.",
-                    error_code=INVALID_STATE,
+                    error_code=RESOURCE_CONFLICT,
                 ) from e
 
     @record_usage_event(GatewayCreateEndpointEvent)
@@ -621,6 +631,7 @@ class SqlAlchemyGatewayStoreMixin:
         fallback_config: FallbackConfig | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool = True,
+        exclude_content: bool = False,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -638,19 +649,25 @@ class SqlAlchemyGatewayStoreMixin:
                           with name 'gateway/{endpoint_name}'.
             usage_tracking: Whether to enable usage tracking for this endpoint.
                            When True, traces will be logged for endpoint invocations.
+            exclude_content: Whether to exclude request/response content from traces.
+                            When True, prompts, messages, and model responses are dropped
+                            from traces while usage metadata (token counts, latency,
+                            status) is kept. Requires usage_tracking to be True.
 
         Returns:
             Endpoint entity with model_mappings populated.
 
         Raises:
-            MlflowException: If model_configs list is empty (INVALID_PARAMETER_VALUE),
-                or if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
+            MlflowException: If model_configs list is empty, or exclude_content is True
+                while usage_tracking is False (INVALID_PARAMETER_VALUE), or if any
+                referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
         """
         if not model_configs:
             raise MlflowException(
                 "Endpoint must have at least one model configuration",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        _validate_exclude_content(exclude_content, usage_tracking)
 
         with self.ManagedSessionMaker(read_only=False) as session:
             # Validate all model definitions exist
@@ -709,8 +726,11 @@ class SqlAlchemyGatewayStoreMixin:
                     last_updated_by=created_by,
                     routing_strategy=routing_strategy.value if routing_strategy else None,
                     fallback_config_json=fallback_config_json,
-                    experiment_id=int(experiment_id) if experiment_id else None,
+                    experiment_id=_parse_experiment_id(experiment_id)
+                    if experiment_id is not None
+                    else None,
                     usage_tracking=usage_tracking,
+                    exclude_content=bool(exclude_content),
                 )
             )
             session.add(sql_endpoint)
@@ -779,6 +799,7 @@ class SqlAlchemyGatewayStoreMixin:
         model_configs: list[GatewayEndpointModelConfig] | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
+        exclude_content: bool | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -792,6 +813,10 @@ class SqlAlchemyGatewayStoreMixin:
             model_configs: Optional new list of model configurations (replaces all linkages).
             experiment_id: Optional new experiment ID for tracing.
             usage_tracking: Optional flag to enable/disable usage tracking.
+            exclude_content: Optional flag to exclude request/response content from
+                            traces while keeping usage metadata. Can only be True when
+                            the endpoint ends up with usage tracking enabled; disabling
+                            usage tracking clears it.
 
         Returns:
             Updated Endpoint entity.
@@ -808,6 +833,14 @@ class SqlAlchemyGatewayStoreMixin:
             if usage_tracking is not None:
                 sql_endpoint.usage_tracking = usage_tracking
 
+            _validate_exclude_content(exclude_content, sql_endpoint.usage_tracking)
+            if exclude_content is not None:
+                sql_endpoint.exclude_content = exclude_content
+            elif not sql_endpoint.usage_tracking:
+                # A stale flag would otherwise switch redaction back on, unasked, the next
+                # time usage tracking is enabled.
+                sql_endpoint.exclude_content = False
+
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
             if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
                 endpoint_name = name if name is not None else sql_endpoint.name
@@ -821,7 +854,7 @@ class SqlAlchemyGatewayStoreMixin:
                 )
 
             if experiment_id is not None:
-                sql_endpoint.experiment_id = int(experiment_id)
+                sql_endpoint.experiment_id = _parse_experiment_id(experiment_id)
 
             if routing_strategy is not None:
                 sql_endpoint.routing_strategy = routing_strategy.value
@@ -1244,7 +1277,8 @@ class SqlAlchemyGatewayStoreMixin:
             if scope_value == BudgetTargetScope.ENDPOINT.value:
                 # An ENDPOINT policy referencing a nonexistent endpoint would never
                 # match any request (a REJECT cap that silently never rejects), so
-                # require the endpoint to exist up front.
+                # require the endpoint to exist up front. USER targets are free-form
+                # usernames and are not validated against any table.
                 self._get_entity_or_raise(
                     session, SqlGatewayEndpoint, {"endpoint_id": target_value}, "GatewayEndpoint"
                 )
@@ -1325,9 +1359,10 @@ class SqlAlchemyGatewayStoreMixin:
                     if isinstance(target_scope, BudgetTargetScope)
                     else target_scope
                 )
-                # A target only makes sense within the scope it was written for, so a
-                # scope switch never silently adopts the previous target; the caller
-                # must provide a new one.
+                # A target only makes sense within the scope it was written for (an
+                # endpoint ID is meaningless as a username and vice versa), so a scope
+                # switch never silently adopts the previous target; the caller must
+                # provide a new one.
                 if scope_value != sql_budget_policy.target_scope:
                     sql_budget_policy.target_value = None
                 sql_budget_policy.target_scope = scope_value
@@ -1340,14 +1375,15 @@ class SqlAlchemyGatewayStoreMixin:
             if target_value is not None:
                 sql_budget_policy.target_value = target_value
             # Enforce the target_value/scope invariant on the resulting row: ENDPOINT-
-            # scoped policies must always carry a target (a targeted policy with
-            # target_value=None silently never matches any request, so reject it
+            # and USER-scoped policies must always carry a target (a targeted policy
+            # with target_value=None silently never matches any request, so reject it
             # rather than persist a dead policy), and any other scope must not.
             sql_budget_policy.target_value = _normalize_budget_target_value(
                 sql_budget_policy.target_scope, sql_budget_policy.target_value
             )
             # An ENDPOINT target must reference an existing endpoint; validate whenever
-            # this update introduced or changed it.
+            # this update introduced or changed it. USER targets are free-form
+            # usernames and are not validated against any table.
             if (
                 target_value is not None
                 and sql_budget_policy.target_scope == BudgetTargetScope.ENDPOINT.value
@@ -1400,24 +1436,42 @@ class SqlAlchemyGatewayStoreMixin:
                 next_token = SearchUtils.create_page_token(offset + max_results)
             return PagedList(policies[:max_results], next_token)
 
+    def list_budget_policies_across_workspaces(self) -> list[GatewayBudgetPolicy]:
+        """Return every budget policy, ignoring the active workspace.
+
+        The budget tracker holds one process- or Redis-wide set of windows and decides
+        per request whether a policy applies, so it has to be refreshed from every
+        workspace's policies at once. ``list_budget_policies`` is workspace-scoped, and
+        refreshing from it makes each refresh treat the other workspaces' policies as
+        deleted. Server-internal: this is not exposed through the REST API, which stays
+        workspace-scoped.
+        """
+        with self.ManagedSessionMaker() as session:
+            return [
+                bp.to_mlflow_entity()
+                for bp in session
+                .query(SqlGatewayBudgetPolicy)
+                .order_by(SqlGatewayBudgetPolicy.budget_policy_id)
+                .all()
+            ]
+
     def sum_gateway_trace_cost(
         self,
         start_time_ms: int,
         end_time_ms: int,
         workspace: str | None = None,
         endpoint_id: str | None = None,
+        username: str | None = None,
     ) -> float:
         with self.ManagedSessionMaker() as session:
             query = (
                 session
-                .query(func.coalesce(func.sum(SqlSpanMetrics.value), 0.0))
-                .join(SqlTraceInfo, SqlTraceInfo.request_id == SqlSpanMetrics.trace_id)
+                .query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0))
                 .join(
                     SqlTraceMetadata,
                     SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
                 )
                 .filter(
-                    SqlSpanMetrics.key == SpanMetricKey.TOTAL_COST,
                     SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
                     SqlTraceInfo.timestamp_ms >= start_time_ms,
                     SqlTraceInfo.timestamp_ms < end_time_ms,
@@ -1432,6 +1486,19 @@ class SqlAlchemyGatewayStoreMixin:
                     SqlExperiment,
                     SqlExperiment.experiment_id == SqlTraceInfo.experiment_id,
                 ).filter(SqlExperiment.workspace == workspace)
+
+            if username is not None:
+                # Filter to traces whose recorded auth username matches the username.
+                # Uses a separate aliased join because SqlTraceMetadata is already
+                # joined above for the gateway-endpoint marker.
+                user_metadata = aliased(SqlTraceMetadata)
+                query = query.join(
+                    user_metadata,
+                    user_metadata.request_id == SqlTraceInfo.request_id,
+                ).filter(
+                    user_metadata.key == TraceMetadataKey.AUTH_USERNAME,
+                    user_metadata.value == username,
+                )
 
             return float(query.scalar())
 
@@ -1448,9 +1515,20 @@ class SqlAlchemyGatewayStoreMixin:
         action_endpoint_id: str | None = None,
         created_by: str | None = None,
     ) -> GatewayGuardrail:
+        from mlflow.genai.scorers.base import _serialized_scorer_is_custom_code
+
         with self.ManagedSessionMaker(read_only=False) as session:
             # Ensure the scorer is valid and in the current workspace
-            self._get_scorer_version(session, scorer_id, scorer_version)
+            scorer_version_row = self._get_scorer_version(session, scorer_id, scorer_version)
+
+            # A guardrail runs its scorer in the server process, so custom scorers defined with the
+            # @scorer decorator (whose stored source would be executed there) are not allowed.
+            if _serialized_scorer_is_custom_code(scorer_version_row.serialized_scorer):
+                raise MlflowException(
+                    "Gateway guardrails do not support custom scorers defined with the @scorer "
+                    "decorator. Use a built-in scorer or a judge created with make_judge.",
+                    INVALID_PARAMETER_VALUE,
+                )
 
             guardrail_id = f"gr-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()

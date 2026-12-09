@@ -43,6 +43,7 @@ def test_transform_entry_chat_model():
         "output_cost_per_token": 1.5e-5,
         "cache_read_input_token_cost": 3e-7,
         "cache_creation_input_token_cost": 3.75e-6,
+        "cache_creation_input_token_cost_above_1hr": 6e-6,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
@@ -61,6 +62,7 @@ def test_transform_entry_chat_model():
             "output_per_million_tokens": 15.0,
             "cache_read_per_million_tokens": 0.3,
             "cache_write_per_million_tokens": 3.75,
+            "cache_write_1hr_per_million_tokens": 6.0,
         },
         "capabilities": {
             "function_calling": True,
@@ -70,6 +72,17 @@ def test_transform_entry_chat_model():
             "response_schema": True,
         },
     }
+
+
+def test_transform_entry_without_1hr_cache_creation_cost():
+    info = {
+        "mode": "chat",
+        "input_cost_per_token": 3e-6,
+        "cache_creation_input_token_cost": 3.75e-6,
+    }
+    pricing = _transform_entry(info)["pricing"]
+    assert pricing["cache_write_per_million_tokens"] == 3.75
+    assert "cache_write_1hr_per_million_tokens" not in pricing
 
 
 def test_transform_entry_includes_image_generation():
@@ -84,6 +97,13 @@ def test_transform_entry_includes_video_generation():
     result = _transform_entry(info)
     assert result is not None
     assert result["mode"] == "video_generation"
+
+
+def test_transform_entry_includes_responses():
+    info = {"mode": "responses", "input_cost_per_token": 1e-6}
+    result = _transform_entry(info)
+    assert result is not None
+    assert result["mode"] == "responses"
 
 
 def test_transform_entry_includes_future_deprecation_date():
@@ -133,6 +153,12 @@ def test_transform_entry_with_service_tiers():
         "output_cost_per_token_priority": 1.4e-5,
         "input_cost_per_token_batches": 1e-6,
         "output_cost_per_token_batches": 4e-6,
+        "cache_creation_input_token_cost_flex": 1.25e-6,
+        "cache_creation_input_token_cost_priority": 2.5e-5,
+        "cache_creation_input_token_cost_batches": 1.25e-6,
+        # Per-tier long-context and extended-TTL variants are not service tier fields
+        "cache_creation_input_token_cost_above_272k_tokens_priority": 5e-5,
+        "cache_creation_input_token_cost_above_12hr_priority": 4e-5,
     }
     result = _transform_entry(info)
     tiers = result["pricing"]["service_tiers"]
@@ -140,14 +166,17 @@ def test_transform_entry_with_service_tiers():
         "input_per_million_tokens": 1.0,
         "output_per_million_tokens": 4.0,
         "cache_read_per_million_tokens": 0.25,
+        "cache_write_per_million_tokens": 1.25,
     }
     assert tiers["priority"] == {
         "input_per_million_tokens": 3.5,
         "output_per_million_tokens": 14.0,
+        "cache_write_per_million_tokens": 25.0,
     }
     assert tiers["batch"] == {
         "input_per_million_tokens": 1.0,
         "output_per_million_tokens": 4.0,
+        "cache_write_per_million_tokens": 1.25,
     }
 
 
@@ -331,6 +360,28 @@ def test_convert_end_to_end(tmp_path):
     assert "ft:gpt-4o:org::id" not in openai_catalog["models"]
     assert "dall-e-3" in openai_catalog["models"]
     assert "sora" in openai_catalog["models"]
+
+
+def test_convert_includes_responses_mode_models(tmp_path):
+    # bedrock_mantle's OpenAI Responses-API models (e.g. openai.gpt-5.x) report
+    # mode="responses" upstream, distinct from mode="chat".
+    input_data = {
+        "bedrock_mantle/openai.gpt-5.6-sol": {
+            "litellm_provider": "bedrock_mantle",
+            "mode": "responses",
+            "input_cost_per_token": 4.4e-6,
+            "output_cost_per_token": 2.2e-5,
+        },
+    }
+
+    output_dir = tmp_path / "output"
+
+    stats = convert(input_data, output_dir)
+
+    assert stats == {"bedrock_mantle": 1}
+    catalog = json.loads((output_dir / "bedrock_mantle.json").read_text())
+    assert "openai.gpt-5.6-sol" in catalog["models"]
+    assert catalog["models"]["openai.gpt-5.6-sol"]["mode"] == "responses"
 
 
 def test_convert_preserves_existing_models(tmp_path):
@@ -793,3 +844,23 @@ def test_convert_migrates_legacy_pricing_in_preserved_models(tmp_path):
     assert "input_per_token" not in batch
     assert batch["input_per_million_tokens"] == pytest.approx(1.5)
     assert batch["output_per_million_tokens"] == pytest.approx(7.5)
+
+
+@pytest.mark.parametrize("multiplier", [None, 1.0, 1.1])
+def test_convert_regional_endpoint_uplift_multiplier(tmp_path, multiplier):
+    info = {
+        "litellm_provider": "vertex_ai",
+        "mode": "chat",
+        "input_cost_per_token": 1e-6,
+    }
+    if multiplier is not None:
+        info["regional_endpoint_uplift_multiplier"] = multiplier
+    convert({"vertex_ai/gemini-test": info}, tmp_path)
+    pricing = json.loads((tmp_path / "vertex_ai.json").read_text())["models"]["gemini-test"][
+        "pricing"
+    ]
+    if multiplier is None:
+        assert "regional_endpoint_uplift_multiplier" not in pricing
+    else:
+        assert pricing["regional_endpoint_uplift_multiplier"] == multiplier
+    assert pricing["input_per_million_tokens"] == 1.0

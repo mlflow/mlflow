@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -32,8 +33,8 @@ from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -64,7 +65,7 @@ from mlflow.store.tracking.gateway.config_resolver import (
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, GatewayModelConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
-from mlflow.tracing.constant import SpanMetricKey, TraceMetadataKey
+from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -528,7 +529,8 @@ def test_delete_gateway_model_definition_in_use_raises(store: SqlAlchemyStore):
 
     with pytest.raises(MlflowException, match="currently in use") as exc:
         store.delete_gateway_model_definition(model_def.model_definition_id)
-    assert exc.value.error_code == ErrorCode.Name(INVALID_STATE)
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_CONFLICT)
+    assert exc.value.get_http_status_code() == 409
 
 
 # =============================================================================
@@ -623,6 +625,200 @@ def test_create_gateway_endpoint_usage_tracking_defaults_to_true(store: SqlAlche
     assert endpoint.experiment_id is not None
 
 
+def test_create_gateway_endpoint_exclude_content(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(secret_name="excl-key", secret_value={"api_key": "value"})
+    model_def = store.create_gateway_model_definition(
+        name="excl-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+    )
+
+    assert endpoint.exclude_content is True
+    fetched = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert fetched.exclude_content is True
+
+
+def test_create_gateway_endpoint_exclude_content_defaults_to_false(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(
+        secret_name="excl-default-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-default-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4",
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-default-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+
+    assert endpoint.exclude_content is False
+
+
+def test_update_gateway_endpoint_exclude_content(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(
+        secret_name="excl-upd-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-upd-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-upd-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+    assert endpoint.exclude_content is False
+
+    updated = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=True)
+    assert updated.exclude_content is True
+    assert updated.usage_tracking is True
+
+    # Omitting exclude_content leaves the stored value unchanged
+    renamed = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, name="excl-upd-endpoint-2"
+    )
+    assert renamed.exclude_content is True
+
+    reverted = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, exclude_content=False
+    )
+    assert reverted.exclude_content is False
+
+
+def test_create_gateway_endpoint_exclude_content_requires_usage_tracking(
+    store: SqlAlchemyStore,
+):
+    secret = store.create_gateway_secret(
+        secret_name="excl-no-track-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-no-track-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4",
+    )
+
+    with pytest.raises(MlflowException, match="exclude_content can only be enabled") as exc:
+        store.create_gateway_endpoint(
+            name="excl-no-track-endpoint",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=model_def.model_definition_id,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                    weight=1.0,
+                ),
+            ],
+            usage_tracking=False,
+            exclude_content=True,
+        )
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert all(e.name != "excl-no-track-endpoint" for e in store.list_gateway_endpoints())
+
+
+def test_update_gateway_endpoint_disabling_usage_tracking_clears_exclude_content(
+    store: SqlAlchemyStore,
+):
+    secret = store.create_gateway_secret(
+        secret_name="excl-clear-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-clear-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-clear-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+    )
+    assert endpoint.exclude_content is True
+
+    disabled = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, usage_tracking=False)
+    assert disabled.usage_tracking is False
+    assert disabled.exclude_content is False
+
+    # Re-enabling tracing must not resurrect redaction the caller never asked for
+    re_enabled = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, usage_tracking=True
+    )
+    assert re_enabled.usage_tracking is True
+    assert re_enabled.exclude_content is False
+
+
+def test_update_gateway_endpoint_exclude_content_requires_usage_tracking(
+    store: SqlAlchemyStore,
+):
+    secret = store.create_gateway_secret(
+        secret_name="excl-both-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-both-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-both-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+
+    # Rejected whether tracking is disabled in the same request or was already off, and
+    # the rejected request leaves the endpoint unchanged.
+    with pytest.raises(MlflowException, match="exclude_content can only be enabled"):
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id, usage_tracking=False, exclude_content=True
+        )
+    unchanged = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert unchanged.usage_tracking is True
+    assert unchanged.exclude_content is False
+
+    store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, usage_tracking=False)
+    with pytest.raises(MlflowException, match="exclude_content can only be enabled"):
+        store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=True)
+
+    # Explicitly keeping content is always allowed
+    updated = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=False)
+    assert updated.usage_tracking is False
+    assert updated.exclude_content is False
+
+
 def test_create_gateway_endpoint_empty_models_raises(store: SqlAlchemyStore):
     with pytest.raises(MlflowException, match="at least one") as exc:
         store.create_gateway_endpoint(name="empty-endpoint", model_configs=[])
@@ -642,6 +838,68 @@ def test_create_gateway_endpoint_nonexistent_model_raises(store: SqlAlchemyStore
             ],
         )
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+def _create_gateway_test_model_definition(store: SqlAlchemyStore, prefix: str):
+    secret = store.create_gateway_secret(
+        secret_name=f"{prefix}-key-{uuid.uuid4().hex}", secret_value={"api_key": "value"}
+    )
+    return store.create_gateway_model_definition(
+        name=f"{prefix}-model-{uuid.uuid4().hex}",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4",
+    )
+
+
+def _primary_gateway_model_config(model_definition_id: str) -> GatewayEndpointModelConfig:
+    return GatewayEndpointModelConfig(
+        model_definition_id=model_definition_id,
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+        weight=1.0,
+    )
+
+
+@pytest.mark.parametrize("bad_experiment_id", ["not-a-number", ""])
+def test_gateway_endpoint_rejects_non_numeric_experiment_id(
+    store: SqlAlchemyStore, bad_experiment_id
+):
+    model_def = _create_gateway_test_model_definition(store, "bad-exp")
+
+    with pytest.raises(MlflowException, match="Experiment ID must be a valid integer") as exc:
+        store.create_gateway_endpoint(
+            name=f"bad-create-exp-endpoint-{uuid.uuid4().hex}",
+            model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+            experiment_id=bad_experiment_id,
+            usage_tracking=False,
+        )
+
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+    endpoint = store.create_gateway_endpoint(
+        name=f"bad-update-exp-endpoint-{uuid.uuid4().hex}",
+        model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+        usage_tracking=False,
+    )
+
+    with pytest.raises(MlflowException, match="Experiment ID must be a valid integer") as exc:
+        store.update_gateway_endpoint(endpoint.endpoint_id, experiment_id=bad_experiment_id)
+
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("experiment_id", ["0", 0])
+def test_create_gateway_endpoint_accepts_zero_experiment_id(store: SqlAlchemyStore, experiment_id):
+    model_def = _create_gateway_test_model_definition(store, "zero-exp")
+
+    endpoint = store.create_gateway_endpoint(
+        name=f"zero-exp-endpoint-{uuid.uuid4().hex}",
+        model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+        experiment_id=experiment_id,
+        usage_tracking=True,
+    )
+
+    assert endpoint.experiment_id == "0"
 
 
 def test_get_gateway_endpoint_by_id(store: SqlAlchemyStore):
@@ -1439,6 +1697,52 @@ def test_get_gateway_endpoint_config(store: SqlAlchemyStore):
     assert model_config.secret_value == {"api_key": "sk-endpoint-secret-789"}
 
 
+def _create_cached_endpoint(store: SqlAlchemyStore, name: str):
+    secret = store.create_gateway_secret(
+        secret_name=f"{name}-key", secret_value={"api_key": "sk-test"}, provider="openai"
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"{name}-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4o"
+    )
+    return store.create_gateway_endpoint(
+        name=name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+
+
+@pytest.mark.parametrize("setting", ["exclude_content", "usage_tracking"])
+def test_endpoint_config_reflects_tracing_changes_after_cache_expiry(
+    store: SqlAlchemyStore, tmp_path: Path, setting: str
+):
+    gateway_store = type(store)(store.db_uri, (tmp_path / "gateway-artifacts").as_uri())
+    endpoint = _create_cached_endpoint(store, "cross-worker-endpoint")
+    cached_at = time.time()
+    with mock.patch("mlflow.store.tracking._secret_cache.time.time", return_value=cached_at):
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        assert (config.usage_tracking, config.exclude_content) == (True, False)
+
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
+        )
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        assert (config.usage_tracking, config.exclude_content) == (True, False)
+
+    with mock.patch(
+        "mlflow.store.tracking._secret_cache.time.time",
+        return_value=cached_at + gateway_store.secret_cache._ttl + 1,
+    ):
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        expected_settings = (True, True) if setting == "exclude_content" else (False, False)
+        assert (config.usage_tracking, config.exclude_content) == expected_settings
+
+
 def test_get_gateway_endpoint_config_with_auth_config(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="ep-auth-key",
@@ -1528,6 +1832,114 @@ def test_get_gateway_endpoint_config_nonexistent_endpoint_raises(store: SqlAlche
             store=store,
         )
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+@pytest.mark.parametrize(
+    ("keyless_primary_count", "keyed_fallback"),
+    [(1, False), (1, True), (2, False)],
+    ids=["one-keyless-primary", "keyed-fallback-left", "two-keyless-primaries"],
+)
+def test_get_gateway_endpoint_config_raises_when_no_primary_model_has_api_key(
+    store: SqlAlchemyStore, keyless_primary_count, keyed_fallback
+):
+    deleted_secret = store.create_gateway_secret(
+        secret_name="deleted-key", secret_value={"api_key": "deleted"}
+    )
+    model_configs = []
+    for i in range(keyless_primary_count):
+        keyless_model = store.create_gateway_model_definition(
+            name=f"keyless-model-{i}",
+            secret_id=deleted_secret.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        model_configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=keyless_model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        )
+    if keyed_fallback:
+        kept_secret = store.create_gateway_secret(
+            secret_name="kept-key", secret_value={"api_key": "kept"}
+        )
+        fallback_model = store.create_gateway_model_definition(
+            name="fallback-model",
+            secret_id=kept_secret.secret_id,
+            provider="openai",
+            model_name="gpt-4o",
+        )
+        model_configs.append(
+            GatewayEndpointModelConfig(
+                model_definition_id=fallback_model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                weight=1.0,
+                fallback_order=0,
+            )
+        )
+    endpoint = store.create_gateway_endpoint(name="keyless-endpoint", model_configs=model_configs)
+    store.delete_gateway_secret(deleted_secret.secret_id)
+
+    with pytest.raises(
+        MlflowException,
+        match=r"none of its PRIMARY model definitions has an API key \(secret\) attached",
+    ) as exc:
+        get_endpoint_config(endpoint_name=endpoint.name, store=store)
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+    assert "keyless-model" not in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("linkage_type", "fallback_order"),
+    [(GatewayModelLinkageType.PRIMARY, None), (GatewayModelLinkageType.FALLBACK, 0)],
+)
+def test_get_gateway_endpoint_config_skips_keyless_model_when_a_primary_has_a_key(
+    store: SqlAlchemyStore, linkage_type, fallback_order
+):
+    kept_secret = store.create_gateway_secret(
+        secret_name="kept-key", secret_value={"api_key": "kept"}
+    )
+    deleted_secret = store.create_gateway_secret(
+        secret_name="deleted-key", secret_value={"api_key": "deleted"}
+    )
+    kept_model = store.create_gateway_model_definition(
+        name="kept-model", secret_id=kept_secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+    keyless_model = store.create_gateway_model_definition(
+        name="keyless-model",
+        secret_id=deleted_secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="partly-keyless-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=kept_model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=keyless_model.model_definition_id,
+                linkage_type=linkage_type,
+                weight=1.0,
+                fallback_order=fallback_order,
+            ),
+        ],
+    )
+    store.delete_gateway_secret(deleted_secret.secret_id)
+
+    with mock.patch("mlflow.store.tracking.gateway.config_resolver._logger.warning") as warning:
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+
+    assert [m.model_definition_id for m in config.models] == [kept_model.model_definition_id]
+    warning.assert_called_once()
+    assert warning.call_args.args[1:] == (
+        linkage_type.value,
+        keyless_model.model_definition_id,
+        endpoint.name,
+    )
 
 
 def test_get_gateway_endpoint_config_experiment_id_is_string(store: SqlAlchemyStore):
@@ -1657,16 +2069,20 @@ def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
     )
 
     # First call populates the cache
-    config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+    with mock.patch.object(
+        store, "ManagedSessionMaker", wraps=store.ManagedSessionMaker
+    ) as mock_session:
+        config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+        mock_session.assert_called_once_with()
     assert config1.endpoint_name == endpoint.name
 
-    # Second call should hit the cache and not open a new DB session
-    original_session_maker = store.ManagedSessionMaker
-    with mock.patch.object(
-        store, "ManagedSessionMaker", wraps=original_session_maker
-    ) as mock_session:
+    with (
+        mock.patch.object(store, "ManagedSessionMaker") as mock_session,
+        mock.patch("mlflow.store.tracking.gateway.config_resolver._decrypt_secret") as mock_decrypt,
+    ):
         config2 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
         mock_session.assert_not_called()
+        mock_decrypt.assert_not_called()
 
     assert config2.endpoint_name == config1.endpoint_name
     assert config2.models[0].secret_value == config1.models[0].secret_value
@@ -2679,6 +3095,140 @@ def test_update_budget_policy_amount_only_preserves_endpoint_scope(store: SqlAlc
     assert updated.target_value == endpoint_id
 
 
+def test_create_budget_policy_user_scope(store: SqlAlchemyStore):
+    policy = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=25.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.USER,
+        budget_action=BudgetAction.REJECT,
+        target_value="alice@example.com",
+    )
+    assert policy.target_scope == BudgetTargetScope.USER
+    assert policy.target_value == "alice@example.com"
+
+    fetched = store.get_budget_policy(budget_policy_id=policy.budget_policy_id)
+    assert fetched.target_scope == BudgetTargetScope.USER
+    assert fetched.target_value == "alice@example.com"
+
+
+def test_update_scope_switch_never_adopts_previous_target(store: SqlAlchemyStore):
+    # A target only makes sense within the scope it was written for: an endpoint ID
+    # is meaningless as a username and vice versa. Switching scope without an
+    # explicit new target must fail instead of silently reinterpreting the old one.
+    endpoint_id = _create_endpoint_for_budget(store, "budget-ep-adopt")
+    created = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=100.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.ENDPOINT,
+        budget_action=BudgetAction.REJECT,
+        target_value=endpoint_id,
+    )
+    with pytest.raises(MlflowException, match="target_value is required"):
+        store.update_budget_policy(
+            budget_policy_id=created.budget_policy_id,
+            target_scope=BudgetTargetScope.USER,
+        )
+    reloaded = store.get_budget_policy(created.budget_policy_id)
+    assert reloaded.target_scope == BudgetTargetScope.ENDPOINT
+    assert reloaded.target_value == endpoint_id
+
+    updated = store.update_budget_policy(
+        budget_policy_id=created.budget_policy_id,
+        target_scope=BudgetTargetScope.USER,
+        target_value="alice@example.com",
+    )
+    assert updated.target_scope == BudgetTargetScope.USER
+    assert updated.target_value == "alice@example.com"
+
+
+def test_update_user_to_endpoint_switch_validates_endpoint_exists(store: SqlAlchemyStore):
+    # Switching a USER policy to ENDPOINT with a target that is not a real endpoint
+    # must fail the existence check rather than persist a username as an endpoint ID.
+    created = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=25.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.USER,
+        budget_action=BudgetAction.REJECT,
+        target_value="alice@example.com",
+    )
+    with pytest.raises(MlflowException, match="not found"):
+        store.update_budget_policy(
+            budget_policy_id=created.budget_policy_id,
+            target_scope=BudgetTargetScope.ENDPOINT,
+            target_value="alice@example.com",
+        )
+
+
+def test_update_budget_policy_user_target(store: SqlAlchemyStore):
+    created = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=25.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.USER,
+        budget_action=BudgetAction.REJECT,
+        target_value="alice@example.com",
+    )
+    updated = store.update_budget_policy(
+        budget_policy_id=created.budget_policy_id,
+        target_value="bob@example.com",
+    )
+    assert updated.target_value == "bob@example.com"
+    # Unchanged fields are preserved.
+    assert updated.target_scope == BudgetTargetScope.USER
+
+    # Omitting target_value on a subsequent update leaves it unchanged.
+    again = store.update_budget_policy(
+        budget_policy_id=created.budget_policy_id,
+        budget_amount=50.0,
+    )
+    assert again.target_value == "bob@example.com"
+    assert again.budget_amount == 50.0
+
+
+def test_update_budget_policy_switch_to_global_clears_target(store: SqlAlchemyStore):
+    created = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=25.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.USER,
+        budget_action=BudgetAction.REJECT,
+        target_value="alice@example.com",
+    )
+    updated = store.update_budget_policy(
+        budget_policy_id=created.budget_policy_id,
+        target_scope=BudgetTargetScope.GLOBAL,
+    )
+    assert updated.target_scope == BudgetTargetScope.GLOBAL
+    # Switching away from USER clears the stale target.
+    assert updated.target_value is None
+
+
+def test_update_budget_policy_switch_to_untargeted_with_target_drops_target(
+    store: SqlAlchemyStore,
+):
+    # A single call that both switches to an untargeted scope and passes a target must
+    # not leave the policy with a stale target. The store enforces the invariant even
+    # for programmatic callers that bypass the REST-handler validation.
+    created = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=25.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.USER,
+        budget_action=BudgetAction.REJECT,
+        target_value="alice@example.com",
+    )
+    updated = store.update_budget_policy(
+        budget_policy_id=created.budget_policy_id,
+        target_scope=BudgetTargetScope.WORKSPACE,
+        target_value="alice@example.com",
+    )
+    assert updated.target_scope == BudgetTargetScope.WORKSPACE
+    assert updated.target_value is None
+
+
 def test_update_budget_policy_target_ignored_on_untargeted_policy(store: SqlAlchemyStore):
     # Setting a target on a policy that stays GLOBAL/WORKSPACE is a no-op: untargeted
     # policies can never carry a target_value.
@@ -2695,6 +3245,39 @@ def test_update_budget_policy_target_ignored_on_untargeted_policy(store: SqlAlch
     )
     assert updated.target_scope == BudgetTargetScope.GLOBAL
     assert updated.target_value is None
+
+
+def test_create_budget_policy_user_scope_without_target_raises(store: SqlAlchemyStore):
+    # The store enforces the USER-requires-target invariant directly, so a
+    # programmatic caller bypassing the REST handler still can't create an inert
+    # (never-matching) USER policy.
+    with pytest.raises(MlflowException, match="target_value is required when target_scope is USER"):
+        store.create_budget_policy(
+            budget_unit=BudgetUnit.USD,
+            budget_amount=25.0,
+            duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+            target_scope=BudgetTargetScope.USER,
+            budget_action=BudgetAction.REJECT,
+        )
+
+
+def test_update_budget_policy_switch_to_user_without_target_raises(store: SqlAlchemyStore):
+    created = store.create_budget_policy(
+        budget_unit=BudgetUnit.USD,
+        budget_amount=25.0,
+        duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+        target_scope=BudgetTargetScope.GLOBAL,
+        budget_action=BudgetAction.ALERT,
+    )
+    with pytest.raises(MlflowException, match="target_value is required when target_scope is USER"):
+        store.update_budget_policy(
+            budget_policy_id=created.budget_policy_id,
+            target_scope=BudgetTargetScope.USER,
+        )
+    # The failed update rolled back: the policy is unchanged (still GLOBAL, no target).
+    fetched = store.get_budget_policy(budget_policy_id=created.budget_policy_id)
+    assert fetched.target_scope == BudgetTargetScope.GLOBAL
+    assert fetched.target_value is None
 
 
 # =============================================================================
@@ -2808,6 +3391,27 @@ def test_create_gateway_guardrail_rejects_unknown_scorer_version(store: SqlAlche
             scorer_version=999,
             stage=GuardrailStage.BEFORE,
             action=GuardrailAction.VALIDATION,
+        )
+
+
+def test_create_gateway_guardrail_rejects_custom_code_scorer(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment(f"guardrail-custom-{uuid.uuid4().hex[:8]}")
+    serialized_scorer = json.dumps({
+        "name": "custom",
+        "call_source": "return len(outputs) > 0",
+        "call_signature": "(outputs)",
+        "original_func_name": "custom",
+    })
+    scorer = store.register_scorer(experiment_id, "custom-code-scorer", serialized_scorer)
+
+    with pytest.raises(MlflowException, match="do not support custom scorers"):
+        store.create_gateway_guardrail(
+            name="custom-guardrail",
+            scorer_id=scorer.scorer_id,
+            scorer_version=scorer.scorer_version,
+            stage=GuardrailStage.BEFORE,
+            action=GuardrailAction.VALIDATION,
+            created_by="test-user",
         )
 
 
@@ -3221,6 +3825,7 @@ def _insert_trace_with_cost(
     span_costs,
     is_gateway=True,
     endpoint_id="ep-test",
+    username=None,
 ):
     trace = SqlTraceInfo(
         request_id=trace_id,
@@ -3228,6 +3833,7 @@ def _insert_trace_with_cost(
         timestamp_ms=timestamp_ms,
         execution_time_ms=100,
         status="OK",
+        total_cost=sum(cost for _, cost in span_costs),
     )
     session.add(trace)
     session.flush()
@@ -3240,7 +3846,16 @@ def _insert_trace_with_cost(
         )
         session.add(metadata)
 
-    for span_id, cost in span_costs:
+    if username is not None:
+        session.add(
+            SqlTraceMetadata(
+                request_id=trace_id,
+                key=TraceMetadataKey.AUTH_USERNAME,
+                value=username,
+            )
+        )
+
+    for span_id, _ in span_costs:
         span = SqlSpan(
             trace_id=trace_id,
             experiment_id=experiment_id,
@@ -3252,16 +3867,6 @@ def _insert_trace_with_cost(
         )
         session.add(span)
         session.flush()
-
-        metric = SqlSpanMetrics(
-            trace_id=trace_id,
-            span_id=span_id,
-            key=SpanMetricKey.TOTAL_COST,
-            value=cost,
-        )
-        session.add(metric)
-
-    session.flush()
 
 
 def test_sum_gateway_trace_cost_basic(store: SqlAlchemyStore):
@@ -3362,3 +3967,53 @@ def test_sum_gateway_trace_cost_endpoint_filter(store: SqlAlchemyStore):
     # No endpoint filter includes both.
     total_all = store.sum_gateway_trace_cost(start_time_ms=0, end_time_ms=5000)
     assert abs(total_all - 0.35) < 1e-9
+
+
+def test_sum_gateway_trace_cost_username_filter(store: SqlAlchemyStore):
+    exp = store.create_experiment("cost-test-username")
+    exp_id = int(exp)
+
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _insert_trace_with_cost(session, exp_id, "t-alice", 1000, [("s1", 0.10)], username="alice")
+        _insert_trace_with_cost(session, exp_id, "t-bob", 1000, [("s1", 0.25)], username="bob")
+        # A gateway trace without any recorded username should be excluded when
+        # filtering by username.
+        _insert_trace_with_cost(session, exp_id, "t-anon", 1000, [("s1", 0.99)])
+
+    total_alice = store.sum_gateway_trace_cost(start_time_ms=0, end_time_ms=5000, username="alice")
+    assert abs(total_alice - 0.10) < 1e-9
+
+    total_bob = store.sum_gateway_trace_cost(start_time_ms=0, end_time_ms=5000, username="bob")
+    assert abs(total_bob - 0.25) < 1e-9
+
+    # No username filter includes every gateway trace.
+    total_all = store.sum_gateway_trace_cost(start_time_ms=0, end_time_ms=5000)
+    assert abs(total_all - 1.34) < 1e-9
+
+    # Unknown username matches nothing.
+    total_none = store.sum_gateway_trace_cost(start_time_ms=0, end_time_ms=5000, username="carol")
+    assert total_none == 0.0
+
+
+def test_sum_gateway_trace_cost_username_and_workspace(store: SqlAlchemyStore):
+    with store.ManagedSessionMaker(read_only=False) as session:
+        exp_ws = SqlExperiment(
+            name=f"cost-username-ws-{uuid.uuid4().hex}",
+            artifact_location="/tmp/pw",
+            lifecycle_stage="active",
+            workspace="workspace-p",
+        )
+        session.add(exp_ws)
+        session.flush()
+
+        _insert_trace_with_cost(
+            session, exp_ws.experiment_id, "t-a1", 1000, [("s1", 0.10)], username="alice"
+        )
+        _insert_trace_with_cost(
+            session, exp_ws.experiment_id, "t-a2", 1000, [("s1", 0.20)], username="bob"
+        )
+
+    total = store.sum_gateway_trace_cost(
+        start_time_ms=0, end_time_ms=5000, workspace="workspace-p", username="alice"
+    )
+    assert abs(total - 0.10) < 1e-9

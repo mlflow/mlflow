@@ -1,12 +1,21 @@
 import asyncio
+import subprocess
+from pathlib import Path
 from unittest import mock
 from unittest.mock import AsyncMock
 
 import pytest
 
-from mlflow.assistant.config import PermissionsConfig
+from mlflow.assistant.config import PermissionsConfig, set_config_user
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
-from mlflow.assistant.providers.tool_executor import _execute_bash_in_sandbox, execute_tool
+from mlflow.assistant.providers.tool_executor import (
+    _execute_bash_in_sandbox,
+    _execute_bash_on_host,
+    _execute_file_tool_in_sandbox,
+    execute_tool,
+    set_remote_caller,
+    set_tool_workspace,
+)
 from mlflow.server.sandbox import SandboxResult, SandboxUnavailableError
 
 
@@ -260,6 +269,125 @@ def test_bash_full_access_allows_any_command():
     assert "hello" in result
 
 
+@pytest.mark.parametrize(
+    ("command", "full_access", "expected_run_args"),
+    [
+        ("python -c \"print('hello')\"", False, ["python", "-c", "print('hello')"]),
+        ("echo hello", True, "echo hello"),
+    ],
+)
+def test_execute_bash_on_host_without_asyncio_subprocess_support(
+    command, full_access, expected_run_args, tmp_path
+):
+    with (
+        mock.patch(
+            "asyncio.create_subprocess_exec",
+            side_effect=NotImplementedError("subprocesses are unsupported by this event loop"),
+        ) as create_subprocess_exec,
+        mock.patch(
+            "asyncio.create_subprocess_shell",
+            side_effect=NotImplementedError("subprocesses are unsupported by this event loop"),
+        ) as create_subprocess_shell,
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.subprocess.run", wraps=subprocess.run
+        ) as run,
+    ):
+        result, is_error = _run(
+            _execute_bash_on_host(command, cwd=tmp_path, tracking_uri=None, full_access=full_access)
+        )
+
+    assert not is_error
+    assert result == "hello"
+    create_subprocess_exec.assert_not_called()
+    create_subprocess_shell.assert_not_called()
+    run.assert_called_once()
+    assert run.call_args.args == (expected_run_args,)
+    assert run.call_args.kwargs["shell"] is full_access
+
+
+def test_execute_bash_on_host_timeout():
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.subprocess.run",
+        side_effect=subprocess.TimeoutExpired("echo hello", 120),
+    ) as run:
+        result = _run(
+            _execute_bash_on_host("echo hello", cwd=None, tracking_uri=None, full_access=True)
+        )
+
+    assert result == ("Command timed out after 120 seconds", True)
+    run.assert_called_once()
+
+
+def test_execute_bash_on_host_refuses_python_without_project_in_restricted_mode():
+    with mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run:
+        result = _run(
+            _execute_bash_on_host(
+                'python3 -c "print(1)"', cwd=None, tracking_uri=None, full_access=False
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+def test_execute_bash_on_host_runs_python_without_project_with_full_access():
+    result = _run(
+        _execute_bash_on_host(
+            'python3 -c "print(1)"', cwd=None, tracking_uri=None, full_access=True
+        )
+    )
+
+    assert result == ("1", False)
+
+
+@pytest.mark.usefixtures("authenticated_user", "restricted_caller")
+def test_restricted_bash_on_host_denies_python_without_project():
+    # The static check sees the sandbox on and passes, so the call reaches the host guard.
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
+            side_effect=[True, False],
+        ) as sandbox_enabled,
+        mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
+        mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
+    ):
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    assert sandbox_enabled.call_count == 2
+    run_sandbox.assert_not_called()
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("authenticated_user", "restricted_caller")
+def test_restricted_bash_with_sandbox_off_denies_python_without_project_for_a_signed_in_caller():
+    command = 'python3 -c "print(1)"'
+    message = "Permission denied: python3 requires a configured project directory"
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled",
+            return_value=False,
+        ),
+        mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox,
+        mock.patch("mlflow.assistant.providers.tool_executor.subprocess.run") as run,
+    ):
+        via_execute_tool = _run(
+            execute_tool("Bash", {"command": command}, permissions=PermissionsConfig())
+        )
+        on_host = _run(
+            _execute_bash_on_host(command, cwd=None, tracking_uri=None, full_access=False)
+        )
+
+    assert via_execute_tool == (message, True)
+    assert on_host == (message, True)
+    run_sandbox.assert_not_called()
+    run.assert_not_called()
+
+
 def test_full_access_bypasses_permission_checks(workspace):
     perms = PermissionsConfig(full_access=True)
     result, is_error = _run(
@@ -272,6 +400,110 @@ def test_full_access_bypasses_permission_checks(workspace):
     )
     # Should not get "Permission denied" (may get file not found depending on OS)
     assert "Permission denied" not in result
+
+
+def test_read_runs_in_sandbox_when_enabled(workspace, monkeypatch):
+    # With the sandbox on, Read must run inside the container (run_in_sandbox), not on the host,
+    # so it gets the same isolation boundary as Bash.
+    monkeypatch.setattr(
+        "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled", lambda: True
+    )
+    (workspace / "note.txt").write_text("on host")
+    fake = SandboxResult(exit_code=0, output="from sandbox")
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox", return_value=fake) as run_sandbox:
+        result, is_error = _run(execute_tool("Read", {"file_path": "note.txt"}, cwd=workspace))
+
+    assert not is_error
+    # The content came from the sandbox, not from reading the host file in-process.
+    assert result == "from sandbox"
+    run_sandbox.assert_called_once()
+    argv = run_sandbox.call_args.args[0]
+    assert argv[0] == "python"
+    assert argv[1] == "-c"
+    assert run_sandbox.call_args.kwargs["environment"]["MLF_FILE"] == "note.txt"
+    assert run_sandbox.call_args.kwargs["workdir"] == workspace
+
+
+def test_write_in_sandbox_passes_content_via_env_and_skips_host(workspace, monkeypatch):
+    monkeypatch.setattr(
+        "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled", lambda: True
+    )
+    fake = SandboxResult(exit_code=0, output="")
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox", return_value=fake) as run_sandbox:
+        result, is_error = _run(
+            execute_tool(
+                "Write", {"file_path": "out.txt", "content": "line1\nline2"}, cwd=workspace
+            )
+        )
+
+    assert not is_error
+    env = run_sandbox.call_args.kwargs["environment"]
+    # Content is passed via the environment, never the command line, so it is not shell-quoted.
+    assert env["MLF_CONTENT"] == "line1\nline2"
+    assert env["MLF_FILE"] == "out.txt"
+    # The write happened in the container, not on the host.
+    assert not (workspace / "out.txt").exists()
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "expected"),
+    [(0, ("Edited notes.txt", False)), (3, ("old_string not found in notes.txt", True))],
+)
+def test_edit_in_sandbox(workspace, monkeypatch, exit_code, expected):
+    monkeypatch.setattr(
+        "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled", lambda: True
+    )
+    (workspace / "notes.txt").write_text("old text")
+    fake = SandboxResult(exit_code=exit_code, output="")
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox", return_value=fake) as run_sandbox:
+        result = _run(
+            execute_tool(
+                "Edit",
+                {"file_path": "notes.txt", "old_string": "old", "new_string": "new"},
+                cwd=workspace,
+            )
+        )
+
+    assert result == expected
+    env = run_sandbox.call_args.kwargs["environment"]
+    assert (env["MLF_FILE"], env["MLF_OLD"], env["MLF_NEW"]) == ("notes.txt", "old", "new")
+    # The edit runs in the container; the host file is untouched.
+    assert (workspace / "notes.txt").read_text() == "old text"
+
+
+@pytest.mark.parametrize(
+    ("use_cwd", "path", "message"),
+    [
+        (False, "notes.txt", "requires a configured project directory"),
+        (True, "../outside.txt", "malformed path"),
+        (True, "/etc/passwd", "malformed path"),
+    ],
+)
+def test_file_tool_in_sandbox_stays_in_the_workspace(workspace, use_cwd, path, message):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run_sandbox:
+        result, is_error = _run(
+            _execute_file_tool_in_sandbox(
+                "Read", {"file_path": path}, workspace if use_cwd else None
+            )
+        )
+
+    assert is_error
+    assert message in result
+    run_sandbox.assert_not_called()
+
+
+def test_file_tool_in_sandbox_maps_an_absolute_workspace_path(workspace):
+    fake = SandboxResult(exit_code=0, output="content")
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox", return_value=fake) as run_sandbox:
+        result = _run(
+            _execute_file_tool_in_sandbox(
+                "Read", {"file_path": str(workspace / "sub" / "notes.txt")}, workspace
+            )
+        )
+
+    assert result == ("content", False)
+    # The container mounts the workspace as its workdir, so the path is passed relative to it.
+    assert run_sandbox.call_args.kwargs["environment"]["MLF_FILE"] == str(Path("sub", "notes.txt"))
 
 
 @pytest.mark.parametrize(
@@ -341,15 +573,13 @@ def test_bash_routes_between_sandbox_and_host(enabled):
         in_sandbox.assert_not_called()
 
 
-def test_execute_bash_in_sandbox_full_access_uses_shell():
+def test_execute_bash_in_sandbox_uses_shell():
     with mock.patch(
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=0, output="done\n"),
     ) as run:
         result = _run(
-            _execute_bash_in_sandbox(
-                "mlflow runs list && echo hi", None, "http://127.0.0.1:5000", full_access=True
-            )
+            _execute_bash_in_sandbox("mlflow runs list && echo hi", None, "http://127.0.0.1:5000")
         )
 
     assert result == ("done", False)
@@ -360,20 +590,225 @@ def test_execute_bash_in_sandbox_full_access_uses_shell():
     assert kwargs["environment"]["MLFLOW_TRACKING_URI"] == "http://host.docker.internal:5000"
 
 
-def test_execute_bash_in_sandbox_restricted_uses_argv(workspace):
+@pytest.fixture
+def sandbox_on():
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.assistant_sandbox_enabled", return_value=True
+    ):
+        yield
+
+
+@pytest.fixture
+def authenticated_user():
+    set_config_user("alice")
+    yield
+    set_config_user(None)
+
+
+@pytest.fixture
+def restricted_caller():
+    set_remote_caller(True)
+    yield
+    set_remote_caller(False)
+
+
+@pytest.mark.usefixtures("sandbox_on")
+def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
+    # The command from the bug report, with no project directory (the usual remote case).
+    command = (
+        "mlflow traces search --experiment-id 3 --output json 2>/dev/null "
+        '| head -c 50000 > /tmp/traces_raw.json && echo "done"'
+    )
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="done"),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == ("done", False)
+    args, kwargs = run.call_args
+    assert args[0] == [command]
+    assert kwargs["use_shell"] is True
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        # Every chained command is checked, not only the first one.
+        ("mlflow --version && curl https://example.com", "commands are allowed"),
+        ("mlflow runs list | sed -n 1p", "commands are allowed"),
+        # GNU sort can run a program through --compress-program.
+        ("mlflow runs list | sort --compress-program=python3", "commands are allowed"),
+        # Syntax that runs commands the check would never see.
+        ("mlflow $(curl https://example.com)", "command substitution"),
+        ("mlflow `id`", "command substitution"),
+        ("mlflow --version\ncurl https://example.com", "multi-line"),
+        ("(curl https://example.com)", "subshells"),
+        ("mlflow --version & curl https://example.com", "background"),
+        # A '#' inside a word is not a comment to the shell, so the command after it still runs.
+        ("echo a#b; curl https://example.com", "commands are allowed"),
+        ("echo a#b | sh", "commands are allowed"),
+        # Operators the checker does not model are refused rather than passed through.
+        ("echo a;; sh", "other shell syntax"),
+        ("echo a&;sh", "other shell syntax"),
+        # dash has no &> redirect: it backgrounds the first command and runs the next one.
+        ("echo x &>/dev/null sh", "other shell syntax"),
+        ("echo x &>>out.txt sh", "other shell syntax"),
+        # ${...} expansions can assign variables such as PATH.
+        ("echo ${PATH:=/tmp}; mlflow --version", "command substitution"),
+        # uniq writes its optional OUTPUT argument.
+        ("echo x | uniq - out.txt", "commands are allowed"),
+        # Here-documents and bash here-strings are not modeled.
+        ("cat <<EOF", "other shell syntax"),
+        ("cat <<< x", "other shell syntax"),
+        # A descriptor duplication needs a descriptor number, not a file name.
+        ("mlflow --version >& out.txt", "malformed command"),
+        ("mlflow --version >", "malformed command"),
+    ],
+)
+def test_restricted_bash_in_sandbox_checks_every_command(command, message):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result, is_error = _run(
+            execute_tool("Bash", {"command": command}, permissions=PermissionsConfig())
+        )
+
+    assert is_error
+    assert message in result
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+def test_restricted_bash_in_sandbox_allows_python_in_a_project(workspace):
+    command = 'python3 -c "print(1)" | wc -l'
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="1"),
+    ):
+        result = _run(
+            execute_tool(
+                "Bash", {"command": command}, cwd=workspace, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("1", False)
+
+
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user", "restricted_caller")
+@pytest.mark.parametrize(
+    "command",
+    [
+        'python3 -c "import mlflow; print(mlflow.__version__)"',
+        'mlflow --version; python -c "print(1)"',
+    ],
+)
+def test_restricted_bash_in_sandbox_allows_python_without_a_project_for_an_authenticated_user(
+    command,
+):
+    with mock.patch(
+        "mlflow.server.sandbox.run_in_sandbox",
+        return_value=SandboxResult(exit_code=0, output="1"),
+    ) as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == ("1", False)
+    args, kwargs = run.call_args
+    assert args[0] == [command]
+    assert kwargs["workdir"] is None
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ('python3 -c "print(1)"', "python3"),
+        ('mlflow --version; python3 -c "print(1)"', "python3"),
+        ('mlflow --version | python -c "print(1)"', "python"),
+    ],
+)
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_or_authenticated_user(
+    command, name
+):
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(execute_tool("Bash", {"command": command}, permissions=PermissionsConfig()))
+
+    assert result == (f"Permission denied: {name} requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on", "authenticated_user")
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_for_an_unrestricted_caller():
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on", "restricted_caller")
+def test_restricted_bash_in_sandbox_refuses_python_without_a_project_for_an_anonymous_caller():
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result = _run(
+            execute_tool(
+                "Bash", {"command": 'python3 -c "print(1)"'}, permissions=PermissionsConfig()
+            )
+        )
+
+    assert result == ("Permission denied: python3 requires a configured project directory", True)
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mlflow --version > out.txt",
+        "mlflow --version 2>out.txt",
+        "mlflow --version >> out.txt",
+        "mlflow --version >| out.txt",
+        "cat <> out.txt",
+        "> out.txt mlflow --version",
+    ],
+)
+def test_restricted_bash_in_sandbox_refuses_file_writes_without_file_edits(command):
+    perms = PermissionsConfig(allow_edit_files=False)
+    with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
+        result, is_error = _run(execute_tool("Bash", {"command": command}, permissions=perms))
+
+    assert is_error
+    assert "writing files is not allowed" in result
+    run.assert_not_called()
+
+
+@pytest.mark.usefixtures("sandbox_on")
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Redirects before the command name, with and without a descriptor number.
+        "2>/dev/null mlflow --version",
+        ">/dev/null mlflow --version",
+        # Descriptor duplication and /dev/null do not write files.
+        "mlflow runs list 2>&1 | head -n 5",
+        "mlflow --version >&2",
+        "mlflow --version 2>&-",
+        "mlflow --version > /dev/null",
+        "mlflow --version < /dev/null",
+    ],
+)
+def test_restricted_bash_in_sandbox_allows_non_writing_redirects_without_file_edits(command):
+    perms = PermissionsConfig(allow_edit_files=False)
     with mock.patch(
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=0, output="ok"),
     ) as run:
-        result = _run(
-            _execute_bash_in_sandbox("mlflow runs list", workspace, None, full_access=False)
-        )
+        result = _run(execute_tool("Bash", {"command": command}, permissions=perms))
 
     assert result == ("ok", False)
-    args, kwargs = run.call_args
-    assert args[0] == ["mlflow", "runs", "list"]
-    assert kwargs["use_shell"] is False
-    assert kwargs["workdir"] == workspace
+    assert run.call_args.args[0] == [command]
 
 
 def test_execute_bash_in_sandbox_nonzero_exit_is_error():
@@ -381,12 +816,27 @@ def test_execute_bash_in_sandbox_nonzero_exit_is_error():
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=2, output="boom"),
     ):
-        result, is_error = _run(
-            _execute_bash_in_sandbox("mlflow bogus", None, None, full_access=True)
-        )
+        result, is_error = _run(_execute_bash_in_sandbox("mlflow bogus", None, None))
 
     assert is_error is True
     assert "boom" in result
+
+
+def test_execute_bash_in_sandbox_forwards_the_delegation_credential():
+    delegation_env = {"MLFLOW_TRACKING_AUTH": "assistant_delegation"}
+    with (
+        mock.patch(
+            "mlflow.assistant.providers.tool_executor._assistant_delegation_env",
+            return_value=delegation_env,
+        ),
+        mock.patch(
+            "mlflow.server.sandbox.run_in_sandbox",
+            return_value=SandboxResult(exit_code=0, output="ok"),
+        ) as run,
+    ):
+        _run(_execute_bash_in_sandbox("mlflow --version", None, None))
+
+    assert run.call_args.kwargs["environment"].items() >= delegation_env.items()
 
 
 def test_execute_bash_in_sandbox_timeout():
@@ -394,9 +844,7 @@ def test_execute_bash_in_sandbox_timeout():
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=-1, output="", timed_out=True),
     ):
-        result, is_error = _run(
-            _execute_bash_in_sandbox("sleep 1000", None, None, full_access=True)
-        )
+        result, is_error = _run(_execute_bash_in_sandbox("sleep 1000", None, None))
 
     assert is_error is True
     assert "timed out" in result
@@ -409,12 +857,40 @@ def test_execute_bash_in_sandbox_forwards_config_not_secrets(monkeypatch):
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=0, output="ok"),
     ) as run:
-        _run(_execute_bash_in_sandbox("mlflow --version", None, None, full_access=True))
+        _run(_execute_bash_in_sandbox("mlflow --version", None, None))
 
     env = run.call_args.kwargs["environment"]
     # Non-secret config is forwarded (and loopback-rewritten); host credentials are not.
     assert env["MLFLOW_REGISTRY_URI"] == "http://host.docker.internal:5000"
     assert "DATABRICKS_TOKEN" not in env
+
+
+async def _bash_env(sandbox: bool, workspace: str | None) -> dict[str, str]:
+    set_tool_workspace(workspace)
+    if sandbox:
+        with mock.patch(
+            "mlflow.server.sandbox.run_in_sandbox",
+            return_value=SandboxResult(exit_code=0, output="ok"),
+        ) as run:
+            await _execute_bash_in_sandbox("mlflow --version", None, "http://localhost:5000")
+        run.assert_called_once()
+        return run.call_args.kwargs["environment"]
+    with mock.patch(
+        "mlflow.assistant.providers.tool_executor.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, b"ok", b""),
+    ) as run:
+        await _execute_bash_on_host("mlflow --version", None, "http://localhost:5000", False)
+    run.assert_called_once()
+    return run.call_args.kwargs["env"]
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("workspace", ["team-a", None])
+def test_execute_bash_forwards_turn_workspace(monkeypatch, sandbox, workspace):
+    # The server's own MLFLOW_WORKSPACE never reaches the tool, even when no workspace is bound.
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")
+    env = _run(_bash_env(sandbox, workspace))
+    assert env.get("MLFLOW_WORKSPACE") == workspace
 
 
 # The credential portion is assembled from parts so no literal connection string is committed to
@@ -432,7 +908,7 @@ def test_execute_bash_in_sandbox_drops_registry_uri_with_credentials(monkeypatch
         "mlflow.server.sandbox.run_in_sandbox",
         return_value=SandboxResult(exit_code=0, output="ok"),
     ) as run:
-        _run(_execute_bash_in_sandbox("mlflow --version", None, None, full_access=True))
+        _run(_execute_bash_in_sandbox("mlflow --version", None, None))
 
     assert "MLFLOW_REGISTRY_URI" not in run.call_args.kwargs["environment"]
 
@@ -448,7 +924,6 @@ def test_execute_bash_in_sandbox_drops_tracking_uri_with_credentials():
                 "mlflow --version",
                 None,
                 f"postgresql://{_FAKE_USERINFO}@db.internal:5432/tracking",
-                full_access=True,
             )
         )
 
@@ -460,10 +935,24 @@ def test_execute_bash_in_sandbox_unavailable_does_not_fall_back_to_host():
         "mlflow.server.sandbox.run_in_sandbox",
         side_effect=SandboxUnavailableError("no daemon"),
     ):
-        result, is_error = _run(
-            _execute_bash_in_sandbox("mlflow --version", None, None, full_access=True)
-        )
+        result, is_error = _run(_execute_bash_in_sandbox("mlflow --version", None, None))
 
     assert is_error is True
     assert "Sandbox is enabled" in result
     assert "no daemon" in result
+
+
+def test_execute_bash_on_host_does_not_pass_on_the_server_internal_secrets(monkeypatch):
+    monkeypatch.setenv("_MLFLOW_ASSISTANT_DELEGATION_SIGNING_KEY", "signing-secret")
+    monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "gateway-secret")
+    monkeypatch.setattr("mlflow.assistant.providers.tool_executor.get_config_user", lambda: "alice")
+
+    result, is_error = _run(
+        _execute_bash_on_host("env", cwd=None, tracking_uri=None, full_access=True)
+    )
+
+    assert not is_error
+    assert "signing-secret" not in result
+    assert "gateway-secret" not in result
+    # The command still gets a credential scoped to the session owner.
+    assert "_MLFLOW_ASSISTANT_DELEGATION_TOKEN=" in result

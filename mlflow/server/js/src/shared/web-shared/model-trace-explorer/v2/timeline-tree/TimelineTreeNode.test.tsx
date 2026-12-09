@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import { screen } from '@testing-library/react';
 import { render } from '@databricks/web-shared/test-utils/render';
 import userEvent from '@testing-library/user-event';
@@ -7,14 +7,18 @@ import { useState } from 'react';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
-import { TimelineTreeNode } from './TimelineTreeNode';
-import { ModelSpanType, type ModelTraceSpanNode } from '../ModelTrace.types';
+import { getTimelineTreeRowHeight, TimelineTreeNode } from './TimelineTreeNode';
+import { ModelSpanType, type ModelTraceComparisonRole, type ModelTraceSpanNode } from '../ModelTrace.types';
 import {
   ModelTraceExplorerPreferencesContext,
   ModelTraceExplorerPreferencesProvider,
   type TimelineTreeMetric,
   useModelTraceExplorerPreferences,
 } from '../ModelTraceExplorerPreferencesContext';
+import {
+  ModelTraceExplorerViewStateContext,
+  useModelTraceExplorerViewState,
+} from '../ModelTraceExplorerViewStateContext';
 import { MOCK_TRACE } from '../../ModelTraceExplorer.test-utils';
 import { parseModelTraceToTree } from '../ModelTraceExplorer.utils';
 import { QueryClient, QueryClientProvider } from '../../../query-client/queryClient';
@@ -54,8 +58,52 @@ const MetricPreferencesOverride = ({
   );
 };
 
-const TestWrapper = ({ node = TEST_NODE, metrics }: { node?: ModelTraceSpanNode; metrics?: TimelineTreeMetric[] }) => {
-  const [selectedKey, setSelectedKey] = useState<string | number>(node.key);
+const ViewStateOverride = ({
+  children,
+  node,
+  comparisonSpan,
+  comparisonRole,
+}: {
+  children: React.ReactNode;
+  node: ModelTraceSpanNode;
+  comparisonSpan?: ModelTraceSpanNode;
+  comparisonRole?: ModelTraceComparisonRole;
+}) => {
+  const viewState = useModelTraceExplorerViewState();
+  const [activeTab, setActiveTab] = useState(viewState.activeTab);
+
+  return (
+    <ModelTraceExplorerViewStateContext.Provider
+      value={{
+        ...viewState,
+        activeTab,
+        setActiveTab,
+        comparisonNodeMap: comparisonSpan ? { [String(node.key)]: comparisonSpan } : {},
+        comparisonNodeRoleMap: comparisonRole ? { [String(node.key)]: comparisonRole } : {},
+      }}
+    >
+      {children}
+      <span data-testid="active-tab">{activeTab}</span>
+    </ModelTraceExplorerViewStateContext.Provider>
+  );
+};
+
+const TestWrapper = ({
+  node = TEST_NODE,
+  metrics,
+  comparisonSpan,
+  comparisonRole,
+  initialSelectedKey = node.key,
+  onSelect,
+}: {
+  node?: ModelTraceSpanNode;
+  metrics?: TimelineTreeMetric[];
+  comparisonSpan?: ModelTraceSpanNode;
+  comparisonRole?: ModelTraceComparisonRole;
+  initialSelectedKey?: string | number;
+  onSelect?: (node: ModelTraceSpanNode) => void;
+}) => {
+  const [selectedKey, setSelectedKey] = useState<string | number>(initialSelectedKey);
   const [expandedKeys, setExpandedKeys] = useState<Set<string | number>>(new Set([]));
   const [queryClient] = useState(() => new QueryClient());
 
@@ -67,7 +115,10 @@ const TestWrapper = ({ node = TEST_NODE, metrics }: { node?: ModelTraceSpanNode;
       setExpandedKeys={setExpandedKeys}
       traceStartTime={0}
       traceEndTime={0}
-      onSelect={(selectedNode) => setSelectedKey(selectedNode.key)}
+      onSelect={(selectedNode) => {
+        setSelectedKey(selectedNode.key);
+        onSelect?.(selectedNode);
+      }}
       linesToRender={[]}
     />
   );
@@ -78,11 +129,13 @@ const TestWrapper = ({ node = TEST_NODE, metrics }: { node?: ModelTraceSpanNode;
         <IntlProvider locale="en">
           <DesignSystemProvider>
             <ModelTraceExplorerPreferencesProvider>
-              {metrics ? (
-                <MetricPreferencesOverride metrics={metrics}>{timelineTreeNode}</MetricPreferencesOverride>
-              ) : (
-                timelineTreeNode
-              )}
+              <ViewStateOverride node={node} comparisonSpan={comparisonSpan} comparisonRole={comparisonRole}>
+                {metrics ? (
+                  <MetricPreferencesOverride metrics={metrics}>{timelineTreeNode}</MetricPreferencesOverride>
+                ) : (
+                  timelineTreeNode
+                )}
+              </ViewStateOverride>
             </ModelTraceExplorerPreferencesProvider>
           </DesignSystemProvider>
         </IntlProvider>
@@ -130,6 +183,42 @@ describe('TimelineTreeNode', () => {
     expect(screen.queryByText('2K')).not.toBeInTheDocument();
   });
 
+  it.each([
+    { metrics: ['duration', 'tokens'] as TimelineTreeMetric[], node: { ...METRICS_NODE, tokenUsage: undefined } },
+    { metrics: ['tokens', 'cost'] as TimelineTreeMetric[], node: METRICS_NODE },
+    {
+      metrics: ['tokens', 'cost'] as TimelineTreeMetric[],
+      node: {
+        ...METRICS_NODE,
+        tokenUsage: undefined,
+        cost: { input_cost: 0.01, output_cost: 0.02, total_cost: 0.03 },
+      },
+    },
+    {
+      metrics: ['tokens', 'cost'] as TimelineTreeMetric[],
+      node: { ...METRICS_NODE, tokenUsage: undefined },
+    },
+    {
+      metrics: ['tokens', 'cost'] as TimelineTreeMetric[],
+      node: { ...METRICS_NODE, tokenUsage: undefined },
+      comparisonSpan: METRICS_NODE,
+      comparisonRole: 'baseline' as ModelTraceComparisonRole,
+    },
+    {
+      metrics: ['tokens', 'cost'] as TimelineTreeMetric[],
+      node: { ...METRICS_NODE, tokenUsage: undefined },
+      comparisonSpan: METRICS_NODE,
+      comparisonRole: 'candidate' as ModelTraceComparisonRole,
+    },
+  ])('estimates the rendered metric row height for $metrics', ({ metrics, node, comparisonSpan, comparisonRole }) => {
+    render(
+      <TestWrapper node={node} metrics={metrics} comparisonSpan={comparisonSpan} comparisonRole={comparisonRole} />,
+    );
+
+    const hasMetricRow = screen.queryByTestId(`span-metric-row-${node.key}`) !== null;
+    expect(getTimelineTreeRowHeight(node, metrics, comparisonSpan, comparisonRole)).toBe(hasMetricRow ? 48 : 32);
+  });
+
   it('stops the active connector below the selected span', async () => {
     render(<TestWrapper />);
 
@@ -161,5 +250,28 @@ describe('TimelineTreeNode', () => {
 
     await userEvent.click(parentExpandButton);
     expect(screen.getAllByTestId(/timeline-tree-node/)).toHaveLength(1);
+  });
+
+  it('shows a neutral link count indicator that opens the links tab', async () => {
+    const onSelect = jest.fn();
+    const nodeWithLinks: ModelTraceSpanNode = {
+      ...METRICS_NODE,
+      links: [{ trace_id: 'tr-linked', span_id: 'linked-span' }],
+    };
+    render(<TestWrapper node={nodeWithLinks} initialSelectedKey="another-span" onSelect={onSelect} />);
+
+    expect(screen.getByTestId('active-tab')).toHaveTextContent('content');
+    expect(screen.getByTestId(`span-link-tag-${nodeWithLinks.key}`)).toHaveTextContent('1');
+
+    await userEvent.click(screen.getByTestId(`span-link-tag-${nodeWithLinks.key}`));
+
+    expect(screen.getByTestId('active-tab')).toHaveTextContent('links');
+    expect(onSelect).toHaveBeenCalledWith(nodeWithLinks);
+  });
+
+  it('does not show a link indicator when the span has no links', () => {
+    render(<TestWrapper node={METRICS_NODE} />);
+
+    expect(screen.queryByTestId(`span-link-tag-${METRICS_NODE.key}`)).not.toBeInTheDocument();
   });
 });

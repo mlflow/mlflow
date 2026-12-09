@@ -19,10 +19,17 @@ import {
   TRACE_SCHEMA_VERSION,
   TraceMetadataKey,
 } from '../core/constants';
-import { convertHrTimeToMs, aggregateUsageFromSpans } from '../core/utils';
+import { convertHrTimeToMs, aggregateUsageFromSpans, isRootSpan } from '../core/utils';
 import { getConfig } from '../core/config';
 import { MlflowClient } from '../clients';
+import { formatNoSpanDataMessage, getUnwritableTraceArtifactLocation } from '../clients/artifacts';
 import { executeOnSpanEndHooks, executeOnSpanStartHooks } from './span_processor_hooks';
+import { resolveEnvironmentMetadata } from '../core/utils/environment';
+import {
+  isSpanIngestionUnsupportedError,
+  sendOtlpSpansIfSupported,
+  serializeSpansToOtlpBytes,
+} from './otlp';
 
 /**
  * Generate a MLflow-compatible trace ID for the given span.
@@ -51,12 +58,13 @@ export class MlflowSpanProcessor implements SpanProcessor {
     let traceId: string;
     const experimentId = getConfig().experimentId;
 
-    if (!span.parentSpanContext?.spanId) {
+    if (isRootSpan(span)) {
       // This is a root span
       traceId = generateTraceId(span);
 
       // Build trace metadata, merging context-injected values
       const traceMetadata: Record<string, string> = {
+        ...resolveEnvironmentMetadata(),
         [TraceMetadataKey.SCHEMA_VERSION]: TRACE_SCHEMA_VERSION,
       };
       const ctxMetadata = getConfiguredTraceMetadata();
@@ -109,7 +117,7 @@ export class MlflowSpanProcessor implements SpanProcessor {
     executeOnSpanEndHooks(span);
 
     // Only trigger trace export for root span completion
-    if (span.parentSpanContext?.spanId) {
+    if (!isRootSpan(span)) {
       return;
     }
 
@@ -126,6 +134,8 @@ export class MlflowSpanProcessor implements SpanProcessor {
       return;
     }
 
+    // V3 search reads user and session from TraceInfo metadata. Only UC-backed V4 traces need
+    // those values promoted to root-span attributes.
     this.updateTraceInfo(trace.info, span);
     // Aggregate token usage from all spans and add to trace metadata
     const allSpans = Array.from(trace.spanDict.values());
@@ -176,15 +186,23 @@ export class MlflowSpanProcessor implements SpanProcessor {
 export class MlflowSpanExporter implements SpanExporter {
   private _client: MlflowClient;
   private _pendingExports: Record<string, Promise<void>> = {}; // traceId -> export promise
+  private _trackingUri: string;
+  private _spanIngestionUnsupported = false;
 
-  constructor(client: MlflowClient) {
+  /**
+   * @param trackingUri The tracking URI `client` was built for. Bound here so a
+   * later `init()` that changes the global config cannot change how traces sent
+   * through this client are exported.
+   */
+  constructor(client: MlflowClient, trackingUri: string) {
     this._client = client;
+    this._trackingUri = trackingUri;
   }
 
   export(spans: OTelReadableSpan[], _resultCallback: (result: ExportResult) => void): void {
     for (const span of spans) {
       // Only export root spans
-      if (span.parentSpanContext?.spanId) {
+      if (!isRootSpan(span)) {
         continue;
       }
 
@@ -210,20 +228,123 @@ export class MlflowSpanExporter implements SpanExporter {
    * Export a complete trace to the MLflow backend
    * Step 1: Create trace metadata via StartTraceV3 endpoint
    * Step 2: Upload trace data (spans) via artifact repository pattern
+   * Step 3: Send OTLP spans to the span-ingestion endpoint so they land in the
+   * spans table that powers DB-backed metrics (best-effort, see
+   * {@link exportSpansToTrackingStore})
+   *
+   * Steps 2 and 3 depend only on step 1, so they run concurrently. Only the
+   * artifact upload decides whether the export succeeded, unless the SDK cannot
+   * write to the trace's artifact location (see {@link exportSpansWithoutArtifact}).
    */
   private async exportTraceToBackend(trace: Trace): Promise<void> {
     try {
       // Step 1: Create trace metadata in backend
       const traceInfo = await this._client.createTrace(trace.info);
-      // Step 2: Upload trace data (spans) to artifact storage
-      await this._client.uploadTraceData(traceInfo, trace.data);
-    } catch (error) {
-      console.error(`Failed to export trace ${trace.info.traceId}:`, error);
-      throw error;
+      const unwritableLocation = getUnwritableTraceArtifactLocation(this._trackingUri, traceInfo);
+      if (unwritableLocation !== undefined) {
+        await this.exportSpansWithoutArtifact(traceInfo, trace, unwritableLocation);
+        return;
+      }
+      const [upload] = await Promise.allSettled([
+        // Step 2: Upload trace data (spans) to artifact storage
+        this._client.uploadTraceData(traceInfo, trace.data),
+        // Step 3: Persist spans to the tracking-store DB for cost/token metrics
+        this.exportSpansToTrackingStore(traceInfo, trace),
+      ]);
+      if (upload.status === 'rejected') {
+        throw upload.reason;
+      }
     } finally {
       // Remove the promise from the pending exports
       delete this._pendingExports[trace.info.traceId];
     }
+  }
+
+  /**
+   * Export spans for a trace whose artifact location the SDK cannot write (e.g.
+   * `s3://` on a server started with `--no-serve-artifacts`). The tracking store
+   * then holds the only copy of the spans, so the export succeeds only if the
+   * server accepts them.
+   */
+  private async exportSpansWithoutArtifact(
+    traceInfo: TraceInfo,
+    trace: Trace,
+    artifactLocation: string,
+  ): Promise<void> {
+    let reason: string;
+    try {
+      // Drop warnings that say the spans remain in the trace artifact; the error below replaces them.
+      if (await this.sendSpansToTrackingStore(traceInfo, trace, () => {})) {
+        return;
+      }
+      reason = this._spanIngestionUnsupported
+        ? 'the tracking server does not support span ingestion'
+        : 'the spans were not sent to the tracking server';
+    } catch (err) {
+      if (isSpanIngestionUnsupportedError(err)) {
+        this._spanIngestionUnsupported = true;
+      }
+      reason = `the tracking server did not accept the spans: ${String(err)}`;
+    }
+    throw new Error(formatNoSpanDataMessage(trace.info.traceId, artifactLocation, reason));
+  }
+
+  /**
+   * Send the trace's spans to the tracking store's OTLP span-ingestion endpoint
+   * (mirrors the WAL daemon's sendOtlpSpans). Best-effort and never rejects: the
+   * trace is exported through the artifact, so an ingestion failure must not
+   * fail the export.
+   */
+  private async exportSpansToTrackingStore(traceInfo: TraceInfo, trace: Trace): Promise<void> {
+    try {
+      await this.sendSpansToTrackingStore(traceInfo, trace);
+    } catch (err) {
+      if (isSpanIngestionUnsupportedError(err)) {
+        if (!this._spanIngestionUnsupported) {
+          this._spanIngestionUnsupported = true;
+          console.warn(
+            `[mlflow] Span ingestion is not supported by the tracking server ` +
+              `(HTTP ${err.status}); skipping OTLP span export for the rest of this process. ` +
+              'Spans remain in the trace artifact only.',
+          );
+        }
+      } else {
+        console.warn(
+          `Failed to send OTLP spans for trace ${trace.info.traceId} to the tracking store; ` +
+            `spans remain in the trace artifact only: ${String(err)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Send the trace's spans to the tracking store and return whether they were
+   * sent. Skipped for Databricks tracking URIs, for traces that are not stored
+   * in an MLflow experiment, and after the server reports that span ingestion is
+   * unsupported. Rejects when the request fails.
+   */
+  private async sendSpansToTrackingStore(
+    traceInfo: TraceInfo,
+    trace: Trace,
+    warn?: (message: string) => void,
+  ): Promise<boolean> {
+    const experimentId = traceInfo.traceLocation.mlflowExperiment?.experimentId;
+    if (experimentId === undefined || this._spanIngestionUnsupported) {
+      return false;
+    }
+
+    const otlpBytes = serializeSpansToOtlpBytes(
+      trace.data.spans.map((s) => s._span),
+      this._trackingUri,
+    );
+    return await sendOtlpSpansIfSupported(
+      this._trackingUri,
+      experimentId,
+      otlpBytes,
+      (id, bytes) => this._client.exportOtlpSpans(id, bytes),
+      `trace ${trace.info.traceId}`,
+      warn,
+    );
   }
 
   /**

@@ -42,9 +42,9 @@ These features are not available when using `--gunicorn-opts` or `--waitress-opt
 
 Controls which Host headers the server accepts. This prevents DNS rebinding attacks by validating incoming requests:
 
-| CLI Option        | Environment Variable          | Default                |
-| ----------------- | ----------------------------- | ---------------------- |
-| `--allowed-hosts` | `MLFLOW_SERVER_ALLOWED_HOSTS` | localhost, private IPs |
+| CLI Option        | Environment Variable          | Default                                                                  |
+| ----------------- | ----------------------------- | ------------------------------------------------------------------------ |
+| `--allowed-hosts` | `MLFLOW_SERVER_ALLOWED_HOSTS` | localhost, private IPs, Kubernetes Service FQDNs (`*.svc.cluster.local`) |
 
 **Example**:
 
@@ -58,6 +58,8 @@ mlflow server --allowed-hosts "*.company.com,192.168.*"
 # Allow all (not recommended)
 mlflow server --allowed-hosts "*"
 ```
+
+A pattern made of an IPv4 address prefix and `*`, such as `192.168.*` or the default private-network entries, matches only IP addresses, not host names that begin with the same digits. The `fc00:*` and `fd00:*` patterns, which are in the defaults, likewise match only IPv6 addresses. To allow host names such as `192.168.1.5.nip.io`, add a pattern for them, for example `192.168.*.nip.io`.
 
 ### CORS Origins
 
@@ -117,7 +119,7 @@ Default configuration works out of the box:
 mlflow server
 ```
 
-This setup accepts connections from localhost and any private IPs.
+This setup accepts connections from localhost, private IPs, and Kubernetes Service FQDNs (`*.svc.cluster.local`).
 
 ### Remote Tracking Server
 

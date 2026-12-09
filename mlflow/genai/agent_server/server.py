@@ -17,6 +17,7 @@ from mlflow.genai.agent_server.utils import get_request_headers, set_request_hea
 from mlflow.genai.agent_server.validator import BaseAgentValidator, ResponsesAgentValidator
 from mlflow.pyfunc import ResponsesAgent
 from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
 
 logger = logging.getLogger(__name__)
 STREAM_KEY = "stream"
@@ -112,7 +113,7 @@ class AgentServer:
         else:
             self.validator = BaseAgentValidator()
 
-        self.app = FastAPI(title="Agent Server")
+        self.app = FastAPI(title="Agent Server", **fastapi_telemetry_kwargs(logs=False))
 
         if enable_chat_proxy:
             self._setup_chat_proxy_middleware()

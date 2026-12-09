@@ -52,6 +52,51 @@ _NUMERIC_BUILTINS = [mean, minimum, maximum]
         pytest.param(majority_vote, ["x", "x", "y"], "x", id="majority_vote-categorical_majority"),
         pytest.param(majority_vote, [True], True, id="majority_vote-single"),
         pytest.param(majority_vote, ["only"], "only", id="majority_vote-single_categorical"),
+        pytest.param(majority_vote, ["yes", True, False], True, id="majority_vote-mixed_pass"),
+        pytest.param(
+            majority_vote, ["no", "no", True, True, False], "no", id="majority_vote-mixed_fail"
+        ),
+        pytest.param(
+            majority_vote,
+            [True, "yes", "yes", "no", "no"],
+            "yes",
+            id="majority_vote-mixed_most_common_on_winning_side",
+        ),
+        pytest.param(
+            majority_vote, ["yes", True, "no", False], False, id="majority_vote-mixed_tie"
+        ),
+        pytest.param(majority_vote, ["yes", "no"], "no", id="majority_vote-yes_no_tie"),
+        pytest.param(
+            majority_vote, ["yes", "maybe", "maybe"], "maybe", id="majority_vote-no_reading"
+        ),
+        pytest.param(
+            majority_vote, [True, "maybe", "maybe"], "maybe", id="majority_vote-bool_no_reading"
+        ),
+        pytest.param(
+            majority_vote,
+            ["YES", "YES", " yes ", False, False],
+            "YES",
+            id="majority_vote-case_and_space",
+        ),
+        pytest.param(
+            majority_vote,
+            ["yes ", "yes ", True, False, False],
+            "yes",
+            id="majority_vote-padded_winner_trimmed",
+        ),
+        pytest.param(majority_vote, ["YES", "no"], "no", id="majority_vote-case_insensitive_tie"),
+        pytest.param(
+            majority_vote,
+            [CategoricalRating.NO, CategoricalRating.NO, True, False],
+            CategoricalRating.NO,
+            id="majority_vote-rating_enum",
+        ),
+        pytest.param(
+            majority_vote,
+            ["great", "good", "bad"],
+            "bad",
+            id="majority_vote-ordinal_labels_keep_raw_vote",
+        ),
         # mean
         pytest.param(mean, [1.0, 2.0, 3.0], 2.0, id="mean-basic"),
         pytest.param(mean, [2], 2, id="mean-single"),
@@ -228,6 +273,33 @@ def test_ensemble_majority_vote_end_to_end():
     fb = agg(outputs="hello")
     assert fb.value is True
     assert fb.name == "vote"
+
+
+def test_ensemble_majority_vote_mixes_yes_no_and_bool():
+    @scorer
+    def _judge_yes(outputs) -> str:
+        return "yes"
+
+    agg = make_scorer_ensemble(
+        name="vote",
+        scorers=[_judge_yes, _always_true, _always_false],
+        ensemble_fn="majority_vote",
+    )
+    assert agg(outputs="hello").value is True
+
+
+def test_majority_vote_rationale_reports_yes_no_counts():
+    result = majority_vote(["no", "no", True, True, False])
+    assert result.value == "no"
+    assert result.rationale == (
+        "Majority vote over 5 scorers: {'no': 2, True: 2, False: 1}, "
+        "counted as yes/no: {'yes': 2, 'no': 3}"
+    )
+
+
+def test_majority_vote_rationale_without_yes_no_reading():
+    result = majority_vote(["x", "x", "y"])
+    assert result.rationale == "Majority vote over 3 scorers: {'x': 2, 'y': 1}"
 
 
 def test_ensemble_dispatches_mixed_signatures():
@@ -479,6 +551,21 @@ def test_ensemble_in_evaluate(is_in_databricks):
     result = mlflow.genai.evaluate(data=data, scorers=[agg])
     # agg_any is order-independent, so the ensemble feedback is logged for every row
     assert "ensemble/mean" in result.metrics
+
+
+def test_ensemble_majority_vote_padded_label_in_evaluate(is_in_databricks):
+    @scorer
+    def _padded_yes(outputs) -> str:
+        return "yes "
+
+    data = pd.DataFrame({"inputs": [{"q": "a"}], "outputs": ["a"]})
+    agg = make_scorer_ensemble(
+        name="vote",
+        scorers=[_padded_yes, _padded_yes, _always_true, _always_false, _always_false],
+        ensemble_fn="majority_vote",
+    )
+    result = mlflow.genai.evaluate(data=data, scorers=[agg])
+    assert result.metrics["vote/mean"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -744,3 +831,65 @@ def test_ensemble_metadata_captures_error_feedback():
     # to_dictionary() puts error info under the nested "feedback.error" key
     assert sub[0]["feedback"]["error"]["error_code"] == "ValueError"
     assert sub[0]["feedback"]["error"]["error_message"] == "boom"
+
+
+# ---------------------------------------------------------------------------
+# session_level tests
+# ---------------------------------------------------------------------------
+
+
+def test_ensemble_inherits_common_session_level():
+    from mlflow.genai.scorers.builtin_scorers import ConversationCompleteness
+
+    agg = make_scorer_ensemble(
+        name="conv_agg",
+        scorers=[ConversationCompleteness(session_level="episode")],
+        ensemble_fn="majority_vote",
+    )
+    assert agg.session_level == "episode"
+
+
+def test_ensemble_rejects_mixed_session_levels():
+    from mlflow.genai.scorers.builtin_scorers import ConversationCompleteness
+
+    with pytest.raises(MlflowException, match="same session_level"):
+        make_scorer_ensemble(
+            name="mixed_levels",
+            scorers=[
+                ConversationCompleteness(session_level="trip"),
+                ConversationCompleteness(session_level="episode"),
+            ],
+            ensemble_fn="majority_vote",
+        )
+
+
+def test_ensemble_session_level_round_trip():
+    from mlflow.genai.scorers.builtin_scorers import ConversationCompleteness
+
+    agg = make_scorer_ensemble(
+        name="conv_agg",
+        scorers=[
+            ConversationCompleteness(session_level="episode"),
+            ConversationCompleteness(name="cc2", session_level="episode"),
+        ],
+        ensemble_fn="majority_vote",
+    )
+    dumped = agg.model_dump()
+    assert dumped["session_level"] == "episode"
+    for sub in dumped["ensemble_scorer_data"]["scorers"]:
+        assert sub["session_level"] == "episode"
+
+    restored = Scorer.model_validate(dumped)
+    assert restored.session_level == "episode"
+    assert all(s.session_level == "episode" for s in restored._scorers)
+
+
+def test_ensemble_rejects_session_level_on_non_session_sub_scorer():
+    # A single-turn sub-scorer cannot carry a session_level, even when all members
+    # would agree on the value.
+    with pytest.raises(MlflowException, match="not a session-level scorer"):
+        make_scorer_ensemble(
+            name="bad_mix",
+            scorers=[Correctness(session_level="episode")],
+            ensemble_fn="majority_vote",
+        )

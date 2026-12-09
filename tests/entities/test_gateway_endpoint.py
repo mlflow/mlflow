@@ -1,4 +1,8 @@
+import pytest
+
 from mlflow.entities import (
+    FallbackConfig,
+    FallbackStrategy,
     GatewayEndpoint,
     GatewayEndpointBinding,
     GatewayEndpointModelMapping,
@@ -383,6 +387,24 @@ def test_endpoint_proto_round_trip():
     assert restored.created_by == endpoint.created_by
     assert restored.last_updated_by == endpoint.last_updated_by
     assert len(restored.model_mappings) == 0
+    assert restored.exclude_content is False
+
+
+def test_endpoint_exclude_content_proto_round_trip():
+    endpoint = GatewayEndpoint(
+        endpoint_id="endpoint-excl",
+        name="Exclude Content Endpoint",
+        created_at=1234567890000,
+        last_updated_at=1234567891000,
+        usage_tracking=True,
+        exclude_content=True,
+    )
+
+    proto = endpoint.to_proto()
+    restored = GatewayEndpoint.from_proto(proto)
+
+    assert restored.usage_tracking is True
+    assert restored.exclude_content is True
 
 
 def test_endpoint_binding_proto_round_trip():
@@ -406,3 +428,24 @@ def test_endpoint_binding_proto_round_trip():
     assert restored.last_updated_at == binding.last_updated_at
     assert restored.created_by == binding.created_by
     assert restored.last_updated_by == binding.last_updated_by
+
+
+def test_fallback_config_proto_round_trip_preserves_unset_max_attempts():
+    config = FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=None)
+
+    proto = config.to_proto()
+    assert not proto.HasField("max_attempts")
+
+    restored = FallbackConfig.from_proto(proto)
+
+    # None means "try all fallback models"; it must not come back as 0,
+    # which would mean the opposite.
+    assert restored.max_attempts is None
+    assert restored.strategy == config.strategy
+
+
+@pytest.mark.parametrize("max_attempts", [0, 1, 5])
+def test_fallback_config_proto_round_trip_preserves_max_attempts(max_attempts):
+    config = FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=max_attempts)
+    restored = FallbackConfig.from_proto(config.to_proto())
+    assert restored.max_attempts == max_attempts

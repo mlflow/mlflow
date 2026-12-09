@@ -22,6 +22,8 @@ tailored specifically for MLflow trace data structures.
 
 from typing import Any
 
+_MISSING = object()
+
 
 def split_path_respecting_backticks(path: str) -> list[str]:
     """
@@ -133,32 +135,34 @@ def filter_json_by_fields(data: dict[str, Any], field_paths: list[str]) -> dict[
     """
     result = {}
 
-    # Collect all actual paths by expanding wildcards
-    expanded_paths = set()
+    # Collect all actual paths by expanding wildcards. Paths are kept as tuples of
+    # segments so that keys containing dots (e.g. "mlflow.traceName") are not re-split.
+    expanded_paths: set[tuple[str, ...]] = set()
     for field_path in field_paths:
         if "*" in field_path:
             # Find all actual paths that match this wildcard pattern
-            matching_paths = find_matching_paths(data, field_path)
-            expanded_paths.update(matching_paths)
+            expanded_paths.update(find_matching_paths(data, field_path))
         else:
             # Direct path
-            expanded_paths.add(field_path)
+            expanded_paths.add(tuple(split_path_respecting_backticks(field_path)))
 
     # Build the result by including only the specified paths
     for path in expanded_paths:
-        parts = split_path_respecting_backticks(path)
-        set_nested_value(result, parts, get_nested_value_safe(data, parts))
+        parts = list(path)
+        value = get_nested_value_safe(data, parts, default=_MISSING)
+        if value is not _MISSING:
+            set_nested_value(result, parts, value)
 
     return result
 
 
-def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[str]:
-    """Find all actual paths in data that match a wildcard pattern."""
+def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[tuple[str, ...]]:
+    """Find all actual paths in data that match a wildcard pattern, as tuples of segments."""
     parts = split_path_respecting_backticks(wildcard_path)
 
-    def find_paths(current_data, current_parts, current_path=""):
+    def find_paths(current_data, current_parts, current_path=()):
         if not current_parts:
-            return [current_path.lstrip(".")]
+            return [current_path]
 
         part = current_parts[0]
         remaining = current_parts[1:]
@@ -167,24 +171,21 @@ def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[str]:
             paths = []
             if isinstance(current_data, dict):
                 for key in current_data.keys():
-                    new_path = f"{current_path}.{key}"
-                    paths.extend(find_paths(current_data[key], remaining, new_path))
+                    paths.extend(find_paths(current_data[key], remaining, (*current_path, key)))
             elif isinstance(current_data, list):
                 for i, item in enumerate(current_data):
-                    new_path = f"{current_path}.{i}"
-                    paths.extend(find_paths(item, remaining, new_path))
+                    paths.extend(find_paths(item, remaining, (*current_path, str(i))))
             return paths
         else:
             if isinstance(current_data, dict) and part in current_data:
-                new_path = f"{current_path}.{part}"
-                return find_paths(current_data[part], remaining, new_path)
+                return find_paths(current_data[part], remaining, (*current_path, part))
             return []
 
     return find_paths(data, parts)
 
 
-def get_nested_value_safe(data: dict[str, Any], parts: list[str]) -> Any | None:
-    """Safely get nested value, returning None if path doesn't exist."""
+def get_nested_value_safe(data: dict[str, Any], parts: list[str], default: Any = None) -> Any:
+    """Safely get nested value, returning `default` if path doesn't exist."""
     current = data
     for part in parts:
         if isinstance(current, dict) and part in current:
@@ -192,15 +193,12 @@ def get_nested_value_safe(data: dict[str, Any], parts: list[str]) -> Any | None:
         elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
             current = current[int(part)]
         else:
-            return None
+            return default
     return current
 
 
 def set_nested_value(data: dict[str, Any], parts: list[str], value: Any) -> None:
     """Set a nested value in a dictionary, creating intermediate dicts/lists as needed."""
-    if value is None:
-        return
-
     current = data
     for i, part in enumerate(parts[:-1]):
         if part.isdigit() and isinstance(current, list):

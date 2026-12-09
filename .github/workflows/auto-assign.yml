@@ -4,17 +4,23 @@ on:
   schedule:
     # Run every 3 hours to check for new maintainer comments
     - cron: "0 */3 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch: # Allow manual triggering
   pull_request:
     paths:
       - .github/workflows/auto-assign.yml
       - .github/workflows/auto-assign.js
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
 
 permissions: {}
+cache-mode: none
 
 jobs:
   scan-and-assign:

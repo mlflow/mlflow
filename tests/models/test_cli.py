@@ -778,6 +778,74 @@ def test_env_manager_unsupported_value():
         )
 
 
+@pytest.mark.parametrize("command", [models_cli.build_docker, models_cli.generate_dockerfile])
+def test_docker_commands_reject_uv_env_manager(command, tmp_path):
+    runner = CliRunner()
+    help_result = runner.invoke(command, ["--help"], catch_exceptions=False)
+    assert "- virtualenv:" in help_result.output
+    assert "- uv:" not in help_result.output
+
+    args = (
+        ["--name", "test-model"]
+        if command is models_cli.build_docker
+        else ["--output-directory", str(tmp_path / "context")]
+    )
+    with (
+        mock.patch("mlflow.models.python_api.get_flavor_backend") as python_api_backend,
+        mock.patch("mlflow.models.cli.get_flavor_backend") as cli_backend,
+        pytest.raises(MlflowException, match=r"Building a model container supports one of"),
+    ):
+        runner.invoke(
+            command,
+            [*args, "--model-uri", "s3://bucket/model", "--env-manager", "uv"],
+            catch_exceptions=False,
+        )
+    python_api_backend.assert_not_called()
+    cli_backend.assert_not_called()
+    if command is models_cli.generate_dockerfile:
+        assert not (tmp_path / "context").exists()
+
+
+def test_build_docker_python_api_rejects_uv_before_backend_selection():
+    with mock.patch("mlflow.models.python_api.get_flavor_backend") as get_backend:
+        with pytest.raises(MlflowException, match=r"Building a model container supports one of"):
+            mlflow.models.build_docker(model_uri="s3://bucket/model", env_manager="uv")
+    get_backend.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("opencv-python==4.8.0", ["opencv-python==4.8.0"]),
+        ("x==1.0,z==2.0", ["x==1.0", "z==2.0"]),
+        ("x==1.0, z==2.0,", ["x==1.0", "z==2.0"]),
+        ("x>=1,<2,z==2.0", ["x>=1,<2", "z==2.0"]),
+        ("x[a,b]==1.0,z", ["x[a,b]==1.0", "z"]),
+        (
+            'numpy; platform_machine in "x86_64,aarch64",packaging',
+            ['numpy; platform_machine in "x86_64,aarch64"', "packaging"],
+        ),
+        ("x; sys_platform in 'linux,darwin',z", ["x; sys_platform in 'linux,darwin'", "z"]),
+    ],
+)
+def test_predict_splits_pip_requirements_override(value, expected):
+    with mock.patch("mlflow.models.python_api.predict") as mock_predict:
+        CliRunner().invoke(
+            models_cli.predict,
+            ["--model-uri", "model", "--pip-requirements-override", value],
+            catch_exceptions=False,
+        )
+    mock_predict.assert_called_once()
+    assert mock_predict.call_args.kwargs["pip_requirements_override"] == expected
+
+
+def test_predict_without_pip_requirements_override():
+    with mock.patch("mlflow.models.python_api.predict") as mock_predict:
+        CliRunner().invoke(models_cli.predict, ["--model-uri", "model"], catch_exceptions=False)
+    mock_predict.assert_called_once()
+    assert mock_predict.call_args.kwargs["pip_requirements_override"] is None
+
+
 def test_host_invalid_value():
     class MyModel(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input):

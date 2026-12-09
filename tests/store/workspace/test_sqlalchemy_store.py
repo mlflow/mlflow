@@ -1,12 +1,31 @@
+import datetime
+import logging
 from unittest import mock
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
+from mlflow.entities.entity_type import EntityAssociationType
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
+from mlflow.store.tracking.dbmodels.models import (
+    SqlAssessmentDailyRollup,
+    SqlDataset,
+    SqlEntityAssociation,
+    SqlEvaluationDataset,
+    SqlGatewayEndpoint,
+    SqlInput,
+    SqlInputTag,
+    SqlLoggedModel,
+    SqlSkill,
+    SqlSkillVersion,
+    SqlSpanCostDailyRollup,
+    SqlTraceInfo,
+    SqlTraceMetricDailyRollup,
+    SqlTraceRollupRebuild,
+)
 from mlflow.store.workspace.dbmodels.models import SqlWorkspace
 from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
@@ -542,6 +561,163 @@ def test_delete_workspace_fails_on_naming_conflict(workspace_store):
     assert ws.name == "team-a"
 
 
+def _insert_skill(session, *, workspace, organization, name):
+    session.execute(
+        sa.text(
+            "INSERT INTO skills (workspace, organization, name, created_at, "
+            "last_updated_at) VALUES (:ws, :org, :name, 0, 0)"
+        ),
+        {"ws": workspace, "org": organization, "name": name},
+    )
+
+
+def test_delete_workspace_set_default_allows_same_name_different_organization(workspace_store):
+    # Skills are keyed on (organization, name), so the same name under different
+    # organizations is not a conflict when merging into the default workspace.
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _insert_skill(session, workspace="team-a", organization="acme", name="code-review")
+        _insert_skill(
+            session, workspace=DEFAULT_WORKSPACE_NAME, organization="other", name="code-review"
+        )
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        moved = session.execute(
+            sa.text("SELECT COUNT(*) FROM skills WHERE workspace = :ws"),
+            {"ws": DEFAULT_WORKSPACE_NAME},
+        ).scalar_one()
+    assert moved == 2
+
+
+def test_delete_workspace_set_default_blocks_same_organization_and_name(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _insert_skill(session, workspace="team-a", organization="acme", name="code-review")
+        _insert_skill(
+            session, workspace=DEFAULT_WORKSPACE_NAME, organization="acme", name="code-review"
+        )
+
+    with pytest.raises(MlflowException, match="already exist in the default workspace"):
+        workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+    assert workspace_store.get_workspace("team-a").name == "team-a"
+
+
+def test_delete_workspace_set_default_blocks_conflicting_secret_names(workspace_store):
+
+    def _insert_secret(session, *, workspace, secret_name, secret_id):
+        session.execute(
+            sa.text(
+                "INSERT INTO secrets (secret_id, secret_name, workspace, encrypted_value, "
+                "wrapped_dek, kek_version, masked_value, created_at, last_updated_at) "
+                "VALUES (:secret_id, :secret_name, :ws, :value, :dek, 1, 'masked', 0, 0)"
+            ),
+            {
+                "secret_id": secret_id,
+                "secret_name": secret_name,
+                "ws": workspace,
+                "value": b"encrypted",
+                "dek": b"dek",
+            },
+        )
+
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _insert_secret(session, workspace="team-a", secret_name="shared", secret_id="s-team-a")
+        _insert_secret(
+            session, workspace=DEFAULT_WORKSPACE_NAME, secret_name="shared", secret_id="s-default"
+        )
+
+    with pytest.raises(MlflowException, match=r"secrets: 'shared'"):
+        workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+    assert workspace_store.get_workspace("team-a").name == "team-a"
+
+
+def test_delete_workspace_set_default_merges_unnamed_endpoints(workspace_store):
+    # Fast guard to record the following behaviour: `endpoints.name` is nullable, and SQL
+    # treats NULL = NULL as unknown, so two unnamed endpoints are not a clash currently.
+    # Comparing the names in Python, where None == None, would refuse this merge (i.e. the
+    # reassignment of each resource's workspace to `default`). The cross-dialect version,
+    # which also covers SQL Server refusing that merge at the database level, is
+    # tests/db/test_workspace_set_default.py.
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        session.add_all([
+            SqlGatewayEndpoint(endpoint_id="e-a", name=None, workspace="team-a"),
+            SqlGatewayEndpoint(
+                endpoint_id="e-default", name=None, workspace=DEFAULT_WORKSPACE_NAME
+            ),
+        ])
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        moved = {
+            (endpoint.endpoint_id, endpoint.workspace)
+            for endpoint in session.query(SqlGatewayEndpoint)
+        }
+    assert moved == {
+        ("e-a", DEFAULT_WORKSPACE_NAME),
+        ("e-default", DEFAULT_WORKSPACE_NAME),
+    }
+
+
+def _seed_skill_with_version(session, workspace, source_type="git"):
+    session.add(SqlSkill(workspace=workspace, organization="acme", name="code-review"))
+    session.add(
+        SqlSkillVersion(
+            workspace=workspace,
+            organization="acme",
+            name="code-review",
+            version=1,
+            source_type=source_type,
+            source="mlflow-artifacts:/skills/@acme/code-review/content"
+            if source_type == "mlflow"
+            else "s.git",
+        )
+    )
+
+
+def test_delete_workspace_set_default_blocks_mlflow_backed_skills(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_skill_with_version(session, "team-a", source_type="mlflow")
+
+    with pytest.raises(MlflowException, match="MLflow-backed skill versions") as exc:
+        workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+    assert exc.value.error_code == "INVALID_STATE"
+    assert workspace_store.get_workspace("team-a").name == "team-a"
+    with workspace_store.ManagedSessionMaker() as session:
+        assert session.query(SqlSkillVersion.workspace).one()[0] == "team-a"
+
+
+def test_delete_workspace_set_default_allows_external_skill_sources(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_skill_with_version(session, "team-a")
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        assert session.query(SqlSkillVersion.workspace).one()[0] == DEFAULT_WORKSPACE_NAME
+
+
+def test_delete_workspace_cascade_removes_skill_graph(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_skill_with_version(session, "team-a")
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        for model in (
+            SqlSkill,
+            SqlSkillVersion,
+        ):
+            assert session.query(model).count() == 0
+
+
 def test_delete_workspace_cascade_removes_resources(workspace_store):
     workspace_store.create_workspace(Workspace(name="team-a", description=None))
 
@@ -565,6 +741,14 @@ def test_delete_workspace_cascade_removes_resources(workspace_store):
 
     with pytest.raises(MlflowException, match="not found"):
         workspace_store.get_workspace("team-a")
+
+
+def test_delete_workspace_cascade_does_not_log_the_store_uri(workspace_store, caplog):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with caplog.at_level(logging.INFO, logger="mlflow.store.workspace.sqlalchemy_store"):
+        workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+    assert "mlflow gc" in caplog.text
+    assert workspace_store._workspace_uri not in caplog.text
 
 
 def test_delete_workspace_cascade_removes_experiment_with_runs(workspace_store):
@@ -600,6 +784,246 @@ def test_delete_workspace_cascade_removes_experiment_with_runs(workspace_store):
             {"run_id": "run-in-team-a"},
         ).scalar()
         assert run_count == 0
+
+
+_WORKSPACE_ASSOCIATION_TYPES = [
+    EntityAssociationType.EXPERIMENT,
+    EntityAssociationType.RUN,
+    EntityAssociationType.MODEL,
+    EntityAssociationType.TRACE,
+    EntityAssociationType.EVALUATION_DATASET,
+]
+
+
+def _workspace_association_ids(suffix):
+    return [
+        f"{entity_type}-{side}-{suffix}"
+        for entity_type in _WORKSPACE_ASSOCIATION_TYPES
+        for side in ("src", "dst")
+    ]
+
+
+# One input per deletion arm, with the other end on an id that belongs to no workspace,
+# so each arm is exercised on its own.
+_WORKSPACE_INPUT_ARMS = [
+    ("DATASET", "dataset", "RUN", None),
+    ("RUN_INPUT", "run", "MODEL_INPUT", None),
+    ("RUN_OUTPUT", "run", "MODEL_OUTPUT", None),
+    ("DATASET", None, "RUN", "run"),
+    ("RUN_INPUT", None, "MODEL_INPUT", "model"),
+    ("RUN_OUTPUT", None, "MODEL_OUTPUT", "model"),
+]
+
+
+def _workspace_input_ids(suffix):
+    return [f"arm-{i}-{suffix}" for i in range(len(_WORKSPACE_INPUT_ARMS))]
+
+
+def _seed_run_with_links(session, *, workspace, experiment_id, suffix):
+    session.execute(
+        sa.text(
+            "INSERT INTO experiments (experiment_id, name, workspace, lifecycle_stage) "
+            "VALUES (:id, :name, :ws, 'active')"
+        ),
+        {"id": experiment_id, "name": f"exp-{suffix}", "ws": workspace},
+    )
+    session.execute(
+        sa.text(
+            "INSERT INTO runs (run_uuid, name, experiment_id, lifecycle_stage, status, "
+            "source_type, start_time, end_time) "
+            "VALUES (:run_id, :name, :exp_id, 'active', 'FINISHED', 'LOCAL', 0, 0)"
+        ),
+        {"run_id": f"run-{suffix}", "name": "test-run", "exp_id": experiment_id},
+    )
+    session.add_all([
+        SqlDataset(
+            dataset_uuid=f"dataset-{suffix}",
+            experiment_id=experiment_id,
+            name="train",
+            digest="abc",
+            dataset_source_type="code",
+            dataset_source="{}",
+        ),
+        SqlEvaluationDataset(
+            dataset_id=f"eval-{suffix}",
+            workspace=workspace,
+            name=f"eval-{suffix}",
+            created_time=0,
+            last_update_time=0,
+        ),
+        SqlLoggedModel(
+            model_id=f"model-{suffix}",
+            experiment_id=experiment_id,
+            name="model",
+            artifact_location="/tmp",
+            creation_timestamp_ms=0,
+            last_updated_timestamp_ms=0,
+            status=0,
+        ),
+        SqlTraceInfo(
+            request_id=f"trace-{suffix}",
+            experiment_id=experiment_id,
+            timestamp_ms=0,
+            status="OK",
+        ),
+    ])
+    session.flush()
+    session.add_all([
+        SqlInput(
+            input_uuid=f"input-{suffix}",
+            source_type="DATASET",
+            source_id=f"dataset-{suffix}",
+            destination_type="RUN",
+            destination_id=f"run-{suffix}",
+        ),
+        SqlInput(
+            input_uuid=f"model-input-{suffix}",
+            source_type="RUN_INPUT",
+            source_id=f"run-{suffix}",
+            destination_type="MODEL_INPUT",
+            destination_id=f"model-{suffix}",
+        ),
+        SqlInput(
+            input_uuid=f"model-output-{suffix}",
+            source_type="RUN_OUTPUT",
+            source_id=f"run-{suffix}",
+            destination_type="MODEL_OUTPUT",
+            destination_id=f"model-{suffix}",
+        ),
+        SqlEntityAssociation(
+            association_id=f"assoc-{suffix}",
+            source_type=EntityAssociationType.EVALUATION_DATASET,
+            source_id=f"eval-{suffix}",
+            destination_type=EntityAssociationType.EXPERIMENT,
+            destination_id=str(experiment_id),
+        ),
+        SqlEntityAssociation(
+            association_id=f"trace-run-{suffix}",
+            source_type=EntityAssociationType.TRACE,
+            source_id=f"trace-{suffix}",
+            destination_type=EntityAssociationType.RUN,
+            destination_id=f"run-{suffix}",
+        ),
+        # Prompt version ids are not unique across workspaces, so both workspaces link the
+        # same one. Only the deleted workspace's association should be removed.
+        SqlEntityAssociation(
+            association_id=f"trace-prompt-{suffix}",
+            source_type=EntityAssociationType.TRACE,
+            source_id=f"trace-{suffix}",
+            destination_type=EntityAssociationType.PROMPT_VERSION,
+            destination_id="shared-prompt/1",
+        ),
+    ])
+    # One association per entity type and side, with the other end on a prompt version
+    # (not workspace-scoped), so each branch of the deletion filter is exercised on its own.
+    entity_ids = {
+        EntityAssociationType.EXPERIMENT: str(experiment_id),
+        EntityAssociationType.RUN: f"run-{suffix}",
+        EntityAssociationType.MODEL: f"model-{suffix}",
+        EntityAssociationType.TRACE: f"trace-{suffix}",
+        EntityAssociationType.EVALUATION_DATASET: f"eval-{suffix}",
+    }
+    for entity_type, entity_id in entity_ids.items():
+        session.add_all([
+            SqlEntityAssociation(
+                association_id=f"{entity_type}-src-{suffix}",
+                source_type=entity_type,
+                source_id=entity_id,
+                destination_type=EntityAssociationType.PROMPT_VERSION,
+                destination_id="linked-prompt/1",
+            ),
+            SqlEntityAssociation(
+                association_id=f"{entity_type}-dst-{suffix}",
+                source_type=EntityAssociationType.PROMPT_VERSION,
+                source_id="linked-prompt/1",
+                destination_type=entity_type,
+                destination_id=entity_id,
+            ),
+        ])
+    for input_uuid, (source_type, source, destination_type, destination) in zip(
+        _workspace_input_ids(suffix), _WORKSPACE_INPUT_ARMS
+    ):
+        session.add(
+            SqlInput(
+                input_uuid=input_uuid,
+                source_type=source_type,
+                source_id=f"{source}-{suffix}" if source else "external",
+                destination_type=destination_type,
+                destination_id=f"{destination}-{suffix}" if destination else "external",
+            )
+        )
+    session.flush()
+    session.add(SqlInputTag(input_uuid=f"input-{suffix}", name="mlflow.data.context", value="x"))
+
+
+def test_delete_workspace_cascade_removes_inputs_and_entity_associations(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_run_with_links(session, workspace="team-a", experiment_id=999, suffix="a")
+        _seed_run_with_links(
+            session, workspace=DEFAULT_WORKSPACE_NAME, experiment_id=998, suffix="default"
+        )
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        assert sorted(r.input_uuid for r in session.query(SqlInput)) == sorted([
+            "input-default",
+            "model-input-default",
+            "model-output-default",
+            *_workspace_input_ids("default"),
+        ])
+        assert [r.input_uuid for r in session.query(SqlInputTag)] == ["input-default"]
+        assert sorted(r.association_id for r in session.query(SqlEntityAssociation)) == sorted([
+            "assoc-default",
+            "trace-prompt-default",
+            "trace-run-default",
+            *_workspace_association_ids("default"),
+        ])
+
+
+def test_delete_workspace_cascade_removes_rollups(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    day = datetime.date(2026, 1, 1)
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        for experiment_id, workspace in [(999, "team-a"), (998, DEFAULT_WORKSPACE_NAME)]:
+            session.execute(
+                sa.text(
+                    "INSERT INTO experiments (experiment_id, name, workspace, lifecycle_stage) "
+                    "VALUES (:id, :name, :ws, 'active')"
+                ),
+                {"id": experiment_id, "name": f"exp-{experiment_id}", "ws": workspace},
+            )
+            session.add_all([
+                SqlTraceRollupRebuild(
+                    experiment_id=experiment_id, rollup_day=day, rollup_family="trace"
+                ),
+                *(
+                    model(
+                        experiment_id=experiment_id,
+                        rollup_day=day,
+                        metric_name="m",
+                        grouping_set="all",
+                        sample_count=1,
+                    )
+                    for model in (
+                        SqlTraceMetricDailyRollup,
+                        SqlSpanCostDailyRollup,
+                        SqlAssessmentDailyRollup,
+                    )
+                ),
+            ])
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        for model in (
+            SqlTraceRollupRebuild,
+            SqlTraceMetricDailyRollup,
+            SqlSpanCostDailyRollup,
+            SqlAssessmentDailyRollup,
+        ):
+            assert [r.experiment_id for r in session.query(model)] == [998]
 
 
 def test_delete_workspace_restrict_blocks_when_resources_exist(workspace_store):
