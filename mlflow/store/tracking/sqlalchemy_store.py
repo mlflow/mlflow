@@ -1116,7 +1116,7 @@ class SqlAlchemyStore(
 
     def create_run(self, experiment_id, user_id, start_time, tags, run_name):
         with self.ManagedSessionMaker(read_only=False) as session:
-            experiment = self.get_experiment(experiment_id)
+            experiment = self._get_experiment(session, experiment_id, ViewType.ALL)
             self._check_experiment_is_active(experiment)
 
             run_id = uuid.uuid4().hex
