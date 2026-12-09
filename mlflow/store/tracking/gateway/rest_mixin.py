@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from mlflow.entities import (
@@ -66,9 +67,26 @@ from mlflow.protos.service_pb2 import (
     UpdateGatewayModelDefinition,
     UpdateGatewaySecret,
 )
+from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
 from mlflow.utils.proto_json_utils import message_to_json
+
+_logger = logging.getLogger(__name__)
+
+
+def _warn_if_exclude_content_unsupported(
+    exclude_content: bool | None, endpoint_proto: ProtoGatewayEndpoint
+) -> None:
+    # A server that predates the field drops it from the request without an error, and
+    # the endpoint keeps logging full content; make that visible to the caller.
+    if exclude_content and not endpoint_proto.HasField("exclude_content"):
+        _logger.warning(
+            "The tracking server did not apply exclude_content=True to gateway endpoint "
+            "%s, likely because it does not support it yet. Traces for this endpoint will "
+            "include request and response content; upgrade the server to exclude it.",
+            endpoint_proto.endpoint_id,
+        )
 
 
 class RestGatewayStoreMixin:
@@ -249,6 +267,7 @@ class RestGatewayStoreMixin:
         fallback_config: FallbackConfig | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool = True,
+        exclude_content: bool = False,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with associated model definitions.
@@ -263,6 +282,8 @@ class RestGatewayStoreMixin:
             experiment_id: Optional experiment ID for tracing. Only used when usage_tracking
                           is True. If not provided and usage_tracking is True, one is auto-created.
             usage_tracking: Whether to enable usage tracking for this endpoint.
+            exclude_content: Whether to exclude request/response content from traces
+                            while keeping usage metadata.
 
         Returns:
             The created GatewayEndpoint object with associated model mappings.
@@ -276,9 +297,13 @@ class RestGatewayStoreMixin:
                 fallback_config=fallback_config.to_proto() if fallback_config else None,
                 experiment_id=experiment_id,
                 usage_tracking=usage_tracking,
+                # Only when requested, so creating endpoints keeps working against servers
+                # whose tracking store doesn't take the parameter.
+                exclude_content=exclude_content or None,
             )
         )
         response_proto = self._call_endpoint(CreateGatewayEndpoint, req_body)
+        _warn_if_exclude_content_unsupported(exclude_content, response_proto.endpoint)
         return GatewayEndpoint.from_proto(response_proto.endpoint)
 
     def get_gateway_endpoint(
@@ -308,6 +333,7 @@ class RestGatewayStoreMixin:
         model_configs: list[GatewayEndpointModelConfig] | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
+        exclude_content: bool | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -321,6 +347,8 @@ class RestGatewayStoreMixin:
             model_configs: Optional new list of model configurations (replaces all linkages).
             experiment_id: Optional new experiment ID for tracing.
             usage_tracking: Optional flag to enable/disable usage tracking.
+            exclude_content: Optional flag to exclude request/response content from
+                            traces while keeping usage metadata.
 
         Returns:
             The updated GatewayEndpoint object.
@@ -337,9 +365,11 @@ class RestGatewayStoreMixin:
                 else [],
                 experiment_id=experiment_id,
                 usage_tracking=usage_tracking,
+                exclude_content=exclude_content,
             )
         )
         response_proto = self._call_endpoint(UpdateGatewayEndpoint, req_body)
+        _warn_if_exclude_content_unsupported(exclude_content, response_proto.endpoint)
         return GatewayEndpoint.from_proto(response_proto.endpoint)
 
     def delete_gateway_endpoint(self, endpoint_id: str) -> None:

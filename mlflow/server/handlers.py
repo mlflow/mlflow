@@ -7469,6 +7469,9 @@ def _create_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when enabled (False is the default), so stores that predate the
+        # parameter, e.g. plugin stores, keep working for requests that don't use it.
+        **({"exclude_content": True} if request_message.exclude_content else {}),
     )
     response_message = CreateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7550,6 +7553,12 @@ def _update_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when set, as for create; an explicit False is how redaction is turned off.
+        **(
+            {"exclude_content": request_message.exclude_content}
+            if request_message.HasField("exclude_content")
+            else {}
+        ),
     )
     response_message = UpdateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
