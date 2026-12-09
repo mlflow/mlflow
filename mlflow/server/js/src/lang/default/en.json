@@ -4059,6 +4059,10 @@
     "defaultMessage": "oldest first",
     "description": "Ascending creation date sort direction"
   },
+  "AgfZi5": {
+    "defaultMessage": "Run ID",
+    "description": "Title for the run color legend on the parallel coordinates plot in MLflow compare runs"
+  },
   "AgjhWE": {
     "defaultMessage": "See less",
     "description": "Model trace explorer > selected span > code snippet > see less button"
@@ -6362,6 +6366,10 @@
   "I9bJ/T": {
     "defaultMessage": "Select All",
     "description": "Option to select all items in the item selector"
+  },
+  "IAOqVd": {
+    "defaultMessage": "Run ID",
+    "description": "Title above the run color legend on the scatter plot in MLflow compare runs"
   },
   "IARcQx": {
     "defaultMessage": "Manage workspace {name}",
