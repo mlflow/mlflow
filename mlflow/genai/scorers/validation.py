@@ -116,9 +116,8 @@ def _validate_unique_scorer_names(scorers: list[Any]) -> None:
 
     names = ", ".join(f"`{name}`" for name in duplicates)
     raise MlflowException.invalid_parameter_value(
-        f"Duplicate scorer names found in `scorers`: {names}. Scorer names are used as "
-        "assessment names, so scorers that share a name at the same session level produce a "
-        "single results column and a single aggregated metric. Give each scorer a unique name, "
+        f"Duplicate scorer names found in `scorers`: {names}. Scorer names must be unique "
+        "in the single evaluation run. Give each scorer a unique name, "
         'e.g. `Correctness(name="correctness_gpt4o")` or `@scorer(name="my_scorer")`.'
     )
 
