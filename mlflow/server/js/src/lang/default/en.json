@@ -1007,6 +1007,10 @@
     "defaultMessage": "Open trace comparison",
     "description": "Accessible label for a matched trace comparison row"
   },
+  "1R0Zcr": {
+    "defaultMessage": "Add new tag",
+    "description": "Tag assignment modal > Button that adds an empty key-value row"
+  },
   "1RAM3C": {
     "defaultMessage": "Failed to delete some API keys. Please try again.",
     "description": "Gateway > Bulk delete API keys modal > Error message"
@@ -10030,6 +10034,10 @@
   "ThrXMh": {
     "defaultMessage": "Inputs",
     "description": "Table section name for schema inputs in the model comparison page"
+  },
+  "Thvxee": {
+    "defaultMessage": "Manage experiment tags",
+    "description": "Label for the experiment header button that opens Settings to edit experiment tags"
   },
   "Tl63jz": {
     "defaultMessage": "All runs are filtered",
