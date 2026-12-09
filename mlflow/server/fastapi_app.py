@@ -409,8 +409,12 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     fastapi_app.include_router(assistant_router, prefix=static_prefix)
 
     # Include native artifact upload/download router for ASGI streaming
-    # This provides /api/2.0/mlflow-artifacts/artifacts/* and /ajax-api/2.0/... routes
+    # This provides /api/2.0/mlflow-artifacts/artifacts/* and /ajax-api/2.0/... routes.
+    # The unprefixed routes are kept for backward compatibility; without the prefixed ones,
+    # uploads under --static-prefix fall through to Flask and are buffered in memory.
     fastapi_app.include_router(artifact_router)
+    if static_prefix:
+        fastapi_app.include_router(artifact_router, prefix=static_prefix)
 
     add_registry_exception_handlers(fastapi_app)
     for route_prefix in get_mcp_server_api_route_prefixes():

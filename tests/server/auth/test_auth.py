@@ -468,14 +468,21 @@ def test_find_fastapi_validator_handles_static_prefix(monkeypatch):
     assert _find_fastapi_validator("/mlflow/api/2.0/mlflow/experiments/search", "GET") is None
 
 
-def test_find_fastapi_validator_leaves_prefixed_artifact_paths_to_flask(monkeypatch):
-    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, "/mlflow")
-    artifact_path = "/api/2.0/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+# Prefixes that overlap the API paths must not break the unprefixed artifact routes.
+@pytest.mark.parametrize("static_prefix", ["/mlflow", "/api", "/ajax-api"])
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_find_fastapi_validator_handles_prefixed_artifact_paths(
+    monkeypatch, method, static_prefix, api_prefix
+):
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, static_prefix)
+    artifact_path = f"{api_prefix}/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+    qualname = "_get_fastapi_proxy_artifact_validator.<locals>.validator"
 
-    native = _find_fastapi_validator(artifact_path, "GET")
-    assert native.__qualname__ == "_get_fastapi_proxy_artifact_validator.<locals>.validator"
-
-    assert _find_fastapi_validator(f"/mlflow{artifact_path}", "GET") is None
+    assert _find_fastapi_validator(artifact_path, method).__qualname__ == qualname
+    assert (
+        _find_fastapi_validator(f"{static_prefix}{artifact_path}", method).__qualname__ == qualname
+    )
 
 
 def test_proxy_artifact_mpu_path_detection():
@@ -839,6 +846,37 @@ def test_proxy_artifact_list_query_param_uses_experiment_permission_on_fastapi_s
         auth=(username2, password2),
     )
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "fastapi_client",
+    [
+        {
+            "MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini",
+            "_MLFLOW_SERVER_SERVE_ARTIFACTS": "true",
+            STATIC_PREFIX_ENV_VAR: "/mlflow",
+        }
+    ],
+    indirect=True,
+)
+def test_native_proxy_artifact_routes_enforce_permissions_under_static_prefix(
+    fastapi_client, monkeypatch
+):
+    base = fastapi_client.tracking_uri + "/mlflow"
+    owner, owner_pw = create_user(base)
+    other, other_pw = create_user(base)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = MlflowClient(base).create_experiment("prefixed-native-artifact-auth")
+
+    url = f"{base}/api/2.0/mlflow-artifacts/artifacts/{experiment_id}/run-id/artifacts/f.bin"
+    assert requests.put(url, data=b"payload").status_code == 401
+    assert requests.put(url, data=b"payload", auth=(other, other_pw)).status_code == 403
+    assert requests.put(url, data=b"payload", auth=(owner, owner_pw)).status_code == 200
+
+    assert requests.get(url, auth=(other, other_pw)).status_code == 403
+    resp = requests.get(url, auth=(owner, owner_pw))
+    assert resp.status_code == 200
+    assert resp.content == b"payload"
 
 
 @pytest.mark.parametrize("mpu_action", ["create", "complete", "abort"])
