@@ -45,7 +45,6 @@ from mlflow.server.auth.routes import (
     GET_TRACE_ARTIFACT,
     GET_TRACE_ARTIFACT_V3,
     INVOKE_GENAI_EVALUATE,
-    INVOKE_ISSUE_DETECTION,
     REMOVE_ROLE_PERMISSION,
     SEARCH_DATASETS,
     UPDATE_ROLE_PERMISSION,
@@ -3833,9 +3832,8 @@ def test_create_classification_folds_duplicate_prompt_tags_last_wins(
     ("path", "validator", "extra_body"),
     [
         (CREATE_PROMPTLAB_RUN, "validate_can_create_promptlab_run", {}),
-        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
         (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
-        # An explicit model, so the check is the run veto alone and not the schedule's secret.
+        # No `secret_id`, so the check is the run veto alone.
         ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
     ],
 )
@@ -3866,7 +3864,6 @@ def test_alternate_run_creation_paths_carry_the_run_veto(
     ("path", "validator", "extra_body"),
     [
         ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
-        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
         (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
     ],
 )
