@@ -1968,14 +1968,15 @@ def test_get_decrypted_secret_integration_multiple_secrets(store):
     assert decrypted2 == {"api_key": "key-2"}
 
 
-def _create_judge_endpoint(store: SqlAlchemyStore) -> GatewayEndpoint:
+@pytest.fixture
+def judge_endpoint(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="judge-key", secret_value={"api_key": "sk-test"}, provider="openai"
     )
     model_def = store.create_gateway_model_definition(
         name="judge-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4o-mini"
     )
-    return store.create_gateway_endpoint(
+    endpoint = store.create_gateway_endpoint(
         name="judge-endpoint",
         model_configs=[
             GatewayEndpointModelConfig(
@@ -1986,15 +1987,20 @@ def _create_judge_endpoint(store: SqlAlchemyStore) -> GatewayEndpoint:
         ],
         usage_tracking=False,
     )
+    yield endpoint
+    # The shared store fixture doesn't clean up gateway endpoints or model definitions
+    # when MLFLOW_TRACKING_URI points at a long-lived database.
+    store.delete_gateway_endpoint(endpoint.endpoint_id)
+    store.delete_gateway_model_definition(model_def.model_definition_id)
 
 
 def _judge_model(serialized_scorer: str) -> str | None:
     return json.loads(serialized_scorer)["instructions_judge_pydantic_data"]["model"]
 
 
+@pytest.mark.usefixtures("judge_endpoint")
 def test_gateway_scorer_methods_with_single_connection_pool(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("single_connection_pool_scorers")
-    _create_judge_endpoint(store)
     scorer_json = json.dumps({
         "instructions_judge_pydantic_data": {"model": "gateway:/judge-endpoint"}
     })
