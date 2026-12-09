@@ -1645,12 +1645,13 @@ def _modify_item_assignees(
         except MlflowException as e:
             if start == 0:
                 raise
-            # Each call is all or nothing, so exactly the earlier batches were applied.
+            # The earlier batches are confirmed. This batch may still have been applied if the
+            # error came after the server committed it, for example a lost response.
             verb = "Added assignees to" if add else "Removed assignees from"
             raise MlflowException(
                 f"{verb} {start} of {len(item_ids)} items in review queue {queue_id!r} before "
-                f"the server refused the rest; the other items weren't changed. Repeating the "
-                f"call is safe. Error: {e.message}",
+                f"a request failed; the failed request may also have been applied. Repeating "
+                f"the call is safe. Error: {e.message}",
                 error_code=ErrorCode.Value(e.error_code),
             ) from e
         updated += [ReviewQueueItem.from_dict(i) for i in resp.get("review_queue_items", [])]
@@ -1715,7 +1716,7 @@ def add_review_queue_item_assignees(
 
     Each call to the server updates up to 100 items and assignees together, all or nothing,
     so items are sent in batches of 100 minus the number of assignees. If a later batch fails,
-    the error says how many items were updated.
+    the error says how many items were confirmed as updated.
 
     .. code-block:: python
 
@@ -1760,7 +1761,7 @@ def remove_review_queue_item_assignees(
     with :py:func:`migrate_labeling_session` first.
 
     Items are sent in batches of 100, each updated all or nothing. If a later batch fails,
-    the error says how many items were updated.
+    the error says how many items were confirmed as updated.
 
     Args:
         experiment_id: The experiment that owns the queue.
