@@ -85,7 +85,9 @@ export const ModelTraceExplorerTextFieldRenderer = ({
 
   const filter = searchFilter?.trim();
   const rehypePlugins =
-    filter && activeMatch ? [highlightMarkdownMatches(filter, activeMatch.matchIndex, Boolean(containsActiveMatch))] : [];
+    filter && activeMatch
+      ? [highlightMarkdownMatches(filter, activeMatch.matchIndex, Boolean(containsActiveMatch))]
+      : [];
 
   return (
     <div
