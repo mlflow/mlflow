@@ -346,6 +346,7 @@ select = [
   "FURB167", # regex-flag-alias
   "FURB188", # slice-to-remove-prefix-or-suffix
   "FURB192", # sorted-min-max
+  "G010",    # logging-warn
   "C4",      # flake8-comprehensions
   "I",       # isort
   "ISC001",  # single-line-implicit-string-concatenation
