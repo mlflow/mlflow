@@ -153,11 +153,28 @@ def test_parse_valid_abfss_uri(uri, filesystem, account, region_suffix, path):
         "abfss://filesystem@acct/path",
         "abfss://acct.dfs.core.windows.net/path",
         "abfss://@acct.dfs.core.windows.net/path",
+        "abfss://filesystem@acct.example.com/path",
+        "abfss://filesystem@127.0.0.1:8443/path",
+        "abfss://filesystem@acct.dfs.core.windows.net.example.com/path",
+        "abfss://filesystem@acct.dfs.core.windows.net:8443/path",
+        "abfss://filesystem@acct.blob.core.windows.net/path",
+        "abfss://filesystem@user@acct.dfs.core.windows.net/path",
+        "abfss://filesystem@[acct.dfs.core.windows.net/path",
     ],
 )
 def test_parse_invalid_abfss_uri(uri):
     with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
         _parse_abfss_uri(uri)
+
+
+def test_non_azure_host_is_rejected_before_creating_client(monkeypatch):
+    monkeypatch.setenv("AZURE_STORAGE_SAS_TOKEN", "sig=secret")
+    with mock.patch(
+        "mlflow.store.artifact.azure_data_lake_artifact_repo._get_data_lake_client"
+    ) as mock_get_client:
+        with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
+            AzureDataLakeArtifactRepository("abfss://filesystem@acct.example.com/path")
+    mock_get_client.assert_not_called()
 
 
 def test_parse_invalid_abfss_uri_bad_scheme():

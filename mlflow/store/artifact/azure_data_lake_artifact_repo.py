@@ -41,16 +41,30 @@ def _parse_abfss_uri(uri):
         A tuple containing the name of the filesystem, account name, domain suffix,
         and path
     """
-    parsed = urllib.parse.urlparse(uri)
+    form_error = (
+        "ABFSS URI must be of the form abfss://<filesystem>@<account>.<domain_suffix>, where "
+        "<domain_suffix> is one of dfs.core.windows.net, dfs.core.chinacloudapi.cn or "
+        "dfs.core.usgovcloudapi.net, optionally prefixed with privatelink."
+    )
+    try:
+        parsed = urllib.parse.urlparse(uri)
+    except ValueError as e:
+        # `urlparse` raises ValueError for some malformed authorities (such as brackets).
+        raise MlflowException(form_error) from e
     if parsed.scheme != "abfss":
         raise MlflowException(f"Not an ABFSS URI: {uri}")
 
-    match = re.match(r"([^@]+)@([^.]+)\.(.*)", parsed.netloc)
+    # The credential is sent to https://<account>.<domain_suffix>, so only accept Azure Data
+    # Lake Storage endpoints. Storage account names are lowercase letters and digits; host
+    # names ignore case.
+    match = re.fullmatch(
+        r"([^@]+)@([A-Za-z0-9]+)"
+        r"\.((?:privatelink\.)?dfs\.core\.(?:windows\.net|chinacloudapi\.cn|usgovcloudapi\.net))",
+        parsed.netloc,
+    )
 
     if match is None:
-        raise MlflowException(
-            "ABFSS URI must be of the form abfss://<filesystem>@<account>.<domain_suffix>"
-        )
+        raise MlflowException(form_error)
     filesystem = match.group(1)
     account_name = match.group(2)
     domain_suffix = match.group(3)
