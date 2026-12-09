@@ -6,10 +6,12 @@ import type {
   ModelTraceExplorerTab,
   ModelTraceExplorerView,
   ModelTraceSpanNode,
+  SearchMatch,
 } from './ModelTrace.types';
 import {
   buildModelTraceComparisonForest,
   getDefaultActiveTab,
+  getMatchesFromSpan,
   parseModelTraceToTreeWithMultipleRoots,
 } from './ModelTraceExplorer.utils';
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
@@ -23,6 +25,11 @@ type PaneSizeRatios = {
 
 const EMPTY_COMPARISON_NODE_MAP: Record<string, ModelTraceSpanNode> = {};
 const EMPTY_COMPARISON_NODE_ROLE_MAP: Record<string, ModelTraceComparisonRole> = {};
+
+/** One explicit request to reopen a span, optionally on an evidence excerpt. */
+export interface SelectedSpanRequest {
+  highlights?: string[];
+}
 
 // Default ratios of pane sizes in the model trace explorer.
 const getDefaultPaneSizeRatios = (): PaneSizeRatios => ({
@@ -41,6 +48,7 @@ export type ModelTraceExplorerViewState = {
   setActiveView: (view: ModelTraceExplorerView) => void;
   selectedNode: ModelTraceSpanNode | undefined;
   setSelectedNode: (node: ModelTraceSpanNode | undefined) => void;
+  spanEvidenceMatch?: { searchFilter: string; match: SearchMatch };
   activeTab: ModelTraceExplorerTab;
   setActiveTab: (tab: ModelTraceExplorerTab) => void;
   showGraph: boolean;
@@ -112,6 +120,7 @@ export const useModelTraceExplorerViewState = (): ModelTraceExplorerViewState =>
 export const ModelTraceExplorerViewStateProvider = ({
   modelTrace,
   selectedSpanIdOnRender,
+  selectedSpanRequestOnRender,
   // assessments pane is disabled if
   // the trace doesn't exist in the backend
   // (i.e. if the traceinfo fetch fails)
@@ -131,6 +140,7 @@ export const ModelTraceExplorerViewStateProvider = ({
 }: {
   modelTrace: ModelTrace;
   selectedSpanIdOnRender?: string;
+  selectedSpanRequestOnRender?: SelectedSpanRequest;
   children: React.ReactNode;
   assessmentsPaneEnabled: boolean;
   initialAssessmentsPaneCollapsed?: boolean | 'force-open';
@@ -196,15 +206,39 @@ export const ModelTraceExplorerViewStateProvider = ({
   const [selectedNode, setSelectedNode] = useState<ModelTraceSpanNode | undefined>(defaultSelectedNode);
   const selectedComparisonNode = selectedNode ? comparisonNodeMap[String(selectedNode.key)] : undefined;
   const selectedNodeComparisonRole = selectedNode ? comparisonNodeRoleMap[String(selectedNode.key)] : undefined;
+  const spanEvidenceMatch = useMemo(() => {
+    if (!selectedNode || selectedNode.key !== selectedSpanOnRender?.key) return undefined;
+    for (const excerpt of selectedSpanRequestOnRender?.highlights ?? []) {
+      const searchFilter = excerpt.trim().toLowerCase();
+      if (!searchFilter) continue;
+      const match = getMatchesFromSpan(selectedNode, searchFilter).find(
+        ({ section, isKeyMatch }) =>
+          (section === 'inputs' || section === 'outputs' || section === 'attributes' || section === 'events') &&
+          !isKeyMatch,
+      );
+      if (match) return { searchFilter, match };
+    }
+    return undefined;
+  }, [selectedNode, selectedSpanOnRender?.key, selectedSpanRequestOnRender]);
+  const evidenceSection = spanEvidenceMatch?.match.section;
+  const evidenceTab =
+    evidenceSection === 'events' || evidenceSection === 'attributes'
+      ? evidenceSection
+      : spanEvidenceMatch
+        ? 'content'
+        : undefined;
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
-  const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(defaultActiveTab);
+  const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(evidenceTab ?? defaultActiveTab);
   const [showGraph, setShowGraph] = useState(false);
   const [showTimelineTreeGantt, setShowTimelineTreeGantt] = useState(initialShowTimelineTreeGantt);
   const adoptedSpanIdRef = useRef(selectedSpanOnRender ? selectedSpanIdOnRender : undefined);
+  const appliedSpanRequestRef = useRef(selectedSpanOnRender ? selectedSpanRequestOnRender : undefined);
 
   useEffect(() => {
     // Spend the deep link after landing so later refreshes preserve the user's selection.
-    if (selectedSpanOnRender && adoptedSpanIdRef.current !== selectedSpanIdOnRender) {
+    const isNewSpanRequest = appliedSpanRequestRef.current !== selectedSpanRequestOnRender;
+    if (selectedSpanOnRender && (adoptedSpanIdRef.current !== selectedSpanIdOnRender || isNewSpanRequest)) {
+      appliedSpanRequestRef.current = selectedSpanRequestOnRender;
       if (selectedNode?.key !== selectedSpanOnRender.key) {
         setSelectedNode(selectedSpanOnRender);
         return;
@@ -216,7 +250,15 @@ export const ModelTraceExplorerViewStateProvider = ({
       return;
     }
     setSelectedNode(nodeMap[String(selectedNode.key)] ?? rootNode ?? topLevelNodes[0]);
-  }, [nodeMap, rootNode, selectedNode, selectedSpanIdOnRender, selectedSpanOnRender, topLevelNodes]);
+  }, [
+    nodeMap,
+    rootNode,
+    selectedNode,
+    selectedSpanIdOnRender,
+    selectedSpanOnRender,
+    selectedSpanRequestOnRender,
+    topLevelNodes,
+  ]);
   const [assessmentsPaneExpanded, setAssessmentsPaneExpandedInternal] = useState(() => {
     if (preferences.assessmentsPaneExpanded !== undefined) {
       return preferences.assessmentsPaneExpanded;
@@ -265,11 +307,15 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
+    if (evidenceTab) {
+      setActiveTab(evidenceTab);
+      return;
+    }
     const defaultActiveTab = getDefaultActiveTab(selectedNode);
     setActiveTab((currentTab) =>
       currentTab === 'links' && (selectedNode?.links?.length ?? 0) > 0 ? currentTab : defaultActiveTab,
     );
-  }, [selectedNode]);
+  }, [selectedNode, evidenceTab]);
 
   const value = useMemo(
     () => ({
@@ -281,6 +327,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       setActiveTab,
       selectedNode,
       setSelectedNode,
+      spanEvidenceMatch,
       showGraph,
       setShowGraph,
       showTimelineTreeGantt,
@@ -312,6 +359,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       activeTab,
       rootNode,
       selectedNode,
+      spanEvidenceMatch,
       showGraph,
       showTimelineTreeGantt,
       setShowTimelineTreeGantt,

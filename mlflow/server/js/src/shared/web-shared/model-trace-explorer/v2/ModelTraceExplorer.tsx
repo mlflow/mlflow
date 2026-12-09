@@ -9,7 +9,7 @@ import { ModelTraceExplorerErrorState } from '../ModelTraceExplorerErrorState';
 import { ModelTraceExplorerGenericErrorState } from '../ModelTraceExplorerGenericErrorState';
 import { ModelTraceExplorerSkeleton } from '../ModelTraceExplorerSkeleton';
 import { ModelTraceExplorerTraceTooLargeView } from '../ModelTraceExplorerTraceTooLargeView';
-import { ModelTraceExplorerViewStateProvider } from './ModelTraceExplorerViewStateContext';
+import { ModelTraceExplorerViewStateProvider, type SelectedSpanRequest } from './ModelTraceExplorerViewStateContext';
 import { useGetModelTraceInfo } from '../hooks/useGetModelTraceInfo';
 import { useTraceCachedActions } from '../hooks/useTraceCachedActions';
 
@@ -21,6 +21,7 @@ export const ModelTraceExplorerImpl = ({
   modelTrace: initialModelTrace,
   className,
   selectedSpanId,
+  selectedSpanRequest,
   onSelectSpan,
   collapseAssessmentPane,
   showLoadingState,
@@ -36,6 +37,7 @@ export const ModelTraceExplorerImpl = ({
   modelTrace: ModelTrace;
   className?: string;
   selectedSpanId?: string;
+  selectedSpanRequest?: SelectedSpanRequest;
   onSelectSpan?: (selectedSpanId?: string) => void;
   /**
    * If set to `false`, the assessments pane will be expanded if there are any assessments.
@@ -107,6 +109,7 @@ export const ModelTraceExplorerImpl = ({
       <ModelTraceExplorerViewStateProvider
         modelTrace={modelTrace}
         selectedSpanIdOnRender={selectedSpanId}
+        selectedSpanRequestOnRender={selectedSpanRequest}
         assessmentsPaneEnabled={assessmentsPaneEnabled}
         initialAssessmentsPaneCollapsed={collapseAssessmentPane}
         isTraceInitialLoading={isTraceInitialLoading}
