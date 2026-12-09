@@ -607,7 +607,7 @@ def test_set_destination_rebuilds_after_async_queue_terminated(monkeypatch):
     assert old_processor.span_exporter._async_queue._stop_event.is_set()
 
     # Terminated async queue must trigger a rebuild rather than falling back to sync exports.
-    set_destination(MlflowExperimentLocation(exp))
+    set_destination(MlflowExperimentLocation(exp), context_local=True)
     new_processor = _get_span_processor()
     assert new_processor is not old_processor
     assert not new_processor.span_exporter._async_queue._stop_event.is_set()

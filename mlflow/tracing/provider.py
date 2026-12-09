@@ -559,7 +559,7 @@ def set_destination(destination: TraceLocationBase, *, context_local: bool = Fal
             )
 
     _MLFLOW_TRACE_USER_DESTINATION.set(destination, context_local=context_local)
-    if not _has_compatible_span_processors(destination):
+    if not (context_local and _has_compatible_span_processors(destination)):
         _initialize_tracer_provider()
 
 
