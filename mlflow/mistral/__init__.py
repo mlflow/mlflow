@@ -19,7 +19,8 @@ def autolog(
 ):
     """
     Enables (or disables) and configures autologging from Mistral AI to MLflow.
-    Synchronous, asynchronous, and streaming calls to the Chat Completion API are supported.
+    Synchronous, asynchronous, and streaming calls to the Chat Completion API as well as
+    synchronous and asynchronous calls to the Embeddings API are supported.
 
     Args:
         log_traces: If ``True``, traces are logged for Mistral AI models.
@@ -30,8 +31,10 @@ def autolog(
     """
     try:
         from mistralai.client.chat import Chat  # mistralai >= 2.0
+        from mistralai.client.embeddings import Embeddings
     except ImportError:
         from mistralai.chat import Chat  # mistralai < 2.0
+        from mistralai.embeddings import Embeddings
 
     safe_patch(
         FLAVOR_NAME,
@@ -59,6 +62,20 @@ def autolog(
         Chat,
         "stream_async",
         async_patched_stream_call,
+    )
+
+    safe_patch(
+        FLAVOR_NAME,
+        Embeddings,
+        "create",
+        patched_class_call,
+    )
+
+    safe_patch(
+        FLAVOR_NAME,
+        Embeddings,
+        "create_async",
+        async_patched_class_call,
     )
     _record_event(
         AutologgingEvent, {"flavor": FLAVOR_NAME, "log_traces": log_traces, "disable": disable}

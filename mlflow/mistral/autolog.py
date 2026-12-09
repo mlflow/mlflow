@@ -72,6 +72,12 @@ async def async_patched_stream_call(original, self, *args, **kwargs):
         return stream
 
 
+def _get_span_type(instance: Any) -> str:
+    if type(instance).__name__ == "Embeddings":
+        return SpanType.EMBEDDING
+    return SpanType.CHAT_MODEL
+
+
 class TracingSession:
     """Context manager for handling MLflow spans in both sync and async contexts."""
 
@@ -103,14 +109,15 @@ class TracingSession:
         if not config.log_traces:
             return self
 
+        span_type = _get_span_type(self.instance)
         self.span = mlflow.start_span_no_context(
             name=f"{self.instance.__class__.__name__}.{self.original.__name__}",
-            span_type=SpanType.CHAT_MODEL,
+            span_type=span_type,
             inputs=self.inputs,
             attributes={SpanAttributeKey.MESSAGE_FORMAT: "mistral"},
         )
 
-        if (tools := self.inputs.get("tools")) is not None:
+        if span_type == SpanType.CHAT_MODEL and (tools := self.inputs.get("tools")) is not None:
             try:
                 tools = [convert_tool_to_mlflow_chat_tool(tool) for tool in tools if tool]
                 set_span_chat_tools(self.span, tools)

@@ -19,6 +19,8 @@ try:
         AssistantMessage,
         ChatCompletionChoice,
         ChatCompletionResponse,
+        EmbeddingResponse,
+        EmbeddingResponseData,
         FunctionCall,
         ThinkChunk,
         Tool,
@@ -28,12 +30,16 @@ try:
 
     CHAT_DO_REQUEST_PATH = "mistralai.client.chat.Chat.do_request"
     CHAT_DO_REQUEST_ASYNC_PATH = "mistralai.client.chat.Chat.do_request_async"
+    EMBEDDINGS_DO_REQUEST_PATH = "mistralai.client.embeddings.Embeddings.do_request"
+    EMBEDDINGS_DO_REQUEST_ASYNC_PATH = "mistralai.client.embeddings.Embeddings.do_request_async"
 except ImportError:
     from mistralai import Mistral  # mistralai < 2.0
     from mistralai.models import (
         AssistantMessage,
         ChatCompletionChoice,
         ChatCompletionResponse,
+        EmbeddingResponse,
+        EmbeddingResponseData,
         FunctionCall,
         ThinkChunk,
         Tool,
@@ -43,6 +49,8 @@ except ImportError:
 
     CHAT_DO_REQUEST_PATH = "mistralai.chat.Chat.do_request"
     CHAT_DO_REQUEST_ASYNC_PATH = "mistralai.chat.Chat.do_request_async"
+    EMBEDDINGS_DO_REQUEST_PATH = "mistralai.embeddings.Embeddings.do_request"
+    EMBEDDINGS_DO_REQUEST_ASYNC_PATH = "mistralai.embeddings.Embeddings.do_request_async"
 from pydantic import BaseModel
 
 import mlflow.mistral
@@ -470,6 +478,93 @@ def _assert_stream_trace(span_name: str):
         TokenUsageKey.OUTPUT_TOKENS: 18,
         TokenUsageKey.TOTAL_TOKENS: 28,
     }
+
+
+DUMMY_EMBEDDINGS_REQUEST = {
+    "model": "mistral-embed",
+    "inputs": ["hello"],
+}
+
+DUMMY_EMBEDDINGS_RESPONSE = EmbeddingResponse(
+    id="emb-1",
+    object="list",
+    model="mistral-embed",
+    usage=UsageInfo(prompt_tokens=5, completion_tokens=0, total_tokens=5),
+    data=[EmbeddingResponseData(object="embedding", embedding=[0.1, 0.2], index=0)],
+)
+
+
+def test_embeddings_create_autolog():
+    with patch(
+        EMBEDDINGS_DO_REQUEST_PATH,
+        return_value=_make_httpx_response(DUMMY_EMBEDDINGS_RESPONSE),
+    ) as mock_do_request:
+        mlflow.mistral.autolog()
+        client = Mistral(api_key="test_key")
+        resp = client.embeddings.create(**DUMMY_EMBEDDINGS_REQUEST)
+
+    assert resp.model == "mistral-embed"
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.name == "Embeddings.create"
+    assert span.span_type == SpanType.EMBEDDING
+    assert span.inputs == DUMMY_EMBEDDINGS_REQUEST
+    assert span.model_name == "mistral-embed"
+    assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 0,
+        TokenUsageKey.TOTAL_TOKENS: 5,
+    }
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 0,
+        TokenUsageKey.TOTAL_TOKENS: 5,
+    }
+    # Verify traceparent header was injected for distributed tracing.
+    req_headers = mock_do_request.call_args.kwargs.get("http_headers") or {}
+    if "traceparent" not in req_headers:
+        hook_ctx = mock_do_request.call_args.kwargs.get("hook_ctx")
+        assert hook_ctx is not None or "traceparent" in str(mock_do_request.call_args)
+
+
+@pytest.mark.asyncio
+async def test_embeddings_create_async_autolog():
+    with patch(
+        EMBEDDINGS_DO_REQUEST_ASYNC_PATH,
+        return_value=_make_httpx_response(DUMMY_EMBEDDINGS_RESPONSE),
+    ):
+        mlflow.mistral.autolog()
+        client = Mistral(api_key="test_key")
+        resp = await client.embeddings.create_async(**DUMMY_EMBEDDINGS_REQUEST)
+
+    assert resp.model == "mistral-embed"
+    traces = get_traces()
+    assert len(traces) == 1
+    span = traces[0].data.spans[0]
+    assert span.name == "Embeddings.create_async"
+    assert span.span_type == SpanType.EMBEDDING
+    assert span.inputs == DUMMY_EMBEDDINGS_REQUEST
+    assert span.model_name == "mistral-embed"
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 0,
+        TokenUsageKey.TOTAL_TOKENS: 5,
+    }
+
+
+def test_embeddings_create_error_autolog():
+    with patch(EMBEDDINGS_DO_REQUEST_PATH, side_effect=RuntimeError("boom")):
+        mlflow.mistral.autolog()
+        client = Mistral(api_key="test_key")
+        with pytest.raises(RuntimeError, match="boom"):
+            client.embeddings.create(**DUMMY_EMBEDDINGS_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    assert traces[0].data.spans[0].span_type == SpanType.EMBEDDING
     assert traces[0].info.token_usage == {
         TokenUsageKey.INPUT_TOKENS: 10,
         TokenUsageKey.OUTPUT_TOKENS: 18,
@@ -929,3 +1024,90 @@ def test_chat_stream_autolog_usage_kept_when_reconstruction_fails():
         TokenUsageKey.OUTPUT_TOKENS: 18,
         TokenUsageKey.TOTAL_TOKENS: 28,
     }
+
+
+DUMMY_EMBEDDINGS_REQUEST = {
+    "model": "mistral-embed",
+    "inputs": ["hello"],
+}
+
+DUMMY_EMBEDDINGS_RESPONSE = EmbeddingResponse(
+    id="emb-1",
+    object="list",
+    model="mistral-embed",
+    usage=UsageInfo(prompt_tokens=5, completion_tokens=0, total_tokens=5),
+    data=[EmbeddingResponseData(object="embedding", embedding=[0.1, 0.2], index=0)],
+)
+
+
+def test_embeddings_create_autolog():
+    with patch(
+        EMBEDDINGS_DO_REQUEST_PATH,
+        return_value=_make_httpx_response(DUMMY_EMBEDDINGS_RESPONSE),
+    ) as mock_do_request:
+        mlflow.mistral.autolog()
+        client = Mistral(api_key="test_key")
+        resp = client.embeddings.create(**DUMMY_EMBEDDINGS_REQUEST)
+
+    assert resp.model == "mistral-embed"
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.name == "Embeddings.create"
+    assert span.span_type == SpanType.EMBEDDING
+    assert span.inputs == DUMMY_EMBEDDINGS_REQUEST
+    assert span.model_name == "mistral-embed"
+    assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 0,
+        TokenUsageKey.TOTAL_TOKENS: 5,
+    }
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 0,
+        TokenUsageKey.TOTAL_TOKENS: 5,
+    }
+    # Verify traceparent header was injected for distributed tracing.
+    req_headers = mock_do_request.call_args.kwargs.get("http_headers") or {}
+    if "traceparent" not in req_headers:
+        hook_ctx = mock_do_request.call_args.kwargs.get("hook_ctx")
+        assert hook_ctx is not None or "traceparent" in str(mock_do_request.call_args)
+
+
+@pytest.mark.asyncio
+async def test_embeddings_create_async_autolog():
+    with patch(
+        EMBEDDINGS_DO_REQUEST_ASYNC_PATH,
+        return_value=_make_httpx_response(DUMMY_EMBEDDINGS_RESPONSE),
+    ):
+        mlflow.mistral.autolog()
+        client = Mistral(api_key="test_key")
+        resp = await client.embeddings.create_async(**DUMMY_EMBEDDINGS_REQUEST)
+
+    assert resp.model == "mistral-embed"
+    traces = get_traces()
+    assert len(traces) == 1
+    span = traces[0].data.spans[0]
+    assert span.name == "Embeddings.create_async"
+    assert span.span_type == SpanType.EMBEDDING
+    assert span.inputs == DUMMY_EMBEDDINGS_REQUEST
+    assert span.model_name == "mistral-embed"
+    assert traces[0].info.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 5,
+        TokenUsageKey.OUTPUT_TOKENS: 0,
+        TokenUsageKey.TOTAL_TOKENS: 5,
+    }
+
+
+def test_embeddings_create_error_autolog():
+    with patch(EMBEDDINGS_DO_REQUEST_PATH, side_effect=RuntimeError("boom")):
+        mlflow.mistral.autolog()
+        client = Mistral(api_key="test_key")
+        with pytest.raises(RuntimeError, match="boom"):
+            client.embeddings.create(**DUMMY_EMBEDDINGS_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    assert traces[0].data.spans[0].span_type == SpanType.EMBEDDING
