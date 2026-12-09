@@ -71,6 +71,7 @@ from opentelemetry import trace
 async def run_agent():
     async with Client("http://localhost:8000/mcp") as client:
         with trace.get_tracer("weather-agent").start_as_current_span("agent.run"):
+            # FastMCP propagates the active trace context so the server span can join this trace.
             await client.call_tool("forecast", {"city": "Seattle"})
 
 
