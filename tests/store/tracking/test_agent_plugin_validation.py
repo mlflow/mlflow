@@ -199,13 +199,6 @@ def test_plugin_names_must_be_strings(store, name, location):
         ("https://example.com/plugin.zip", None, "zip"),
         ("mlflow-artifacts:/agent-plugins/plugin/token", None, "mlflow"),
         (MlflowSource("mlflow-artifacts:/agent-plugins/plugin/token"), None, "mlflow"),
-        ("runs:/0123456789abcdef0123456789abcdef/plugin", None, "mlflow"),
-        ("runs:/0123456789abcdef0123456789abcdef", None, "mlflow"),
-        ("models:/model/1/plugin", None, "mlflow"),
-        ("models:/model@prod", None, "mlflow"),
-        ("models:/model@prod/plugin", None, "mlflow"),
-        ("models:/m-0123456789abcdef0123456789abcdef", None, "mlflow"),
-        ("models:/m-0123456789abcdef0123456789abcdef/plugin", None, "mlflow"),
     ],
 )
 def test_package_sources_and_empty_members(store, source, source_type, expected):
@@ -301,9 +294,6 @@ def test_package_sources_and_empty_members(store, source, source_type, expected)
             "Package source must be an MLflow artifact URI without authority or query.",
         ),
         ({"source": "mlflow-artifacts:/"}, "Invalid MLflow artifact package source."),
-        ({"source": "runs:/bad!run/plugin"}, "Invalid MLflow artifact package source."),
-        ({"source": "models:/@prod"}, "Invalid MLflow artifact package source."),
-        ({"source": "models:/@prod/plugin"}, "Invalid MLflow artifact package source."),
         ({"source_type": "git"}, "Source type, ref, and subpath require a package source."),
         ({"ref": "main"}, "Source type, ref, and subpath require a package source."),
     ],
@@ -873,6 +863,10 @@ def test_workspace_context_mismatch_fails_before_member_resolution(store, with_m
         (GitSource("file:///plugin"), "Git package source must be a remote Git locator"),
         (GitSource("git@example.com:"), "SCP-style Git sources require a repository path"),
         ("mlflow-artifacts://host/package", "without authority or query"),
+        ("runs:/0123456789abcdef0123456789abcdef/plugin", "direct mlflow-artifacts:/ URI"),
+        ("models:/model/1/plugin", "direct mlflow-artifacts:/ URI"),
+        ("models:/model@prod", "direct mlflow-artifacts:/ URI"),
+        ("models:/m-0123456789abcdef0123456789abcdef/plugin", "direct mlflow-artifacts:/ URI"),
     ],
 )
 def test_source_errors_keep_actionable_safe_messages(store, source, message):

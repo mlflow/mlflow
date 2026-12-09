@@ -48,6 +48,7 @@ from mlflow.store.tracking.dbmodels.models import (
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
     AGENT_PLUGIN_UPLOAD_ROOT,
+    artifact_path_from_uri,
     owned_skill_upload_path,
     registry_upload_root,
     to_artifact_uri,
@@ -1408,6 +1409,15 @@ class SqlAlchemySkillRegistryMixin:
                     f"Skill version {field_name} must be a string of at most "
                     f"{SKILL_VERSION_SOURCE_MAX_LENGTH} characters."
                 )
+
+        if (
+            parsed_source_type == SkillSourceType.MLFLOW
+            and source is not None
+            and artifact_path_from_uri(source) is None
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "Stored MLflow Skill sources require a direct mlflow-artifacts:/ URI."
+            )
 
         if digest is not None and (
             not isinstance(digest, str)

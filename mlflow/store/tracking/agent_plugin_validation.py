@@ -36,9 +36,6 @@ from mlflow.genai.skill_content.sources import (
     resolve_source_type,
 )
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
-from mlflow.store.artifact.models_artifact_repo import ModelsArtifactRepository
-from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
-from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.tracking.dbmodels.models import (
     SqlMCPAccessEndpoint,
     SqlMCPServer,
@@ -54,7 +51,6 @@ from mlflow.utils.validation import (
     _validate_agent_plugin_mcp_servers,
     _validate_agent_plugin_name,
     _validate_organization_name,
-    _validate_run_id,
     _validate_skill_artifact_path,
 )
 
@@ -175,25 +171,13 @@ def _parse_source_url(source):
 
 def _validate_artifact_uri(source):
     parts = _parse_source_url(source)
-    if (
-        parts.scheme not in {"mlflow-artifacts", "runs", "models"}
-        or parts.netloc
-        or parts.query
-        or parts.fragment
-        or not parts.path.startswith("/")
-    ):
+    if parts.scheme != "mlflow-artifacts":
+        raise _invalid("Stored MLflow package sources require a direct mlflow-artifacts:/ URI.")
+    if parts.netloc or parts.query or parts.fragment or not parts.path.startswith("/"):
         raise _invalid("Package source must be an MLflow artifact URI without authority or query.")
     path = parts.path.removeprefix("/")
     try:
         _validate_skill_artifact_path(path)
-        if parts.scheme == "runs":
-            run_id, _ = RunsArtifactRepository.parse_runs_uri(source)
-            _validate_run_id(run_id)
-        elif parts.scheme == "models":
-            model_uri, _ = ModelsArtifactRepository.split_models_uri(source)
-            parsed = _parse_model_uri(model_uri)
-            if parsed.alias is not None and not parsed.name.strip():
-                raise _invalid("Model alias package sources require a model name.")
     except MlflowException:
         raise _invalid("Invalid MLflow artifact package source.") from None
 
@@ -547,8 +531,8 @@ def prepare_agent_plugin_version(
             )
 
         The member's source must be that same artifact URI, with a subpath such as
-        ``skills/review``. Existing artifact references (e.g. ``runs:/<run-id>/plugin``)
-        can instead be supplied as strings. Validation performs no artifact downloads.
+        ``skills/review``. Existing ``mlflow-artifacts:/`` references can also be supplied
+        as strings. Validation performs no artifact downloads.
     """
     if not isinstance(workspace, str) or not workspace:
         raise _invalid("A plugin workspace is required.")

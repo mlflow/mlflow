@@ -1420,6 +1420,11 @@ def test_create_skill_version_rejects_non_registration_status(store, status):
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
+        ({"source_type": "mlflow", "source": "models:/model/1"}, "direct mlflow-artifacts:/ URI"),
+        (
+            {"source_type": "mlflow", "source": "runs:/0123456789abcdef0123456789abcdef/skill"},
+            "direct mlflow-artifacts:/ URI",
+        ),
         (
             {"source_type": "git", "source": "x" * 2049},
             "source must be",
