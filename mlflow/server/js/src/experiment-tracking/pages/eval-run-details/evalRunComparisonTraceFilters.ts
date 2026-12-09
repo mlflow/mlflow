@@ -23,6 +23,7 @@ import {
 } from '@databricks/web-shared/traces-table';
 import { isAssessmentColumnEligible } from '../../components/experiment-page/components/traces-v4/utils/assessmentColumns';
 import { isSupportedFilterClause } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
+import { matchesSqlLike } from './evalRunAssessmentFilters';
 import { getComparisonRunTraces } from './evalRunSessionComparisonRows';
 
 export const COMPARISON_FILTER_FIELDS = new Set([
@@ -117,7 +118,7 @@ const assessmentValueEquals = (value: ReturnType<typeof getAssessmentValue>, fil
   return value?.toString() === filter;
 };
 
-const matchesAssessment = (assessments: Assessment[], clause: FilterClause): boolean => {
+const matchesAssessment = (assessments: Assessment[], clause: FilterClause, regex?: RegExp): boolean => {
   const assessment = assessments.find(
     (candidate) =>
       candidate.assessment_name === clause.key &&
@@ -132,6 +133,16 @@ const matchesAssessment = (assessments: Assessment[], clause: FilterClause): boo
       return clause.value === ERROR_KEY ? hasError : assessmentValueEquals(value, clause.value);
     case FilterOp.NOT_EQUALS:
       return value !== null && value !== undefined && !assessmentValueEquals(value, clause.value);
+    case FilterOp.LIKE:
+      return value !== null && value !== undefined && matchesSqlLike(String(value), clause.value, false);
+    case FilterOp.ILIKE:
+      return value !== null && value !== undefined && matchesSqlLike(String(value), clause.value, true);
+    case FilterOp.RLIKE:
+      return value !== null && value !== undefined && (regex?.test(String(value)) ?? false);
+    case FilterOp.IS_NULL:
+      return value === null || value === undefined;
+    case FilterOp.IS_NOT_NULL:
+      return value !== null && value !== undefined;
     default:
       return false;
   }
@@ -182,6 +193,12 @@ const getFieldValue = (
 
 const matchesValue = (value: ReturnType<typeof getFieldValue>, clause: FilterClause, regex?: RegExp): boolean => {
   const missing = value === null || value === undefined;
+  if (clause.operator === FilterOp.IS_NULL) {
+    return missing;
+  }
+  if (clause.operator === FilterOp.IS_NOT_NULL) {
+    return !missing;
+  }
   if (missing || (typeof value === 'number' && !Number.isFinite(value))) {
     return false;
   }
@@ -201,6 +218,10 @@ const matchesValue = (value: ReturnType<typeof getFieldValue>, clause: FilterCla
       return typeof value === 'number' && value <= Number(operand);
     case FilterOp.CONTAINS:
       return String(value).toLowerCase().includes(clause.value.toLowerCase());
+    case FilterOp.LIKE:
+      return matchesSqlLike(String(value), clause.value, false);
+    case FilterOp.ILIKE:
+      return matchesSqlLike(String(value), clause.value, true);
     case FilterOp.RLIKE:
       return regex?.test(String(value)) ?? false;
     default:
@@ -247,7 +268,7 @@ export const filterEvalRunComparisonRows = <T extends TracesComparisonRow>(
         const assessments = getComparisonFilterAssessments(trace);
         return compiled.every(({ clause, regex }) =>
           clause.field === 'assessment' || clause.field === 'expectation'
-            ? matchesAssessment(assessments, clause)
+            ? matchesAssessment(assessments, clause, regex)
             : matchesValue(getFieldValue(trace, run.runUuid, clause, inputs), clause, regex),
         );
       }),

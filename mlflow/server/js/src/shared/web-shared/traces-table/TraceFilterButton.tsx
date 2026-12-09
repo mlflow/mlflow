@@ -30,6 +30,7 @@ import {
   type FilterOp,
   type TraceFilterModel,
   isClauseComplete,
+  isUnaryFilterOp,
   makeEmptyClause,
 } from './filterModel';
 import { ToolbarCollapsibleLabel } from './TracesToolbarResponsive';
@@ -299,11 +300,18 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
             defaultMessage: 'Filter operator',
             description: 'Aria label for the trace filter operator selector',
           })}
-          width={120}
+          width={132}
           contentProps={contentProps}
           value={clause.operator}
           disabled={operatorDisabled}
-          onChange={(e) => onChangeClause(index, { ...clause, operator: e.target.value as FilterOp })}
+          onChange={(e) => {
+            const nextOperator = e.target.value as FilterOp;
+            onChangeClause(index, {
+              ...clause,
+              operator: nextOperator,
+              value: isUnaryFilterOp(nextOperator) ? '' : clause.value,
+            });
+          }}
         >
           {operators.map((op) => (
             <SimpleSelectOption key={op} value={op}>
@@ -313,76 +321,78 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
         </SimpleSelect>
       </div>
 
-      <div css={{ display: 'flex', flexDirection: 'column' }}>
-        <FormUI.Label htmlFor={valueId}>
-          <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
-        </FormUI.Label>
-        {field?.valueInput === 'select' ? (
-          <SimpleSelect
-            id={valueId}
-            componentId={`${COMPONENT_ID}.filter.value-select`}
-            aria-label={intl.formatMessage({
-              defaultMessage: 'Filter value',
-              description: 'Aria label for the trace filter value selector',
-            })}
-            width={160}
-            contentProps={contentProps}
-            value={clause.value}
-            placeholder={intl.formatMessage({
-              defaultMessage: 'Select',
-              description: 'Placeholder for the trace filter value selector',
-            })}
-            onChange={(e) => onChangeClause(index, { ...clause, value: e.target.value })}
-          >
-            {valueOptions.map((option) => (
-              <SimpleSelectOption key={option.value} value={option.value}>
-                {option.label}
-              </SimpleSelectOption>
-            ))}
-          </SimpleSelect>
-        ) : field?.valueInput === 'combobox' ? (
-          <FilterCombobox
-            key={`${field.id}:${clause.key ?? ''}`}
-            id={valueId}
-            value={clause.value}
-            options={valueOptions}
-            ariaLabel={intl.formatMessage({
-              defaultMessage: 'Filter value',
-              description: 'Aria label for the trace filter value combobox',
-            })}
-            placeholder={
-              field.valuePlaceholder ??
-              intl.formatMessage({
-                defaultMessage: 'Select or type',
-                description: 'Placeholder for a searchable trace filter value combobox',
-              })
-            }
-            onChange={(value) => onChangeClause(index, { ...clause, value })}
-            zIndex={theme.options.zIndexBase + 100}
-            resetOnOpen
-          />
-        ) : (
-          <Input
-            id={valueId}
-            componentId={`${COMPONENT_ID}.filter.value`}
-            aria-label={intl.formatMessage({
-              defaultMessage: 'Filter value',
-              description: 'Aria label for the trace filter value input',
-            })}
-            css={{ width: 160 }}
-            type={field?.valueInput === 'number' ? 'number' : 'text'}
-            placeholder={
-              field?.valuePlaceholder ??
-              intl.formatMessage({
-                defaultMessage: 'Value',
-                description: 'Placeholder for a filter value input',
-              })
-            }
-            value={clause.value}
-            onChange={(e) => onChangeClause(index, { ...clause, value: e.target.value })}
-          />
-        )}
-      </div>
+      {!isUnaryFilterOp(clause.operator) && (
+        <div css={{ display: 'flex', flexDirection: 'column' }}>
+          <FormUI.Label htmlFor={valueId}>
+            <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          </FormUI.Label>
+          {field?.valueInput === 'select' ? (
+            <SimpleSelect
+              id={valueId}
+              componentId={`${COMPONENT_ID}.filter.value-select`}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Filter value',
+                description: 'Aria label for the trace filter value selector',
+              })}
+              width={160}
+              contentProps={contentProps}
+              value={clause.value}
+              placeholder={intl.formatMessage({
+                defaultMessage: 'Select',
+                description: 'Placeholder for the trace filter value selector',
+              })}
+              onChange={(e) => onChangeClause(index, { ...clause, value: e.target.value })}
+            >
+              {valueOptions.map((option) => (
+                <SimpleSelectOption key={option.value} value={option.value}>
+                  {option.label}
+                </SimpleSelectOption>
+              ))}
+            </SimpleSelect>
+          ) : field?.valueInput === 'combobox' ? (
+            <FilterCombobox
+              key={`${field.id}:${clause.key ?? ''}`}
+              id={valueId}
+              value={clause.value}
+              options={valueOptions}
+              ariaLabel={intl.formatMessage({
+                defaultMessage: 'Filter value',
+                description: 'Aria label for the trace filter value combobox',
+              })}
+              placeholder={
+                field.valuePlaceholder ??
+                intl.formatMessage({
+                  defaultMessage: 'Select or type',
+                  description: 'Placeholder for a searchable trace filter value combobox',
+                })
+              }
+              onChange={(value) => onChangeClause(index, { ...clause, value })}
+              zIndex={theme.options.zIndexBase + 100}
+              resetOnOpen
+            />
+          ) : (
+            <Input
+              id={valueId}
+              componentId={`${COMPONENT_ID}.filter.value`}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Filter value',
+                description: 'Aria label for the trace filter value input',
+              })}
+              css={{ width: 160 }}
+              type={field?.valueInput === 'number' ? 'number' : 'text'}
+              placeholder={
+                field?.valuePlaceholder ??
+                intl.formatMessage({
+                  defaultMessage: 'Value',
+                  description: 'Placeholder for a filter value input',
+                })
+              }
+              value={clause.value}
+              onChange={(e) => onChangeClause(index, { ...clause, value: e.target.value })}
+            />
+          )}
+        </div>
+      )}
 
       <Button
         componentId={`${COMPONENT_ID}.filter.delete-clause`}

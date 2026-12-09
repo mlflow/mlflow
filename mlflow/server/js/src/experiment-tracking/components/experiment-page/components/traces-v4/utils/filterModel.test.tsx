@@ -311,3 +311,22 @@ describe('single-quote escaping in compiled clauses', () => {
     expect(compileFilterModel([clause])).toEqual([expected]);
   });
 });
+
+describe('pattern and null operators', () => {
+  test.each<[FilterClause, string]>([
+    [
+      { field: 'metadata', key: 'user id', operator: FilterOp.RLIKE, value: '^u-[0-9]+$' },
+      "request_metadata.`user id` RLIKE '^u-[0-9]+$'",
+    ],
+    [{ field: 'span_name', operator: FilterOp.LIKE, value: '%_step' }, "span.name LIKE '%_step'"],
+    [{ field: 'input', operator: FilterOp.LIKE, value: '%story' }, "span.content LIKE '%story'"],
+    [{ field: 'tag', key: 'env', operator: FilterOp.IS_NULL, value: '' }, 'tags.env IS NULL'],
+    [
+      { field: 'metadata', key: 'mlflow.trace.user', operator: FilterOp.IS_NOT_NULL, value: '' },
+      'request_metadata.mlflow.trace.user IS NOT NULL',
+    ],
+    [{ field: 'assessment', key: 'rating', operator: FilterOp.IS_NULL, value: '' }, 'feedback.`rating` IS NULL'],
+  ])('compiles %j', (clause, expected) => {
+    expect(compileFilterModel([clause])).toEqual([expected]);
+  });
+});

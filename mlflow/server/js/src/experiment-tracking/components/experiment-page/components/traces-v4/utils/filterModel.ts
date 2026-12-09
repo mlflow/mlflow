@@ -4,6 +4,7 @@ import { useIntl, type IntlShape } from 'react-intl';
 import {
   FilterOp,
   isClauseComplete,
+  isUnaryFilterOp,
   type FilterClause,
   type FilterFieldDef,
   type TraceFilterModel,
@@ -47,6 +48,12 @@ const NUMERIC_OPERATORS: FilterOp[] = [
 
 /** Session operators with the new evaluation runs UI (the server has no null checks for them here). */
 const SESSION_OPERATORS: FilterOp[] = [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS];
+
+/** SQL pattern-matching operators accepted by the `search_traces` API. */
+const PATTERN_OPERATORS: FilterOp[] = [FilterOp.LIKE, FilterOp.ILIKE, FilterOp.RLIKE];
+
+/** Null-check operators accepted by the `search_traces` API on tag, metadata, and assessment keys. */
+const NULL_OPERATORS: FilterOp[] = [FilterOp.IS_NULL, FilterOp.IS_NOT_NULL];
 
 /** Selectable trace states (value = the token the API matches on). */
 const STATE_VALUES = ['OK', 'ERROR', 'IN_PROGRESS'] as const;
@@ -150,7 +157,7 @@ export const useMlflowTraceFilterFields = (
         id: 'trace_name',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Trace name', description: 'Trace filter field: trace name' }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS, ...PATTERN_OPERATORS],
         ...scalarValueInput('trace_name'),
       },
       {
@@ -186,35 +193,35 @@ export const useMlflowTraceFilterFields = (
         id: 'source',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Source', description: 'Trace filter field: source name' }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS, ...PATTERN_OPERATORS],
         ...scalarValueInput('source'),
       },
       {
         id: 'input',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Input', description: 'Trace filter field: request/input' }),
-        operators: [FilterOp.CONTAINS],
+        operators: [FilterOp.CONTAINS, FilterOp.LIKE, FilterOp.ILIKE],
         ...scalarValueInput('input'),
       },
       {
         id: 'output',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Output', description: 'Trace filter field: response/output' }),
-        operators: [FilterOp.CONTAINS],
+        operators: [FilterOp.CONTAINS, FilterOp.LIKE, FilterOp.ILIKE],
         ...scalarValueInput('output'),
       },
       {
         id: 'span_name',
         group: spansGroup,
         label: intl.formatMessage({ defaultMessage: 'Span name', description: 'Trace filter field: span name' }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS, ...PATTERN_OPERATORS],
         valueInput: 'text',
       },
       {
         id: 'span_type',
         group: spansGroup,
         label: intl.formatMessage({ defaultMessage: 'Span type', description: 'Trace filter field: span type' }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS, ...PATTERN_OPERATORS],
         valueInput: 'text',
       },
       {
@@ -230,7 +237,7 @@ export const useMlflowTraceFilterFields = (
         id: 'tag',
         group: tagsAndMetadataGroup,
         label: intl.formatMessage({ defaultMessage: 'Tag', description: 'Trace filter field: arbitrary tag key' }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, ...PATTERN_OPERATORS, ...NULL_OPERATORS],
         ...keyedValueInput('tag'),
         ...keyedFieldInput('tag'),
         requiresKey: true,
@@ -246,7 +253,7 @@ export const useMlflowTraceFilterFields = (
           defaultMessage: 'Metadata',
           description: 'Trace filter field: trace metadata key',
         }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS, ...PATTERN_OPERATORS, ...NULL_OPERATORS],
         ...keyedValueInput('metadata'),
         ...keyedFieldInput('metadata'),
         requiresKey: true,
@@ -256,8 +263,7 @@ export const useMlflowTraceFilterFields = (
         }),
       },
       // "Feedback" and "Expectation" fields: their keys are names (combobox suggesting the
-      // candidate names, freeform-typing allowed), free-text values, and equality-only because the
-      // managed V4 backend does not support null filters and their values are opaque.
+      // candidate names, freeform-typing allowed), supporting equality, pattern, and null checks.
       {
         id: 'assessment', // Stable for persisted filter models and v3 view compatibility.
         group: assessmentsGroup,
@@ -265,7 +271,7 @@ export const useMlflowTraceFilterFields = (
           defaultMessage: 'Feedback',
           description: 'Trace filter field: feedback assessment',
         }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, ...PATTERN_OPERATORS, ...NULL_OPERATORS],
         ...keyedValueInput('assessment'),
         requiresKey: true,
         keyInput: 'combobox',
@@ -282,7 +288,7 @@ export const useMlflowTraceFilterFields = (
           defaultMessage: 'Expectation',
           description: 'Trace filter field: expectation name',
         }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
+        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS, ...PATTERN_OPERATORS, ...NULL_OPERATORS],
         ...keyedValueInput('expectation'),
         requiresKey: true,
         keyInput: 'combobox',
@@ -319,6 +325,9 @@ export const isSupportedFilterClause = (fields: FilterFieldDef[], clause: Filter
  * backend has no `CONTAINS` token); every other operator passes through as `field OP 'value'`.
  */
 const compileContainsAwareClause = (field: string, operator: FilterOp, value: string): string => {
+  if (isUnaryFilterOp(operator)) {
+    return `${field} ${operator}`;
+  }
   const escaped = escapeFilterValue(value);
   return operator === FilterOp.CONTAINS ? `${field} ILIKE '%${escaped}%'` : `${field} ${operator} '${escaped}'`;
 };
@@ -364,6 +373,9 @@ const compileSourceClause = (operator: FilterOp, value: string, sourceRegexSuppo
 const tagFieldRef = (key: string): string =>
   key.includes('.') || key.includes(' ') ? `tags.\`${key}\`` : `tags.${key}`;
 
+const metadataFieldRef = (key: string): string =>
+  key.includes(' ') ? `request_metadata.\`${key}\`` : `request_metadata.${key}`;
+
 const NO_NUMERIC_ASSESSMENT_KEYS: ReadonlySet<string> = new Set();
 
 const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
@@ -377,6 +389,9 @@ const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
  * comparison, so a text value such as `'5'` still matches exactly.
  */
 const compileAssessmentClause = (fieldRef: string, operator: FilterOp, value: string, isNumeric: boolean): string => {
+  if (isUnaryFilterOp(operator)) {
+    return `${fieldRef} ${operator}`;
+  }
   const trimmed = value.trim();
   if (
     isNumeric &&
@@ -441,9 +456,9 @@ const compileClause = (
     case 'source':
       return compileSourceClause(operator, value, sourceRegexSupported);
     case 'input':
-      return `span.content ILIKE '%${v}%'`;
+      return compileContainsAwareClause('span.content', operator, value);
     case 'output':
-      return `span.content ILIKE '%${v}%'`;
+      return compileContainsAwareClause('span.content', operator, value);
     case 'span_name':
       return compileSpanTextClause('span.name', operator, value);
     case 'span_type':
@@ -453,14 +468,19 @@ const compileClause = (
       return `span.status ${operator} '${v}'`;
     case 'tag':
       // Arbitrary tag key=value; `isClauseComplete` guarantees a non-blank key here.
-      return `${tagFieldRef(key ?? '')} ${operator} '${v}'`;
+      return isUnaryFilterOp(operator)
+        ? `${tagFieldRef(key ?? '')} ${operator}`
+        : `${tagFieldRef(key ?? '')} ${operator} '${v}'`;
     case 'metadata':
       // Arbitrary trace-metadata key, matching v3's custom-metadata clause (CONTAINS → ILIKE).
-      return compileContainsAwareClause(`request_metadata.${key ?? ''}`, operator, value);
+      return compileContainsAwareClause(metadataFieldRef(key ?? ''), operator, value);
     case 'assessment':
       // The key is the assessment name; `isClauseComplete` guarantees it's non-blank (requiresKey).
       // Compiles to a `feedback.\`<name>\`` clause (matching the shared `createMlflowSearchFilter`);
       // the name is backtick-escaped so dots/spaces survive.
+      if (isUnaryFilterOp(operator)) {
+        return `feedback.\`${key ?? ''}\` ${operator}`;
+      }
       return enhanced
         ? compileAssessmentClause(
             `feedback.\`${key ?? ''}\``,
@@ -472,6 +492,9 @@ const compileClause = (
     case 'expectation':
       // The key is the expectation name; `isClauseComplete` guarantees it's non-blank (requiresKey).
       // Compiles to an `expectation.\`<name>\`` clause, matching the trace-search DSL.
+      if (isUnaryFilterOp(operator)) {
+        return `expectation.\`${key ?? ''}\` ${operator}`;
+      }
       return enhanced
         ? compileAssessmentClause(
             `expectation.\`${key ?? ''}\``,
