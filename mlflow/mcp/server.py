@@ -26,7 +26,7 @@ from mlflow.mcp.request_context import (
     stdio_tool_context,
     stdio_trace_archival_enabled,
 )
-from mlflow.mcp.tools import SHARED_TOOLS, SharedTool
+from mlflow.mcp.tools import SHARED_TOOLS, SharedTool, ToolCapability
 from mlflow.mcp.tools._proto import response_schema
 from mlflow.utils.proto_json_utils import message_to_dict
 
@@ -232,16 +232,16 @@ async def _call_stdio_tool(fn, workspace, arguments):
     return await anyio.to_thread.run_sync(run)
 
 
-def shared_function_tools(tools, *, workspaces_enabled, trace_archival_enabled, call_tool):
+def shared_function_tools(tools, *, workspaces_enabled, capabilities, call_tool):
     return [
         _shared_function_tool(
             tool,
             workspaces_enabled=workspaces_enabled,
-            trace_archival_enabled=trace_archival_enabled,
+            capabilities=capabilities,
             call_tool=call_tool,
         )
         for tool in tools
-        if trace_archival_enabled or tool.name != "update_experiment"
+        if tool.required_capability is None or tool.required_capability in capabilities
     ]
 
 
@@ -249,7 +249,7 @@ def _shared_function_tool(
     tool: SharedTool,
     *,
     workspaces_enabled: bool,
-    trace_archival_enabled: bool,
+    capabilities: set[ToolCapability],
     call_tool: Callable[[Callable[..., Any], str | None, dict[str, Any]], Awaitable[Any]],
 ) -> "FunctionTool":
     from fastmcp.tools import FunctionTool
@@ -267,8 +267,9 @@ def _shared_function_tool(
     signature = inspect.signature(tool.fn)
     parameters = dict(signature.parameters)
     del parameters["ctx"]
-    if not trace_archival_enabled and tool.name == "create_experiment":
-        del parameters["trace_archival_retention"]
+    for name, capability in tool.parameter_capabilities.items():
+        if capability not in capabilities:
+            del parameters[name]
     if workspaces_enabled:
         annotation = Annotated[
             str | None,
@@ -316,7 +317,9 @@ def create_mcp() -> "FastMCP":
     tools = shared_function_tools(
         shared_tools,
         workspaces_enabled=workspaces_enabled,
-        trace_archival_enabled=_is_tool_enabled("experiments") and stdio_trace_archival_enabled(),
+        capabilities={"trace_archival"}
+        if _is_tool_enabled("experiments") and stdio_trace_archival_enabled()
+        else set(),
         call_tool=_call_stdio_tool,
     )
 

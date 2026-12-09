@@ -33,21 +33,23 @@ async def _call(client, tool, **arguments):
         ("create_run", {"experiment_id": "0", "tags": ["env=prod"]}),
         ("get_experiment", {"experiment_id": "0", "output": "table"}),
         ("log_trace_feedback", {"trace_id": "tr-1", "name": "q", "metadata": '{"k":"v"}'}),
-        (
-            "register_llm_judge_scorer",
-            {
-                "experiment_id": "0",
-                "name": "q",
-                "instructions": "Rate {{ outputs }}",
-                "extra_headers": {"X-Count": 1},
-            },
-        ),
     ],
 )
 @pytest.mark.asyncio
 async def test_cli_argument_shapes_do_not_match_the_tool_schema(client, tool, arguments):
     with pytest.raises(ToolError, match="validation error|validation failed"):
         await _call(client, tool, **arguments)
+
+
+@pytest.mark.asyncio
+async def test_register_judge_does_not_accept_provider_connection_options(client):
+    name = "register_llm_judge_scorer"
+    schema = next(t for t in await client.list_tools() if t.name == name).inputSchema
+    arguments = {"experiment_id": "0", "name": "q", "instructions": "Rate {{ outputs }}"}
+    for key, value in (("base_url", "https://example.com"), ("extra_headers", {"X-Team": "a"})):
+        assert key not in schema["properties"]
+        with pytest.raises(ToolError, match="validation error|validation failed"):
+            await _call(client, name, **arguments, **{key: value})
 
 
 @pytest.mark.asyncio
@@ -81,8 +83,14 @@ async def test_link_traces_to_run_rejects_more_than_100_trace_ids(client, experi
     ],
 )
 @pytest.mark.asyncio
-async def test_paged_tools_treat_a_null_max_results_as_omitted(client, tool, arguments, default):
+async def test_paged_tools_limit_page_sizes_and_accept_null(client, tool, arguments, default):
     schema = next(t for t in await client.list_tools() if t.name == tool).inputSchema
-    assert schema["properties"]["max_results"]["default"] == default
+    prop = schema["properties"]["max_results"]
+    assert prop["default"] == default
+    integer = next(branch for branch in prop["anyOf"] if branch["type"] == "integer")
+    assert (integer["minimum"], integer["maximum"]) == (1, default)
+    for invalid in (0, default + 1):
+        with pytest.raises(ToolError, match="validation error|validation failed"):
+            await _call(client, tool, **arguments, max_results=invalid)
     omitted = await _call(client, tool, **arguments)
     assert await _call(client, tool, **arguments, max_results=None) == omitted

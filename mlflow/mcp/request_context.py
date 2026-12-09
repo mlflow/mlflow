@@ -42,6 +42,10 @@ class _ServerTracingClient(TracingClient):
     def store(self):
         return self._store
 
+    def _search_traces_max_workers(self) -> int:
+        # A single HTTP tool must not fan out concurrent REST requests for span batches.
+        return 1
+
     def get_trace_info(self, trace_id):
         # Injecting the store alone isn't enough: TracingClient checks active traces in
         # process memory before consulting the store. HTTP callers must go through REST.

@@ -18,7 +18,6 @@ def test_register_and_list_llm_judge(ctx, experiment_id):
         instructions="Is {{ outputs }} a good answer to {{ inputs }}?",
         experiment_id=experiment_id,
         description="Checks quality",
-        extra_headers={"X-Team": "a"},
     )
     assert registered.name == "quality"
     assert registered.experiment_id == experiment_id

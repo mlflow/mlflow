@@ -14,6 +14,7 @@ from mlflow.mcp.tools._types import (
     View,
 )
 from mlflow.protos import service_pb2
+from mlflow.protos.databricks_pb2 import ErrorCode
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST, SEARCH_MAX_RESULTS_DEFAULT
 from mlflow.tracking.context.registry import resolve_tags
 from mlflow.utils.mlflow_tags import MLFLOW_PARENT_RUN_ID, MLFLOW_RUN_NOTE, MLFLOW_USER
@@ -32,7 +33,10 @@ def list_runs(
     experiment_id: Annotated[str, Field(description="ID of the experiment to list runs of.")],
     view: View = "active_only",
     max_results: Annotated[
-        int | None, Field(description="Maximum number of runs to return (default 1000).")
+        int | None,
+        Field(
+            description="Runs per page (1–1000; default 1000).", ge=1, le=SEARCH_MAX_RESULTS_DEFAULT
+        ),
     ] = SEARCH_MAX_RESULTS_DEFAULT,
     page_token: PageToken = None,
     filter_string: Annotated[
@@ -141,7 +145,7 @@ def create_run(
         ),
     ] = "FINISHED",
     parent_run_id: Annotated[
-        str | None, Field(description="ID of a parent run to nest the new run under.")
+        str | None, Field(description="ID of a parent run in the same experiment.")
     ] = None,
 ) -> CreatedRun:
     """
@@ -177,6 +181,7 @@ def create_run(
         )
 
     client = ctx.tracking
+    parent_experiment_id = None
     if (parent_run_id := user_tags.get(MLFLOW_PARENT_RUN_ID)) is not None:
         parent_run = client.get_run(parent_run_id)
         if parent_run.info.lifecycle_stage == LifecycleStage.DELETED:
@@ -184,13 +189,16 @@ def create_run(
                 f"Cannot create a run under parent run with ID {parent_run_id} because it is in "
                 "the deleted state."
             )
+        parent_experiment_id = parent_run.info.experiment_id
 
+    created_experiment = False
     if experiment_name is not None:
         if experiment := client.get_experiment_by_name(experiment_name):
             experiment_id = experiment.experiment_id
-        else:
+        elif parent_experiment_id is None:
             try:
                 experiment_id = client.create_experiment(experiment_name)
+                created_experiment = True
             except MlflowException as exc:
                 if exc.error_code != "RESOURCE_ALREADY_EXISTS":
                     raise
@@ -199,9 +207,27 @@ def create_run(
                     raise
                 experiment_id = experiment.experiment_id
 
-    run = client.create_run(experiment_id, tags=_run_tags(ctx, user_tags), run_name=run_name)
-    # No asynchronous writes or human-facing URL output to flush for a tool-created run.
-    client.store.update_run_info(run.info.run_id, final_status, get_current_time_millis(), None)
+    if parent_experiment_id is not None and experiment_id != parent_experiment_id:
+        raise MlflowException.invalid_parameter_value(
+            "The parent run must belong to the requested experiment."
+        )
+
+    try:
+        run = client.create_run(experiment_id, tags=_run_tags(ctx, user_tags), run_name=run_name)
+    except MlflowException as exc:
+        if not created_experiment:
+            raise
+        raise MlflowException(
+            f"Created experiment {experiment_id}, but run creation failed: {exc}",
+            ErrorCode.Value(exc.error_code),
+        ) from exc
+    try:
+        client.store.update_run_info(run.info.run_id, final_status, get_current_time_millis(), None)
+    except MlflowException as exc:
+        raise MlflowException(
+            f"Created run {run.info.run_id}, but could not finalize its status: {exc}",
+            ErrorCode.Value(exc.error_code),
+        ) from exc
     return CreatedRun(
         run_id=run.info.run_id,
         experiment_id=run.info.experiment_id,

@@ -14,9 +14,11 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_HTTP_REQUEST_TIMEOUT,
     MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS,
+    MLFLOW_SERVER_MCP_READ_ONLY,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.mcp.request_context import ServerToolContext
+from mlflow.protos import databricks_pb2
 from mlflow.protos import service_pb2 as api
 from mlflow.protos.databricks_pb2 import DEADLINE_EXCEEDED
 from mlflow.server.handlers import _add_static_prefix, is_trace_archival_enabled
@@ -24,51 +26,70 @@ from mlflow.server.workspace_helpers import resolve_request_workspace
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.store.workspace.rest_store import WORKSPACES_ENDPOINT
+from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
+    ASSISTANT_DELEGATION_HEADER,
+)
 from mlflow.utils.proto_json_utils import parse_dict
 from mlflow.utils.rest_utils import verify_rest_response
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
-_V2 = "/api/2.0/mlflow"
-_V3 = "/api/3.0/mlflow"
-_ASSESSMENTS = f"{_V3}/traces/{{trace_id}}/assessments"
+_ALLOWED_OPERATIONS = (
+    api.CreateExperiment,
+    api.GetExperiment,
+    api.GetExperimentByName,
+    api.SearchExperiments,
+    api.UpdateExperiment,
+    api.DeleteExperiment,
+    api.RestoreExperiment,
+    api.SetExperimentTag,
+    api.DeleteExperimentTag,
+    api.CreateRun,
+    api.GetRun,
+    api.SearchRuns,
+    api.UpdateRun,
+    api.DeleteRun,
+    api.RestoreRun,
+    api.LinkTracesToRun,
+    api.DeleteTraces,
+    api.SetTraceTag,
+    api.DeleteTraceTag,
+    api.GetTraceInfo,
+    api.SearchTraces,
+    api.GetTraceInfoV3,
+    api.SearchTracesV3,
+    api.GetTrace,
+    api.BatchGetTraces,
+    api.BatchGetTraceInfos,
+    api.GetAssessmentRequest,
+    api.CreateAssessment,
+    api.UpdateAssessment,
+    api.DeleteAssessment,
+    api.ListScorers,
+    api.RegisterScorer,
+)
 _REST_ROUTES = {
-    api.CreateExperiment: ("POST", f"{_V2}/experiments/create"),
-    api.GetExperiment: ("GET", f"{_V2}/experiments/get"),
-    api.GetExperimentByName: ("GET", f"{_V2}/experiments/get-by-name"),
-    api.SearchExperiments: ("POST", f"{_V2}/experiments/search"),
-    api.UpdateExperiment: ("POST", f"{_V2}/experiments/update"),
-    api.DeleteExperiment: ("POST", f"{_V2}/experiments/delete"),
-    api.RestoreExperiment: ("POST", f"{_V2}/experiments/restore"),
-    api.SetExperimentTag: ("POST", f"{_V2}/experiments/set-experiment-tag"),
-    api.DeleteExperimentTag: ("POST", f"{_V2}/experiments/delete-experiment-tag"),
-    api.CreateRun: ("POST", f"{_V2}/runs/create"),
-    api.GetRun: ("GET", f"{_V2}/runs/get"),
-    api.SearchRuns: ("POST", f"{_V2}/runs/search"),
-    api.UpdateRun: ("POST", f"{_V2}/runs/update"),
-    api.DeleteRun: ("POST", f"{_V2}/runs/delete"),
-    api.RestoreRun: ("POST", f"{_V2}/runs/restore"),
-    api.LinkTracesToRun: ("POST", f"{_V2}/traces/link-to-run"),
-    api.DeleteTraces: ("POST", f"{_V2}/traces/delete-traces"),
-    api.SetTraceTag: ("PATCH", f"{_V2}/traces/{{trace_id}}/tags"),
-    api.DeleteTraceTag: ("DELETE", f"{_V2}/traces/{{trace_id}}/tags"),
-    api.GetTraceInfo: ("GET", f"{_V2}/traces/{{trace_id}}/info"),
-    api.SearchTraces: ("GET", f"{_V2}/traces"),
-    api.GetTraceInfoV3: ("GET", f"{_V3}/traces/{{trace_id}}"),
-    api.SearchTracesV3: ("POST", f"{_V3}/traces/search"),
-    api.GetTrace: ("GET", f"{_V3}/traces/get"),
-    api.BatchGetTraces: ("GET", f"{_V3}/traces/batchGet"),
-    api.BatchGetTraceInfos: ("POST", f"{_V3}/traces/batchGetInfos"),
-    api.GetAssessmentRequest: ("GET", _ASSESSMENTS + "/{assessment_id}"),
-    api.CreateAssessment: ("POST", _ASSESSMENTS),
-    api.UpdateAssessment: ("PATCH", _ASSESSMENTS + "/{assessment_id}"),
-    api.DeleteAssessment: ("DELETE", _ASSESSMENTS + "/{assessment_id}"),
-    api.ListScorers: ("GET", f"{_V3}/scorers/list"),
-    api.RegisterScorer: ("POST", f"{_V3}/scorers/register"),
+    op: method.GetOptions().Extensions[databricks_pb2.rpc].endpoints[0]
+    for method in api.MlflowService.DESCRIPTOR.methods
+    if (op := api.MlflowService().GetRequestClass(method)) in _ALLOWED_OPERATIONS
+}
+_RESERVED_HEADERS = {
+    "host",
+    "content-length",
+    "content-type",
+    "cookie",
+    "origin",
+    "x-mlflow-internal-gateway-token",
+    ASSISTANT_DELEGATION_HEADER.lower(),
 }
 
 
 def _path_id(value: str) -> str:
-    if not value or value in {".", ".."} or re.search(r"[/\\%?#\x00-\x1f\x7f]", value):
+    if (
+        not isinstance(value, str)
+        or not value
+        or value in {".", ".."}
+        or re.search(r"[/\\%?#\x00-\x1f\x7f]", value)
+    ):
         raise MlflowException.invalid_parameter_value("Invalid ID in tracking operation path.")
     return value
 
@@ -76,21 +97,23 @@ def _path_id(value: str) -> str:
 def _tracking_route(operation, fields):
     if operation not in _REST_ROUTES:
         raise MlflowException(f"Unsupported MCP tracking operation: {operation.__name__}")
-    method, path = _REST_ROUTES[operation]
-    if "{trace_id}" not in path:
-        return method, path
-    if operation in (api.CreateAssessment, api.UpdateAssessment):
-        fields = fields["assessment"]
-    trace_id_key = "request_id" if operation is api.GetTraceInfo else "trace_id"
-    trace_id = _path_id(fields.get(trace_id_key, ""))
-    # These fixed GET routes take precedence over /traces/{trace_id}.
-    if operation is api.GetTraceInfoV3 and trace_id in {"get", "batchGet"}:
-        raise MlflowException.invalid_parameter_value("Invalid ID in tracking operation path.")
-    if "{assessment_id}" in path:
-        return method, path.format(
-            trace_id=trace_id, assessment_id=_path_id(fields.get("assessment_id", ""))
-        )
-    return method, path.format(trace_id=trace_id)
+    endpoint = _REST_ROUTES[operation]
+    if operation is api.UpdateAssessment:
+        # The REST template names the IDs directly, but the SDK nests them in the assessment.
+        fields = fields.get("assessment")
+
+    def path_segment(match):
+        value = fields
+        for key in match[1].split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        value = _path_id(value)
+        # These fixed GET routes take precedence over /traces/{trace_id}.
+        if operation is api.GetTraceInfoV3 and value in {"get", "batchGet"}:
+            raise MlflowException.invalid_parameter_value("Invalid ID in tracking operation path.")
+        return value
+
+    path = re.sub(r"\{([^{}]+)\}", path_segment, endpoint.path)
+    return endpoint.method, f"/api/{endpoint.since.major}.0{path}"
 
 
 def _forwarded_header_names() -> set[str]:
@@ -101,7 +124,7 @@ def _forwarded_header_names() -> set[str]:
         if (
             not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)
             or is_hop_by_hop_header(name)
-            or name in {"host", "content-length", "content-type"}
+            or name in _RESERVED_HEADERS
         ):
             raise MlflowException.invalid_parameter_value(
                 f"Invalid or reserved header {name!r} in "
@@ -160,11 +183,11 @@ class _ASGIStore(RestStore):
 
     # RestStore puts the trace ID only in the SDK-generated URL for these two operations.
     def set_trace_tag(self, trace_id, key, value):
-        route = _tracking_route(api.SetTraceTag, {"trace_id": trace_id})
+        route = _tracking_route(api.SetTraceTag, {"request_id": trace_id})
         self._request(*route, {"key": key, "value": value})
 
     def delete_trace_tag(self, trace_id, key):
-        route = _tracking_route(api.DeleteTraceTag, {"trace_id": trace_id})
+        route = _tracking_route(api.DeleteTraceTag, {"request_id": trace_id})
         self._request(*route, {"key": key})
 
     def validate_workspace(self):
@@ -267,12 +290,13 @@ def create_server_mcp_app(path: str, parent_app: FastAPI):
             )
 
     workspaces_enabled = MLFLOW_ENABLE_WORKSPACES.get()
+    read_only = MLFLOW_SERVER_MCP_READ_ONLY.get()
     server = FastMCP(
         name="MLflow Tracking",
         tools=shared_function_tools(
-            SHARED_TOOLS,
+            [tool for tool in SHARED_TOOLS if not read_only or tool.read_only],
             workspaces_enabled=workspaces_enabled,
-            trace_archival_enabled=is_trace_archival_enabled(),
+            capabilities={"trace_archival"} if is_trace_archival_enabled() else set(),
             call_tool=call_tool,
         ),
     )

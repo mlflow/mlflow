@@ -15,25 +15,17 @@ import TabItem from "@theme/TabItem";
 
 :::
 
-The MLflow Model Context Protocol (MCP) server enables AI applications and coding assistants to interact with MLflow traces programmatically. MCP is an open protocol that provides a standardized way for AI tools like Claude, VS Code extensions, and other language models to access external data sources and tools.
-
-The MLflow MCP server exposes all MLflow trace management operations through the MCP protocol, allowing AI assistants to:
-
-- Search and retrieve trace data
-- Analyze trace performance and behavior
-- Log feedback and assessments
-- Manage trace tags and metadata
-- Delete traces and assessments
-
-This integration makes it easy to incorporate MLflow tracing capabilities into AI-powered development workflows, enabling more intelligent analysis and management of your LLM applications and AI agents.
+Connect your AI assistant to MLflow using the Model Context Protocol (MCP). For example, ask it to find failed traces, compare runs in an experiment, or log feedback on a response. Connect over HTTP if your tracking server has MCP enabled, or run the MCP server locally over stdio.
 
 ## Connect to a tracking server over HTTP
 
-Open **Home → Getting Started → Connect via MCP** on a tracking server with [MCP enabled](/self-hosting/architecture/tracking-server#enable-the-mcp-endpoint). Copy the setup command or configuration for your client. For manual setup, select **Streamable HTTP** and use the server's base URL followed by `/mcp`. No local MLflow installation is needed.
+On a tracking server with [MCP enabled](/self-hosting/architecture/tracking-server#enable-the-mcp-endpoint), select **Connect via MCP** above **Docs** in the sidebar or under **Getting Started** on the home page. Copy the setup command or configuration for your client. For manual setup, select **Streamable HTTP** and use the server's base URL followed by `/mcp`. No local MLflow installation is needed.
 
 ![Connect via MCP drawer showing the Codex setup command and optional workspace configuration.](/images/llms/mcp/connect-via-mcp.png)
 
 Use HTTPS and the same credentials as for the tracking API. For Basic auth, the drawer shows how to supply the `Authorization` header. Keep credentials in the client's secret settings, not in shared configuration files.
+
+To let assistants read tracking data without changing it, set `MLFLOW_SERVER_MCP_READ_ONLY=true` before starting the tracking server. HTTP MCP clients can still search traces and compare runs, but cannot list or call write tools such as `delete_run`. Read-only mode is off by default and does not affect the REST API or local stdio clients.
 
 To check a server with the MLflow CLI, pass its **base URL**, not `/mcp`:
 
@@ -153,9 +145,9 @@ HTTP and stdio share tracking tools for experiments, runs, traces, assessments, 
 | `update_trace_assessment` | Modify existing assessments             | `trace_id`, `assessment_id`, `value`, `rationale`                 |
 | `delete_trace_assessment` | Remove assessments                      | `trace_id`, `assessment_id`                                       |
 
-Shared tools now take native JSON values. Update saved stdio calls to pass arrays for lists and objects for tags, metadata, or headers; `"true"` is a string, not a boolean. Omit the old `output` argument. Run and experiment reads use REST response shapes: for example, `describe_run` returns `run.info.run_id`, and `list_runs` omits metrics unless `include_metrics` is `true`. `delete_traces` returns `traces_deleted`.
+Searches return up to 100 traces or 1,000 runs or experiments per page. For the next page, pass the returned `next_page_token` as `page_token`.
 
-If the tracking server enables trace archival, `create_experiment` accepts `trace_archival_retention` and `update_experiment` becomes available. For example, `"trace_archival": {"retention": "30d", "archive_now": "12h"}` sets retention and requests archival of traces older than 12 hours. Omit a field to keep its setting; use `retention: null` to inherit retention or `archive_now: false` to cancel a pending request. Restart the HTTP MCP server or stdio process to refresh the tool schemas after enablement changes. Direct-store stdio connections do not expose these server-owned controls.
+On servers with [trace archival](/self-hosting/architecture/tracking-server#trace-archival) enabled, you can also set an experiment's trace retention period.
 
 ## Field Selection and Filtering
 
@@ -182,9 +174,7 @@ get_trace(
 )
 ```
 
-For metadata-only searches, pass `include_spans: false`. This also works for legacy artifact-backed traces, whose spans can only be read via stdio MCP. Use the returned `next_page_token` to request the next page. Optional fields and tag keys are omitted from traces where they are absent.
-
-On an invalid field path, the error shows up to eight `info` suggestions and five `data` suggestions by default. `verbose: true` shows all suggestions; it doesn't change a successful result.
+For metadata-only searches, set `include_spans` to `false`.
 
 ### Common Field Patterns
 

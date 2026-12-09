@@ -148,11 +148,16 @@ mlflow server --enable-mcp
 ```
 
 Only the default Uvicorn tracking server serves `/mcp`, under any configured static prefix.
+To expose only read-only tools, set `MLFLOW_SERVER_MCP_READ_ONLY=true` before starting the
+server. Write tools are neither listed nor callable over HTTP MCP. This setting does not
+restrict the REST API or local stdio MCP servers.
 For shared deployments, use HTTPS and [configure authentication](#tracking-auth) separately.
 Tools call the same server's REST API in process, forwarding `Authorization`
 (including Basic or Bearer) and `X-MLFLOW-WORKSPACE`. An explicit tool `workspace`
 overrides that header for one call. To forward additional headers, set
 `MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS` to a comma-separated list (empty by default).
+`Cookie`, `Origin`, and MLflow's internal gateway and assistant delegation credential
+headers cannot be forwarded.
 For custom authentication, include every additional header the plugin needs to identify the caller.
 Allowlisting a header forwards the caller's value; it does not verify it. Internal
 REST requests bypass your external proxy, so do not enable MCP if only the proxy

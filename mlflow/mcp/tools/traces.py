@@ -115,7 +115,12 @@ def search_traces(
         ),
     ] = None,
     max_results: Annotated[
-        int | None, Field(description="Maximum traces in this page (default 100).", ge=1)
+        int | None,
+        Field(
+            description="Traces per page (1–100; default 100).",
+            ge=1,
+            le=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
+        ),
     ] = SEARCH_TRACES_DEFAULT_MAX_RESULTS,
     order_by: Annotated[
         list[str] | None,
@@ -316,8 +321,10 @@ def update_trace_assessment(
             raise MlflowException.invalid_parameter_value(
                 "Only feedback and expectations have values."
             )
-    if not isinstance(existing, Feedback):
-        rationale = None
+    if rationale is not None and not isinstance(existing, Feedback):
+        raise MlflowException.invalid_parameter_value(
+            "Only feedback assessments support rationale."
+        )
     if value is None and rationale is None and metadata is None:
         return AssessmentInfo.from_entity(existing)
     updated = client.store.update_assessment(

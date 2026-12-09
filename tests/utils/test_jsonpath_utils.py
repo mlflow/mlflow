@@ -170,6 +170,36 @@ def test_filter_json_by_fields_wildcard_after_backticked_key():
     assert filtered == {"info": {"tags": {"a.b": {"c.d": 1, "e": 2}}}}
 
 
+@pytest.mark.parametrize(
+    ("path", "values", "projection"),
+    [
+        ("rows.1.*", [None, "other"], {"rows": [None, {"*": None, "k": "other"}]}),
+        ("rows.*.`*`", [None], {"rows": [None, {"*": None}]}),
+        ("rows.1.`*`", [None], {"rows": [None, {"*": None}]}),
+    ],
+)
+def test_index_and_literal_wildcard_selectors(path, values, projection):
+    data = {"rows": [{"k": 0}, {"*": None, "k": "other"}]}
+    validate_field_paths([path], data)
+    assert jsonpath_extract_values(data, path) == values
+    assert filter_json_by_fields(data, [path]) == projection
+
+
+@pytest.mark.parametrize("path", ["rows.0.`*`", "rows.0.a*b", "rows.1"])
+def test_unmatched_literal_selectors_are_invalid(path):
+    with pytest.raises(ValueError, match="Invalid field path"):
+        validate_field_paths([path], {"rows": [{"k": 1}]})
+
+
+@pytest.mark.parametrize("paths", [["rows", "rows.*.a"], ["rows.*.a", "rows"]])
+def test_overlapping_selections_copy_complete_parent(paths):
+    data = {"rows": [{"a": [1], "b": 2}], "unused": 0}
+    filtered = filter_json_by_fields(data, paths)
+    assert filtered == {"rows": [{"a": [1], "b": 2}]}
+    filtered["rows"][0]["a"].append(3)
+    assert data["rows"] == [{"a": [1], "b": 2}]
+
+
 def test_filter_json_by_fields_missing_paths():
     data = {"info": {"trace_id": "tr-123"}}
     filtered = filter_json_by_fields(data, ["info.nonexistent", "missing.path"])

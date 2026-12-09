@@ -8687,6 +8687,10 @@
     "defaultMessage": "General",
     "description": "Sidebar link: Settings > General"
   },
+  "PJ8kMV": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Sidebar action opening the tracking server MCP connection drawer"
+  },
   "PJNUxu": {
     "defaultMessage": "Run judges",
     "description": "Run judges on selected traces action"

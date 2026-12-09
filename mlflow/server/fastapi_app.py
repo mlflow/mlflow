@@ -442,5 +442,15 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     return fastapi_app
 
 
-# Create the app instance that can be used by ASGI servers
-app = create_fastapi_app()
+if typing.TYPE_CHECKING:
+    from mlflow.server.asgi import app as app
+
+
+def __getattr__(name: str):
+    # Keep the existing fastapi_app:app entry point without constructing the default
+    # application when an auth plugin imports just the factory.
+    if name == "app":
+        from mlflow.server.asgi import app
+
+        return app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

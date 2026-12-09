@@ -9,7 +9,7 @@ from fastmcp.client.transports import StdioTransport
 import mlflow
 from mlflow.environment_variables import _MLFLOW_DATABRICKS_TRAFFIC_ID
 from mlflow.mcp.cli import cli
-from mlflow.mcp.client import list_tracking_tools
+from mlflow.mcp.client import _tracking_http_client, list_tracking_tools
 from mlflow.utils.rest_utils import MlflowHostCreds, http_request
 from mlflow.utils.server_info import ServerInfoResponse
 from mlflow.utils.workspace_context import ServerWorkspaceContext
@@ -56,6 +56,23 @@ def test_list_tools_sends_same_tracking_headers_as_rest(monkeypatch):
     assert headers["X-MLFLOW-WORKSPACE"] == "team-a"
     assert headers["x-databricks-traffic-id"] == "test-traffic"
     assert headers["x-databricks-org-id"] == "42"
+
+
+@pytest.mark.parametrize(
+    ("creds_options", "verify_kwargs"),
+    [
+        ({"use_databricks_sdk": True}, {}),
+        ({"ignore_tls_verification": True}, {"verify": False}),
+        ({"server_cert_path": "ca.pem"}, {"verify": "ca.pem"}),
+    ],
+)
+def test_tracking_http_client_tls_verification(creds_options, verify_kwargs):
+    creds = MlflowHostCreds("https://mlflow.example.org", **creds_options)
+    with patch("httpx.AsyncClient") as client:
+        _tracking_http_client(creds, signer=None)
+    client.assert_called_once_with(
+        follow_redirects=False, cert=None, event_hooks=None, **verify_kwargs
+    )
 
 
 @pytest.mark.parametrize(

@@ -2286,6 +2286,7 @@ module.exports = {
   "mlflow.sidebar.settings_tab_link": "",
   "mlflow.sidebar.settings_webhooks_link": "",
   "mlflow.sidebar.skill_registry_tab_link": "",
+  "mlflow.sidebar.tracking_mcp.tooltip": "",
   "mlflow.sidebar.workflow_switch": "",
   "mlflow.sidebar.workflow_switch.tooltip": "",
   "mlflow.sidebar.workspace_home_link": "",
