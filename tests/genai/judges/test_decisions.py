@@ -7,7 +7,7 @@ import pytest
 
 from mlflow.entities.assessment import Feedback
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges import ModelAPI, decisions, make_judge
+from mlflow.genai.judges import ModelAPI, decisions, make_judge, meets_guidelines
 from mlflow.genai.judges.typesafe import _GatewayEndpointNotSystemOne
 from mlflow.genai.scorers.base import Scorer
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -238,6 +238,14 @@ def test_model_api_rejects_unsupported_provider_route(model, model_api):
             model=model,
             model_api=model_api,
             feedback_value_type=bool,
+        )
+
+
+@pytest.mark.parametrize("model", ["openai:/gpt-6-luna", "gemini:/gemini-decision-1"])
+def test_builtin_judges_reject_provider_decision_apis(model):
+    with pytest.raises(MlflowException, match="Built-in judges support model_api='decisions' only"):
+        meets_guidelines(
+            guidelines="Be polite.", context={"response": "Hi"}, model=model, model_api="decisions"
         )
 
 
