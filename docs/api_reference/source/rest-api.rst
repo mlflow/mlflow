@@ -2268,7 +2268,7 @@ Request Structure
 | usage_tracking   | ``BOOL``                                            | Whether to enable usage tracking for this endpoint. When set to true, traces will be logged for endpoint invocations. When  |
 |                  |                                                     | set to false, usage tracking is disabled and experiment_id is cleared.                                                      |
 +------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
-| exclude_content  | ``BOOL``                                            | Whether to exclude request/response content from traces. When set to true, prompts, messages, and model responses are       |
+| usage_tracking_exclude_content  | ``BOOL``                                            | Whether to exclude request/response content from traces. When set to true, prompts, messages, and model responses are       |
 |                  |                                                     | redacted from traces while usage metadata (token counts, latency, status) is kept. Can only be true when usage tracking is  |
 |                  |                                                     | enabled; disabling usage tracking clears it.                                                                                |
 +------------------+-----------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------+
