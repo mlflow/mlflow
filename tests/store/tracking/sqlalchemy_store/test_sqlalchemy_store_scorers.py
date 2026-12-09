@@ -9,6 +9,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+import sqlalchemy
 from opentelemetry import trace as trace_api
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
@@ -20,13 +21,19 @@ from mlflow.entities import (
     trace_location,
 )
 from mlflow.entities.assessment import FeedbackValue
-from mlflow.entities.gateway_endpoint import GatewayEndpoint
+from mlflow.entities.gateway_endpoint import (
+    GatewayEndpoint,
+    GatewayEndpointModelConfig,
+    GatewayModelLinkageType,
+)
 from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
+from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 from mlflow.store.db.db_types import MSSQL, MYSQL
+from mlflow.store.db.utils import _get_managed_session_maker
 from mlflow.store.tracking.dbmodels.models import SqlOnlineScoringConfig, SqlScorer
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import TraceMetadataKey
@@ -1959,3 +1966,98 @@ def test_get_decrypted_secret_integration_multiple_secrets(store):
 
     assert decrypted1 == {"api_key": "key-1"}
     assert decrypted2 == {"api_key": "key-2"}
+
+
+def _create_judge_endpoint(store: SqlAlchemyStore) -> GatewayEndpoint:
+    secret = store.create_gateway_secret(
+        secret_name="judge-key", secret_value={"api_key": "sk-test"}, provider="openai"
+    )
+    model_def = store.create_gateway_model_definition(
+        name="judge-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4o-mini"
+    )
+    return store.create_gateway_endpoint(
+        name="judge-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+        usage_tracking=False,
+    )
+
+
+def _judge_model(serialized_scorer: str) -> str | None:
+    return json.loads(serialized_scorer)["instructions_judge_pydantic_data"]["model"]
+
+
+def test_gateway_scorer_methods_with_single_connection_pool(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("single_connection_pool_scorers")
+    _create_judge_endpoint(store)
+    scorer_json = json.dumps({
+        "instructions_judge_pydantic_data": {"model": "gateway:/judge-endpoint"}
+    })
+    store.register_scorer(experiment_id, "judge", scorer_json)
+    store.upsert_online_scoring_config(
+        experiment_id=experiment_id, scorer_name="judge", sample_rate=0.5
+    )
+
+    engine = sqlalchemy.create_engine(
+        store.engine.url,
+        poolclass=sqlalchemy.pool.QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.1,
+    )
+    try:
+        managed_session_maker = _get_managed_session_maker(
+            sqlalchemy.orm.sessionmaker(bind=engine), store.db_type
+        )
+        with mock.patch.object(store, "ManagedSessionMaker", managed_session_maker):
+            models = [
+                store.register_scorer(experiment_id, "judge", scorer_json)._serialized_scorer,
+                store.get_scorer(experiment_id, "judge")._serialized_scorer,
+                *(sv._serialized_scorer for sv in store.list_scorers(experiment_id)),
+                *(
+                    sv._serialized_scorer
+                    for sv in store.list_scorers_across_experiments([experiment_id])
+                ),
+                *(
+                    sv._serialized_scorer
+                    for sv in store.list_scorer_versions(experiment_id, "judge")
+                ),
+                *(s.serialized_scorer for s in store.get_active_online_scorers()),
+            ]
+    finally:
+        engine.dispose()
+
+    assert [_judge_model(m) for m in models] == ["gateway:/judge-endpoint"] * 7
+
+
+@pytest.mark.parametrize(
+    "resolve",
+    [
+        lambda store, experiment_id: store.get_scorer(experiment_id, "judge"),
+        lambda store, experiment_id: store.get_active_online_scorers(),
+    ],
+)
+def test_gateway_endpoint_resolution_propagates_database_errors(store: SqlAlchemyStore, resolve):
+    experiment_id = store.create_experiment("endpoint_resolution_errors")
+    with mock.patch.object(
+        store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+    ) as mock_get:
+        store.register_scorer(experiment_id, "judge", _gateway_model_scorer_json())
+    mock_get.assert_called()
+    store.upsert_online_scoring_config(
+        experiment_id=experiment_id, scorer_name="judge", sample_rate=0.5
+    )
+
+    error = MlflowException("database unavailable", TEMPORARILY_UNAVAILABLE)
+    with (
+        mock.patch.object(store, "get_gateway_endpoint", side_effect=error) as mock_get,
+        pytest.raises(MlflowException, match="database unavailable") as e,
+    ):
+        resolve(store, experiment_id)
+    mock_get.assert_called_once()
+    assert e.value.error_code == "TEMPORARILY_UNAVAILABLE"

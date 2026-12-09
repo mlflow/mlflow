@@ -2995,30 +2995,32 @@ class SqlAlchemyStore(
         # Validate scorer name
         validate_scorer_name(name)
 
+        # These lookups open their own sessions, so run them before the outer session
+        # checks out a connection; nesting them deadlocks a bounded connection pool.
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
+
+        # Parse serialized_scorer and validate its contents
+        serialized_data = json.loads(serialized_scorer)
+
+        # Validate model if present
+        model = extract_model_from_serialized_scorer(serialized_data)
+        validate_scorer_model(model)
+
+        endpoint_id = None
+        if is_gateway_model(model):
+            endpoint_name = extract_endpoint_ref(model)
+            # Resolve name to ID - raises MlflowException if endpoint doesn't exist
+            endpoint = self.get_gateway_endpoint(name=endpoint_name)
+            endpoint_id = endpoint.endpoint_id
+            # Update serialized scorer with endpoint ID instead of name
+            serialized_data = update_model_in_serialized_scorer(
+                serialized_data, build_gateway_model(endpoint.endpoint_id)
+            )
+            serialized_scorer = json.dumps(serialized_data)
+
         with self.ManagedSessionMaker(read_only=False) as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
-
-            # Parse serialized_scorer and validate its contents
-            serialized_data = json.loads(serialized_scorer)
-
-            # Validate model if present
-            model = extract_model_from_serialized_scorer(serialized_data)
-            validate_scorer_model(model)
-
-            endpoint_id = None
-            if is_gateway_model(model):
-                endpoint_name = extract_endpoint_ref(model)
-                # Resolve name to ID - raises MlflowException if endpoint doesn't exist
-                endpoint = self.get_gateway_endpoint(name=endpoint_name)
-                endpoint_id = endpoint.endpoint_id
-                # Update serialized scorer with endpoint ID instead of name
-                serialized_data = update_model_in_serialized_scorer(
-                    serialized_data, build_gateway_model(endpoint.endpoint_id)
-                )
-                serialized_scorer = json.dumps(serialized_data)
-
             scorer = self._find_sql_scorer_by_collation(
                 session, int(experiment.experiment_id), name
             )
@@ -3096,8 +3098,9 @@ class SqlAlchemyStore(
             session.flush()
 
             entity = sql_scorer_version.to_mlflow_entity()
-            # Resolve gateway endpoint ID to name before returning
-            return self.resolve_endpoint_in_scorer(entity)
+
+        # Resolve gateway endpoint ID to name before returning
+        return self.resolve_endpoint_in_scorer(entity)
 
     @property
     def supports_scorer_list_scope(self) -> bool:
@@ -3284,20 +3287,20 @@ class SqlAlchemyStore(
             # Per-chunk order_by isn't globally stable across chunks, so
             # restore deterministic (experiment_id, scorer_name) ordering.
             sql_scorer_versions.sort(key=lambda row: (row.experiment_id, row.scorer_name))
-            resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                row[0].serialized_scorer for row in sql_scorer_versions
-            ])
-            return [
+            scorer_versions = [
                 ScorerVersion(
                     experiment_id=str(e),
                     scorer_id=sv.scorer_id,
                     scorer_version=sv.scorer_version,
                     scorer_name=name,
-                    serialized_scorer=resolved_scorers[i],
+                    serialized_scorer=sv.serialized_scorer,
                     creation_time=sv.creation_time,
                 )
-                for i, (sv, e, name) in enumerate(sql_scorer_versions)
+                for sv, e, name in sql_scorer_versions
             ]
+
+        # Resolve after the session closes; the lookup checks out its own connection.
+        return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
 
     def filter_active_experiment_ids(self, experiment_ids: list[str]) -> list[str]:
         if not experiment_ids:
@@ -3332,11 +3335,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker() as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker() as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3366,8 +3369,9 @@ class SqlAlchemyStore(
                 ) from e
 
             entity = sql_scorer_version.to_mlflow_entity()
-            # Resolve gateway endpoint ID to name before returning
-            return self.resolve_endpoint_in_scorer(entity)
+
+        # Resolve gateway endpoint ID to name before returning
+        return self.resolve_endpoint_in_scorer(entity)
 
     def _get_scorer_version(
         self,
@@ -3480,11 +3484,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker() as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker() as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3508,21 +3512,10 @@ class SqlAlchemyStore(
                     RESOURCE_DOES_NOT_EXIST,
                 )
 
-            # Batch resolve gateway endpoint IDs to names
-            resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                sv.serialized_scorer for sv in sql_scorer_versions
-            ])
-            return [
-                ScorerVersion(
-                    experiment_id=str(sv.scorer.experiment_id),
-                    scorer_id=sv.scorer_id,
-                    scorer_version=sv.scorer_version,
-                    scorer_name=sv.scorer.scorer_name,
-                    serialized_scorer=resolved_scorers[i],
-                    creation_time=sv.creation_time,
-                )
-                for i, sv in enumerate(sql_scorer_versions)
-            ]
+            scorer_versions = [sv.to_mlflow_entity() for sv in sql_scorer_versions]
+
+        # Batch resolve gateway endpoint IDs to names
+        return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
 
     def get_online_scoring_configs(self, scorer_ids: list[str]) -> list[OnlineScoringConfig]:
         """
@@ -3829,18 +3822,23 @@ class SqlAlchemyStore(
                     else:
                         gateway_results.append((config, scorer, version))
 
-            # Resolve gateway endpoint IDs to names
-            return [
+            online_scorers = [
                 OnlineScorer(
                     name=scorer.scorer_name,
-                    serialized_scorer=self._resolve_endpoint_in_serialized_scorer(
-                        version.serialized_scorer
-                    ),
+                    serialized_scorer=version.serialized_scorer,
                     online_config=config.to_mlflow_entity(),
                     scorer_version=version.scorer_version,
                 )
                 for config, scorer, version in gateway_results
             ]
+
+        # Resolve gateway endpoint IDs to names after the session closes; each lookup checks
+        # out its own connection.
+        for online_scorer in online_scorers:
+            online_scorer.serialized_scorer = self._resolve_endpoint_in_serialized_scorer(
+                online_scorer.serialized_scorer
+            )
+        return online_scorers
 
     def _resolve_endpoint_in_serialized_scorer(self, serialized_scorer: str) -> str:
         """
@@ -3861,9 +3859,10 @@ class SqlAlchemyStore(
                 endpoint = self.get_gateway_endpoint(endpoint_id)
                 new_model = build_gateway_model(endpoint.name)
                 serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
-            except MlflowException:
+            except MlflowException as e:
+                if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                    raise
                 # Endpoint not found - keep original serialized scorer
-                pass
 
         return json.dumps(serialized_data)
 
@@ -9620,8 +9619,10 @@ class SqlAlchemyStore(
         try:
             endpoint = self.get_gateway_endpoint(endpoint_id=endpoint_ref)
             new_model = build_gateway_model(endpoint.name)
-        except MlflowException:
-            # Endpoint was deleted or invalid, set model to null
+        except MlflowException as e:
+            if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                raise
+            # Endpoint was deleted, set model to null
             new_model = None
 
         serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
@@ -9671,6 +9672,24 @@ class SqlAlchemyStore(
             resolved.append(json.dumps(serialized_data))
 
         return resolved
+
+    def _batch_resolve_endpoints_in_scorer_versions(
+        self, scorer_versions: list[ScorerVersion]
+    ) -> list[ScorerVersion]:
+        resolved = self._batch_resolve_endpoint_in_serialized_scorers([
+            sv._serialized_scorer for sv in scorer_versions
+        ])
+        return [
+            ScorerVersion(
+                experiment_id=sv.experiment_id,
+                scorer_id=sv.scorer_id,
+                scorer_version=sv.scorer_version,
+                scorer_name=sv.scorer_name,
+                serialized_scorer=serialized,
+                creation_time=sv.creation_time,
+            )
+            for sv, serialized in zip(scorer_versions, resolved, strict=True)
+        ]
 
     def _cleanup_endpoint_bindings(self, session, resource_type: str, resource_id: str):
         """
