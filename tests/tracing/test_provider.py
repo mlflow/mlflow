@@ -593,6 +593,27 @@ def test_provider_reset_preserves_open_spans_without_leaking_batch_threads(
     assert _count_batch_processor_threads() <= baseline
 
 
+@skip_when_testing_trace_sdk
+def test_set_destination_rebuilds_after_async_queue_terminated(monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "false")
+    exp = mlflow.create_experiment("async_non_batch")
+    set_destination(MlflowExperimentLocation(exp))
+
+    with mlflow.start_span("before"):
+        pass
+    old_processor = _get_span_processor()
+    mlflow.flush_trace_async_logging(terminate=True)
+    assert old_processor.span_exporter._async_queue._stop_event.is_set()
+
+    # Terminated async queue must trigger a rebuild rather than falling back to sync exports.
+    set_destination(MlflowExperimentLocation(exp))
+    new_processor = _get_span_processor()
+    assert new_processor is not old_processor
+    assert not new_processor.span_exporter._async_queue._stop_event.is_set()
+    mlflow.flush_trace_async_logging(terminate=True)
+
+
 def test_nested_trace_disabled_restores_tracing(batch_span_processor):
     @mlflow.trace
     def f():

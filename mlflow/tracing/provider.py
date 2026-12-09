@@ -607,6 +607,7 @@ def _has_compatible_span_processors(destination: TraceLocationBase) -> bool:
             exporter._client.tracking_uri == _resolve_tracking_uri(mlflow.get_tracking_uri())
             and proc._export_metrics == should_export_otlp_metrics()
             and exporter._is_async_enabled == expected_async
+            and not (expected_async and exporter._async_queue._stop_event.is_set())
             and (proc._batch_delegate is not None) == expected_batch
         )
 
@@ -618,9 +619,17 @@ def _has_compatible_span_processors(destination: TraceLocationBase) -> bool:
             uc_uri and is_databricks_uri(uc_uri)
         ):
             uc_uri = "databricks"
+        expected_async = exporter._should_enable_async_logging()
         return (
             exporter._client.tracking_uri == _resolve_tracking_uri(uc_uri)
-            and exporter._is_async_enabled == exporter._should_enable_async_logging()
+            and exporter._is_async_enabled == expected_async
+            and not (
+                expected_async
+                and (
+                    exporter._async_queue._stop_event.is_set()
+                    or exporter._span_batcher._stop_event.is_set()
+                )
+            )
         )
 
     return False
