@@ -531,7 +531,9 @@ def test_context_local_set_destination_preserves_open_spans_on_other_threads(
                 with mlflow.start_span("other_span"):
                     pass
 
-            thread = threading.Thread(target=switch_and_trace)
+            thread = threading.Thread(
+                name="test-context-local-set-destination", target=switch_and_trace
+            )
             thread.start()
             thread.join()
 
@@ -563,7 +565,9 @@ def test_provider_reset_preserves_open_spans_without_leaking_batch_threads(
             assert old_processor._batch_delegate is not None
             baseline = _count_batch_processor_threads()
 
-            thread = threading.Thread(target=mlflow.tracing.reset)
+            thread = threading.Thread(
+                name="test-provider-reset-open-spans", target=mlflow.tracing.reset
+            )
             thread.start()
             thread.join()
 
