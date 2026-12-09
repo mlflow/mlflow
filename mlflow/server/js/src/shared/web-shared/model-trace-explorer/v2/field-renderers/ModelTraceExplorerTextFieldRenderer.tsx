@@ -1,5 +1,5 @@
 import { escapeRegExp } from 'lodash';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -9,7 +9,52 @@ import type { SearchMatch } from '../ModelTrace.types';
 import { ACTIVE_HIGHLIGHT_COLOR, INACTIVE_HIGHLIGHT_COLOR } from '../../constants';
 
 const STRING_TRUNCATION_LIMIT = 400;
-let nextHighlightId = 0;
+
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: MarkdownNode[];
+}
+
+const highlightMarkdownMatches = (filter: string, activeMatchIndex: number, containsActiveMatch: boolean) => () => {
+  return (tree: MarkdownNode) => {
+    let matchIndex = 0;
+    const pattern = new RegExp(escapeRegExp(filter), 'gi');
+
+    const visit = (node: MarkdownNode) => {
+      if (!node.children || node.tagName === 'a' || node.tagName === 'pre') return;
+
+      node.children = node.children.flatMap((child): MarkdownNode[] => {
+        if (child.type !== 'text' || !child.value) {
+          visit(child);
+          return [child];
+        }
+
+        const parts: MarkdownNode[] = [];
+        let offset = 0;
+        pattern.lastIndex = 0;
+        for (let match = pattern.exec(child.value); match; match = pattern.exec(child.value)) {
+          if (match.index > offset) parts.push({ type: 'text', value: child.value.slice(offset, match.index) });
+          const active = containsActiveMatch && matchIndex === activeMatchIndex;
+          parts.push({
+            type: 'element',
+            tagName: 'mark',
+            properties: { className: active ? ['mlflow-trace-text-active-match'] : ['mlflow-trace-text-match'] },
+            children: [{ type: 'text', value: match[0] }],
+          });
+          matchIndex += 1;
+          offset = match.index + match[0].length;
+        }
+        if (offset < child.value.length) parts.push({ type: 'text', value: child.value.slice(offset) });
+        return parts.length ? parts : [child];
+      });
+    };
+
+    visit(tree);
+  };
+};
 
 export const ModelTraceExplorerTextFieldRenderer = ({
   title,
@@ -26,9 +71,6 @@ export const ModelTraceExplorerTextFieldRenderer = ({
 }): React.ReactElement | null => {
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [highlightName] = useState(() => `mlflow-trace-text-${nextHighlightId++}`);
-  const activeHighlightName = `${highlightName}-active`;
 
   const isExpandable = value.length > STRING_TRUNCATION_LIMIT;
   const displayValue =
@@ -41,37 +83,9 @@ export const ModelTraceExplorerTextFieldRenderer = ({
     }
   }, [activeMatch, containsActiveMatch, searchFilter, value]);
 
-  useEffect(() => {
-    const root = contentRef.current;
-    const filter = searchFilter?.trim();
-    if (!root || !filter || !activeMatch || typeof CSS === 'undefined' || !('highlights' in CSS)) {
-      return undefined;
-    }
-
-    const ranges: Range[] = [];
-    const pattern = new RegExp(escapeRegExp(filter), 'gi');
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    // shortcut: matches within one rendered text node only; join adjacent nodes if inline-markup matches are needed.
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement?.closest('button, a')) continue;
-      const text = node.nodeValue ?? '';
-      pattern.lastIndex = 0;
-      for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-        const range = document.createRange();
-        range.setStart(node, match.index);
-        range.setEnd(node, match.index + match[0].length);
-        ranges.push(range);
-      }
-    }
-
-    const activeRange = containsActiveMatch ? ranges[activeMatch.matchIndex] : undefined;
-    CSS.highlights.set(highlightName, new Highlight(...ranges.filter((range) => range !== activeRange)));
-    CSS.highlights.set(activeHighlightName, new Highlight(...(activeRange ? [activeRange] : [])));
-    return () => {
-      CSS.highlights.delete(highlightName);
-      CSS.highlights.delete(activeHighlightName);
-    };
-  }, [activeHighlightName, activeMatch, containsActiveMatch, displayValue, highlightName, searchFilter]);
+  const filter = searchFilter?.trim();
+  const rehypePlugins =
+    filter && activeMatch ? [highlightMarkdownMatches(filter, activeMatch.matchIndex, Boolean(containsActiveMatch))] : [];
 
   return (
     <div
@@ -97,7 +111,6 @@ export const ModelTraceExplorerTextFieldRenderer = ({
         </div>
       )}
       <div
-        ref={contentRef}
         css={{
           display: 'flex',
           flexDirection: 'column',
@@ -112,15 +125,17 @@ export const ModelTraceExplorerTextFieldRenderer = ({
           '& > div:last-of-type': {
             marginBottom: 0,
           },
-          [`&::highlight(${highlightName}), & ::highlight(${highlightName})`]: {
+          '& mark.mlflow-trace-text-match': {
             backgroundColor: theme.colors[INACTIVE_HIGHLIGHT_COLOR],
+            color: 'inherit',
           },
-          [`&::highlight(${activeHighlightName}), & ::highlight(${activeHighlightName})`]: {
+          '& mark.mlflow-trace-text-active-match': {
             backgroundColor: theme.colors[ACTIVE_HIGHLIGHT_COLOR],
+            color: 'inherit',
           },
         }}
       >
-        <GenAIMarkdownRenderer>{displayValue}</GenAIMarkdownRenderer>
+        <GenAIMarkdownRenderer rehypePlugins={rehypePlugins}>{displayValue}</GenAIMarkdownRenderer>
         {isExpandable && (
           <Typography.Link
             onClick={() => setExpanded(!expanded)}

@@ -30,7 +30,7 @@ const useCompactMarkdownStyles = (): OverrideStyles => {
   );
 };
 
-export interface GenAIMarkdownRendererProps extends Pick<Options, 'urlTransform'> {
+export interface GenAIMarkdownRendererProps extends Pick<Options, 'rehypePlugins' | 'urlTransform'> {
   children: string;
   components?: ExtendedComponents;
   /** When true, renders markdown with reduced margins/spacing for compact UI contexts */
@@ -48,6 +48,7 @@ export const GenAIMarkdownRenderer = (props: GenAIMarkdownRendererProps) => {
   return (
     <ReactMarkdown
       components={components}
+      rehypePlugins={props.rehypePlugins}
       remarkPlugins={RemarkPlugins}
       urlTransform={props.urlTransform ?? urlTransform}
     >
