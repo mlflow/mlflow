@@ -77,16 +77,23 @@ export const ModelSelect = ({
         aria-describedby={error ? `${domId}-error` : undefined}
         danger={Boolean(error)}
         icon={value ? <ModelsIcon /> : undefined}
+        dangerouslyAppendWrapperCss={{ minWidth: 0, overflow: 'hidden' }}
         css={{
           width: '100%',
           minWidth: 0,
-          '& > span': { minWidth: 0, overflow: 'hidden' },
-          justifyContent: 'flex-start',
+          justifyContent: 'flex-start !important',
           textAlign: 'left',
-          color: value ? theme.colors.textPrimary : theme.colors.textPlaceholder,
         }}
       >
-        <span id={`${domId}-value`} css={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span
+          id={`${domId}-value`}
+          css={{
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            color: disabled || !provider ? undefined : value ? theme.colors.textPrimary : theme.colors.textPlaceholder,
+          }}
+        >
           {value ||
             (!provider
               ? intl.formatMessage({

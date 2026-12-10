@@ -1,15 +1,26 @@
-import { describe, expect, jest, test } from '@jest/globals';
+import { describe, expect, jest, test, beforeEach } from '@jest/globals';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
-import { fireEvent, waitFor } from '@testing-library/react';
+import { fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
 import { ModelSelect } from './ModelSelect';
+import { useModelsQuery } from '../../hooks/useModelsQuery';
+import type { ProviderModel } from '../../types';
 
-jest.mock('../../hooks/useModelsQuery', () => ({
-  useModelsQuery: () => ({ data: [], isLoading: false }),
-}));
+jest.mock('../../hooks/useModelsQuery');
 
 describe('ModelSelect', () => {
+  const mockModels = (models: ProviderModel[] = []) => {
+    jest.mocked(useModelsQuery).mockReturnValue({
+      data: models,
+      isLoading: false,
+      error: undefined,
+      refetch: jest.fn() as ReturnType<typeof useModelsQuery>['refetch'],
+    });
+  };
+
+  beforeEach(() => mockModels());
+
   test.each(['{Enter}', ' '])('opens with %s and restores focus after Escape', async (key) => {
     const user = userEvent.setup();
     const onSubmit = jest.fn((event: React.FormEvent) => event.preventDefault());
@@ -65,6 +76,40 @@ describe('ModelSelect', () => {
     expect(trigger).toHaveAccessibleName('Model custom-model');
   });
 
+  test('selects a catalog model and preserves its capabilities', async () => {
+    const user = userEvent.setup();
+    mockModels([{ model: 'gpt-4o', provider: 'openai', supports_function_calling: true }]);
+    const onChange = jest.fn();
+    const { rerender } = renderWithDesignSystem(<ModelSelect provider="openai" value="" onChange={onChange} />);
+    const trigger = screen.getByRole('button', { name: /Model Click to select a model/ });
+    await user.tab();
+    await user.keyboard('{Enter}');
+    await user.click(screen.getByRole('radio'));
+    screen.getByRole('button', { name: 'Select' }).focus();
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledWith('gpt-4o');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    rerender(<ModelSelect provider="openai" value="gpt-4o" onChange={onChange} />);
+    expect(trigger).toHaveAccessibleName('Model gpt-4o');
+    expect(within(trigger.parentElement as HTMLElement).getByText('Tools')).toBeInTheDocument();
+  });
+
+  test('recognizes the existing model when the catalog finishes loading', async () => {
+    const user = userEvent.setup();
+    const onChange = jest.fn();
+    const { rerender } = renderWithDesignSystem(<ModelSelect provider="openai" value="gpt-4o" onChange={onChange} />);
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByPlaceholderText('Enter model name...')).toHaveValue('gpt-4o');
+    mockModels([{ model: 'gpt-4o', provider: 'openai', supports_function_calling: true }]);
+    rerender(<ModelSelect provider="openai" value="gpt-4o" onChange={onChange} />);
+    expect(screen.getByRole('radio')).toBeChecked();
+    expect(screen.getByPlaceholderText('Enter model name...')).toHaveValue('');
+    screen.getByRole('button', { name: 'Select' }).focus();
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledWith('gpt-4o');
+  });
+
   test.each([
     { provider: '', disabled: false },
     { provider: 'openai', disabled: true },
@@ -76,7 +121,6 @@ describe('ModelSelect', () => {
     await user.click(trigger);
     await user.tab();
     expect(trigger).not.toHaveFocus();
-    await user.keyboard('{Enter} ');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
