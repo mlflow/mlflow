@@ -44,7 +44,8 @@ def _parse_abfss_uri(uri):
     form_error = (
         "ABFSS URI must be of the form abfss://<filesystem>@<account>.<domain_suffix>, where "
         "<domain_suffix> is one of dfs.core.windows.net, dfs.core.chinacloudapi.cn or "
-        "dfs.core.usgovcloudapi.net, optionally prefixed with privatelink."
+        "dfs.core.usgovcloudapi.net (optionally prefixed with privatelink.), "
+        "z<NN>.dfs.storage.azure.net or dfs.fabric.microsoft.com"
     )
     try:
         parsed = urllib.parse.urlparse(uri)
@@ -55,11 +56,15 @@ def _parse_abfss_uri(uri):
         raise MlflowException(f"Not an ABFSS URI: {uri}")
 
     # The credential is sent to https://<account>.<domain_suffix>, so only accept Azure Data
-    # Lake Storage endpoints. Storage account names are lowercase letters and digits; host
-    # names ignore case.
+    # Lake Storage endpoints, all of which are on domains owned by Microsoft. Storage account
+    # names are lowercase letters and digits; host names ignore case.
     match = re.fullmatch(
-        r"([^@]+)@([a-z0-9]+)"
-        r"\.((?:privatelink\.)?dfs\.core\.(?:windows\.net|chinacloudapi\.cn|usgovcloudapi\.net))",
+        r"([^@]+)@("
+        r"[a-z0-9]+\.(?:privatelink\.)?dfs\.core\."
+        r"(?:windows\.net|chinacloudapi\.cn|usgovcloudapi\.net)"
+        r"|[a-z0-9]+\.z[0-9]{2}\.dfs\.storage\.azure\.net"
+        r"|[a-z0-9-]+\.dfs\.fabric\.microsoft\.com"
+        r")(?::443)?",
         parsed.netloc,
         # re.ASCII keeps case folding from matching non-ASCII lookalikes such as the Kelvin sign.
         flags=re.IGNORECASE | re.ASCII,
@@ -68,8 +73,7 @@ def _parse_abfss_uri(uri):
     if match is None:
         raise MlflowException.invalid_parameter_value(form_error)
     filesystem = match.group(1)
-    account_name = match.group(2)
-    domain_suffix = match.group(3)
+    account_name, domain_suffix = match.group(2).split(".", 1)
     path = parsed.path
     path = path.removeprefix("/")
     # Decode percent-encoded characters so the Azure SDK re-quotes exactly once.
