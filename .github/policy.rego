@@ -653,7 +653,7 @@ deny_redundant_shell_env_self_assignment contains msg if {
 	step := entry.step
 	some env_name, _ in step.env
 	ref := sprintf(`\$(?:\{%s\}|%s)`, [env_name, env_name])
-	pattern := sprintf(`(?m)(?:^|[;&|]\s*|\bexport\s+|\blocal\s+)\s*%s=(?:"%s"|%s)(?:[\s;&|]|$)`, [
+	pattern := sprintf(`(?m)(?:^|[;&|]\s*|\bexport\s+)\s*%s=(?:"%s"|%s)(?:[\s;&|]|$)`, [
 		env_name,
 		ref,
 		ref,

@@ -65,3 +65,19 @@ def f(np=None, get_current_time_millis=None):
     config = Config(select={RedundantLazyImport.name})
     results = lint_file(Path("mlflow/foo.py"), code, config, index)
     assert results == []
+
+
+def test_redundant_lazy_import_ignores_local_binding(index: SymbolIndex) -> None:
+    code = """
+import numpy as np
+
+def f(flag):
+    if flag:
+        import numpy as np
+    else:
+        np = None
+    return np
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert results == []

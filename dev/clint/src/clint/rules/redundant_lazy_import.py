@@ -23,8 +23,9 @@ class RedundantLazyImport(Rule):
         return imports
 
     @staticmethod
-    def _enclosing_param_names(
+    def _enclosing_bound_names(
         stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
+        exclude_node: ast.AST,
     ) -> set[str]:
         names: set[str] = set()
         for scope in stack:
@@ -36,16 +37,44 @@ class RedundantLazyImport(Rule):
                 names.add(args.vararg.arg)
             if args.kwarg:
                 names.add(args.kwarg.arg)
+            RedundantLazyImport._collect_local_bindings(scope.body, exclude_node, names)
         return names
 
     @staticmethod
+    def _collect_local_bindings(
+        stmts: list[ast.stmt], exclude_node: ast.AST, out: set[str]
+    ) -> None:
+        def _walk(node: ast.AST) -> None:
+            if node is exclude_node:
+                return
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                out.add(node.name)
+                return
+            if isinstance(node, ast.Lambda):
+                return
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                out.add(node.id)
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                out.add(node.name)
+            elif isinstance(node, ast.Import):
+                out.update(a.asname or a.name.split(".", 1)[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                out.update(a.asname or a.name for a in node.names)
+            for child in ast.iter_child_nodes(node):
+                _walk(child)
+
+        for stmt in stmts:
+            _walk(stmt)
+
+    @staticmethod
     def check_import(
+        node: ast.Import,
         alias: ast.alias,
         top_level: set[TopLevelImport],
         stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
     ) -> bool:
         bound_name = alias.asname or alias.name.split(".", 1)[0]
-        if bound_name in RedundantLazyImport._enclosing_param_names(stack):
+        if bound_name in RedundantLazyImport._enclosing_bound_names(stack, node):
             return False
         return ("import", alias.name, alias.asname) in top_level
 
@@ -57,7 +86,7 @@ class RedundantLazyImport(Rule):
     ) -> bool:
         if node.level != 0 or not node.module:
             return False
-        shadowed = RedundantLazyImport._enclosing_param_names(stack)
+        shadowed = RedundantLazyImport._enclosing_bound_names(stack, node)
         return any(
             (f"from:{node.module}", alias.name, alias.asname) in top_level
             and (alias.asname or alias.name) not in shadowed
