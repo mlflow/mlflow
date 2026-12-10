@@ -397,9 +397,7 @@ _PYENV_ROOT_DIR = "pyenv_root"
 
 
 def _needs_python_shared_libs(binary_path: Path) -> bool:
-    cmd = (
-        ["otool", "-L", str(binary_path)] if sys.platform == "darwin" else ["ldd", str(binary_path)]
-    )
+    cmd = ["otool", "-L", binary_path] if sys.platform == "darwin" else ["ldd", binary_path]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except OSError:

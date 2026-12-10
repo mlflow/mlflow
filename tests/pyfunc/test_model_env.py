@@ -10,6 +10,7 @@ from unittest import mock
 
 import pytest
 
+from mlflow.exceptions import MlflowException
 from mlflow.pyfunc import _prebuild_env_internal
 from mlflow.pyfunc.dbconnect_artifact_cache import archive_directory, extract_archive_to_dir
 from mlflow.utils.os import is_windows
@@ -163,8 +164,6 @@ def test_normalize_env_symlinks_materializes_parent_traversal_and_copies_libpyth
 
 
 def test_normalize_env_symlinks_handles_nested_dangling_and_cyclic_dirs(tmp_path):
-    from mlflow.exceptions import MlflowException
-
     env_root = tmp_path / "env"
     (env_root / "src").mkdir(parents=True)
     (env_root / "src/good.txt").write_text("ok")
