@@ -391,15 +391,17 @@ mlflow.tracing.enable()
 my_function()  # This will generate a trace
 ```
 
-### Q: How do I change the sampling rate without modifying my application?
+### Q: Can I enable/disable tracing for my application without modifying code?
 
-Set `MLFLOW_TRACE_SAMPLING_RATIO` before starting your application. For example, this command skips traces that use the default sampling rate:
+The MLflow Python SDK has no environment variable dedicated to disabling MLflow tracing. To disable it in code, call <APILink fn="mlflow.tracing.disable" /> as shown above.
+
+With `opentelemetry-sdk` 1.24.0 or later, the following command disables the OpenTelemetry SDK for the entire process, including MLflow tracing.
 
 ```bash
-MLFLOW_TRACE_SAMPLING_RATIO=0.0 python your_app.py
+OTEL_SDK_DISABLED=true python your_app.py
 ```
 
-If the function that starts a trace specifies `sampling_ratio_override`, MLflow uses that rate for the trace.
+To re-enable the SDK, start the application again with `OTEL_SDK_DISABLED` unset.
 
 ## MLflow Runs Integration
 
