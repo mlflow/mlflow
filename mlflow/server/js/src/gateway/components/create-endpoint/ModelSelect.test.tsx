@@ -1,7 +1,7 @@
 import { describe, expect, jest, test, beforeEach } from '@jest/globals';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
-import { fireEvent, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
 import { ModelSelect } from './ModelSelect';
 import { useModelsQuery } from '../../hooks/useModelsQuery';
@@ -38,7 +38,8 @@ describe('ModelSelect', () => {
     expect(await screen.findByRole('dialog', { name: 'Select model' })).toBeVisible();
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(onSubmit).not.toHaveBeenCalled();
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape', keyCode: 27 });
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape', keyCode: 27 });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
@@ -69,7 +70,7 @@ describe('ModelSelect', () => {
     await user.clear(customInput);
     await user.type(customInput, 'custom-model');
     const confirm = screen.getByRole('button', { name: 'Select' });
-    confirm.focus();
+    act(() => confirm.focus());
     await user.keyboard('{Enter}');
     expect(onChange).toHaveBeenCalledWith('custom-model');
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -85,7 +86,7 @@ describe('ModelSelect', () => {
     await user.tab();
     await user.keyboard('{Enter}');
     await user.click(screen.getByRole('radio'));
-    screen.getByRole('button', { name: 'Select' }).focus();
+    act(() => screen.getByRole('button', { name: 'Select' }).focus());
     await user.keyboard('{Enter}');
     expect(onChange).toHaveBeenCalledWith('gpt-4o');
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -105,7 +106,7 @@ describe('ModelSelect', () => {
     rerender(<ModelSelect provider="openai" value="gpt-4o" onChange={onChange} />);
     expect(screen.getByRole('radio')).toBeChecked();
     expect(screen.getByPlaceholderText('Enter model name...')).toHaveValue('');
-    screen.getByRole('button', { name: 'Select' }).focus();
+    act(() => screen.getByRole('button', { name: 'Select' }).focus());
     await user.keyboard('{Enter}');
     expect(onChange).toHaveBeenCalledWith('gpt-4o');
   });

@@ -79,6 +79,7 @@ export const ModelSelect = ({
         icon={value ? <ModelsIcon /> : undefined}
         dangerouslyAppendWrapperCss={{ minWidth: 0, overflow: 'hidden' }}
         css={{
+          marginTop: theme.spacing.sm,
           width: '100%',
           minWidth: 0,
           justifyContent: 'flex-start !important',
