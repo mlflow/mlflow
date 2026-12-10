@@ -777,9 +777,8 @@ async def test_concurrent_lookups_wait_for_capacity(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_disconnect_after_tool_response_preserves_result(monkeypatch):
-    from fastmcp import Client
-
-    client = Client(_URL)
+    fastmcp = pytest.importorskip("fastmcp")
+    client = fastmcp.Client(_URL)
     lookup = asyncio.get_running_loop().create_future()
     link = mock.Mock(workspace=None, check_server_default=False)
     monkeypatch.setattr(_mcp, "_take_session_tool_links", lambda *args: [link])
