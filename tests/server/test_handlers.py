@@ -3829,6 +3829,47 @@ def test_get_dataset_records_pagination(mock_tracking_store):
     assert records_data[9]["dataset_record_id"] == "r-049"
 
 
+def test_register_and_get_scorer_required_resources(db_uri, monkeypatch):
+    from mlflow.tracking._tracking_service.utils import _get_store
+
+    mlflow.set_tracking_uri(db_uri)
+    experiment_id = mlflow.create_experiment("scorer-required-resources")
+    store = _get_store()
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    payload = {
+        "name": "declared",
+        "call_source": "return True",
+        "call_signature": "(outputs)",
+        "original_func_name": "declared",
+        "required_resources": [
+            {"type": "prompt", "identifier": "prompts://tool/002"},
+            {"type": "prompt", "identifier": "prompts:/tool/2"},
+        ],
+    }
+    identity = {"experiment_id": experiment_id, "name": payload["name"]}
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store),
+        app.test_client() as client,
+    ):
+        registered = client.post(
+            "/api/3.0/mlflow/scorers/register",
+            json={**identity, "serialized_scorer": json.dumps(payload)},
+        )
+        assert registered.status_code == 200, registered.get_json()
+        fetched = client.get(
+            "/api/3.0/mlflow/scorers/get",
+            query_string={**identity, "version": registered.get_json()["version"]},
+        )
+        assert fetched.status_code == 200, fetched.get_json()
+
+    expected = {
+        **payload,
+        "required_resources": [{"type": "prompt", "identifier": "prompts:/tool/2"}],
+    }
+    assert json.loads(registered.get_json()["serialized_scorer"]) == expected
+    assert json.loads(fetched.get_json()["scorer"]["serialized_scorer"]) == expected
+
+
 def test_register_scorer(mock_get_request_message, mock_tracking_store):
     experiment_id = "123"
     name = "accuracy_scorer"

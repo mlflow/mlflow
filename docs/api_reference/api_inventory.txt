@@ -1251,6 +1251,8 @@ mlflow.genai.scorers.RegexMatch.model_post_init
 mlflow.genai.scorers.RelevanceToQuery
 mlflow.genai.scorers.RelevanceToQuery.get_input_fields
 mlflow.genai.scorers.RelevanceToQuery.model_post_init
+mlflow.genai.scorers.RequiredResource
+mlflow.genai.scorers.RequiredResource.to_dict
 mlflow.genai.scorers.ResponseLength
 mlflow.genai.scorers.ResponseLength.get_input_fields
 mlflow.genai.scorers.ResponseLength.model_post_init
@@ -1526,6 +1528,7 @@ mlflow.genai.scorers.ragas.scorers.rag_metrics.NoiseSensitivity
 mlflow.genai.scorers.ragas.scorers.rag_metrics.NonLLMContextPrecisionWithReference
 mlflow.genai.scorers.ragas.scorers.rag_metrics.NonLLMContextRecall
 mlflow.genai.scorers.ragas.scorers.rag_metrics.SemanticSimilarity
+mlflow.genai.scorers.required_resources.RequiredResource
 mlflow.genai.scorers.scorer
 mlflow.genai.scorers.trulens.AnswerRelevance
 mlflow.genai.scorers.trulens.AnswerRelevance.model_post_init
