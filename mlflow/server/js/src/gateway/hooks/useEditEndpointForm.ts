@@ -1,7 +1,7 @@
 import { useForm } from 'react-hook-form';
 import { useNavigate } from '../../common/utils/RoutingUtils';
 import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
-import { useEffect, useCallback, useMemo, useState } from 'react';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useEndpointsQuery } from './useEndpointsQuery';
 import { useEndpointQuery } from './useEndpointQuery';
 import { useUpdateEndpointMutation } from './useUpdateEndpointMutation';
@@ -151,6 +151,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
   const { mutateAsync: createModelDefinition } = useCreateModelDefinitionMutation();
   const { mutateAsync: updateModelDefinition } = useUpdateModelDefinitionMutation();
 
+  const saveInFlight = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
   const isSubmitting = isSaving || isUpdatingEndpoint;
@@ -158,7 +159,15 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
 
   const handleSubmit = useCallback(
     async (values: EditEndpointFormData) => {
-      if (!endpoint || hasMixedTypeSafeProviders([...values.trafficSplitModels, ...values.fallbackModels])) return;
+      if (
+        saveInFlight.current ||
+        !endpoint ||
+        hasMixedTypeSafeProviders([...values.trafficSplitModels, ...values.fallbackModels])
+      ) {
+        return;
+      }
+
+      saveInFlight.current = true;
 
       setSubmissionError(null);
       resetEndpointMutation();
@@ -290,6 +299,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
       } catch (error) {
         setSubmissionError(error instanceof Error ? error : new Error(String(error)));
       } finally {
+        saveInFlight.current = false;
         setIsSaving(false);
       }
     },
@@ -305,6 +315,8 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
   );
 
   const handleCancel = useCallback(() => {
+    if (saveInFlight.current) return;
+
     setSubmissionError(null);
     if (!isUpdatingEndpoint) resetEndpointMutation();
     form.reset();

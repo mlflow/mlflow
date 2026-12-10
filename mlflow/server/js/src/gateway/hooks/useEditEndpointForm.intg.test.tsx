@@ -145,6 +145,62 @@ describe('endpoint edit submission', () => {
     },
   );
 
+  test('ignores a second Save and Cancel while a save is pending', async () => {
+    const request = deferred<any>();
+    jest.mocked(GatewayApi.createSecret).mockReturnValueOnce(request.promise);
+    const { result } = setup();
+    const values = valuesForStage(result.current.form.getValues(), 'createSecret');
+    act(() => result.current.form.setValue('name', 'edited-name', { shouldDirty: true }));
+    let submission: Promise<void>;
+    act(() => {
+      submission = result.current.handleSubmit(values);
+      void result.current.handleSubmit(values);
+      result.current.handleCancel();
+    });
+    await waitFor(() => expect(GatewayApi.createSecret).toHaveBeenCalledTimes(1));
+    expect(result.current.isSubmitting).toBe(true);
+    expect(result.current.form.getValues('name')).toBe('edited-name');
+    await act(async () => {
+      request.reject(new Error('Key creation failed'));
+      await submission;
+    });
+    expect(result.current.mutationError?.message).toBe('Key creation failed');
+    expect(result.current.isSubmitting).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.handleSubmit(values);
+    });
+    expect(GatewayApi.createSecret).toHaveBeenCalledTimes(2);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows a fallback model failure after primary models finish', async () => {
+    const request = deferred<any>();
+    jest.mocked(GatewayApi.createModelDefinition).mockReturnValueOnce(request.promise);
+    const { result } = setup();
+    const values = result.current.form.getValues();
+    const fallback = {
+      ...values.trafficSplitModels[0],
+      modelDefinitionId: undefined,
+      fallbackOrder: 1,
+    };
+    let submission: Promise<void>;
+    act(() => {
+      submission = result.current.handleSubmit({ ...values, fallbackModels: [fallback] });
+    });
+    await waitFor(() => expect(GatewayApi.createModelDefinition).toHaveBeenCalledTimes(1));
+    expect(result.current.isSubmitting).toBe(true);
+    expect(GatewayApi.updateEndpoint).not.toHaveBeenCalled();
+    await act(async () => {
+      request.reject(new Error('Fallback creation failed'));
+      await submission;
+    });
+    expect(result.current.mutationError?.message).toBe('Fallback creation failed');
+    expect(result.current.isSubmitting).toBe(false);
+    expect(GatewayApi.updateEndpoint).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   test('retains an earlier parallel failure and waits for the remaining model before allowing retry', async () => {
     const first = deferred<any>();
     const second = deferred<any>();

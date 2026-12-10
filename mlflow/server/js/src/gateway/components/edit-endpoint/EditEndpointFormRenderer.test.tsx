@@ -45,12 +45,14 @@ const TestHarness = ({
   trafficSplitModels = [],
   fallbackModels = [],
   hasChanges = false,
+  isSubmitting = false,
 }: {
   experimentId: string;
   initialEntry: string;
   trafficSplitModels?: EditEndpointFormData['trafficSplitModels'];
   fallbackModels?: EditEndpointFormData['fallbackModels'];
   hasChanges?: boolean;
+  isSubmitting?: boolean;
 }) => {
   const form = useForm<EditEndpointFormData>({
     defaultValues: {
@@ -68,7 +70,7 @@ const TestHarness = ({
       <EditEndpointFormRenderer
         form={form}
         isLoadingEndpoint={false}
-        isSubmitting={false}
+        isSubmitting={isSubmitting}
         loadError={null}
         mutationError={null}
         errorMessage={null}
@@ -91,6 +93,13 @@ const CurrentLocation = () => {
 };
 
 describe('EditEndpointFormRenderer', () => {
+  test('disables Cancel while a save is pending', () => {
+    renderWithDesignSystem(
+      <TestHarness experimentId="1" initialEntry="/gateway/endpoints/ep-1" hasChanges isSubmitting />,
+    );
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
   test('prevents saving a TypeSafe endpoint with a chat model fallback', () => {
     const model = {
       modelDefinitionName: 'jev',
