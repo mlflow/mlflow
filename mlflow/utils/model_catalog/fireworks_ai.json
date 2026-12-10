@@ -5884,6 +5884,25 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "accounts/fireworks/routers/ember-1-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.15
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
+    },
     "accounts/fireworks/routers/firerouter": {
       "mode": "chat",
       "capabilities": {
@@ -6046,6 +6065,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-26"
+    },
+    "accounts/fireworks/routers/glm-5p3-flex-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.35,
+        "output_per_million_tokens": 1.1,
+        "cache_read_per_million_tokens": 0.065
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "accounts/fireworks/routers/glm-5p3-spot": {
       "mode": "chat",
@@ -6343,6 +6382,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-22"
+    },
+    "accounts/fireworks/routers/kimi-k3p1-pro-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.25,
+        "output_per_million_tokens": 6.25,
+        "cache_read_per_million_tokens": 0.125
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "accounts/fireworks/routers/kimi-latest": {
       "mode": "chat",

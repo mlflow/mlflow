@@ -139,7 +139,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-28",
+      "last_updated_at": "2026-12-10"
     },
     "zai-org/GLM-5.3": {
       "mode": "chat",
