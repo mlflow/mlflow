@@ -1252,12 +1252,13 @@ def add_review_queue_items(
     Idempotent per item: re-attaching an item keeps its existing status, and adds
     ``assignees`` to the ones it already has.
 
-    Items are sent in batches of 100, the most the server accepts at once. Before attaching
-    anything, the server checks that every assignee is a member of the queue and that no
-    item would go over its assignee limit, so either problem fails the whole call with
-    nothing attached. Other failures, such as a concurrent change or a transient error, can
-    still leave some items attached; attaching the same items again is safe. The server caps
-    how many items a queue holds.
+    Items are sent in batches of 100, the most the server accepts at once. For each batch,
+    the server checks that every assignee is a member of the queue and that the batch's items
+    stay within their assignee limit, but a later batch, or a re-attached item whose existing
+    and new assignees together go over the limit, can still fail after earlier items are
+    attached. Other failures, such as a concurrent change or a transient error, can also
+    leave some items attached; attaching the same items again is safe. The server caps how
+    many items a queue holds.
 
     Unless ``grant_access=False``, the queue's reviewers are also granted the access they need
     to review the new items, as the review queue UI does:
