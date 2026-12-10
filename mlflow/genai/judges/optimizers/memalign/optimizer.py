@@ -1,7 +1,6 @@
 import copy
 import logging
 from collections.abc import Iterable
-from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 import mlflow
@@ -33,6 +32,7 @@ from mlflow.genai.scorers.base import (
     _SERIALIZATION_VERSION,
     ScorerKind,
     SerializedScorer,
+    _serialized_scorer_to_dict,
 )
 from mlflow.genai.utils.trace_utils import (
     resolve_expectations_from_trace,
@@ -365,7 +365,7 @@ class MemoryAugmentedJudge(Judge):
             serialization_version=_SERIALIZATION_VERSION,
             memory_augmented_judge_data=memory_augmented_data,
         )
-        return asdict(serialized)
+        return _serialized_scorer_to_dict(serialized)
 
     @classmethod
     def _from_serialized(

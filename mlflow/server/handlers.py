@@ -115,6 +115,7 @@ from mlflow.genai.discovery.schedule import scheduled_detection_available
 from mlflow.genai.label_schemas.label_schemas import LabelSchemaType, _input_from_proto
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
 from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
+from mlflow.genai.scorers.required_resources import extract_required_resources
 from mlflow.genai.scorers.scorer_utils import (
     DECORATOR_SCORER_REGISTRATION_NOT_SUPPORTED_ERROR,
     custom_scorer_execution_blocked,
@@ -6499,6 +6500,11 @@ def _validate_serialized_scorer_payload(serialized_scorer: str) -> None:
         )
     _validate_third_party_scorer_data(serialized_data)
     _validate_judge_inference_params(serialized_data)
+    # Declarations are permission-bearing metadata: validate them fail-closed at ingestion so
+    # malformed or misplaced `required_resources` never reach persistence, even though no
+    # scorer code is reconstructed here.
+    if isinstance(serialized_data, dict):
+        extract_required_resources(serialized_data)
 
 
 @catch_mlflow_exception
