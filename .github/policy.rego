@@ -696,7 +696,7 @@ deny_stop_commands_closed_before_cat contains msg if {
 	some cat_idx, cat_line in lines
 	cat_idx > close_idx
 	regex.match(`^\s*cat\s+`, cat_line)
-	not regex.match(`(?:^|\s)1?>>?\s`, cat_line)
+	not regex.match(`(?:^|\s)1?>>?`, cat_line)
 	not has_stop_commands_between(lines, close_idx, cat_idx)
 	msg := sprintf(
 		"Step at %s closes '::stop-commands::' before 'cat'; keep untrusted output inside the stop-commands guard.",
