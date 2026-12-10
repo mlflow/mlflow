@@ -9,6 +9,7 @@ import sys
 import zipfile
 from functools import cache
 from pathlib import Path
+from typing import Any, TypedDict, cast
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 FIELDS = (
@@ -19,24 +20,52 @@ COPILOT = "copilot-pull-request-reviewer[bot]"
 REVIEWERS = {COPILOT, "mlflow-review[bot]"}
 
 
-def gh(*args):
+class PullRequest(TypedDict):
+    number: int
+    state: str
+    isDraft: bool
+    author: dict[str, object] | None
+    isCrossRepository: bool
+    headRefName: str
+    headRefOid: str
+    baseRefName: str
+    baseRefOid: str
+    title: str
+    body: str
+    changedFiles: int
+
+
+class Candidate(TypedDict):
+    number: int
+    head: str
+    name: str
+    id: int | None
+
+
+class Verdict(TypedDict):
+    merge: bool
+    rationale: str
+
+
+def gh(*args: str) -> bytes:
     return subprocess.check_output(["gh", *args])
 
 
-def api(path):
-    return json.loads(gh("api", f"repos/{REPO}/{path}"))
+def api(path: str) -> dict[str, Any]:
+    response: dict[str, Any] = json.loads(gh("api", f"repos/{REPO}/{path}"))
+    return response
 
 
-def output(name, value):
+def output(name: str, value: bool | list[Candidate]) -> None:
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
         print(f"{name}={json.dumps(value, separators=(',', ':'))}", file=f)
 
 
-def pulls():
+def pulls() -> list[PullRequest]:
     base = os.environ["BASE_BRANCH"]
     if number := int(os.environ.get("PR_NUMBER") or 0):
         return [json.loads(gh("pr", "view", str(number), "--repo", REPO, "--json", FIELDS))]
-    return json.loads(
+    prs: list[PullRequest] = json.loads(
         gh(
             "pr",
             "list",
@@ -56,9 +85,10 @@ def pulls():
             FIELDS,
         )
     )
+    return prs
 
 
-def missing_approvals(number, head):
+def missing_approvals(number: int, head: str) -> list[str]:
     pages = json.loads(
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
@@ -81,7 +111,7 @@ def missing_approvals(number, head):
     return sorted(REVIEWERS - approved)
 
 
-def candidate(pr):
+def candidate(pr: PullRequest) -> tuple[Candidate, list[str]] | None:
     if not (
         pr["state"] == "OPEN"
         and not pr["isDraft"]
@@ -112,11 +142,12 @@ def candidate(pr):
         "number": number,
         "head": head,
         "name": f"merge-verdict-{number}-{head}-{key}",
+        "id": None,
     }, commands
 
 
 @cache
-def from_merge_workflow(run_id):
+def from_merge_workflow(run_id: int) -> bool:
     run = api(f"actions/runs/{run_id}")
     return (
         run["path"] == ".github/workflows/merge.yml"
@@ -126,9 +157,9 @@ def from_merge_workflow(run_id):
     )
 
 
-def collect():
-    candidates = []
-    uncached = []
+def collect() -> None:
+    candidates: list[Candidate] = []
+    uncached: list[Candidate] = []
     for pr in pulls():
         if not (result := candidate(pr)):
             continue
@@ -150,14 +181,15 @@ def collect():
     output("uncached", uncached[:256])
 
 
-def current_candidate():
+def current_candidate() -> tuple[PullRequest, list[str]] | None:
     (pr,) = pulls()
     result = candidate(pr)
     if result and result[0]["name"] == os.environ["ARTIFACT"]:
         return pr, result[1]
+    return None
 
 
-def prepare():
+def prepare() -> None:
     if not (current := current_candidate()):
         return
     pr, commands = current
@@ -177,7 +209,7 @@ def prepare():
     output("ready", True)
 
 
-def verdict(raw):
+def verdict(raw: str | bytes | bytearray) -> Verdict:
     value = json.loads(raw)
     if not (
         isinstance(value, dict)
@@ -187,12 +219,12 @@ def verdict(raw):
         and value["rationale"].strip()
     ):
         raise ValueError("Expected a boolean merge and a nonempty rationale")
-    return value
+    return cast(Verdict, value)
 
 
-def publish():
-    candidates = json.loads(os.environ["CANDIDATES"])
-    current = {}
+def publish() -> None:
+    candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
+    current: dict[str, int] = {}
     if any(pr["id"] is None for pr in candidates):
         pages = json.loads(
             gh(
