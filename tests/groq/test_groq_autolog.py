@@ -1,3 +1,4 @@
+import asyncio
 import json
 from unittest.mock import patch
 
@@ -762,6 +763,70 @@ async def test_async_chat_completion_streaming_autolog_error():
     span = traces[0].data.spans[0]
     assert span.status.status_code == "ERROR"
     assert span.events[0].name == "exception"
+
+
+async def _cancel_while_pending(coro):
+    task = asyncio.create_task(coro)
+    await asyncio.sleep(0.1)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_autolog_cancelled():
+    mlflow.groq.autolog()
+
+    async def handler(request):
+        await asyncio.sleep(10)
+
+    client = _async_client(handler)
+
+    await _cancel_while_pending(client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST))
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    span = traces[0].data.spans[0]
+    assert span.status.status_code == "ERROR"
+    assert span.events[0].attributes["exception.type"] == "CancelledError"
+
+
+class _StallingSSEStream(httpx.AsyncByteStream):
+    def __init__(self, chunks):
+        self._chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self._chunks:
+            yield f"data: {json.dumps(chunk)}\n\n".encode()
+        await asyncio.sleep(10)
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_streaming_autolog_cancelled():
+    mlflow.groq.autolog()
+    client = _async_client(
+        lambda request: httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_StallingSSEStream(DUMMY_STREAM_CHUNKS[:2]),
+        )
+    )
+
+    stream = await client.chat.completions.create(**DUMMY_CHAT_COMPLETION_REQUEST, stream=True)
+
+    async def consume():
+        async for _ in stream:
+            pass
+
+    await _cancel_while_pending(consume())
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    span = traces[0].data.spans[0]
+    assert span.status.status_code == "ERROR"
+    assert span.events[0].attributes["exception.type"] == "CancelledError"
 
 
 @pytest.mark.asyncio

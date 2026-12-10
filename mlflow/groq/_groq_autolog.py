@@ -65,7 +65,7 @@ async def async_patched_call(original, self, *args, **kwargs):
         span = _start_span(self, kwargs)
         try:
             outputs = await original(self, *args, **kwargs)
-        except Exception as e:
+        except BaseException as e:
             _end_span_on_exception(span, e)
             raise
 
@@ -185,7 +185,9 @@ def _wrap_async_stream(stream, span: LiveSpan):
             async for chunk in iterator:
                 chunks.append(chunk)
                 yield chunk
-        except Exception as e:
+        except GeneratorExit:
+            raise
+        except BaseException as e:
             _finish(e)
             raise
         finally:
