@@ -1,5 +1,5 @@
 ---
-name: judge
+name: merge-check
 description: Assess whether a pull request can merge without human review once required checks pass. Return a merge verdict and rationale.
 disable-model-invocation: false
 argument-hint: "<pr-number>"
@@ -30,5 +30,5 @@ any errors before returning it.
 
 ```bash
 uvx check-jsonschema@0.37.4 \
-  --schemafile .claude/skills/judge/payload.schema.yml "$verdict_file"
+  --schemafile .claude/skills/merge-check/payload.schema.yml "$verdict_file"
 ```

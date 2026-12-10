@@ -53,15 +53,15 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/merge.yml
-            /.claude/skills/judge/
+            /.claude/skills/merge-check/
       - id: collect
         name: Find eligible PRs and look up saved verdicts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ inputs.pr_number }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/judge/**') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
         run: |
-          python3 .claude/skills/judge/scripts/merge.py collect
+          python3 .claude/skills/merge-check/scripts/merge.py collect
 
   assess:
     needs: collect
@@ -88,7 +88,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/merge.yml
-            /.claude/skills/judge/
+            /.claude/skills/merge-check/
             /.github/actions/setup-gateway/
             /.github/actions/setup-python/
             /.claude/sandbox/gateway-proxy.mjs
@@ -100,9 +100,9 @@ jobs:
         id: prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/judge/**') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
         run: |
-          python3 .claude/skills/judge/scripts/merge.py prepare
+          python3 .claude/skills/merge-check/scripts/merge.py prepare
       - uses: ./.github/actions/setup-python
         if: steps.prepare.outputs.ready == 'true'
       - name: Install Claude Code
@@ -138,17 +138,17 @@ jobs:
         id: assess
         if: steps.prepare.outputs.ready == 'true'
         env:
-          JUDGE_INPUT: ${{ runner.temp }}/input.json
+          MERGE_CHECK_INPUT: ${{ runner.temp }}/input.json
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/judge/**') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
           ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: |-
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
         run: |
-          schema=$(yq -o=json -I=0 '.' .claude/skills/judge/payload.schema.yml)
-          allowed_tools=$(jq -r '.commands | map("Bash(\(.))") | join(" ")' "$JUDGE_INPUT")
+          schema=$(yq -o=json -I=0 '.' .claude/skills/merge-check/payload.schema.yml)
+          allowed_tools=$(jq -r '.commands | map("Bash(\(.))") | join(" ")' "$MERGE_CHECK_INPUT")
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           trap 'echo "::$token::"' EXIT
@@ -165,7 +165,7 @@ jobs:
             --strict-mcp-config \
             --setting-sources project \
             --no-session-persistence \
-            "/judge $PR_NUMBER" < "$JUDGE_INPUT" \
+            "/merge-check $PR_NUMBER" < "$MERGE_CHECK_INPUT" \
             | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl"
           jq -ne '
             last(inputs | select(.type == "result"))
@@ -173,8 +173,8 @@ jobs:
             | .structured_output
           ' "$RUNNER_TEMP/stream.jsonl" > "$RUNNER_TEMP/verdict.json"
           uvx check-jsonschema@0.37.4 \
-            --schemafile .claude/skills/judge/payload.schema.yml "$RUNNER_TEMP/verdict.json"
-          python3 .claude/skills/judge/scripts/merge.py validate
+            --schemafile .claude/skills/merge-check/payload.schema.yml "$RUNNER_TEMP/verdict.json"
+          python3 .claude/skills/merge-check/scripts/merge.py validate
       - name: Stop gateway proxy
         if: always() && steps.gateway-proxy.outcome != 'skipped'
         run: |
@@ -203,10 +203,10 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.claude/skills/judge/scripts/merge.py
+          sparse-checkout: /.claude/skills/merge-check/scripts/merge.py
       - name: Show verdicts in run summary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
         run: |
-          python3 .claude/skills/judge/scripts/merge.py publish
+          python3 .claude/skills/merge-check/scripts/merge.py publish
