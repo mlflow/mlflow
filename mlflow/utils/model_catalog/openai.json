@@ -2902,16 +2902,19 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 15.0,
-            "cache_read_per_million_tokens": 0.25
+            "cache_read_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 3.125
           },
           "flex": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 15.0,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           },
           "priority": {
             "input_per_million_tokens": 10.0,
             "output_per_million_tokens": 60.0,
+            "cache_write_per_million_tokens": 12.5,
             "cache_read_per_million_tokens": 1.0
           }
         },
@@ -2939,7 +2942,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-02"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-cyber": {
       "mode": "chat",
@@ -2986,16 +2989,19 @@
           "batch": {
             "input_per_million_tokens": 0.1,
             "output_per_million_tokens": 0.6,
-            "cache_read_per_million_tokens": 0.01
+            "cache_read_per_million_tokens": 0.01,
+            "cache_write_per_million_tokens": 0.125
           },
           "flex": {
             "input_per_million_tokens": 0.1,
             "output_per_million_tokens": 0.6,
+            "cache_write_per_million_tokens": 0.125,
             "cache_read_per_million_tokens": 0.01
           },
           "priority": {
             "input_per_million_tokens": 0.4,
             "output_per_million_tokens": 2.4,
+            "cache_write_per_million_tokens": 0.5,
             "cache_read_per_million_tokens": 0.04
           }
         },
@@ -3023,7 +3029,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-sol": {
       "mode": "chat",
@@ -3040,16 +3046,19 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 15.0,
-            "cache_read_per_million_tokens": 0.25
+            "cache_read_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 3.125
           },
           "flex": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 15.0,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           },
           "priority": {
             "input_per_million_tokens": 10.0,
             "output_per_million_tokens": 60.0,
+            "cache_write_per_million_tokens": 12.5,
             "cache_read_per_million_tokens": 1.0
           }
         },
@@ -3077,7 +3086,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-02"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-terra": {
       "mode": "chat",
@@ -3094,16 +3103,19 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 6.0,
-            "cache_read_per_million_tokens": 0.1
+            "cache_read_per_million_tokens": 0.1,
+            "cache_write_per_million_tokens": 1.25
           },
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 6.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 24.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -3131,7 +3143,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-astra": {
       "mode": "chat",
@@ -3148,16 +3160,19 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
-            "cache_read_per_million_tokens": 0.5
+            "cache_read_per_million_tokens": 0.5,
+            "cache_write_per_million_tokens": 6.25
           },
           "flex": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           },
           "priority": {
             "input_per_million_tokens": 20.0,
             "output_per_million_tokens": 100.0,
+            "cache_write_per_million_tokens": 25.0,
             "cache_read_per_million_tokens": 2.0
           }
         },
@@ -3185,7 +3200,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-astra-healthcare": {
       "mode": "responses",
@@ -3309,16 +3324,19 @@
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
-            "cache_read_per_million_tokens": 0.005
+            "cache_read_per_million_tokens": 0.005,
+            "cache_write_per_million_tokens": 0.0625
           },
           "flex": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           },
           "priority": {
             "input_per_million_tokens": 0.2,
             "output_per_million_tokens": 1.0,
+            "cache_write_per_million_tokens": 0.25,
             "cache_read_per_million_tokens": 0.02
           }
         },
@@ -3346,7 +3364,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-rosalind": {
       "mode": "chat",
@@ -3393,16 +3411,19 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.1
+            "cache_read_per_million_tokens": 0.1,
+            "cache_write_per_million_tokens": 1.25
           },
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -3430,7 +3451,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.1-sol": {
       "mode": "chat",
@@ -3447,16 +3468,19 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           },
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.2
           }
         },
@@ -3484,7 +3508,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.1-sol-healthcare": {
       "mode": "responses",
@@ -3543,16 +3567,19 @@
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.025
           },
           "flex": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.025
           },
           "priority": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -3580,7 +3607,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.2-astra": {
       "mode": "chat",
@@ -3597,11 +3624,13 @@
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.2
           },
           "priority": {
             "input_per_million_tokens": 16.0,
             "output_per_million_tokens": 80.0,
+            "cache_write_per_million_tokens": 20.0,
             "cache_read_per_million_tokens": 0.8
           }
         },
@@ -3629,7 +3658,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.2-astra-healthcare": {
       "mode": "responses",
@@ -3727,11 +3756,13 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.2
           }
         },
@@ -3759,7 +3790,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.2-sol-healthcare": {
       "mode": "responses",
