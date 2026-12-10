@@ -1509,6 +1509,10 @@ def list_review_queue_items(
     if status is not None:
         filters.append(f"status={ReviewStatus(status).value}")
     if assignee is not None:
+        if not assignee:
+            raise MlflowException.invalid_parameter_value(
+                "`assignee` can't be empty. Pass `unassigned=True` to list pool items."
+            )
         if '"' in assignee:
             raise MlflowException.invalid_parameter_value(
                 f"`assignee` can't contain a double quote: {assignee!r}."

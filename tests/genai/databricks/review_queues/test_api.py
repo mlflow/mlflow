@@ -1544,6 +1544,7 @@ def test_list_review_queue_items_by_assignee(kwargs, expected_filter):
         ({"assignee": "a@x.com", "unassigned": True}, "Pass at most one of `status`"),
         ({"unassigned": False}, "`unassigned=False` isn't supported"),
         ({"assignee": 'a"@x.com'}, "can't contain a double quote"),
+        ({"assignee": ""}, "`assignee` can't be empty"),
     ],
 )
 def test_list_review_queue_items_rejects_filter_combinations(kwargs, match):
