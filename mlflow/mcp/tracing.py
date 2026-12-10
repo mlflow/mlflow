@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.server.middleware import CallNext, MiddlewareContext
     from fastmcp.tools import Tool
+    from mcp.server.context import CallNext as RequestCallNext
+    from mcp.server.context import HandlerResult, ServerRequestContext
 
 __all__ = ["instrument_fastmcp"]
 
@@ -133,26 +135,35 @@ def instrument_fastmcp(
 
         get_tool = server.get_tool
 
-        @functools.wraps(get_tool)
-        async def traced_get_tool(name: str, *args: Any, **kwargs: Any) -> Tool | None:
-            # FastMCP opens a native span around lookup and execution for each attempt.
-            # A lookup made by nested middleware can still be inside its caller's span.
+        def stamp_tool_span(request: ServerRequestContext | None = None) -> None:
             try:
-                call = _active_call.get()
                 span = otel_trace.get_current_span()
                 if (
-                    call is not None
-                    and call.server is server
-                    and span is not call.entry_span
-                    and isinstance(span, SDKSpan)
-                    and span.is_recording()
-                    and span.kind == SpanKind.SERVER
-                    and span.instrumentation_scope is not None
-                    and span.instrumentation_scope.name == INSTRUMENTATION_NAME
-                    and span.attributes.get("mcp.method.name") == "tools/call"
-                    and isinstance(tool_name := span.attributes.get(GenAiSemconvKey.TOOL_NAME), str)
-                    and get_context().fastmcp is server
+                    not isinstance(span, SDKSpan)
+                    or not span.is_recording()
+                    or span.kind != SpanKind.SERVER
+                    or span.instrumentation_scope is None
+                    or span.instrumentation_scope.name != INSTRUMENTATION_NAME
+                    or span.attributes.get("mcp.method.name") != "tools/call"
                 ):
+                    return
+                tool_name = span.attributes.get(GenAiSemconvKey.TOOL_NAME)
+                if request is not None:
+                    # FastMCP 4 leaves the request span unenriched when middleware serves a hit.
+                    if tool_name is not None or not request.params:
+                        return
+                    tool_name = request.params.get("name")
+                else:
+                    # A lookup made by nested middleware can still be inside its caller's span.
+                    call = _active_call.get()
+                    if (
+                        call is None
+                        or call.server is not server
+                        or span is call.entry_span
+                        or get_context().fastmcp is not server
+                    ):
+                        return
+                if isinstance(tool_name, str):
                     span.set_attribute(SpanAttributeKey.MCP_SERVER_NAME, identity.name)
                     span.set_attribute(SpanAttributeKey.MCP_TOOL_NAME, tool_name)
                     if identity.version is not None:
@@ -160,7 +171,25 @@ def instrument_fastmcp(
             except Exception:
                 # Tracing must never fail the tool call it annotates.
                 _logger.debug("Failed to add MCP Registry identity to a span", exc_info=True)
+
+        @functools.wraps(get_tool)
+        async def traced_get_tool(name: str, *args: Any, **kwargs: Any) -> Tool | None:
+            stamp_tool_span()
             return await get_tool(name, *args, **kwargs)
+
+        # FastMCP 4's protocol middleware wraps the tool-result cache for this server.
+        protocol_middleware = getattr(getattr(server, "_mcp_server", None), "middleware", None)
+        if protocol_middleware is not None:
+
+            async def trace_request(
+                request: ServerRequestContext, call_next: RequestCallNext
+            ) -> HandlerResult:
+                result = await call_next(request)
+                if request.method == "tools/call" and request.request_id is not None:
+                    stamp_tool_span(request)
+                return result
+
+            protocol_middleware.append(trace_request)
 
         server.add_middleware(_MCPServerIdentityMiddleware())
         server.get_tool = traced_get_tool

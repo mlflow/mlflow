@@ -15,6 +15,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware.caching import ResponseCachingMiddleware
 from fastmcp.server.middleware.error_handling import RetryMiddleware
 from opentelemetry import propagate
 from opentelemetry import trace as otel_trace
@@ -281,6 +282,35 @@ async def test_fastmcp_client_propagates_trace_to_server_span(otel_provider):
     assert server_span.attributes[SpanAttributeKey.MCP_SERVER_NAME] == "com.example/weather"
     assert server_span.attributes[SpanAttributeKey.MCP_SERVER_VERSION] == "1.2.3"
     assert server_span.attributes[SpanAttributeKey.MCP_TOOL_NAME] == "forecast"
+
+
+@pytest.mark.asyncio
+async def test_cached_http_tool_call_keeps_registry_identity(otel_provider):
+    pytest.importorskip("fastmcp", minversion="4.0.0")
+    _, exporter = otel_provider
+    server = FastMCP("weather", middleware=[ResponseCachingMiddleware()])
+    calls = 0
+
+    @server.tool
+    def forecast() -> str:
+        nonlocal calls
+        calls += 1
+        return "sunny"
+
+    instrument_fastmcp(server, name="com.example/weather", version="1.2.3")
+    with _running_server(server) as server_url:
+        async with Client(server_url) as client:
+            for _ in range(2):
+                result = await client.call_tool("forecast", {})
+                assert result.content[0].text == "sunny"
+
+    assert calls == 1
+    spans = _tool_spans(exporter)
+    assert len(spans) == 2
+    for span in spans:
+        assert span.attributes[SpanAttributeKey.MCP_SERVER_NAME] == "com.example/weather"
+        assert span.attributes[SpanAttributeKey.MCP_SERVER_VERSION] == "1.2.3"
+        assert span.attributes[SpanAttributeKey.MCP_TOOL_NAME] == "forecast"
 
 
 @pytest.mark.asyncio

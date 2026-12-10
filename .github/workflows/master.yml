@@ -187,7 +187,8 @@ jobs:
       - name: Verify HTTP trace linking
         run: |
           .venv/bin/python -m pytest \
-            tests/mcp/test_tracing.py::test_fastmcp_client_propagates_trace_to_server_span
+            tests/mcp/test_tracing.py::test_fastmcp_client_propagates_trace_to_server_span \
+            tests/mcp/test_tracing.py::test_cached_http_tool_call_keeps_registry_identity
 
   database:
     runs-on: ubuntu-24.04
