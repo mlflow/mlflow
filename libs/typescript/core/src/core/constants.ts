@@ -112,6 +112,15 @@ export const TraceMetadataKey = {
  */
 export const TraceTagKey = {
   MLFLOW_ARTIFACT_LOCATION: 'mlflow.artifactLocation',
+  SPANS_LOCATION: 'mlflow.trace.spansLocation',
+};
+
+/**
+ * Values of the {@link TraceTagKey.SPANS_LOCATION} tag, which the tracking server sets to
+ * say where it keeps a trace's spans.
+ */
+export const SpansLocation = {
+  TRACKING_STORE: 'TRACKING_STORE',
 };
 
 /**

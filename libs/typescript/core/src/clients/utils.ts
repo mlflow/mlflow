@@ -178,7 +178,7 @@ export async function makeRawRequest(
   }
 }
 
-function getDefaultTimeout(): number {
+export function getDefaultTimeout(): number {
   const envTimeout = process.env.MLFLOW_HTTP_REQUEST_TIMEOUT;
   if (envTimeout) {
     const timeout = parseInt(envTimeout, 10);
