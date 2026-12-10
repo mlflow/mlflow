@@ -4,7 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -192,7 +192,17 @@ class AgentPluginMCPServerRequest(BaseModel):
     server_version: str | None = None
     server_alias: str | None = None
     url: str | None = None
-    transport_type: str | None = None
+    transport_type: MCPRemoteTransportType | None = None
+
+    @model_validator(mode="after")
+    def validate_form(self):
+        if self.endpoint_id is not None and (
+            not self.endpoint_id or self.model_fields_set != {"endpoint_id"}
+        ):
+            raise ValueError(
+                "An existing endpoint reference must contain only a nonempty endpoint_id."
+            )
+        return self
 
 
 class CreateAgentPluginVersionRequest(BaseModel):
@@ -345,6 +355,11 @@ class AgentPluginVersionResponse(BaseModel):
                 for name, endpoint in entity.mcp_servers.items()
             },
         )
+
+
+class SearchAgentPluginVersionsResponse(BaseModel):
+    agent_plugin_versions: list[AgentPluginVersionResponse]
+    next_page_token: str | None = None
 
 
 class ImportedSkillVersionResponse(SkillVersionResponse):
@@ -663,6 +678,71 @@ def get_organization_agent_plugin_version(
 @agent_plugin_router.get("/{name}/versions/{version}", response_model=AgentPluginVersionResponse)
 def get_agent_plugin_version(name: AgentPluginNamePath, version: str) -> AgentPluginVersionResponse:
     return _get_agent_plugin_version(name=name, version=version)
+
+
+def _search_agent_plugin_versions(
+    name: str,
+    organization: str = "",
+    filter_string: str | None = None,
+    max_results: int = 100,
+    order_by: list[str] | None = None,
+    page_token: str | None = None,
+) -> SearchAgentPluginVersionsResponse:
+    from mlflow.server.handlers import _get_tracking_store
+
+    _validate_agent_plugin_path_identity(organization, name)
+    results = _get_tracking_store().search_agent_plugin_versions(
+        name=name,
+        organization=organization,
+        filter_string=filter_string,
+        max_results=max_results,
+        order_by=order_by,
+        page_token=page_token,
+    )
+    return SearchAgentPluginVersionsResponse(
+        agent_plugin_versions=[
+            AgentPluginVersionResponse.from_entity(version) for version in results
+        ],
+        next_page_token=results.token,
+    )
+
+
+@agent_plugin_router.get(
+    "/@{organization}/{name}/versions", response_model=SearchAgentPluginVersionsResponse
+)
+def search_organization_agent_plugin_versions(
+    organization: str,
+    name: AgentPluginNamePath,
+    filter_string: str | None = Query(None),
+    max_results: int = Query(100),
+    order_by: list[str] | None = Query(None),
+    page_token: str | None = Query(None),
+) -> SearchAgentPluginVersionsResponse:
+    return _search_agent_plugin_versions(
+        name=name,
+        organization=organization,
+        filter_string=filter_string,
+        max_results=max_results,
+        order_by=order_by,
+        page_token=page_token,
+    )
+
+
+@agent_plugin_router.get("/{name}/versions", response_model=SearchAgentPluginVersionsResponse)
+def search_agent_plugin_versions(
+    name: AgentPluginNamePath,
+    filter_string: str | None = Query(None),
+    max_results: int = Query(100),
+    order_by: list[str] | None = Query(None),
+    page_token: str | None = Query(None),
+) -> SearchAgentPluginVersionsResponse:
+    return _search_agent_plugin_versions(
+        name=name,
+        filter_string=filter_string,
+        max_results=max_results,
+        order_by=order_by,
+        page_token=page_token,
+    )
 
 
 def _update_agent_plugin_version(

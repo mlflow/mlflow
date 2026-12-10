@@ -13,6 +13,7 @@ from mlflow.entities.skill import RegistryIcon, SkillStatus
 from mlflow.entities.skill_source import GitSource, SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.server import handlers
 from mlflow.server.agent_plugin_api import (
     AgentPluginResponse,
     AgentPluginVersionResponse,
@@ -24,7 +25,10 @@ from mlflow.server.agent_plugin_api import (
     is_agent_plugin_api_path,
 )
 from mlflow.server.fastapi_app import add_registry_exception_handlers
+from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import NOT_SET
+from mlflow.store.tracking.dbmodels.models import SqlMCPAccessEndpoint
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 
 def _create_agent_plugin_app() -> FastAPI:
@@ -33,6 +37,13 @@ def _create_agent_plugin_app() -> FastAPI:
     for prefix in get_agent_plugin_api_route_prefixes():
         app.include_router(agent_plugin_router, prefix=prefix)
     return app
+
+
+@pytest.fixture
+def sql_agent_plugin_store(tmp_path, db_uri, monkeypatch):
+    store = SqlAlchemyStore(db_uri, (tmp_path / "artifacts").as_uri())
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: store)
+    return store
 
 
 def test_agent_plugin_api_route_prefixes():
@@ -56,8 +67,13 @@ def test_agent_plugin_parent_routes_are_registered_under_both_prefixes():
 
     expected_routes = {
         "": {"post"},
+        "/register": {"post"},
         "/{name}": {"get", "patch"},
         "/@{organization}/{name}": {"get", "patch"},
+        "/{name}/versions": {"get", "post"},
+        "/@{organization}/{name}/versions": {"get", "post"},
+        "/{name}/versions/{version}": {"get", "patch"},
+        "/@{organization}/{name}/versions/{version}": {"get", "patch"},
     }
     for prefix in get_agent_plugin_api_route_prefixes():
         for suffix, methods in expected_routes.items():
@@ -66,7 +82,8 @@ def test_agent_plugin_parent_routes_are_registered_under_both_prefixes():
             assert methods <= set(schema["paths"][route]), route
 
 
-def test_create_agent_plugin_parent_passes_identity_and_audit_user():
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_create_agent_plugin_parent_passes_identity_and_audit_user(prefix: str):
     plugin = AgentPlugin(name="demo", organization="acme")
     store = mock.Mock()
     store.create_agent_plugin.return_value = plugin
@@ -74,11 +91,13 @@ def test_create_agent_plugin_parent_passes_identity_and_audit_user():
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
         response = client.post(
-            "/api/3.0/mlflow/agent-plugins",
+            prefix,
             json={"name": "demo", "organization": "acme", "description": "A plugin"},
         )
 
     assert response.status_code == 200
+    assert response.json()["source_type"] is None
+    assert response.json()["asset_counts"] == {"skills": 0, "mcp_servers": 0}
     store.create_agent_plugin.assert_called_once_with(
         name="demo",
         organization="acme",
@@ -88,26 +107,27 @@ def test_create_agent_plugin_parent_passes_identity_and_audit_user():
     )
 
 
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
 @pytest.mark.parametrize(
     ("method", "path", "store_method", "payload", "expected_args"),
     [
         (
             "get",
-            "/ajax-api/3.0/mlflow/agent-plugins/demo",
+            "/demo",
             "get_agent_plugin",
             None,
             {"name": "demo", "organization": ""},
         ),
         (
             "get",
-            "/ajax-api/3.0/mlflow/agent-plugins/@acme/demo",
+            "/@acme/demo",
             "get_agent_plugin",
             None,
             {"name": "demo", "organization": "acme"},
         ),
         (
             "patch",
-            "/ajax-api/3.0/mlflow/agent-plugins/demo",
+            "/demo",
             "update_agent_plugin",
             {},
             {
@@ -120,7 +140,7 @@ def test_create_agent_plugin_parent_passes_identity_and_audit_user():
         ),
         (
             "patch",
-            "/ajax-api/3.0/mlflow/agent-plugins/@acme/demo",
+            "/@acme/demo",
             "update_agent_plugin",
             {"description": None, "icons": None},
             {
@@ -134,6 +154,7 @@ def test_create_agent_plugin_parent_passes_identity_and_audit_user():
     ],
 )
 def test_agent_plugin_parent_organization_routes(
+    prefix: str,
     method: str,
     path: str,
     store_method: str,
@@ -147,7 +168,7 @@ def test_agent_plugin_parent_organization_routes(
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
         response = getattr(client, method)(
-            path,
+            f"{prefix}{path}",
             **({"json": payload} if payload is not None else {}),
         )
 
@@ -291,6 +312,55 @@ def test_create_agent_plugin_version_request_preserves_status_reason_presence():
     assert "status_reason" in explicit_null.model_fields_set
 
 
+@pytest.mark.parametrize(
+    "mcp_server",
+    [
+        {"endpoint_id": "endpoint-1", "client_config": {"type": "stdio"}},
+        {"endpoint_id": "endpoint-1", "url": "https://mcp.example.com"},
+        {"endpoint_id": "endpoint-1", "transport_type": "sse"},
+        {"endpoint_id": "endpoint-1", "resolved_version": {}},
+        {"endpoint_id": ""},
+    ],
+)
+def test_create_agent_plugin_version_rejects_invalid_endpoint_references(mcp_server):
+    store = mock.Mock()
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.post(
+            "/api/3.0/mlflow/agent-plugins/demo/versions",
+            json={"version": "1.2.3", "mcp_servers": {"remote": mcp_server}},
+        )
+
+    assert response.status_code == 400
+    store.create_agent_plugin_version.assert_not_called()
+
+
+def test_create_agent_plugin_version_rejects_invalid_transport_type():
+    store = mock.Mock()
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.post(
+            "/api/3.0/mlflow/agent-plugins/demo/versions",
+            json={
+                "version": "1.2.3",
+                "mcp_servers": {
+                    "remote": {
+                        "client_config": {
+                            "type": "streamable-http",
+                            "url": "https://mcp.example.com",
+                        },
+                        "transport_type": "invalid",
+                    }
+                },
+            },
+        )
+
+    assert response.status_code == 400
+    store.create_agent_plugin_version.assert_not_called()
+
+
 def _agent_plugin_version_entity() -> AgentPluginVersion:
     return AgentPluginVersion(
         name="demo",
@@ -308,7 +378,18 @@ def _agent_plugin_version_entity() -> AgentPluginVersion:
     )
 
 
-def test_create_agent_plugin_version_passes_members_and_source_to_store():
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(
+    ("path", "organization"),
+    [
+        ("/demo/versions", ""),
+        ("/@acme/demo/versions", "acme"),
+    ],
+)
+@pytest.mark.parametrize("skills", [["skills:/review/1"], None])
+def test_create_agent_plugin_version_passes_members_and_source_to_store(
+    prefix: str, path: str, organization: str, skills: list[str] | None
+):
     version = _agent_plugin_version_entity()
     store = mock.Mock()
     store.create_agent_plugin_version.return_value = version
@@ -316,7 +397,7 @@ def test_create_agent_plugin_version_passes_members_and_source_to_store():
     body = {
         "version": "1.2.3",
         "plugin_json": version.plugin_json,
-        "skills": ["skills:/review/1"],
+        "skills": skills,
         "mcp_servers": {
             "remote": {
                 "client_config": {"type": "streamable-http", "url": "https://mcp.example.com"},
@@ -329,14 +410,14 @@ def test_create_agent_plugin_version_passes_members_and_source_to_store():
     }
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
-        response = client.post("/api/3.0/mlflow/agent-plugins/@acme/demo/versions", json=body)
+        response = client.post(f"{prefix}{path}", json=body)
 
     assert response.status_code == 200
     store.create_agent_plugin_version.assert_called_once()
     call = store.create_agent_plugin_version.call_args.kwargs
     assert call["name"] == "demo"
-    assert call["organization"] == "acme"
-    assert call["skills"] == ["skills:/review/1"]
+    assert call["organization"] == organization
+    assert call["skills"] == skills
     assert (
         call["mcp_servers"]["remote"].client_config
         == body["mcp_servers"]["remote"]["client_config"]
@@ -345,26 +426,27 @@ def test_create_agent_plugin_version_passes_members_and_source_to_store():
     assert response.json()["mcp_servers"] == {"remote": {"endpoint_id": "endpoint-1"}}
 
 
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
 @pytest.mark.parametrize(
     ("method", "path", "store_method", "payload", "expected_args"),
     [
         (
             "get",
-            "/api/3.0/mlflow/agent-plugins/demo/versions/1.2.3",
+            "/demo/versions/1.2.3",
             "get_agent_plugin_version",
             None,
             {"name": "demo", "version": "1.2.3", "organization": ""},
         ),
         (
             "get",
-            "/api/3.0/mlflow/agent-plugins/@acme/demo/versions/1.2.3",
+            "/@acme/demo/versions/1.2.3",
             "get_agent_plugin_version",
             None,
             {"name": "demo", "version": "1.2.3", "organization": "acme"},
         ),
         (
             "patch",
-            "/api/3.0/mlflow/agent-plugins/demo/versions/1.2.3",
+            "/demo/versions/1.2.3",
             "update_agent_plugin_version",
             {},
             {
@@ -378,7 +460,7 @@ def test_create_agent_plugin_version_passes_members_and_source_to_store():
         ),
         (
             "patch",
-            "/api/3.0/mlflow/agent-plugins/@acme/demo/versions/1.2.3",
+            "/@acme/demo/versions/1.2.3",
             "update_agent_plugin_version",
             {"status_reason": None},
             {
@@ -393,6 +475,7 @@ def test_create_agent_plugin_version_passes_members_and_source_to_store():
     ],
 )
 def test_agent_plugin_version_routes(
+    prefix: str,
     method: str,
     path: str,
     store_method: str,
@@ -406,15 +489,60 @@ def test_agent_plugin_version_routes(
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
         response = getattr(client, method)(
-            path,
+            f"{prefix}{path}",
             **({"json": payload} if payload is not None else {}),
         )
 
     assert response.status_code == 200
     getattr(store, store_method).assert_called_once_with(**expected_args)
+    if store_method == "update_agent_plugin_version":
+        assert response.json()["status_reason"] == version.status_reason
 
 
-def test_register_agent_plugin_reuses_existing_parent():
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(
+    ("path", "organization", "filter_string"),
+    [
+        ("demo/versions", "", "mcp_member_name = 'remote'"),
+        ("@acme/demo/versions", "acme", "mcp_server_name = 'acme/search'"),
+    ],
+)
+def test_search_agent_plugin_versions_forwards_query_parameters(
+    prefix: str, path: str, organization: str, filter_string: str
+):
+    version = _agent_plugin_version_entity()
+    version.organization = organization
+    store = mock.Mock()
+    store.search_agent_plugin_versions.return_value = PagedList([version], token="next-token")
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.get(
+            f"{prefix}/{path}",
+            params=[
+                ("filter_string", filter_string),
+                ("max_results", "20"),
+                ("order_by", "version DESC"),
+                ("page_token", "token-1"),
+            ],
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["agent_plugin_versions"][0]["version"] == "1.2.3"
+    assert response.json()["agent_plugin_versions"][0]["organization"] == organization
+    assert response.json()["next_page_token"] == "next-token"
+    store.search_agent_plugin_versions.assert_called_once_with(
+        name="demo",
+        organization=organization,
+        filter_string=filter_string,
+        max_results=20,
+        order_by=["version DESC"],
+        page_token="token-1",
+    )
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_register_agent_plugin_reuses_existing_parent(prefix: str):
     version = _agent_plugin_version_entity()
     store = mock.Mock()
     store.get_agent_plugin.return_value = AgentPlugin(name="demo", organization="acme")
@@ -423,7 +551,7 @@ def test_register_agent_plugin_reuses_existing_parent():
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
         response = client.post(
-            "/api/3.0/mlflow/agent-plugins/register",
+            f"{prefix}/register",
             json={"name": "demo", "organization": "acme", "version": "1.2.3"},
         )
 
@@ -433,7 +561,8 @@ def test_register_agent_plugin_reuses_existing_parent():
     store.create_agent_plugin_version.assert_called_once()
 
 
-def test_register_agent_plugin_creates_missing_parent():
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_register_agent_plugin_creates_missing_parent(prefix: str):
     version = _agent_plugin_version_entity()
     store = mock.Mock()
     store.get_agent_plugin.side_effect = MlflowException(
@@ -444,7 +573,7 @@ def test_register_agent_plugin_creates_missing_parent():
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
         response = client.post(
-            "/api/3.0/mlflow/agent-plugins/register",
+            f"{prefix}/register",
             json={
                 "organization": "acme",
                 "plugin_json": {
@@ -464,3 +593,85 @@ def test_register_agent_plugin_creates_missing_parent():
         created_by=None,
     )
     store.create_agent_plugin_version.assert_called_once()
+
+
+def test_agent_plugin_routes_reflect_skill_withdrawal(sql_agent_plugin_store):
+    store = sql_agent_plugin_store
+    store.create_skill("reviewer", organization="acme")
+    store.create_skill_version(
+        "reviewer",
+        organization="acme",
+        source_type="git",
+        source="https://github.com/acme/reviewer.git",
+    )
+    store.create_agent_plugin("developer-tools", organization="acme")
+    store.create_agent_plugin_version(
+        "developer-tools",
+        organization="acme",
+        version="1.0.0",
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "developer-tools",
+            "version": "1.0.0",
+        },
+        skills=["skills:/@acme/reviewer/1"],
+    )
+    client = TestClient(_create_agent_plugin_app())
+    version_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools/versions/1.0.0"
+    search_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools/versions"
+    parent_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools"
+
+    assert client.get(version_path).status_code == 200
+    assert client.get(search_path).json()["agent_plugin_versions"]
+    assert client.get(parent_path).json()["latest_version"] == "1.0.0"
+
+    store.update_skill_version("reviewer", 1, organization="acme", status=SkillStatus.DEPRECATED)
+    store.delete_skill_version("reviewer", 1, organization="acme")
+
+    assert client.get(version_path).status_code == 404
+    assert client.get(search_path).json()["agent_plugin_versions"] == []
+    parent_response = client.get(parent_path)
+    assert parent_response.status_code == 200
+    assert parent_response.json()["latest_version"] is None
+    assert parent_response.json()["source_type"] is None
+    assert parent_response.json()["asset_counts"] == {"skills": 0, "mcp_servers": 0}
+
+
+def test_register_agent_plugin_failure_leaves_no_version_or_inline_endpoint(
+    sql_agent_plugin_store,
+):
+    store = sql_agent_plugin_store
+    client = TestClient(_create_agent_plugin_app())
+    before_endpoints = 0
+    with store.ManagedSessionMaker() as session:
+        before_endpoints = session.query(SqlMCPAccessEndpoint).count()
+
+    response = client.post(
+        "/api/3.0/mlflow/agent-plugins/register",
+        json={
+            "name": "developer-tools",
+            "organization": "acme",
+            "version": "1.0.0",
+            "plugin_json": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "developer-tools",
+                "version": "1.0.0",
+            },
+            "skills": ["skills:/@acme/missing/1"],
+            "mcp_servers": {
+                "search": {
+                    "client_config": {
+                        "type": "streamable-http",
+                        "url": "https://mcp.example.com",
+                    }
+                }
+            },
+        },
+    )
+
+    assert response.status_code == 404
+    with pytest.raises(MlflowException, match="No resolved latest version"):
+        store.get_latest_agent_plugin_version("developer-tools", organization="acme")
+    assert store.search_agent_plugin_versions("developer-tools", organization="acme") == []
+    with store.ManagedSessionMaker() as session:
+        assert session.query(SqlMCPAccessEndpoint).count() == before_endpoints
