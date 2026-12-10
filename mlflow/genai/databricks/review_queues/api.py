@@ -1334,7 +1334,7 @@ def add_review_queue_items(
     if isinstance(experiment_id, LabelingSession):
         _reject_queue_id_for_labeling_session("add_review_queue_items", queue_id, None)
         _reject_grant_access_for_labeling_session("add_review_queue_items", grant_access)
-        if assignees:
+        if assignees is not None and _unique_users(assignees, "assignees"):
             raise MlflowException.invalid_parameter_value(
                 "A `LabelingSession` can't take `assignees`: only review queues have per-item "
                 "assignees."
@@ -1386,8 +1386,7 @@ def add_review_queue_items(
         raise MlflowException.invalid_parameter_value(
             "Specify `trace_ids` and/or `dataset_record_ids`, or `traces` or `dataset`."
         )
-    if assignees:
-        unique_assignees = _unique_users(assignees, "assignees")
+    if assignees is not None and (unique_assignees := _unique_users(assignees, "assignees")):
         items = [{**i, "assignees": unique_assignees} for i in items]
     parent = _queue(experiment_id, queue_id)
     added: list[ReviewQueueItem] = []

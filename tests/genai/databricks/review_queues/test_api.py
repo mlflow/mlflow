@@ -1365,6 +1365,7 @@ def test_add_review_queue_items_session_dataset(labeling_store, record_ids):
         ((), {"dataset_record_ids": ["r1"]}, "`dataset` is required"),
         ((), {}, "Specify `trace_ids`, `traces` or `dataset`"),
         ((), {"trace_ids": ["tr-1"], "assignees": ["a@x.com"]}, "can't take `assignees`"),
+        ((), {"trace_ids": ["tr-1"], "assignees": ""}, "`assignees` must be a list"),
     ],
 )
 def test_add_review_queue_items_session_validation(labeling_store, args, kwargs, match):
@@ -1473,10 +1474,11 @@ def test_add_review_queue_items_with_assignees_dedupes_items_ignoring_assignees(
     ]
 
 
-def test_add_review_queue_items_rejects_assignees_as_a_string():
+@pytest.mark.parametrize("assignees", ["a@x.com", ""])
+def test_add_review_queue_items_rejects_assignees_as_a_string(assignees):
     with mock.patch(_CALL) as mock_call:
         with pytest.raises(MlflowException, match="`assignees` must be a list"):
-            add_review_queue_items("1", "rq1", trace_ids=["tr-1"], assignees="a@x.com")
+            add_review_queue_items("1", "rq1", trace_ids=["tr-1"], assignees=assignees)
     mock_call.assert_not_called()
 
 
