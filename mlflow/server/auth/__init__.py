@@ -52,6 +52,7 @@ from starlette.routing import BaseRoute, Match, Mount
 from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
+from mlflow.entities.experiment import Experiment
 from mlflow.entities.model_registry import RegisteredModel
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
@@ -67,7 +68,14 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
-from mlflow.genai.discovery.schedule import scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import (
+    DetectionScheduleOwner,
+    only_pauses_detection_schedule,
+    read_detection_schedule_owner,
+    scheduled_detection_endpoint_name,
+    scheduled_detection_secret_id,
+    write_detection_schedule_owner,
+)
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -516,7 +524,11 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+)
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
 from mlflow.utils.search_utils import (
@@ -2060,24 +2072,74 @@ def validate_can_update_experiment():
     return _get_permission_from_experiment_id().can_update
 
 
-def _can_use_secret_named_by_experiment_tag(key: str, value: str) -> bool:
-    """USE on the gateway secret an issue-detection schedule tag names, if it names one.
+def _user_can_use_gateway_endpoint(username: str, endpoint_name: str) -> bool:
+    """Whether the gateway would let ``username`` call ``endpoint_name`` as things stand.
 
-    The dispatcher decrypts that secret later with no request to authorize, so the tag write is
-    the only place the caller can be checked.
+    The gateway skips its USE check for an admin, so this does too. A user who no longer exists
+    is refused, where the permission lookup alone would hand them the server's default.
     """
+    if not store.has_user(username):
+        return False
+    if store.get_user(username).is_admin:
+        return True
+    return _validate_gateway_use_permission(endpoint_name, username)
+
+
+# What the server records about a schedule for itself, which no client may write or delete. The
+# owner names the user whose access a scheduled run calls its endpoint with, and the state says
+# when the next run fires. Whoever could write either could start runs on a model they have no
+# access to: as somebody who does, or sooner and more often than the schedule they could not have
+# saved themselves allows.
+_SERVER_WRITTEN_SCHEDULE_TAGS = frozenset({
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+})
+
+
+def _can_write_issue_detection_tag(key: str, value: str, experiment_id: str | None = None) -> bool:
+    """What writing an experiment tag takes beyond EDIT, when issue detection acts on the tag.
+
+    A schedule needs USE on the gateway secret and the gateway endpoint it names. The dispatcher
+    decrypts that secret and calls that endpoint later with no request to authorize, so the tag
+    write is where the caller is checked. Pausing a schedule is the exception: a paused schedule
+    starts no runs, so stopping one takes no access to the model it names.
+
+    What the server records about a schedule is refused outright: see
+    ``_SERVER_WRITTEN_SCHEDULE_TAGS``.
+
+    ``experiment_id`` is the experiment whose stored schedule the write replaces, or ``None``
+    when the tag arrives with a new experiment.
+    """
+    if key in _SERVER_WRITTEN_SCHEDULE_TAGS:
+        return False
     if key != MLFLOW_ISSUE_DETECTION_SCHEDULE:
         return True
-    if not (secret_id := scheduled_detection_secret_id(value)):
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
+    if experiment_id:
+        stored = _get_tracking_store().get_experiment(experiment_id).tags
+        if only_pauses_detection_schedule(stored.get(MLFLOW_ISSUE_DETECTION_SCHEDULE), value):
+            return True
+    if (secret_id := scheduled_detection_secret_id(value)) and not (
+        _get_gateway_secret_permission(secret_id).can_use
+    ):
+        return False
+    if endpoint_name := scheduled_detection_endpoint_name(value):
+        return _validate_gateway_use_permission(endpoint_name, authenticate_request().username)
+    return True
 
 
 def validate_can_set_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
     msg = _get_request_message(SetExperimentTag())
-    return _can_use_secret_named_by_experiment_tag(msg.key, msg.value)
+    return _can_write_issue_detection_tag(msg.key, msg.value, msg.experiment_id)
+
+
+def validate_can_delete_experiment_tag():
+    if not _get_permission_from_experiment_id().can_update:
+        return False
+    # Deleting either would only delay or stop a schedule's runs, but they are the server's
+    # records, and a client has no more reason to remove one than to write it.
+    return _get_request_param("key") not in _SERVER_WRITTEN_SCHEDULE_TAGS
 
 
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
@@ -2884,7 +2946,7 @@ def validate_can_create_experiment() -> bool:
         return True
     # An experiment can be created already carrying a schedule tag.
     msg = _get_request_message(CreateExperiment())
-    return all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags)
+    return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
 
 
 def validate_can_create_registered_model() -> bool:
@@ -5364,7 +5426,7 @@ BEFORE_REQUEST_HANDLERS = {
     RestoreExperiment: validate_can_delete_experiment,
     UpdateExperiment: validate_can_update_experiment,
     SetExperimentTag: validate_can_set_experiment_tag,
-    DeleteExperimentTag: validate_can_update_experiment,
+    DeleteExperimentTag: validate_can_delete_experiment_tag,
     # Routes for runs
     CreateRun: validate_can_create_run,
     GetRun: validate_can_read_run,
@@ -6442,6 +6504,68 @@ def set_can_manage_experiment_permission(resp: Response):
     experiment_id = response_message.experiment_id
     username = authenticate_request().username
     store.grant_user_permission(username, "experiment", experiment_id, MANAGE.name)
+
+
+def _record_schedule_owner(experiment_id: str, schedule_value: str) -> None:
+    """Bring an experiment's schedule owner in line with the schedule that was just saved.
+
+    A scheduled run calls its AI Gateway endpoint as the owner, since no request is being made
+    when it fires. The owner is whoever chose the endpoint, and stays the owner through later
+    edits for as long as the gateway would still let them call it. Once it would not -- or there
+    is no owner yet, or the schedule now names a different endpoint -- whoever is saving takes
+    over, provided they can call it themselves. Every save but a pause has already required that.
+    """
+    tracking_store = _get_tracking_store()
+    experiment = tracking_store.get_experiment(experiment_id)
+    endpoint_name = scheduled_detection_endpoint_name(schedule_value)
+    if not endpoint_name:
+        _forget_schedule_owner(experiment)
+        return
+    owner = read_detection_schedule_owner(experiment)
+    if (
+        owner is not None
+        and owner.endpoint_name == endpoint_name
+        and _user_can_use_gateway_endpoint(owner.username, endpoint_name)
+    ):
+        return
+    username = authenticate_request().username
+    if _user_can_use_gateway_endpoint(username, endpoint_name):
+        write_detection_schedule_owner(
+            tracking_store,
+            experiment_id,
+            DetectionScheduleOwner(username=username, endpoint_name=endpoint_name),
+        )
+
+
+def _forget_schedule_owner(experiment: Experiment) -> None:
+    if MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER in experiment.tags:
+        _get_tracking_store().delete_experiment_tag(
+            experiment.experiment_id, MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+        )
+
+
+def record_schedule_owner(resp: Response):
+    msg = _get_request_message(SetExperimentTag())
+    if msg.key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        _record_schedule_owner(msg.experiment_id, msg.value)
+
+
+def forget_schedule_owner(resp: Response):
+    # The owner was recorded for the schedule that has just been deleted. Left behind, it would
+    # speak for the next schedule saved on the same endpoint, whoever saved it.
+    if _get_request_param("key") == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        experiment = _get_tracking_store().get_experiment(_get_request_param("experiment_id"))
+        _forget_schedule_owner(experiment)
+
+
+def set_up_created_experiment(resp: Response):
+    set_can_manage_experiment_permission(resp)
+    # An experiment can be created already carrying a schedule tag.
+    response_message = CreateExperiment.Response()
+    parse_dict(resp.json, response_message)
+    for tag in _get_request_message(CreateExperiment()).tags:
+        if tag.key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+            _record_schedule_owner(response_message.experiment_id, tag.value)
 
 
 def set_can_manage_registered_model_permission(resp: Response):
@@ -7823,7 +7947,9 @@ def filter_list_artifacts_proxy(resp: Response) -> None:
 
 
 AFTER_REQUEST_PATH_HANDLERS = {
-    CreateExperiment: set_can_manage_experiment_permission,
+    CreateExperiment: set_up_created_experiment,
+    SetExperimentTag: record_schedule_owner,
+    DeleteExperimentTag: forget_schedule_owner,
     CreateRegisteredModel: set_can_manage_registered_model_permission,
     SearchLoggedModels: redact_search_logged_model_run_ids,
     DeleteRegisteredModel: delete_can_manage_registered_model_permission,
