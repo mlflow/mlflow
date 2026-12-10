@@ -1,0 +1,236 @@
+import hashlib
+import html
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+from functools import cache
+from pathlib import Path
+
+REPO = os.environ["GITHUB_REPOSITORY"]
+FIELDS = (
+    "number,state,isDraft,author,isCrossRepository,headRefName,headRefOid,"
+    "baseRefName,baseRefOid,title,body,changedFiles"
+)
+COPILOT = "copilot-pull-request-reviewer[bot]"
+REVIEWERS = {COPILOT, "mlflow-review[bot]"}
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args])
+
+
+def api(path):
+    return json.loads(gh("api", f"repos/{REPO}/{path}"))
+
+
+def output(name, value):
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
+        print(f"{name}={json.dumps(value, separators=(',', ':'))}", file=f)
+
+
+def pulls():
+    base = os.environ["BASE_BRANCH"]
+    if number := int(os.environ.get("PR_NUMBER") or 0):
+        return [json.loads(gh("pr", "view", str(number), "--repo", REPO, "--json", FIELDS))]
+    return json.loads(
+        gh(
+            "pr",
+            "list",
+            "--repo",
+            REPO,
+            "--app",
+            "mlflow-app",
+            "--base",
+            base,
+            "--state",
+            "open",
+            "--search",
+            "draft:false head:triage/issue-",
+            "--limit",
+            "1000",
+            "--json",
+            FIELDS,
+        )
+    )
+
+
+def missing_approvals(number, head):
+    pages = json.loads(
+        gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
+    )
+    # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
+    approved = set()
+    for page in pages:
+        for review in page:
+            login = (review["user"] or {}).get("login")
+            if login in REVIEWERS:
+                approves = review["state"] == "APPROVED"
+                if login == COPILOT and review["state"] == "COMMENTED":
+                    # Copilot puts its assessment at the top of the review overview.
+                    body = (review["body"] or "").strip().removeprefix("<!-- ccr-overview-v2 -->")
+                    heading = body.lstrip().partition("\n")[0].rstrip()
+                    approves = heading == "### 🟢 Approval recommended"
+                if approves and review["commit_id"] == head:
+                    approved.add(login)
+                else:
+                    approved.discard(login)
+    return sorted(REVIEWERS - approved)
+
+
+def candidate(pr):
+    if not (
+        pr["state"] == "OPEN"
+        and not pr["isDraft"]
+        and not pr["isCrossRepository"]
+        and pr["baseRefName"] == os.environ["BASE_BRANCH"]
+        and (pr["author"] or {}).get("login") == "app/mlflow-app"
+        and pr["headRefName"].startswith("triage/issue-")
+    ):
+        return None
+    number = pr["number"]
+    head = pr["headRefOid"]
+    if missing := missing_approvals(number, head):
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+            print(
+                f"- PR #{number} at `{head[:12]}` awaits approval from {', '.join(missing)}.",
+                file=summary,
+            )
+        return None
+    commands = [f"gh pr view {number} --repo {REPO} --json title,body,headRefOid"]
+    issue = None
+    if match := re.fullmatch(r"triage/issue-([1-9][0-9]*)", pr["headRefName"]):
+        issue_cmd = ["gh", "issue", "view", match[1], "--repo", REPO, "--json", "title,body"]
+        issue = json.loads(subprocess.check_output(issue_cmd))
+        commands.append(" ".join(issue_cmd))
+    inputs = [pr["title"], pr["body"], commands, issue, os.environ["MODEL"], os.environ["POLICY"]]
+    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return {
+        "number": number,
+        "head": head,
+        "name": f"merge-verdict-{number}-{head}-{key}",
+    }, commands
+
+
+@cache
+def from_merge_workflow(run_id):
+    run = api(f"actions/runs/{run_id}")
+    return (
+        run["path"] == ".github/workflows/merge.yml"
+        and (run["head_repository"] or {}).get("full_name") == REPO
+        and run["head_branch"] == os.environ["GITHUB_REF_NAME"]
+        and run["event"] in {"schedule", "workflow_dispatch"}
+    )
+
+
+def collect():
+    candidates = []
+    uncached = []
+    for pr in pulls():
+        if not (result := candidate(pr)):
+            continue
+        entry, _ = result
+        artifacts = api(f"actions/artifacts?name={entry['name']}")["artifacts"]
+        entry["id"] = next(
+            (
+                a["id"]
+                for a in artifacts
+                if not a["expired"] and from_merge_workflow(a["workflow_run"]["id"])
+            ),
+            None,
+        )
+        candidates.append(entry)
+        if entry["id"] is None:
+            uncached.append(entry)
+    output("candidates", candidates)
+    # GitHub allows at most 256 matrix jobs. The next sweep picks up the remainder.
+    output("uncached", uncached[:256])
+
+
+def current_candidate():
+    (pr,) = pulls()
+    result = candidate(pr)
+    if result and result[0]["name"] == os.environ["ARTIFACT"]:
+        return pr, result[1]
+
+
+def prepare():
+    if not (current := current_candidate()):
+        return
+    pr, commands = current
+    diff = gh(
+        "api",
+        "-H",
+        "Accept: application/vnd.github.diff",
+        f"repos/{REPO}/compare/{pr['baseRefOid']}...{pr['headRefOid']}",
+    ).decode()
+    if (
+        not diff
+        or sum(line.startswith("diff --git ") for line in diff.splitlines()) != pr["changedFiles"]
+    ):
+        raise ValueError("Could not verify the complete PR diff")
+    data = {"title": pr["title"], "body": pr["body"], "diff": diff, "commands": commands}
+    (Path(os.environ["RUNNER_TEMP"]) / "input.json").write_text(json.dumps(data))
+    output("ready", True)
+
+
+def verdict(raw):
+    value = json.loads(raw)
+    if not (
+        isinstance(value, dict)
+        and value.keys() == {"merge", "rationale"}
+        and isinstance(value["merge"], bool)
+        and isinstance(value["rationale"], str)
+        and value["rationale"].strip()
+    ):
+        raise ValueError("Expected a boolean merge and a nonempty rationale")
+    return value
+
+
+def publish():
+    candidates = json.loads(os.environ["CANDIDATES"])
+    current = {}
+    if any(pr["id"] is None for pr in candidates):
+        pages = json.loads(
+            gh(
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?per_page=100",
+            )
+        )
+        current = {a["name"]: a["id"] for page in pages for a in page["artifacts"]}
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        if not candidates:
+            print("No eligible triage PRs.", file=summary)
+        for pr in candidates:
+            print(f"### PR #{pr['number']} at `{pr['head'][:12]}`\n", file=summary)
+            if not (artifact_id := pr["id"] or current.get(pr["name"])):
+                print("No verdict available for this revision.\n", file=summary)
+                continue
+            archive = gh("api", f"repos/{REPO}/actions/artifacts/{artifact_id}/zip")
+            with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                value = verdict(z.read("verdict.json"))
+            if pr["id"]:
+                print("Reused saved verdict.\n", file=summary)
+            print(
+                f"<pre>{html.escape(json.dumps(value, indent=2, ensure_ascii=False))}</pre>\n",
+                file=summary,
+            )
+
+
+if __name__ == "__main__":
+    match sys.argv[1]:
+        case "collect":
+            collect()
+        case "prepare":
+            prepare()
+        case "validate":
+            verdict((Path(os.environ["RUNNER_TEMP"]) / "verdict.json").read_bytes())
+            # The PR or its source issue can change while Claude is reading it through gh.
+            output("current", bool(current_candidate()))
+        case "publish":
+            publish()

@@ -1,0 +1,166 @@
+# gh workflow run merge.yml --ref <branch> -F dry_run=true -F pr_number=<number>
+name: Merge
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+      timezone: "Asia/Tokyo"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview merge verdicts from the selected workflow ref"
+        type: boolean
+        default: true
+      pr_number:
+        description: "Assess one eligible triage PR (defaults to all)"
+        type: number
+
+concurrency:
+  group: merge-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+cache-mode: none
+
+env:
+  MODEL: ${{ vars.MERGE_MODEL || 'system.ai.claude-sonnet-5-5' }}
+  BASE_BRANCH: ${{ github.event.repository.default_branch }}
+
+jobs:
+  collect:
+    if: >-
+      github.repository == 'mlflow/mlflow' &&
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run))
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      candidates: ${{ steps.collect.outputs.candidates }}
+      uncached: ${{ steps.collect.outputs.uncached }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/workflows/merge.*
+      - id: collect
+        name: Find eligible PRs and look up saved verdicts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.*') }}
+        run: |
+          python3 .github/workflows/merge.py collect
+
+  assess:
+    needs: collect
+    if: needs.collect.outputs.uncached != '[]'
+    name: "Assess PR #${{ matrix.number }}"
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.collect.outputs.uncached) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    env:
+      PR_NUMBER: ${{ matrix.number }}
+      ARTIFACT: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/merge.*
+            /.github/actions/setup-gateway/
+            /.claude/scripts/install-claude.sh
+      - name: Prepare the PR diff and context
+        id: prepare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.*') }}
+        run: |
+          python3 .github/workflows/merge.py prepare
+      - name: Install Claude Code
+        if: steps.prepare.outputs.ready == 'true'
+        run: |
+          .claude/scripts/install-claude.sh
+      - uses: ./.github/actions/setup-gateway
+        id: gateway
+        if: steps.prepare.outputs.ready == 'true'
+        with:
+          task: merge
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Assess merge risk
+        id: assess
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.*') }}
+          ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.base-url }}/anthropic
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway.outputs.token }}
+          ANTHROPIC_CUSTOM_HEADERS: |-
+            ${{ steps.gateway.outputs.custom-headers }}
+            x-databricks-use-coding-agent-mode: true
+        run: |
+          cd "$RUNNER_TEMP"
+          export GH_READ_COMMANDS
+          GH_READ_COMMANDS=$(jq -c .commands input.json)
+          claude \
+            --print \
+            --model "$MODEL" \
+            --tools Bash \
+            --permission-mode dontAsk \
+            --strict-mcp-config \
+            --setting-sources "" \
+            --disable-slash-commands \
+            --no-session-persistence \
+            --settings "$GITHUB_WORKSPACE/.github/workflows/merge.settings.json" \
+            --system-prompt "$(cat "$GITHUB_WORKSPACE/.github/workflows/merge.md")" \
+            < input.json > verdict.json
+          python3 "$GITHUB_WORKSPACE/.github/workflows/merge.py" validate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.assess.outputs.current == 'true'
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/verdict.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [collect, assess]
+    if: "!cancelled() && needs.collect.result == 'success'"
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/workflows/merge.py
+      - name: Show verdicts in run summary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATES: ${{ needs.collect.outputs.candidates }}
+        run: |
+          python3 .github/workflows/merge.py publish
