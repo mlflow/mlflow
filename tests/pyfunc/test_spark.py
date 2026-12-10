@@ -41,7 +41,10 @@ from sklearn.preprocessing import FunctionTransformer
 import mlflow
 import mlflow.pyfunc
 import mlflow.sklearn
-from mlflow.environment_variables import MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT
+from mlflow.environment_variables import (
+    MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
+    MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.models import ModelSignature
 from mlflow.models.signature import infer_signature
@@ -161,6 +164,20 @@ def sklearn_model():
     logreg_model = LogisticRegression()
     logreg_model.fit(X, y)
     return ModelWithData(model=logreg_model, inference_data=X)
+
+
+def test_spark_udf_refused_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with (
+        mock.patch("mlflow.pyfunc.warn_dependency_requirement_mismatches") as mock_check_fn,
+        pytest.raises(MlflowException, match="Loading PyFunc models is disallowed"),
+    ):
+        mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_check_fn.assert_not_called()
 
 
 def test_spark_udf(spark, model_path):
