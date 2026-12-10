@@ -218,17 +218,17 @@ def prepare() -> None:
         "-H",
         "Accept: application/vnd.github.diff",
         f"repos/{REPO}/compare/{pr['baseRefOid']}...{pr['headRefOid']}",
-    ).decode()
+    )
     if (
         not diff
-        or sum(line.startswith("diff --git ") for line in diff.splitlines()) != pr["changedFiles"]
+        or sum(line.startswith(b"diff --git ") for line in diff.splitlines()) != pr["changedFiles"]
     ):
         raise ValueError("Could not verify the complete PR diff")
     data = {
         "number": pr["number"],
         "title": pr["title"],
         "body": pr["body"],
-        "diff": diff,
+        "diff": subprocess.check_output([".claude/scripts/mask-diff.sh"], input=diff).decode(),
         "commands": commands,
     }
     Path("input.json").write_text(json.dumps(data))

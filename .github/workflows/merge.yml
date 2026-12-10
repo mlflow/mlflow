@@ -54,12 +54,18 @@ jobs:
           sparse-checkout: |
             /.github/workflows/merge.yml
             /.claude/skills/merge-check/
+            /.claude/scripts/mask-diff.sh
       - id: collect
         name: Find eligible PRs and look up saved verdicts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBERS: ${{ inputs.pr_numbers }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
+          POLICY: &policy >-
+            ${{ hashFiles(
+              '.github/workflows/merge.yml',
+              '.claude/skills/merge-check/**',
+              '.claude/scripts/mask-diff.sh'
+            ) }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py collect
 
@@ -93,6 +99,7 @@ jobs:
             /.github/actions/setup-python/
             /.claude/sandbox/gateway-proxy.mjs
             /.claude/scripts/install-claude.sh
+            /.claude/scripts/mask-diff.sh
             /.claude/scripts/stream.sh
             /.python-version
             /pyproject.toml
@@ -100,7 +107,7 @@ jobs:
         id: prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
+          POLICY: *policy
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py prepare
       - uses: ./.github/actions/setup-python
@@ -139,7 +146,7 @@ jobs:
         if: steps.prepare.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
+          POLICY: *policy
           ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: |-
