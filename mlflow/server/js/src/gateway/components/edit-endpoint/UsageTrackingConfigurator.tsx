@@ -27,6 +27,7 @@ export const UsageTrackingConfigurator = ({ mode, onChange, disabled, compact }:
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
       <Switch
         componentId="mlflow.gateway.usage-tracking.enabled"
+        css={{ alignSelf: 'flex-start' }}
         aria-label={intl.formatMessage({
           defaultMessage: 'Usage tracking',
           description: 'Accessible name for the usage tracking mode control',
