@@ -48,3 +48,20 @@ def f():
     config = Config(select={RedundantLazyImport.name})
     results = lint_file(Path("mlflow/foo.py"), code, config, index)
     assert results == []
+
+
+def test_redundant_lazy_import_ignores_shadowed_param(index: SymbolIndex) -> None:
+    code = """
+import numpy as np
+from mlflow.utils.time import get_current_time_millis
+
+def f(np=None, get_current_time_millis=None):
+    if np is None:
+        import numpy as np
+    if get_current_time_millis is None:
+        from mlflow.utils.time import get_current_time_millis
+    return np, get_current_time_millis
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert results == []

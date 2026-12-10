@@ -23,13 +23,43 @@ class RedundantLazyImport(Rule):
         return imports
 
     @staticmethod
-    def check_import(alias: ast.alias, top_level: set[TopLevelImport]) -> bool:
+    def _enclosing_param_names(
+        stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
+    ) -> set[str]:
+        names: set[str] = set()
+        for scope in stack:
+            if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            args = scope.args
+            names.update(a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs))
+            if args.vararg:
+                names.add(args.vararg.arg)
+            if args.kwarg:
+                names.add(args.kwarg.arg)
+        return names
+
+    @staticmethod
+    def check_import(
+        alias: ast.alias,
+        top_level: set[TopLevelImport],
+        stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
+    ) -> bool:
+        bound_name = alias.asname or alias.name.split(".", 1)[0]
+        if bound_name in RedundantLazyImport._enclosing_param_names(stack):
+            return False
         return ("import", alias.name, alias.asname) in top_level
 
     @staticmethod
-    def check_import_from(node: ast.ImportFrom, top_level: set[TopLevelImport]) -> bool:
+    def check_import_from(
+        node: ast.ImportFrom,
+        top_level: set[TopLevelImport],
+        stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
+    ) -> bool:
         if node.level != 0 or not node.module:
             return False
+        shadowed = RedundantLazyImport._enclosing_param_names(stack)
         return any(
-            (f"from:{node.module}", alias.name, alias.asname) in top_level for alias in node.names
+            (f"from:{node.module}", alias.name, alias.asname) in top_level
+            and (alias.asname or alias.name) not in shadowed
+            for alias in node.names
         )

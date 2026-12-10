@@ -640,7 +640,7 @@ deny_unnamed_multiline_run_step_with_id contains msg if {
 	some job_id, job in input.jobs
 	some idx, step in job.steps
 	step.id
-	contains(step.run, "\n")
+	contains(trim_space(step.run), "\n")
 	not step.name
 	msg := sprintf(
 		"Multi-line 'run:' step with id '%s' at job '%s', step #%d must set 'name:' so the Actions UI shows its purpose.",
@@ -652,7 +652,11 @@ deny_redundant_shell_env_self_assignment contains msg if {
 	some entry in step_entries(input)
 	step := entry.step
 	some env_name, _ in step.env
-	pattern := sprintf(`(?m)(?:^|\s)%s="?\$(\{%s\}|%s)"?(?:\s|$)`, [env_name, env_name, env_name])
+	pattern := sprintf(`(?m)(?:^|[;&|]\s*|\bexport\s+|\blocal\s+)\s*%s="?\$(\{%s\}|%s)"?(?:\s|$)`, [
+		env_name,
+		env_name,
+		env_name,
+	])
 	regex.match(pattern, step.run)
 	msg := sprintf(
 		"Step at %s redundantly assigns '%s=\"$%s\"' even though '%s' is already exported in 'env:'.",
@@ -692,6 +696,7 @@ deny_stop_commands_closed_before_cat contains msg if {
 	some cat_idx, cat_line in lines
 	cat_idx > close_idx
 	regex.match(`^\s*cat\s+`, cat_line)
+	not regex.match(`(?:^|\s)1?>>?\s`, cat_line)
 	not has_stop_commands_between(lines, close_idx, cat_idx)
 	msg := sprintf(
 		"Step at %s closes '::stop-commands::' before 'cat'; keep untrusted output inside the stop-commands guard.",

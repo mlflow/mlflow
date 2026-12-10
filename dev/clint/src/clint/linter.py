@@ -702,7 +702,7 @@ class Linter(ast.NodeVisitor):
             if self._is_in_function() and rules.LazyImport.check(alias.name):
                 self._check(Range.from_node(node), rules.LazyImport())
             elif self._is_in_function() and rules.RedundantLazyImport.check_import(
-                alias, self.top_level_imports
+                alias, self.top_level_imports, self.stack
             ):
                 self._check(Range.from_node(node), rules.RedundantLazyImport())
 
@@ -730,7 +730,7 @@ class Linter(ast.NodeVisitor):
         if self._is_in_function() and rules.LazyImport.check(node.module):
             self._check(Range.from_node(node), rules.LazyImport())
         elif self._is_in_function() and rules.RedundantLazyImport.check_import_from(
-            node, self.top_level_imports
+            node, self.top_level_imports, self.stack
         ):
             self._check(Range.from_node(node), rules.RedundantLazyImport())
 
