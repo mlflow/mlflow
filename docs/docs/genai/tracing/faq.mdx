@@ -391,27 +391,15 @@ mlflow.tracing.enable()
 my_function()  # This will generate a trace
 ```
 
-### Q: Can I enable/disable tracing for my application without modifying code?
+### Q: How do I change the sampling rate without modifying my application?
 
-Yes, you can use environment variables and global configuration:
-
-**Environment variable**: Set `MLFLOW_TRACING_ENABLED=false` to disable all tracing:
+Set `MLFLOW_TRACE_SAMPLING_RATIO` before starting your application. For example, this command skips traces that use the default sampling rate:
 
 ```bash
-export MLFLOW_TRACING_ENABLED=false
-python your_app.py  # No traces will be generated
+MLFLOW_TRACE_SAMPLING_RATIO=0.0 python your_app.py
 ```
 
-**Conditional tracing**: Use programmatic control:
-
-```python
-import mlflow
-import os
-
-# Only trace in development
-if os.getenv("ENVIRONMENT") == "development":
-    mlflow.openai.autolog()
-```
+If the function that starts a trace specifies `sampling_ratio_override`, MLflow uses that rate for the trace.
 
 ## MLflow Runs Integration
 
