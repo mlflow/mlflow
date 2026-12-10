@@ -6423,6 +6423,7 @@ def _sync_issue_detection_schedule_state_handler():
         reanchor_timing,
         write_detection_schedule_state,
     )
+    from mlflow.utils.time import get_current_time_millis  # clint: disable=redundant-lazy-import
 
     _validate_content_type(request, ["application/json"])
     request_json = _get_validated_flask_request_json(
