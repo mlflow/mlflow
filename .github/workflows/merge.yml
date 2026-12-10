@@ -1,3 +1,4 @@
+# Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
 # gh workflow run merge.yml --ref <branch> -f dry_run=true -f pr_numbers=123,456
 name: Merge
 
