@@ -467,10 +467,6 @@
     "defaultMessage": "Enum Values",
     "description": "Row heading in a table that contains the potential enum values that a function parameter can have."
   },
-  "/XHlIw": {
-    "defaultMessage": "Requests are logged as traces with usage metadata such as token consumption, latency, and status. Prompts, messages, and model responses are redacted.",
-    "description": "Description for redacted message content tracing mode"
-  },
   "/XiRwu": {
     "defaultMessage": "High",
     "description": "High issue severity label"
@@ -914,6 +910,10 @@
   "13vJft": {
     "defaultMessage": "View Examples",
     "description": "Experiment page > new run modal > prompt examples button"
+  },
+  "14SO8A": {
+    "defaultMessage": "Keep usage metadata, but exclude prompts, messages, and model responses from traces. Changes apply to future requests only.",
+    "description": "Description of the message content redaction setting"
   },
   "16BvfJ": {
     "defaultMessage": "{timeSince, plural, =1 {1 year} other {# years}} ago",
@@ -2247,10 +2247,6 @@
     "defaultMessage": "Show {count} more",
     "description": "Show more tools button"
   },
-  "5M0u6o": {
-    "defaultMessage": "Off",
-    "description": "Usage tracking mode: tracing disabled"
-  },
   "5MrQ7Q": {
     "defaultMessage": "Something went wrong while loading traces.",
     "description": "Generic fallback description for the traces load-error surfaces"
@@ -2642,10 +2638,6 @@
   "6ZhLfu": {
     "defaultMessage": "Visibility",
     "description": "Label for the visibility icon column in the evaluation runs table"
-  },
-  "6ZriUl": {
-    "defaultMessage": "Requests are logged as traces with complete request and response content. This allows you to monitor usage, debug issues, and analyze performance.",
-    "description": "Description for full tracing mode"
   },
   "6arejB": {
     "defaultMessage": "Compare",
@@ -4242,10 +4234,6 @@
   "BDmDMg": {
     "defaultMessage": "Your saved view was overridden.",
     "description": "Experiment page > shared view > confirmation toast after overriding the user's saved view with a shared view"
-  },
-  "BE49LJ": {
-    "defaultMessage": "Full",
-    "description": "Usage tracking mode: full tracing"
   },
   "BEFBcB": {
     "defaultMessage": "We support multiple experiment types, each with its own set of features. Please select the type you'd like to use. You can change this later if needed.",
@@ -7666,6 +7654,10 @@
   "MGjmVz": {
     "defaultMessage": "Select a custom view",
     "description": "Empty-state title prompting the user to pick a saved custom view"
+  },
+  "MH93WT": {
+    "defaultMessage": "Advanced settings",
+    "description": "Expand advanced usage tracking settings"
   },
   "MHWark": {
     "defaultMessage": "Year",
@@ -12471,6 +12463,10 @@
     "defaultMessage": "Custom judge",
     "description": "Sub-label for a custom LLM-as-a-judge row in the run evaluation modal"
   },
+  "bHahIN": {
+    "defaultMessage": "Log requests as traces to monitor token consumption, latency, and status.",
+    "description": "Description of endpoint usage tracking"
+  },
   "bHczHw": {
     "defaultMessage": "{count, plural, one {# run} other {# runs}}",
     "description": "Number of populated runs in a session comparison group"
@@ -12750,10 +12746,6 @@
   "cAKSkQ": {
     "defaultMessage": "Select a cell to display preview",
     "description": "Experiment page > table view > preview sidebar > nothing selected"
-  },
-  "cAfjN3": {
-    "defaultMessage": "Requests to this endpoint are not logged as traces.",
-    "description": "Description for tracing off mode"
   },
   "cAujuc": {
     "defaultMessage": "Endpoints using this key ({count})",

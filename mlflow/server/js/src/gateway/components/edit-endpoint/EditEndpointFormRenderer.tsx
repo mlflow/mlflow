@@ -28,7 +28,7 @@ import { CodingAgentStarterCard, StarterCodeCard } from './StarterCodeCard';
 import { CODING_AGENT_TAG_KEY, VALID_CODING_AGENTS } from '../../hooks/useCreateEndpointForm';
 import type { CodingAgentType } from '../../types';
 import { EditableEndpointName } from './EditableEndpointName';
-import { UsageTrackingModeSelect } from './UsageTrackingConfigurator';
+import { UsageTrackingConfigurator } from './UsageTrackingConfigurator';
 import { GatewayUsageSection } from './GatewayUsageSection';
 import { TryInPlaygroundButton } from './TryInPlaygroundButton';
 import type { Endpoint, EndpointModelMapping } from '../../types';
@@ -590,7 +590,8 @@ export const EditEndpointFormRenderer = ({
                         })}
                       />
                     </div>
-                    <UsageTrackingModeSelect
+                    <UsageTrackingConfigurator
+                      compact
                       mode={tracingMode}
                       onChange={(mode) => void onTracingModeUpdate(mode)}
                       disabled={isSubmitting}

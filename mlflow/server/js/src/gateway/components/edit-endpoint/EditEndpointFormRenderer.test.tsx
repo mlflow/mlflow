@@ -140,11 +140,11 @@ describe('EditEndpointFormRenderer', () => {
       />,
     );
 
-    const select = screen.getByRole('combobox', { name: /Usage tracking/ });
-    expect(select).toHaveTextContent('Redact message content');
+    expect(screen.getByRole('switch', { name: 'Usage tracking' })).toBeChecked();
+    const redaction = screen.getByRole('switch', { name: 'Redact message content' });
+    expect(redaction).toBeChecked();
 
-    await userEvent.click(select);
-    await userEvent.click(await screen.findByRole('option', { name: 'Full' }));
+    await userEvent.click(redaction);
     expect(onTracingModeUpdate).toHaveBeenCalledWith('full');
   });
 
