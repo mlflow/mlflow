@@ -72,17 +72,22 @@ def output(name: str, value: bool | list[Candidate]) -> None:
         print(f"{name}={json.dumps(value, separators=(',', ':'))}", file=f)
 
 
-def pulls(selection: str) -> list[PullRequest]:
-    base = os.environ["BASE_BRANCH"]
+def requested_numbers() -> list[str]:
+    selection = os.environ.get("PR_NUMBERS", "").strip()
+    if selection in {"", "0"}:
+        return []
+    numbers = [number.strip() for number in selection.split(",")]
+    if not all(re.fullmatch(r"[1-9][0-9]*", number) for number in numbers):
+        raise ValueError("Expected comma-separated positive PR numbers")
+    return list(dict.fromkeys(numbers))
+
+
+def pulls(numbers: list[str]) -> list[PullRequest]:
     fields = ",".join(FIELDS)
-    selection = selection.strip() or "0"
-    if selection != "0":
-        numbers = [number.strip() for number in selection.split(",")]
-        if not all(re.fullmatch(r"[1-9][0-9]*", number) for number in numbers):
-            raise ValueError("Expected comma-separated positive PR numbers")
+    if numbers:
         return [
             json.loads(gh("pr", "view", number, "--repo", REPO, "--json", fields))
-            for number in dict.fromkeys(numbers)
+            for number in numbers
         ]
     prs: list[PullRequest] = json.loads(
         gh(
@@ -93,7 +98,7 @@ def pulls(selection: str) -> list[PullRequest]:
             "--app",
             "mlflow-app",
             "--base",
-            base,
+            os.environ["BASE_BRANCH"],
             "--state",
             "open",
             "--search",
@@ -131,31 +136,40 @@ def missing_approvals(number: int, head: str) -> list[str]:
 
 
 def candidate(pr: PullRequest) -> tuple[Candidate, list[str]] | None:
-    if not (
-        pr["state"] == "OPEN"
-        and not pr["isDraft"]
-        and not pr["isCrossRepository"]
-        and pr["baseRefName"] == os.environ["BASE_BRANCH"]
+    triage = (
+        not pr["isCrossRepository"]
         and (pr["author"] or {}).get("login") == "app/mlflow-app"
         and pr["headRefName"].startswith("triage/issue-")
-    ):
-        return None
+    )
     number = pr["number"]
     head = pr["headRefOid"]
-    if missing := missing_approvals(number, head):
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-            print(
-                f"- PR #{number} at `{head[:12]}` awaits approval from {', '.join(missing)}.",
-                file=summary,
-            )
-        return None
+    if str(number) not in requested_numbers():
+        if not triage or pr["state"] != "OPEN" or pr["isDraft"]:
+            return None
+        if pr["baseRefName"] != os.environ["BASE_BRANCH"]:
+            return None
+        if missing := missing_approvals(number, head):
+            with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+                print(
+                    f"- PR #{number} at `{head[:12]}` awaits approval from {', '.join(missing)}.",
+                    file=summary,
+                )
+            return None
     commands = [f"gh pr view {number} --repo {REPO} --json title,body,headRefOid"]
     issue = None
-    if match := re.fullmatch(r"triage/issue-([1-9][0-9]*)", pr["headRefName"]):
+    if triage and (match := re.fullmatch(r"triage/issue-([1-9][0-9]*)", pr["headRefName"])):
         issue_cmd = ["gh", "issue", "view", match[1], "--repo", REPO, "--json", "title,body"]
         issue = json.loads(subprocess.check_output(issue_cmd))
         commands.append(" ".join(issue_cmd))
-    inputs = [pr["title"], pr["body"], commands, issue, os.environ["MODEL"], os.environ["POLICY"]]
+    inputs = [
+        pr["baseRefName"],
+        pr["title"],
+        pr["body"],
+        commands,
+        issue,
+        os.environ["MODEL"],
+        os.environ["POLICY"],
+    ]
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     return {
         "number": number,
@@ -179,7 +193,7 @@ def from_merge_workflow(run_id: int) -> bool:
 def collect() -> None:
     candidates: list[Candidate] = []
     uncached: list[Candidate] = []
-    for pr in pulls(os.environ.get("PR_NUMBERS", "")):
+    for pr in pulls(requested_numbers()):
         if not (result := candidate(pr)):
             continue
         entry, _ = result
@@ -202,7 +216,7 @@ def collect() -> None:
 
 
 def current_candidate() -> tuple[PullRequest, list[str]] | None:
-    (pr,) = pulls(os.environ["PR_NUMBER"])
+    (pr,) = pulls([os.environ["PR_NUMBER"]])
     result = candidate(pr)
     if result and result[0]["name"] == os.environ["ARTIFACT"]:
         return pr, result[1]

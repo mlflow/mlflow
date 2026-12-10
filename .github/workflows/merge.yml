@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
       pr_numbers:
-        description: "Comma-separated PR numbers (defaults to all eligible triage PRs)"
+        description: "Comma-separated PR numbers to assess in any state (defaults to eligible triage PRs)"
         type: string
 
 concurrency:
@@ -29,6 +29,7 @@ cache-mode: none
 env:
   MODEL: ${{ vars.MERGE_MODEL || 'system.ai.claude-opus-5-5' }}
   BASE_BRANCH: ${{ github.event.repository.default_branch }}
+  PR_NUMBERS: ${{ inputs.pr_numbers }}
 
 jobs:
   collect:
@@ -59,7 +60,6 @@ jobs:
         name: Find eligible PRs and look up saved verdicts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBERS: ${{ inputs.pr_numbers }}
           POLICY: &policy >-
             ${{ hashFiles(
               '.github/workflows/merge.yml',
