@@ -149,8 +149,8 @@ def instrument_fastmcp(
                     return
                 tool_name = span.attributes.get(GenAiSemconvKey.TOOL_NAME)
                 if request is not None:
-                    # FastMCP 4 leaves the request span unenriched when middleware serves a hit.
-                    if tool_name is not None or not request.params:
+                    # A native tool name can be present before MLflow stamps the request.
+                    if SpanAttributeKey.MCP_SERVER_NAME in span.attributes or not request.params:
                         return
                     tool_name = request.params.get("name")
                 else:

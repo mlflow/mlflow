@@ -285,9 +285,19 @@ async def test_fastmcp_client_propagates_trace_to_server_span(otel_provider):
 
 
 @pytest.mark.asyncio
-async def test_cached_http_tool_call_keeps_registry_identity(otel_provider):
+@pytest.mark.parametrize("prepopulate_tool_name", [False, True])
+async def test_cached_http_tool_call_keeps_registry_identity(otel_provider, prepopulate_tool_name):
     pytest.importorskip("fastmcp", minversion="4.0.0")
-    _, exporter = otel_provider
+    provider, exporter = otel_provider
+    if prepopulate_tool_name:
+
+        class AddToolName(SpanProcessor):
+            def on_start(self, span, parent_context=None):
+                if span.attributes.get("mcp.method.name") == "tools/call":
+                    span.set_attribute("gen_ai.tool.name", "forecast")
+
+        provider.add_span_processor(AddToolName())
+
     server = FastMCP("weather", middleware=[ResponseCachingMiddleware()])
     calls = 0
 
