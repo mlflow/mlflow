@@ -72,7 +72,9 @@ def build_docs(args: argparse.Namespace) -> None:
 
     subprocess.check_call(["uv", "sync", "--group", "docs", "--extra", "gateway"], cwd=mlflow_dir)
     if (mlflow_dir / "requirements/torch.txt").exists():
-        subprocess.check_call(["uv", "pip", "install", "-r", "requirements/torch.txt"], cwd=mlflow_dir)
+        subprocess.check_call(
+            ["uv", "pip", "install", "-r", "requirements/torch.txt"], cwd=mlflow_dir
+        )
     docs_dir = mlflow_dir / "docs"
     env = {**os.environ, "GTM_ID": args.gtm_id}
     subprocess.check_call(["npm", "ci"], cwd=docs_dir, env=env)
