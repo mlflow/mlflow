@@ -188,6 +188,21 @@ def test_spark_udf_refused_when_model_code_execution_disallowed(
     mock_check_fn.assert_not_called()
 
 
+def test_spark_udf_allowed_in_managed_environment_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with mock.patch(
+        "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=True
+    ) as mock_managed_env:
+        udf = mlflow.pyfunc.spark_udf(spark, model_path, result_type="double", env_manager="local")
+
+    mock_managed_env.assert_called_with()
+    assert callable(udf)
+
+
 def test_spark_udf(spark, model_path):
     mlflow.pyfunc.save_model(
         path=model_path,
