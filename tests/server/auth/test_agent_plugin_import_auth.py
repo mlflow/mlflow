@@ -74,3 +74,40 @@ def test_import_is_blocked_until_authorization_is_implemented(
         assert response.headers["www-authenticate"] == 'Basic realm="mlflow"'
     else:
         assert response.text == "Permission denied"
+
+
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [
+        ("GET", "demo"),
+        ("POST", "demo/versions"),
+        ("POST", "register"),
+    ],
+)
+@pytest.mark.parametrize("prefix", ["api", "ajax-api"])
+@pytest.mark.parametrize("fail_closed", ["true", "false"])
+@pytest.mark.parametrize("identity", ["anonymous", "user", "admin"])
+def test_agent_plugin_api_is_blocked_until_authorization_is_implemented(
+    client, static_prefix, monkeypatch, method, route, prefix, fail_closed, identity
+):
+    # Temporary fail-closed behavior; replace with permission coverage in RHAI-57320.
+    monkeypatch.setenv("MLFLOW_BASIC_AUTH_FAIL_CLOSED", fail_closed)
+    user = (
+        None
+        if identity == "anonymous"
+        else SimpleNamespace(id=1, username="alice", is_admin=identity == "admin")
+    )
+
+    with mock.patch.object(auth, "authenticate_fastapi_request_user", return_value=user) as login:
+        response = client.request(
+            method,
+            f"{static_prefix}/{prefix}/3.0/mlflow/agent-plugins/{route}",
+            json={},
+        )
+
+    login.assert_called_once()
+    assert response.status_code == (401 if identity == "anonymous" else 403)
+    if identity == "anonymous":
+        assert response.headers["www-authenticate"] == 'Basic realm="mlflow"'
+    else:
+        assert response.text == "Permission denied"

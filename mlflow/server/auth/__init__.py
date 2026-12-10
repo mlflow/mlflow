@@ -302,7 +302,7 @@ from mlflow.server._request_keys import (
     SCOPED_SCORER_LIST,
     SCORER_LIST_SCOPE_REQUIRED,
 )
-from mlflow.server.agent_plugin_api import get_agent_plugin_api_route_prefixes
+from mlflow.server.agent_plugin_api import is_agent_plugin_api_path
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
 from mlflow.server.auth.entities import GetUserPermissionResult, Role, User
@@ -10049,8 +10049,9 @@ def _get_fastapi_proxy_artifact_validator(
     return validator
 
 
-async def _deny_agent_plugin_import(username: str, request: StarletteRequest) -> bool:
-    # RHAI-57320 owns the plugin/member/endpoint permissions and initial grants.
+async def _deny_agent_plugin_api(username: str, request: StarletteRequest) -> bool:
+    # Temporary fail-closed gate until RHAI-57320 implements Agent Plugin,
+    # member Skill, and MCP endpoint permissions plus initial grants.
     return False
 
 
@@ -10105,10 +10106,8 @@ def _find_fastapi_validator(
     if is_skill_registry_api_path(path):
         return _get_skill_registry_validator(path)
 
-    if method == "POST" and any(
-        path == f"{prefix}/import" for prefix in get_agent_plugin_api_route_prefixes()
-    ):
-        return _deny_agent_plugin_import
+    if is_agent_plugin_api_path(path):
+        return _deny_agent_plugin_api
 
     return None
 
@@ -10440,7 +10439,7 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # previously authorized users' grants (CWE-862).
         # Import is disabled until its authorization and grant workflow is implemented;
         # administrator bypass must not make that unsupported operation available.
-        if not user.is_admin or validator is _deny_agent_plugin_import:
+        if not user.is_admin or validator is _deny_agent_plugin_api:
             try:
                 if not await validator(user.username, request):
                     return PlainTextResponse(
