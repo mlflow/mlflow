@@ -52,16 +52,16 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/workflows/merge.*
-            /.github/schemas/merge-verdict.yml
+            /.github/workflows/merge.yml
+            /.claude/skills/assess-merge/
       - id: collect
         name: Find eligible PRs and look up saved verdicts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ inputs.pr_number }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.*', '.github/schemas/merge-verdict.yml') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/assess-merge/**') }}
         run: |
-          python3 .github/workflows/merge.py collect
+          python3 .claude/skills/assess-merge/scripts/merge.py collect
 
   assess:
     needs: collect
@@ -87,17 +87,18 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/workflows/merge.*
-            /.github/schemas/merge-verdict.yml
+            /.github/workflows/merge.yml
+            /.claude/skills/assess-merge/
             /.github/actions/setup-gateway/
+            /.claude/sandbox/gateway-proxy.mjs
             /.claude/scripts/install-claude.sh
       - name: Prepare the PR diff and context
         id: prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.*', '.github/schemas/merge-verdict.yml') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/assess-merge/**') }}
         run: |
-          python3 .github/workflows/merge.py prepare
+          python3 .claude/skills/assess-merge/scripts/merge.py prepare
       - name: Install Claude Code
         if: steps.prepare.outputs.ready == 'true'
         run: |
@@ -110,22 +111,36 @@ jobs:
           host: ${{ secrets.DATABRICKS_HOST }}
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Start gateway proxy
+        id: gateway-proxy
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
+          GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+        run: |
+          placeholder_token=$(openssl rand -hex 32)
+          echo "::add-mask::$placeholder_token"
+          printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
+          printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN -u GH_TOKEN \
+            node .claude/sandbox/gateway-proxy.mjs \
+            > "$RUNNER_TEMP/merge-gateway-proxy.log" 2>&1 &
+          printf '%s\n' "$!" > "$RUNNER_TEMP/merge-gateway-proxy.pid"
+          unset GATEWAY_TOKEN placeholder_token
+          curl --noproxy '*' --retry 30 --retry-connrefused --retry-delay 1 \
+            -fsS http://127.0.0.1:8080/healthz > /dev/null
       - name: Assess merge risk
         id: assess
         if: steps.prepare.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.*', '.github/schemas/merge-verdict.yml') }}
-          ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.base-url }}/anthropic
-          ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway.outputs.token }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/assess-merge/**') }}
+          ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: |-
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
         run: |
-          cd "$RUNNER_TEMP"
-          export GH_READ_COMMANDS
-          GH_READ_COMMANDS=$(jq -c .commands input.json)
-          schema=$(yq -o=json -I=0 '.' "$GITHUB_WORKSPACE/.github/schemas/merge-verdict.yml")
+          schema=$(yq -o=json -I=0 '.' .claude/skills/assess-merge/payload.schema.yml)
           claude \
             --print \
             --output-format json \
@@ -135,14 +150,17 @@ jobs:
             --tools Bash \
             --permission-mode dontAsk \
             --strict-mcp-config \
-            --setting-sources "" \
-            --disable-slash-commands \
+            --setting-sources project \
             --no-session-persistence \
-            --settings "$GITHUB_WORKSPACE/.github/workflows/merge.settings.json" \
-            --system-prompt "$(cat "$GITHUB_WORKSPACE/.github/workflows/merge.md")" \
-            < input.json \
-            | jq -e 'select(.subtype == "success" and .is_error == false) | .structured_output' > verdict.json
-          python3 "$GITHUB_WORKSPACE/.github/workflows/merge.py" validate
+            "/assess-merge $PR_NUMBER" < "$RUNNER_TEMP/input.json" \
+            | jq -e 'select(.subtype == "success" and .is_error == false) | .structured_output' > "$RUNNER_TEMP/verdict.json"
+          python3 .claude/skills/assess-merge/scripts/merge.py validate
+      - name: Stop gateway proxy
+        if: always() && steps.gateway-proxy.outcome != 'skipped'
+        run: |
+          if [ -f "$RUNNER_TEMP/merge-gateway-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/merge-gateway-proxy.pid")" 2>/dev/null || true
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.assess.outputs.current == 'true'
         with:
@@ -165,10 +183,10 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/workflows/merge.py
+          sparse-checkout: /.claude/skills/assess-merge/scripts/merge.py
       - name: Show verdicts in run summary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
         run: |
-          python3 .github/workflows/merge.py publish
+          python3 .claude/skills/assess-merge/scripts/merge.py publish

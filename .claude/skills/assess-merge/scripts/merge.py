@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, TypedDict, cast
 
 REPO = os.environ["GITHUB_REPOSITORY"]
+MAX_ASSESSMENTS = 32
 FIELDS = [
     "number",
     "state",
@@ -184,12 +185,13 @@ def collect() -> None:
             ),
             None,
         )
-        candidates.append(entry)
         if entry["id"] is None:
+            if len(uncached) == MAX_ASSESSMENTS:
+                continue
             uncached.append(entry)
+        candidates.append(entry)
     output("candidates", candidates)
-    # GitHub allows at most 256 matrix jobs. The next sweep picks up the remainder.
-    output("uncached", uncached[:256])
+    output("uncached", uncached)
 
 
 def current_candidate() -> tuple[PullRequest, list[str]] | None:
