@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo, useCallback, memo } from 'react';
-import { Input, useDesignSystemTheme, FormUI, Tag, ModelsIcon } from '@databricks/design-system';
+import { Button, useDesignSystemTheme, FormUI, Tag, ModelsIcon } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { ModelSelectorModal } from '../model-selector/ModelSelectorModal';
 import { useModelsQuery } from '../../hooks/useModelsQuery';
@@ -61,37 +61,45 @@ export const ModelSelect = ({
 
   return (
     <div>
-      <FormUI.Label htmlFor={domId}>
+      <FormUI.Label id={`${domId}-label`} htmlFor={domId}>
         {label ?? <FormattedMessage defaultMessage="Model" description="Label for model select field" />}
       </FormUI.Label>
-      <Input
+      <Button
         id={domId}
         componentId={componentId}
-        placeholder={
-          !provider
-            ? intl.formatMessage({
-                defaultMessage: 'Select a provider first',
-                description: 'Placeholder when no provider selected',
-              })
-            : intl.formatMessage({
-                defaultMessage: 'Click to select a model',
-                description: 'Placeholder for model selection',
-              })
-        }
-        readOnly
+        htmlType="button"
         disabled={disabled || !provider}
         onClick={handleClick}
-        value={value || ''}
-        validationState={error ? 'error' : undefined}
-        prefix={value ? <ModelsIcon /> : undefined}
+        aria-haspopup="dialog"
+        aria-expanded={isModalOpen}
+        aria-labelledby={`${domId}-label ${domId}-value`}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${domId}-error` : undefined}
+        danger={Boolean(error)}
+        icon={value ? <ModelsIcon /> : undefined}
         css={{
-          cursor: disabled || !provider ? 'not-allowed' : 'pointer',
-          '& input': {
-            cursor: disabled || !provider ? 'not-allowed' : 'pointer',
-          },
+          width: '100%',
+          minWidth: 0,
+          '& > span': { minWidth: 0, overflow: 'hidden' },
+          justifyContent: 'flex-start',
+          textAlign: 'left',
+          color: value ? theme.colors.textPrimary : theme.colors.textPlaceholder,
         }}
-      />
-      {error && <FormUI.Message type="error" message={error} />}
+      >
+        <span id={`${domId}-value`} css={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {value ||
+            (!provider
+              ? intl.formatMessage({
+                  defaultMessage: 'Select a provider first',
+                  description: 'Placeholder when no provider selected',
+                })
+              : intl.formatMessage({
+                  defaultMessage: 'Click to select a model',
+                  description: 'Placeholder for model selection',
+                }))}
+        </span>
+      </Button>
+      {error && <FormUI.Message id={`${domId}-error`} type="error" message={error} />}
       {selectedModel && !hideCapabilities && <ModelCapabilities model={selectedModel} />}
       <ModelSelectorModal
         isOpen={isModalOpen}
