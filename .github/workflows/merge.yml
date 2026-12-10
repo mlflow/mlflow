@@ -143,18 +143,15 @@ jobs:
           curl --noproxy '*' --retry 30 --retry-connrefused --retry-delay 1 \
             -fsS http://127.0.0.1:8080/healthz > /dev/null
       - name: Assess merge risk
-        id: assess
         if: steps.prepare.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: *policy
           ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: |-
             ${{ steps.gateway.outputs.custom-headers }}
             x-databricks-use-coding-agent-mode: true
         run: |
-          schema=$(yq -o=json -I=0 '.' .claude/skills/merge-check/payload.schema.yml)
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           trap 'echo "::$token::"' EXIT
@@ -162,10 +159,9 @@ jobs:
             --print \
             --verbose \
             --output-format stream-json \
-            --json-schema "$schema" \
             --model "$MODEL" \
             --effort medium \
-            --tools Bash,Read \
+            --tools Bash,Read,Write \
             --permission-mode auto \
             --strict-mcp-config \
             --setting-sources project \
@@ -175,10 +171,16 @@ jobs:
           jq -ne '
             last(inputs | select(.type == "result"))
             | select(.subtype == "success" and .is_error == false)
-            | .structured_output
-          ' "$RUNNER_TEMP/stream.jsonl" > "$RUNNER_TEMP/verdict.json"
+          ' "$RUNNER_TEMP/stream.jsonl" > /dev/null
+      - name: Validate verdict
+        id: validate
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          POLICY: *policy
+        run: |
           uvx check-jsonschema@0.37.4 \
-            --schemafile .claude/skills/merge-check/payload.schema.yml "$RUNNER_TEMP/verdict.json"
+            --schemafile .claude/skills/merge-check/payload.schema.yml verdict.json
           python3 .claude/skills/merge-check/scripts/merge.py validate
       - name: Stop gateway proxy
         if: always() && steps.gateway-proxy.outcome != 'skipped'
@@ -187,10 +189,10 @@ jobs:
             kill "$(cat "$RUNNER_TEMP/merge-gateway-proxy.pid")" 2>/dev/null || true
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.assess.outputs.current == 'true'
+        if: steps.validate.outputs.current == 'true'
         with:
           name: ${{ matrix.name }}
-          path: ${{ runner.temp }}/verdict.json
+          path: verdict.json
           overwrite: true
           if-no-files-found: error
           retention-days: 7

@@ -1,6 +1,6 @@
 ---
 name: merge-check
-description: Assess whether a pull request can merge without human review once required checks pass. Return a merge verdict and rationale.
+description: Assess whether a pull request can merge without human review once required checks pass. Write a merge verdict and rationale to verdict.json.
 disable-model-invocation: false
 argument-hint: "<pr_path>"
 arguments: [pr_path]
@@ -25,12 +25,11 @@ Workspace isolation, credentials, persistent data, and changes to public contrac
 deserve particular scrutiny. If the evidence is incomplete or the change calls
 for a maintainer's decision, return false.
 
-Return a boolean `merge` and a short `rationale` explaining the decisive
-evidence or uncertainty. Use the [payload schema](payload.schema.yml) for the
-JSON response. Validate a saved verdict from the repository root and correct
-any errors before returning it.
+Write `verdict.json` in the current directory following the [payload schema](payload.schema.yml).
+Include a boolean `merge` and a short `rationale` explaining the decisive
+evidence or uncertainty. Validate the file and correct any errors before finishing.
 
 ```bash
 uvx check-jsonschema@0.37.4 \
-  --schemafile .claude/skills/merge-check/payload.schema.yml "$verdict_file"
+  --schemafile .claude/skills/merge-check/payload.schema.yml verdict.json
 ```

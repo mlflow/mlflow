@@ -301,7 +301,7 @@ if __name__ == "__main__":
         case "prepare":
             prepare()
         case "validate":
-            verdict((Path(os.environ["RUNNER_TEMP"]) / "verdict.json").read_bytes())
+            verdict(Path("verdict.json").read_bytes())
             # The PR or its source issue can change while Claude is reading it through gh.
             output("current", bool(current_candidate()))
         case "publish":
