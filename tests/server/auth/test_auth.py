@@ -9723,11 +9723,6 @@ def test_detect_issues_is_refused_under_an_assessment_deny(client):
     assert resp.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "client",
-    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
-    indirect=True,
-)
 def _create_experiment_with_tags(base, name, auth, tags=None):
     return requests.post(
         f"{base}/api/2.0/mlflow/experiments/create",
@@ -9775,6 +9770,11 @@ def _schedule_owner(base, experiment_id):
     )
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_issue_detection_schedule_requires_use_permission_on_secret(client):
     # The schedule tag names a gateway secret the dispatcher decrypts later, so writing it must
     # require USE on that secret (same class as GHSA-2m86-c5q7-rxgr).
@@ -9871,6 +9871,11 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
     assert resp.status_code == 200
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
     # A scheduled run calls the endpoint its schedule names with no request to authorize, so
     # saving the schedule takes USE on that endpoint.
