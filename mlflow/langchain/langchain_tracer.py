@@ -1,6 +1,7 @@
 import ast
 import logging
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 from uuid import UUID
 
@@ -50,6 +51,11 @@ _logger = logging.getLogger(__name__)
 _should_attach_span_to_context = ContextVar("should_attach_span_to_context", default=True)
 
 
+@dataclass
+class _LangChainRunSpan(SpanWithToken):
+    pending_mcp_link: _PendingToolLink | None = None
+
+
 class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstractClass):
     """
     Callback for auto-logging traces.
@@ -80,9 +86,7 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         # the callback runs in the main async task or is offloaded to a thread pool.
         # https://github.com/langchain-ai/langchain/blob/78c10f879077bc848d3d474ab202d49a6103727b/libs/core/langchain_core/callbacks/base.py#L438-L439
         self.run_inline = run_inline
-        # run_id: (LiveSpan, OTel token)
-        self._run_span_mapping: dict[str, SpanWithToken] = {}
-        self._mcp_tool_links: dict[UUID, _PendingToolLink] = {}
+        self._run_span_mapping: dict[str, _LangChainRunSpan] = {}
         self._prediction_context = prediction_context
         # run_id: audio output format from invocation_params (e.g. "wav", "mp3").
         # Used in on_llm_end to reconstruct audio content blocks for OpenAI audio models.
@@ -150,7 +154,7 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
 
         # Attach the span to the current context to mark it "active"
         token = set_span_in_context(span) if _should_attach_span_to_context.get() else None
-        self._run_span_mapping[str(run_id)] = SpanWithToken(span, token)
+        self._run_span_mapping[str(run_id)] = _LangChainRunSpan(span, token)
         return span
 
     def _get_parent_span(self, parent_run_id) -> LiveSpan | None:
@@ -268,7 +272,6 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
                     status=status,
                 )
         finally:
-            self._mcp_tool_links.pop(run_id, None)
             # Span should be detached from the context even when the client.end_span fails
             st = self._run_span_mapping.pop(str(run_id), None)
             if _should_attach_span_to_context.get():
@@ -308,7 +311,6 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
                     )
 
         self._run_span_mapping = {}
-        self._mcp_tool_links = {}
         self._run_audio_format = {}
 
     def _assign_span_name(self, serialized: dict[str, Any] | None, default_name="unknown") -> str:
@@ -688,8 +690,10 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
             inputs=inputs,
             attributes=kwargs,
         )
-        if isinstance(marker, _MCPToolMetadata) and (link := pending_mcp_tool_link(span, marker)):
-            self._mcp_tool_links[run_id] = link
+        if isinstance(marker, _MCPToolMetadata):
+            self._run_span_mapping[str(run_id)].pending_mcp_link = pending_mcp_tool_link(
+                span, marker
+            )
 
     def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any):
         """Run when tool ends running."""

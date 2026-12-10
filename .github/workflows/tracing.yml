@@ -80,7 +80,26 @@ jobs:
             --ignore tests/tracing/test_otel_loading.py \
             --import-mode=importlib
 
-  # TODO: Add a job to run autologging tests against integrated libraries (latest versions)
+  langchain-mcp-latest:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        with:
+          python-version: "3.12"
+      - run: |
+          uv venv --seed --python 3.12
+          uv pip install --resolution highest -e . 'langchain[mcp]>=1.4.0,<2' 'openai<3' pytest pytest-asyncio pytest-timeout
+      - name: Verify MCP span attributes on a real tool call
+        env:
+          MLFLOW_TEST_MCP_TRACKING_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: |
+          .venv/bin/python -m pytest tests/langchain/test_langchain_mcp_autolog.py::test_adapter_links_with_in_memory_sqlite
 
   # TODO: Add a job to warn large package size increase.
   # package-size:

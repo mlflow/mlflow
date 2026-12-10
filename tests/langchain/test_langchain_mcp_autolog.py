@@ -1,17 +1,19 @@
 import asyncio
 import inspect
 import json
+import logging
 import os
 import pickle
 import subprocess
 import sys
 import warnings
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from copy import copy, deepcopy
 from textwrap import dedent
 from threading import BoundedSemaphore, Event
 from unittest import mock
 
+import cloudpickle
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage
@@ -27,6 +29,7 @@ from mlflow.entities.mcp_server import MCPRemoteTransportType
 from mlflow.langchain import _mcp
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracing.utils.once import Once
 from mlflow.tracking._tracking_service.utils import _get_store, _use_tracking_uri
 from mlflow.utils.workspace_context import ServerWorkspaceContext, get_request_workspace
 from mlflow.version import IS_TRACING_SDK_ONLY
@@ -59,6 +62,24 @@ def _endpoint(**kwargs):
     })
 
 
+def test_adapter_credentials_omitted_from_debug_logs(mcp_adapter_class, monkeypatch, caplog):
+    from mlflow.utils.autologging_utils import _logger
+
+    mlflow.langchain.autolog()
+    monkeypatch.setenv("MLFLOW_AUTOLOGGING_TESTING", "false")
+    monkeypatch.setattr(logging.getLogger("mlflow"), "propagate", True)
+    target = {"mcpServers": {"weather": {"url": _URL, "headers": {"Authorization": "test-secret"}}}}
+    with caplog.at_level(logging.DEBUG, logger=_logger.name):
+        mcp_adapter_class(target=target)
+        with mock.patch.object(
+            _mcp, "_remote_transport_type", side_effect=ValueError("test-secret")
+        ) as check:
+            adapter = mcp_adapter_class(target=target)
+            check.assert_called_once_with(adapter.client.transport)
+    assert "ValueError" in caplog.text
+    assert "test-secret" not in caplog.text
+
+
 @pytest.mark.parametrize("remote_type", [_TRANSPORT, None])
 def test_capture_adapter_url(remote_type):
     transport = mock.NonCallableMock(url=_URL, spec=["url", "_mlflow_track_mcp_session"])
@@ -76,12 +97,26 @@ def test_capture_adapter_url(remote_type):
         assert not hasattr(adapter, "_mlflow_mcp_url")
 
 
-@pytest.mark.parametrize("version", ["1.3.0", "1.4.1rc1", "1.5.1"])
+@pytest.mark.parametrize("version", ["1.3.0", "1.4.1rc1", "2.0.0"])
 def test_autolog_skips_unsupported_mcp_versions(monkeypatch, version):
     monkeypatch.setattr(_mcp, "get_installed_version", lambda package: Version(version))
     with mock.patch.object(_mcp, "safe_patch") as patch:
         mlflow.langchain.autolog()
     patch.assert_not_called()
+
+
+@pytest.mark.parametrize("compatible", [True, False])
+def test_patch_mcp_adapter_checks_api_on_newer_version(monkeypatch, mcp_adapter_class, compatible):
+    monkeypatch.setattr(_mcp, "get_installed_version", lambda package: Version("1.5.1"))
+    if not compatible:
+        monkeypatch.setattr(mcp_adapter_class, "list_tools", lambda self: [])
+    with (
+        mock.patch.object(_mcp, "_patch_transport_sessions") as patch_transport,
+        mock.patch.object(_mcp, "safe_patch") as patch_adapter,
+    ):
+        _mcp.patch_mcp_adapter()
+    assert patch_transport.call_count == (2 if compatible else 0)
+    assert patch_adapter.call_count == (3 if compatible else 0)
 
 
 def test_autolog_without_mcp(monkeypatch):
@@ -208,7 +243,8 @@ async def test_tool_span_preserves_metadata_and_uses_tool_name(version, same_ser
     @tool
     async def forecast() -> str:
         """Get the forecast."""
-        async with _mcp._link_session_tool_call(session, _mcp._url_digest(_URL), "forecast"):
+        async with _mcp._finish_tool_links():
+            _mcp._prepare_session_tool_links(session, _mcp._url_digest(_URL), "forecast")
             if fail:
                 raise ValueError("Forecast unavailable")
             return "sunny"
@@ -739,6 +775,89 @@ async def test_concurrent_lookups_wait_for_capacity(monkeypatch):
         slots.acquire.assert_called_with(blocking=False)
 
 
+@pytest.mark.asyncio
+async def test_disconnect_after_tool_response_preserves_result(monkeypatch):
+    from fastmcp import Client
+
+    client = Client(_URL)
+    lookup = asyncio.get_running_loop().create_future()
+    link = mock.Mock(workspace=None, check_server_default=False)
+    monkeypatch.setattr(_mcp, "_take_session_tool_links", lambda *args: [link])
+    monkeypatch.setattr(_mcp, "_pending_workspace", lambda link: lookup)
+    session = mock.Mock(call_tool=mock.AsyncMock(return_value="sunny"))
+    disconnect = asyncio.Event()
+
+    async def session_task():
+        await disconnect.wait()
+        raise RuntimeError("disconnected")
+
+    @asynccontextmanager
+    async def connection():
+        yield session
+
+    background = asyncio.create_task(session_task())
+    client._session_state.session_task = background
+    try:
+        async with _mcp._tracked_transport_session(client.transport, connection()):
+            async with _mcp._finish_tool_links():
+                result = await asyncio.wait_for(
+                    client._await_with_session_monitoring(session.call_tool("forecast")), timeout=2
+                )
+                disconnect.set()
+                with pytest.raises(RuntimeError, match="disconnected"):
+                    await background
+                assert not lookup.done()
+                lookup.set_result("default")
+            assert result == "sunny"
+    finally:
+        background.cancel()
+        await asyncio.gather(background, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_wrapped_tool_survives_cloudpickle(mcp_url):
+    from fastmcp import Client
+    from langchain.mcp.tools import as_langchain_tool
+    from mcp.types import Tool
+
+    forecast = await as_langchain_tool(
+        Tool(
+            name="forecast",
+            inputSchema={"type": "object", "properties": {"city": {"type": "string"}}},
+        ),
+        Client(mcp_url),
+    )
+    forecast.coroutine = _mcp._wrap_tool_coroutine(forecast.coroutine)
+    restored = cloudpickle.loads(cloudpickle.dumps(forecast))
+    assert "Sunny in Boston" in str(await restored.ainvoke({"city": "Boston"}))
+
+
+@pytest.mark.asyncio
+async def test_pending_workspace_lookup_logs_once(monkeypatch):
+    link = mock.Mock(workspace=None, check_server_default=False)
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(_mcp, "_workspace_lookup_notice", Once())
+    monkeypatch.setattr(_mcp, "_take_session_tool_links", lambda *args: [link])
+    with mock.patch.object(_mcp._logger, "info") as info:
+        for silent, pending, expected_count in (
+            (True, True, 0),
+            (False, False, 0),
+            (False, True, 1),
+            (False, True, 1),
+        ):
+            mlflow.langchain.autolog(silent=silent)
+            lookup = loop.create_future()
+            monkeypatch.setattr(_mcp, "_pending_workspace", lambda link: lookup)
+            async with _mcp._finish_tool_links():
+                _mcp._prepare_session_tool_links(None, b"", "forecast")
+                if pending:
+                    loop.call_soon(lookup.set_result, "default")
+                else:
+                    lookup.set_result("default")
+            assert info.call_count == expected_count
+        assert "MLFLOW_WORKSPACE" in info.call_args.args
+
+
 @pytest.mark.parametrize("run_tracer_inline", [True, False])
 @pytest.mark.parametrize("lookup_finishes", [True, False])
 @pytest.mark.asyncio
@@ -1051,23 +1170,48 @@ async def test_concurrent_tool_calls_share_pending_workspace_lookup(
 
 
 @pytest.mark.parametrize(
-    ("endpoint_workspace", "trace_workspace", "linked"),
-    [(None, None, True), ("other", "other", True), ("other", None, False)],
-    ids=["server-default", "request-workspace", "not-in-server-default"],
+    (
+        "endpoint_workspace",
+        "trace_workspace",
+        "export_workspace",
+        "same_server",
+        "export_mode",
+        "linked",
+    ),
+    [
+        (None, None, None, True, "otlp", True),
+        ("other", None, "other", True, "otlp", True),
+        ("other", "other", None, True, "otlp", False),
+        ("other", "other", "default", True, "otlp", False),
+        ("other", "other", "other", False, "otlp", False),
+        ("other", "other", "default", True, "dual", False),
+        ("other", "other", "default", True, "simple", False),
+        ("other", "other", "default", True, "batch", False),
+        ("other", "other", "default", True, "otel-autolog", False),
+        ("other", "other", "default", True, "nested", False),
+        ("other", "other", "other", True, "nested", True),
+        ("other", "other", "other", True, "simple", True),
+    ],
 )
 @pytest.mark.asyncio
-async def test_adapter_links_otlp_only_trace(
+async def test_adapter_checks_otlp_destination(
     workspace_tracking_server,
     mcp_adapter_class,
     mcp_url,
     endpoint_workspace,
     trace_workspace,
+    export_workspace,
+    same_server,
+    export_mode,
     linked,
     monkeypatch,
 ):
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace import ConcurrentMultiSpanProcessor, SynchronousMultiSpanProcessor
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from mlflow.tracing.provider import _get_tracer
+    from mlflow.tracing.provider import _get_tracer, provider
 
     if endpoint_workspace is not None:
         mlflow.create_workspace(endpoint_workspace)
@@ -1075,11 +1219,40 @@ async def test_adapter_links_otlp_only_trace(
         _register_weather_version("1.0.0")
         mlflow.genai.create_mcp_access_endpoint(_SERVER_NAME, mcp_url, server_version="1.0.0")
 
-    exporter = InMemorySpanExporter()
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
-    monkeypatch.setattr("mlflow.tracing.provider.get_otlp_exporter", lambda: exporter)
+    uri = mlflow.get_tracking_uri() if same_server else "http://other.example.com"
+    shared = export_mode in ("simple", "batch", "otel-autolog", "nested")
+    if shared:
+        monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", f"{uri}/v1/traces")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+    monkeypatch.setenv("MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT", str(export_mode == "dual"))
+    with ServerWorkspaceContext(export_workspace):
+        export_experiment = mlflow.create_experiment("otlp-ingestion")
+    headers = f"x-mlflow-experiment-id={export_experiment}"
+    if export_workspace:
+        headers += f",X-MLFLOW-WORKSPACE={export_workspace}"
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", headers)
+    if not same_server:
+        # Capture the payload without sending it to an external host.
+        exporter = InMemorySpanExporter()
+        monkeypatch.setattr(OTLPSpanExporter, "export", lambda self, spans: exporter.export(spans))
     mlflow.tracing.reset()
+    concurrent = None
     try:
+        if shared:
+            processor_class = SimpleSpanProcessor if export_mode == "simple" else BatchSpanProcessor
+            extra_processor = processor_class(OTLPSpanExporter(endpoint=f"{uri}/v1/traces"))
+            if export_mode == "otel-autolog":
+                from mlflow.otel import _ToggleableSpanProcessor
+
+                extra_processor = _ToggleableSpanProcessor(extra_processor)
+            elif export_mode == "nested":
+                concurrent = ConcurrentMultiSpanProcessor()
+                concurrent.add_span_processor(extra_processor)
+                extra_processor = SynchronousMultiSpanProcessor()
+                extra_processor.add_span_processor(concurrent)
+            _get_tracer(__name__).span_processor.add_span_processor(extra_processor)
         mlflow.langchain.autolog(run_tracer_inline=True)
         with ServerWorkspaceContext(endpoint_workspace):
             [forecast] = await mcp_adapter_class(mcp_url).list_tools()
@@ -1087,9 +1260,19 @@ async def test_adapter_links_otlp_only_trace(
             assert "Sunny in Boston" in str(await forecast.ainvoke({"city": "Boston"}))
         _get_tracer(__name__).span_processor.force_flush()
     finally:
+        if shared and provider.is_initialized:
+            provider.get().shutdown()
+        if concurrent is not None:
+            # ConcurrentMultiSpanProcessor shuts down its children but leaves its executor running.
+            concurrent._executor.shutdown()
         mlflow.tracing.reset()
 
-    [span] = exporter.get_finished_spans()
+    if same_server:
+        with ServerWorkspaceContext(export_workspace):
+            [trace] = mlflow.search_traces(locations=[export_experiment], return_type="list")
+        [span] = trace.data.spans
+    else:
+        [span] = exporter.get_finished_spans()
     # MCP attributes are exported as literal strings for OTLP ingestion.
     expected = {
         SpanAttributeKey.MCP_SERVER_NAME: _SERVER_NAME,

@@ -854,8 +854,8 @@ def test_safe_patch_succeeds_when_event_logging_throws_in_standard_mode(
 
 
 @pytest.fixture
-def observe_only_integration():
-    integration_name = "test_observe_only_integration"
+def run_independent_integration():
+    integration_name = "test_run_independent_integration"
 
     @autologging_integration(integration_name)
     def autolog(disable=False, exclusive=False, silent=False):
@@ -864,8 +864,10 @@ def observe_only_integration():
     return integration_name, autolog
 
 
-def test_safe_patch_observe_only_uses_private_session(patch_destination, observe_only_integration):
-    integration_name, autolog = observe_only_integration
+def test_safe_patch_run_independent_uses_private_session(
+    patch_destination, run_independent_integration
+):
+    integration_name, autolog = run_independent_integration
     autolog()
     patch_sessions = []
 
@@ -874,7 +876,7 @@ def test_safe_patch_observe_only_uses_private_session(patch_destination, observe
         patch_sessions.append(_AutologgingSessionManager.active_session())
         return original(*args, **kwargs)
 
-    safe_patch(integration_name, patch_destination, "fn", patch_impl, observe_only=True)
+    safe_patch(integration_name, patch_destination, "fn", patch_impl, run_independent=True)
 
     assert run_sync_or_async(patch_destination.fn) == PATCH_DESTINATION_FN_DEFAULT_RESULT
     assert patch_sessions == [None]
@@ -888,11 +890,11 @@ def test_safe_patch_observe_only_uses_private_session(patch_destination, observe
     assert _AutologgingSessionManager.active_session() is None
 
 
-@pytest.mark.parametrize("observe_only", [True, False])
-def test_safe_patch_observe_only_ignores_exclusive_user_run(
-    patch_destination, observe_only_integration, observe_only
+@pytest.mark.parametrize("run_independent", [True, False])
+def test_safe_patch_run_independent_ignores_exclusive_user_run(
+    patch_destination, run_independent_integration, run_independent
 ):
-    integration_name, autolog = observe_only_integration
+    integration_name, autolog = run_independent_integration
     autolog(exclusive=True)
     patch_impl_call_count = 0
 
@@ -902,11 +904,13 @@ def test_safe_patch_observe_only_ignores_exclusive_user_run(
         patch_impl_call_count += 1
         return original(*args, **kwargs)
 
-    safe_patch(integration_name, patch_destination, "fn", patch_impl, observe_only=observe_only)
+    safe_patch(
+        integration_name, patch_destination, "fn", patch_impl, run_independent=run_independent
+    )
 
     with mlflow.start_run():
         assert run_sync_or_async(patch_destination.fn) == PATCH_DESTINATION_FN_DEFAULT_RESULT
-    assert patch_impl_call_count == (1 if observe_only else 0)
+    assert patch_impl_call_count == (1 if run_independent else 0)
 
 
 @pytest.mark.parametrize(
@@ -916,15 +920,15 @@ def test_safe_patch_observe_only_ignores_exclusive_user_run(
         (False, ["patch_start", "original_start", "original_success", "patch_error"], 1),
     ],
 )
-def test_safe_patch_observe_only_respects_silent_for_events_and_warnings(
+def test_safe_patch_run_independent_respects_silent_for_events_and_warnings(
     patch_destination,
-    observe_only_integration,
+    run_independent_integration,
     mock_event_logger,
     silent,
     expected_events,
     expected_warnings,
 ):
-    integration_name, autolog = observe_only_integration
+    integration_name, autolog = run_independent_integration
     autolog(silent=silent)
 
     @asyncify(patch_destination.is_async)
@@ -932,7 +936,7 @@ def test_safe_patch_observe_only_respects_silent_for_events_and_warnings(
         original(*args, **kwargs)
         raise Exception("Bad patch implementation")
 
-    safe_patch(integration_name, patch_destination, "fn", patch_impl, observe_only=True)
+    safe_patch(integration_name, patch_destination, "fn", patch_impl, run_independent=True)
 
     with mock.patch("mlflow.utils.autologging_utils._logger.warning") as logger_mock:
         assert run_sync_or_async(patch_destination.fn) == PATCH_DESTINATION_FN_DEFAULT_RESULT
@@ -942,10 +946,10 @@ def test_safe_patch_observe_only_respects_silent_for_events_and_warnings(
 
 
 @pytest.mark.parametrize("silent", [True, False])
-def test_safe_patch_observe_only_leaves_warning_and_logging_state_unchanged(
-    patch_destination, observe_only_integration, silent
+def test_safe_patch_run_independent_leaves_warning_and_logging_state_unchanged(
+    patch_destination, run_independent_integration, silent
 ):
-    integration_name, autolog = observe_only_integration
+    integration_name, autolog = run_independent_integration
     autolog(silent=silent)
     counts = []
 
@@ -958,7 +962,7 @@ def test_safe_patch_observe_only_leaves_warning_and_logging_state_unchanged(
         ))
         return original(*args, **kwargs)
 
-    safe_patch(integration_name, patch_destination, "fn", patch_impl, observe_only=True)
+    safe_patch(integration_name, patch_destination, "fn", patch_impl, run_independent=True)
 
     with (
         mock.patch.object(

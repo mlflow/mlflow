@@ -55,7 +55,7 @@ jobs:
           uv pip install --resolution highest --python "$RUNNER_TEMP/mcp-tracking/bin/python" -e '.[mcp]'
           uv venv --seed --python "$PYTHON_VERSION" "$RUNNER_TEMP/mcp-client"
           uv pip install --resolution highest --python "$RUNNER_TEMP/mcp-client/bin/python" \
-            -e . "langchain[mcp]==$LANGCHAIN_VERSION" 'openai<3' pytest pytest-asyncio pytest-timeout
+            -e . "langchain[mcp]==$LANGCHAIN_VERSION" 'openai<3' opentelemetry-exporter-otlp-proto-http pytest pytest-asyncio pytest-timeout
       - env:
           MLFLOW_TEST_MCP_TRACKING_PYTHON: ${{ runner.temp }}/mcp-tracking/bin/python
         run: |
