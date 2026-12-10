@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 3.12.1 (2026-12-10)
+
+MLflow 3.12.1 is a patch release that includes bug fixes for Databricks runtime version parsing and `spark_udf` environment packaging.
+
+Bug fixes:
+
+- [Scoring] Fix `mlflow.pyfunc.spark_udf` raising `InvalidVersion` on Databricks Serverless `{major}.x` runtime image strings (#28614, @joshuawong-db)
+- [Scoring] Handle uncut `{major}.x` minor versions in `DatabricksRuntimeVersion.parse` (#28616, @joshuawong-db)
+- [Scoring] Convert absolute symlinks to relative symlinks in `spark_udf` environment archives (#27315, @B-Step62)
+
+Small bug fixes and documentation updates:
+
+#28635, #28637, @joshuawong-db
+
 ## 3.8.2 (2026-12-10)
 
 MLflow 3.8.2 is a patch release that includes bug fixes for Databricks runtime version parsing and `spark_udf` environment packaging.
