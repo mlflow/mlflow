@@ -3591,7 +3591,8 @@ def _get_experiment_id_from_env():
     experiment_name = MLFLOW_EXPERIMENT_NAME.get()
     experiment_id = MLFLOW_EXPERIMENT_ID.get()
     if experiment_name is not None:
-        if exp := MlflowClient().get_experiment_by_name(experiment_name):
+        client = TrackingServiceClient(_resolve_tracking_uri())
+        if exp := client.get_experiment_by_name(experiment_name):
             if experiment_id and experiment_id != exp.experiment_id:
                 raise MlflowException(
                     message=f"The provided {MLFLOW_EXPERIMENT_ID} environment variable "
@@ -3602,10 +3603,10 @@ def _get_experiment_id_from_env():
             else:
                 return exp.experiment_id
         else:
-            return MlflowClient().create_experiment(name=experiment_name)
+            return client.create_experiment(name=experiment_name)
     if experiment_id is not None:
         try:
-            exp = MlflowClient().get_experiment(experiment_id)
+            exp = TrackingServiceClient(_resolve_tracking_uri()).get_experiment(experiment_id)
             return exp.experiment_id
         except MlflowException as exc:
             raise MlflowException(
