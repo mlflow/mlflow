@@ -104,7 +104,7 @@ describe('EditEndpointFormRenderer', () => {
       <TestHarness
         experimentId=""
         initialEntry="/?tab=overview"
-        trafficSplitModels={[{ ...model, weight: 100 }]}
+        trafficSplitModels={[{ ...model, clientId: 'primary-model', weight: 100 }]}
         fallbackModels={[{ ...model, provider: 'openai', modelName: 'gpt-4o', fallbackOrder: 1 }]}
         hasChanges
       />,

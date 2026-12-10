@@ -17,6 +17,7 @@ import { hasNonAsciiApiKey } from '../utils/secretUtils';
 export { getReadableErrorMessage };
 
 export interface TrafficSplitModel {
+  clientId: string;
   modelDefinitionId?: string;
   modelDefinitionName: string;
   provider: string;
@@ -99,6 +100,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
         {
           name: endpoint.name ?? '',
           trafficSplitModels: primaryMappings.map((m) => ({
+            clientId: m.mapping_id,
             modelDefinitionId: m.model_definition?.model_definition_id,
             modelDefinitionName: m.model_definition?.name ?? '',
             provider: m.model_definition?.provider ?? '',
