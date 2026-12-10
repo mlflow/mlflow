@@ -429,10 +429,34 @@ def _copy_python_shared_libs_if_needed(target: Path, path: Path) -> None:
             continue
         if lib.is_symlink():
             link = lib.readlink()
-            if not link.is_absolute() and ".." not in link.parts:
+            # Only same-directory links stay valid; subdirectories are not mirrored.
+            if not link.is_absolute() and ".." not in link.parts and len(link.parts) == 1:
                 dst.symlink_to(link)
                 continue
         shutil.copy2(lib.resolve(), dst)
+
+
+def _copy_dir_skipping_dangling_links(src: Path, dst: Path) -> None:
+    def ignore(directory, names):
+        current = Path(directory)
+        # Resolved directories from `src` down to `current`, following any links on the way.
+        rel_parts = current.relative_to(src).parts
+        visited = [src.joinpath(*rel_parts[:i]).resolve() for i in range(len(rel_parts) + 1)]
+        ignored = []
+        for name in names:
+            entry = current / name
+            if not entry.is_symlink():
+                continue
+            # copytree checks dangling links against the working directory, so check here.
+            if not entry.exists():
+                ignored.append(name)
+            elif entry.is_dir() and any(d.is_relative_to(entry.resolve()) for d in visited):
+                raise MlflowException(
+                    f"Cannot archive cyclic directory symlink {entry} -> {entry.readlink()}"
+                )
+        return ignored
+
+    shutil.copytree(src, dst, ignore=ignore)
 
 
 def _normalize_env_symlinks(env_root_dir):
@@ -467,7 +491,7 @@ def _normalize_env_symlinks(env_root_dir):
                     raise MlflowException(
                         f"Cannot archive cyclic directory symlink {path} -> {raw_link}"
                     )
-                shutil.copytree(target, path, ignore_dangling_symlinks=True)
+                _copy_dir_skipping_dangling_links(target, path)
             else:
                 shutil.copy2(target, path)
                 _copy_python_shared_libs_if_needed(target, path)

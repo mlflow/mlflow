@@ -140,8 +140,11 @@ def test_normalize_env_symlinks_materializes_parent_traversal_and_copies_libpyth
     (venv / "bin/python").symlink_to(py_bin)
     (venv / "bin/python3").symlink_to("python")
 
-    with mock.patch("mlflow.utils.virtualenv._needs_python_shared_libs", return_value=True):
+    with mock.patch(
+        "mlflow.utils.virtualenv._needs_python_shared_libs", return_value=True
+    ) as needs_shared_libs:
         _normalize_env_symlinks(env_root)
+    needs_shared_libs.assert_called_once_with(py_bin.resolve())
 
     archive_path = archive_directory(env_root, tmp_path / "env.tar.gz")
     shutil.rmtree(env_root)
@@ -163,10 +166,37 @@ def test_normalize_env_symlinks_materializes_parent_traversal_and_copies_libpyth
     assert not (restored / "pyenv_root/cpython-3.11/share/terminfo/7/broken").exists()
 
 
-def test_normalize_env_symlinks_handles_nested_dangling_and_cyclic_dirs(tmp_path):
+def test_normalize_env_symlinks_copies_libpython_link_into_subdirectory(tmp_path):
+    env_root = tmp_path / "env"
+    py_home = env_root / "pyenv_root/cpython-3.11"
+    (py_home / "bin").mkdir(parents=True)
+    py_bin = py_home / "bin/python3.11"
+    py_bin.write_bytes(b"fake-python")
+    (py_home / "lib/x86_64-linux-gnu").mkdir(parents=True)
+    (py_home / "lib/x86_64-linux-gnu/libpython3.11.so.1.0").write_bytes(b"fake-libpython")
+    (py_home / "lib/libpython3.11.so").symlink_to("x86_64-linux-gnu/libpython3.11.so.1.0")
+    venv = env_root / "virtualenv_envs/mlflow-test"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "lib").mkdir()
+    (venv / "bin/python").symlink_to(py_bin)
+
+    with mock.patch(
+        "mlflow.utils.virtualenv._needs_python_shared_libs", return_value=True
+    ) as needs_shared_libs:
+        _normalize_env_symlinks(env_root)
+    needs_shared_libs.assert_called_once_with(py_bin.resolve())
+
+    assert not (venv / "lib/libpython3.11.so").is_symlink()
+    assert (venv / "lib/libpython3.11.so").read_bytes() == b"fake-libpython"
+
+
+def test_normalize_env_symlinks_handles_nested_dangling_and_cyclic_dirs(tmp_path, monkeypatch):
+    # copytree used to check relative links against the working directory
+    monkeypatch.chdir(tmp_path)
     env_root = tmp_path / "env"
     (env_root / "src").mkdir(parents=True)
     (env_root / "src/good.txt").write_text("ok")
+    (env_root / "src/alias.txt").symlink_to("good.txt")
     (env_root / "src/dead").symlink_to("missing")
     (env_root / "sub").mkdir()
     (env_root / "sub/linked").symlink_to("../src")
@@ -174,7 +204,16 @@ def test_normalize_env_symlinks_handles_nested_dangling_and_cyclic_dirs(tmp_path
     _normalize_env_symlinks(env_root)
     assert not (env_root / "sub/linked").is_symlink()
     assert (env_root / "sub/linked/good.txt").read_text() == "ok"
+    assert (env_root / "sub/linked/alias.txt").read_text() == "ok"
     assert not (env_root / "sub/linked/dead").exists()
+
+    nested_cyclic_root = tmp_path / "nested_cyclic"
+    (nested_cyclic_root / "src/child").mkdir(parents=True)
+    (nested_cyclic_root / "src/child/back").symlink_to("..")
+    (nested_cyclic_root / "sub").mkdir()
+    (nested_cyclic_root / "sub/linked").symlink_to("../src")
+    with pytest.raises(MlflowException, match="cyclic directory symlink"):
+        _normalize_env_symlinks(nested_cyclic_root)
 
     cyclic_root = tmp_path / "cyclic"
     (cyclic_root / "a/b").mkdir(parents=True)
