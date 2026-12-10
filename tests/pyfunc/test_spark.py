@@ -173,10 +173,18 @@ def test_spark_udf_refused_when_model_code_execution_disallowed(
     monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
 
     with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_env,
+        mock.patch("mlflow.pyfunc._download_artifact_from_uri") as mock_download,
+        mock.patch("mlflow.pyfunc._get_pip_requirements_from_model_path") as mock_requirements,
         mock.patch("mlflow.pyfunc.warn_dependency_requirement_mismatches") as mock_check_fn,
         pytest.raises(MlflowException, match="Loading PyFunc models is disallowed"),
     ):
         mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_managed_env.assert_called_once_with()
+    mock_download.assert_not_called()
+    mock_requirements.assert_not_called()
     mock_check_fn.assert_not_called()
 
 
