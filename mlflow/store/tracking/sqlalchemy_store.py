@@ -186,6 +186,8 @@ from mlflow.utils.issue_utils import (
 )
 from mlflow.utils.mlflow_tags import (
     MLFLOW_DATASET_CONTEXT,
+    MLFLOW_LINKED_SKILLS,
+    MLFLOW_LINKED_SKILLS_TOTAL,
     MLFLOW_LOGGED_MODELS,
     MLFLOW_RUN_NAME,
     MLFLOW_USER,
@@ -2018,19 +2020,6 @@ class SqlAlchemyStore(
                 )
         return metrics_with_run_ids
 
-    def _supports_window_functions(self, session) -> bool:
-        # NTILE / ROW_NUMBER are available on every backend MLflow targets except MySQL < 8.0 and
-        # MariaDB < 10.2, both of which MLflow still supports (e.g. MySQL 5.7).
-        if self.db_type != MYSQL:
-            return True
-        dialect = session.get_bind().dialect
-        version = getattr(dialect, "server_version_info", None)
-        if not version:
-            return True
-        if getattr(dialect, "_is_mariadb", False):
-            return version >= (10, 2)
-        return version >= (8, 0)
-
     def _sample_metric_history_single_run(
         self, session, run_id, metric_key, max_results, start_step, end_step
     ) -> list[MetricWithRunId]:
@@ -2043,7 +2032,7 @@ class SqlAlchemyStore(
         # sampling deterministic and preserve a NaN boundary point on ties.
         order_by = [SqlMetric.step, SqlMetric.timestamp, SqlMetric.value, SqlMetric.is_nan]
 
-        if self._supports_window_functions(session):
+        if _supports_window_functions(session):
             rows = self._sample_rows_with_window_functions(session, filters, order_by, max_results)
         else:
             rows = self._sample_rows_in_python(session, filters, order_by, max_results)

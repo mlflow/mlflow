@@ -88,6 +88,7 @@ from mlflow.utils.file_utils import (
     write_to,
 )
 from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_LOGGED_MODELS,
@@ -124,6 +125,7 @@ from mlflow.utils.validation import (
     _validate_param_name,
     _validate_run_id,
     _validate_tag_name,
+    _validate_writable_trace_tag_key,
     invalid_value,
     validate_delete_traces_parameters,
 )
@@ -1816,11 +1818,11 @@ class FileStore(AbstractStore):
 
         # Add artifact location to tags
         artifact_uri = self._get_traces_artifact_dir(trace_info.experiment_id, trace_info.trace_id)
-        tags = dict(trace_info.tags)
+        tags = {k: v for k, v in trace_info.tags.items() if k not in LINKED_SKILL_TRACE_TAGS}
         tags[MLFLOW_ARTIFACT_LOCATION] = artifact_uri
 
         # Create updated TraceInfo with artifact location tag
-        trace_info.tags.update(tags)
+        trace_info.tags = tags
         self._save_trace_info(trace_info, trace_dir)
         # Save assessments to its own folder. They belong to the trace being saved, so
         # override any trace id they carry, like SqlAlchemyStore.start_trace does.
@@ -1876,6 +1878,8 @@ class FileStore(AbstractStore):
         trace_info.tags = self._get_dict_from_trace_sub_folder(
             trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME
         )
+        for key in LINKED_SKILL_TRACE_TAGS:
+            trace_info.tags.pop(key, None)
         trace_info.assessments = self._load_assessments(trace_info.trace_id)
         return trace_info
 
@@ -1888,6 +1892,7 @@ class FileStore(AbstractStore):
             key: The string key of the tag.
             value: The string value of the tag.
         """
+        _validate_writable_trace_tag_key(key)
         trace_dir = self._find_trace_dir(trace_id, assert_exists=True)
         self._write_dict_to_trace_sub_folder(
             trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, {key: value}
@@ -1901,7 +1906,7 @@ class FileStore(AbstractStore):
             trace_id: The ID of the trace.
             key: The string key of the tag.
         """
-        _validate_tag_name(key)
+        _validate_writable_trace_tag_key(key)
         _validate_file_store_key(key)
         trace_dir = self._find_trace_dir(trace_id, assert_exists=True)
         tag_path = os.path.join(trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, key)
@@ -2830,7 +2835,8 @@ class FileStore(AbstractStore):
         mkdir(traces_dir, request_id)
         trace_dir = os.path.join(traces_dir, request_id)
         artifact_uri = self._get_traces_artifact_dir(experiment_id, request_id)
-        tags.update({MLFLOW_ARTIFACT_LOCATION: artifact_uri})
+        tags = {k: v for k, v in tags.items() if k not in LINKED_SKILL_TRACE_TAGS}
+        tags[MLFLOW_ARTIFACT_LOCATION] = artifact_uri
         trace_info = TraceInfoV2(
             request_id=request_id,
             experiment_id=experiment_id,
@@ -2873,7 +2879,7 @@ class FileStore(AbstractStore):
         trace_info.execution_duration = timestamp_ms - trace_info.request_time
         trace_info.state = status.to_state()
         trace_info.trace_metadata.update(request_metadata)
-        trace_info.tags.update(tags)
+        trace_info.tags.update((k, v) for k, v in tags.items() if k not in LINKED_SKILL_TRACE_TAGS)
         self._save_trace_info(trace_info, trace_dir, overwrite=True)
         return TraceInfoV2.from_v3(trace_info)
 

@@ -77,9 +77,10 @@ curl "$MLFLOW_TRACKING_URI/v1/traces" \
   --data-binary @skill-span.json
 ```
 
-Add your server's authentication and workspace headers when applicable. OTLP JSON
-encodes integer values as strings under `intValue`; `stringValue: "3"` is a string
-attribute and is rejected as a skill version.
+Add your server's authentication and workspace headers when applicable. If the skill version
+arrives as a `stringValue`, MLflow attempts to parse it as an integer.
+If parsing fails, MLflow logs a warning, skips the skill link, and keeps the span.
+For example, `"3"` and `"+3"` resolve to version 3, and `"3_0"` resolves to version 30.
 
 Workspace, name, and an integer version from 1 through 2147483647 are required.
 Names and organizations follow the same syntax rules as `span.link_skill()`, even
