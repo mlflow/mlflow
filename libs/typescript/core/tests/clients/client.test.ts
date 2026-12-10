@@ -162,6 +162,24 @@ describe('MlflowClient', () => {
     );
   };
 
+  /**
+   * Record in the trace metadata how many spans the trace has, as the Python exporter does
+   * when a trace ends. The tracking server reports a trace as not fully exported, and leaves
+   * it out of batchGet, while its tracking store has fewer spans than that.
+   */
+  const announceSpanCount = async (traceId: string, spanCount: number): Promise<void> => {
+    const traceInfo = await client.getTraceInfo(traceId);
+    await client.createTrace(
+      new TraceInfo({
+        traceId,
+        traceLocation: traceInfo.traceLocation,
+        state: traceInfo.state,
+        requestTime: traceInfo.requestTime,
+        traceMetadata: { 'mlflow.trace.sizeStats': JSON.stringify({ num_spans: spanCount }) },
+      }),
+    );
+  };
+
   describe('createTrace', () => {
     it('should create a trace', async () => {
       const traceId = randomUUID();
@@ -296,6 +314,32 @@ describe('MlflowClient', () => {
       const [storedSpan, artifactSpan] = trace.data.spans;
       expect(storedSpan.inputs).toEqual({ question: 'What is MLflow?' });
       expect(artifactSpan.parentId).toBe(storedSpan.spanId);
+    });
+
+    it('should read a trace that the tracking server reports as incomplete from the artifact', async () => {
+      // The tracking store has one of the two spans that the trace metadata announces, and
+      // the artifact has both.
+      const traceId = await exportTraceWithoutArtifact();
+      await uploadArtifactSpans(traceId);
+      await announceSpanCount(traceId, 2);
+      const fetchSpy = jest.spyOn(global, 'fetch');
+
+      try {
+        const trace = await client.getTrace(traceId);
+
+        expect(trace.info.traceId).toBe(traceId);
+        expect(trace.data.spans.map((span) => span.name)).toEqual([
+          'artifact-only-span',
+          'copy-of-tracking-store-span',
+        ]);
+        const getTraceRequest = requestedUrls(fetchSpy).findIndex((url) =>
+          url.includes('/mlflow/traces/get?'),
+        );
+        const getTraceResponse = (await fetchSpy.mock.results[getTraceRequest].value) as Response;
+        expect(getTraceResponse.status).toBe(404);
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
 
     it('should read the spans of a trace without the spans location tag from the artifact', async () => {
@@ -580,6 +624,30 @@ describe('MlflowClient', () => {
       expect(result.traces[0].data.spans.map((span) => span.name)).toEqual([
         'tracking-store-span',
         'artifact-only-span',
+      ]);
+    });
+
+    it('should read a trace that the tracking server leaves out as incomplete from the artifact', async () => {
+      // The tracking store has one of the two spans that the trace metadata of each trace
+      // announces. Only the first trace has an artifact, which holds both spans.
+      const traceIdWithArtifact = await exportTraceWithoutArtifact();
+      await uploadArtifactSpans(traceIdWithArtifact);
+      await announceSpanCount(traceIdWithArtifact, 2);
+      const traceIdWithoutArtifact = await exportTraceWithoutArtifact();
+      await announceSpanCount(traceIdWithoutArtifact, 2);
+      const batchGetResponse = await fetch(
+        `${TEST_TRACKING_URI}/api/3.0/mlflow/traces/batchGet?trace_ids=${traceIdWithArtifact}&trace_ids=${traceIdWithoutArtifact}`,
+      );
+      expect(await batchGetResponse.json()).toEqual({});
+
+      const result = await client.searchTraces({
+        locations: [experimentLocation()],
+      });
+
+      expect(result.traces.map((trace) => trace.info.traceId)).toEqual([traceIdWithArtifact]);
+      expect(result.traces[0].data.spans.map((span) => span.name)).toEqual([
+        'artifact-only-span',
+        'copy-of-tracking-store-span',
       ]);
     });
 
@@ -874,23 +942,38 @@ describe('MlflowClient with an s3:// artifact location', () => {
     ]).toJson(),
   );
 
+  const tracesUrl = `${TEST_TRACKING_URI}/api/3.0/mlflow/traces`;
+  const getTraceUrl = `${tracesUrl}/get?trace_id=${traceId}`;
+  const batchGetUrl = `${tracesUrl}/batchGet?trace_ids=${traceId}`;
+  const json =
+    (body: unknown, status: number = 200) =>
+    () =>
+      new Response(JSON.stringify(body), { status });
+  // The answer of the tracking server for a trace of which it stores fewer spans than the
+  // trace metadata announces.
+  const traceNotFullyExported = json(
+    {
+      error_code: 'RESOURCE_DOES_NOT_EXIST',
+      message: `Trace with ID ${traceId} is not fully exported yet, please try again later.`,
+    },
+    404,
+  );
+
   let client: MlflowClient;
+  let responses: Record<string, () => Response>;
 
   beforeEach(() => {
     const authProvider = createAuthProvider({ trackingUri: TEST_TRACKING_URI });
     client = new MlflowClient({ trackingUri: TEST_TRACKING_URI, authProvider });
-    const tracesUrl = `${TEST_TRACKING_URI}/api/3.0/mlflow/traces`;
-    const responses: Record<string, unknown> = {
-      [`${tracesUrl}/${traceId}`]: { trace: { trace_info: traceInfo } },
-      [`${tracesUrl}/get?trace_id=${traceId}`]: { trace: storedTrace },
-      [`${tracesUrl}/batchGet?trace_ids=${traceId}`]: { traces: [storedTrace] },
-      [`${tracesUrl}/search`]: { traces: [traceInfo] },
+    responses = {
+      [`${tracesUrl}/${traceId}`]: json({ trace: { trace_info: traceInfo } }),
+      [getTraceUrl]: json({ trace: storedTrace }),
+      [batchGetUrl]: json({ traces: [storedTrace] }),
+      [`${tracesUrl}/search`]: json({ traces: [traceInfo] }),
     };
     jest
       .spyOn(global, 'fetch')
-      .mockImplementation((input) =>
-        Promise.resolve(new Response(JSON.stringify(responses[String(input)]))),
-      );
+      .mockImplementation((input) => Promise.resolve(responses[String(input)]()));
   });
 
   afterEach(() => {
@@ -936,6 +1019,83 @@ describe('MlflowClient with an s3:// artifact location', () => {
     }
     expect(warnSpy).not.toHaveBeenCalled();
   });
+
+  it('should read a trace that the tracking server reports as incomplete from traces.json', async () => {
+    responses[getTraceUrl] = traceNotFullyExported;
+    responses[batchGetUrl] = json({});
+    jest.spyOn(S3ArtifactStore.prototype, 'getText').mockResolvedValue(tracesJson);
+
+    const trace = await client.getTrace(traceId);
+    const { traces } = await client.searchTraces({ locations: [location] });
+
+    expect(traces).toHaveLength(1);
+    for (const found of [trace, traces[0]]) {
+      expect(found.info.traceId).toBe(traceId);
+      // The spans of traces.json as they are in it, without the span of the tracking server.
+      expect(found.data.spans.map((span) => span.name)).toEqual([
+        'third-child-span',
+        'copy-of-child-span',
+        'second-child-span',
+        'root-span',
+      ]);
+    }
+  });
+
+  it('should read a trace that the batchGet fallback does not return from traces.json', async () => {
+    responses[getTraceUrl] = getTraceNotSupported;
+    responses[batchGetUrl] = json({});
+    jest.spyOn(S3ArtifactStore.prototype, 'getText').mockResolvedValue(tracesJson);
+
+    const trace = await client.getTrace(traceId);
+
+    expect(trace.data.spans.map((span) => span.name)).toEqual([
+      'third-child-span',
+      'copy-of-child-span',
+      'second-child-span',
+      'root-span',
+    ]);
+  });
+
+  it('should not return a trace that the tracking server reports as incomplete when traces.json cannot be read', async () => {
+    responses[getTraceUrl] = traceNotFullyExported;
+    responses[batchGetUrl] = json({});
+    jest
+      .spyOn(S3ArtifactStore.prototype, 'getText')
+      .mockRejectedValue(new Error('Could not load credentials from any providers'));
+
+    await expect(client.getTrace(traceId)).rejects.toMatchObject({
+      name: 'MlflowHttpError',
+      status: 404,
+      message: expect.stringContaining('is not fully exported yet'),
+    });
+    const { traces } = await client.searchTraces({ locations: [location] });
+    expect(traces).toEqual([]);
+  });
+
+  it.each([
+    ['does not authorize', 403, 'PERMISSION_DENIED', 'Permission denied'],
+    [
+      'does not find the trace for',
+      404,
+      'RESOURCE_DOES_NOT_EXIST',
+      `Trace with ID ${traceId} is not found.`,
+    ],
+    ['fails on', 500, 'INTERNAL_ERROR', 'The database is not reachable'],
+  ])(
+    'should not read traces.json when the tracking server %s the request for the spans',
+    async (_, status, errorCode, message) => {
+      const errorResponse = json({ error_code: errorCode, message }, status);
+      responses[getTraceUrl] = errorResponse;
+      responses[batchGetUrl] = errorResponse;
+      jest.spyOn(S3ArtifactStore.prototype, 'getText').mockResolvedValue(tracesJson);
+
+      await expect(client.getTrace(traceId)).rejects.toMatchObject({ status, errorCode });
+      await expect(client.searchTraces({ locations: [location] })).rejects.toMatchObject({
+        status,
+        errorCode,
+      });
+    },
+  );
 });
 
 describe('MlflowClient with a Databricks tracking URI', () => {

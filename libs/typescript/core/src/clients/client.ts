@@ -242,7 +242,9 @@ export class MlflowClient {
    * {@link TraceTagKey.SPANS_LOCATION}), and from the `traces.json` artifact otherwise.
    * A trace that the tracking server stores can also have spans in `traces.json`, because
    * the exporter writes spans there when the server does not accept them. Those spans are
-   * added to the ones the server returns.
+   * added to the ones the server returns. When the server reports that the spans it stores
+   * are not fully logged yet, the trace is read from `traces.json` alone, and the error of
+   * the server is thrown only if no spans can be read from there.
    */
   async getTrace(traceId: string): Promise<Trace> {
     const traceInfo = await this.getTraceInfo(traceId);
@@ -250,11 +252,17 @@ export class MlflowClient {
       const traceData = await this.artifactsClient.downloadTraceData(traceInfo);
       return new Trace(traceInfo, traceData);
     }
-    const [trace, artifactSpans] = await Promise.all([
+    const [serverTrace, artifactSpans] = await Promise.all([
       this.getTraceFromTrackingServer(traceId),
       this.downloadArtifactSpans(traceInfo),
     ]);
-    return withArtifactSpans(trace, artifactSpans);
+    if (serverTrace instanceof Trace) {
+      return withArtifactSpans(serverTrace, artifactSpans);
+    }
+    if (artifactSpans.length === 0) {
+      throw serverTrace.error;
+    }
+    return new Trace(traceInfo, new TraceData(artifactSpans));
   }
 
   /**
@@ -293,8 +301,13 @@ export class MlflowClient {
   /**
    * Get a trace and its spans from the tracking server.
    * Endpoint: GET /api/3.0/mlflow/traces/get
+   *
+   * When the server has the trace but reports that its spans are not fully logged yet, the
+   * error for that is returned and not thrown, so that the caller can read the trace from
+   * `traces.json`. Every other failure is thrown, such as a request that the server does
+   * not authorize.
    */
-  private async getTraceFromTrackingServer(traceId: string): Promise<Trace> {
+  private async getTraceFromTrackingServer(traceId: string): Promise<Trace | IncompleteTrace> {
     try {
       const url = GetTraceV3.getEndpoint(this.hostUrl, traceId);
       const response = await makeRequest<GetTraceV3.Response>('GET', url, this.headersProvider);
@@ -303,16 +316,18 @@ export class MlflowClient {
       }
       return traceFromProtoJson(response.trace);
     } catch (error) {
+      if (isTraceIncompleteError(error)) {
+        return { error };
+      }
       if (!isGetTraceUnsupportedError(error)) {
         throw error;
       }
     }
 
+    // The caller has just read the trace info, so a trace that is missing from the answer is
+    // one whose spans are not fully logged yet.
     const [trace] = await this.batchGetTraces([traceId]);
-    if (!trace) {
-      throw new Error(`Trace with ID ${traceId} is not found.`);
-    }
-    return trace;
+    return trace ?? { error: new Error(`Trace with ID ${traceId} is not found.`) };
   }
 
   /**
@@ -360,10 +375,11 @@ export class MlflowClient {
    * By default the span data of each matching trace is fetched as well: from
    * the tracking server in batches for traces whose spans it stores, and from
    * the `traces.json` artifact otherwise. As in {@link getTrace}, spans that a
-   * trace stored by the tracking server has in `traces.json` are added, so
-   * there is one artifact download per trace in both cases. Traces whose span
-   * data cannot be downloaded, or is not fully logged to the tracking server
-   * yet, are skipped, matching the Python SDK's behavior. Pass
+   * trace stored by the tracking server has in `traces.json` are added, and a
+   * trace whose spans are not fully logged to the tracking server yet is read
+   * from `traces.json` alone, so there is one artifact download per trace in
+   * both cases. Traces whose span data cannot be read from either place are
+   * skipped, matching the Python SDK's behavior. Pass
    * `includeSpans: false` to return trace metadata only, with empty span data.
    *
    * Locations are passed through to the tracking server, which validates
@@ -444,14 +460,19 @@ export class MlflowClient {
       ),
     ]);
 
-    const artifactSpansById = new Map(
-      serverTraceInfos.map((traceInfo, i) => [traceInfo.traceId, serverTraceArtifactSpans[i]]),
-    );
+    const serverTracesById = new Map(serverTraces.map((trace) => [trace.info.traceId, trace]));
     const tracesById = new Map<string, Trace>();
-    for (const trace of serverTraces) {
-      const artifactSpans = artifactSpansById.get(trace.info.traceId) ?? [];
-      tracesById.set(trace.info.traceId, withArtifactSpans(trace, artifactSpans));
-    }
+    serverTraceInfos.forEach((traceInfo, i) => {
+      const serverTrace = serverTracesById.get(traceInfo.traceId);
+      const artifactSpans = serverTraceArtifactSpans[i];
+      if (serverTrace) {
+        tracesById.set(traceInfo.traceId, withArtifactSpans(serverTrace, artifactSpans));
+      } else if (artifactSpans.length > 0) {
+        // The search has just returned the trace, so the server left it out because its
+        // spans are not fully logged yet. The trace is then read from `traces.json` alone.
+        tracesById.set(traceInfo.traceId, new Trace(traceInfo, new TraceData(artifactSpans)));
+      }
+    });
     for (const trace of artifactTraces) {
       if (trace) {
         tracesById.set(trace.info.traceId, trace);
@@ -651,6 +672,29 @@ function withArtifactSpans(trace: Trace, artifactSpans: ISpan[]): Trace {
     return startTimeDifference < 0n ? -1 : startTimeDifference > 0n ? 1 : 0;
   });
   return new Trace(trace.info, new TraceData(spans));
+}
+
+/**
+ * The answer of the tracking server for a trace that it has but does not return, because it
+ * stores fewer spans than the trace metadata announces. `error` is what the caller reports
+ * when the trace cannot be read from `traces.json` either.
+ */
+interface IncompleteTrace {
+  error: Error;
+}
+
+/**
+ * Whether a GetTrace request failed because the spans that the tracking server stores for the
+ * trace are not fully logged yet: it has fewer spans than `num_spans` in the trace metadata
+ * `mlflow.trace.sizeStats`. The server reports that with the same error code as a trace that
+ * does not exist, so the message tells the two apart.
+ */
+function isTraceIncompleteError(error: unknown): error is MlflowHttpError {
+  return (
+    error instanceof MlflowHttpError &&
+    error.errorCode === 'RESOURCE_DOES_NOT_EXIST' &&
+    error.body.includes('is not fully exported yet')
+  );
 }
 
 /**
