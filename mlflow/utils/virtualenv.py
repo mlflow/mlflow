@@ -2,6 +2,8 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -394,6 +396,47 @@ _VIRTUALENV_ENVS_DIR = "virtualenv_envs"
 _PYENV_ROOT_DIR = "pyenv_root"
 
 
+def _needs_python_shared_libs(binary_path: Path) -> bool:
+    cmd = (
+        ["otool", "-L", str(binary_path)] if sys.platform == "darwin" else ["ldd", str(binary_path)]
+    )
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError:
+        return True
+    return result.returncode == 0 and "libpython" in result.stdout
+
+
+def _copy_python_shared_libs_if_needed(target: Path, path: Path) -> None:
+    # Shared Python builds resolve libpython via $ORIGIN/../lib (or @executable_path/../lib).
+    # When a venv's bin/python symlink is replaced with a copy, mirror libpython into venv/lib.
+    if not (
+        path.parent.name == "bin" and path.name.startswith("python") and target.parent.name == "bin"
+    ):
+        return
+    src_lib_dir = target.parent.parent / "lib"
+    dst_lib_dir = path.parent.parent / "lib"
+    if (
+        not src_lib_dir.is_dir()
+        or not dst_lib_dir.is_dir()
+        or src_lib_dir.resolve() == dst_lib_dir.resolve()
+        or not _needs_python_shared_libs(target)
+    ):
+        return
+    for lib in src_lib_dir.glob("libpython*"):
+        if not lib.is_file() or (".so" not in lib.suffixes and ".dylib" not in lib.suffixes):
+            continue
+        dst = dst_lib_dir / lib.name
+        if dst.exists() or dst.is_symlink():
+            continue
+        if lib.is_symlink():
+            link = lib.readlink()
+            if not link.is_absolute() and ".." not in link.parts:
+                dst.symlink_to(link)
+                continue
+        shutil.copy2(lib.resolve(), dst)
+
+
 def _normalize_env_symlinks(env_root_dir):
     """Make environment symlinks relocatable before distributing an archive."""
     env_root = Path(env_root_dir).resolve()
@@ -403,19 +446,33 @@ def _normalize_env_symlinks(env_root_dir):
             if not path.is_symlink():
                 continue
 
+            raw_link = path.readlink()
+            if not raw_link.is_absolute() and ".." not in raw_link.parts:
+                continue
+
             target = path.resolve()
-            # Spark's safe archive extraction requires relative symlinks whose targets
-            # stay inside the archive. External targets must be bundled as regular files.
+            # Spark's safe archive extraction rejects absolute symlink targets and any target
+            # containing `..` components, even when they stay inside the archive. Keep only
+            # relative targets at or below the symlink's directory; materialize everything else.
             if target.is_relative_to(env_root):
-                if path.readlink().is_absolute():
+                rel_target = Path(os.path.relpath(target, path.parent))
+                if ".." not in rel_target.parts:
                     path.unlink()
-                    path.symlink_to(os.path.relpath(target, path.parent))
+                    path.symlink_to(rel_target)
+                    continue
+
+            path.unlink()
+            if not target.exists():
+                continue
+            if target.is_dir():
+                if path.parent.resolve().is_relative_to(target):
+                    raise MlflowException(
+                        f"Cannot archive cyclic directory symlink {path} -> {raw_link}"
+                    )
+                shutil.copytree(target, path, ignore_dangling_symlinks=True)
             else:
-                path.unlink()
-                if target.is_dir():
-                    shutil.copytree(target, path)
-                else:
-                    shutil.copy2(target, path)
+                shutil.copy2(target, path)
+                _copy_python_shared_libs_if_needed(target, path)
 
 
 def _get_or_create_virtualenv(

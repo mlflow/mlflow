@@ -23,8 +23,11 @@ pytestmark = pytest.mark.skipif(
 def _assert_safe_symlinks(archive_path):
     with tarfile.open(archive_path) as archive:
         for member in archive.getmembers():
-            if member.issym():
+            assert not posixpath.isabs(member.name)
+            assert ".." not in Path(member.name).parts
+            if member.issym() or member.islnk():
                 assert not posixpath.isabs(member.linkname)
+                assert ".." not in Path(member.linkname).parts
                 target = posixpath.normpath(
                     posixpath.join(posixpath.dirname(member.name), member.linkname)
                 )
@@ -74,7 +77,9 @@ def test_prebuild_env_normalizes_python_symlinks(
     python_path = restored_dir / python_relative_path
     assert python_path.read_bytes() == python_contents
     assert os.access(python_path, os.X_OK)
-    assert python_path.is_symlink() == bundled_python
+    assert not python_path.is_symlink()
+    assert (python_path.parent / "python3").is_symlink()
+    assert (python_path.parent / "python3").readlink() == Path("python")
     assert (python_path.parent / "python3").read_bytes() == python_contents
     assert not (restored_dir / "pip_cache_pkgs").exists()
 
@@ -101,8 +106,82 @@ def test_normalize_env_directory_symlinks(tmp_path):
     assert (restored_dir / "lib64/internal.py").read_text() == "internal"
     assert (restored_dir / "include/external.py").read_text() == "external"
     assert (restored_dir / "include/alias.py").read_text() == "external"
+    assert (restored_dir / "lib64").is_symlink()
     assert not (restored_dir / "include").is_symlink()
     assert not (restored_dir / "include/alias.py").is_symlink()
+
+
+def test_normalize_env_symlinks_materializes_parent_traversal_and_copies_libpython(tmp_path):
+    env_root = tmp_path / "env"
+    # Simulate a shared Python installation with libpython and internal `..` symlinks
+    py_home = env_root / "pyenv_root/cpython-3.11"
+    (py_home / "bin").mkdir(parents=True)
+    py_bin = py_home / "bin/python3.11"
+    py_bin.write_bytes(b"fake-python")
+    py_bin.chmod(0o755)
+    (py_home / "lib").mkdir()
+    (py_home / "lib/libpython3.11.so.1.0").write_bytes(b"fake-libpython")
+    (py_home / "lib/libpython3.11.so").symlink_to("libpython3.11.so.1.0")
+    (py_home / "lib/libpython3.11.a").write_bytes(b"static-archive")
+    # Same-directory absolute symlink -> should stay a relative symlink without `..`
+    (env_root / "pyenv_root/cpython-3").symlink_to(py_home)
+    # Relative `..` symlink (e.g. terminfo) -> must be materialized
+    (py_home / "share/terminfo/a").mkdir(parents=True)
+    (py_home / "share/terminfo/7").mkdir(parents=True)
+    (py_home / "share/terminfo/a/att").write_text("terminfo")
+    (py_home / "share/terminfo/7/730").symlink_to("../a/att")
+    # Dangling `..` symlink -> must be removed rather than failing extraction
+    (py_home / "share/terminfo/7/broken").symlink_to("../a/missing")
+
+    venv = env_root / "virtualenv_envs/mlflow-test"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "lib").mkdir(parents=True)
+    (venv / "bin/python").symlink_to(py_bin)
+    (venv / "bin/python3").symlink_to("python")
+
+    with mock.patch("mlflow.utils.virtualenv._needs_python_shared_libs", return_value=True):
+        _normalize_env_symlinks(env_root)
+
+    archive_path = archive_directory(env_root, tmp_path / "env.tar.gz")
+    shutil.rmtree(env_root)
+    _assert_safe_symlinks(archive_path)
+
+    restored = tmp_path / "restored"
+    extract_archive_to_dir(archive_path, restored)
+    restored_venv = restored / "virtualenv_envs/mlflow-test"
+    assert not (restored_venv / "bin/python").is_symlink()
+    assert (restored_venv / "bin/python3").is_symlink()
+    assert (restored_venv / "lib/libpython3.11.so.1.0").read_bytes() == b"fake-libpython"
+    assert (restored_venv / "lib/libpython3.11.so").is_symlink()
+    assert (restored_venv / "lib/libpython3.11.so").readlink() == Path("libpython3.11.so.1.0")
+    assert not (restored_venv / "lib/libpython3.11.a").exists()
+    assert (restored / "pyenv_root/cpython-3").is_symlink()
+    assert (restored / "pyenv_root/cpython-3").readlink() == Path("cpython-3.11")
+    assert not (restored / "pyenv_root/cpython-3.11/share/terminfo/7/730").is_symlink()
+    assert (restored / "pyenv_root/cpython-3.11/share/terminfo/7/730").read_text() == "terminfo"
+    assert not (restored / "pyenv_root/cpython-3.11/share/terminfo/7/broken").exists()
+
+
+def test_normalize_env_symlinks_handles_nested_dangling_and_cyclic_dirs(tmp_path):
+    from mlflow.exceptions import MlflowException
+
+    env_root = tmp_path / "env"
+    (env_root / "src").mkdir(parents=True)
+    (env_root / "src/good.txt").write_text("ok")
+    (env_root / "src/dead").symlink_to("missing")
+    (env_root / "sub").mkdir()
+    (env_root / "sub/linked").symlink_to("../src")
+
+    _normalize_env_symlinks(env_root)
+    assert not (env_root / "sub/linked").is_symlink()
+    assert (env_root / "sub/linked/good.txt").read_text() == "ok"
+    assert not (env_root / "sub/linked/dead").exists()
+
+    cyclic_root = tmp_path / "cyclic"
+    (cyclic_root / "a/b").mkdir(parents=True)
+    (cyclic_root / "a/b/loop").symlink_to("..")
+    with pytest.raises(MlflowException, match="cyclic directory symlink"):
+        _normalize_env_symlinks(cyclic_root)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Databricks prebuilt environments run on Linux")
