@@ -381,8 +381,8 @@ export class MlflowSpanExporter implements SpanExporter {
     console.warn(
       `[mlflow] The tracking server keeps the spans of trace ${traceId} in the tracking ` +
         `store, but ${reason}. The spans of this export were written to the artifact ` +
-        `location "${artifactLocation}" instead, where readers that follow the ` +
-        `${TraceTagKey.SPANS_LOCATION} tag do not look.`,
+        `location "${artifactLocation}" instead. MlflowClient of this SDK reads them from ` +
+        `there, but other readers that follow the ${TraceTagKey.SPANS_LOCATION} tag do not.`,
     );
   }
 

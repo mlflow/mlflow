@@ -36,6 +36,8 @@ import {
   SpansLocation,
   TraceTagKey,
 } from '../core/constants';
+import type { ISpan } from '../core/entities/span';
+import { convertHrTimeToNanoSeconds } from '../core/utils';
 import { otelProtoJsonToSerializedSpan } from '../core/utils/otel_proto_json';
 import { serializeTraceLocation, type TraceLocation } from '../core/entities/trace_location';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
@@ -238,20 +240,46 @@ export class MlflowClient {
    *
    * The spans are read from the tracking server when it stores them (see
    * {@link TraceTagKey.SPANS_LOCATION}), and from the `traces.json` artifact otherwise.
+   * A trace that the tracking server stores can also have spans in `traces.json`, because
+   * the exporter writes spans there when the server does not accept them. Those spans are
+   * added to the ones the server returns.
    */
   async getTrace(traceId: string): Promise<Trace> {
     const traceInfo = await this.getTraceInfo(traceId);
-    if (this.isServedByTrackingServer(traceInfo)) {
-      return this.getTraceFromTrackingServer(traceId);
+    if (!this.isServedByTrackingServer(traceInfo)) {
+      const traceData = await this.artifactsClient.downloadTraceData(traceInfo);
+      return new Trace(traceInfo, traceData);
     }
-    const traceData = await this.artifactsClient.downloadTraceData(traceInfo);
-    return new Trace(traceInfo, traceData);
+    const [trace, artifactSpans] = await Promise.all([
+      this.getTraceFromTrackingServer(traceId),
+      this.downloadArtifactSpans(traceInfo),
+    ]);
+    return withArtifactSpans(trace, artifactSpans);
   }
 
   /**
-   * Whether the trace's spans must be fetched from the tracking server because they are in
-   * its tracking store or archive, not in the `traces.json` artifact. Databricks does not
-   * serve the endpoints used for that, so its traces are always read from the artifact.
+   * Read the spans in the `traces.json` artifact of a trace that the tracking server serves.
+   *
+   * The spans location tag says where the server has stored spans so far, not where all
+   * spans are: the exporter writes the spans of an export to `traces.json` when the server
+   * does not accept them, so the artifact can hold spans that the server does not return.
+   *
+   * Most traces have no such spans, and a client often cannot read the artifact location
+   * (such as an `s3:` location without AWS credentials), so a `traces.json` that is missing
+   * or cannot be read counts as no spans.
+   */
+  private async downloadArtifactSpans(traceInfo: TraceInfo): Promise<ISpan[]> {
+    try {
+      return (await this.artifactsClient.downloadTraceData(traceInfo)).spans;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Whether the trace's spans must be fetched from the tracking server because it keeps them
+   * in its tracking store or archive. Databricks does not serve the endpoints used for that,
+   * so its traces are always read from the `traces.json` artifact.
    */
   private isServedByTrackingServer(traceInfo: TraceInfo): boolean {
     const spansLocation = traceInfo.tags[TraceTagKey.SPANS_LOCATION];
@@ -330,11 +358,13 @@ export class MlflowClient {
    * Corresponding to the Python SDK's search_traces() method.
    *
    * By default the span data of each matching trace is fetched as well: from
-   * the tracking server in batches for traces whose spans it stores, and with
-   * one artifact download per trace otherwise. Traces whose span data cannot
-   * be downloaded, or is not fully logged to the tracking server yet, are
-   * skipped, matching the Python SDK's behavior. Pass `includeSpans: false`
-   * to return trace metadata only, with empty span data.
+   * the tracking server in batches for traces whose spans it stores, and from
+   * the `traces.json` artifact otherwise. As in {@link getTrace}, spans that a
+   * trace stored by the tracking server has in `traces.json` are added, so
+   * there is one artifact download per trace in both cases. Traces whose span
+   * data cannot be downloaded, or is not fully logged to the tracking server
+   * yet, are skipped, matching the Python SDK's behavior. Pass
+   * `includeSpans: false` to return trace metadata only, with empty span data.
    *
    * Locations are passed through to the tracking server, which validates
    * that it supports the requested location types.
@@ -396,25 +426,33 @@ export class MlflowClient {
    * the traces whose span data is unavailable.
    */
   private async loadTracesForSearch(traceInfos: TraceInfo[]): Promise<Trace[]> {
-    const serverTraceIds: string[] = [];
+    const serverTraceInfos: TraceInfo[] = [];
     const artifactTraceInfos: TraceInfo[] = [];
     for (const traceInfo of traceInfos) {
       if (this.isServedByTrackingServer(traceInfo)) {
-        serverTraceIds.push(traceInfo.traceId);
+        serverTraceInfos.push(traceInfo);
       } else {
         artifactTraceInfos.push(traceInfo);
       }
     }
 
-    const [serverTraces, artifactTraces] = await Promise.all([
-      this.batchGetTraces(serverTraceIds),
+    const [serverTraces, serverTraceArtifactSpans, artifactTraces] = await Promise.all([
+      this.batchGetTraces(serverTraceInfos.map((traceInfo) => traceInfo.traceId)),
+      Promise.all(serverTraceInfos.map((traceInfo) => this.downloadArtifactSpans(traceInfo))),
       Promise.all(
         artifactTraceInfos.map((traceInfo) => this.downloadTraceDataForSearch(traceInfo)),
       ),
     ]);
 
+    const artifactSpansById = new Map(
+      serverTraceInfos.map((traceInfo, i) => [traceInfo.traceId, serverTraceArtifactSpans[i]]),
+    );
     const tracesById = new Map<string, Trace>();
-    for (const trace of [...serverTraces, ...artifactTraces]) {
+    for (const trace of serverTraces) {
+      const artifactSpans = artifactSpansById.get(trace.info.traceId) ?? [];
+      tracesById.set(trace.info.traceId, withArtifactSpans(trace, artifactSpans));
+    }
+    for (const trace of artifactTraces) {
       if (trace) {
         tracesById.set(trace.info.traceId, trace);
       }
@@ -585,6 +623,34 @@ export class MlflowClient {
 function traceFromProtoJson(trace: TraceProtoJson): Trace {
   const spans = (trace.spans ?? []).map(otelProtoJsonToSerializedSpan);
   return new Trace(TraceInfo.fromJson(trace.trace_info), TraceData.fromJson({ spans }));
+}
+
+/**
+ * Add the spans of `traces.json` that the tracking server did not return to a trace read
+ * from it. A span that is in both places is taken from the tracking server. The spans are
+ * then ordered as the tracking server orders them: root spans first, then by start time.
+ */
+function withArtifactSpans(trace: Trace, artifactSpans: ISpan[]): Trace {
+  const spansById = new Map(trace.data.spans.map((span) => [span.spanId, span]));
+  const serverSpanCount = spansById.size;
+  for (const span of artifactSpans) {
+    if (!spansById.has(span.spanId)) {
+      spansById.set(span.spanId, span);
+    }
+  }
+  if (spansById.size === serverSpanCount) {
+    return trace;
+  }
+  const spans = [...spansById.values()].sort((a, b) => {
+    const rootFirst = Number(a.parentId != null) - Number(b.parentId != null);
+    if (rootFirst !== 0) {
+      return rootFirst;
+    }
+    const startTimeDifference =
+      convertHrTimeToNanoSeconds(a.startTime) - convertHrTimeToNanoSeconds(b.startTime);
+    return startTimeDifference < 0n ? -1 : startTimeDifference > 0n ? 1 : 0;
+  });
+  return new Trace(trace.info, new TraceData(spans));
 }
 
 /**
