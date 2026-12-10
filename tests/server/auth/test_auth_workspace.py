@@ -4519,6 +4519,10 @@ def _run_artifact_proxy(validator, artifact_path, method="GET"):
         method=method,
         query_string={"path": artifact_path},
     ):
+        # Upload and delete are only served by the ``artifacts/<path:artifact_path>`` routes,
+        # so their path comes from ``view_args`` rather than the listing's ``path`` parameter.
+        if method != "GET":
+            request.view_args = {"artifact_path": artifact_path}
         return getattr(auth_module, validator)()
 
 
