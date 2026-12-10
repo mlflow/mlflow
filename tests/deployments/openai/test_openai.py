@@ -1,3 +1,4 @@
+from copy import deepcopy
 from unittest import mock
 
 import pytest
@@ -30,6 +31,60 @@ def mock_bad_azure_openai_creds(monkeypatch):
 
 def test_get_deploy_client(mock_openai_creds):
     get_deploy_client("openai")
+
+
+@pytest.mark.parametrize("api_type", [None, "azure", "azure_ad", "azuread"])
+def test_predict_forwards_generation_options(monkeypatch, api_type):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    if api_type is None:
+        monkeypatch.delenv("OPENAI_API_TYPE", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_API_TYPE", api_type)
+    inputs = {
+        "messages": [{"role": "user", "content": "Hello!"}],
+        "temperature": 0,
+        "max_tokens": 17,
+        "stop": ["END"],
+        "response_format": {"type": "json_object"},
+        "stream": False,
+        "model": "ignored-model",
+    }
+    original_inputs = deepcopy(inputs)
+    client_class = "openai.AzureOpenAI" if api_type else "openai.OpenAI"
+    with mock.patch(client_class) as mock_client:
+        completion = mock_client.return_value.chat.completions.create
+        completion.return_value.model_dump.return_value = {"choices": []}
+        response = get_deploy_client("openai").predict(endpoint="test", inputs=inputs)
+
+    completion.assert_called_once_with(**{**original_inputs, "model": "test"})
+    assert response == {"choices": []}
+    assert inputs == original_inputs
+
+
+@pytest.mark.parametrize("api_type", [None, "azure"])
+def test_predict_invalid_option(monkeypatch, api_type):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://127.0.0.1:1")
+    if api_type is None:
+        monkeypatch.delenv("OPENAI_API_TYPE", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_API_TYPE", api_type)
+        monkeypatch.setenv("OPENAI_API_VERSION", "2023-05-15")
+
+    client_class = "openai.AzureOpenAI" if api_type else "openai.OpenAI"
+    with mock.patch(f"{client_class}.request", side_effect=AssertionError("Unexpected request")):
+        with pytest.raises(TypeError, match="unexpected keyword argument 'invalid_option'"):
+            get_deploy_client("openai").predict(
+                endpoint="test",
+                inputs={"messages": [], "invalid_option": True},
+            )
+
+
+def test_predict_rejects_streaming(mock_openai_creds):
+    with pytest.raises(MlflowException, match="Streaming is not supported"):
+        get_deploy_client("openai").predict(
+            endpoint="test", inputs={"messages": [], "stream": True}
+        )
 
 
 def test_predict_openai(mock_openai_creds):

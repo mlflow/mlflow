@@ -91,7 +91,8 @@ class OpenAIDeploymentClient(BaseDeploymentClient):
 
         Args:
             deployment_name: Unused.
-            inputs: A dictionary containing the model inputs to query.
+            inputs: A dictionary containing chat completion inputs and generation options.
+                Streaming is not supported. The ``model`` field is overridden by ``endpoint``.
             endpoint: The name of the endpoint to query.
 
         Returns:
@@ -99,6 +100,12 @@ class OpenAIDeploymentClient(BaseDeploymentClient):
 
         """
         _check_openai_key()
+
+        if inputs.get("stream"):
+            raise MlflowException(
+                "Streaming is not supported by OpenAIDeploymentClient.predict.",
+                INVALID_PARAMETER_VALUE,
+            )
 
         api_config = _get_api_config_without_openai_dep()
         api_token = _OAITokenHolder(api_config.api_type)
@@ -125,9 +132,7 @@ class OpenAIDeploymentClient(BaseDeploymentClient):
                 timeout=api_config.timeout,
             )
 
-        return client.chat.completions.create(
-            messages=inputs["messages"], model=endpoint
-        ).model_dump()
+        return client.chat.completions.create(**{**inputs, "model": endpoint}).model_dump()
 
     def create_endpoint(self, name, config=None):
         """
