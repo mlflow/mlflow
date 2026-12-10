@@ -44,8 +44,17 @@ export const EndpointsList = ({ onEndpointDeleted }: EndpointsListProps) => {
   } | null>(null);
   const [deleteModalEndpoints, setDeleteModalEndpoints] = useState<Endpoint[]>([]);
 
-  const { endpoints, filteredEndpoints, isLoading, availableProviders, getBindingsForEndpoint, refetch } =
-    useEndpointsListData({ searchFilter, filter });
+  const {
+    endpoints,
+    filteredEndpoints,
+    endpointsError,
+    bindingsError,
+    refetchBindings,
+    isLoading,
+    availableProviders,
+    getBindingsForEndpoint,
+    refetch,
+  } = useEndpointsListData({ searchFilter, filter });
 
   const { duplicateEndpoints, isLoading: isDuplicating, error: duplicateError } = useDuplicateEndpoints();
 
@@ -125,6 +134,35 @@ export const EndpointsList = ({ onEndpointDeleted }: EndpointsListProps) => {
 
     return null;
   }, [endpoints, filteredEndpoints, isFiltered]);
+
+  if (endpointsError || bindingsError) {
+    return (
+      <Alert
+        componentId="mlflow.gateway.endpoints-list.load-error"
+        type="error"
+        closable={false}
+        message={
+          endpointsError
+            ? formatMessage({
+                defaultMessage: 'Failed to load endpoints. Please try again.',
+                description: 'Gateway > Endpoints list > Endpoint loading error',
+              })
+            : formatMessage({
+                defaultMessage: 'Failed to load endpoint usage. Please try again.',
+                description: 'Gateway > Endpoints list > Bindings loading error',
+              })
+        }
+        action={
+          <Button
+            componentId="mlflow.gateway.endpoints-list.retry"
+            onClick={() => (endpointsError ? refetch() : refetchBindings())}
+          >
+            <FormattedMessage defaultMessage="Retry" description="Gateway > Endpoints list > Retry loading" />
+          </Button>
+        }
+      />
+    );
+  }
 
   if (isLoading || !endpoints) {
     return (

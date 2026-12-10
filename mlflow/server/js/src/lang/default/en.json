@@ -499,6 +499,10 @@
     "defaultMessage": "Could not package the folder.",
     "description": "Error when a skill folder cannot be packaged for upload"
   },
+  "/e9hGQ": {
+    "defaultMessage": "Failed to load endpoints. Please try again.",
+    "description": "Gateway > Endpoints list > Endpoint loading error"
+  },
   "/g45Xz": {
     "defaultMessage": "Share and manage machine learning models.",
     "description": "Default text for model registry onboarding on the model list page"
@@ -1958,6 +1962,10 @@
   "4M9wXl": {
     "defaultMessage": "Retry",
     "description": "Experiment Issues read retry action"
+  },
+  "4MSYzT": {
+    "defaultMessage": "Retry",
+    "description": "Gateway > Endpoints list > Retry loading"
   },
   "4NEPlV": {
     "defaultMessage": "Scatter Plot",
@@ -16214,6 +16222,10 @@
   "mKV9T/": {
     "defaultMessage": "of",
     "description": "Connector between dict and value type"
+  },
+  "mLJqMj": {
+    "defaultMessage": "Failed to load endpoint usage. Please try again.",
+    "description": "Gateway > Endpoints list > Bindings loading error"
   },
   "mLeTrI": {
     "defaultMessage": "Change password",
