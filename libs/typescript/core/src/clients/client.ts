@@ -243,8 +243,9 @@ export class MlflowClient {
    * A trace that the tracking server stores can also have spans in `traces.json`, because
    * the exporter writes spans there when the server does not accept them. Those spans are
    * added to the ones the server returns. When the server reports that the spans it stores
-   * are not fully logged yet, the trace is read from `traces.json` alone, and the error of
-   * the server is thrown only if no spans can be read from there.
+   * are not fully logged yet, or the request for them fails temporarily, the trace is read
+   * from `traces.json` alone, and the error of the request is thrown only if no spans can
+   * be read from there.
    */
   async getTrace(traceId: string): Promise<Trace> {
     const traceInfo = await this.getTraceInfo(traceId);
@@ -261,6 +262,12 @@ export class MlflowClient {
     }
     if (artifactSpans.length === 0) {
       throw serverTrace.error;
+    }
+    if (serverTrace.temporaryFailure) {
+      console.warn(
+        `Failed to get the spans of trace ${traceId} from the tracking server, so they were read from the trace artifact:`,
+        serverTrace.error,
+      );
     }
     return new Trace(traceInfo, new TraceData(artifactSpans));
   }
@@ -302,54 +309,88 @@ export class MlflowClient {
    * Get a trace and its spans from the tracking server.
    * Endpoint: GET /api/3.0/mlflow/traces/get
    *
-   * When the server has the trace but reports that its spans are not fully logged yet, the
-   * error for that is returned and not thrown, so that the caller can read the trace from
-   * `traces.json`. Every other failure is thrown, such as a request that the server does
-   * not authorize.
+   * When the server has the trace but reports that its spans are not fully logged yet, or
+   * the request fails temporarily, the error for that is returned and not thrown, so that
+   * the caller can read the trace from `traces.json`. Every other failure is thrown, such
+   * as a request that the server does not authorize or a trace that it does not have.
    */
-  private async getTraceFromTrackingServer(traceId: string): Promise<Trace | IncompleteTrace> {
+  private async getTraceFromTrackingServer(traceId: string): Promise<Trace | UnreturnedTrace> {
+    let response: GetTraceV3.Response;
     try {
       const url = GetTraceV3.getEndpoint(this.hostUrl, traceId);
-      const response = await makeRequest<GetTraceV3.Response>('GET', url, this.headersProvider);
-      if (!response.trace?.trace_info) {
-        throw new Error('Invalid response format: missing trace_info');
-      }
-      return traceFromProtoJson(response.trace);
+      response = await makeRequest<GetTraceV3.Response>('GET', url, this.headersProvider);
     } catch (error) {
+      if (isGetTraceUnsupportedError(error)) {
+        return this.getTraceFromBatch(traceId);
+      }
       if (isTraceIncompleteError(error)) {
-        return { error };
+        return { error, temporaryFailure: false };
       }
-      if (!isGetTraceUnsupportedError(error)) {
-        throw error;
+      if (isTemporaryFailure(error)) {
+        return { error, temporaryFailure: true };
       }
+      throw error;
     }
+    if (!response.trace?.trace_info) {
+      throw new Error('Invalid response format: missing trace_info');
+    }
+    return traceFromProtoJson(response.trace);
+  }
 
+  /**
+   * Get a trace and its spans from a tracking server that predates the get endpoint.
+   * Endpoint: GET /api/3.0/mlflow/traces/batchGet
+   */
+  private async getTraceFromBatch(traceId: string): Promise<Trace | UnreturnedTrace> {
+    const { traces, failures } = await this.batchGetTraces([traceId]);
+    if (traces.length > 0) {
+      return traces[0];
+    }
+    if (failures.length > 0) {
+      return { error: failures[0].error, temporaryFailure: true };
+    }
     // The caller has just read the trace info, so a trace that is missing from the answer is
     // one whose spans are not fully logged yet.
-    const [trace] = await this.batchGetTraces([traceId]);
-    return trace ?? { error: new Error(`Trace with ID ${traceId} is not found.`) };
+    return { error: new Error(`Trace with ID ${traceId} is not found.`), temporaryFailure: false };
   }
 
   /**
    * Get complete traces with their spans from the tracking server. Traces that do not exist
    * or whose spans are not fully logged yet are missing from the result.
    * Endpoint: GET /api/3.0/mlflow/traces/batchGet
+   *
+   * The traces are requested in batches. A batch whose request fails temporarily does not
+   * fail the other batches: its error is returned in `failures`, and its traces are missing
+   * from the result. Every other failure is thrown, such as a request that the server does
+   * not authorize.
    */
-  private async batchGetTraces(traceIds: string[]): Promise<Trace[]> {
+  private async batchGetTraces(
+    traceIds: string[],
+  ): Promise<{ traces: Trace[]; failures: BatchFailure[] }> {
     const batches: string[][] = [];
     for (let i = 0; i < traceIds.length; i += BATCH_GET_TRACES_MAX_BATCH_SIZE) {
       batches.push(traceIds.slice(i, i + BATCH_GET_TRACES_MAX_BATCH_SIZE));
     }
+    const failures: BatchFailure[] = [];
     const responses = await Promise.all(
-      batches.map((batch) =>
-        makeRequest<BatchGetTracesV3.Response>(
-          'GET',
-          BatchGetTracesV3.getEndpoint(this.hostUrl, batch),
-          this.headersProvider,
-        ),
-      ),
+      batches.map(async (batch): Promise<BatchGetTracesV3.Response> => {
+        try {
+          return await makeRequest<BatchGetTracesV3.Response>(
+            'GET',
+            BatchGetTracesV3.getEndpoint(this.hostUrl, batch),
+            this.headersProvider,
+          );
+        } catch (error) {
+          if (!isTemporaryFailure(error)) {
+            throw error;
+          }
+          failures.push({ traceIds: batch, error });
+          return {};
+        }
+      }),
     );
-    return responses.flatMap((response) => (response.traces ?? []).map(traceFromProtoJson));
+    const traces = responses.flatMap((response) => (response.traces ?? []).map(traceFromProtoJson));
+    return { traces, failures };
   }
 
   /**
@@ -376,10 +417,12 @@ export class MlflowClient {
    * the tracking server in batches for traces whose spans it stores, and from
    * the `traces.json` artifact otherwise. As in {@link getTrace}, spans that a
    * trace stored by the tracking server has in `traces.json` are added, and a
-   * trace whose spans are not fully logged to the tracking server yet is read
-   * from `traces.json` alone, so there is one artifact download per trace in
-   * both cases. Traces whose span data cannot be read from either place are
-   * skipped, matching the Python SDK's behavior. Pass
+   * trace is read from `traces.json` alone when its spans are not fully logged
+   * to the tracking server yet or the request for them fails temporarily, so
+   * there is one artifact download per trace in both cases. Traces whose span
+   * data cannot be read from either place are skipped, matching the Python
+   * SDK's behavior. A request that the tracking server does not authorize
+   * fails the search. Pass
    * `includeSpans: false` to return trace metadata only, with empty span data.
    *
    * Locations are passed through to the tracking server, which validates
@@ -452,7 +495,7 @@ export class MlflowClient {
       }
     }
 
-    const [serverTraces, serverTraceArtifactSpans, artifactTraces] = await Promise.all([
+    const [serverResult, serverTraceArtifactSpans, artifactTraces] = await Promise.all([
       this.batchGetTraces(serverTraceInfos.map((traceInfo) => traceInfo.traceId)),
       Promise.all(serverTraceInfos.map((traceInfo) => this.downloadArtifactSpans(traceInfo))),
       Promise.all(
@@ -460,7 +503,9 @@ export class MlflowClient {
       ),
     ]);
 
-    const serverTracesById = new Map(serverTraces.map((trace) => [trace.info.traceId, trace]));
+    const serverTracesById = new Map(
+      serverResult.traces.map((trace) => [trace.info.traceId, trace]),
+    );
     const tracesById = new Map<string, Trace>();
     serverTraceInfos.forEach((traceInfo, i) => {
       const serverTrace = serverTracesById.get(traceInfo.traceId);
@@ -468,11 +513,21 @@ export class MlflowClient {
       if (serverTrace) {
         tracesById.set(traceInfo.traceId, withArtifactSpans(serverTrace, artifactSpans));
       } else if (artifactSpans.length > 0) {
-        // The search has just returned the trace, so the server left it out because its
-        // spans are not fully logged yet. The trace is then read from `traces.json` alone.
+        // The search has just returned the trace, so the server did not return it because
+        // its spans are not fully logged yet, or because the request for its batch failed
+        // temporarily. The trace is then read from `traces.json` alone.
         tracesById.set(traceInfo.traceId, new Trace(traceInfo, new TraceData(artifactSpans)));
       }
     });
+    for (const { traceIds, error } of serverResult.failures) {
+      const leftOut = traceIds.filter((traceId) => !tracesById.has(traceId)).length;
+      console.warn(
+        `Failed to get the spans of ${traceIds.length} traces from the tracking server. ` +
+          `${traceIds.length - leftOut} of them were read from the trace artifact, and ` +
+          `${leftOut} were left out of the search result:`,
+        error,
+      );
+    }
     for (const trace of artifactTraces) {
       if (trace) {
         tracesById.set(trace.info.traceId, trace);
@@ -675,12 +730,39 @@ function withArtifactSpans(trace: Trace, artifactSpans: ISpan[]): Trace {
 }
 
 /**
- * The answer of the tracking server for a trace that it has but does not return, because it
- * stores fewer spans than the trace metadata announces. `error` is what the caller reports
- * when the trace cannot be read from `traces.json` either.
+ * The outcome of a request for the spans of a trace that the tracking server did not answer
+ * with the trace, for a reason that leaves `traces.json` as a place to read the trace from:
+ * the server stores fewer spans than the trace metadata announces, or the request failed
+ * temporarily. `error` is what the caller reports when the trace cannot be read from
+ * `traces.json` either.
  */
-interface IncompleteTrace {
+interface UnreturnedTrace {
   error: Error;
+  temporaryFailure: boolean;
+}
+
+/** A batch of a batchGet request that failed temporarily. */
+interface BatchFailure {
+  traceIds: string[];
+  error: Error;
+}
+
+/**
+ * Whether a request that `makeRequest` sent to the tracking server failed for a reason that
+ * says nothing about the trace, so that the same request can succeed later: the server
+ * answered with the status of a failing or overloaded server (5xx, 429 or 408), or the
+ * request ended without an answer that could be read, such as a connection failure or a
+ * timeout. `makeRequest` throws an `MlflowHttpError` for every answer with an error status,
+ * so any other error of it is of the second kind.
+ *
+ * Every other answer is a decision of the server about the request, such as 401, 403 or 404,
+ * and is not a temporary failure.
+ */
+function isTemporaryFailure(error: unknown): error is Error {
+  if (error instanceof MlflowHttpError) {
+    return error.status >= 500 || error.status === 429 || error.status === 408;
+  }
+  return error instanceof Error;
 }
 
 /**

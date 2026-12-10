@@ -97,6 +97,19 @@ describe('MlflowClient', () => {
   };
 
   /**
+   * Export a trace as the SDK does on this server: its span is in the tracking store and in
+   * `traces.json`.
+   */
+  const exportTrace = async (): Promise<string> => {
+    mlflow.init({ trackingUri: TEST_TRACKING_URI, experimentId });
+    const span = mlflow.startSpan({ name: 'exported-span' });
+    span.setInputs({ question: 'What is MLflow?' });
+    span.end();
+    await mlflow.flushTraces();
+    return span.traceId;
+  };
+
+  /**
    * Create a trace whose spans are stored in `traces.json` only, so that it has no spans
    * location tag.
    */
@@ -339,6 +352,32 @@ describe('MlflowClient', () => {
         expect(getTraceResponse.status).toBe(404);
       } finally {
         fetchSpy.mockRestore();
+      }
+    });
+
+    it('should read a trace from the artifact when the request to the tracking server fails temporarily', async () => {
+      const traceId = await exportTrace();
+      const fetchSpy = interceptFetch({
+        '/mlflow/traces/get?': () => new Response('Service unavailable', { status: 503 }),
+      });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+
+      try {
+        const trace = await client.getTrace(traceId);
+
+        expect(trace.info.traceId).toBe(traceId);
+        expect(trace.info.tags[TraceTagKey.SPANS_LOCATION]).toBe(SpansLocation.TRACKING_STORE);
+        expect(trace.data.spans.map((span) => span.name)).toEqual(['exported-span']);
+        expect(trace.data.spans[0].inputs).toEqual({ question: 'What is MLflow?' });
+        expect(warnSpy.mock.calls).toEqual([
+          [
+            `Failed to get the spans of trace ${traceId} from the tracking server, so they were read from the trace artifact:`,
+            expect.objectContaining({ status: 503 }),
+          ],
+        ]);
+      } finally {
+        fetchSpy.mockRestore();
+        warnSpy.mockRestore();
       }
     });
 
@@ -696,6 +735,77 @@ describe('MlflowClient', () => {
       }
     });
 
+    /**
+     * Answer the batchGet request for a single trace with `status`, and send the other
+     * requests to the tracking server. With eleven tracking-store traces, that is the second
+     * of the two batches.
+     */
+    const failBatchOfOne = (status: number) => {
+      const realFetch = global.fetch;
+      return jest.spyOn(global, 'fetch').mockImplementation((input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const isBatchOfOne =
+          url.includes('/mlflow/traces/batchGet?') &&
+          new URL(url).searchParams.getAll('trace_ids').length === 1;
+        return isBatchOfOne
+          ? Promise.resolve(new Response('Service unavailable', { status }))
+          : realFetch(input, init);
+      });
+    };
+
+    it('should keep the other traces when the request for one batch fails temporarily', async () => {
+      const artifactOnlyTraceId = await createArtifactOnlyTrace();
+      for (let i = 0; i < 11; i++) {
+        await exportTrace();
+      }
+      const { traces: found } = await client.searchTraces({
+        locations: [experimentLocation()],
+        includeSpans: false,
+      });
+      const fetchSpy = failBatchOfOne(503);
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+
+      try {
+        const result = await client.searchTraces({
+          locations: [experimentLocation()],
+        });
+
+        expect(found).toHaveLength(12);
+        expect(result.traces.map((trace) => trace.info.traceId)).toEqual(
+          found.map((trace) => trace.info.traceId),
+        );
+        expect(result.traces.map((trace) => trace.data.spans.map((span) => span.name))).toEqual(
+          found.map((trace) => [
+            trace.info.traceId === artifactOnlyTraceId ? 'artifact-span' : 'exported-span',
+          ]),
+        );
+        expect(warnSpy.mock.calls).toEqual([
+          [
+            'Failed to get the spans of 1 traces from the tracking server. 1 of them were read from the trace artifact, and 0 were left out of the search result:',
+            expect.objectContaining({ status: 503 }),
+          ],
+        ]);
+      } finally {
+        fetchSpy.mockRestore();
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('should fail when the tracking server does not authorize the request for one batch', async () => {
+      for (let i = 0; i < 11; i++) {
+        await exportTrace();
+      }
+      const fetchSpy = failBatchOfOne(403);
+
+      try {
+        await expect(
+          client.searchTraces({ locations: [experimentLocation()] }),
+        ).rejects.toMatchObject({ status: 403 });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
     it('should return metadata-only traces with empty span data when includeSpans is false', async () => {
       const traceId = randomUUID();
       await client.createTrace(
@@ -971,9 +1081,10 @@ describe('MlflowClient with an s3:// artifact location', () => {
       [batchGetUrl]: json({ traces: [storedTrace] }),
       [`${tracesUrl}/search`]: json({ traces: [traceInfo] }),
     };
+    // A response function that throws stands for a request that gets no answer.
     jest
       .spyOn(global, 'fetch')
-      .mockImplementation((input) => Promise.resolve(responses[String(input)]()));
+      .mockImplementation((input) => new Promise((resolve) => resolve(responses[String(input)]())));
   });
 
   afterEach(() => {
@@ -1024,6 +1135,7 @@ describe('MlflowClient with an s3:// artifact location', () => {
     responses[getTraceUrl] = traceNotFullyExported;
     responses[batchGetUrl] = json({});
     jest.spyOn(S3ArtifactStore.prototype, 'getText').mockResolvedValue(tracesJson);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
 
     const trace = await client.getTrace(traceId);
     const { traces } = await client.searchTraces({ locations: [location] });
@@ -1039,6 +1151,8 @@ describe('MlflowClient with an s3:// artifact location', () => {
         'root-span',
       ]);
     }
+    // The answer is not a failure of the server, so there is nothing to warn about.
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('should read a trace that the batchGet fallback does not return from traces.json', async () => {
@@ -1073,6 +1187,7 @@ describe('MlflowClient with an s3:// artifact location', () => {
   });
 
   it.each([
+    ['does not authenticate', 401, 'UNAUTHENTICATED', 'Missing credentials'],
     ['does not authorize', 403, 'PERMISSION_DENIED', 'Permission denied'],
     [
       'does not find the trace for',
@@ -1080,7 +1195,7 @@ describe('MlflowClient with an s3:// artifact location', () => {
       'RESOURCE_DOES_NOT_EXIST',
       `Trace with ID ${traceId} is not found.`,
     ],
-    ['fails on', 500, 'INTERNAL_ERROR', 'The database is not reachable'],
+    ['rejects', 400, 'INVALID_PARAMETER_VALUE', 'Invalid trace ID'],
   ])(
     'should not read traces.json when the tracking server %s the request for the spans',
     async (_, status, errorCode, message) => {
@@ -1088,14 +1203,127 @@ describe('MlflowClient with an s3:// artifact location', () => {
       responses[getTraceUrl] = errorResponse;
       responses[batchGetUrl] = errorResponse;
       jest.spyOn(S3ArtifactStore.prototype, 'getText').mockResolvedValue(tracesJson);
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
 
       await expect(client.getTrace(traceId)).rejects.toMatchObject({ status, errorCode });
       await expect(client.searchTraces({ locations: [location] })).rejects.toMatchObject({
         status,
         errorCode,
       });
+      expect(warnSpy).not.toHaveBeenCalled();
     },
   );
+
+  // Failures that say nothing about the trace: the same request can succeed later.
+  const temporaryFailures: Array<[string, () => Response, string]> = [
+    [
+      'answers the request for the spans with 503',
+      json({ error_code: 'TEMPORARILY_UNAVAILABLE', message: 'Service unavailable' }, 503),
+      'HTTP 503',
+    ],
+    [
+      'answers the request for the spans with 500',
+      json({ error_code: 'INTERNAL_ERROR', message: 'The database is not reachable' }, 500),
+      'HTTP 500',
+    ],
+    [
+      'answers the request for the spans with 429',
+      json({ error_code: 'RESOURCE_EXHAUSTED', message: 'Too many requests' }, 429),
+      'HTTP 429',
+    ],
+    [
+      'answers the request for the spans with 408',
+      json({ error_code: 'DEADLINE_EXCEEDED', message: 'Request timeout' }, 408),
+      'HTTP 408',
+    ],
+    [
+      'does not answer the request for the spans',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      'API request failed: fetch failed',
+    ],
+  ];
+
+  it.each(temporaryFailures)(
+    'should read a trace from traces.json when the tracking server %s',
+    async (_, failure, errorMessage) => {
+      responses[getTraceUrl] = failure;
+      responses[batchGetUrl] = failure;
+      jest.spyOn(S3ArtifactStore.prototype, 'getText').mockResolvedValue(tracesJson);
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+
+      const trace = await client.getTrace(traceId);
+      const { traces } = await client.searchTraces({ locations: [location] });
+
+      expect(traces).toHaveLength(1);
+      for (const found of [trace, traces[0]]) {
+        expect(found.info.traceId).toBe(traceId);
+        expect(found.data.spans.map((span) => span.name)).toEqual([
+          'third-child-span',
+          'copy-of-child-span',
+          'second-child-span',
+          'root-span',
+        ]);
+      }
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          `Failed to get the spans of trace ${traceId} from the tracking server, so they were read from the trace artifact:`,
+          expect.objectContaining({ message: expect.stringContaining(errorMessage) }),
+        ],
+        [
+          'Failed to get the spans of 1 traces from the tracking server. 1 of them were read from the trace artifact, and 0 were left out of the search result:',
+          expect.objectContaining({ message: expect.stringContaining(errorMessage) }),
+        ],
+      ]);
+    },
+  );
+
+  it.each(temporaryFailures)(
+    'should not return a trace when the tracking server %s and traces.json cannot be read',
+    async (_, failure, errorMessage) => {
+      responses[getTraceUrl] = failure;
+      responses[batchGetUrl] = failure;
+      jest
+        .spyOn(S3ArtifactStore.prototype, 'getText')
+        .mockRejectedValue(new Error('Could not load credentials from any providers'));
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+
+      await expect(client.getTrace(traceId)).rejects.toThrow(errorMessage);
+      const { traces } = await client.searchTraces({ locations: [location] });
+
+      expect(traces).toEqual([]);
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          'Failed to get the spans of 1 traces from the tracking server. 0 of them were read from the trace artifact, and 1 were left out of the search result:',
+          expect.objectContaining({ message: expect.stringContaining(errorMessage) }),
+        ],
+      ]);
+    },
+  );
+
+  it('should read a trace from traces.json when the batchGet fallback fails temporarily', async () => {
+    responses[getTraceUrl] = getTraceNotSupported;
+    responses[batchGetUrl] = temporaryFailures[0][1];
+    const getTextSpy = jest
+      .spyOn(S3ArtifactStore.prototype, 'getText')
+      .mockResolvedValue(tracesJson);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+
+    const trace = await client.getTrace(traceId);
+
+    expect(trace.data.spans.map((span) => span.name)).toEqual([
+      'third-child-span',
+      'copy-of-child-span',
+      'second-child-span',
+      'root-span',
+    ]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    // Without a readable traces.json, the error is the one of the failed request.
+    getTextSpy.mockRejectedValue(new Error('Could not load credentials from any providers'));
+    await expect(client.getTrace(traceId)).rejects.toMatchObject({ status: 503 });
+  });
 });
 
 describe('MlflowClient with a Databricks tracking URI', () => {
