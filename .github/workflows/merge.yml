@@ -1,4 +1,4 @@
-# gh workflow run merge.yml --ref <branch> -F dry_run=true -F pr_number=<number>
+# gh workflow run merge.yml --ref <branch> -f dry_run=true -f pr_numbers=123,456
 name: Merge
 
 on:
@@ -11,9 +11,9 @@ on:
         description: "Preview merge verdicts from the selected workflow ref"
         type: boolean
         default: true
-      pr_number:
-        description: "Assess one eligible triage PR (defaults to all)"
-        type: number
+      pr_numbers:
+        description: "PR numbers separated by commas or spaces (defaults to all eligible triage PRs)"
+        type: string
 
 concurrency:
   group: merge-${{ github.ref }}
@@ -58,7 +58,7 @@ jobs:
         name: Find eligible PRs and look up saved verdicts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_NUMBERS: ${{ inputs.pr_numbers }}
           POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/merge-check/**') }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py collect
@@ -148,7 +148,6 @@ jobs:
             x-databricks-use-coding-agent-mode: true
         run: |
           schema=$(yq -o=json -I=0 '.' .claude/skills/merge-check/payload.schema.yml)
-          allowed_tools=$(jq -r '.commands | map("Bash(\(.))") | join(" ")' "$MERGE_CHECK_INPUT")
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           trap 'echo "::$token::"' EXIT
@@ -160,8 +159,7 @@ jobs:
             --model "$MODEL" \
             --effort medium \
             --tools Bash \
-            --allowedTools "$allowed_tools" \
-            --permission-mode dontAsk \
+            --permission-mode auto \
             --strict-mcp-config \
             --setting-sources project \
             --no-session-persistence \

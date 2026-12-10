@@ -72,11 +72,18 @@ def output(name: str, value: bool | list[Candidate]) -> None:
         print(f"{name}={json.dumps(value, separators=(',', ':'))}", file=f)
 
 
-def pulls() -> list[PullRequest]:
+def pulls(selection: str) -> list[PullRequest]:
     base = os.environ["BASE_BRANCH"]
     fields = ",".join(FIELDS)
-    if number := int(os.environ.get("PR_NUMBER") or "0"):
-        return [json.loads(gh("pr", "view", str(number), "--repo", REPO, "--json", fields))]
+    selection = selection.strip() or "0"
+    if selection != "0":
+        numbers = re.split(r"[\s,]+", selection)
+        if not all(re.fullmatch(r"[1-9][0-9]*", number) for number in numbers):
+            raise ValueError("Expected positive PR numbers separated by commas or spaces")
+        return [
+            json.loads(gh("pr", "view", number, "--repo", REPO, "--json", fields))
+            for number in dict.fromkeys(numbers)
+        ]
     prs: list[PullRequest] = json.loads(
         gh(
             "pr",
@@ -172,7 +179,7 @@ def from_merge_workflow(run_id: int) -> bool:
 def collect() -> None:
     candidates: list[Candidate] = []
     uncached: list[Candidate] = []
-    for pr in pulls():
+    for pr in pulls(os.environ.get("PR_NUMBERS", "")):
         if not (result := candidate(pr)):
             continue
         entry, _ = result
@@ -195,7 +202,7 @@ def collect() -> None:
 
 
 def current_candidate() -> tuple[PullRequest, list[str]] | None:
-    (pr,) = pulls()
+    (pr,) = pulls(os.environ["PR_NUMBER"])
     result = candidate(pr)
     if result and result[0]["name"] == os.environ["ARTIFACT"]:
         return pr, result[1]
