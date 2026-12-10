@@ -331,6 +331,12 @@ docstring-code-format = true
 preview = true
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 select = [
+  "ASYNC110", # async-busy-wait
+  "ASYNC210", # blocking-http-call-in-async-function
+  "ASYNC220", # create-subprocess-in-async-function
+  "ASYNC221", # run-process-in-async-function
+  "ASYNC222", # wait-for-process-in-async-function
+  "ASYNC251", # blocking-sleep-in-async-function
   "B006",    # multiple-argument-default
   "B012",    # jump-statement-in-finally
   "B015",    # useless-comparison
@@ -483,7 +489,11 @@ example-rules = [
 [tool.clint.per-file-ignores]
 # These rules guard against crashes on Databricks Serverless, which only runs `mlflow/`
 # production code (never tests), so they're scoped to `mlflow/`.
-"^(?!mlflow/).*$" = ["forbidden-set-active-model-usage", "unsafe-version-parse"]
+"^(?!mlflow/).*$" = [
+  "forbidden-set-active-model-usage",
+  "redundant-lazy-import",
+  "unsafe-version-parse",
+]
 "^(?!mlflow/|tests/).*$" = ["unnamed-thread", "unnamed-thread-pool"]
 # Multi-assign has better readability in this example.
 "docs/docs/classic-ml/getting-started/deep-learning.mdx" = ["multi-assign"]

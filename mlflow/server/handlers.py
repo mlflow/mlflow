@@ -6423,7 +6423,6 @@ def _sync_issue_detection_schedule_state_handler():
         reanchor_timing,
         write_detection_schedule_state,
     )
-    from mlflow.utils.time import get_current_time_millis
 
     _validate_content_type(request, ["application/json"])
     request_json = _get_validated_flask_request_json(
@@ -8531,7 +8530,6 @@ def _list_supported_models():
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
 def _get_provider_config():
-    from mlflow.utils.providers import has_env_credentials
 
     try:
         provider = request.args.get("provider")
@@ -9430,7 +9428,6 @@ def _create_prompt_optimization_job():
 
 
 def _build_prompt_optimization_job_from_entity(job_entity):
-    from mlflow.entities._job_status import JobStatus as EntityJobStatus
     from mlflow.genai.optimize.job import OptimizerType
 
     optimization_job = PromptOptimizationJobProto()

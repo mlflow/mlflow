@@ -3126,7 +3126,6 @@ def _allow_authenticated():
 def validate_is_job_owner():
     # Jobs have no experiment scope, so ownership is the boundary: the recorded
     # creator must match the caller. Missing creator or missing job -> denied.
-    from mlflow.server.jobs import get_job
 
     job_id = _get_request_param("job_id")
     try:
@@ -9298,7 +9297,6 @@ def _mcp_path_targets_an_access_endpoint(parts: list[str]) -> bool:
 def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     if not filter_string:
         return False
-    from mlflow.utils.search_utils import SearchMCPAccessEndpointUtils
 
     try:
         parsed = SearchMCPAccessEndpointUtils.parse_search_filter(filter_string)
@@ -9655,7 +9653,6 @@ def _get_job_route_validator(
     async def validator(username: str, request: StarletteRequest) -> bool:
         if job_id is None:
             return is_search
-        from mlflow.server.jobs import get_job
 
         try:
             creator = get_job(job_id).creator

@@ -1,0 +1,50 @@
+from pathlib import Path
+
+from clint.config import Config
+from clint.index import SymbolIndex
+from clint.linter import Position, Range, lint_file
+from clint.rules import RedundantLazyImport
+
+
+def test_redundant_lazy_import(index: SymbolIndex) -> None:
+    code = """
+import numpy
+from mlflow.utils.time import get_current_time_millis
+
+def f():
+    # Bad - already imported at top level
+    import numpy
+    from mlflow.utils.time import get_current_time_millis
+
+    # Good - different symbol or alias
+    import numpy as np
+    from mlflow.utils.time import conv_longdate_to_str
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert len(results) == 2
+    assert all(isinstance(r.rule, RedundantLazyImport) for r in results)
+    assert results[0].range == Range(Position(6, 4))
+    assert results[1].range == Range(Position(7, 4))
+
+
+def test_redundant_lazy_import_ignores_conditional_top_level(index: SymbolIndex) -> None:
+    code = """
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mlflow.tracking.client import MlflowClient
+
+try:
+    import optional_pkg
+except ImportError:
+    optional_pkg = None
+
+def f():
+    # Good - top-level imports were conditional
+    from mlflow.tracking.client import MlflowClient
+    import optional_pkg
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert results == []

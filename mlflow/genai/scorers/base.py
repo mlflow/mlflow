@@ -647,7 +647,6 @@ class Scorer(BaseModel):
 
     def _extract_source_code_info(self) -> dict[str, str | None]:
         """Extract source code information for the original decorated function."""
-        from mlflow.genai.scorers.scorer_utils import extract_function_body
 
         result = {"call_source": None, "call_signature": None, "original_func_name": None}
 
