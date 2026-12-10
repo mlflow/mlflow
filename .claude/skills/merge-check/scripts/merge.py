@@ -231,7 +231,7 @@ def prepare() -> None:
         "diff": diff,
         "commands": commands,
     }
-    (Path(os.environ["RUNNER_TEMP"]) / "input.json").write_text(json.dumps(data))
+    Path("input.json").write_text(json.dumps(data))
     output("ready", True)
 
 
