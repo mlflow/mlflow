@@ -1,0 +1,300 @@
+name: Maintain verification map
+
+# Weekly maintenance pass for .claude/skills/feature-verify/. Audits every feature file against
+# master source, drives every feature live, and opens at most one PR of proven doc, map, or
+# harness corrections.
+on:
+  schedule:
+    # Mondays at 02:00 UTC (off the top of peak weekday hours).
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "AI Gateway Claude model"
+        required: false
+        type: choice
+        default: databricks-claude-opus-5-5
+        options:
+          - databricks-claude-opus-5-5
+          - databricks-claude-sonnet-5-5
+          - databricks-claude-haiku-5-5
+      effort:
+        description: "Reasoning effort"
+        required: false
+        type: choice
+        default: medium
+        options: [low, medium, high, xhigh, max]
+      dry_run:
+        description: "Run the pass without opening a pull request"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+cache-mode: none
+
+jobs:
+  maintain:
+    # Set MAINTAIN_VERIFICATION_DISABLED=true in repository variables to pause scheduled runs.
+    if: github.repository == 'mlflow/mlflow' && vars.MAINTAIN_VERIFICATION_DISABLED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      MAINTAIN_TMP_DIR: /tmp/maintain-verification
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+      outcome: ${{ steps.collect.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-node
+      - name: Install agent tools
+        run: |
+          .claude/scripts/install-claude.sh
+          .claude/scripts/install-agent-browser.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - id: gateway
+        uses: ./.github/actions/setup-gateway
+        with:
+          task: maintain-verification
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Start gateway proxy
+        id: gateway-proxy
+        env:
+          GATEWAY_BURST_SIZE: "30"
+          GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
+          GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+        run: |
+          placeholder_token=$(openssl rand -hex 32)
+          echo "::add-mask::$placeholder_token"
+          printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
+          printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
+            GATEWAY_URL="$GATEWAY_URL" node .claude/sandbox/gateway-proxy.mjs \
+            > "$RUNNER_TEMP/maintain-gateway-proxy.log" 2>&1 &
+          proxy_pid=$!
+          unset GATEWAY_TOKEN placeholder_token
+          echo "$proxy_pid" > "$RUNNER_TEMP/maintain-gateway-proxy.pid"
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$proxy_pid" 2>/dev/null; then
+              break
+            fi
+            if curl --noproxy '*' -fsS http://127.0.0.1:8080/healthz > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/maintain-gateway-proxy.log"
+          echo '::error::Gateway proxy did not become ready.'
+          exit 1
+      - name: Run maintain-verification pass
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
+          ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
+          MODEL: ${{ inputs.model || 'databricks-claude-opus-5-5' }}
+          EFFORT: ${{ inputs.effort || 'medium' }}
+          AGENT_BROWSER_ARGS: --no-sandbox
+          AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.MAINTAIN_TMP_DIR }}/out/media
+        run: |
+          mkdir -p "$MAINTAIN_TMP_DIR/out/media" "$MAINTAIN_TMP_DIR/work"
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          timeout --kill-after=10s 60m setsid bash -o pipefail -c '
+            echo "$$" > "$RUNNER_TEMP/maintain-agent.pgid"
+            claude \
+              --model "$MODEL" \
+              --effort "$EFFORT" \
+              --max-budget-usd 8 \
+              --permission-mode auto \
+              --disallowed-tools "WebSearch,WebFetch" \
+              --print \
+              --verbose \
+              --output-format stream-json \
+              "/maintain-verification $MAINTAIN_TMP_DIR" \
+              | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl"
+          ' || { echo "::$token::"; exit 1; }
+          echo "::$token::"
+      - name: Stop agent processes
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/maintain-agent.pgid" ]; then
+            pgid=$(cat "$RUNNER_TEMP/maintain-agent.pgid")
+            if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
+              kill -KILL -- "-$pgid" 2>/dev/null || true
+            fi
+          fi
+      - name: Stop gateway proxy
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/maintain-gateway-proxy.log" ]; then
+            cat "$RUNNER_TEMP/maintain-gateway-proxy.log"
+          fi
+          if [ -f "$RUNNER_TEMP/maintain-gateway-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/maintain-gateway-proxy.pid")" 2>/dev/null || true
+          fi
+      - name: Upload agent stream
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maintain-verification-stream-${{ github.run_id }}
+          path: ${{ runner.temp }}/stream.jsonl
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+      - name: Validate scope and collect patch
+        id: collect
+        run: |
+          outcome=$(tr -d '[:space:]' < "$MAINTAIN_TMP_DIR/out/outcome.txt" 2>/dev/null || echo "unknown")
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+          if [ -s "$MAINTAIN_TMP_DIR/out/summary.md" ]; then
+            cat "$MAINTAIN_TMP_DIR/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Maintenance outcome: `%s`\n' "$outcome" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # Reject local commits and enforce edit scope strictly: only
+          # .claude/skills/feature-verify/ may change.
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::error::Agent moved HEAD away from $GITHUB_SHA."
+            exit 1
+          fi
+          git reset -q HEAD --
+          disallowed=$(
+            {
+              git -c core.quotepath=false diff --name-only --no-renames HEAD
+              git -c core.quotepath=false ls-files --others --exclude-standard
+            } | grep -vE '^\.claude/skills/feature-verify/' || true
+          )
+          if [ -n "$disallowed" ]; then
+            echo "::error::Edits outside .claude/skills/feature-verify/ are not allowed:"
+            printf '%s\n' "$disallowed"
+            exit 1
+          fi
+
+          git add -N -- .claude/skills/feature-verify/
+          if git diff --quiet -- .claude/skills/feature-verify/; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$outcome" != "changed" ]; then
+            echo "::error::Working tree has changes under .claude/skills/feature-verify/ but outcome is '$outcome'."
+            exit 1
+          fi
+
+          uv run .claude/skills/feature-verify/scripts/feature_map.py validate
+          uv run --with pyyaml --with jsonschema --with pytest pytest .claude/skills/tests/
+
+          git diff --binary -- .claude/skills/feature-verify/ > "$MAINTAIN_TMP_DIR/out/maintain.patch"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Upload maintenance output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maintain-verification-out-${{ github.run_id }}
+          path: ${{ env.MAINTAIN_TMP_DIR }}/out/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
+  open-pr:
+    needs: maintain
+    if: >-
+      needs.maintain.outputs.changed == 'true' &&
+      (github.event_name == 'schedule' || inputs.dry_run == false)
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: mlflow
+          repositories: mlflow
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Check for existing maintenance PR
+        id: existing
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          existing_pr=$(gh pr list --repo "$REPO" --author '@me' \
+            --search 'in:title "Maintain feature verification map"' \
+            --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing_pr" ]; then
+            echo "Open maintenance PR #$existing_pr already exists — skipping this run."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: true
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          name: maintain-verification-out-${{ github.run_id }}
+          path: ${{ runner.temp }}/maintain-out
+      - name: Apply patch and open pull request
+        if: steps.existing.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git apply --check "$RUNNER_TEMP/maintain-out/maintain.patch"
+          git apply "$RUNNER_TEMP/maintain-out/maintain.patch"
+
+          disallowed=$(
+            {
+              git -c core.quotepath=false diff --name-only --no-renames HEAD
+              git -c core.quotepath=false ls-files --others --exclude-standard
+            } | grep -vE '^\.claude/skills/feature-verify/' || true
+          )
+          if [ -n "$disallowed" ]; then
+            echo "::error::Patch touches paths outside .claude/skills/feature-verify/:"
+            printf '%s\n' "$disallowed"
+            exit 1
+          fi
+
+          git config user.name 'mlflow-app[bot]'
+          git config user.email 'mlflow-app[bot]@users.noreply.github.com'
+          branch="auto/maintain-verification-${GITHUB_RUN_ID}"
+          git checkout -b "$branch"
+          git add -- .claude/skills/feature-verify/
+          git commit -s -m "Maintain feature verification map"
+          git push -u origin "$branch"
+
+          body_file="$RUNNER_TEMP/maintain-out/summary.md"
+          if [ ! -s "$body_file" ]; then
+            printf 'Automated weekly maintenance pass for `.claude/skills/feature-verify/`.\n' > "$body_file"
+          fi
+          gh pr create --repo "$REPO" \
+            --base master \
+            --title "Maintain feature verification map" \
+            --body-file "$body_file"
