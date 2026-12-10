@@ -156,12 +156,13 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           trap 'echo "::$token::"' EXIT
-          claude \
+          timeout --kill-after=10s 10m claude \
             --print \
             --verbose \
             --output-format stream-json \
             --model "$MODEL" \
             --effort medium \
+            --max-budget-usd 1 \
             --tools Bash,Read,Write \
             --permission-mode auto \
             --strict-mcp-config \
