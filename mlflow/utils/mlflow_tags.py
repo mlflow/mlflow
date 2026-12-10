@@ -78,6 +78,10 @@ MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER = "mlflow.issueDetection.scheduleTr
 # editing the schedule and the server stamping an occurrence never overwrite each other.
 MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE = "mlflow.issueDetection.scheduleState"
 
+# The user a schedule's runs call its AI Gateway endpoint as. Written only by an auth-enabled
+# server, when the schedule is saved, and refused when a client tries to write it.
+MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER = "mlflow.issueDetection.scheduleOwner"
+
 # Watermark of the traces scheduled issue detection has covered. Manual runs never touch it.
 MLFLOW_ISSUE_DETECTION_CHECKPOINT = "mlflow.issueDetection.checkpoint"
 

@@ -62,7 +62,10 @@ from mlflow.store.tracking.dbmodels.models import SqlSkill
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore as TrackingSqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.utils import workspace_context
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+)
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.helper_functions import random_str
@@ -282,6 +285,7 @@ class _TrackingStore:
         self._trace_experiments = trace_experiments
         self._experiment_names = experiment_names or {}
         self._logged_model_experiments = logged_model_experiments or {}
+        self._experiment_tags: dict[str, dict[str, str]] = {}
         self._gateway_secret_workspaces = gateway_secret_workspaces or {}
         self._gateway_endpoint_workspaces = gateway_endpoint_workspaces or {}
         self._gateway_model_def_workspaces = gateway_model_def_workspaces or {}
@@ -295,7 +299,10 @@ class _TrackingStore:
             raise MlflowException(
                 f"Experiment {experiment_id!r} not found", RESOURCE_DOES_NOT_EXIST
             )
-        return SimpleNamespace(workspace=self._experiment_workspaces[experiment_id])
+        return SimpleNamespace(
+            workspace=self._experiment_workspaces[experiment_id],
+            tags=self._experiment_tags.get(experiment_id, {}),
+        )
 
     def get_experiment_by_name(self, experiment_name: str):
         experiment_id = self._experiment_names.get(experiment_name)
@@ -3359,40 +3366,57 @@ def test_cross_workspace_gateway_secret_access_denied(workspace_permission_setup
         assert not auth_module.validate_can_delete_gateway_secret()
 
 
+_DIRECT_MODEL = {"provider": "openai", "model": "gpt-4o"}
+
+
 @pytest.mark.parametrize(
-    ("model", "secret_grant", "allowed"),
+    ("model", "grant", "allowed"),
     [
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-1"}, None, False),
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-1"}, READ.name, False),
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-1"}, USE.name, True),
+        (_DIRECT_MODEL | {"secretId": "secret-1"}, None, False),
+        (_DIRECT_MODEL | {"secretId": "secret-1"}, ("gateway_secret", READ.name), False),
+        (_DIRECT_MODEL | {"secretId": "secret-1"}, ("gateway_secret", USE.name), True),
         # The grant is in this workspace; the secret is in another.
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-other-ws"}, USE.name, False),
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-gone"}, USE.name, False),
-        # No secret to decrypt.
-        ({"provider": "openai", "model": "gpt-4o"}, None, True),
-        ({"endpointName": "endpoint-1", "secretId": "secret-1"}, None, True),
+        (_DIRECT_MODEL | {"secretId": "secret-other-ws"}, ("gateway_secret", USE.name), False),
+        (_DIRECT_MODEL | {"secretId": "secret-gone"}, ("gateway_secret", USE.name), False),
+        # No secret to decrypt and no endpoint to call.
+        (_DIRECT_MODEL, None, True),
+        # An endpoint selection decrypts no secret, but its runs call the endpoint.
+        ({"endpointName": "endpoint-1", "secretId": "secret-1"}, None, False),
+        ({"endpointName": "endpoint-1"}, ("gateway_endpoint", READ.name), False),
+        ({"endpointName": "endpoint-1"}, ("gateway_endpoint", USE.name), True),
+        # The grant is in this workspace; the endpoint is in another.
+        ({"endpointName": "endpoint-other-ws"}, ("gateway_endpoint", USE.name), False),
+        ({"endpointName": "endpoint-gone"}, ("gateway_endpoint", USE.name), False),
     ],
     ids=[
-        "no-grant",
-        "read-only",
-        "use",
-        "other-workspace",
+        "secret-no-grant",
+        "secret-read-only",
+        "secret-use",
+        "secret-other-workspace",
         "missing-secret",
         "no-secret",
-        "endpoint",
+        "endpoint-no-grant",
+        "endpoint-read-only",
+        "endpoint-use",
+        "endpoint-other-workspace",
+        "missing-endpoint",
     ],
 )
-def test_issue_detection_schedule_tag_requires_use_on_the_secret_it_names(
-    workspace_permission_setup, monkeypatch, model, secret_grant, allowed
+def test_issue_detection_schedule_tag_requires_use_on_what_it_names(
+    workspace_permission_setup, monkeypatch, model, grant, allowed
 ):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
-    auth_module._get_tracking_store()._gateway_secret_workspaces["secret-other-ws"] = "team-b"
+    tracking_store = auth_module._get_tracking_store()
+    tracking_store._gateway_secret_workspaces["secret-other-ws"] = "team-b"
+    tracking_store._gateway_endpoint_workspaces["endpoint-other-ws"] = "team-b"
     _set_workspace_permission(store, username, USE.name)
     rows = [("experiment", "*", EDIT.name)]
-    if secret_grant and (secret_id := model.get("secretId")):
-        rows.append(("gateway_secret", secret_id, secret_grant))
+    if grant:
+        resource_type, permission = grant
+        named = model["secretId"] if resource_type == "gateway_secret" else model["endpointName"]
+        rows.append((resource_type, named, permission))
     _grant(store, username, "team-a", rows)
     tag = {
         "key": MLFLOW_ISSUE_DETECTION_SCHEDULE,
@@ -3416,6 +3440,94 @@ def test_issue_detection_schedule_tag_requires_use_on_the_secret_it_names(
         json={"experiment_id": "exp-1", "key": "notes", "value": tag["value"]},
     ):
         assert auth_module.validate_can_set_experiment_tag() is True
+
+
+@pytest.mark.parametrize(
+    "model",
+    [_DIRECT_MODEL | {"secretId": "secret-1"}, {"endpointName": "endpoint-1"}],
+    ids=["secret", "endpoint"],
+)
+@pytest.mark.parametrize(
+    ("change", "allowed"),
+    [
+        ({"paused": True}, True),
+        # Paused, but it would resume as a different schedule.
+        ({"paused": True, "cadence": "hourly"}, False),
+        ({"paused": True, "model": {"endpointName": "endpoint-2"}}, False),
+        ({"cadence": "hourly"}, False),
+        ({}, False),
+    ],
+    ids=["pause", "pause-and-retime", "pause-and-repoint", "retime", "resave"],
+)
+def test_pausing_an_issue_detection_schedule_needs_no_use_on_what_it_names(
+    workspace_permission_setup, monkeypatch, model, change, allowed
+):
+    # A paused schedule starts no runs, so somebody who can edit the experiment can stop one
+    # whose secret or endpoint they could not have chosen themselves.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "*", EDIT.name)])
+    stored = {"version": 1, "cadence": "daily", "model": model}
+    auth_module._get_tracking_store()._experiment_tags["exp-1"] = {
+        MLFLOW_ISSUE_DETECTION_SCHEDULE: json.dumps(stored)
+    }
+    tag = {"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": json.dumps(stored | change)}
+
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/set-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", **tag},
+    ):
+        assert auth_module.validate_can_set_experiment_tag() is allowed
+    # An experiment born with the tag has no stored schedule to have paused.
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/create", method="POST", json={"name": "x", "tags": [tag]}
+    ):
+        assert auth_module.validate_can_create_experiment() is False
+
+
+@pytest.mark.parametrize("has_update", [True, False])
+def test_issue_detection_schedule_owner_tag_is_refused_from_a_client(
+    workspace_permission_setup, monkeypatch, has_update
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    rows = [("gateway_endpoint", "endpoint-1", USE.name)]
+    if has_update:
+        rows.append(("experiment", "*", EDIT.name))
+    _grant(store, username, "team-a", rows)
+    owner = {
+        "key": MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+        "value": json.dumps({"version": 1, "username": username, "endpointName": "endpoint-1"}),
+    }
+
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/set-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", **owner},
+    ):
+        assert auth_module.validate_can_set_experiment_tag() is False
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/create", method="POST", json={"name": "x", "tags": [owner]}
+    ):
+        assert auth_module.validate_can_create_experiment() is False
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/delete-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", "key": owner["key"]},
+    ):
+        assert auth_module.validate_can_delete_experiment_tag() is False
+    # Any other tag is deleted with UPDATE on the experiment, as before.
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/delete-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", "key": "notes"},
+    ):
+        assert auth_module.validate_can_delete_experiment_tag() is has_update
 
 
 def test_cross_workspace_gateway_endpoint_access_denied(workspace_permission_setup, monkeypatch):
