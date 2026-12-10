@@ -132,6 +132,7 @@ jobs:
         id: assess
         if: steps.prepare.outputs.ready == 'true'
         env:
+          ASSESS_MERGE_INPUT: ${{ runner.temp }}/input.json
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/assess-merge/**') }}
           ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
@@ -152,7 +153,7 @@ jobs:
             --strict-mcp-config \
             --setting-sources project \
             --no-session-persistence \
-            "/assess-merge $PR_NUMBER" < "$RUNNER_TEMP/input.json" \
+            "/assess-merge $PR_NUMBER" < "$ASSESS_MERGE_INPUT" \
             | jq -e 'select(.subtype == "success" and .is_error == false) | .structured_output' > "$RUNNER_TEMP/verdict.json"
           python3 .claude/skills/assess-merge/scripts/merge.py validate
       - name: Stop gateway proxy
