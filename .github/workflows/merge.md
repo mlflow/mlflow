@@ -12,6 +12,6 @@ Workspace isolation, credentials, persistent data, and changes to public contrac
 deserve particular scrutiny. If the evidence is incomplete or the change calls
 for a maintainer's decision, return false.
 
-Return exactly one JSON object with a boolean `merge` and a short nonempty string
-`rationale` explaining the decisive evidence or uncertainty. Use plain JSON
-without a Markdown fence.
+Submit your final verdict with the structured output tool. Use the supplied
+JSON Schema to validate the verdict and correct any validation errors before
+finishing. Give a short rationale explaining the decisive evidence or uncertainty.

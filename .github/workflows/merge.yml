@@ -51,13 +51,15 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/workflows/merge.*
+          sparse-checkout: |
+            /.github/workflows/merge.*
+            /.github/schemas/merge-verdict.yml
       - id: collect
         name: Find eligible PRs and look up saved verdicts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ inputs.pr_number }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.*') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.*', '.github/schemas/merge-verdict.yml') }}
         run: |
           python3 .github/workflows/merge.py collect
 
@@ -86,13 +88,14 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/merge.*
+            /.github/schemas/merge-verdict.yml
             /.github/actions/setup-gateway/
             /.claude/scripts/install-claude.sh
       - name: Prepare the PR diff and context
         id: prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.*') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.*', '.github/schemas/merge-verdict.yml') }}
         run: |
           python3 .github/workflows/merge.py prepare
       - name: Install Claude Code
@@ -112,7 +115,7 @@ jobs:
         if: steps.prepare.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POLICY: ${{ hashFiles('.github/workflows/merge.*') }}
+          POLICY: ${{ hashFiles('.github/workflows/merge.*', '.github/schemas/merge-verdict.yml') }}
           ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.base-url }}/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway.outputs.token }}
           ANTHROPIC_CUSTOM_HEADERS: |-
@@ -122,8 +125,11 @@ jobs:
           cd "$RUNNER_TEMP"
           export GH_READ_COMMANDS
           GH_READ_COMMANDS=$(jq -c .commands input.json)
+          schema=$(yq -o=json -I=0 '.' "$GITHUB_WORKSPACE/.github/schemas/merge-verdict.yml")
           claude \
             --print \
+            --output-format json \
+            --json-schema "$schema" \
             --model "$MODEL" \
             --effort medium \
             --tools Bash \
@@ -134,7 +140,8 @@ jobs:
             --no-session-persistence \
             --settings "$GITHUB_WORKSPACE/.github/workflows/merge.settings.json" \
             --system-prompt "$(cat "$GITHUB_WORKSPACE/.github/workflows/merge.md")" \
-            < input.json > verdict.json
+            < input.json \
+            | jq -e 'select(.subtype == "success" and .is_error == false) | .structured_output' > verdict.json
           python3 "$GITHUB_WORKSPACE/.github/workflows/merge.py" validate
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.assess.outputs.current == 'true'
