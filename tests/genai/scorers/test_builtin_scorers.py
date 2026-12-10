@@ -2114,6 +2114,27 @@ def test_tool_call_correctness_fuzzy_match_with_expectations(tool_call_trace_one
         mock_invoke.assert_called_once()
 
 
+@pytest.mark.parametrize("scorer_class", [ToolCallEfficiency, ToolCallCorrectness])
+def test_tool_call_scorers_extract_available_tools_with_scorer_model(
+    scorer_class, tool_call_trace_one_tool
+):
+    model = "anthropic:/claude-sonnet-4-5"
+    feedback = Feedback(name="tool_call", value=CategoricalRating.YES, rationale="ok")
+    with (
+        patch(
+            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace",
+            return_value=[],
+        ) as mock_extract,
+        patch(
+            "mlflow.genai.judges.builtin.invoke_judge_model", return_value=feedback
+        ) as mock_invoke,
+    ):
+        scorer_class(model=model)(trace=tool_call_trace_one_tool)
+
+    mock_extract.assert_called_once_with(tool_call_trace_one_tool, model=model)
+    mock_invoke.assert_called_once()
+
+
 def test_tool_call_correctness_parse_expectations_with_function_call_objects():
     expectations = {
         "expected_tool_calls": [

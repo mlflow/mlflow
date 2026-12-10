@@ -880,7 +880,7 @@ class ToolCallEfficiency(BuiltInScorer):
 
     def __call__(self, *, trace: Trace) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace)
+        available_tools = extract_available_tools_from_trace(trace, model=self.model)
         tools_called = extract_tools_called_from_trace(trace)
 
         return judges.is_tool_call_efficient(
@@ -1121,7 +1121,7 @@ class ToolCallCorrectness(BuiltInScorer):
 
     def __call__(self, *, trace: Trace, expectations: dict[str, Any] | None = None) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace)
+        available_tools = extract_available_tools_from_trace(trace, model=self.model)
         actual_calls = extract_tools_called_from_trace(trace)
 
         expected_calls = parse_tool_call_expectations(expectations)
