@@ -60,6 +60,7 @@ jobs:
         with:
           images: |
             ghcr.io/mlflow/mlflow
+          flavor: latest=false
           tags: |
             type=ref,event=tag
             type=raw,value=latest,enable=${{ steps.check_latest.outputs.should_update_latest == 'true' }}
@@ -80,6 +81,7 @@ jobs:
         with:
           images: |
             ghcr.io/mlflow/model-server
+          flavor: latest=false
           tags: |
             type=ref,event=tag
             type=raw,value=latest,enable=${{ steps.check_latest.outputs.should_update_latest == 'true' }}
