@@ -17,6 +17,7 @@ from azure.storage.filedatalake import (
 
 from mlflow.exceptions import MlflowException, MlflowTraceDataCorrupted
 from mlflow.protos.databricks_artifacts_pb2 import ArtifactCredentialInfo
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.protos.service_pb2 import FileInfo
 from mlflow.store.artifact.artifact_repo import try_read_trace_data
 from mlflow.store.artifact.azure_data_lake_artifact_repo import (
@@ -126,6 +127,41 @@ def mock_file_client(mock_directory_client):
             "a/b",
         ),
         (
+            "abfss://filesystem@Acct.DFS.Core.Windows.NET/a/b",
+            "filesystem",
+            "Acct",
+            "DFS.Core.Windows.NET",
+            "a/b",
+        ),
+        (
+            "abfss://ws@onelake.dfs.fabric.microsoft.com/item/a",
+            "ws",
+            "onelake",
+            "dfs.fabric.microsoft.com",
+            "item/a",
+        ),
+        (
+            "abfss://ws@westus-onelake.dfs.fabric.microsoft.com/a",
+            "ws",
+            "westus-onelake",
+            "dfs.fabric.microsoft.com",
+            "a",
+        ),
+        (
+            "abfss://fs@acct.z18.dfs.storage.azure.net/a",
+            "fs",
+            "acct",
+            "z18.dfs.storage.azure.net",
+            "a",
+        ),
+        (
+            "abfss://fs@acct.dfs.core.windows.net:443/a",
+            "fs",
+            "acct",
+            "dfs.core.windows.net",
+            "a",
+        ),
+        (
             "abfss://filesystem@acct.dfs.core.windows.net/Pharma/Marketing%20Navigator",
             "filesystem",
             "acct",
@@ -153,11 +189,40 @@ def test_parse_valid_abfss_uri(uri, filesystem, account, region_suffix, path):
         "abfss://filesystem@acct/path",
         "abfss://acct.dfs.core.windows.net/path",
         "abfss://@acct.dfs.core.windows.net/path",
+        "abfss://filesystem@acct.example.com/path",
+        "abfss://filesystem@127.0.0.1:8443/path",
+        "abfss://filesystem@acct.dfs.core.windows.net.example.com/path",
+        "abfss://filesystem@acct.dfs.core.windows.net:8443/path",
+        "abfss://filesystem@acct.blob.core.windows.net/path",
+        "abfss://filesystem@user@acct.dfs.core.windows.net/path",
+        "abfss://filesystem@[acct.dfs.core.windows.net/path",
+        "abfss://filesystem@acct.privatelin\u212a.dfs.core.windows.net/path",
+        "abfss://fs@acct.z1.dfs.storage.azure.net/p",
+        "abfss://fs@acct.z123.dfs.storage.azure.net/p",
+        "abfss://fs@acct.zab.dfs.storage.azure.net/p",
+        "abfss://fs@a.b.z18.dfs.storage.azure.net/p",
+        "abfss://fs@onelake.dfs.fabric.microsoft.com.evil.com/p",
+        "abfss://fs@onelake.dfs.fabric.microsoft.com:8443/p",
+        "abfss://fs@evil.com#.dfs.fabric.microsoft.com/p",
+        "abfss://fs@a.b.dfs.fabric.microsoft.com/p",
+        "abfss://fs@onelake.blob.fabric.microsoft.com/p",
+        "abfss://fs@acct.dfs.core.windows.net:443:443/p",
     ],
 )
 def test_parse_invalid_abfss_uri(uri):
-    with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
+    with pytest.raises(MlflowException, match="ABFSS URI must be of the form") as exc_info:
         _parse_abfss_uri(uri)
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+def test_non_azure_host_is_rejected_before_creating_client(monkeypatch):
+    monkeypatch.setenv("AZURE_STORAGE_SAS_TOKEN", "sig=secret")
+    with mock.patch(
+        "mlflow.store.artifact.azure_data_lake_artifact_repo._get_data_lake_client"
+    ) as mock_get_client:
+        with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
+            AzureDataLakeArtifactRepository("abfss://filesystem@acct.example.com/path")
+    mock_get_client.assert_not_called()
 
 
 def test_parse_invalid_abfss_uri_bad_scheme():
