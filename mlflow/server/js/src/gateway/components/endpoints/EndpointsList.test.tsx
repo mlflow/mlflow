@@ -4,7 +4,7 @@ import { renderWithDesignSystem, screen, waitFor } from '../../../common/utils/T
 import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
 import { MemoryRouter } from '../../../common/utils/RoutingUtils';
 import { GatewayApi } from '../../api';
-import type { Endpoint } from '../../types';
+import type { Endpoint, EndpointBinding } from '../../types';
 import { EndpointsList } from './EndpointsList';
 
 // Keep the list and its query hooks real while controlling server responses.
@@ -16,6 +16,13 @@ const endpoint: Endpoint = {
   model_mappings: [],
   created_at: 0,
   last_updated_at: 0,
+};
+
+const binding: EndpointBinding = {
+  endpoint_id: endpoint.endpoint_id,
+  resource_type: 'scorer',
+  resource_id: 'scorer-1',
+  created_at: 0,
 };
 
 const renderList = () => {
@@ -108,5 +115,50 @@ describe('EndpointsList', () => {
     await client.invalidateQueries(['gateway_endpoints']);
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load endpoints.');
     expect(screen.queryByText('No endpoints found')).not.toBeInTheDocument();
+  });
+
+  test.each(['endpoints', 'bindings'] as const)(
+    'closes an open delete dialog after a background %s failure and keeps it closed after retry',
+    async (query) => {
+      jest.mocked(GatewayApi.listEndpoints).mockResolvedValue({ endpoints: [endpoint] });
+      jest.mocked(GatewayApi.listEndpointBindings).mockResolvedValue({
+        bindings: [binding],
+      });
+      const { client } = renderList();
+      await screen.findByRole('link', { name: endpoint.name });
+      await userEvent.click(screen.getAllByRole('checkbox')[0]);
+      await userEvent.click(screen.getByRole('button', { name: 'Delete (1)' }));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('1 endpoint is currently in use.');
+
+      if (query === 'endpoints') {
+        jest.mocked(GatewayApi.listEndpoints).mockRejectedValueOnce(new Error('Server unavailable'));
+      } else {
+        jest.mocked(GatewayApi.listEndpointBindings).mockRejectedValueOnce(new Error('Usage unavailable'));
+      }
+      await client.invalidateQueries([query === 'endpoints' ? 'gateway_endpoints' : 'gateway_bindings']);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByPlaceholderText('Search Endpoints');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+      expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
+      expect(GatewayApi.deleteEndpoint).not.toHaveBeenCalled();
+    },
+  );
+
+  test('does not reopen the usage drawer after a background bindings failure and retry', async () => {
+    jest.mocked(GatewayApi.listEndpoints).mockResolvedValue({ endpoints: [endpoint] });
+    jest.mocked(GatewayApi.listEndpointBindings).mockResolvedValue({ bindings: [binding] });
+    const { client } = renderList();
+    await userEvent.click(await screen.findByRole('button', { name: '1 resource' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    jest.mocked(GatewayApi.listEndpointBindings).mockRejectedValueOnce(new Error('Usage unavailable'));
+    await client.invalidateQueries(['gateway_bindings']);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('button', { name: '1 resource' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -55,6 +55,14 @@ export const EndpointsList = ({ onEndpointDeleted }: EndpointsListProps) => {
     getBindingsForEndpoint,
     refetch,
   } = useEndpointsListData({ searchFilter, filter });
+
+  useEffect(() => {
+    if (endpointsError || bindingsError) {
+      setBindingsDrawerEndpoint(null);
+      setDeleteModalEndpoints([]);
+      setRowSelection({});
+    }
+  }, [endpointsError, bindingsError]);
 
   const { duplicateEndpoints, isLoading: isDuplicating, error: duplicateError } = useDuplicateEndpoints();
 
