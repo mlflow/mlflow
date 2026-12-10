@@ -77,9 +77,9 @@ def pulls(selection: str) -> list[PullRequest]:
     fields = ",".join(FIELDS)
     selection = selection.strip() or "0"
     if selection != "0":
-        numbers = re.split(r"[\s,]+", selection)
+        numbers = [number.strip() for number in selection.split(",")]
         if not all(re.fullmatch(r"[1-9][0-9]*", number) for number in numbers):
-            raise ValueError("Expected positive PR numbers separated by commas or spaces")
+            raise ValueError("Expected comma-separated positive PR numbers")
         return [
             json.loads(gh("pr", "view", number, "--repo", REPO, "--json", fields))
             for number in dict.fromkeys(numbers)
@@ -224,7 +224,13 @@ def prepare() -> None:
         or sum(line.startswith("diff --git ") for line in diff.splitlines()) != pr["changedFiles"]
     ):
         raise ValueError("Could not verify the complete PR diff")
-    data = {"title": pr["title"], "body": pr["body"], "diff": diff, "commands": commands}
+    data = {
+        "number": pr["number"],
+        "title": pr["title"],
+        "body": pr["body"],
+        "diff": diff,
+        "commands": commands,
+    }
     (Path(os.environ["RUNNER_TEMP"]) / "input.json").write_text(json.dumps(data))
     output("ready", True)
 
