@@ -5,8 +5,9 @@ name: Maintain verification map
 # harness corrections.
 on:
   schedule:
-    # Mondays at 02:00 UTC (off the top of peak weekday hours).
-    - cron: "0 2 * * 1"
+    # Mondays at 11:00 JST (02:00 UTC), off the top of peak weekday hours.
+    - cron: "0 11 * * 1"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
       model:
