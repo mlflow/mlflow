@@ -437,11 +437,15 @@ def _copy_python_shared_libs_if_needed(target: Path, path: Path) -> None:
 
 
 def _copy_dir_skipping_dangling_links(src: Path, dst: Path) -> None:
+    resolved_dst = dst.resolve()
+
     def ignore(directory, names):
         current = Path(directory)
-        # Resolved directories from `src` down to `current`, following any links on the way.
+        # Resolved directories from `src` down to `current`, following any links on the way,
+        # plus `dst`, since a link to an ancestor of `dst` would copy `dst` into itself.
         rel_parts = current.relative_to(src).parts
         visited = [src.joinpath(*rel_parts[:i]).resolve() for i in range(len(rel_parts) + 1)]
+        visited.append(resolved_dst)
         ignored = []
         for name in names:
             entry = current / name

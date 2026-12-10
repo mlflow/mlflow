@@ -215,6 +215,15 @@ def test_normalize_env_symlinks_handles_nested_dangling_and_cyclic_dirs(tmp_path
     with pytest.raises(MlflowException, match="cyclic directory symlink"):
         _normalize_env_symlinks(nested_cyclic_root)
 
+    # A nested link back to an ancestor of the copy destination would copy it into itself
+    dst_cyclic_root = tmp_path / "dst_cyclic"
+    (dst_cyclic_root / "sub").mkdir(parents=True)
+    (tmp_path / "ext/child").mkdir(parents=True)
+    (tmp_path / "ext/child/up").symlink_to(dst_cyclic_root / "sub")
+    (dst_cyclic_root / "sub/linked").symlink_to(tmp_path / "ext")
+    with pytest.raises(MlflowException, match="cyclic directory symlink"):
+        _normalize_env_symlinks(dst_cyclic_root)
+
     cyclic_root = tmp_path / "cyclic"
     (cyclic_root / "a/b").mkdir(parents=True)
     (cyclic_root / "a/b/loop").symlink_to("..")
