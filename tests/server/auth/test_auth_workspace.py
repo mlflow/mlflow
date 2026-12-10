@@ -65,6 +65,7 @@ from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
 )
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -3489,8 +3490,20 @@ def test_pausing_an_issue_detection_schedule_needs_no_use_on_what_it_names(
 
 
 @pytest.mark.parametrize("has_update", [True, False])
-def test_issue_detection_schedule_owner_tag_is_refused_from_a_client(
-    workspace_permission_setup, monkeypatch, has_update
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (
+            MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+            {"version": 1, "username": "alice", "endpointName": "endpoint-1"},
+        ),
+        # Says the last occurrence fired long ago, which would make the next one due at once.
+        (MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, {"version": 1, "lastFireTimeMs": 0}),
+    ],
+    ids=["owner", "state"],
+)
+def test_what_the_server_records_about_a_schedule_is_refused_from_a_client(
+    workspace_permission_setup, monkeypatch, key, value, has_update
 ):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
@@ -3500,25 +3513,22 @@ def test_issue_detection_schedule_owner_tag_is_refused_from_a_client(
     if has_update:
         rows.append(("experiment", "*", EDIT.name))
     _grant(store, username, "team-a", rows)
-    owner = {
-        "key": MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
-        "value": json.dumps({"version": 1, "username": username, "endpointName": "endpoint-1"}),
-    }
+    tag = {"key": key, "value": json.dumps(value)}
 
     with auth_module.app.test_request_context(
         "/api/2.0/mlflow/experiments/set-experiment-tag",
         method="POST",
-        json={"experiment_id": "exp-1", **owner},
+        json={"experiment_id": "exp-1", **tag},
     ):
         assert auth_module.validate_can_set_experiment_tag() is False
     with auth_module.app.test_request_context(
-        "/api/2.0/mlflow/experiments/create", method="POST", json={"name": "x", "tags": [owner]}
+        "/api/2.0/mlflow/experiments/create", method="POST", json={"name": "x", "tags": [tag]}
     ):
         assert auth_module.validate_can_create_experiment() is False
     with auth_module.app.test_request_context(
         "/api/2.0/mlflow/experiments/delete-experiment-tag",
         method="POST",
-        json={"experiment_id": "exp-1", "key": owner["key"]},
+        json={"experiment_id": "exp-1", "key": key},
     ):
         assert auth_module.validate_can_delete_experiment_tag() is False
     # Any other tag is deleted with UPDATE on the experiment, as before.

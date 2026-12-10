@@ -75,7 +75,8 @@ MLFLOW_ISSUE_DETECTION_SCHEDULE = "mlflow.issueDetection.schedule"
 MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER = "mlflow.issueDetection.scheduleTraceFilter"
 
 # What the server has dispatched for a schedule so far. Written only by the server, so an owner
-# editing the schedule and the server stamping an occurrence never overwrite each other.
+# editing the schedule and the server stamping an occurrence never overwrite each other. A server
+# with authentication refuses it from a client, since it decides when the next run fires.
 MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE = "mlflow.issueDetection.scheduleState"
 
 # The user a schedule's runs call its AI Gateway endpoint as. Written only by an auth-enabled

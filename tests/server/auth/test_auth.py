@@ -86,6 +86,7 @@ from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -9727,7 +9728,7 @@ def test_detect_issues_is_refused_under_an_assessment_deny(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def _create_experiment(base, name, auth, tags=None):
+def _create_experiment_with_tags(base, name, auth, tags=None):
     return requests.post(
         f"{base}/api/2.0/mlflow/experiments/create",
         json={"name": name} | ({"tags": tags} if tags else {}),
@@ -9794,7 +9795,7 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
     secret_id = resp.json()["secret"]["secret_id"]
 
     attacker_auth = (attacker, attacker_pw)
-    attacker_exp_id = _create_experiment(base, "attacker-exp", attacker_auth).json()[
+    attacker_exp_id = _create_experiment_with_tags(base, "attacker-exp", attacker_auth).json()[
         "experiment_id"
     ]
     direct = {"provider": "openai", "model": "gpt-4o"}
@@ -9812,7 +9813,7 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
     assert set_tag(paused).status_code == 403
 
     # Same when the experiment is created with the tag.
-    resp = _create_experiment(
+    resp = _create_experiment_with_tags(
         base,
         "attacker-exp-born-scheduled",
         attacker_auth,
@@ -9834,7 +9835,9 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
 
     # The secret's owner can schedule on their own experiment.
     owner_auth = (owner, owner_pw)
-    owner_exp_id = _create_experiment(base, "owner-exp", owner_auth).json()["experiment_id"]
+    owner_exp_id = _create_experiment_with_tags(base, "owner-exp", owner_auth).json()[
+        "experiment_id"
+    ]
     assert _set_experiment_tag(base, owner_exp_id, with_owner_secret, owner_auth).status_code == 200
 
     # With UPDATE there, the attacker can stop that schedule but not start it again: pausing
@@ -9859,7 +9862,7 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
         _experiment_tags(base, attacker_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE]
         == with_owner_secret
     )
-    resp = _create_experiment(
+    resp = _create_experiment_with_tags(
         base,
         "attacker-exp-born-scheduled",
         attacker_auth,
@@ -9876,7 +9879,9 @@ def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
     editor, editor_pw = create_user(base)
     editor_auth = (editor, editor_pw)
     endpoint = _create_gateway_endpoint(base, "judge", owner_auth)
-    experiment_id = _create_experiment(base, "editor-exp", editor_auth).json()["experiment_id"]
+    experiment_id = _create_experiment_with_tags(base, "editor-exp", editor_auth).json()[
+        "experiment_id"
+    ]
     on_endpoint = _detection_schedule({"endpointName": "judge"})
     born_scheduled = [{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": on_endpoint}]
 
@@ -9887,7 +9892,10 @@ def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
     # Same for a schedule that starts out paused, and for an experiment created with the tag.
     paused = _detection_schedule({"endpointName": "judge"}, paused=True)
     assert _set_experiment_tag(base, experiment_id, paused, editor_auth).status_code == 403
-    assert _create_experiment(base, "born-1", editor_auth, tags=born_scheduled).status_code == 403
+    assert (
+        _create_experiment_with_tags(base, "born-1", editor_auth, tags=born_scheduled).status_code
+        == 403
+    )
 
     # READ on the endpoint is not enough.
     grant_role_permission(base, editor, "gateway_endpoint", endpoint["endpoint_id"], "READ")
@@ -9901,7 +9909,7 @@ def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
     grant_role_permission(base, editor, "gateway_endpoint", endpoint["endpoint_id"], "USE")
     assert _set_experiment_tag(base, experiment_id, on_endpoint, editor_auth).status_code == 200
     assert _schedule_owner(base, experiment_id) == DetectionScheduleOwner(editor, "judge")
-    resp = _create_experiment(base, "born-2", editor_auth, tags=born_scheduled)
+    resp = _create_experiment_with_tags(base, "born-2", editor_auth, tags=born_scheduled)
     assert resp.status_code == 200
     assert _schedule_owner(base, resp.json()["experiment_id"]) == DetectionScheduleOwner(
         editor, "judge"
@@ -9909,20 +9917,25 @@ def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
 
     # An admin is let through the gateway without a grant, so one can save and own a schedule.
     admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
-    admin_exp_id = _create_experiment(base, "admin-exp", admin_auth).json()["experiment_id"]
+    admin_exp_id = _create_experiment_with_tags(base, "admin-exp", admin_auth).json()[
+        "experiment_id"
+    ]
     assert _set_experiment_tag(base, admin_exp_id, on_endpoint, admin_auth).status_code == 200
     assert _schedule_owner(base, admin_exp_id) == DetectionScheduleOwner(ADMIN_USERNAME, "judge")
 
 
-def test_issue_detection_schedule_owner_is_written_only_by_the_server(client):
-    # The owner names the user whose access a scheduled run calls the endpoint with. Anybody
-    # who could write it could have runs made as a user allowed to use an endpoint they are not.
+def test_what_the_server_records_about_a_schedule_is_written_only_by_the_server(client):
+    # The owner names the user whose access a scheduled run calls the endpoint with, and the
+    # state says when the next run fires. Anybody who could write them could have runs made as
+    # a user allowed to use an endpoint they are not, or start one whenever they liked.
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
     owner_auth = (owner, owner_pw)
     editor_auth = create_user(base)
     _create_gateway_endpoint(base, "judge", owner_auth)
-    experiment_id = _create_experiment(base, "editor-exp", editor_auth).json()["experiment_id"]
+    experiment_id = _create_experiment_with_tags(base, "editor-exp", editor_auth).json()[
+        "experiment_id"
+    ]
     forged = DetectionScheduleOwner(username=owner, endpoint_name="judge").to_json()
 
     def write_owner():
@@ -9931,7 +9944,7 @@ def test_issue_detection_schedule_owner_is_written_only_by_the_server(client):
         )
 
     assert write_owner().status_code == 403
-    resp = _create_experiment(
+    resp = _create_experiment_with_tags(
         base,
         "born-owned",
         editor_auth,
@@ -9941,7 +9954,11 @@ def test_issue_detection_schedule_owner_is_written_only_by_the_server(client):
     assert MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER not in _experiment_tags(base, experiment_id)
 
     # Nor can the record the server wrote be replaced or removed.
-    owner_exp_id = _create_experiment(base, "owner-exp", owner_auth).json()["experiment_id"]
+    owner_exp_id = _create_experiment_with_tags(base, "owner-exp", owner_auth).json()[
+        "experiment_id"
+    ]
+    # With UPDATE on the experiment too, so it is the tag that is refused and not the write.
+    grant_role_permission(base, editor_auth[0], "experiment", owner_exp_id, "EDIT")
     on_endpoint = _detection_schedule({"endpointName": "judge"})
     assert _set_experiment_tag(base, owner_exp_id, on_endpoint, owner_auth).status_code == 200
     recorded = DetectionScheduleOwner(username=owner, endpoint_name="judge")
@@ -9955,6 +9972,26 @@ def test_issue_detection_schedule_owner_is_written_only_by_the_server(client):
         )
         assert resp.status_code == 403
     assert _schedule_owner(base, owner_exp_id) == recorded
+
+    # The same goes for the dispatch state, which the dialog has the server write for it.
+    resp = requests.post(
+        f"{base}/ajax-api/3.0/mlflow/issues/schedule/state",
+        json={"experiment_id": owner_exp_id},
+        auth=owner_auth,
+    )
+    assert resp.status_code == 200
+    state = _experiment_tags(base, owner_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE]
+    due_at_once = json.dumps({"version": 1, "lastFireTimeMs": 0})
+    for auth in (owner_auth, editor_auth):
+        resp = _set_experiment_tag(
+            base, owner_exp_id, due_at_once, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE
+        )
+        assert resp.status_code == 403
+        resp = _delete_experiment_tag(
+            base, owner_exp_id, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE
+        )
+        assert resp.status_code == 403
+    assert _experiment_tags(base, owner_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE] == state
 
     # Other tags are still deleted with UPDATE alone.
     assert _set_experiment_tag(base, owner_exp_id, "x", owner_auth, key="notes").status_code == 200
@@ -9972,7 +10009,7 @@ def test_issue_detection_schedule_owner_is_whoever_chose_the_endpoint(client):
     carol_auth = (carol, carol_pw)
     judge = _create_gateway_endpoint(base, "judge", admin_auth)
     _create_gateway_endpoint(base, "bobs-judge", bob_auth)
-    experiment_id = _create_experiment(base, "shared", alice_auth).json()["experiment_id"]
+    experiment_id = _create_experiment_with_tags(base, "shared", alice_auth).json()["experiment_id"]
     # Alice and Bob can use the endpoint; Bob and Carol can edit Alice's experiment.
     for user in (alice, bob):
         grant_role_permission(base, user, "gateway_endpoint", judge["endpoint_id"], "USE")

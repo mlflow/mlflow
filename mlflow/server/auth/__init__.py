@@ -527,6 +527,7 @@ from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
 )
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
@@ -2084,6 +2085,17 @@ def _user_can_use_gateway_endpoint(username: str, endpoint_name: str) -> bool:
     return _validate_gateway_use_permission(endpoint_name, username)
 
 
+# What the server records about a schedule for itself, which no client may write or delete. The
+# owner names the user whose access a scheduled run calls its endpoint with, and the state says
+# when the next run fires. Whoever could write either could start runs on a model they have no
+# access to: as somebody who does, or sooner and more often than the schedule they could not have
+# saved themselves allows.
+_SERVER_WRITTEN_SCHEDULE_TAGS = frozenset({
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+})
+
+
 def _can_write_issue_detection_tag(key: str, value: str, experiment_id: str | None = None) -> bool:
     """What writing an experiment tag takes beyond EDIT, when issue detection acts on the tag.
 
@@ -2092,13 +2104,13 @@ def _can_write_issue_detection_tag(key: str, value: str, experiment_id: str | No
     write is where the caller is checked. Pausing a schedule is the exception: a paused schedule
     starts no runs, so stopping one takes no access to the model it names.
 
-    The schedule's owner is refused outright. It names the user whose access a scheduled run
-    calls the endpoint with, so only the server may write it: see ``record_schedule_owner``.
+    What the server records about a schedule is refused outright: see
+    ``_SERVER_WRITTEN_SCHEDULE_TAGS``.
 
     ``experiment_id`` is the experiment whose stored schedule the write replaces, or ``None``
     when the tag arrives with a new experiment.
     """
-    if key == MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER:
+    if key in _SERVER_WRITTEN_SCHEDULE_TAGS:
         return False
     if key != MLFLOW_ISSUE_DETECTION_SCHEDULE:
         return True
@@ -2125,8 +2137,9 @@ def validate_can_set_experiment_tag():
 def validate_can_delete_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
-    # Deleting the owner would only stop a schedule's runs, but it is the server's record.
-    return _get_request_param("key") != MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+    # Deleting either would only delay or stop a schedule's runs, but they are the server's
+    # records, and a client has no more reason to remove one than to write it.
+    return _get_request_param("key") not in _SERVER_WRITTEN_SCHEDULE_TAGS
 
 
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
