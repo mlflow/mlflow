@@ -241,7 +241,7 @@ class DetectionSchedule:
 
     def to_filter_string(self) -> str:
         """The clauses as one ANDed ``search_traces`` expression, or ``""`` when there are none."""
-        return " AND ".join(f.to_filter_clause() for f in self.trace_filters)
+        return _join_trace_filters(self.trace_filters)
 
 
 @dataclass(frozen=True)
@@ -436,6 +436,10 @@ def _parse_model(entry: object) -> ScheduleModel | None:
     )
 
 
+def _join_trace_filters(trace_filters: tuple[ScheduleTraceFilter, ...]) -> str:
+    return " AND ".join(f.to_filter_clause() for f in trace_filters)
+
+
 def parse_trace_filters(raw_value: str | None) -> tuple[ScheduleTraceFilter, ...]:
     """
     Parse the trace-filter tag, dropping any clause this reader cannot use.
@@ -532,6 +536,26 @@ def scheduled_detection_secret_id(raw_value: str | None) -> str:
     if schedule is None or schedule.model is None:
         return ""
     return schedule.model.credential_secret_id
+
+
+def scheduled_detection_active(raw_value: str | None) -> bool:
+    """
+    Whether a schedule tag value would have the dispatcher run detection at all.
+
+    Read with the dispatcher's own parser: a value it cannot parse, or a paused schedule, never
+    runs.
+    """
+    schedule = parse_detection_schedule(raw_value)
+    return schedule is not None and not schedule.paused
+
+
+def scheduled_detection_filter_string(raw_trace_filters: str | None) -> str:
+    """
+    The ``search_traces`` filter a trace-filter tag value would have a scheduled run apply.
+
+    Read with the dispatcher's own parser, so the answer is the filter it would search with.
+    """
+    return _join_trace_filters(parse_trace_filters(raw_trace_filters))
 
 
 def parse_detection_schedule_state(raw_value: str | None) -> DetectionScheduleState | None:

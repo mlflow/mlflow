@@ -32,7 +32,9 @@ from mlflow.genai.discovery.schedule import (
     read_detection_schedule,
     read_detection_schedule_state,
     reanchor_timing,
+    scheduled_detection_active,
     scheduled_detection_available,
+    scheduled_detection_filter_string,
     scheduled_detection_secret_id,
     write_detection_schedule,
     write_detection_schedule_state,
@@ -1052,6 +1054,44 @@ _DIRECT_WITH_SECRET = {"provider": "openai", "model": "gpt-5", "secretId": "s-ab
 )
 def test_the_secret_a_stored_schedule_would_decrypt(raw_value, expected_secret_id):
     assert scheduled_detection_secret_id(raw_value) == expected_secret_id
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        (_schedule_tag(_DIRECT_WITH_SECRET), True),
+        (_schedule_tag(_DIRECT_WITH_SECRET, paused=True), False),
+        (_schedule_tag(_DIRECT_WITH_SECRET, version=SCHEDULE_VERSION + 1), False),
+        (_schedule_tag(_DIRECT_WITH_SECRET, cadence="fortnightly"), False),
+        ("not json", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_whether_a_stored_schedule_would_run(raw_value, expected):
+    assert scheduled_detection_active(raw_value) is expected
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        None,
+        "",
+        "not json",
+        "{}",
+        "[]",
+        '[{"field": "tag", "key": "env", "value": "prod"}]',
+        '[{"field": "metadata", "key": "mlflow.modelId", "value": "m-1"}]',
+        json.dumps([
+            {"field": "tag", "key": "env", "value": "prod"},
+            {"field": "metadata", "key": "mlflow.modelId", "value": "m-1"},
+        ]),
+        '[{"field": "tag", "key": "env", "value": "prod", "operator": "!="}]',
+    ],
+)
+def test_the_filter_a_stored_schedule_would_search_with(raw_value):
+    schedule = parse_detection_schedule(_schedule_tag(_DIRECT_WITH_SECRET), raw_value)
+    assert scheduled_detection_filter_string(raw_value) == schedule.to_filter_string()
 
 
 def test_a_model_naming_neither_an_endpoint_nor_a_provider_and_model_is_rejected():

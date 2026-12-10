@@ -40,11 +40,15 @@ let gatewaySecrets: { secret_id: string; secret_name: string; provider: string }
 let envCredentialsAvailable: boolean | undefined;
 let createdSecrets: { secret_name: string; provider?: string; secret_value: Record<string, string> }[];
 /**
- * Saves that have written their trace filters but not yet reached their last call. A save writes the
- * trace filters, then the schedule, then syncs the dispatch state, so a test that stops waiting after
- * an earlier step would let the rest land in the next test's tags.
+ * Saves that have written their first tag but not yet reached their last call. A save writes the
+ * trace filters and the schedule (the schedule first when turning it off), then syncs the dispatch
+ * state, so a test that stops waiting after an earlier step would let the rest land in the next
+ * test's tags.
  */
 let savesInFlight: number;
+/** Which of the two schedule tags the save in flight has written so far. */
+let saveTagsWritten: Set<string>;
+const SAVE_TAGS = new Set([MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG, MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG]);
 
 const server = setupServer(
   rest.get('*/ajax-api/3.0/mlflow/server-info', (_req, res, ctx) =>
@@ -67,16 +71,20 @@ const server = setupServer(
     }
     const body = (await req.json()) as SavedTag;
     if (failWriteOfTag === body.key) {
-      // A failed trace filter write, like `saveFails`, ends the save before it is counted, since the
-      // save throws without writing anything more. A failed schedule write ends a counted save
-      // before its sync.
-      if (body.key === MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG) {
+      // A failed first write, like `saveFails`, ends the save before it is counted, since the save
+      // throws without writing anything more. A failed second write ends a counted save before its
+      // sync.
+      if (saveTagsWritten.size > 0) {
         savesInFlight -= 1;
+        saveTagsWritten = new Set();
       }
       return res(ctx.status(500), ctx.json({ message: 'nope' }));
     }
-    if (body.key === MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER_TAG) {
-      savesInFlight += 1;
+    if (SAVE_TAGS.has(body.key)) {
+      if (saveTagsWritten.size === 0) {
+        savesInFlight += 1;
+      }
+      saveTagsWritten.add(body.key);
     }
     written.push({ key: body.key, value: body.value });
     experimentTags = [...experimentTags.filter(({ key }) => key !== body.key), { key: body.key, value: body.value }];
@@ -100,6 +108,7 @@ const server = setupServer(
   rest.post('*/ajax-api/3.0/mlflow/issues/schedule/state', (_req, res, ctx) => {
     scheduleStateSyncs += 1;
     savesInFlight -= 1;
+    saveTagsWritten = new Set();
     if (syncFails) {
       return res(ctx.status(500), ctx.json({ message: 'nope' }));
     }
@@ -217,6 +226,7 @@ describe('ExperimentIssuesScheduleControl', () => {
     experimentReads = 0;
     scheduleStateSyncs = 0;
     savesInFlight = 0;
+    saveTagsWritten = new Set();
     syncedNextRunMs = null;
     syncFails = false;
     scheduledDetectionEnabled = true;

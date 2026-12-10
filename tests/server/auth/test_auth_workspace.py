@@ -295,7 +295,7 @@ class _TrackingStore:
             raise MlflowException(
                 f"Experiment {experiment_id!r} not found", RESOURCE_DOES_NOT_EXIST
             )
-        return SimpleNamespace(workspace=self._experiment_workspaces[experiment_id])
+        return SimpleNamespace(workspace=self._experiment_workspaces[experiment_id], tags={})
 
     def get_experiment_by_name(self, experiment_name: str):
         experiment_id = self._experiment_names.get(experiment_name)

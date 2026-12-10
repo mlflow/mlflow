@@ -79,6 +79,7 @@ from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider imp
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -9712,6 +9713,183 @@ def test_detect_issues_is_refused_under_an_assessment_deny(client):
 
     grant_role_permission(base, editor, "assessment", "*", "DENY")
     resp = requests.post(url, json=payload, auth=(editor, editor_pw))
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+@pytest.mark.parametrize("denied_tier", ["trace", "assessment"])
+def test_issue_detection_schedule_requires_what_detect_issues_requires(client, denied_tier):
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    editor, editor_pw = create_user(base)
+    editor_auth = (editor, editor_pw)
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": random_str()},
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    experiment_id = resp.json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", experiment_id, "EDIT")
+
+    schedule = json.dumps({
+        "version": 1,
+        "cadence": "daily",
+        "model": {"provider": "openai", "model": "gpt-4o"},
+    })
+    trace_filter = json.dumps([{"field": "tag", "key": "env", "value": "prod"}])
+
+    def set_tag(key, value):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+            json={"experiment_id": experiment_id, "key": key, "value": value},
+            auth=editor_auth,
+        )
+
+    def delete_tag(key):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/delete-experiment-tag",
+            json={"experiment_id": experiment_id, "key": key},
+            auth=editor_auth,
+        )
+
+    def create_experiment(key, value):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/create",
+            json={"name": random_str(), "tags": [{"key": key, "value": value}]},
+            auth=editor_auth,
+        )
+
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 200
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 200
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 200
+
+    grant_role_permission(base, editor, denied_tier, "*", "DENY")
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 403
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
+    # Deleting the filter of an active schedule widens it to every trace.
+    assert delete_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER).status_code == 403
+    # A filter with no active schedule never runs; turning a schedule on checks the stored filter.
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]").status_code == 200
+    # Any other tag is an ordinary tag write.
+    assert set_tag("notes", schedule).status_code == 200
+    assert create_experiment("notes", schedule).status_code == 200
+
+    # Turning the schedule off still works, as the UI does it: the paused schedule, then the filter.
+    paused = json.dumps(json.loads(schedule) | {"paused": True})
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, trace_filter).status_code == 200
+    assert create_experiment(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused).status_code == 200
+    # Changing the filter is checked even while paused, so it can't race a write turning it on.
+    assert delete_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER).status_code == 403
+    # Turning it back on is checked again.
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    "key",
+    [
+        MLFLOW_ISSUE_DETECTION_SCHEDULE.upper(),
+        MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER.upper(),
+        MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER + " ",
+        MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER.replace("e", "\u00e9"),
+    ],
+)
+def test_issue_detection_schedule_tag_near_misses_are_refused(client, key):
+    # MySQL and SQL Server match tag keys under a case- and accent-insensitive collation by
+    # default, so these keys could change the stored schedule tags without their checks.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    editor, editor_pw = create_user(base)
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": random_str()},
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    experiment_id = resp.json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", experiment_id, "EDIT")
+
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+        json={"experiment_id": experiment_id, "key": key, "value": "[]"},
+        auth=(editor, editor_pw),
+    )
+    assert resp.status_code == 403
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/delete-experiment-tag",
+        json={"experiment_id": experiment_id, "key": key},
+        auth=(editor, editor_pw),
+    )
+    assert resp.status_code == 403
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+        json={"experiment_id": experiment_id, "key": "notes", "value": "[]"},
+        auth=(editor, editor_pw),
+    )
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_issue_detection_schedule_tag_is_checked_with_the_stored_trace_filter(client):
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    owner_auth = (owner, owner_pw)
+    editor, editor_pw = create_user(base)
+    editor_auth = (editor, editor_pw)
+    resp = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": random_str()},
+        auth=owner_auth,
+    )
+    resp.raise_for_status()
+    experiment_id = resp.json()["experiment_id"]
+    grant_role_permission(base, editor, "experiment", experiment_id, "EDIT")
+    grant_role_permission(base, editor, "logged_model", "*", "DENY")
+
+    schedule = json.dumps({
+        "version": 1,
+        "cadence": "daily",
+        "model": {"provider": "openai", "model": "gpt-4o"},
+    })
+
+    def set_tag(key, value, auth):
+        return requests.post(
+            f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+            json={"experiment_id": experiment_id, "key": key, "value": value},
+            auth=auth,
+        )
+
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule, editor_auth).status_code == 200
+
+    model_filter = json.dumps([{"field": "metadata", "key": "mlflow.modelId", "value": "m-123"}])
+    resp = set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, model_filter, owner_auth)
+    assert resp.status_code == 200
+
+    # The dispatcher would search with the owner's stored filter, which selects on logged models.
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, schedule, editor_auth).status_code == 403
+
+    # While paused, rewriting the stored filter unchanged is allowed, but changing it to one the
+    # editor couldn't search with is refused, so it can't race a write that turns the schedule on.
+    paused = json.dumps(json.loads(schedule) | {"paused": True})
+    assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE, paused, editor_auth).status_code == 200
+    for auth in (owner_auth, editor_auth):
+        assert set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, "[]", auth).status_code == 200
+    resp = set_tag(MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER, model_filter, editor_auth)
     assert resp.status_code == 403
 
 
