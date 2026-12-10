@@ -802,7 +802,7 @@ def _register_agent_plugin(
 ) -> AgentPluginVersionResponse:
     from mlflow.server.handlers import _get_tracking_store
 
-    name = body.name or (body.plugin_json or {}).get("name")
+    name = body.name if body.name is not None else (body.plugin_json or {}).get("name")
     if not isinstance(name, str):
         raise MlflowException.invalid_parameter_value(
             "A plugin name is required either in the request or plugin_json."

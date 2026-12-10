@@ -246,6 +246,38 @@ def test_register_agent_plugin_failure_does_not_leave_orphan_parent(store):
         assert session.query(SqlMCPAccessEndpoint).count() == 0
 
 
+def test_register_agent_plugin_rolls_back_after_dependency_conflict(store, monkeypatch):
+    monkeypatch.setattr(
+        "mlflow.store.tracking.skill_registry.sqlalchemy_mixin.prepare_agent_plugin_version",
+        lambda *args, **kwargs: SimpleNamespace(
+            version="1.0.0",
+            plugin_json={"name": "developer-tools", "version": "1.0.0"},
+            source=None,
+            skills=(),
+            mcp_servers={
+                "search": MCPAccessEndpoint(
+                    server_name="missing",
+                    url="https://example.com/mcp",
+                )
+            },
+        ),
+    )
+
+    with pytest.raises(MlflowException, match="dependency changed during registration") as exc:
+        store.register_agent_plugin(
+            "developer-tools",
+            organization="acme",
+            version="1.0.0",
+            plugin_json={"name": "developer-tools", "version": "1.0.0"},
+        )
+
+    assert exc.value.error_code == "RESOURCE_CONFLICT"
+    with store.ManagedSessionMaker() as session:
+        assert session.query(SqlAgentPlugin).count() == 0
+        assert session.query(SqlAgentPluginVersion).count() == 0
+        assert session.query(SqlMCPAccessEndpoint).count() == 0
+
+
 def test_create_agent_plugin_version_rejects_skill_created_after_missing_parent(store):
     if store._get_dialect() != POSTGRES:
         pytest.skip("PostgreSQL READ COMMITTED concurrency coverage")

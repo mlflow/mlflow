@@ -581,46 +581,75 @@ def test_register_agent_plugin_creates_missing_parent(prefix: str):
     store.register_agent_plugin.assert_called_once()
 
 
-def test_agent_plugin_routes_reflect_skill_withdrawal(sql_agent_plugin_store):
-    store = sql_agent_plugin_store
-    store.create_skill("reviewer", organization="acme")
-    store.create_skill_version(
-        "reviewer",
-        organization="acme",
-        source_type="git",
-        source="https://github.com/acme/reviewer.git",
-    )
-    store.create_agent_plugin("developer-tools", organization="acme")
-    store.create_agent_plugin_version(
-        "developer-tools",
-        organization="acme",
-        version="1.0.0",
-        plugin_json={
-            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-            "name": "developer-tools",
-            "version": "1.0.0",
-        },
-        skills=["skills:/@acme/reviewer/1"],
-    )
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_register_agent_plugin_rejects_explicit_empty_name(prefix: str, sql_agent_plugin_store):
     client = TestClient(_create_agent_plugin_app())
-    version_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools/versions/1.0.0"
-    search_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools/versions"
+
+    response = client.post(
+        f"{prefix}/register",
+        json={
+            "name": "",
+            "plugin_json": {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "demo",
+                "version": "1.2.3",
+            },
+        },
+    )
+
+    assert response.status_code == 400
+    assert "Agent plugin name must not be empty" in response.text
+
+
+def test_agent_plugin_routes_reflect_packaged_skill_withdrawal_and_latest_fallback(
+    sql_agent_plugin_store,
+):
+    store = sql_agent_plugin_store
+    for version in ("1.0.0", "2.0.0"):
+        store.import_agent_plugin(
+            "developer-tools",
+            organization="acme",
+            version=version,
+            plugin_json={
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "developer-tools",
+                "version": version,
+            },
+            member_skills=[
+                {
+                    "name": "reviewer",
+                    "subpath": "skills/reviewer",
+                    "description": "Reviews code",
+                }
+            ],
+            source_type="git",
+            source="https://github.com/acme/developer-tools.git",
+            ref="main",
+        )
+    client = TestClient(_create_agent_plugin_app())
+    versions_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools/versions"
+    search_path = versions_path
     parent_path = "/api/3.0/mlflow/agent-plugins/@acme/developer-tools"
 
-    assert client.get(version_path).status_code == 200
+    packaged_version_path = f"{versions_path}/2.0.0"
+    remaining_version_path = f"{versions_path}/1.0.0"
+    assert client.get(packaged_version_path).status_code == 200
+    assert client.get(packaged_version_path).json()["source_type"] == "git"
     assert client.get(search_path).json()["agent_plugin_versions"]
-    assert client.get(parent_path).json()["latest_version"] == "1.0.0"
+    assert client.get(parent_path).json()["latest_version"] == "2.0.0"
 
-    store.update_skill_version("reviewer", 1, organization="acme", status=SkillStatus.DEPRECATED)
-    store.delete_skill_version("reviewer", 1, organization="acme")
+    store.update_skill_version("reviewer", 2, organization="acme", status=SkillStatus.DEPRECATED)
+    store.delete_skill_version("reviewer", 2, organization="acme")
 
-    assert client.get(version_path).status_code == 404
-    assert client.get(search_path).json()["agent_plugin_versions"] == []
+    assert client.get(packaged_version_path).status_code == 404
+    assert client.get(remaining_version_path).status_code == 200
+    versions = client.get(search_path).json()["agent_plugin_versions"]
+    assert [version["version"] for version in versions] == ["1.0.0"]
     parent_response = client.get(parent_path)
     assert parent_response.status_code == 200
-    assert parent_response.json()["latest_version"] is None
-    assert parent_response.json()["source_type"] is None
-    assert parent_response.json()["asset_counts"] == {"skills": 0, "mcp_servers": 0}
+    assert parent_response.json()["latest_version"] == "1.0.0"
+    assert parent_response.json()["source_type"] == "git"
+    assert parent_response.json()["asset_counts"] == {"skills": 1, "mcp_servers": 0}
 
 
 def test_register_agent_plugin_failure_leaves_no_version_or_inline_endpoint(
