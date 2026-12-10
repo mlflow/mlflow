@@ -75,7 +75,7 @@ def output(name: str, value: bool | list[Candidate]) -> None:
 def pulls() -> list[PullRequest]:
     base = os.environ["BASE_BRANCH"]
     fields = ",".join(FIELDS)
-    if number := int(os.environ.get("PR_NUMBER") or 0):
+    if number := int(os.environ.get("PR_NUMBER") or "0"):
         return [json.loads(gh("pr", "view", str(number), "--repo", REPO, "--json", fields))]
     prs: list[PullRequest] = json.loads(
         gh(
