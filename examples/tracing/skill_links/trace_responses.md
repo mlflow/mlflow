@@ -38,7 +38,9 @@ It includes up to 20 versions and fits within 3,800 characters of JSON,
 including the brackets and separators. Both tags are omitted for traces
 without recorded links. The total counts every distinct version in
 `span_skill_links` even when the summary is truncated. All observations remain
-in that table for skill search.
+in that table for skill search. These response tags are computed on read.
+To search by skill, use `skill = 'code-review/3'` or `skill = 'shared:code-review/3'`
+for another workspace. Generic tag filters query only stored tags.
 
 ## Selected span
 
