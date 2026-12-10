@@ -445,6 +445,125 @@ class SqlAlchemySkillRegistryMixin:
             created_by=created_by,
         )
 
+    def _validate_agent_plugin_version_request(self, status, status_reason):
+        self._validate_agent_plugin_status_reason(status_reason)
+        try:
+            parsed_status = SkillStatus(status)
+        except (TypeError, ValueError) as e:
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid Agent Plugin status: {status!r}"
+            ) from e
+        if parsed_status not in (SkillStatus.ACTIVE, SkillStatus.DRAFT):
+            raise MlflowException.invalid_parameter_value(
+                "A newly created Agent Plugin version must have status 'active' or 'draft'."
+            )
+        if parsed_status is SkillStatus.ACTIVE and status_reason is not None:
+            raise MlflowException.invalid_parameter_value(
+                "Active Agent Plugin versions cannot have a status_reason"
+            )
+        return parsed_status
+
+    def _create_agent_plugin_version_in_session(
+        self,
+        session,
+        plugin,
+        *,
+        workspace,
+        name,
+        organization,
+        version,
+        plugin_json,
+        skills,
+        mcp_servers,
+        source_type,
+        source,
+        ref,
+        subpath,
+        parsed_status,
+        status_reason,
+        created_by,
+        now,
+    ):
+        query = self._get_query(session, SqlAgentPlugin).filter(
+            SqlAgentPlugin.name == name,
+            SqlAgentPlugin.organization == organization,
+        )
+        # A version's search_text is built with the parent's description, so the
+        # description must not change while this version is being created. This
+        # no-op update locks the parent row until this `with` block ends.
+        locked = query.update(
+            {SqlAgentPlugin.last_updated_at: SqlAgentPlugin.last_updated_at},
+            synchronize_session=False,
+        )
+        if locked != 1:
+            raise MlflowException(
+                f"Agent plugin '{name}' not found in organization '{organization}'",
+                error_code=RESOURCE_DOES_NOT_EXIST,
+            )
+        # A locking read: on MySQL a plain read would return the description as of
+        # this transaction's first read above, not the latest committed one.
+        parent_description = (
+            query.with_entities(SqlAgentPlugin.description).with_for_update().scalar()
+        )
+
+        prepared = prepare_agent_plugin_version(
+            self,
+            session,
+            workspace=workspace,
+            name=name,
+            organization=organization,
+            version=version,
+            plugin_json=plugin_json,
+            source=source,
+            source_type=source_type,
+            ref=ref,
+            subpath=subpath,
+            skills=skills,
+            mcp_servers=mcp_servers,
+        )
+        plugin_version = self._persist_agent_plugin_version(
+            session,
+            plugin,
+            prepared,
+            parsed_status.value,
+            status_reason,
+            created_by,
+            now,
+            parent_description=parent_description,
+        )
+        try:
+            session.flush()
+        except IntegrityError as e:
+            # Flush can fail after the plugin version row is inserted, for
+            # example when a concurrently deleted Skill or MCP server makes
+            # a member foreign key invalid. Roll back before checking whether
+            # the requested plugin-version identity actually exists.
+            session.rollback()
+            version_exists = (
+                self
+                ._get_query(session, SqlAgentPluginVersion)
+                .filter(
+                    SqlAgentPluginVersion.organization == organization,
+                    SqlAgentPluginVersion.name == name,
+                    SqlAgentPluginVersion.version == prepared.version,
+                )
+                .one_or_none()
+                is not None
+            )
+            if version_exists:
+                raise MlflowException(
+                    f"Agent plugin version '{name}' version '{prepared.version}' "
+                    "already exists",
+                    error_code=RESOURCE_ALREADY_EXISTS,
+                ) from e
+            raise MlflowException(
+                f"Agent plugin version '{name}' version '{prepared.version}' could not be "
+                "created because a dependency changed during registration; retry the "
+                "same version after resolving the dependency.",
+                error_code=RESOURCE_CONFLICT,
+            ) from e
+        return plugin_version.to_mlflow_entity()
+
     def create_agent_plugin_version(
         self,
         name: str,
@@ -462,106 +581,106 @@ class SqlAlchemySkillRegistryMixin:
         created_by: str | None = None,
     ):
         self._validate_agent_plugin_identity(name, organization)
-        self._validate_agent_plugin_status_reason(status_reason)
-        try:
-            parsed_status = SkillStatus(status)
-        except (TypeError, ValueError) as e:
-            raise MlflowException.invalid_parameter_value(
-                f"Invalid Agent Plugin status: {status!r}"
-            ) from e
-        if parsed_status not in (SkillStatus.ACTIVE, SkillStatus.DRAFT):
-            raise MlflowException.invalid_parameter_value(
-                "A newly created Agent Plugin version must have status 'active' or 'draft'."
-            )
-        if parsed_status is SkillStatus.ACTIVE and status_reason is not None:
-            raise MlflowException.invalid_parameter_value(
-                "Active Agent Plugin versions cannot have a status_reason"
-            )
+        parsed_status = self._validate_agent_plugin_version_request(status, status_reason)
 
         workspace = self._get_active_workspace()
         now = get_current_time_millis()
         with self.ManagedSessionMaker(read_only=False) as session:
             plugin = self._get_agent_plugin_or_raise(session, name, organization)
-
-            query = self._get_query(session, SqlAgentPlugin).filter(
-                SqlAgentPlugin.name == name,
-                SqlAgentPlugin.organization == organization,
-            )
-            # A version's search_text is built with the parent's description, so the
-            # description must not change while this version is being created. This
-            # no-op update locks the parent row until this `with` block ends.
-            locked = query.update(
-                {SqlAgentPlugin.last_updated_at: SqlAgentPlugin.last_updated_at},
-                synchronize_session=False,
-            )
-            if locked != 1:
-                raise MlflowException(
-                    f"Agent plugin '{name}' not found in organization '{organization}'",
-                    error_code=RESOURCE_DOES_NOT_EXIST,
-                )
-            # A locking read: on MySQL a plain read would return the description as of
-            # this transaction's first read above, not the latest committed one.
-            parent_description = (
-                query.with_entities(SqlAgentPlugin.description).with_for_update().scalar()
-            )
-
-            prepared = prepare_agent_plugin_version(
-                self,
+            return self._create_agent_plugin_version_in_session(
                 session,
+                plugin,
                 workspace=workspace,
                 name=name,
                 organization=organization,
                 version=version,
                 plugin_json=plugin_json,
-                source=source,
-                source_type=source_type,
-                ref=ref,
-                subpath=subpath,
                 skills=skills,
                 mcp_servers=mcp_servers,
+                source_type=source_type,
+                source=source,
+                ref=ref,
+                subpath=subpath,
+                parsed_status=parsed_status,
+                status_reason=status_reason,
+                created_by=created_by,
+                now=now,
             )
-            plugin_version = self._persist_agent_plugin_version(
+
+    def _get_or_create_agent_plugin_in_session(
+        self, session, name, organization, created_by, now
+    ):
+        query = self._get_query(session, SqlAgentPlugin).filter(
+            SqlAgentPlugin.name == name,
+            SqlAgentPlugin.organization == organization,
+        )
+        plugin = query.one_or_none()
+        if plugin is not None:
+            return plugin
+
+        plugin = self._with_workspace_field(
+            SqlAgentPlugin(
+                name=name,
+                organization=organization,
+                description=None,
+                icons=None,
+                created_by=created_by,
+                last_updated_by=created_by,
+                created_at=now,
+                last_updated_at=now,
+            )
+        )
+        # Keep the parent insert in the outer registration transaction. If version
+        # validation or persistence fails, the managed session rolls it back with
+        # the parent rather than leaving an empty plugin behind.
+        session.add(plugin)
+        session.flush()
+        return plugin
+
+    def register_agent_plugin(
+        self,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        skills: list[str] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source_type: str | None = None,
+        source: str | None = None,
+        ref: str | None = None,
+        subpath: str | None = None,
+        status: SkillStatus | str = SkillStatus.ACTIVE,
+        status_reason: str | None = None,
+        created_by: str | None = None,
+    ):
+        self._validate_agent_plugin_identity(name, organization)
+        parsed_status = self._validate_agent_plugin_version_request(status, status_reason)
+
+        workspace = self._get_active_workspace()
+        now = get_current_time_millis()
+        with self.ManagedSessionMaker(read_only=False) as session:
+            plugin = self._get_or_create_agent_plugin_in_session(
+                session, name, organization, created_by, now
+            )
+            return self._create_agent_plugin_version_in_session(
                 session,
                 plugin,
-                prepared,
-                parsed_status.value,
-                status_reason,
-                created_by,
-                now,
-                parent_description=parent_description,
+                workspace=workspace,
+                name=name,
+                organization=organization,
+                version=version,
+                plugin_json=plugin_json,
+                skills=skills,
+                mcp_servers=mcp_servers,
+                source_type=source_type,
+                source=source,
+                ref=ref,
+                subpath=subpath,
+                parsed_status=parsed_status,
+                status_reason=status_reason,
+                created_by=created_by,
+                now=now,
             )
-            try:
-                session.flush()
-            except IntegrityError as e:
-                # Flush can fail after the plugin version row is inserted, for
-                # example when a concurrently deleted Skill or MCP server makes
-                # a member foreign key invalid. Roll back before checking whether
-                # the requested plugin-version identity actually exists.
-                session.rollback()
-                version_exists = (
-                    self
-                    ._get_query(session, SqlAgentPluginVersion)
-                    .filter(
-                        SqlAgentPluginVersion.organization == organization,
-                        SqlAgentPluginVersion.name == name,
-                        SqlAgentPluginVersion.version == prepared.version,
-                    )
-                    .one_or_none()
-                    is not None
-                )
-                if version_exists:
-                    raise MlflowException(
-                        f"Agent plugin version '{name}' version '{prepared.version}' "
-                        "already exists",
-                        error_code=RESOURCE_ALREADY_EXISTS,
-                    ) from e
-                raise MlflowException(
-                    f"Agent plugin version '{name}' version '{prepared.version}' could not be "
-                    "created because a dependency changed during registration; retry the "
-                    "same version after resolving the dependency.",
-                    error_code=RESOURCE_CONFLICT,
-                ) from e
-            return plugin_version.to_mlflow_entity()
 
     def _persist_agent_plugin_version(
         self,

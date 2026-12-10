@@ -284,6 +284,25 @@ class SkillRegistryMixin:
 
     # --- AgentPluginVersion operations ---
 
+    def register_agent_plugin(
+        self,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        skills: list[str] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source_type: str | None = None,
+        source: str | None = None,
+        ref: str | None = None,
+        subpath: str | None = None,
+        status: SkillStatus | str = SkillStatus.ACTIVE,
+        status_reason: str | None = None,
+        created_by: str | None = None,
+    ) -> AgentPluginVersion:
+        """Create or reuse the parent and atomically register one version."""
+        raise NotImplementedError(self.__class__.__name__)
+
     def import_agent_plugin(
         self,
         name: str,

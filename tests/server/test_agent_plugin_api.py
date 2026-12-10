@@ -12,7 +12,6 @@ from mlflow.entities.mcp_server import MCPRemoteTransportType
 from mlflow.entities.skill import RegistryIcon, SkillStatus
 from mlflow.entities.skill_source import GitSource, SkillSourceType
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.server import handlers
 from mlflow.server.agent_plugin_api import (
     AgentPluginResponse,
@@ -545,8 +544,7 @@ def test_search_agent_plugin_versions_forwards_query_parameters(
 def test_register_agent_plugin_reuses_existing_parent(prefix: str):
     version = _agent_plugin_version_entity()
     store = mock.Mock()
-    store.get_agent_plugin.return_value = AgentPlugin(name="demo", organization="acme")
-    store.create_agent_plugin_version.return_value = version
+    store.register_agent_plugin.return_value = version
     client = TestClient(_create_agent_plugin_app())
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
@@ -556,19 +554,14 @@ def test_register_agent_plugin_reuses_existing_parent(prefix: str):
         )
 
     assert response.status_code == 200
-    store.get_agent_plugin.assert_called_once_with(name="demo", organization="acme")
-    store.create_agent_plugin.assert_not_called()
-    store.create_agent_plugin_version.assert_called_once()
+    store.register_agent_plugin.assert_called_once()
 
 
 @pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
 def test_register_agent_plugin_creates_missing_parent(prefix: str):
     version = _agent_plugin_version_entity()
     store = mock.Mock()
-    store.get_agent_plugin.side_effect = MlflowException(
-        "missing", error_code=RESOURCE_DOES_NOT_EXIST
-    )
-    store.create_agent_plugin_version.return_value = version
+    store.register_agent_plugin.return_value = version
     client = TestClient(_create_agent_plugin_app())
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
@@ -585,14 +578,7 @@ def test_register_agent_plugin_creates_missing_parent(prefix: str):
         )
 
     assert response.status_code == 200
-    store.create_agent_plugin.assert_called_once_with(
-        name="demo",
-        organization="acme",
-        description=None,
-        icons=None,
-        created_by=None,
-    )
-    store.create_agent_plugin_version.assert_called_once()
+    store.register_agent_plugin.assert_called_once()
 
 
 def test_agent_plugin_routes_reflect_skill_withdrawal(sql_agent_plugin_store):
@@ -670,8 +656,8 @@ def test_register_agent_plugin_failure_leaves_no_version_or_inline_endpoint(
     )
 
     assert response.status_code == 404
-    with pytest.raises(MlflowException, match="No resolved latest version"):
-        store.get_latest_agent_plugin_version("developer-tools", organization="acme")
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_agent_plugin("developer-tools", organization="acme")
     assert store.search_agent_plugin_versions("developer-tools", organization="acme") == []
     with store.ManagedSessionMaker() as session:
         assert session.query(SqlMCPAccessEndpoint).count() == before_endpoints
