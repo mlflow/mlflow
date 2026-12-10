@@ -90,8 +90,11 @@ jobs:
             /.github/workflows/merge.yml
             /.claude/skills/assess-merge/
             /.github/actions/setup-gateway/
+            /.github/actions/setup-python/
             /.claude/sandbox/gateway-proxy.mjs
             /.claude/scripts/install-claude.sh
+            /.python-version
+            /pyproject.toml
       - name: Prepare the PR diff and context
         id: prepare
         env:
@@ -99,6 +102,8 @@ jobs:
           POLICY: ${{ hashFiles('.github/workflows/merge.yml', '.claude/skills/assess-merge/**') }}
         run: |
           python3 .claude/skills/assess-merge/scripts/merge.py prepare
+      - uses: ./.github/actions/setup-python
+        if: steps.prepare.outputs.ready == 'true'
       - name: Install Claude Code
         if: steps.prepare.outputs.ready == 'true'
         run: |
@@ -142,6 +147,7 @@ jobs:
             x-databricks-use-coding-agent-mode: true
         run: |
           schema=$(yq -o=json -I=0 '.' .claude/skills/assess-merge/payload.schema.yml)
+          allowed_tools=$(jq -r '.commands | map("Bash(\(.))") | join(" ")' "$ASSESS_MERGE_INPUT")
           claude \
             --print \
             --output-format json \
@@ -149,12 +155,15 @@ jobs:
             --model "$MODEL" \
             --effort medium \
             --tools Bash \
+            --allowedTools "$allowed_tools" \
             --permission-mode dontAsk \
             --strict-mcp-config \
             --setting-sources project \
             --no-session-persistence \
             "/assess-merge $PR_NUMBER" < "$ASSESS_MERGE_INPUT" \
             | jq -e 'select(.subtype == "success" and .is_error == false) | .structured_output' > "$RUNNER_TEMP/verdict.json"
+          uvx check-jsonschema@0.37.4 \
+            --schemafile .claude/skills/assess-merge/payload.schema.yml "$RUNNER_TEMP/verdict.json"
           python3 .claude/skills/assess-merge/scripts/merge.py validate
       - name: Stop gateway proxy
         if: always() && steps.gateway-proxy.outcome != 'skipped'
