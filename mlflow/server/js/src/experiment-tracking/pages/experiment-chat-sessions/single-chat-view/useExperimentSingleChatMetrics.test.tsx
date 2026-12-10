@@ -90,15 +90,57 @@ describe('useExperimentSingleChatMetrics', () => {
     const { result } = renderHook(() => useExperimentSingleChatMetrics({ traceInfos }));
 
     // Assert
-    // Session tokens should be from the last trace
+    // Session tokens should be sum of all traces
     expect(result.current.sessionTokens).toEqual({
-      input_tokens: 200,
-      output_tokens: 100,
+      input_tokens: 450,
+      output_tokens: 225,
     });
     // Session latency should be sum of all traces
     expect(result.current.sessionLatency).toBeCloseTo(5.0);
     // Should have metrics for all three turns
     expect(result.current.perTurnMetrics).toHaveLength(3);
+  });
+
+  it('should sum total tokens across turns, skipping turns without token usage', () => {
+    // Arrange
+    const traceInfos: ModelTraceInfoV3[] = [
+      {
+        request_id: 'trace-1',
+        execution_duration: '0.026s',
+        trace_metadata: {
+          'mlflow.trace.tokenUsage': JSON.stringify({
+            input_tokens: 100,
+            output_tokens: 50,
+            total_tokens: 150,
+          }),
+        },
+      },
+      {
+        request_id: 'trace-2',
+        execution_duration: '0.1s',
+        trace_metadata: {},
+      },
+      {
+        request_id: 'trace-3',
+        execution_duration: '0s',
+        trace_metadata: {
+          'mlflow.trace.tokenUsage': JSON.stringify({
+            input_tokens: 200,
+            output_tokens: 100,
+            total_tokens: 300,
+          }),
+        },
+      },
+    ] as any;
+
+    const { result } = renderHook(() => useExperimentSingleChatMetrics({ traceInfos }));
+
+    // Assert
+    expect(result.current.sessionTokens).toEqual({
+      input_tokens: 300,
+      output_tokens: 150,
+      total_tokens: 450,
+    });
   });
 
   it('should handle traces with missing token usage metadata', () => {
@@ -134,7 +176,7 @@ describe('useExperimentSingleChatMetrics', () => {
     const { result } = renderHook(() => useExperimentSingleChatMetrics({ traceInfos }));
 
     // Assert
-    expect(result.current.sessionTokens).toBeUndefined();
+    expect(result.current.sessionTokens).toEqual({});
     expect(result.current.sessionLatency).toBe(1.5);
   });
 

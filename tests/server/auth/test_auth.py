@@ -468,14 +468,21 @@ def test_find_fastapi_validator_handles_static_prefix(monkeypatch):
     assert _find_fastapi_validator("/mlflow/api/2.0/mlflow/experiments/search", "GET") is None
 
 
-def test_find_fastapi_validator_leaves_prefixed_artifact_paths_to_flask(monkeypatch):
-    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, "/mlflow")
-    artifact_path = "/api/2.0/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+# Prefixes that overlap the API paths must not break the unprefixed artifact routes.
+@pytest.mark.parametrize("static_prefix", ["/mlflow", "/api", "/ajax-api"])
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_find_fastapi_validator_handles_prefixed_artifact_paths(
+    monkeypatch, method, static_prefix, api_prefix
+):
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, static_prefix)
+    artifact_path = f"{api_prefix}/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+    qualname = "_get_fastapi_proxy_artifact_validator.<locals>.validator"
 
-    native = _find_fastapi_validator(artifact_path, "GET")
-    assert native.__qualname__ == "_get_fastapi_proxy_artifact_validator.<locals>.validator"
-
-    assert _find_fastapi_validator(f"/mlflow{artifact_path}", "GET") is None
+    assert _find_fastapi_validator(artifact_path, method).__qualname__ == qualname
+    assert (
+        _find_fastapi_validator(f"{static_prefix}{artifact_path}", method).__qualname__ == qualname
+    )
 
 
 def test_proxy_artifact_mpu_path_detection():
@@ -839,6 +846,37 @@ def test_proxy_artifact_list_query_param_uses_experiment_permission_on_fastapi_s
         auth=(username2, password2),
     )
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "fastapi_client",
+    [
+        {
+            "MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini",
+            "_MLFLOW_SERVER_SERVE_ARTIFACTS": "true",
+            STATIC_PREFIX_ENV_VAR: "/mlflow",
+        }
+    ],
+    indirect=True,
+)
+def test_native_proxy_artifact_routes_enforce_permissions_under_static_prefix(
+    fastapi_client, monkeypatch
+):
+    base = fastapi_client.tracking_uri + "/mlflow"
+    owner, owner_pw = create_user(base)
+    other, other_pw = create_user(base)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = MlflowClient(base).create_experiment("prefixed-native-artifact-auth")
+
+    url = f"{base}/api/2.0/mlflow-artifacts/artifacts/{experiment_id}/run-id/artifacts/f.bin"
+    assert requests.put(url, data=b"payload").status_code == 401
+    assert requests.put(url, data=b"payload", auth=(other, other_pw)).status_code == 403
+    assert requests.put(url, data=b"payload", auth=(owner, owner_pw)).status_code == 200
+
+    assert requests.get(url, auth=(other, other_pw)).status_code == 403
+    resp = requests.get(url, auth=(owner, owner_pw))
+    assert resp.status_code == 200
+    assert resp.content == b"payload"
 
 
 @pytest.mark.parametrize("mpu_action", ["create", "complete", "abort"])
@@ -9413,8 +9451,8 @@ def test_dataset_apis_accept_double_encoded_bodies(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def test_invoke_endpoints_require_experiment_update_permission(client):
-    # invoke routes create runs in an experiment -> a user without update on it is denied.
+def test_run_creating_endpoints_require_experiment_update_permission(client):
+    # These routes create runs in an experiment -> a user without update on it is denied.
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
     attacker, attacker_pw = create_user(base)
@@ -9425,19 +9463,16 @@ def test_invoke_endpoints_require_experiment_update_permission(client):
         auth=(owner, owner_pw),
     ).json()["experiment_id"]
 
-    for path in (
-        "/ajax-api/3.0/mlflow/issues/invoke",
-        "/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+    for path, payload in (
+        ("/ajax-api/3.0/mlflow/issues/detect", {"model": "gateway:/my-endpoint"}),
+        (
+            "/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+            {"trace_ids": ["tr-1"], "serialized_scorers": ["s"]},
+        ),
     ):
         resp = requests.post(
             f"{base}{path}",
-            json={
-                "experiment_id": exp_id,
-                "trace_ids": ["tr-1"],
-                "categories": ["x"],
-                "provider": "p",
-                "serialized_scorers": ["s"],
-            },
+            json={"experiment_id": exp_id, **payload},
             auth=(attacker, attacker_pw),
         )
         assert resp.status_code == 403, f"{path} -> {resp.status_code}"
@@ -9447,13 +9482,7 @@ def test_invoke_endpoints_require_experiment_update_permission(client):
         # error (e.g. the invoke backend isn't wired in this test env).
         resp = requests.post(
             f"{base}{path}",
-            json={
-                "experiment_id": exp_id,
-                "trace_ids": ["tr-1"],
-                "categories": ["x"],
-                "provider": "p",
-                "serialized_scorers": ["s"],
-            },
+            json={"experiment_id": exp_id, **payload},
             auth=(owner, owner_pw),
         )
         assert resp.status_code != 403, f"{path} -> {resp.status_code}"
@@ -9482,80 +9511,6 @@ def test_issue_detection_schedule_state_requires_experiment_update(client):
     resp = requests.post(url, json={"experiment_id": exp_id}, auth=(owner, owner_pw))
     assert resp.status_code == 200
     assert resp.json() == {"next_fire_time_ms": None}
-
-
-@pytest.mark.parametrize(
-    "client",
-    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
-    indirect=True,
-)
-def test_issue_detection_invoke_requires_use_permission_on_secret(client):
-    # issues/invoke decrypts the referenced gateway secret into the job environment, so
-    # UPDATE on the caller's own experiment must not be enough to consume someone else's
-    # secret (GHSA-2m86-c5q7-rxgr).
-    base = client.tracking_uri
-    owner, owner_pw = create_user(base)
-    attacker, attacker_pw = create_user(base)
-
-    resp = requests.post(
-        f"{base}/api/3.0/mlflow/gateway/secrets/create",
-        json={
-            "secret_name": "owner-openai-key",
-            "secret_value": {"api_key": "sk-owner"},
-            "provider": "openai",
-        },
-        auth=(owner, owner_pw),
-    )
-    resp.raise_for_status()
-    secret_id = resp.json()["secret"]["secret_id"]
-
-    attacker_exp_id = requests.post(
-        f"{base}/api/2.0/mlflow/experiments/create",
-        json={"name": "attacker-exp"},
-        auth=(attacker, attacker_pw),
-    ).json()["experiment_id"]
-
-    payload = {
-        "experiment_id": attacker_exp_id,
-        "trace_ids": ["tr-1"],
-        "categories": ["x"],
-        "provider": "openai",
-        "model": "gpt-4o",
-        "secret_id": secret_id,
-    }
-    url = f"{base}/ajax-api/3.0/mlflow/issues/invoke"
-
-    # UPDATE on the experiment alone: denied at the secret boundary.
-    resp = requests.post(url, json=payload, auth=(attacker, attacker_pw))
-    assert resp.status_code == 403
-
-    # READ on the secret only exposes masked metadata; consuming it still requires USE.
-    grant_role_permission(base, attacker, "gateway_secret", secret_id, "READ")
-    resp = requests.post(url, json=payload, auth=(attacker, attacker_pw))
-    assert resp.status_code == 403
-
-    # Unknown secret id: fail closed rather than surface a permission oracle.
-    resp = requests.post(
-        url, json={**payload, "secret_id": "s-does-not-exist"}, auth=(attacker, attacker_pw)
-    )
-    assert resp.status_code == 403
-
-    # With USE the auth gate passes. The handler may still fail later (e.g. the job
-    # backend isn't wired in this test env), so only assert it is no longer a 403.
-    grant_role_permission(base, attacker, "gateway_secret", secret_id, "USE")
-    resp = requests.post(url, json=payload, auth=(attacker, attacker_pw))
-    assert resp.status_code != 403
-
-    # The secret owner (MANAGE) passes the gate against their own experiment.
-    owner_exp_id = requests.post(
-        f"{base}/api/2.0/mlflow/experiments/create",
-        json={"name": "owner-exp"},
-        auth=(owner, owner_pw),
-    ).json()["experiment_id"]
-    resp = requests.post(
-        url, json={**payload, "experiment_id": owner_exp_id}, auth=(owner, owner_pw)
-    )
-    assert resp.status_code != 403
 
 
 @pytest.mark.parametrize(
@@ -9608,11 +9563,11 @@ def test_cancel_issue_detection_run_needs_edit_whoever_started_the_run(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
-    # Without `model`, issues/detect runs on the model saved in the experiment's detection
-    # schedule, decrypting the stored secret it names into the job environment. That requires
-    # USE on the secret, as issues/invoke requires for a secret named in the request: EDIT on a
-    # shared experiment whose owner saved their own key in its schedule is not enough.
+def test_detect_issues_never_runs_on_the_schedule_secret(client):
+    # The model and the stored secret saved in an experiment's detection schedule belong to its
+    # scheduled runs. issues/detect never falls back to them, so a request without `model` is
+    # refused for everyone, and EDIT on a shared experiment gives no way to run on the key its
+    # owner saved in the schedule.
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
     collaborator, collaborator_pw = create_user(base)
@@ -9652,20 +9607,79 @@ def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
     url = f"{base}/api/3.0/mlflow/issues/detect"
     payload = {"experiment_id": exp_id}
 
+    # Refused for the collaborator, with or without USE on the secret, and for its owner.
+    callers = [(collaborator, collaborator_pw), (owner, owner_pw)]
+    for auth in callers:
+        resp = requests.post(url, json=payload, auth=auth)
+        assert resp.status_code == 400
+        assert "Missing value for required parameter 'model'" in resp.json()["message"]
+    grant_role_permission(base, collaborator, "gateway_secret", secret_id, "USE")
+    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
+    assert resp.status_code == 400
+
+    runs = requests.post(
+        f"{base}/api/2.0/mlflow/runs/search",
+        json={"experiment_ids": [exp_id]},
+        auth=(owner, owner_pw),
+    )
+    runs.raise_for_status()
+    assert runs.json().get("runs", []) == []
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_detect_issues_requires_use_permission_on_a_secret_named_in_the_request(client):
+    # The Issues tab names the stored secret it runs on, which the run decrypts into its job, so
+    # EDIT on the experiment is not enough to run on another user's key (GHSA-2m86-c5q7-rxgr).
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    collaborator, collaborator_pw = create_user(base)
+    resp = requests.post(
+        f"{base}/api/3.0/mlflow/gateway/secrets/create",
+        json={
+            "secret_name": "owner-key",
+            "secret_value": {"api_key": "sk-owner"},
+            "provider": "openai",
+        },
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    secret_id = resp.json()["secret"]["secret_id"]
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": "named-secret-exp"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    grant_role_permission(base, collaborator, "experiment", exp_id, "EDIT")
+
+    url = f"{base}/api/3.0/mlflow/issues/detect"
+    payload = {"experiment_id": exp_id, "model": "openai:/gpt-4o", "secret_id": secret_id}
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
     assert resp.status_code == 403
 
+    # READ on the secret only exposes masked metadata; running on it still requires USE.
     grant_role_permission(base, collaborator, "gateway_secret", secret_id, "READ")
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
     assert resp.status_code == 403
 
-    # With USE the auth gate passes. The handler may still fail later (job execution is not
-    # enabled in this test env), so only assert it is no longer a 403.
+    # An unknown secret ID fails closed rather than revealing whether the secret exists.
+    resp = requests.post(
+        url,
+        json={**payload, "secret_id": "s-does-not-exist"},
+        auth=(collaborator, collaborator_pw),
+    )
+    assert resp.status_code == 403
+
+    # Past the gate with USE. Job execution is off in this test server, so the request fails
+    # later, but not with a 403.
     grant_role_permission(base, collaborator, "gateway_secret", secret_id, "USE")
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
     assert resp.status_code != 403
 
-    # The owner holds the secret, so their own schedule passes the gate.
+    # The secret's owner, who can manage it, passes the gate too.
     resp = requests.post(url, json=payload, auth=(owner, owner_pw))
     assert resp.status_code != 403
 
@@ -9953,25 +9967,24 @@ def test_genai_evaluate_invoke_denies_a_registered_scorer_without_a_name(client)
 
 @pytest.mark.parametrize(
     "client",
-    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    [
+        {
+            "MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini",
+            # DetectIssues refuses any request while job execution is off, before it reads a
+            # trace. Nothing is submitted here: the request is rejected first.
+            "MLFLOW_SERVER_ENABLE_JOB_EXECUTION": "true",
+        }
+    ],
     indirect=True,
 )
 @pytest.mark.parametrize(
     ("path", "extra_payload"),
     [
         ("genai/evaluate/invoke", {"serialized_scorers": ['{"name": "judge"}']}),
-        (
-            "issues/invoke",
-            {
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        ),
+        ("issues/detect", {"model": "gateway:/my-endpoint"}),
     ],
 )
-def test_invoke_endpoints_reject_foreign_trace_ids(client, path, extra_payload):
+def test_trace_processing_endpoints_reject_foreign_trace_ids(client, path, extra_payload):
     # UPDATE on the caller's own experiment must not be enough to process a trace from an
     # experiment the caller cannot read (GHSA-v7w2-x9m4-3743).
     base = client.tracking_uri

@@ -50,6 +50,15 @@ spec:
           port: 8333
         - protocol: TCP
           port: 8334
+    {{- if .Values.garbageCollection.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "mlflow.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.value_options.port }}
+    {{- end }}
     {{- with .Values.networkPolicy.additionalEgressRules }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

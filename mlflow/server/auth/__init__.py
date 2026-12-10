@@ -67,7 +67,7 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
-from mlflow.genai.discovery.schedule import read_detection_schedule, scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import scheduled_detection_secret_id
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -407,7 +407,6 @@ from mlflow.server.auth.routes import (
     GRANT_USER_PERMISSION,
     HOME,
     INVOKE_GENAI_EVALUATE,
-    INVOKE_ISSUE_DETECTION,
     INVOKE_SCORER,
     JOB_CANCEL,
     JOB_GET,
@@ -454,7 +453,6 @@ from mlflow.server.handlers import (
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
-    _remember_authorized_detection_model,
     catch_mlflow_exception,
     get_endpoints,
     get_service_endpoints,
@@ -3776,9 +3774,7 @@ def _is_supported_experiment_grant_id(value: str) -> bool:
 
 
 def _scope_experiment_search_query() -> None:
-    message = _get_request_message(
-        SearchExperiments(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
-    )
+    message = _get_request_message(SearchExperiments(), schema={"filter": [_assert_string]})
     # Validate before composing so caller comments cannot swallow the authorization clause.
     SearchExperimentsUtils.parse_search_filter(message.filter)
     scope = _get_resource_read_scope_for_user(
@@ -3804,9 +3800,7 @@ _MAX_SCOPED_SEARCH_NAMES = 900
 
 
 def _scope_registered_model_search_query() -> None:
-    message = _get_request_message(
-        SearchRegisteredModels(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
-    )
+    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
     # Validate before composing so caller comments cannot swallow the authorization clause.
     parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
     # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
@@ -3896,7 +3890,6 @@ def _scope_batch_trace_query() -> None:
     message = _get_request_message(
         message,
         schema={"experiment_ids": [_assert_array, _assert_item_type_string]},
-        raise_on_parse_error=True,
     )
     scoped_ids = _scope_experiment_ids(message, allow_missing=True)
     if scoped_ids is None:
@@ -3913,7 +3906,6 @@ def _scope_logged_model_query() -> None:
     message = _get_request_message(
         SearchLoggedModels(),
         schema={"experiment_ids": [_assert_array, _assert_item_type_string, _assert_required]},
-        raise_on_parse_error=True,
     )
     experiment_ids = _scope_experiment_ids(message, allow_missing=False)
     if experiment_ids is None:
@@ -4147,28 +4139,6 @@ def validate_can_update_gateway_model_definition():
         # No secret being changed, just return True
         return True
 
-    return _get_gateway_secret_permission(secret_id).can_use
-
-
-def validate_can_invoke_issue_detection():
-    """
-    Issue detection creates a run in the request's experiment and, when ``secret_id`` is
-    given, decrypts that gateway secret into the job environment. Require UPDATE on the
-    experiment and USE on the secret, mirroring model-definition creation. The run it
-    creates puts this on the same create shape as ``validate_can_create_run``. Its job reads the
-    requested traces straight from the store, so a trace DENY refuses the request, as it does
-    for invoking a scorer.
-    """
-    trace = Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)
-    if not _authorize_create_in_experiment(
-        _get_request_param("experiment_id"), RESOURCE_TYPE_RUN, [trace]
-    ):
-        return False
-    body = request.get_json(silent=True)
-    secret_id = body.get("secret_id") if isinstance(body, dict) else None
-    # An absent or empty secret_id is also a no-op in the handler (no credentials fetched).
-    if not secret_id:
-        return True
     return _get_gateway_secret_permission(secret_id).can_use
 
 
@@ -5604,9 +5574,9 @@ BEFORE_REQUEST_VALIDATORS = {
     # validators for them are added in the update block below.
     if "/scorers/online-config" not in http_path
     # ``get_endpoints`` hardcodes the view function as the handler for explicitly
-    # defined endpoints (e.g. ``/mlflow/issues/invoke``), ignoring the selector we
+    # defined endpoints (e.g. ``/mlflow/genai/evaluate/invoke``), ignoring the selector we
     # pass. Keep only genuine auth validators so a view function like
-    # ``_invoke_issue_detection_handler`` isn't mistakenly invoked as a before-request
+    # ``_invoke_genai_evaluate_handler`` isn't mistakenly invoked as a before-request
     # validator (which would run the endpoint's side effects — creating runs and
     # submitting jobs — a second time, before the real handler runs).
     and handler in BEFORE_REQUEST_HANDLERS.values()
@@ -5700,8 +5670,6 @@ BEFORE_REQUEST_VALIDATORS.update({
     # INVOKE_SCORER applies a scorer to EXISTING traces and creates no run, despite what
     # the grouping below suggests; it reads traces and may write assessments.
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
-    # Issue detection may also consume a gateway secret -> additionally require USE on it.
-    (INVOKE_ISSUE_DETECTION, "POST"): validate_can_invoke_issue_detection,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -5853,11 +5821,10 @@ def validate_can_delete_dataset():
 
 
 def _experiment_ids_from_request(request_message) -> list[str]:
-    # Use the handler's request-source normalization; reject partial parses for authorization.
+    # Use the handler's request-source normalization.
     message = _get_request_message(
         request_message,
         schema={"experiment_ids": [_assert_array, _assert_item_type_string]},
-        raise_on_parse_error=True,
     )
     return list(message.experiment_ids)
 
@@ -6001,18 +5968,14 @@ def validate_can_detect_issues():
     Detection creates a run in the request's experiment, so this requires what creating a run
     does. Its job then searches and reads the experiment's traces with ``filter_string`` straight
     from the store, so it also requires what searching them with that filter does. That covers
-    ``trace_ids`` too, since the handler rejects a trace outside the experiment. Without an
-    explicit ``model``, the run uses the model saved in the experiment's detection schedule, and
-    when the run would decrypt a stored gateway secret for it the caller also needs USE on it, as
-    ``validate_can_invoke_issue_detection`` requires for a secret named in the request.
+    ``trace_ids`` too, since the handler rejects a trace outside the experiment. The run decrypts
+    a stored gateway secret only when the request names one in ``secret_id``, and then the caller
+    also needs USE on it. A run never uses the secret saved in the experiment's detection schedule,
+    so that one isn't checked here.
 
     The job also reads the traces' assessments and logs its own straight through the store, so an
     explicit DENY on assessments refuses the request. Absent an assessment grant the experiment
     governs, as it does for the assessments a trace read returns.
-
-    The handler runs on the schedule model checked here rather than reading the schedule again,
-    so a schedule edit landing between this check and the handler can't swap in a secret the
-    caller was never checked for.
     """
     message = _get_request_message(DetectIssues())
     if not message.experiment_id:
@@ -6027,22 +5990,10 @@ def validate_can_detect_issues():
         return False
     if not _authorize_trace_search([message.experiment_id], message.filter_string):
         return False
-    if message.model:
-        return True
-    try:
-        experiment = _get_tracking_store().get_experiment(message.experiment_id)
-    except MlflowException as e:
-        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return False
-        raise
-    schedule = read_detection_schedule(experiment)
-    saved_model = schedule.model if schedule is not None else None
-    _remember_authorized_detection_model(message.experiment_id, saved_model)
-    if saved_model is None:
-        return True
-    if not (secret_id := saved_model.credential_secret_id):
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
+    if message.secret_id:
+        # The handler decrypts a secret named in the request, so it needs USE.
+        return _get_gateway_secret_permission(message.secret_id).can_use
+    return True
 
 
 def validate_can_cancel_issue_detection_run():
@@ -6304,7 +6255,7 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
         return route_validator if route_validator is not None else _deny_unmatched_route
 
     # Whole /mlflow/issues/ family; unknown paths fail closed, except the not-yet-gated
-    # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS (e.g. invoke), which fall through.
+    # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS, which fall through.
     if "/mlflow/issues/" in req.path:
         validator = next(
             (
@@ -8957,11 +8908,23 @@ def _authenticate_custom_for_fastapi(
             matching Flask ``_before_request`` failure semantics.
     """
     headers = dict(request.headers)
-    with app.test_request_context(
-        path=request.url.path,
-        method=request.method,
-        headers=headers,
-        query_string=request.url.query or "",
+    # Flask resolves the workspace before calling the auth function, but this bridge runs
+    # before the FastAPI middleware does, so bind it here for plugins that read it.
+    workspace = resolve_workspace_for_request_if_enabled(
+        get_routed_asgi_path(request), request.headers.get(WORKSPACE_HEADER_NAME)
+    )
+    with (
+        workspace_context.ServerWorkspaceContext(workspace.name if workspace else None),
+        app.test_request_context(
+            path=request.url.path,
+            method=request.method,
+            headers=headers,
+            query_string=request.url.query or "",
+            environ_overrides={
+                "wsgi.url_scheme": request.url.scheme,
+                **({"REMOTE_ADDR": request.client.host} if request.client else {}),
+            },
+        ),
     ):
         authorization = authenticate_request()
         if isinstance(authorization, Response):
@@ -9827,10 +9790,13 @@ def _find_fastapi_validator(
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
 
-    # `artifact_router` is not registered under `--static-prefix`, so this matches the
-    # raw path; prefixed artifact requests fall through to Flask, which owns their auth.
+    # `artifact_router` serves both the prefixed and the unprefixed paths under
+    # `--static-prefix`. Match the raw path first so an unprefixed request still
+    # resolves when the prefix overlaps the API path (e.g. `--static-prefix /api`).
     if _is_native_fastapi_proxy_artifact_path(path, method):
         return _get_fastapi_proxy_artifact_validator(path, method)
+    if _is_native_fastapi_proxy_artifact_path(unprefixed, method):
+        return _get_fastapi_proxy_artifact_validator(unprefixed, method)
 
     if is_mcp_server_api_path(path):
         return _get_mcp_server_validator(path)

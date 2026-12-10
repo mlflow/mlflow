@@ -107,11 +107,20 @@ def test_publish_posts_approval_on_unchanged_head(
     })
 
 
-def test_publish_posts_findings_on_changed_head(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("event", "body", "comments"),
+    [("COMMENT", "One finding.", [COMMENT]), ("APPROVE", "Looks good.", [])],
+)
+def test_publish_posts_comment_on_changed_head(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    event: str,
+    body: str,
+    comments: list[dict[str, Any]],
 ) -> None:
     post = Mock(return_value={"html_url": "https://example.com/review"})
-    payload = {"event": "COMMENT", "body": "One finding.", "comments": [COMMENT]}
+    payload = {"event": event, "body": body, "comments": comments}
     publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=payload, post=post)
     post.assert_called_once_with({
         "commit_id": REVIEWED,
@@ -119,19 +128,10 @@ def test_publish_posts_findings_on_changed_head(
         "body": (
             "> [Review run](https://example.com/run).\n\n> [!WARNING]\n"
             f"> The PR head has changed from {REVIEWED} since this review started. "
-            "Run `/review` again to cover the latest changes.\n\nOne finding."
+            f"Run `/review` again to cover the latest changes.\n\n{body}"
         ),
-        "comments": [COMMENT],
+        "comments": comments,
     })
-
-
-def test_publish_skips_approval_on_changed_head(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    post = Mock()
-    payload = {"event": "APPROVE", "body": "ok", "comments": []}
-    publish(cli, monkeypatch, tmp_path, head=PUSHED, payload=payload, post=post)
-    post.assert_not_called()
 
 
 def test_publish_requires_review_payload() -> None:

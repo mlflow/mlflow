@@ -437,6 +437,42 @@ def test_evaluate_passed_respects_scorer_pass_if(server_config):
     assert "confidence" in failing.reason
 
 
+def test_evaluate_passed_respects_pass_if_for_named_feedback(server_config):
+    @scorer(pass_if=lambda v: v >= 0.8)
+    def quality_check(outputs):
+        return Feedback(name="answer_quality", value=0.9 if outputs == "good" else 0.5)
+
+    passing = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "good"}],
+        scorers=[quality_check],
+    )
+    assert passing.passed, passing.reason
+
+    failing = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "bad"}],
+        scorers=[quality_check],
+    )
+    assert not failing.passed
+    assert failing.reason == "answer_quality: value=0.5"
+
+
+def test_evaluate_passed_does_not_apply_pass_if_to_another_scorers_feedback(server_config):
+    @scorer(pass_if=lambda v: v != "unsafe")
+    def categorical(outputs):
+        return Feedback(name="safety", value="safe")
+
+    @scorer
+    def safety(outputs):
+        return Feedback(name="policy_check", value="no")
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "x"}, "outputs": "good"}],
+        scorers=[categorical, safety],
+    )
+    assert not result.passed
+    assert result.reason == "policy_check: value='no'"
+
+
 @pytest.mark.parametrize(
     ("quality_criteria", "expected_reason"),
     [
@@ -540,15 +576,21 @@ def test_evaluate_without_quality_criteria_logs_no_tag(server_config):
 
 
 @pytest.mark.parametrize(
-    ("scorer_name", "match"),
-    [("dup", "matches more than one scorer"), ("typo", "doesn't match any scorer")],
+    ("scorer_names", "quality_criteria", "match"),
+    [
+        # Duplicate scorer names are rejected before quality criteria are parsed.
+        (("dup", "dup"), "dup >= 0.5", "Duplicate scorer names"),
+        (("first", "second"), "typo >= 0.5", "doesn't match any scorer"),
+    ],
 )
-def test_evaluate_rejects_invalid_quality_criteria_before_starting_run(scorer_name, match):
-    @scorer(name="dup")
+def test_evaluate_rejects_invalid_quality_criteria_before_starting_run(
+    scorer_names, quality_criteria, match
+):
+    @scorer(name=scorer_names[0])
     def first(outputs) -> bool:
         return True
 
-    @scorer(name="dup")
+    @scorer(name=scorer_names[1])
     def second(outputs) -> bool:
         return True
 
@@ -556,7 +598,7 @@ def test_evaluate_rejects_invalid_quality_criteria_before_starting_run(scorer_na
         mlflow.genai.evaluate(
             data=[{"inputs": {"q": "x"}, "outputs": "good"}],
             scorers=[first, second],
-            quality_criteria=f"{scorer_name} >= 0.5",
+            quality_criteria=quality_criteria,
         )
 
     assert mlflow.search_runs(output_format="list") == []
@@ -2468,7 +2510,10 @@ def test_scorer_rate_limiter_is_wired_to_scorers(monkeypatch):
         RPSRateLimiter, "acquire", autospec=True, side_effect=lambda self: None
     ) as mock_acquire:
         data = [{"inputs": {"q": f"Q{i}"}, "outputs": "a"} for i in range(3)]
-        mlflow.genai.evaluate(data=data, scorers=[always_pass, always_pass])
+        # Two scorers so the rate limiter is exercised once per scorer per row; `evaluate`
+        # requires distinct names.
+        second_scorer = always_pass.model_copy(update={"name": "always_pass_2"})
+        mlflow.genai.evaluate(data=data, scorers=[always_pass, second_scorer])
         # 3 items x 2 scorers = 6 scorer acquire calls (no predict_fn → no predict acquires)
         assert mock_acquire.call_count == 6
 

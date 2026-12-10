@@ -1,20 +1,43 @@
+import itertools
 import logging
+import threading
+from collections.abc import Callable
 
 from mlflow.exceptions import MlflowException
 
 _logger = logging.getLogger(__name__)
+
+# Processors that MLflow features register for themselves (e.g. AI Gateway content
+# redaction). They are kept out of the user-facing TracingConfig so that
+# `mlflow.tracing.configure()` / `reset()` can neither drop them nor see them, and they
+# run before the user's processors so those only ever see redacted spans.
+_internal_span_processors: list[Callable[..., None]] = []
+_internal_span_processors_lock = threading.Lock()
+
+
+def register_internal_span_processor(processor: Callable[..., None]) -> None:
+    """Register a span processor that applies regardless of the user's tracing config.
+
+    Idempotent and cheap once registered, so features can call it on every use.
+    """
+    if processor in _internal_span_processors:
+        return
+    with _internal_span_processors_lock:
+        if processor not in _internal_span_processors:
+            _internal_span_processors.append(processor)
 
 
 def apply_span_processors(span):
     """Apply configured span processors sequentially to the span."""
     from mlflow.tracing.config import get_config
 
-    config = get_config()
-    if not config.span_processors:
+    user_processors = get_config().span_processors
+    if not _internal_span_processors and not user_processors:
         return
+    processors = itertools.chain(_internal_span_processors, user_processors)
 
     non_null_return_processors = []
-    for processor in config.span_processors:
+    for processor in processors:
         try:
             result = processor(span)
             if result is not None:

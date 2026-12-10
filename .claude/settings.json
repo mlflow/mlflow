@@ -42,6 +42,17 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/stop.sh\"",
+            "timeout": 5.0
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [

@@ -4,11 +4,6 @@ description: Diagnose pull request problems and propose supported repair actions
 argument-hint: "<trusted_checkout> <pr_checkout> <context_path> <out_dir>"
 arguments: [trusted_checkout, pr_checkout, context_path, out_dir]
 disable-model-invocation: true
-hooks:
-  Stop:
-    - hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/stop.sh"'
 ---
 
 # Repair a PR

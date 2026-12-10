@@ -76,10 +76,12 @@ def test_session_serialization():
     session.set_pending_message("user", "Pending")
     session.update_context({"trace_id": "tr-123"})
     session.provider_session_id = "provider-session-456"
+    session.workspace = "team-a"
 
     data = session.to_dict()
     restored = Session.from_dict(data)
 
+    assert restored.workspace == "team-a"
     assert len(restored.messages) == 2
     assert restored.messages[0].content == "Hello"
     assert restored.messages[1].content == "Hi"
@@ -96,6 +98,7 @@ def test_session_serialization_with_no_pending_message():
     restored = Session.from_dict(data)
 
     assert restored.pending_message is None
+    assert restored.workspace is None
     assert len(restored.messages) == 1
 
 

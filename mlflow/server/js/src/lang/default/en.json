@@ -7479,10 +7479,6 @@
     "defaultMessage": "Download as SVG",
     "description": "Experiment page > compare runs tab > chart header > download as SVG option"
   },
-  "LjeQn8": {
-    "defaultMessage": "This experiment's issue detection settings could not be refreshed, so this run uses the last ones loaded. Reopen this dialog to try again.",
-    "description": "Warning in the issue detection modal shown when the saved detection settings could not be refreshed and the previously loaded ones are used"
-  },
   "Ll6vbT": {
     "defaultMessage": "Model versions in the `{currentStage}` stage will be moved to the `Archived` stage.",
     "description": "Tooltip text for transitioning existing model versions in stage to archived\n     in the model versions page"
@@ -8478,6 +8474,10 @@
   "OfLABN": {
     "defaultMessage": "Close",
     "description": "Error modal close button text"
+  },
+  "Ofjush": {
+    "defaultMessage": "Assessments",
+    "description": "Trace filter field dropdown section for feedback and expectation fields"
   },
   "OhVnQ5": {
     "defaultMessage": "Record saved",
@@ -10119,10 +10119,6 @@
     "defaultMessage": "A fingerprint of all scorers in this run.",
     "description": "Tooltip explaining what the eval run scorers digest identifies"
   },
-  "Tyh+hX": {
-    "defaultMessage": "This experiment's issue detection settings could not be read, so this run will use the defaults: all focus areas and no saved priorities.",
-    "description": "Warning in the issue detection modal shown when the saved detection settings could not be loaded"
-  },
   "U+0wfV": {
     "defaultMessage": "Trace name",
     "description": "Column selector label for the trace-name column"
@@ -11586,6 +11582,10 @@
   "YMOiLx": {
     "defaultMessage": "Save",
     "description": "Save-changes button on the dataset record drawer footer"
+  },
+  "YMP608": {
+    "defaultMessage": "Select at most {max} traces.",
+    "description": "Tooltip on the disabled Run button when more traces are selected than one run accepts"
   },
   "YNcXIi": {
     "defaultMessage": "Run",
@@ -13459,6 +13459,10 @@
     "defaultMessage": "Next run as saved: {when}",
     "description": "Experiment issues tab > Schedule modal line stating when the schedule as currently saved next runs; it does not follow unsaved edits"
   },
+  "eJgMS1": {
+    "defaultMessage": "Tags and metadata",
+    "description": "Trace filter field dropdown section for tag and metadata fields"
+  },
   "eLgTRT": {
     "defaultMessage": "Key",
     "description": "Tag key label in unified trace tag assignment modal"
@@ -13830,6 +13834,10 @@
   "fSm3ue": {
     "defaultMessage": "Category choices",
     "description": "Categorical options list label"
+  },
+  "fTnPZk": {
+    "defaultMessage": "Spans",
+    "description": "Trace filter field dropdown section for span fields"
   },
   "fUB5d7": {
     "defaultMessage": "Session ID",
@@ -17327,6 +17335,10 @@
     "defaultMessage": "{start} – {end}",
     "description": "Selected date range in the evaluation chart context chip"
   },
+  "prQ7A2": {
+    "defaultMessage": "Trace",
+    "description": "Trace filter field dropdown section for trace-level fields"
+  },
   "prRya4": {
     "defaultMessage": "Model",
     "description": "Gateway > Endpoint details > Section title for model configuration card"
@@ -18534,6 +18546,10 @@
   "tcQ02J": {
     "defaultMessage": "Delete",
     "description": "Confirm button label on the delete-custom-view modal"
+  },
+  "tcoDj8": {
+    "defaultMessage": "You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue.",
+    "description": "Warning shown when more traces are selected than one issue detection run accepts"
   },
   "tez9iz": {
     "defaultMessage": "About",

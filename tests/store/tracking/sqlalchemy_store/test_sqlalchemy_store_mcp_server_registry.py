@@ -1,6 +1,7 @@
 from unittest import mock
 
 import pytest
+import sqlalchemy
 
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPStatus, MCPTool
 from mlflow.entities.mcp_server_version import ConnectOptionSettings
@@ -1072,6 +1073,36 @@ def test_get_mcp_server_version_by_alias(store):
     assert sv.version == "1.0.0"
 
 
+def test_get_mcp_server_version_by_alias_holds_single_connection(store):
+    store.create_mcp_server_version(
+        _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
+    )
+    store.set_mcp_server_alias("io.github.test/server", "stable", "1.0.0")
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        sv = store.get_mcp_server_version_by_alias("io.github.test/server", "stable")
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert sv.version == "1.0.0"
+    assert active_connections == 0
+    assert peak_connections == 1
+
+
 def test_get_mcp_server_version_by_latest_alias(store):
     store.create_mcp_server_version(
         _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
@@ -1885,6 +1916,57 @@ def test_search_mcp_access_endpoints_filter_by_server_name(store):
     for filter_string, expected_urls in filters_and_urls:
         result = store.search_mcp_access_endpoints(filter_string=filter_string)
         assert {endpoint.url for endpoint in result} == expected_urls
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name like '%alpha%'", {"io.github.test/alpha"}),
+        ("name ilike '%ALPHA%'", {"io.github.test/alpha"}),
+        ("status in ('active')", {"io.github.test/alpha"}),
+        ("tags.env like 'pr%'", {"io.github.test/alpha"}),
+        ("tags.env ilike 'PR%'", {"io.github.test/alpha"}),
+    ],
+)
+def test_search_mcp_servers_filter_lowercase_comparators(store, filter_string, expected_names):
+    _create_version(store, "io.github.test/alpha", "1.0.0", status=MCPStatus.ACTIVE)
+    _create_version(store, "io.github.test/beta", "1.0.0", status=MCPStatus.DRAFT)
+    store.set_mcp_server_tag("io.github.test/alpha", "env", "prod")
+    store.set_mcp_server_tag("io.github.test/beta", "env", "staging")
+    result = store.search_mcp_servers(filter_string=filter_string)
+    assert {s.name for s in result} == expected_names
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    ["status like 'act%'", "status ilike 'ACT%'", "status in ('active')"],
+)
+def test_search_mcp_server_versions_filter_lowercase_comparators(store, filter_string):
+    _create_version(store, "io.github.test/server", "1.0.0", status=MCPStatus.ACTIVE)
+    _create_version(store, "io.github.test/server", "2.0.0", status=MCPStatus.DRAFT)
+    result = store.search_mcp_server_versions("io.github.test/server", filter_string=filter_string)
+    assert {v.version for v in result} == {"1.0.0"}
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "transport_type like 'stream%'",
+        "transport_type ilike 'STREAM%'",
+        "server_name in ('io.github.test/server1')",
+    ],
+)
+def test_search_mcp_access_endpoints_filter_lowercase_comparators(store, filter_string):
+    for name, url, transport in (
+        ("io.github.test/server1", "https://a.com", MCPRemoteTransportType.STREAMABLE_HTTP),
+        ("io.github.test/server2", "https://b.com", MCPRemoteTransportType.SSE),
+    ):
+        _setup_server(store, name)
+        store.create_mcp_access_endpoint(
+            name, url, server_version="1.0.0", transport_type=transport
+        )
+    result = store.search_mcp_access_endpoints(filter_string=filter_string)
+    assert {endpoint.url for endpoint in result} == {"https://a.com"}
 
 
 def test_search_mcp_servers_filter_by_status(store):

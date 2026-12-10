@@ -4,15 +4,10 @@ import json
 from types import SimpleNamespace
 
 import flask
+import pytest
 
 import mlflow.server.auth as a
-from mlflow.exceptions import MlflowException
-from mlflow.genai.discovery.schedule import DetectionCadence, DetectionSchedule, ScheduleModel
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.protos.issues_pb2 import Issue as ProtoIssue
-from mlflow.utils.mlflow_tags import (
-    MLFLOW_ISSUE_DETECTION_SCHEDULE,
-)
 
 
 def _run(monkeypatch, validator, body, *, can_update=False, can_read=False):
@@ -61,7 +56,6 @@ def _run_detect_issues(
     *,
     can_create=True,
     can_search=True,
-    schedule_json=None,
     can_use=False,
     searches=None,
 ):
@@ -77,15 +71,12 @@ def _run_detect_issues(
 
     monkeypatch.setattr(a, "_authorize_trace_search", authorize_trace_search)
 
-    def get_experiment(experiment_id):
-        if experiment_id == "missing":
-            raise MlflowException("no such experiment", error_code=RESOURCE_DOES_NOT_EXIST)
-        tags = {MLFLOW_ISSUE_DETECTION_SCHEDULE: schedule_json} if schedule_json else {}
-        return SimpleNamespace(experiment_id=experiment_id, tags=tags)
+    def read_the_store():
+        # The schedule's model and secret belong to the scheduled runs, so the experiment, which
+        # holds them, is never read to authorize a request.
+        raise AssertionError("validate_can_detect_issues read the tracking store")
 
-    monkeypatch.setattr(
-        a, "_get_tracking_store", lambda: SimpleNamespace(get_experiment=get_experiment)
-    )
+    monkeypatch.setattr(a, "_get_tracking_store", read_the_store)
 
     def secret_permission(secret_id):
         secret_checks.append(secret_id)
@@ -95,10 +86,6 @@ def _run_detect_issues(
     app = flask.Flask(__name__)
     with app.test_request_context(data=json.dumps(body), content_type="application/json"):
         return a.validate_can_detect_issues(), secret_checks
-
-
-def _schedule_json(model):
-    return DetectionSchedule(cadence=DetectionCadence.DAILY, model=model).to_json()
 
 
 def test_detect_issues_requires_creating_a_run_in_the_experiment(monkeypatch):
@@ -118,41 +105,27 @@ def test_detect_issues_requires_searching_the_experiments_traces(monkeypatch):
     assert _run_detect_issues(monkeypatch, body, can_search=False) == (False, [])
 
 
-def test_detect_issues_requires_use_on_the_schedule_secret(monkeypatch):
-    # Without `model` the run uses the schedule's saved model, and a direct provider selection
-    # runs on the stored secret it names, which requires USE on that secret.
-    schedule = _schedule_json(ScheduleModel(provider="openai", model="gpt-5", secret_id="s-1"))
-    body = {"experiment_id": "e1"}
-    assert _run_detect_issues(monkeypatch, body, schedule_json=schedule, can_use=False) == (
-        False,
-        ["s-1"],
-    )
-    assert _run_detect_issues(monkeypatch, body, schedule_json=schedule, can_use=True) == (
-        True,
-        ["s-1"],
-    )
+def test_detect_issues_requires_use_on_a_secret_named_in_the_request(monkeypatch):
+    # A secret named in the request is decrypted for the run.
+    body = {"experiment_id": "e1", "model": "openai:/gpt-5", "secret_id": "s-2"}
+    assert _run_detect_issues(monkeypatch, body, can_use=False) == (False, ["s-2"])
+    assert _run_detect_issues(monkeypatch, body, can_use=True) == (True, ["s-2"])
 
 
-def test_detect_issues_skips_the_secret_check_when_none_is_used(monkeypatch):
-    endpoint_schedule = _schedule_json(ScheduleModel(endpoint_name="saved-endpoint"))
-    secret_schedule = _schedule_json(
-        ScheduleModel(provider="openai", model="gpt-5", secret_id="s-1")
-    )
-    # A gateway endpoint carries its own credential, and no schedule leaves the handler to reject.
-    assert _run_detect_issues(
-        monkeypatch, {"experiment_id": "e1"}, schedule_json=endpoint_schedule
-    ) == (True, [])
-    assert _run_detect_issues(monkeypatch, {"experiment_id": "e1"}) == (True, [])
-    # An explicit model replaces the schedule's, so its secret is never used.
-    assert _run_detect_issues(
-        monkeypatch,
+@pytest.mark.parametrize(
+    "body",
+    [
         {"experiment_id": "e1", "model": "openai:/gpt-5"},
-        schedule_json=secret_schedule,
-    ) == (True, [])
-
-
-def test_detect_issues_denies_a_missing_experiment(monkeypatch):
-    assert _run_detect_issues(monkeypatch, {"experiment_id": "missing"}) == (False, [])
+        {"experiment_id": "e1", "model": "gateway:/e"},
+        # A request without a model passes here and is refused by the handler, which requires one.
+        {"experiment_id": "e1"},
+    ],
+    ids=["provider_model", "gateway_model", "no_model"],
+)
+def test_detect_issues_checks_no_secret_when_the_request_names_none(monkeypatch, body):
+    # The server's own key and a gateway endpoint's credential aren't the caller's to be checked
+    # for. Neither is the secret saved in the detection schedule, which a run never uses.
+    assert _run_detect_issues(monkeypatch, body) == (True, [])
 
 
 def _run_cancel_detection(monkeypatch, *, can_update=True, run=True):
@@ -209,64 +182,3 @@ def test_detect_issues_requires_that_assessments_are_not_denied(monkeypatch):
             ],
         )
     ]
-
-
-def test_detect_issues_hands_the_checked_schedule_model_to_the_handler(monkeypatch):
-    from mlflow.server.handlers import _saved_detection_model
-
-    checked = ScheduleModel(provider="openai", model="gpt-5", secret_id="s-1")
-    edited = ScheduleModel(provider="openai", model="gpt-5", secret_id="s-2")
-    monkeypatch.setattr(a, "authenticate_request", lambda: SimpleNamespace(username="u"))
-    monkeypatch.setattr(a, "_authorize_create_in_experiment", lambda *_args: True)
-    monkeypatch.setattr(a, "_authorize_trace_search", lambda *_: True)
-    monkeypatch.setattr(
-        a, "_get_gateway_secret_permission", lambda _: SimpleNamespace(can_use=True)
-    )
-    experiment = SimpleNamespace(
-        experiment_id="e1", tags={MLFLOW_ISSUE_DETECTION_SCHEDULE: _schedule_json(checked)}
-    )
-    monkeypatch.setattr(
-        a, "_get_tracking_store", lambda: SimpleNamespace(get_experiment=lambda _: experiment)
-    )
-    app = flask.Flask(__name__)
-    with app.test_request_context(
-        data=json.dumps({"experiment_id": "e1"}), content_type="application/json"
-    ):
-        assert a.validate_can_detect_issues() is True
-        # A schedule edit landing after the check doesn't reach the run.
-        reread = SimpleNamespace(
-            experiment_id="e1", tags={MLFLOW_ISSUE_DETECTION_SCHEDULE: _schedule_json(edited)}
-        )
-        assert _saved_detection_model(reread).secret_id == "s-1"
-        # The record is bound to the experiment it was checked for.
-        other = SimpleNamespace(
-            experiment_id="e2", tags={MLFLOW_ISSUE_DETECTION_SCHEDULE: _schedule_json(edited)}
-        )
-        assert _saved_detection_model(other).secret_id == "s-2"
-
-
-def test_detect_issues_hands_the_handler_no_schedule_model_when_none_was_saved(monkeypatch):
-    from mlflow.server.handlers import _saved_detection_model
-
-    monkeypatch.setattr(a, "authenticate_request", lambda: SimpleNamespace(username="u"))
-    monkeypatch.setattr(a, "_authorize_create_in_experiment", lambda *_args: True)
-    monkeypatch.setattr(a, "_authorize_trace_search", lambda *_: True)
-    unscheduled = SimpleNamespace(experiment_id="e1", tags={})
-    monkeypatch.setattr(
-        a, "_get_tracking_store", lambda: SimpleNamespace(get_experiment=lambda _: unscheduled)
-    )
-    app = flask.Flask(__name__)
-    with app.test_request_context(
-        data=json.dumps({"experiment_id": "e1"}), content_type="application/json"
-    ):
-        assert a.validate_can_detect_issues() is True
-        # A schedule saved after the check doesn't reach the run, which is rejected instead.
-        scheduled = SimpleNamespace(
-            experiment_id="e1",
-            tags={
-                MLFLOW_ISSUE_DETECTION_SCHEDULE: _schedule_json(
-                    ScheduleModel(provider="openai", model="gpt-5", secret_id="s-2")
-                )
-            },
-        )
-        assert _saved_detection_model(scheduled) is None
