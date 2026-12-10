@@ -552,8 +552,7 @@ class SqlAlchemySkillRegistryMixin:
             )
             if version_exists:
                 raise MlflowException(
-                    f"Agent plugin version '{name}' version '{prepared.version}' "
-                    "already exists",
+                    f"Agent plugin version '{name}' version '{prepared.version}' already exists",
                     error_code=RESOURCE_ALREADY_EXISTS,
                 ) from e
             raise MlflowException(
@@ -607,9 +606,7 @@ class SqlAlchemySkillRegistryMixin:
                 now=now,
             )
 
-    def _get_or_create_agent_plugin_in_session(
-        self, session, name, organization, created_by, now
-    ):
+    def _get_or_create_agent_plugin_in_session(self, session, name, organization, created_by, now):
         query = self._get_query(session, SqlAgentPlugin).filter(
             SqlAgentPlugin.name == name,
             SqlAgentPlugin.organization == organization,
