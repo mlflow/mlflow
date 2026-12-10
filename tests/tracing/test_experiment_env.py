@@ -49,7 +49,16 @@ def _run_tracing_wheel(code, tmp_path, experiment_env, *args):
 
 
 @pytest.mark.parametrize(
-    "configuration", ["id", "name", "new_name", "matching", "destination", "span_destination"]
+    "configuration",
+    [
+        "id",
+        "name",
+        "new_name",
+        "matching",
+        "destination",
+        "span_destination",
+        "environment_destination",
+    ],
 )
 def test_tracing_wheel_experiment_destination(configuration, tmp_path):
     client = TrackingServiceClient(mlflow.get_tracking_uri())
@@ -69,6 +78,8 @@ def test_tracing_wheel_experiment_destination(configuration, tmp_path):
             "MLFLOW_EXPERIMENT_ID": "999999999999999999",
             "MLFLOW_EXPERIMENT_NAME": f"unused-{uuid.uuid4().hex}",
         }
+        if configuration == "environment_destination":
+            experiment_env["MLFLOW_TRACING_DESTINATION"] = experiment_id
 
     trace_id_path = tmp_path / "trace_id"
     _run_tracing_wheel(
@@ -112,7 +123,7 @@ mlflow.flush_trace_async_logging()
     assert trace.data.spans[0].name == "tracing-wheel"
     assert trace.data.spans[0].inputs == {"value": 2}
     assert trace.data.spans[0].outputs == {"value": 3}
-    if configuration in ("destination", "span_destination"):
+    if configuration in ("destination", "span_destination", "environment_destination"):
         assert client.get_experiment_by_name(experiment_env["MLFLOW_EXPERIMENT_NAME"]) is None
 
 
