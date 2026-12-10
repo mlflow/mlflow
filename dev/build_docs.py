@@ -78,7 +78,9 @@ def build_docs(args: argparse.Namespace) -> None:
     docs_dir = mlflow_dir / "docs"
     env = {**os.environ, "GTM_ID": args.gtm_id}
     subprocess.check_call(["npm", "ci"], cwd=docs_dir, env=env)
-    subprocess.check_call(["npm", "run", "build-all", "--", "--use-npm"], cwd=docs_dir, env=env)
+    subprocess.check_call(
+        ["npm", "run", "build-all", "--", "--use-npm", "--no-r"], cwd=docs_dir, env=env
+    )
 
     website_repo = Repo("mlflow/mlflow-legacy-website", Path(args.website_dir).resolve())
     branch_name = f"docs-{release_version}-{uuid.uuid4().hex[:8]}"
