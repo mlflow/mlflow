@@ -2,7 +2,7 @@
 import importlib.metadata
 import re
 
-VERSION = "3.12.0"
+VERSION = "3.12.1"
 
 
 def is_release_version():
