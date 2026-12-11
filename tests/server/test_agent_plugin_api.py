@@ -1,8 +1,11 @@
+import logging
 from unittest import mock
 
 import pytest
 from fastapi import FastAPI
 from pydantic import ValidationError
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 from starlette.testclient import TestClient
 
 from mlflow.entities.agent_plugin import AgentPlugin
@@ -501,6 +504,50 @@ def test_agent_plugin_version_routes(
 
 @pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
 @pytest.mark.parametrize(
+    ("method", "store_method"),
+    [
+        ("get", "get_agent_plugin_version"),
+        ("patch", "update_agent_plugin_version"),
+    ],
+)
+@pytest.mark.parametrize(
+    "version",
+    [
+        pytest.param("1.2.3%40bad", id="malformed"),
+        pytest.param(f"1.2.3-{'a' * 123}", id="overlength"),
+    ],
+)
+def test_agent_plugin_version_routes_reject_invalid_semver_before_lookup(
+    prefix: str, method: str, store_method: str, version: str
+):
+    store = mock.Mock()
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = getattr(client, method)(
+            f"{prefix}/demo/versions/{version}", **({"json": {}} if method == "patch" else {})
+        )
+
+    assert response.status_code == 400
+    getattr(store, store_method).assert_not_called()
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize("method", ["get", "patch"])
+def test_agent_plugin_version_routes_return_404_for_valid_missing_version(
+    sql_agent_plugin_store, prefix: str, method: str
+):
+    client = TestClient(_create_agent_plugin_app())
+
+    response = getattr(client, method)(
+        f"{prefix}/demo/versions/1.2.3", **({"json": {}} if method == "patch" else {})
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(
     ("path", "organization", "filter_string"),
     [
         ("demo/versions", "", "mcp_member_name = 'remote'"),
@@ -691,3 +738,62 @@ def test_register_agent_plugin_failure_leaves_no_version_or_inline_endpoint(
     assert store.search_agent_plugin_versions("developer-tools", organization="acme") == []
     with store.ManagedSessionMaker() as session:
         assert session.query(SqlMCPAccessEndpoint).count() == before_endpoints
+
+
+@pytest.mark.parametrize("route", ["register", "create_version"])
+def test_agent_plugin_version_database_errors_redact_inline_mcp_headers(
+    sql_agent_plugin_store, caplog, route
+):
+    store = sql_agent_plugin_store
+    client = TestClient(_create_agent_plugin_app())
+    name = f"redaction-{route.replace('_', '-')}"
+    header_value = f"synthetic-secret-{route}"
+    organization = "acme" if route == "register" else ""
+    if route == "create_version":
+        store.create_agent_plugin(name=name, organization=organization)
+
+    injected = False
+
+    def fail_endpoint_insert(conn, cursor, statement, parameters, context, executemany):
+        nonlocal injected
+        if "mcp_access_endpoints" in statement.lower() and header_value in repr(parameters):
+            injected = True
+            raise OperationalError(statement, parameters, Exception("simulated write failure"))
+
+    body = {
+        "version": "1.0.0",
+        "plugin_json": {
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": "1.0.0",
+        },
+        "skills": [],
+        "mcp_servers": {
+            "private": {
+                "client_config": {
+                    "type": "streamable-http",
+                    "url": "https://mcp.example.com",
+                    "headers": {"X-API-Key": header_value},
+                }
+            }
+        },
+    }
+    path = "/api/3.0/mlflow/agent-plugins"
+    if route == "register":
+        path += "/register"
+        body.update(name=name, organization=organization)
+    else:
+        path += f"/{name}/versions"
+
+    event.listen(store.engine, "before_cursor_execute", fail_endpoint_insert)
+    try:
+        with caplog.at_level(logging.ERROR):
+            response = client.post(path, json=body)
+    finally:
+        event.remove(store.engine, "before_cursor_execute", fail_endpoint_insert)
+
+    assert injected
+    assert response.status_code == 503
+    assert "Database operation failed during Agent Plugin version creation." in response.text
+    assert header_value not in response.text
+    assert header_value not in caplog.text

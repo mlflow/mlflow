@@ -33,6 +33,7 @@ from mlflow.server.skill_registry_api import (
     _validate_registration_metadata_size,
 )
 from mlflow.store.tracking import NOT_SET
+from mlflow.utils.semver_utils import parse_semver
 from mlflow.utils.validation import (
     _MAX_REGISTRY_ICONS_PER_LIST,
     _validate_agent_plugin_name,
@@ -611,6 +612,7 @@ def _get_agent_plugin_version(
     from mlflow.server.handlers import _get_tracking_store
 
     _validate_agent_plugin_path_identity(organization, name)
+    parse_semver(version, param_name="agent plugin version")
     return AgentPluginVersionResponse.from_entity(
         _get_tracking_store().get_agent_plugin_version(
             name=name,
@@ -711,6 +713,7 @@ def _update_agent_plugin_version(
     from mlflow.server.handlers import _get_tracking_store
 
     _validate_agent_plugin_path_identity(organization, name)
+    parse_semver(version, param_name="agent plugin version")
     status = body.status if "status" in body.model_fields_set else NOT_SET
     status_reason = body.status_reason if "status_reason" in body.model_fields_set else NOT_SET
     updated = _get_tracking_store().update_agent_plugin_version(

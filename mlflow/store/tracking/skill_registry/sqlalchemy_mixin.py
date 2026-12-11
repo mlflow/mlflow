@@ -7,7 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 
 from mlflow.entities.agent_plugin import AgentPlugin
@@ -584,27 +584,37 @@ class SqlAlchemySkillRegistryMixin:
 
         workspace = self._get_active_workspace()
         now = get_current_time_millis()
-        with self.ManagedSessionMaker(read_only=False) as session:
-            plugin = self._get_agent_plugin_or_raise(session, name, organization)
-            return self._create_agent_plugin_version_in_session(
-                session,
-                plugin,
-                workspace=workspace,
-                name=name,
-                organization=organization,
-                version=version,
-                plugin_json=plugin_json,
-                skills=skills,
-                mcp_servers=mcp_servers,
-                source_type=source_type,
-                source=source,
-                ref=ref,
-                subpath=subpath,
-                parsed_status=parsed_status,
-                status_reason=status_reason,
-                created_by=created_by,
-                now=now,
-            )
+        try:
+            with self.ManagedSessionMaker(read_only=False, log_sql_errors=False) as session:
+                plugin = self._get_agent_plugin_or_raise(session, name, organization)
+                return self._create_agent_plugin_version_in_session(
+                    session,
+                    plugin,
+                    workspace=workspace,
+                    name=name,
+                    organization=organization,
+                    version=version,
+                    plugin_json=plugin_json,
+                    skills=skills,
+                    mcp_servers=mcp_servers,
+                    source_type=source_type,
+                    source=source,
+                    ref=ref,
+                    subpath=subpath,
+                    parsed_status=parsed_status,
+                    status_reason=status_reason,
+                    created_by=created_by,
+                    now=now,
+                )
+        except MlflowException as e:
+            if not isinstance(e.__cause__, IntegrityError) and isinstance(
+                e.__cause__, SQLAlchemyError
+            ):
+                raise MlflowException(
+                    "Database operation failed during Agent Plugin version creation.",
+                    ErrorCode.Value(e.error_code),
+                ) from None
+            raise
 
     def _get_or_create_agent_plugin_in_session(self, session, name, organization, created_by, now):
         query = self._get_query(session, SqlAgentPlugin).filter(
@@ -655,29 +665,39 @@ class SqlAlchemySkillRegistryMixin:
 
         workspace = self._get_active_workspace()
         now = get_current_time_millis()
-        with self.ManagedSessionMaker(read_only=False) as session:
-            plugin = self._get_or_create_agent_plugin_in_session(
-                session, name, organization, created_by, now
-            )
-            return self._create_agent_plugin_version_in_session(
-                session,
-                plugin,
-                workspace=workspace,
-                name=name,
-                organization=organization,
-                version=version,
-                plugin_json=plugin_json,
-                skills=skills,
-                mcp_servers=mcp_servers,
-                source_type=source_type,
-                source=source,
-                ref=ref,
-                subpath=subpath,
-                parsed_status=parsed_status,
-                status_reason=status_reason,
-                created_by=created_by,
-                now=now,
-            )
+        try:
+            with self.ManagedSessionMaker(read_only=False, log_sql_errors=False) as session:
+                plugin = self._get_or_create_agent_plugin_in_session(
+                    session, name, organization, created_by, now
+                )
+                return self._create_agent_plugin_version_in_session(
+                    session,
+                    plugin,
+                    workspace=workspace,
+                    name=name,
+                    organization=organization,
+                    version=version,
+                    plugin_json=plugin_json,
+                    skills=skills,
+                    mcp_servers=mcp_servers,
+                    source_type=source_type,
+                    source=source,
+                    ref=ref,
+                    subpath=subpath,
+                    parsed_status=parsed_status,
+                    status_reason=status_reason,
+                    created_by=created_by,
+                    now=now,
+                )
+        except MlflowException as e:
+            if not isinstance(e.__cause__, IntegrityError) and isinstance(
+                e.__cause__, SQLAlchemyError
+            ):
+                raise MlflowException(
+                    "Database operation failed during Agent Plugin version creation.",
+                    ErrorCode.Value(e.error_code),
+                ) from None
+            raise
 
     def _persist_agent_plugin_version(
         self,
