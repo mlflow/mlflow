@@ -1,4 +1,4 @@
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { rest } from 'msw';
@@ -188,6 +188,70 @@ describe('useTracesPageQuery', () => {
     expect(result.current.isLoading).toBe(false);
     expect(result.current.traces).toEqual([]);
     expect(requested).toBe(false);
+  });
+
+  describe('page cache', () => {
+    // Page 1 is full (cursor tok-2), page 2 is the short last page. Records each request's cursor.
+    const serveTwoPages = (seenTokens: (string | undefined)[]) =>
+      server.use(
+        rest.post(SEARCH_URL, async (req, res, ctx) => {
+          const body = (await req.json()) as { page_token?: string };
+          seenTokens.push(body.page_token);
+          if (!body.page_token) {
+            return res(ctx.json({ traces: makeTraces(2, 'p1'), next_page_token: 'tok-2' }));
+          }
+          return res(ctx.json({ traces: makeTraces(1, 'p2'), next_page_token: '' }));
+        }),
+      );
+
+    const renderOnPageTwo = async () => {
+      const rendered = renderHook(
+        ({ pageIndex }: { pageIndex: number }) => {
+          const tokenCache = useTraceTokenCache();
+          return useTracesPageQuery({
+            identity: IDENTITY,
+            pageIndex,
+            tokenCache,
+            enabled: true,
+            onPageIndexChange: () => {},
+          });
+        },
+        { wrapper: makeWrapper(), initialProps: { pageIndex: 1 } },
+      );
+      await waitFor(() => expect(rendered.result.current.traces[0]?.trace_id).toBe('p1-000'));
+      rendered.rerender({ pageIndex: 2 });
+      await waitFor(() => expect(rendered.result.current.traces[0]?.trace_id).toBe('p2-000'));
+      return rendered;
+    };
+
+    test('moving back to a visited page reuses its rows, however long ago it loaded', async () => {
+      const seenTokens: (string | undefined)[] = [];
+      serveTwoPages(seenTokens);
+      const { result, rerender } = await renderOnPageTwo();
+
+      const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60_000);
+      try {
+        rerender({ pageIndex: 1 });
+        expect(result.current.traces[0]?.trace_id).toBe('p1-000');
+        expect(result.current.isFetching).toBe(false);
+      } finally {
+        dateNowSpy.mockRestore();
+      }
+      expect(seenTokens).toEqual([undefined, 'tok-2']);
+    });
+
+    test('refetch reloads the visible page and marks the other visited pages stale', async () => {
+      const seenTokens: (string | undefined)[] = [];
+      serveTwoPages(seenTokens);
+      const { result, rerender } = await renderOnPageTwo();
+
+      act(() => result.current.refetch());
+      await waitFor(() => expect(seenTokens).toEqual([undefined, 'tok-2', 'tok-2']));
+      await waitFor(() => expect(result.current.isFetching).toBe(false));
+
+      rerender({ pageIndex: 1 });
+      await waitFor(() => expect(seenTokens).toEqual([undefined, 'tok-2', 'tok-2', undefined]));
+    });
   });
 
   test('surfaces a server error', async () => {
