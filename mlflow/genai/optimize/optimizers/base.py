@@ -12,18 +12,28 @@ _EvalFunc = Callable[[dict[str, str], list[dict[str, Any]]], list[EvaluationResu
 
 
 def _reflection_error_code(error: Exception) -> int:
-    """
-    The error code to report for ``error``, an error of a reflection model call.
+    """Keep explicit MLflow codes and HTTP statuses through reflection error wrappers."""
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, MlflowException):
+            if (code := ErrorCode.Value(current.error_code)) != INTERNAL_ERROR:
+                return code
 
-    A budget or a rate limit rejection then keeps its HTTP status 429, and is not reported as
-    an internal error. An ``MlflowException`` keeps its code. With LiteLLM installed, a gateway
-    rejection arrives as a LiteLLM error, such as ``RateLimitError``, which has only the HTTP
-    status code, so the code comes from that status.
-    """
-    if isinstance(error, MlflowException):
-        return ErrorCode.Value(error.error_code)
-    if isinstance(status_code := getattr(error, "status_code", None), int):
-        return get_error_code(status_code)
+        # The lightweight gateway wraps HTTP errors with MLflow's default internal error code.
+        status_code = getattr(current, "status_code", None)
+        if not isinstance(status_code, int):
+            status_code = getattr(getattr(current, "response", None), "status_code", None)
+        if isinstance(status_code, int):
+            return get_error_code(status_code)
+
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif not current.__suppress_context__:
+            current = current.__context__
+        else:
+            current = None
     return INTERNAL_ERROR
 
 
