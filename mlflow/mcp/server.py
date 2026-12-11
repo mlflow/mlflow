@@ -4,7 +4,7 @@ import inspect
 import io
 import os
 import threading
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Set
 from typing import TYPE_CHECKING, Annotated, Any, Callable
 
 import anyio
@@ -249,7 +249,7 @@ def _shared_function_tool(
     tool: SharedTool,
     *,
     workspaces_enabled: bool,
-    capabilities: set[ToolCapability],
+    capabilities: Set[ToolCapability],
     call_tool: Callable[[Callable[..., Any], str | None, dict[str, Any]], Awaitable[Any]],
 ) -> "FunctionTool":
     from fastmcp.tools import FunctionTool

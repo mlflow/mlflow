@@ -147,7 +147,7 @@ HTTP and stdio share tracking tools for experiments, runs, traces, assessments, 
 
 Searches return up to 100 traces or 1,000 runs or experiments per page. For the next page, pass the returned `next_page_token` as `page_token`.
 
-On servers with [trace archival](/self-hosting/architecture/tracking-server#trace-archival) enabled, you can also set an experiment's trace retention period.
+On servers with [trace archival](/self-hosting/architecture/tracking-server#trace-archival) enabled, you can also set an experiment's trace retention period. If archival is enabled or disabled while the server is running, list the HTTP MCP tools again after the server refreshes its configuration to see the available archival options.
 
 ## Field Selection and Filtering
 

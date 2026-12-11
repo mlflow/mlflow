@@ -9922,7 +9922,7 @@ def _find_fastapi_validator(
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
 
-    if unprefixed == "/mcp" and MLFLOW_SERVER_ENABLE_MCP.get():
+    if unprefixed == "/mcp" and method != "OPTIONS" and MLFLOW_SERVER_ENABLE_MCP.get():
         # Each tool's tracking operations then run their normal Flask auth hooks.
         return _get_require_authentication_validator()
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -217,6 +218,31 @@ async def test_archival_tools_follow_the_tracking_server(db_uri, tmp_path):
                         "retention" not in opts
                     )
                     assert (TraceExperimentTagKey.ARCHIVE_NOW in tags) == bool(opts["archive_now"])
+
+            config.write_text(config.read_text().replace("enabled: true", "enabled: false"))
+            async with asyncio.timeout(20):
+                while True:
+                    schemas = {t.name: t.inputSchema["properties"] for t in await http.list_tools()}
+                    if "update_experiment" not in schemas:
+                        break
+                    await asyncio.sleep(0.2)
+            assert "trace_archival_retention" not in schemas["create_experiment"]
+            for tool, args in [
+                (
+                    "update_experiment",
+                    {"experiment_id": eid, "trace_archival": {"retention": "2d"}},
+                ),
+                (
+                    "create_experiment",
+                    {"experiment_name": "disabled", "trace_archival_retention": "2d"},
+                ),
+            ]:
+                result = await http.call_tool(tool, args, raise_on_error=False)
+                assert result.is_error
+                assert "Disabled server capabilities: trace_archival" in result.content[0].text
+            assert MlflowClient(db_uri).get_experiment_by_name("disabled") is None
+            created = await http.call_tool("create_experiment", {"experiment_name": "ordinary"})
+            assert created.structured_content["experiment_id"]
 
 
 async def _walk_experiments(client) -> list[list[str]]:
