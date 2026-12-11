@@ -386,7 +386,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     monkeypatch.setattr(cli, "pulls", pulls)
     monkeypatch.setattr(cli, "missing_approvals", approvals)
 
-    cli.enable_auto_merge()
+    cli.enable_auto_merge_for_approved_prs()
 
     pulls.assert_called_once_with(["123"])
     if change.keys() & {"isCrossRepository", "isDraft", "state"}:
@@ -431,7 +431,7 @@ def test_scheduled_retry_respects_queue_state(
     monkeypatch.setattr(cli, "candidate", candidate)
     monkeypatch.setattr(cli, "gh", gh)
 
-    assert status in cli.request_auto_merge(entry)
+    assert status in cli.enable_auto_merge(entry)
     pulls.assert_called_once_with(["1"])
     candidate.assert_called_once_with(pr)
     gh.assert_called_once_with(
@@ -472,13 +472,13 @@ def test_auto_merge_reports_queue_and_comment_failures(
     monkeypatch.setattr(cli, "gh", gh)
 
     if outcome == "no_entry":
-        cli.enable_auto_merge()
+        cli.enable_auto_merge_for_approved_prs()
         assert "GitHub did not confirm a merge queue entry" in (tmp_path / "summary").read_text()
         assert gh.call_count == 2
         return
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
-        cli.enable_auto_merge()
+        cli.enable_auto_merge_for_approved_prs()
 
     summary = (tmp_path / "summary").read_text()
     if outcome == "comment_error":
@@ -497,10 +497,10 @@ def test_auto_merge_continues_after_github_failure(
     monkeypatch.setenv("APPROVED", json.dumps(entries))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Added to queue"])
-    monkeypatch.setattr(cli, "request_auto_merge", submit)
+    monkeypatch.setattr(cli, "enable_auto_merge", submit)
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
-        cli.enable_auto_merge()
+        cli.enable_auto_merge_for_approved_prs()
 
     assert submit.call_args_list == [call(entry) for entry in entries]
     assert "Added to queue" in (tmp_path / "summary").read_text()

@@ -372,7 +372,7 @@ def publish() -> None:
     write_output("approved", approved)
 
 
-def request_auto_merge(entry: Candidate) -> str:
+def enable_auto_merge(entry: Candidate) -> str:
     number = str(entry["number"])
     (pr,) = pulls([number])
     if candidate(pr) != entry:
@@ -418,13 +418,13 @@ def request_auto_merge(entry: Candidate) -> str:
     return "Added the assessed commit to the merge queue and posted the rationale."
 
 
-def enable_auto_merge() -> None:
+def enable_auto_merge_for_approved_prs() -> None:
     approved: list[Candidate] = json.loads(os.environ["APPROVED"])
     failed: list[int] = []
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         for entry in approved:
             try:
-                status = request_auto_merge(entry)
+                status = enable_auto_merge(entry)
             except RationaleCommentError:
                 failed.append(entry["number"])
                 status = "Queued the assessed commit, but posting the rationale failed."
@@ -447,4 +447,4 @@ if __name__ == "__main__":
         case "publish":
             publish()
         case "enable-auto-merge":
-            enable_auto_merge()
+            enable_auto_merge_for_approved_prs()
