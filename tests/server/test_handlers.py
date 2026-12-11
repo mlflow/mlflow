@@ -13961,10 +13961,11 @@ def test_update_gateway_secret_accepts_unchanged_or_cleared_destination(
     with mock.patch(
         "mlflow.utils.validation.socket.getaddrinfo",
         return_value=[(None, None, None, None, ("8.8.8.8", 0))],
-    ):
+    ) as mock_getaddrinfo:
         response = _update_gateway_secret()
 
     assert response.status_code == 200
+    assert mock_getaddrinfo.called is reads_stored_secret
     assert mock_tracking_store.get_secret_info.called is reads_stored_secret
     _, kwargs = mock_tracking_store.update_gateway_secret.call_args
     assert kwargs["auth_config"] == new_auth_config

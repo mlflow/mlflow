@@ -146,6 +146,47 @@ describe('useEditApiKeyModal', () => {
     expect(result.current.isFormValid).toBe(true);
   });
 
+  test('isFormValid requires a secret value when api_base changes', () => {
+    jest.mocked(useProviderConfigQuery).mockReturnValue({
+      data: {
+        auth_modes: [
+          {
+            mode: 'api_key',
+            secret_fields: [{ name: 'api_key', required: true }],
+            config_fields: [],
+          },
+        ],
+        default_mode: 'api_key',
+      },
+    } as any);
+    const secretWithApiBase: SecretInfo = {
+      ...mockSecret,
+      auth_config: { auth_mode: 'api_key', api_base: 'https://api.openai.com/v1' },
+    };
+    const { result } = renderHook(
+      () => useEditApiKeyModal({ secret: secretWithApiBase, onClose: mockOnClose, onSuccess: mockOnSuccess }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.handleFormDataChange({
+        ...result.current.formData,
+        configFields: { api_base: 'https://other.example.com/v1' },
+      });
+    });
+    expect(result.current.isFormValid).toBe(false);
+
+    act(() => {
+      result.current.handleFormDataChange({ ...result.current.formData, secretFields: { api_key: 'sk-new' } });
+    });
+    expect(result.current.isFormValid).toBe(true);
+
+    act(() => {
+      result.current.handleFormDataChange({ ...result.current.formData, secretFields: {}, configFields: {} });
+    });
+    expect(result.current.isFormValid).toBe(true);
+  });
+
   test('resetForm reverts to initial form data', () => {
     const { result } = renderHook(
       () => useEditApiKeyModal({ secret: mockSecret, onClose: mockOnClose, onSuccess: mockOnSuccess }),
