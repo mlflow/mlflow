@@ -58,8 +58,9 @@ class Verdict(TypedDict):
     rationale: str
 
 
-def pr_link(number: int) -> str:
-    return f"[#{number}](https://github.com/{REPO}/pull/{number})"
+def revision_link(number: int, head: str) -> str:
+    url = f"https://github.com/{REPO}/pull/{number}"
+    return f"[PR #{number}]({url}) at [`{head[:12]}`]({url}/commits/{head})"
 
 
 def gh(*args: str) -> bytes:
@@ -148,8 +149,7 @@ def candidate(pr: PullRequest) -> Candidate | None:
         if missing := missing_approvals(number, head):
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
-                    f"- PR {pr_link(number)} at `{head[:12]}` awaits approval from "
-                    f"{', '.join(missing)}.",
+                    f"- {revision_link(number, head)} awaits approval from {', '.join(missing)}.",
                     file=summary,
                 )
             return None
@@ -196,7 +196,7 @@ def collect() -> None:
         if scheduled and (run := assessed_run(entry["name"])):
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
-                    f"- PR {pr_link(number)} at `{entry['head'][:12]}` was already assessed in "
+                    f"- {revision_link(number, entry['head'])} was already assessed in "
                     f"[run {run}](https://github.com/{REPO}/actions/runs/{run}).",
                     file=summary,
                 )
@@ -274,7 +274,7 @@ def publish() -> None:
         if not candidates:
             print("No PRs to assess.", file=summary)
         for pr in candidates:
-            print(f"### PR {pr_link(pr['number'])} at `{pr['head'][:12]}`\n", file=summary)
+            print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary)
             path = verdicts / f"{pr['name']}.json"
             if not path.is_file():
                 print("No verdict available for this revision.\n", file=summary)
