@@ -4,6 +4,25 @@ import OTelIngest from "@site/docs/genai/tracing/opentelemetry/ingest-shared.mdx
 
 <OTelIngest />
 
+## Configure a Python OTLP exporter
+
+Use the endpoint and headers above and run the Python setup at application startup.
+
+```bash
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+```python
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+```
+
 ## Basic Example
 
 The following example shows how to collect traces from a FastAPI application using OpenTelemetry FastAPI instrumentation.
