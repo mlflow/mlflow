@@ -1139,7 +1139,7 @@ def _compute_eval_scores(
         scorer_name = scorer.name
         if scorer_name not in scorer_stats:
             scorer_stats[scorer_name] = ScorerStat()
-        failed = len(feedbacks) == 1 and feedbacks[0].error is not None
+        failed = any(feedback.error is not None for feedback in feedbacks)
         scorer_stats[scorer_name].record_invocation(failed=failed)
         for feedback in feedbacks:
             scorer_names_by_feedback[feedback.name] = scorer_name
