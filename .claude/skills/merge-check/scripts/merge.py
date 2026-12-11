@@ -289,7 +289,8 @@ def publish() -> None:
                 print("No verdict available for this revision.\n", file=summary)
                 continue
             value = verdict(path.read_bytes())
-            print(f"`merge: {json.dumps(value['merge'])}`\n", file=summary)
+            emoji = "✅" if value["merge"] else "✋"
+            print(f"{emoji} `merge: {json.dumps(value['merge'])}`\n", file=summary)
             rationale = "<br>".join(html.escape(value["rationale"]).splitlines())
             print(f"<p>{rationale}</p>\n", file=summary)
 
