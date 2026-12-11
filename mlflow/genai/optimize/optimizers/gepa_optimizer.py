@@ -1,10 +1,11 @@
+import functools
 import json
 import logging
 import tempfile
 import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -26,12 +27,13 @@ PROMPT_CANDIDATES_DIR = "prompt_candidates"
 EVAL_RESULTS_FILE = "eval_results.json"
 SCORES_FILE = "scores.json"
 
-# MLflow stops GEPA when this many reflection calls fail before GEPA makes its first new
-# candidate. Each call already retries a failed request. GEPA reflects again once after a failed
+# MLflow stops GEPA when this many reflection calls fail before GEPA evaluates its first
+# proposal. Each call already retries a failed request. GEPA reflects again once after a failed
 # reflection in the same iteration, so the stop usually comes after two failed iterations.
-_MAX_REFLECTION_FAILURES_WITHOUT_A_NEW_CANDIDATE = 3
+_MAX_REFLECTION_FAILURES_WITHOUT_A_PROPOSAL = 3
 
 _ReflectionPrompt = str | list[dict[str, Any]]
+_P = ParamSpec("_P")
 _T = TypeVar("_T")
 
 
@@ -106,15 +108,14 @@ def _clear_traceback_frames(error: BaseException) -> None:
 
 class _ReflectionCallTracker:
     """
-    Records the failed reflection calls of GEPA, and whether GEPA made a new candidate.
+    Records the failed reflection calls of GEPA.
 
     GEPA logs a failed reflection call and continues. If no reflection makes a new candidate,
     GEPA returns the seed prompts as the optimized prompts. The records let MLflow report this
     case as an error, and stop GEPA when the reflections fail again and again.
 
     A successful call alone does not show that the reflection worked: GEPA drops the proposal
-    of a reflection when one of its calls fails. Thus the GEPA adapter records each candidate
-    that GEPA makes.
+    of a reflection when one of its calls fails.
     """
 
     def __init__(
@@ -122,12 +123,8 @@ class _ReflectionCallTracker:
     ):
         self.reflection_model = reflection_model
         self._reflection_lm = reflection_lm
-        self.made_new_candidate = False
         self.failures = 0
         self.first_error: Exception | None = None
-
-    def record_new_candidate(self) -> None:
-        self.made_new_candidate = True
 
     def __call__(self, prompt: _ReflectionPrompt) -> str:
         return self.record(lambda: self._check_content(self._reflection_lm(prompt)))
@@ -172,9 +169,14 @@ class _ReflectionCallTracker:
                 self.first_error = e
             raise
 
-    def track(self, function: Callable[..., _T]) -> Callable[..., _T]:
+    def track(self, function: Callable[_P, _T]) -> Callable[_P, _T]:
         """Returns a function that calls ``function`` and records it when it fails."""
-        return lambda *args, **kwargs: self.record(lambda: function(*args, **kwargs))
+
+        @functools.wraps(function)
+        def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+            return self.record(lambda: function(*args, **kwargs))
+
+        return wrapper
 
     def __getattr__(self, name: str) -> Any:
         # GEPA reads the cost and the token counts of its `LM` class, for example for
@@ -230,20 +232,33 @@ class _TrackedReflectionStrategy:
 class _StopAfterReflectionFailures:
     """
     A GEPA stop callback that stops the run when the reflections fail again and again, before
-    GEPA makes a new candidate.
+    GEPA evaluates a proposal.
 
-    After GEPA makes a new candidate, the run can return a better prompt, so it continues.
+    A completed proposal can legitimately keep the original text or score worse than the seed.
     """
 
     def __init__(self, tracker: _ReflectionCallTracker, reflection_source: str):
         self.tracker = tracker
         self.reflection_source = reflection_source
         self.stopped = False
+        self.has_evaluated_proposal = False
+        self._gepa_state = None
+
+    def update_progress(self) -> None:
+        if self.has_evaluated_proposal or self._gepa_state is None:
+            return
+        # GEPA restores both histories from run_dir. A rejected or unchanged proposal is absent
+        # from program_candidates, but its completed minibatch evaluation is in the run trace.
+        self.has_evaluated_proposal = len(self._gepa_state.program_candidates) > 1 or any(
+            "new_subsample_scores" in iteration for iteration in self._gepa_state.full_program_trace
+        )
 
     def __call__(self, gepa_state: Any) -> bool:
+        self._gepa_state = gepa_state
+        self.update_progress()
         if (
-            self.tracker.made_new_candidate
-            or self.tracker.failures < _MAX_REFLECTION_FAILURES_WITHOUT_A_NEW_CANDIDATE
+            self.has_evaluated_proposal
+            or self.tracker.failures < _MAX_REFLECTION_FAILURES_WITHOUT_A_PROPOSAL
         ):
             return False
         if not self.stopped:
@@ -271,7 +286,7 @@ class GepaPromptOptimizer(BasePromptOptimizer):
             (e.g., "openai:/gpt-4o", "anthropic:/claude-3-5-sonnet-20241022"), or
             "gateway:/<endpoint-name>" to call an MLflow AI Gateway endpoint.
             If the reflection calls fail and GEPA makes no new prompt, ``optimize`` raises an
-            ``MlflowException``. When 3 reflection calls fail before GEPA makes a new prompt,
+            ``MlflowException``. When 3 reflection calls fail before GEPA evaluates a proposal,
             MLflow stops GEPA early. GEPA reflects again once after a failed reflection in the
             same iteration, so this usually occurs after two failed iterations.
         max_metric_calls: Maximum number of evaluation calls during optimization.
@@ -411,11 +426,9 @@ class GepaPromptOptimizer(BasePromptOptimizer):
                 prompts_dict,
                 tracking_enabled,
                 full_dataset_size,
-                reflection_tracker,
             ):
                 self.eval_function = eval_function
                 self.prompts_dict = prompts_dict
-                self.reflection_tracker = reflection_tracker
                 self.prompt_names = list(prompts_dict.keys())
                 self.tracking_enabled = tracking_enabled
                 self.full_dataset_size = full_dataset_size
@@ -438,11 +451,6 @@ class GepaPromptOptimizer(BasePromptOptimizer):
                 Returns:
                     EvaluationBatch with outputs, scores, and optional trajectories
                 """
-                # GEPA evaluates each new candidate that a reflection makes. It is the sign that
-                # a reflection worked.
-                if candidate != self.prompts_dict:
-                    self.reflection_tracker.record_new_candidate()
-
                 eval_results = self.eval_function(candidate, batch)
 
                 outputs = [result.outputs for result in eval_results]
@@ -621,7 +629,6 @@ class GepaPromptOptimizer(BasePromptOptimizer):
             target_prompts,
             enable_tracking,
             full_dataset_size=len(train_data),
-            reflection_tracker=reflection_tracker,
         )
 
         stop_callbacks = self.gepa_kwargs.get("stop_callbacks") or []
@@ -629,6 +636,7 @@ class GepaPromptOptimizer(BasePromptOptimizer):
         if not isinstance(stop_callbacks, Sequence):
             stop_callbacks = [stop_callbacks]
 
+        failure_stopper = _StopAfterReflectionFailures(reflection_tracker, reflection_source)
         kwargs = self.gepa_kwargs | {
             "seed_candidate": target_prompts,
             "trainset": train_data,
@@ -639,7 +647,7 @@ class GepaPromptOptimizer(BasePromptOptimizer):
             "use_mlflow": enable_tracking,
             "stop_callbacks": [
                 *stop_callbacks,
-                _StopAfterReflectionFailures(reflection_tracker, reflection_source),
+                failure_stopper,
             ],
         }
         if strategy is not None:
@@ -648,10 +656,13 @@ class GepaPromptOptimizer(BasePromptOptimizer):
             kwargs["custom_candidate_proposer"] = reflection_tracker.track(proposer)
 
         gepa_result = gepa.optimize(**kwargs)
+        # A user stop callback can short-circuit GEPA's final stop check. The saved state is
+        # mutable, so it also contains proposals evaluated after our callback last ran.
+        failure_stopper.update_progress()
 
         if (
             (first_error := reflection_tracker.first_error) is not None
-            and not reflection_tracker.made_new_candidate
+            and not failure_stopper.has_evaluated_proposal
             # A run that resumes from a GEPA `run_dir` can return candidates from the earlier run.
             and gepa_result.best_candidate == target_prompts
         ):
