@@ -652,23 +652,33 @@ deny_redundant_shell_env_self_assignment contains msg if {
 	some entry in step_entries(input)
 	step := entry.step
 	some env_name, _ in step.env
+	not contains(step.run, "<<")
 	ref := sprintf(`\$(?:\{%s\}|%s)`, [env_name, env_name])
-	pattern := sprintf(`(?m)(?:^|[;&|]\s*|\bexport\s+)\s*%s=(?:"%s"|%s)(?:[\s;&|]|$)`, [
+	pattern := sprintf(`(?:^|[;&|]\s*|\bexport\s+)\s*%s=(?:"%s"|%s)(?:[\s;&|]|$)`, [
 		env_name,
 		ref,
 		ref,
 	])
-	regex.match(pattern, step.run)
+	lines := split(step.run, "\n")
+	some i, line in lines
+	regex.match(pattern, line)
+	not continues_previous_line(lines, i)
 	msg := sprintf(
 		"Step at %s redundantly assigns '%s=\"$%s\"' even though '%s' is already exported in 'env:'.",
 		[entry.location, env_name, env_name, env_name],
 	)
 }
 
+# A `\`-continued line is an argument of the previous command, not a standalone assignment.
+continues_previous_line(lines, i) if {
+	i > 0
+	endswith(trim_space(lines[i - 1]), "\\")
+}
+
 deny_failure_without_cancelled contains msg if {
 	some job_id, job in input.jobs
 	is_string(job["if"])
-	regex.match(`(?:^|[^!\w])\s*failure\(\)`, job["if"])
+	regex.match(`(?:^|[^!\w\s])\s*failure\(\)`, job["if"])
 	not contains(job["if"], "cancelled()")
 	not contains(job["if"], "always()")
 	some needed in job_needs_list(job)
