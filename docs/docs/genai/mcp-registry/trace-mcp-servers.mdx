@@ -1,0 +1,113 @@
+---
+title: Trace FastMCP Servers
+description: Add MCP Registry identity to native FastMCP tool-call spans and view connected agent traces in MLflow.
+---
+
+import { APILink } from "@site/src/components/APILink";
+
+# Trace FastMCP Servers
+
+:::warning[Experimental]
+
+This FastMCP integration is experimental. Its API and behavior may change in future releases.
+
+:::
+
+Opt in to recording an MCP Registry identity on each FastMCP server tool-call span. The helper adds the registered server name, the optional concrete deployment version, and the invoked tool name to FastMCP's native `tools/call` SERVER span as `mlflow.mcp.server.name`, `mlflow.mcp.server.version`, and `mlflow.mcp.tool.name` attributes.
+
+The server identity is configured for each server instance. The helper requires an
+initialized global OpenTelemetry SDK provider; see [Configure OpenTelemetry export](#configure-opentelemetry-export)
+before running the example.
+
+Server-side tracing supports FastMCP 3.4.8 and later 3.x releases, as well as FastMCP 4.x.
+Use FastMCP on the client to propagate trace context.
+
+```python
+from fastmcp import FastMCP
+from mlflow.mcp.tracing import instrument_fastmcp
+
+# Set up the global TracerProvider before calling instrument_fastmcp().
+
+server = FastMCP("Weather")
+
+
+@server.tool
+def forecast(city: str) -> str:
+    return f"Forecast for {city}: sunny"
+
+
+instrument_fastmcp(
+    server,
+    name="com.example/weather",
+    version="1.2.0",  # Optional concrete version running on this deployment.
+)
+
+server.run(transport="http", host="0.0.0.0", port=8000)
+```
+
+Call instrument_fastmcp() once per FastMCP server instance, before it starts serving requests. Use the server's MCP Registry name in namespace/server-name format, such as com.example/weather. Pass the version running on this instance if you know it. Otherwise, omit version.
+
+## Configure OpenTelemetry export
+
+Follow the [Python OTLP exporter setup](/genai/tracing/opentelemetry/ingest#configure-a-python-otlp-exporter)
+in both the FastMCP server and the agent. Send spans from both processes to the same
+MLflow tracking server, experiment, and workspace.
+
+In the server process, register the configured OpenTelemetry SDK `TracerProvider`
+with `trace.set_tracer_provider(provider)` before calling `instrument_fastmcp()`.
+In the agent process, configure tracing before calling the tool. FastMCP 3.x and 4.x clients
+propagate W3C Trace Context in MCP request metadata. If you override
+`OTEL_PROPAGATORS`, include `tracecontext` in both processes.
+
+With tracing configured and the example server running, call the tool from an agent span.
+
+```python
+import asyncio
+
+from fastmcp import Client
+from opentelemetry import trace
+
+
+async def run_agent():
+    async with Client("http://localhost:8000/mcp") as client:
+        with trace.get_tracer("weather-agent").start_as_current_span("agent.run"):
+            # FastMCP propagates the active trace context so the server span can join this trace.
+            await client.call_tool("forecast", {"city": "Seattle"})
+
+
+asyncio.run(run_agent())
+```
+
+FastMCP uses the incoming `traceparent` as the tool span's parent when no valid span
+is active on the server. If another span is already active on the server, such as one
+from HTTP or middleware instrumentation, FastMCP uses that span as the parent, even when
+the request carries a `traceparent`. To keep the tool call in the agent trace, ensure
+that span belongs to the agent trace.
+If neither context is present, the tool span starts a separate server trace.
+
+## Find traces that called this MCP server
+
+To verify the setup, search by the registered server name using the same tracking URI,
+experiment ID, and workspace as the exporters. When the agent and server spans share a
+trace, the search returns the full application trace, including the server's tool-call span.
+
+```python
+import mlflow
+
+mlflow.set_tracking_uri("http://localhost:5000")
+experiment_id = "123"
+workspace = None  # Use the workspace name from the exporters' X-MLFLOW-WORKSPACE header, if set.
+mlflow.set_workspace(workspace)
+
+traces = mlflow.search_traces(
+    locations=[experiment_id],
+    filter_string="mcp_server = 'com.example/weather'",
+)
+```
+
+See the [trace search guide](/genai/tracing/search-traces#filter-by-mcp-server) for
+version filters and other search options.
+
+For agent-side manual linking, see [Connect to MCP Servers](/genai/mcp-registry/connect-to-servers).
+
+<APILink fn="mlflow.mcp.tracing.instrument_fastmcp" />
