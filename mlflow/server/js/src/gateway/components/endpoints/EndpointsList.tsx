@@ -226,7 +226,7 @@ export const EndpointsList = ({ onEndpointDeleted }: EndpointsListProps) => {
           borderRight: `1px solid ${theme.colors.border}`,
           borderTop: `1px solid ${theme.colors.border}`,
           borderBottom: filteredEndpoints.length === 0 ? `1px solid ${theme.colors.border}` : 'none',
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
           overflow: 'hidden',
         }}
       >

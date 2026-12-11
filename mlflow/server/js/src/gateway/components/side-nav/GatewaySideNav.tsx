@@ -100,7 +100,7 @@ export const GatewaySideNav = ({ activeTab }: GatewaySideNavProps) => {
                 borderRadius: theme.borders.borderRadiusSm,
                 cursor: 'pointer',
                 backgroundColor: isActive ? theme.colors.actionDefaultBackgroundHover : undefined,
-                color: isActive ? theme.colors.actionDefaultIconHover : theme.colors.actionDefaultIconDefault,
+                color: isActive ? (theme.isDarkMode ? '#4299e0' : '#2272b4') : theme.isDarkMode ? '#92a4b3' : '#6f6f6f',
                 height: theme.typography.lineHeightBase,
                 boxSizing: 'content-box',
                 ':hover': { backgroundColor: theme.colors.actionDefaultBackgroundHover },

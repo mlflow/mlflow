@@ -83,12 +83,7 @@ export const EditApiKeyModal = ({ open, secret, onClose, onSuccess }: EditApiKey
             }
           >
             <span css={{ display: 'block' }}>
-              <Input
-                componentId="mlflow.gateway.edit-api-key-modal.name"
-                value={secret.secret_name}
-                disabled
-                css={{ backgroundColor: theme.colors.actionDisabledBackground }}
-              />
+              <Input componentId="mlflow.gateway.edit-api-key-modal.name" value={secret.secret_name} disabled />
             </span>
           </Tooltip>
         </div>
@@ -119,7 +114,6 @@ export const EditApiKeyModal = ({ open, secret, onClose, onSuccess }: EditApiKey
                   componentId="mlflow.gateway.edit-api-key-modal.provider"
                   value={formatProviderName(provider)}
                   disabled
-                  css={{ backgroundColor: theme.colors.actionDisabledBackground }}
                 />
               </span>
             </Tooltip>

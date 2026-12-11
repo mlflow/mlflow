@@ -23,9 +23,7 @@ export const ModelsCell = ({ modelMappings }: ModelsCellProps) => {
   return (
     <div css={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: theme.spacing.xs / 2 }}>
       {displayedMappings.map((mapping) => (
-        <Typography.Text key={mapping.mapping_id} css={{ fontSize: theme.typography.fontSizeSm }}>
-          {mapping.model_definition?.model_name ?? '-'}
-        </Typography.Text>
+        <Typography.Text key={mapping.mapping_id}>{mapping.model_definition?.model_name ?? '-'}</Typography.Text>
       ))}
       {additionalCount > 0 && (
         <Typography.Link
