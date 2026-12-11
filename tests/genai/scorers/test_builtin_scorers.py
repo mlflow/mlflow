@@ -570,6 +570,18 @@ def test_safety_databricks():
     )
 
 
+@databricks_only
+def test_safety_databricks_warns_about_inference_params():
+    with (
+        patch("databricks.agents.evals.judges.safety") as mock_safety,
+        patch("mlflow.genai.judges.builtin._logger.warning") as mock_warning,
+    ):
+        Safety(model="databricks", inference_params={"temperature": 0.0})(outputs="answer")
+
+    mock_safety.assert_called_once()
+    mock_warning.assert_called_once()
+
+
 def test_safety_non_databricks():
     mlflow.set_tracking_uri("file://")
 
