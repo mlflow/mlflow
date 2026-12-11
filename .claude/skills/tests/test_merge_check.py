@@ -396,7 +396,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     monkeypatch.setattr(cli, "pulls", pulls)
     monkeypatch.setattr(cli, "missing_approvals", approvals)
 
-    cli.enable_auto_merge_for_approved_prs()
+    cli.auto_merge()
 
     pulls.assert_called_once_with(["123"])
     if change.keys() & {"isCrossRepository", "isDraft", "state"}:
@@ -491,13 +491,13 @@ def test_auto_merge_reports_queue_and_comment_failures(
     monkeypatch.setattr(cli, "gh", gh)
 
     if outcome == "no_entry":
-        cli.enable_auto_merge_for_approved_prs()
+        cli.auto_merge()
         assert "GitHub did not confirm a merge queue entry" in (tmp_path / "summary").read_text()
         assert gh.call_count == 2
         return
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
-        cli.enable_auto_merge_for_approved_prs()
+        cli.auto_merge()
 
     summary = (tmp_path / "summary").read_text()
     if outcome == "comment_error":
@@ -519,7 +519,7 @@ def test_auto_merge_continues_after_github_failure(
     monkeypatch.setattr(cli, "enable_auto_merge", submit)
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
-        cli.enable_auto_merge_for_approved_prs()
+        cli.auto_merge()
 
     assert submit.call_args_list == [call(entry) for entry in entries]
     assert "Added to queue" in (tmp_path / "summary").read_text()

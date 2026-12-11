@@ -425,7 +425,7 @@ def enable_auto_merge(entry: Candidate) -> str:
     return "Added the assessed commit to the merge queue and posted the rationale."
 
 
-def enable_auto_merge_for_approved_prs() -> None:
+def auto_merge() -> None:
     approved: list[Candidate] = json.loads(os.environ["APPROVED"])
     failed: list[int] = []
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
@@ -454,4 +454,4 @@ if __name__ == "__main__":
         case "summary":
             summary()
         case "auto-merge":
-            enable_auto_merge_for_approved_prs()
+            auto_merge()
