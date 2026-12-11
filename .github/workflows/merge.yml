@@ -64,7 +64,7 @@ jobs:
       pull-requests: read
     outputs:
       candidates: ${{ steps.collect.outputs.candidates }}
-      cached_approved: ${{ steps.collect.outputs.cached_approved }}
+      cached_verdicts: ${{ steps.collect.outputs.cached_verdicts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -207,10 +207,11 @@ jobs:
     if: >-
       !cancelled() && needs.collect.result == 'success' &&
       (github.event_name == 'workflow_dispatch' || needs.collect.outputs.candidates != '[]' ||
-       needs.collect.outputs.cached_approved != '[]')
+       needs.collect.outputs.cached_verdicts != '[]')
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,8 +229,9 @@ jobs:
       - name: Publish verdicts
         id: publish
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
-          CACHED_APPROVED: ${{ needs.collect.outputs.cached_approved }}
+          CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py publish
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

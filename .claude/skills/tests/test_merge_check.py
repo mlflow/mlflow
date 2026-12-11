@@ -189,7 +189,10 @@ def test_trusted_run(
     assert gh.call_args_list == expected
 
 
-def outputs(path: Path) -> dict[str, list[dict[str, str | int]]]:
+CandidateFields = dict[str, str | int]
+
+
+def outputs(path: Path) -> dict[str, list[dict[str, str | int | CandidateFields]]]:
     return {
         name: json.loads(value)
         for name, value in (line.split("=", 1) for line in path.read_text().splitlines())
@@ -197,12 +200,11 @@ def outputs(path: Path) -> dict[str, list[dict[str, str | int]]]:
 
 
 @pytest.mark.parametrize(
-    ("event", "live", "positive", "assess_again", "retry"),
+    ("event", "live", "assess_again", "use_cache"),
     [
-        ("schedule", False, True, False, False),
-        ("schedule", True, True, False, True),
-        ("schedule", True, False, False, False),
-        ("workflow_dispatch", True, True, True, False),
+        ("schedule", False, False, False),
+        ("schedule", True, False, True),
+        ("workflow_dispatch", True, True, False),
     ],
 )
 def test_collect_cached_verdict(
@@ -211,9 +213,8 @@ def test_collect_cached_verdict(
     tmp_path: Path,
     event: str,
     live: bool,
-    positive: bool,
     assess_again: bool,
-    retry: bool,
+    use_cache: bool,
 ) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_EVENT_NAME", event)
@@ -225,11 +226,9 @@ def test_collect_cached_verdict(
     pulls = Mock(return_value=[pr])
     candidate = Mock(return_value=entry)
     artifact = Mock(return_value=(7, 42))
-    gh = Mock(return_value=json.dumps({"merge": positive, "rationale": "assessment"}))
     monkeypatch.setattr(cli, "pulls", pulls)
     monkeypatch.setattr(cli, "candidate", candidate)
     monkeypatch.setattr(cli, "assessed_artifact", artifact)
-    monkeypatch.setattr(cli, "gh", gh)
 
     cli.collect()
 
@@ -237,16 +236,12 @@ def test_collect_cached_verdict(
     candidate.assert_called_once_with(pr, requested=False)
     assert outputs(output) == {
         "candidates": [entry] if assess_again else [],
-        "cached_approved": [entry] if retry else [],
+        "cached_verdicts": [{"candidate": entry, "artifact_id": 42}] if use_cache else [],
     }
     if event == "schedule":
         artifact.assert_called_once_with(entry["name"])
     else:
         artifact.assert_not_called()
-    if event == "schedule" and live:
-        gh.assert_called_once_with("api", "repos/mlflow/mlflow/actions/artifacts/42/zip")
-    else:
-        gh.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -280,12 +275,16 @@ def test_collect_samples_unrequested_dry_run(
     assert len(outputs(output)["candidates"]) == expected
 
 
+@pytest.mark.parametrize("cached_merge", [True, False])
 def test_publish_selects_only_positive_verdicts(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cached_merge: bool
 ) -> None:
     entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}.json"} for n in (1, 2, 3)]
     retry = {"number": 4, "head": "old", "name": "merge-verdict-4.json"}
-    monkeypatch.setenv("CACHED_APPROVED", json.dumps([retry]))
+    monkeypatch.setenv("CACHED_VERDICTS", json.dumps([{"candidate": retry, "artifact_id": 42}]))
+    raw = json.dumps({"merge": cached_merge, "rationale": "Cached rationale"}).encode()
+    gh = Mock(return_value=raw)
+    monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setenv("CANDIDATES", json.dumps(entries))
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
@@ -297,10 +296,11 @@ def test_publish_selects_only_positive_verdicts(
 
     cli.publish()
 
-    assert json.loads((tmp_path / "output").read_text().removeprefix("approved=")) == [
-        retry,
-        entries[0],
-    ]
+    assert outputs(tmp_path / "output")["approved"] == [entries[0]] + (
+        [retry] if cached_merge else []
+    )
+    gh.assert_called_once_with("api", "repos/mlflow/mlflow/actions/artifacts/42/zip")
+    assert (directory / str(retry["name"])).read_bytes() == raw
     summary = (tmp_path / "summary").read_text()
     assert "Auto-merge is disabled" in summary
     assert "merge: false" in summary
@@ -350,9 +350,21 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     }
     issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
     queue = {"data": {"node": {"isInMergeQueue": False, "timelineItems": {"nodes": []}}}}
-    gh = Mock(return_value=json.dumps(queue))
+    enqueued = {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "entry"}}}}
+    gh = Mock(
+        side_effect=lambda *args, **kwargs: json.dumps(
+            enqueued if args[-1] == f"query={cli.ENQUEUE_MUTATION}" else queue
+        )
+    )
     monkeypatch.setattr(cli, "gh", gh)
-    monkeypatch.setenv("APPROVED", json.dumps([cli.candidate(pr, requested=True)]))
+    entry = cli.candidate(pr, requested=True)
+    monkeypatch.setenv("APPROVED", json.dumps([entry]))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    verdicts = tmp_path / "verdicts"
+    verdicts.mkdir()
+    (verdicts / entry["name"]).write_text(
+        json.dumps({"merge": True, "rationale": "Small fix.\nCovers <input> and @example."})
+    )
     gh.assert_called_once_with(*issue.args)
     gh.reset_mock()
     pulls = Mock(return_value=[pr | change])
@@ -372,9 +384,13 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         expected += [
             call("api", "graphql", "-f", "id=PR_123", "-f", ANY),
             call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY),
+            call("pr", "comment", "123", "--repo", cli.REPO, "--body-file", "-", stdin=ANY),
         ]
-        mutation = gh.call_args_list[-1].args[-1]
+        mutation = gh.call_args_list[-2].args[-1]
         assert "enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head})" in mutation
+        body = gh.call_args_list[-1].kwargs["stdin"].decode()
+        assert "https://github.com/mlflow/mlflow/pull/123/commits/head" in body
+        assert "Small fix.<br>Covers &lt;input&gt; and &#64;example." in body
     assert gh.call_args_list == expected
     assert status in (tmp_path / "summary").read_text()
 
@@ -407,6 +423,57 @@ def test_scheduled_retry_respects_queue_state(
     gh.assert_called_once_with(
         "api", "graphql", "-f", "id=PR_1", "-f", f"query={cli.QUEUE_STATUS_QUERY}"
     )
+
+
+@pytest.mark.parametrize("outcome", ["enqueue_error", "no_entry", "comment_error"])
+def test_auto_merge_reports_queue_and_comment_failures(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
+) -> None:
+    entry = {"number": 1, "head": "head", "name": "verdict.json"}
+    monkeypatch.setenv("APPROVED", json.dumps([entry]))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    verdicts = tmp_path / "verdicts"
+    verdicts.mkdir()
+    (verdicts / "verdict.json").write_text(json.dumps({"merge": True, "rationale": "Small fix."}))
+    pr = {"id": "PR_1", "autoMergeRequest": None, "mergeStateStatus": "CLEAN"}
+    monkeypatch.setattr(cli, "pulls", Mock(return_value=[pr]))
+    monkeypatch.setattr(cli, "candidate", Mock(return_value=entry))
+    queue = {"data": {"node": {"isInMergeQueue": False, "timelineItems": {"nodes": []}}}}
+    failure = subprocess.CalledProcessError(1, "gh")
+    mutation = {
+        "data": {
+            "enqueuePullRequest": {
+                "mergeQueueEntry": ({"id": "entry"} if outcome == "comment_error" else None)
+            }
+        }
+    }
+    replies = (
+        [json.dumps(queue), failure]
+        if outcome == "enqueue_error"
+        else [json.dumps(queue), json.dumps(mutation), failure]
+    )
+    gh = Mock(side_effect=replies)
+    monkeypatch.setattr(cli, "gh", gh)
+
+    if outcome == "no_entry":
+        cli.enable_auto_merge()
+        assert "GitHub did not confirm a merge queue entry" in (tmp_path / "summary").read_text()
+        assert gh.call_count == 2
+        return
+
+    with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
+        cli.enable_auto_merge()
+
+    summary = (tmp_path / "summary").read_text()
+    if outcome == "comment_error":
+        assert gh.call_args.args[:2] == ("pr", "comment")
+        assert "Queued the assessed commit, but posting the rationale failed" in summary
+    else:
+        assert gh.call_count == 2
+        assert gh.call_args.args[-1] == f"query={cli.ENQUEUE_MUTATION}"
+        assert "Failed to request auto-merge" in summary
 
 
 def test_auto_merge_continues_after_github_failure(
