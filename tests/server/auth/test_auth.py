@@ -10123,6 +10123,38 @@ def test_genai_evaluate_invoke_respects_a_deny_on_the_registered_scorer(client, 
         assert resp.status_code != 403, resp.text
 
 
+@pytest.mark.parametrize("denied", [False, True], ids=["no_deny", "assessment_deny"])
+def test_genai_evaluate_invoke_respects_a_deny_on_assessments(client, denied):
+    # The job logs every scorer result to the traces as an assessment.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    user, user_pw = create_user(base)
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": f"evaluate-assessment-deny-{denied}"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    grant_role_permission(base, user, "experiment", exp_id, "EDIT")
+    if denied:
+        grant_role_permission(base, user, "assessment", "*", "DENY")
+
+    resp = requests.post(
+        f"{base}/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+        json={
+            "experiment_id": exp_id,
+            "trace_ids": ["tr-1"],
+            "serialized_scorers": ['{"name": "inline"}'],
+        },
+        auth=(user, user_pw),
+    )
+
+    if denied:
+        assert resp.status_code == 403
+    else:
+        # The gate passes; the handler may still reject the request (the trace does not exist).
+        assert resp.status_code != 403, resp.text
+
+
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
