@@ -6,6 +6,7 @@ from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import numpy as np
 import pytest
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
@@ -4905,3 +4906,49 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [
+        ([0.995, 0.005], [0.995, 0.005]),
+        ([0.001, 0.003], [0.25, 0.75]),
+        ([1, 3], [0.25, 0.75]),
+        ([1e308, 1e308], [0.5, 0.5]),
+        ([1e-300, 3e-300], [0.25, 0.75]),
+        ([1e-50, 1], [1e-50, 1]),
+        ([0, 1], [0, 1]),
+    ],
+)
+def test_create_provider_preserves_traffic_weights(weights, expected):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    provider = _create_provider(config, EndpointType.LLM_V1_CHAT)
+    np.testing.assert_allclose(provider._weights, expected, rtol=1e-14, atol=0)
+    assert provider._get_provider() in provider._providers
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[0, 0], [-1, 2], [float("inf"), 1], [-float("inf"), 1], [float("nan"), 1]],
+)
+def test_create_provider_rejects_invalid_traffic_weights(weights):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    with pytest.raises(MlflowException, match="finite, non-negative.*positive total") as exc:
+        _create_provider(config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
