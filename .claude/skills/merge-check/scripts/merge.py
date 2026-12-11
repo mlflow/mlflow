@@ -75,8 +75,8 @@ def requested_numbers() -> list[str]:
     selection = os.environ.get("PR_NUMBERS", "").strip()
     if selection in {"", "0"}:
         return []
-    numbers = [number.strip() for number in selection.split(",")]
-    if not all(re.fullmatch(r"[1-9][0-9]*", number) for number in numbers):
+    numbers = [n.strip() for n in selection.split(",")]
+    if not all(re.fullmatch(r"[1-9][0-9]*", n) for n in numbers):
         raise ValueError("Expected comma-separated positive PR numbers")
     return list(dict.fromkeys(numbers))
 
@@ -84,10 +84,7 @@ def requested_numbers() -> list[str]:
 def pulls(numbers: list[str]) -> list[PullRequest]:
     fields = ",".join(FIELDS)
     if numbers:
-        return [
-            json.loads(gh("pr", "view", number, "--repo", REPO, "--json", fields))
-            for number in numbers
-        ]
+        return [json.loads(gh("pr", "view", n, "--repo", REPO, "--json", fields)) for n in numbers]
     prs: list[PullRequest] = json.loads(
         gh(
             "pr",
@@ -116,7 +113,7 @@ def missing_approvals(number: int, head: str) -> list[str]:
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    approved = set()
+    approved: set[str] = set()
     for page in pages:
         for review in page:
             login = (review["user"] or {}).get("login")
