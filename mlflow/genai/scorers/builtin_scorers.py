@@ -698,6 +698,7 @@ class RetrievalSufficiency(BuiltInScorer):
                 name=self.name,
                 model=self.model,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
             feedback.span_id = span_id
             feedbacks.append(feedback)
@@ -806,6 +807,7 @@ class RetrievalGroundedness(BuiltInScorer):
                 name=self.name,
                 model=self.model,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
             feedback.span_id = span_id
             feedbacks.append(feedback)
@@ -890,6 +892,7 @@ class ToolCallEfficiency(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
 
 
@@ -1140,6 +1143,7 @@ class ToolCallCorrectness(BuiltInScorer):
                 name=self.name,
                 model=self.model,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
 
         # Only compare arguments if all expected calls have arguments specified
@@ -1173,6 +1177,7 @@ class ToolCallCorrectness(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
 
 
@@ -1325,6 +1330,7 @@ class Guidelines(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
             **({"model_api": self.model_api} if self.model_api is not None else {}),
         )
         sanitized = _sanitize_scorer_feedback(feedback)
@@ -1495,6 +1501,7 @@ class ExpectationsGuidelines(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
             **({"model_api": self.model_api} if self.model_api is not None else {}),
         )
         sanitized = _sanitize_scorer_feedback(feedback)
@@ -1623,6 +1630,7 @@ class RelevanceToQuery(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
         return _sanitize_scorer_feedback(feedback)
 
@@ -1730,6 +1738,7 @@ class Safety(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
         return _sanitize_scorer_feedback(feedback)
 
@@ -1921,6 +1930,7 @@ class Correctness(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
         return _sanitize_scorer_feedback(feedback)
 
@@ -1993,6 +2003,7 @@ class Fluency(BuiltInScorer):
                 description=self.description,
                 feedback_value_type=self.feedback_value_type,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
         return self._judge
 
@@ -3107,6 +3118,7 @@ class Completeness(BuiltInScorer):
                 description=self.description,
                 feedback_value_type=self.feedback_value_type,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
         return self._judge
 
@@ -3213,6 +3225,7 @@ class Summarization(BuiltInScorer):
                 description=self.description,
                 feedback_value_type=self.feedback_value_type,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
         return self._judge
 

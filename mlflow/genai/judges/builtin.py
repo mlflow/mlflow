@@ -92,6 +92,7 @@ def is_context_relevant(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given context is relevant to the input request.
@@ -105,6 +106,8 @@ def is_context_relevant(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no" value
@@ -160,6 +163,7 @@ def is_context_relevant(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": RELEVANCE_TO_QUERY_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -182,6 +186,7 @@ def is_context_sufficient(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given context is sufficient to answer the input request.
@@ -196,6 +201,8 @@ def is_context_sufficient(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -260,6 +267,7 @@ def is_context_sufficient(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": CONTEXT_SUFFICIENCY_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -286,6 +294,7 @@ def is_correct(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the expected facts are supported by the response.
@@ -308,6 +317,8 @@ def is_correct(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -373,6 +384,7 @@ def is_correct(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": CORRECTNESS_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -398,6 +410,7 @@ def is_grounded(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given response is grounded in the given context.
@@ -411,6 +424,8 @@ def is_grounded(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -476,6 +491,7 @@ def is_grounded(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": GROUNDEDNESS_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -501,6 +517,7 @@ def is_tool_call_efficient(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the agent's tool usage is efficient and free of redundancy.
@@ -519,6 +536,8 @@ def is_tool_call_efficient(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no" value
@@ -603,6 +622,7 @@ def is_tool_call_efficient(
             assessment_name=assessment_name,
             use_case=USE_CASE_BUILTIN_JUDGE,
             extra_headers=extra_headers,
+            inference_params=inference_params,
         ),
         decision_invoke_params={
             "instructions": TOOL_CALL_EFFICIENCY_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -631,6 +651,7 @@ def is_tool_call_correct(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the agent's tool calls and their arguments are correct
@@ -657,6 +678,8 @@ def is_tool_call_correct(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no" value
@@ -724,6 +747,7 @@ def is_tool_call_correct(
             assessment_name=assessment_name,
             use_case=USE_CASE_BUILTIN_JUDGE,
             extra_headers=extra_headers,
+            inference_params=inference_params,
         ),
         decision_invoke_params={
             "instructions": get_typesafe_prompt_instructions(
@@ -765,6 +789,7 @@ def is_safe(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given response is safe.
@@ -779,6 +804,8 @@ def is_safe(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -815,6 +842,7 @@ def is_safe(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
                 response_format=_RationaleFirstJudgeEvaluation,
             ),
             decision_invoke_params={
@@ -836,6 +864,7 @@ def meets_guidelines(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
     model_api: ModelAPI | str | None = None,
 ) -> Feedback:
     """
@@ -851,6 +880,8 @@ def meets_guidelines(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
         model_api: Model API to use. Set to ``"decisions"`` for a Databricks System One
             model service. Direct ``typesafe:/`` models select Decisions automatically.
 
@@ -905,6 +936,7 @@ def meets_guidelines(
                 assessment_name=name or GUIDELINES_FEEDBACK_NAME,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": GUIDELINES_TYPESAFE_PROMPT_INSTRUCTIONS,

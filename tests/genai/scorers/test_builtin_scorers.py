@@ -1,4 +1,5 @@
 import json
+from functools import partial
 from typing import Literal
 from unittest import mock
 from unittest.mock import Mock, call, patch
@@ -121,6 +122,7 @@ def test_retrieval_groundedness(sample_rag_trace):
                 name="retrieval_groundedness",
                 model=None,
                 extra_headers=None,
+                inference_params=None,
             ),
             call(
                 request="{'question': 'query'}",
@@ -129,6 +131,7 @@ def test_retrieval_groundedness(sample_rag_trace):
                 name="retrieval_groundedness",
                 model=None,
                 extra_headers=None,
+                inference_params=None,
             ),
         ],
     )
@@ -324,6 +327,7 @@ def test_retrieval_sufficiency(sample_rag_trace):
                 name="retrieval_sufficiency",
                 model=None,
                 extra_headers=None,
+                inference_params=None,
             ),
             call(
                 request="{'question': 'query'}",
@@ -333,6 +337,7 @@ def test_retrieval_sufficiency(sample_rag_trace):
                 name="retrieval_sufficiency",
                 model=None,
                 extra_headers=None,
+                inference_params=None,
             ),
         ],
     )
@@ -373,6 +378,7 @@ def test_retrieval_sufficiency(sample_rag_trace):
                 name="custom_sufficiency",
                 model="openai:/gpt-4.1-mini",
                 extra_headers=None,
+                inference_params=None,
             ),
             call(
                 request="{'question': 'query'}",
@@ -382,6 +388,7 @@ def test_retrieval_sufficiency(sample_rag_trace):
                 name="custom_sufficiency",
                 model="openai:/gpt-4.1-mini",
                 extra_headers=None,
+                inference_params=None,
             ),
         ],
     )
@@ -412,6 +419,7 @@ def test_retrieval_sufficiency_with_custom_expectations(sample_rag_trace):
                 name="retrieval_sufficiency",
                 model=None,
                 extra_headers=None,
+                inference_params=None,
             ),
             call(
                 request="{'question': 'query'}",
@@ -421,6 +429,7 @@ def test_retrieval_sufficiency_with_custom_expectations(sample_rag_trace):
                 name="retrieval_sufficiency",
                 model=None,
                 extra_headers=None,
+                inference_params=None,
             ),
         ],
     )
@@ -462,6 +471,7 @@ def test_guidelines():
         name="expectations_guidelines",
         model=None,
         extra_headers=None,
+        inference_params=None,
     )
 
     # 2. Called with global guidelines
@@ -480,6 +490,7 @@ def test_guidelines():
         name="is_english",
         model="openai:/gpt-4.1-mini",
         extra_headers=None,
+        inference_params=None,
     )
 
     # 3. Test with string input (should wrap in list)
@@ -498,6 +509,7 @@ def test_guidelines():
         name="is_polite",
         model="openai:/gpt-4.1-mini",
         extra_headers=None,
+        inference_params=None,
     )
 
 
@@ -515,6 +527,7 @@ def test_relevance_to_query():
         name="relevance_to_query",
         model=None,
         extra_headers=None,
+        inference_params=None,
     )
 
     # 2. Test with custom model parameter
@@ -532,6 +545,7 @@ def test_relevance_to_query():
         name="custom_relevance",
         model="openai:/gpt-4.1-mini",
         extra_headers=None,
+        inference_params=None,
     )
 
 
@@ -654,6 +668,7 @@ def test_correctness():
         name="correctness",
         model=None,
         extra_headers=None,
+        inference_params=None,
     )
 
     with patch("mlflow.genai.judges.is_correct") as mock_is_correct:
@@ -676,6 +691,7 @@ def test_correctness():
         name="custom_correctness",
         model="openai:/gpt-4.1-mini",
         extra_headers=None,
+        inference_params=None,
     )
 
 
@@ -718,6 +734,7 @@ def test_correctness_with_multipart_response(use_trace, model):
         name="correctness",
         model=model,
         extra_headers=None,
+        inference_params=None,
     )
 
 
@@ -2664,6 +2681,63 @@ def test_knowledge_retention_propagates_inference_params():
     assert scorer.last_turn_scorer.inference_params == inference_params
 
     judge = scorer.last_turn_scorer._get_judge()
+    assert judge.inference_params == inference_params
+
+
+@pytest.mark.parametrize(
+    ("scorer_factory", "kwargs"),
+    [
+        (Correctness, {"inputs": {"q": "x"}, "expectations": {"expected_response": "Paris"}}),
+        (partial(Guidelines, guidelines="Be polite"), {"inputs": {"q": "x"}}),
+        (ExpectationsGuidelines, {"inputs": {"q": "x"}, "expectations": {"guidelines": ["Hi"]}}),
+        (RelevanceToQuery, {"inputs": {"q": "x"}}),
+        (Safety, {}),
+    ],
+)
+def test_field_based_scorer_passes_inference_params(scorer_factory, kwargs):
+    inference_params = {"temperature": 0.0}
+    with patch(
+        "mlflow.genai.judges.builtin.invoke_judge_model",
+        return_value=Feedback(name="judge", value="yes", rationale="ok"),
+    ) as mock_invoke:
+        scorer_factory(inference_params=inference_params)(outputs="Paris", **kwargs)
+
+    mock_invoke.assert_called_once()
+    assert mock_invoke.call_args.kwargs["inference_params"] == inference_params
+
+
+@pytest.mark.parametrize(
+    ("scorer_cls", "trace_fixture"),
+    [
+        (RetrievalSufficiency, "sample_rag_trace"),
+        (RetrievalGroundedness, "sample_rag_trace"),
+        (ToolCallEfficiency, "tool_call_trace_one_tool"),
+        (ToolCallCorrectness, "tool_call_trace_one_tool"),
+    ],
+)
+def test_trace_based_scorer_passes_inference_params(scorer_cls, trace_fixture, request):
+    inference_params = {"temperature": 0.0}
+    with (
+        patch(
+            "mlflow.genai.judges.builtin.invoke_judge_model",
+            return_value=Feedback(name="judge", value="yes", rationale="ok"),
+        ) as mock_invoke,
+        patch(
+            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace",
+            return_value=[],
+        ),
+    ):
+        scorer_cls(inference_params=inference_params)(trace=request.getfixturevalue(trace_fixture))
+
+    mock_invoke.assert_called()
+    for invoke_call in mock_invoke.call_args_list:
+        assert invoke_call.kwargs["inference_params"] == inference_params
+
+
+@pytest.mark.parametrize("scorer_cls", [Fluency, Completeness, Summarization])
+def test_instructions_based_scorer_passes_inference_params_to_judge(scorer_cls):
+    inference_params = {"temperature": 0.0}
+    judge = scorer_cls(inference_params=inference_params)._get_judge()
     assert judge.inference_params == inference_params
 
 
