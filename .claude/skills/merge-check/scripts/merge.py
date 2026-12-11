@@ -157,7 +157,7 @@ def missing_approvals(number: int, head: str) -> list[str]:
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    approved: set[str] = set()
+    approvers: set[str] = set()
     for page in pages:
         for review in page:
             login = (review["user"] or {}).get("login")
@@ -169,10 +169,10 @@ def missing_approvals(number: int, head: str) -> list[str]:
                     heading = body.lstrip().partition("\n")[0].rstrip()
                     approves = heading == "### 🟢 Approval recommended"
                 if approves:
-                    approved.add(login)
+                    approvers.add(login)
                 else:
-                    approved.discard(login)
-    return sorted(REVIEWERS - approved)
+                    approvers.discard(login)
+    return sorted(REVIEWERS - approvers)
 
 
 def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
@@ -343,7 +343,7 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
 def summary() -> None:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
     cached: list[CachedVerdict] = json.loads(os.environ["CACHED_VERDICTS"])
-    approved: list[Candidate] = []
+    merge_candidates: list[Candidate] = []
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
     verdicts.mkdir(exist_ok=True)
     for record in cached:
@@ -373,8 +373,8 @@ def summary() -> None:
             rationale = "<br>".join(html.escape(value["rationale"]).splitlines())
             print(f"<p>{rationale}</p>\n", file=summary_file)
             if value["merge"]:
-                approved.append(pr)
-    write_output("approved", approved)
+                merge_candidates.append(pr)
+    write_output("merge_candidates", merge_candidates)
 
 
 def enable_auto_merge(entry: Candidate) -> str:
@@ -426,10 +426,10 @@ def enable_auto_merge(entry: Candidate) -> str:
 
 
 def auto_merge() -> None:
-    approved: list[Candidate] = json.loads(os.environ["APPROVED"])
+    merge_candidates: list[Candidate] = json.loads(os.environ["MERGE_CANDIDATES"])
     failed: list[int] = []
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-        for entry in approved:
+        for entry in merge_candidates:
             try:
                 status = enable_auto_merge(entry)
             except RationaleCommentError:

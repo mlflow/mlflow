@@ -317,7 +317,7 @@ def test_summary_selects_only_positive_verdicts(
 
     cli.summary()
 
-    assert outputs(tmp_path / "output")["approved"] == [entries[0]] + (
+    assert outputs(tmp_path / "output")["merge_candidates"] == [entries[0]] + (
         [retry] if cached_merge else []
     )
     gh.assert_called_once_with("api", "repos/mlflow/mlflow/actions/artifacts/42/zip")
@@ -382,7 +382,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     )
     monkeypatch.setattr(cli, "gh", gh)
     entry = cli.candidate(pr, requested=True)
-    monkeypatch.setenv("APPROVED", json.dumps([entry]))
+    monkeypatch.setenv("MERGE_CANDIDATES", json.dumps([entry]))
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     verdicts = tmp_path / "verdicts"
     verdicts.mkdir()
@@ -463,7 +463,7 @@ def test_auto_merge_reports_queue_and_comment_failures(
 ) -> None:
     monkeypatch.setenv("AUTO_MERGE", "true")
     entry = {"number": 1, "head": "head", "name": "verdict"}
-    monkeypatch.setenv("APPROVED", json.dumps([entry]))
+    monkeypatch.setenv("MERGE_CANDIDATES", json.dumps([entry]))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
@@ -513,7 +513,7 @@ def test_auto_merge_continues_after_github_failure(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}"} for n in (1, 2)]
-    monkeypatch.setenv("APPROVED", json.dumps(entries))
+    monkeypatch.setenv("MERGE_CANDIDATES", json.dumps(entries))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Added to queue"])
     monkeypatch.setattr(cli, "enable_auto_merge", submit)
