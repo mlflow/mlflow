@@ -121,15 +121,6 @@ assigned.
    the PR should close the issue, or `Relates to #123` to reference it.
    See [Developing and testing MLflow](#developing-and-testing-mlflow).
 
-When you open or reopen a community PR, the workflow checks its description
-for a link to at least one issue that meets those conditions. If it finds no
-match, it comments with the reason and closes the PR. Check the issue's labels
-and assignment, update the PR description to link it, then ask a maintainer to
-reopen the PR.
-
-The workflow skips repository owners, organization members, repository
-collaborators, bots, and authors it identifies as Databricks-affiliated.
-
 Once your pull request against the MLflow Repository has been merged,
 your corresponding changes will be automatically included in the next
 MLflow release. Every change is listed in the MLflow release notes and
