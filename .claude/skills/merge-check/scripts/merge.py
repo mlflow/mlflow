@@ -13,6 +13,7 @@ from typing import TypedDict, cast
 REPO = os.environ["GITHUB_REPOSITORY"]
 MAX_ASSESSMENTS = 32
 MAX_DRY_RUN_ASSESSMENTS = 3
+MAX_RATIONALE_LENGTH = 500
 FIELDS = [
     "id",
     "mergeStateStatus",
@@ -203,7 +204,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
         )
     # Commits landing on the target branch can advance its tip during an assessment.
     agent = [os.environ["MODEL"], os.environ["EFFORT"]]
-    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent]
+    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent, MAX_RATIONALE_LENGTH]
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     # A summary-only run must not prevent a later live run from acting on the same revision.
     suffix = "-auto" if os.environ.get("AUTO_MERGE") == "true" else ""
@@ -333,6 +334,8 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
         and value["rationale"].strip()
     ):
         raise ValueError("Expected a boolean merge and a nonempty rationale")
+    if len(value["rationale"]) > MAX_RATIONALE_LENGTH:
+        raise ValueError(f"Rationale exceeds {MAX_RATIONALE_LENGTH} characters")
     return cast(Verdict, value)
 
 

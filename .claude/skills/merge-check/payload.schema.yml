@@ -9,5 +9,6 @@ properties:
     description: Whether this PR can land without human review once required checks pass.
   rationale:
     type: string
+    maxLength: 500
     pattern: '\S'
     description: Briefly explain the decisive evidence or uncertainty.

@@ -5,7 +5,9 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import ANY, Mock, call
 
+import jsonschema  # type: ignore[import-untyped]
 import pytest
+import yaml
 
 SCRIPT = Path(__file__).resolve().parents[1] / "merge-check/scripts/merge.py"
 
@@ -21,6 +23,18 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("length", [500, 501])
+def test_rationale_length(cli: ModuleType, length: int) -> None:
+    schema = yaml.safe_load((SCRIPT.parents[1] / "payload.schema.yml").read_text())
+    payload = {"merge": True, "rationale": "界" * 499 + " " * (length - 499)}
+    assert jsonschema.Draft7Validator(schema).is_valid(payload) == (length == 500)
+    if length == 500:
+        assert cli.verdict(json.dumps(payload)) == payload
+    else:
+        with pytest.raises(ValueError, match="exceeds 500 characters"):
+            cli.verdict(json.dumps(payload))
 
 
 @pytest.mark.parametrize(("reviewed_head", "revoked"), [("old", False), ("current", True)])
