@@ -164,7 +164,7 @@ def test_wait_returns_once_the_model_weights_are_copied(stage, poll, no_sleep):
     wait_for_model_artifact_staging("c.s.m", "3", _status("IN_PROGRESS"), None, 7200)
 
     assert poll.call_count == 2
-    assert no_sleep.call_count == 2
+    assert no_sleep.call_args_list == [mock.call(serving_staging._POLL_INTERVAL_SECONDS)] * 2
     stage.assert_not_called()
 
 
@@ -244,12 +244,12 @@ def test_wait_reports_failed_staging_without_restarting_it_after_the_timeout(sta
 def test_wait_does_not_sleep_past_the_timeout(stage, poll, no_sleep):
     poll.return_value = _status("IN_PROGRESS")
     with (
-        mock.patch.object(serving_staging.time, "monotonic", side_effect=[0, 10, 15]),
+        mock.patch.object(serving_staging.time, "monotonic", side_effect=[0, 14.5, 15]),
         pytest.raises(MlflowException, match="within 15 seconds"),
     ):
         wait_for_model_artifact_staging("c.s.m", "3", _status("IN_PROGRESS"), None, 15)
 
-    no_sleep.assert_called_once_with(5)
+    no_sleep.assert_called_once_with(0.5)
     assert poll.call_count == 1
 
 
@@ -260,7 +260,28 @@ def test_wait_judges_a_restart_by_the_next_poll(stage, poll, no_sleep):
     wait_for_model_artifact_staging("c.s.m", "3", _status("FAILED"), None, 7200)
 
     stage.assert_called_once_with("c.s.m", "3", host_creds=None)
-    assert no_sleep.call_count == 1
+    # The restart gets longer than a poll interval before it is judged.
+    no_sleep.assert_called_once_with(serving_staging._RESTART_SETTLE_SECONDS)
+    assert serving_staging._RESTART_SETTLE_SECONDS > serving_staging._POLL_INTERVAL_SECONDS
+
+
+def test_wait_returns_to_the_poll_interval_after_a_restart(stage, poll, no_sleep):
+    # The first status is read while restarting; the rest are polls.
+    poll.side_effect = [
+        _status("IN_PROGRESS"),
+        _status("IN_PROGRESS"),
+        _status("IN_PROGRESS"),
+        _status("SUCCEEDED"),
+    ]
+
+    wait_for_model_artifact_staging("c.s.m", "3", _status("FAILED"), None, 7200)
+
+    stage.assert_called_once_with("c.s.m", "3", host_creds=None)
+    assert no_sleep.call_args_list == [
+        mock.call(serving_staging._RESTART_SETTLE_SECONDS),
+        mock.call(serving_staging._POLL_INTERVAL_SECONDS),
+        mock.call(serving_staging._POLL_INTERVAL_SECONDS),
+    ]
 
 
 def test_wait_does_not_sleep_past_the_timeout_after_a_restart(stage, poll, no_sleep):
