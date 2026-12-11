@@ -970,11 +970,13 @@ class TrackingServiceClient:
         if MLFLOW_USER not in merged_tags and MLFLOW_USER in context_tags:
             merged_tags[MLFLOW_USER] = context_tags[MLFLOW_USER]
 
-        return self.store.create_dataset(
+        dataset = self.store.create_dataset(
             name=name,
             tags=merged_tags or None,
             experiment_ids=experiment_ids,
         )
+        dataset._tracking_uri = self.tracking_uri
+        return dataset
 
     def get_dataset(self, dataset_id: str) -> "EvaluationDataset":
         """
@@ -986,7 +988,9 @@ class TrackingServiceClient:
         Returns:
             The EvaluationDataset object.
         """
-        return self.store.get_dataset(dataset_id)
+        dataset = self.store.get_dataset(dataset_id)
+        dataset._tracking_uri = self.tracking_uri
+        return dataset
 
     def delete_dataset(self, dataset_id: str) -> None:
         """
@@ -1018,13 +1022,16 @@ class TrackingServiceClient:
         Returns:
             A PagedList of EvaluationDataset objects.
         """
-        return self.store.search_datasets(
+        datasets = self.store.search_datasets(
             experiment_ids=experiment_ids,
             filter_string=filter_string,
             max_results=max_results,
             order_by=order_by,
             page_token=page_token,
         )
+        for dataset in datasets:
+            dataset._tracking_uri = self.tracking_uri
+        return datasets
 
     def set_dataset_tags(self, dataset_id: str, tags: dict[str, Any]) -> None:
         """
@@ -1071,7 +1078,9 @@ class TrackingServiceClient:
         Raises:
             MlflowException: If dataset or experiments not found.
         """
-        return self.store.add_dataset_to_experiments(dataset_id, experiment_ids)
+        dataset = self.store.add_dataset_to_experiments(dataset_id, experiment_ids)
+        dataset._tracking_uri = self.tracking_uri
+        return dataset
 
     def remove_dataset_from_experiments(
         self, dataset_id: str, experiment_ids: list[str]
@@ -1089,7 +1098,9 @@ class TrackingServiceClient:
         Raises:
             MlflowException: If dataset not found.
         """
-        return self.store.remove_dataset_from_experiments(dataset_id, experiment_ids)
+        dataset = self.store.remove_dataset_from_experiments(dataset_id, experiment_ids)
+        dataset._tracking_uri = self.tracking_uri
+        return dataset
 
     def link_traces_to_run(self, trace_ids: list[str], run_id: str) -> None:
         """
