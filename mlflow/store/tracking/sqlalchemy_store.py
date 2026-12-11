@@ -1259,6 +1259,27 @@ class SqlAlchemyStore(
             query = query.with_for_update()
         return query
 
+    def _stored_child_span_rows_query(
+        self, session, trace_ids: list[str], parent_span_ids: list[str]
+    ):
+        """
+        Fetch the stored spans of ``trace_ids`` whose parent is one of ``parent_span_ids``. Like
+        ``_stored_span_rows_query``, this is a locking read on MySQL so it sees spans committed by
+        a log_spans() call that held the trace row lock before us.
+        """
+        query = session.query(
+            SqlSpan.trace_id,
+            SqlSpan.span_id,
+            SqlSpan.parent_span_id,
+        ).filter(
+            SqlSpan.trace_id.in_(trace_ids),
+            SqlSpan.parent_span_id.in_(parent_span_ids),
+            SqlSpan.content != "",
+        )
+        if self.db_type == MYSQL:
+            query = query.with_for_update()
+        return query
+
     def _dataset_query(self, session):
         return self._get_query(session, SqlEvaluationDataset)
 
@@ -2974,30 +2995,32 @@ class SqlAlchemyStore(
         # Validate scorer name
         validate_scorer_name(name)
 
+        # These lookups open their own sessions, so run them before the outer session
+        # checks out a connection; nesting them deadlocks a bounded connection pool.
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
+
+        # Parse serialized_scorer and validate its contents
+        serialized_data = json.loads(serialized_scorer)
+
+        # Validate model if present
+        model = extract_model_from_serialized_scorer(serialized_data)
+        validate_scorer_model(model)
+
+        endpoint_id = None
+        if is_gateway_model(model):
+            endpoint_name = extract_endpoint_ref(model)
+            # Resolve name to ID - raises MlflowException if endpoint doesn't exist
+            endpoint = self.get_gateway_endpoint(name=endpoint_name)
+            endpoint_id = endpoint.endpoint_id
+            # Update serialized scorer with endpoint ID instead of name
+            serialized_data = update_model_in_serialized_scorer(
+                serialized_data, build_gateway_model(endpoint.endpoint_id)
+            )
+            serialized_scorer = json.dumps(serialized_data)
+
         with self.ManagedSessionMaker(read_only=False) as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
-
-            # Parse serialized_scorer and validate its contents
-            serialized_data = json.loads(serialized_scorer)
-
-            # Validate model if present
-            model = extract_model_from_serialized_scorer(serialized_data)
-            validate_scorer_model(model)
-
-            endpoint_id = None
-            if is_gateway_model(model):
-                endpoint_name = extract_endpoint_ref(model)
-                # Resolve name to ID - raises MlflowException if endpoint doesn't exist
-                endpoint = self.get_gateway_endpoint(name=endpoint_name)
-                endpoint_id = endpoint.endpoint_id
-                # Update serialized scorer with endpoint ID instead of name
-                serialized_data = update_model_in_serialized_scorer(
-                    serialized_data, build_gateway_model(endpoint.endpoint_id)
-                )
-                serialized_scorer = json.dumps(serialized_data)
-
             scorer = self._find_sql_scorer_by_collation(
                 session, int(experiment.experiment_id), name
             )
@@ -3075,8 +3098,23 @@ class SqlAlchemyStore(
             session.flush()
 
             entity = sql_scorer_version.to_mlflow_entity()
-            # Resolve gateway endpoint ID to name before returning
-            return self.resolve_endpoint_in_scorer(entity)
+
+        if endpoint_id is None:
+            return entity
+        # Reuse the endpoint fetched before the write. Looking it up again after the commit could
+        # fail and report an error for a version that is already registered, so a retry would
+        # create a duplicate version.
+        serialized_data = update_model_in_serialized_scorer(
+            serialized_data, build_gateway_model(endpoint.name)
+        )
+        return ScorerVersion(
+            experiment_id=entity.experiment_id,
+            scorer_id=entity.scorer_id,
+            scorer_version=entity.scorer_version,
+            scorer_name=entity.scorer_name,
+            serialized_scorer=json.dumps(serialized_data),
+            creation_time=entity.creation_time,
+        )
 
     @property
     def supports_scorer_list_scope(self) -> bool:
@@ -3263,20 +3301,20 @@ class SqlAlchemyStore(
             # Per-chunk order_by isn't globally stable across chunks, so
             # restore deterministic (experiment_id, scorer_name) ordering.
             sql_scorer_versions.sort(key=lambda row: (row.experiment_id, row.scorer_name))
-            resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                row[0].serialized_scorer for row in sql_scorer_versions
-            ])
-            return [
+            scorer_versions = [
                 ScorerVersion(
                     experiment_id=str(e),
                     scorer_id=sv.scorer_id,
                     scorer_version=sv.scorer_version,
                     scorer_name=name,
-                    serialized_scorer=resolved_scorers[i],
+                    serialized_scorer=sv.serialized_scorer,
                     creation_time=sv.creation_time,
                 )
-                for i, (sv, e, name) in enumerate(sql_scorer_versions)
+                for sv, e, name in sql_scorer_versions
             ]
+
+        # Resolve after the session closes; the lookup checks out its own connection.
+        return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
 
     def filter_active_experiment_ids(self, experiment_ids: list[str]) -> list[str]:
         if not experiment_ids:
@@ -3311,11 +3349,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker() as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker() as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3345,8 +3383,9 @@ class SqlAlchemyStore(
                 ) from e
 
             entity = sql_scorer_version.to_mlflow_entity()
-            # Resolve gateway endpoint ID to name before returning
-            return self.resolve_endpoint_in_scorer(entity)
+
+        # Resolve gateway endpoint ID to name before returning
+        return self.resolve_endpoint_in_scorer(entity)
 
     def _get_scorer_version(
         self,
@@ -3392,11 +3431,12 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker(read_only=False) as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # get_experiment opens its own session, so run it before the outer session checks out a
+        # connection; nesting them deadlocks a bounded connection pool.
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker(read_only=False) as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3459,11 +3499,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker() as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker() as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3487,21 +3527,10 @@ class SqlAlchemyStore(
                     RESOURCE_DOES_NOT_EXIST,
                 )
 
-            # Batch resolve gateway endpoint IDs to names
-            resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                sv.serialized_scorer for sv in sql_scorer_versions
-            ])
-            return [
-                ScorerVersion(
-                    experiment_id=str(sv.scorer.experiment_id),
-                    scorer_id=sv.scorer_id,
-                    scorer_version=sv.scorer_version,
-                    scorer_name=sv.scorer.scorer_name,
-                    serialized_scorer=resolved_scorers[i],
-                    creation_time=sv.creation_time,
-                )
-                for i, sv in enumerate(sql_scorer_versions)
-            ]
+            scorer_versions = [sv.to_mlflow_entity() for sv in sql_scorer_versions]
+
+        # Batch resolve gateway endpoint IDs to names
+        return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
 
     def get_online_scoring_configs(self, scorer_ids: list[str]) -> list[OnlineScoringConfig]:
         """
@@ -3682,10 +3711,12 @@ class SqlAlchemyStore(
             # Validate the filter string syntax before storing
             SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
 
-        with self.ManagedSessionMaker(read_only=False) as session:
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # get_experiment opens its own session, so run it before the outer session checks out a
+        # connection; nesting them deadlocks a bounded connection pool.
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker(read_only=False) as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), scorer_name)
             if scorer is None:
                 raise MlflowException(
@@ -3808,18 +3839,23 @@ class SqlAlchemyStore(
                     else:
                         gateway_results.append((config, scorer, version))
 
-            # Resolve gateway endpoint IDs to names
-            return [
+            online_scorers = [
                 OnlineScorer(
                     name=scorer.scorer_name,
-                    serialized_scorer=self._resolve_endpoint_in_serialized_scorer(
-                        version.serialized_scorer
-                    ),
+                    serialized_scorer=version.serialized_scorer,
                     online_config=config.to_mlflow_entity(),
                     scorer_version=version.scorer_version,
                 )
                 for config, scorer, version in gateway_results
             ]
+
+        # Resolve gateway endpoint IDs to names after the session closes; each lookup checks
+        # out its own connection.
+        for online_scorer in online_scorers:
+            online_scorer.serialized_scorer = self._resolve_endpoint_in_serialized_scorer(
+                online_scorer.serialized_scorer
+            )
+        return online_scorers
 
     def _resolve_endpoint_in_serialized_scorer(self, serialized_scorer: str) -> str:
         """
@@ -3840,9 +3876,10 @@ class SqlAlchemyStore(
                 endpoint = self.get_gateway_endpoint(endpoint_id)
                 new_model = build_gateway_model(endpoint.name)
                 serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
-            except MlflowException:
+            except MlflowException as e:
+                if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                    raise
                 # Endpoint not found - keep original serialized scorer
-                pass
 
         return json.dumps(serialized_data)
 
@@ -4166,9 +4203,8 @@ class SqlAlchemyStore(
             for key in PROMOTED_TRACE_METADATA_KEYS:
                 request_metadata.pop(key, None)
 
-            # Signal that start_trace() has finalized top-level trace fields. Optional analytics
-            # groups are authoritative only when supplied, so log_spans() may still fill missing
-            # session, token usage, or cost values.
+            # Signal that start_trace() has finalized top-level trace fields. log_spans() may still
+            # fill a missing session and always recomputes token usage and cost from the spans.
             request_metadata[TraceMetadataKey.TRACE_INFO_FINALIZED] = "true"
 
             # The caller may not always specify a trace_id on each assessment when
@@ -6400,8 +6436,8 @@ class SqlAlchemyStore(
                 tid for tid in all_trace_ids if trace_aggregates[tid].session_id
             }
 
-            # Traces where start_trace() has already written the authoritative values.
-            # log_spans() must not accumulate on top of those to avoid double-counting.
+            # Traces where start_trace() has already written the authoritative timestamp and
+            # duration, which log_spans() must not overwrite.
             finalized_trace_ids: set[str] = set()
             if trace_ids_with_token_usage or trace_ids_with_cost or trace_ids_with_session:
                 all_finalized_ids = sorted(
@@ -6418,23 +6454,6 @@ class SqlAlchemyStore(
                 )
                 finalized_trace_ids.update(row.request_id for row in rows)
 
-            authoritative_token_usage_ids = {
-                trace_id
-                for trace_id in trace_ids_with_token_usage & finalized_trace_ids
-                if any(
-                    getattr(existing_traces[trace_id], column) is not None
-                    for column in TOKEN_COLUMN_BY_KEY.values()
-                )
-            }
-            authoritative_cost_ids = {
-                trace_id
-                for trace_id in trace_ids_with_cost & finalized_trace_ids
-                if any(
-                    getattr(existing_traces[trace_id], column) is not None
-                    for column in COST_COLUMN_BY_KEY.values()
-                )
-            }
-
             # For traces that existed before this call, the batch-local aggregate is not
             # authoritative: a rollup parent and its children may arrive in separate
             # batches (e.g. BatchSpanProcessor exports of a distributed trace), and
@@ -6447,12 +6466,29 @@ class SqlAlchemyStore(
             # uncommitted spans, and keeps recompute_trace_ids a subset of the locked rows by
             # construction rather than by coincidence.
             preexisting_trace_id_set = set(preexisting_trace_ids)
-            recompute_token_usage_ids = (
-                trace_ids_with_token_usage & preexisting_trace_id_set
-            ) - authoritative_token_usage_ids
-            recompute_cost_ids = (
-                trace_ids_with_cost & preexisting_trace_id_set
-            ) - authoritative_cost_ids
+            recompute_token_usage_ids = trace_ids_with_token_usage & preexisting_trace_id_set
+            recompute_cost_ids = trace_ids_with_cost & preexisting_trace_id_set
+            # A batch span without usage/cost can still change the tree-aware aggregate when it
+            # is the parent of an already-stored span: it reconnects a stored subtree to its
+            # stored rollup ancestor, so a total that counted both must be recomputed.
+            if connect_candidate_ids := sorted(
+                preexisting_trace_id_set - (recompute_token_usage_ids & recompute_cost_ids)
+            ):
+                batch_span_ids = sorted({span_id for _, span_id in batch_span_keys})
+                connected_trace_ids = {
+                    row_trace_id
+                    for trace_id_batch in chunk_list(
+                        connect_candidate_ids, _TRACE_CHILD_QUERY_BATCH_SIZE
+                    )
+                    for span_id_batch in chunk_list(batch_span_ids, _TRACE_CHILD_QUERY_BATCH_SIZE)
+                    for row_trace_id, row_span_id, row_parent_span_id in (
+                        self._stored_child_span_rows_query(session, trace_id_batch, span_id_batch)
+                    )
+                    if (row_trace_id, row_parent_span_id) in batch_span_keys
+                    and (row_trace_id, row_span_id) not in batch_span_keys
+                }
+                recompute_token_usage_ids |= connected_trace_ids
+                recompute_cost_ids |= connected_trace_ids
             recompute_trace_ids = recompute_token_usage_ids | recompute_cost_ids
             stored_usage_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
             stored_cost_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
@@ -6552,39 +6588,41 @@ class SqlAlchemyStore(
                 if TraceTagKey.TRACE_NAME in agg.trace_tags:
                     update_dict[SqlTraceInfo.trace_name] = agg.trace_tags[TraceTagKey.TRACE_NAME]
 
-                # start_trace() values take precedence over values inferred from spans.
-                if aggregated_token_usage := agg.aggregated_token_usage:
-                    if trace_id not in authoritative_token_usage_ids:
-                        if trace_id in created_trace_ids:
-                            trace_token_usage = aggregated_token_usage
-                        else:
-                            # Recompute over the full span tree (stored + batch) instead
-                            # of accumulating onto the stored value, so rollup parents
-                            # arriving in a different batch than their children are
-                            # de-duplicated. Spans logged by earlier calls are included
-                            # via stored_usage_nodes, so overwriting is lossless.
-                            trace_token_usage = aggregate_usage_from_span_nodes(
-                                agg.usage_nodes + stored_usage_nodes[trace_id]
-                            )
-                        if trace_token_usage:
-                            for key, column in TOKEN_COLUMN_BY_KEY.items():
-                                value = token_count_or_none(trace_token_usage.get(key))
-                                if value is not None:
-                                    update_dict[getattr(SqlTraceInfo, column)] = value
+                # Always recompute token usage and cost from the spans, even when start_trace()
+                # has already finalized the trace: with async trace logging, spans can be stored
+                # after start_trace(), and the trace-level values must still include them.
+                trace_token_usage = None
+                if trace_id in created_trace_ids:
+                    trace_token_usage = agg.aggregated_token_usage
+                elif trace_id in recompute_token_usage_ids:
+                    # Recompute over the full span tree (stored + batch) instead
+                    # of accumulating onto the stored value, so rollup parents
+                    # arriving in a different batch than their children are
+                    # de-duplicated. Spans logged by earlier calls are included
+                    # via stored_usage_nodes, so overwriting is lossless.
+                    trace_token_usage = aggregate_usage_from_span_nodes(
+                        agg.usage_nodes + stored_usage_nodes[trace_id]
+                    )
+                if trace_token_usage:
+                    for key, column in TOKEN_COLUMN_BY_KEY.items():
+                        value = token_count_or_none(trace_token_usage.get(key))
+                        # Clear optional (cache) keys absent from the recomputed aggregate, so a
+                        # counter written before a rollup parent covered its span doesn't linger.
+                        if value is not None or key not in trace_token_usage:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
-                if aggregated_cost := agg.aggregated_cost:
-                    if trace_id not in authoritative_cost_ids:
-                        if trace_id in created_trace_ids:
-                            recorded_cost = aggregated_cost
-                        else:
-                            recorded_cost = aggregate_cost_from_span_nodes(
-                                agg.cost_nodes + stored_cost_nodes[trace_id]
-                            )
-                        if recorded_cost:
-                            for key, column in COST_COLUMN_BY_KEY.items():
-                                value = finite_float_or_none(recorded_cost.get(key))
-                                if value is not None:
-                                    update_dict[getattr(SqlTraceInfo, column)] = value
+                recorded_cost = None
+                if trace_id in created_trace_ids:
+                    recorded_cost = agg.aggregated_cost
+                elif trace_id in recompute_cost_ids:
+                    recorded_cost = aggregate_cost_from_span_nodes(
+                        agg.cost_nodes + stored_cost_nodes[trace_id]
+                    )
+                if recorded_cost:
+                    for key, column in COST_COLUMN_BY_KEY.items():
+                        value = finite_float_or_none(recorded_cost.get(key))
+                        if value is not None:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
                 if agg.session_id and sql_trace_info.session_id is None:
                     update_dict[SqlTraceInfo.session_id] = agg.session_id
@@ -9598,8 +9636,10 @@ class SqlAlchemyStore(
         try:
             endpoint = self.get_gateway_endpoint(endpoint_id=endpoint_ref)
             new_model = build_gateway_model(endpoint.name)
-        except MlflowException:
-            # Endpoint was deleted or invalid, set model to null
+        except MlflowException as e:
+            if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                raise
+            # Endpoint was deleted, set model to null
             new_model = None
 
         serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
@@ -9649,6 +9689,24 @@ class SqlAlchemyStore(
             resolved.append(json.dumps(serialized_data))
 
         return resolved
+
+    def _batch_resolve_endpoints_in_scorer_versions(
+        self, scorer_versions: list[ScorerVersion]
+    ) -> list[ScorerVersion]:
+        resolved = self._batch_resolve_endpoint_in_serialized_scorers([
+            sv._serialized_scorer for sv in scorer_versions
+        ])
+        return [
+            ScorerVersion(
+                experiment_id=sv.experiment_id,
+                scorer_id=sv.scorer_id,
+                scorer_version=sv.scorer_version,
+                scorer_name=sv.scorer_name,
+                serialized_scorer=serialized,
+                creation_time=sv.creation_time,
+            )
+            for sv, serialized in zip(scorer_versions, resolved, strict=True)
+        ]
 
     def _cleanup_endpoint_bindings(self, session, resource_type: str, resource_id: str):
         """

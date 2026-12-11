@@ -37,7 +37,6 @@ from werkzeug.exceptions import RequestedRangeNotSatisfiable
 from werkzeug.http import quote_header_value
 from werkzeug.wsgi import wrap_file
 
-import mlflow
 from mlflow.client import MlflowClient
 from mlflow.entities import (
     Assessment,
@@ -120,11 +119,7 @@ from mlflow.genai.discovery.constants import (
     SAMPLE_POOL_MULTIPLIER,
     SCHEDULED_ISSUE_DETECTION_JOB_NAME,
 )
-from mlflow.genai.discovery.schedule import (
-    ScheduleModel,
-    read_detection_schedule,
-    scheduled_detection_available,
-)
+from mlflow.genai.discovery.schedule import scheduled_detection_available
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.label_schemas.label_schemas import LabelSchemaType, _input_from_proto
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
@@ -1257,9 +1252,7 @@ def _get_scoped_registered_model_filter() -> str | None:
     return getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) if has_request_context() else None
 
 
-def _get_request_message(
-    request_message, flask_request=request, schema=None, *, raise_on_parse_error=False
-):
+def _get_request_message(request_message, flask_request=request, schema=None):
     # Flask dispatches HEAD to the ListScorers GET view. Keep its selector parsing
     # identical without changing method policy for unrelated endpoints.
     if (
@@ -1296,6 +1289,10 @@ def _get_request_message(
                 request_json[field.name] = value
     else:
         request_json = _get_normalized_request_json(flask_request)
+        # A non-object body carries no fields. Treat it as empty, as the authorization
+        # layer does, so both layers act on the same (empty) request.
+        if not isinstance(request_json, dict):
+            request_json = {}
 
     _reject_conflicting_field_aliases(request_json, request_message.DESCRIPTOR)
     proto_parsing_succeeded = True
@@ -1307,8 +1304,10 @@ def _get_request_message(
         parse_error = e
 
     _validate_request_json_with_schema(request_json, schema, proto_parsing_succeeded)
-    # Auth scopers must reject partial messages before rewriting authorization fields.
-    if raise_on_parse_error and parse_error is not None:
+    # `ParseDict` stops at the first invalid field, leaving the message partially populated.
+    # Refuse it rather than act on a message that differs from the request body, which the
+    # authorization layer may have read.
+    if parse_error is not None:
         raise MlflowException.invalid_parameter_value(
             f"Invalid request: {parse_error}"
         ) from parse_error
@@ -4119,7 +4118,13 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
             "Ensure X-MLFLOW-WORKSPACE is set or call mlflow.set_workspace()."
         )
 
-    normalized = artifact_path.lstrip("/") if artifact_path else ""
+    # The artifact store resolves `.` segments, so `./workspaces/<ws>` names the same directory
+    # as `workspaces/<ws>`. Drop them before matching the reserved prefix.
+    normalized = (
+        "/".join(segment for segment in artifact_path.split("/") if segment != ".").lstrip("/")
+        if artifact_path
+        else ""
+    )
     base = posixpath.join("workspaces", workspace)
 
     if not normalized:
@@ -4129,7 +4134,7 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
 
     # Case-insensitive because a case-insensitive local store serves ``WORKSPACES/`` as
     # ``workspaces/``.
-    if workspace == DEFAULT_WORKSPACE_NAME and not normalized.lower().startswith("workspaces/"):
+    if workspace == DEFAULT_WORKSPACE_NAME and normalized.split("/", 1)[0].lower() != "workspaces":
         # Legacy default-workspace artifacts never had the workspace prefix; allow them to be served
         # without rewriting as long as the path isn't trying to opt into the reserved namespace.
         return artifact_path
@@ -4146,9 +4151,19 @@ def _get_workspace_scoped_repo_path_if_enabled(artifact_path: str | None) -> str
                 f"Artifact path targets workspace '{requested_workspace}' "
                 f"but the workspace specified in the request is '{workspace}'."
             )
-        return normalized
+        # Keep everything after the prefix as sent: object stores such as S3 keep `.` segments in
+        # keys, so resolving them would address a different object than the one uploaded.
+        segments = artifact_path.split("/")
+        index = 0
+        # Skip to `workspaces`, then past it to the workspace name.
+        while segments[index] in ("", "."):
+            index += 1
+        index += 1
+        while segments[index] == ".":
+            index += 1
+        return "/".join([leading_segments[0], requested_workspace, *segments[index + 1 :]])
 
-    return posixpath.join(base, normalized)
+    return posixpath.join(base, artifact_path.lstrip("/"))
 
 
 @catch_mlflow_exception
@@ -4245,6 +4260,13 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     artifact_path = validate_path_is_safe(artifact_path)
     _reject_skill_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
+    # The artifact root, the shared `workspaces` directory and each workspace root hold Skill
+    # uploads, which must not be deleted.
+    segments = [segment for segment in artifact_path.split("/") if segment not in ("", ".")]
+    if not segments or (len(segments) <= 2 and segments[0].lower() == "workspaces"):
+        raise MlflowException.invalid_parameter_value(
+            "Cannot delete the artifact root or a workspace root."
+        )
     _get_request_message(DeleteArtifact())
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     artifact_repo.delete_artifacts(artifact_path)
@@ -5829,104 +5851,6 @@ def _validate_trace_ids_in_experiment(
     return trace_infos
 
 
-@catch_mlflow_exception
-@_disable_if_artifacts_only
-def _invoke_issue_detection_handler():
-    """
-    Invoke issue detection on traces asynchronously.
-
-    This is a UI-only AJAX endpoint for running issue detection from the frontend. The run it
-    starts can overlap the experiment's other detection runs, ad-hoc or scheduled, as on
-    Databricks.
-    """
-    from mlflow.genai.discovery.job import _fetch_provider_credentials, invoke_issue_detection_job
-    from mlflow.server.jobs import submit_job
-
-    _validate_content_type(request, ["application/json"])
-
-    request_json = _get_validated_flask_request_json(
-        schema={
-            "experiment_id": [_assert_required, _assert_string],
-            "trace_ids": [_assert_required, _assert_array, _assert_item_type_string],
-            "categories": [_assert_required, _assert_array],
-            "instructions": [_assert_string],
-            "provider": [_assert_required, _assert_string],
-            "model": [_assert_string],
-            "secret_id": [_assert_string],
-            "endpoint_name": [_assert_string],
-        }
-    )
-
-    experiment_id = request_json.get("experiment_id")
-    # Deduplicate while preserving order so a repeated trace_id is not fetched or analyzed twice.
-    trace_ids = list(dict.fromkeys(request_json.get("trace_ids", [])))
-    categories = request_json.get("categories", [])
-    instructions = request_json.get("instructions")
-    provider = request_json.get("provider")
-    model = request_json.get("model")
-    secret_id = request_json.get("secret_id")
-    endpoint_name = request_json.get("endpoint_name")
-    provider_name = provider.lower() if provider else provider
-
-    if not trace_ids:
-        raise MlflowException(
-            "Please select at least one trace to analyze.",
-            error_code=INVALID_PARAMETER_VALUE,
-        )
-    if not endpoint_name and not (provider and model):
-        raise MlflowException(
-            "Either 'endpoint_name' or both 'provider' and 'model' must be provided"
-        )
-
-    # Fail fast when no credential source exists, instead of submitting a job doomed to fail
-    if not endpoint_name and not secret_id:
-        _require_server_provider_credentials(provider)
-
-    store = _get_tracking_store()
-    _validate_trace_ids_in_experiment(store, trace_ids, experiment_id)
-
-    # Fetch credentials required for executing the job
-    if secret_id:
-        credentials = _fetch_provider_credentials(store, provider_name, secret_id)
-    else:
-        credentials = None
-
-    # Create the run upfront so we can return run_id immediately
-    model_name = f"gateway:/{endpoint_name}" if endpoint_name else f"{provider_name}:/{model}"
-    tags = {
-        MLFLOW_RUN_TYPE: MLFLOW_RUN_TYPE_ISSUE_DETECTION,
-        "categories": ",".join(categories),
-        "model": model_name,
-        "total_traces": len(trace_ids),
-    }
-    if endpoint_name:
-        tags["endpoint_name"] = endpoint_name
-    run = mlflow.start_run(
-        experiment_id=experiment_id,
-        tags=tags,
-    )
-    run_id = run.info.run_id
-
-    job = submit_job(
-        function=invoke_issue_detection_job,
-        params={
-            "experiment_id": experiment_id,
-            "trace_ids": trace_ids,
-            "categories": categories,
-            "run_id": run_id,
-            "model": model_name,
-            "instructions": instructions,
-            "username": _get_request_username(),
-        },
-        extra_envs=credentials,
-    )
-    # Tag the run with job ID for later retrieval
-    mlflow.set_tag(MLFLOW_ISSUE_DETECTION_JOB_ID, job.job_id)
-    mlflow.end_run(RunStatus.to_string(RunStatus.RUNNING))
-
-    return jsonify({"job_id": job.job_id, "run_id": run_id})
-
-
 def _require_server_provider_credentials(provider: str) -> None:
     """
     Fail unless the MLflow server holds an API key for ``provider`` in its environment.
@@ -5950,73 +5874,59 @@ def _require_server_provider_credentials(provider: str) -> None:
         )
 
 
-# The `flask.g` attribute carrying the detection schedule model the auth plugin checked.
-_AUTHORIZED_DETECTION_MODEL_ATTR = "mlflow_issue_detection_authorized_model"
-
-
-def _remember_authorized_detection_model(
-    experiment_id: str, saved_model: ScheduleModel | None
-) -> None:
+def _stored_provider_credentials(store, provider: str, secret_id: str) -> dict[str, str | None]:
     """
-    Record the schedule model the auth plugin checked for this request's DetectIssues.
+    The credentials the stored secret ``secret_id`` holds for ``provider``, as the run's job takes
+    them.
 
-    The handler reads the experiment again after authorization, and a schedule edit in between
-    could swap in a secret the caller was never checked for. Recording what was checked lets the
-    handler run on exactly that.
-    """
-    setattr(g, _AUTHORIZED_DETECTION_MODEL_ATTR, (experiment_id, saved_model))
-
-
-def _saved_detection_model(experiment) -> ScheduleModel | None:
-    """
-    The schedule model a DetectIssues run without an explicit ``model`` uses.
-
-    That is the one the auth plugin checked, when it checked one for this experiment. Otherwise,
-    on a server without authentication or for an admin, whom it doesn't check, it's read from the
-    experiment.
-    """
-    authorized = getattr(g, _AUTHORIZED_DETECTION_MODEL_ATTR, None)
-    if authorized is not None and authorized[0] == experiment.experiment_id:
-        return authorized[1]
-    schedule = read_detection_schedule(experiment)
-    return schedule.model if schedule is not None else None
-
-
-def _resolve_issue_detection_model(
-    store, experiment, model: str | None
-) -> tuple[str, dict[str, str] | None]:
-    """
-    The model URI a DetectIssues run analyzes with, and the credentials its job needs.
-
-    An explicit ``model`` runs on the server's own keys or, for ``gateway:/<endpoint>``, on the
-    endpoint's. Without one, the run uses the model saved in the experiment's detection schedule,
-    including the stored secret a direct provider selection records, so a caller can run
-    detection the way the experiment is configured. The auth plugin requires USE on that secret,
-    and the run uses the schedule model it checked.
+    An unsupported provider is refused here as an invalid request, as it is for a run on the
+    server's own key, and without decrypting the secret. ``_fetch_provider_credentials`` itself
+    refuses a secret saved for another provider and one that is missing its credential. An empty
+    result is valid: a Bedrock secret that uses the server's own AWS identity adds nothing to the
+    job's environment.
     """
     from mlflow.genai.discovery.job import _fetch_provider_credentials
 
-    if model:
-        provider, model_name = _parse_llm_model_uri(model)
-        provider = provider.lower()
-        if provider != "gateway":
-            _require_server_provider_credentials(provider)
-        # Rebuilt with the provider lowercased, as `issues/invoke` does, so the run's tag and its
-        # job see the same URI however the caller cased it.
-        return f"{provider}:/{model_name}", None
-
-    saved = _saved_detection_model(experiment)
-    if saved is None:
+    if provider_credential_env_vars(provider) is None:
         raise MlflowException.invalid_parameter_value(
-            "Specify `model`, or save a model in the experiment's issue detection schedule."
+            f"Unsupported provider '{provider}'. Choose a supported provider or "
+            "AI Gateway endpoint."
         )
-    if saved.endpoint_name:
-        return saved.to_model_uri(), None
-    if saved.secret_id:
-        credentials = _fetch_provider_credentials(store, saved.provider.lower(), saved.secret_id)
-        return saved.to_model_uri(), credentials
-    _require_server_provider_credentials(saved.provider)
-    return saved.to_model_uri(), None
+    return _fetch_provider_credentials(store, provider, secret_id)
+
+
+def _parse_detection_model(model: str) -> tuple[str, str]:
+    """
+    The provider and model name of a DetectIssues ``model``.
+
+    The provider is lowercased and whitespace around either part is dropped, so the run's tag and
+    its job see the same URI however the caller typed it, and every check of the provider reads
+    the same one.
+    """
+    provider, model_name = _parse_llm_model_uri(model.strip())
+    return provider.strip().lower(), model_name.strip()
+
+
+def _resolve_issue_detection_model(
+    store, model: str, secret_id: str | None = None
+) -> tuple[str, dict[str, str | None] | None]:
+    """
+    The model URI a DetectIssues run analyzes with, and the credentials its job needs.
+
+    The run uses the stored secret ``secret_id`` names, the server's own keys or, for
+    ``gateway:/<endpoint>``, the endpoint's. The auth plugin requires USE on a secret named in the
+    request. The model always comes from the request: a run never borrows the model or the secret
+    saved in the experiment's detection schedule, which belong to the scheduled runs.
+    """
+    provider, model_name = _parse_detection_model(model)
+    credentials = None
+    if secret_id:
+        credentials = _stored_provider_credentials(store, provider, secret_id)
+    elif provider != "gateway":
+        _require_server_provider_credentials(provider)
+    # Rebuilt from its parsed parts, so the run's tag and its job see the same URI however the
+    # caller typed it.
+    return f"{provider}:/{model_name}", credentials
 
 
 # The most trace IDs a DetectIssues request can name: as many traces as a filtered run fetches to
@@ -6068,15 +5978,14 @@ def _detect_issues():
     """
     A request handler for `POST /mlflow/issues/detect` to start an issue detection run.
 
-    The public counterpart of the Issues tab's ``issues/invoke``. It takes either the traces the
-    caller picked or a trace filter whose matching traces the run samples, and it analyzes them
-    with the categories and instructions saved on the experiment. Like ``issues/invoke``, it
-    starts a run while others of the experiment's runs are in progress, ad-hoc or scheduled, as
-    on Databricks, so callers can run detection over different traces at once. Runs that overlap
-    can refresh the same issues, and, since neither sees the issues the other files, can each
-    file one for the same finding: cross-run matching is best effort. A request with the
-    ``idempotency_token`` of an earlier one from the same caller returns the run that request
-    started.
+    The SDK and the Issues tab's dialog both start their runs through it. It takes either the
+    traces the caller picked or a trace filter whose matching traces the run samples, and it
+    analyzes them with the categories and instructions saved on the experiment. It starts a run
+    while others of the experiment's runs are in progress, ad-hoc or scheduled, as on Databricks,
+    so callers can run detection over different traces at once. Runs that overlap can refresh the
+    same issues, and, since neither sees the issues the other files, can each file one for the
+    same finding: cross-run matching is best effort. A request with the ``idempotency_token`` of
+    an earlier one from the same caller returns the run that request started.
     """
     from mlflow.genai.discovery.job import _record_failure, invoke_issue_detection_job
     from mlflow.server.jobs import submit_job
@@ -6086,9 +5995,10 @@ def _detect_issues():
         schema={
             "experiment_id": [_assert_required, _assert_string],
             "filter_string": [_assert_string],
-            "model": [_assert_string],
+            "model": [_assert_required, _assert_string],
             "trace_ids": [_assert_array, _assert_item_type_string],
             "idempotency_token": [_assert_string],
+            "secret_id": [_assert_string],
         },
     )
     experiment_id = request_message.experiment_id
@@ -6100,6 +6010,14 @@ def _detect_issues():
     if filter_string and trace_ids:
         raise MlflowException.invalid_parameter_value(
             "Set at most one of `filter_string` and `trace_ids`."
+        )
+    secret_id = request_message.secret_id or None
+    # Checked before any read, as the model's own parse is: a gateway endpoint carries its own
+    # credential, so a secret means nothing with one. The provider is read as the run reads it, so
+    # the two can't disagree on what a gateway model is.
+    if secret_id and _parse_detection_model(request_message.model)[0] == "gateway":
+        raise MlflowException.invalid_parameter_value(
+            "`secret_id` needs a `model` of the form '<provider>:/<model>'."
         )
     if len(trace_ids) > _MAX_DETECTION_TRACE_IDS:
         raise MlflowException.invalid_parameter_value(
@@ -6142,9 +6060,7 @@ def _detect_issues():
             raise MlflowException.invalid_parameter_value(
                 f"{len(missing)} of `trace_ids` not found in experiment {experiment_id}: {shown}"
             )
-    model, credentials = _resolve_issue_detection_model(
-        store, experiment, request_message.model or None
-    )
+    model, credentials = _resolve_issue_detection_model(store, request_message.model, secret_id)
 
     settings = read_detection_settings(experiment)
     tags = {
@@ -7553,6 +7469,9 @@ def _create_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when enabled (False is the default), so stores that predate the
+        # parameter, e.g. plugin stores, keep working for requests that don't use it.
+        **({"exclude_content": True} if request_message.exclude_content else {}),
     )
     response_message = CreateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7634,6 +7553,12 @@ def _update_gateway_endpoint():
         fallback_config=fallback_config,
         experiment_id=experiment_id,
         usage_tracking=usage_tracking,
+        # Passed only when set, as for create; an explicit False is how redaction is turned off.
+        **(
+            {"exclude_content": request_message.exclude_content}
+            if request_message.HasField("exclude_content")
+            else {}
+        ),
     )
     response_message = UpdateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -8848,11 +8773,6 @@ def get_gateway_endpoints():
 
 def get_issues_detection_endpoints():
     return [
-        (
-            _get_ajax_path("/mlflow/issues/invoke", version=3),
-            _invoke_issue_detection_handler,
-            ["POST"],
-        ),
         (
             _get_ajax_path("/mlflow/issues/schedule/state", version=3),
             _sync_issue_detection_schedule_state_handler,

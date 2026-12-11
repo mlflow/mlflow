@@ -19,6 +19,7 @@ on:
       - ".github/workflows/resolve.yml"
       - ".github/workflows/repair.yml"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/merge.yml"
       - "mlflow/server/js/**"
       - ".github/workflows/js.yml"
       - "libs/typescript/**"

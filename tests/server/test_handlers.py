@@ -150,6 +150,8 @@ from mlflow.protos.service_pb2 import (
     LinkPromptsToTrace,
     ListScorers,
     ListScorerVersions,
+    LogMetric,
+    LogParam,
     QueryTraceMetrics,
     RegisterScorer,
     SearchExperiments,
@@ -158,13 +160,16 @@ from mlflow.protos.service_pb2 import (
     SearchTraces,
     SearchTracesV3,
     SetExperimentTag,
+    SetTag,
     SetTraceTag,
     SetTraceTagV3,
     StartTrace,
     StartTraceV3,
     TraceLocation,
     TraceTag,
+    UpdateGatewayEndpoint,
     UpdateGatewaySecret,
+    UpdateRun,
 )
 from mlflow.protos.service_pb2 import (
     FallbackStrategy as ProtoFallbackStrategy,
@@ -197,6 +202,7 @@ from mlflow.server.handlers import (
     _create_artifact_file_response,
     _create_dataset_handler,
     _create_experiment,
+    _create_gateway_endpoint,
     _create_gateway_secret,
     _create_issue,
     _create_model_version,
@@ -276,6 +282,7 @@ from mlflow.server.handlers import (
     _set_trace_tag_v3,
     _start_trace_v3,
     _transition_stage,
+    _update_gateway_endpoint,
     _update_gateway_secret,
     _update_issue,
     _update_model_version,
@@ -939,6 +946,30 @@ def test_get_request_message_accepts_a_single_json_name_spelling():
     msg = _get_request_message(UpdateGatewaySecret(), flask_request=request)
     assert msg.secret_id == "victim"
     assert dict(msg.auth_config) == {"api_base": "x"}
+
+
+@pytest.mark.parametrize(
+    ("request_message", "body"),
+    [
+        (SetTag(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (LogParam(), {"run_uuid": "a", "key": "k", "value": "\ud800", "run_id": "b"}),
+        (
+            LogMetric(),
+            {"run_uuid": "a", "key": "k", "value": 1.0, "dataset_digest": "\ud800", "run_id": "b"},
+        ),
+        (UpdateRun(), {"run_uuid": "a", "run_name": "\ud800", "run_id": "b"}),
+    ],
+)
+def test_get_request_message_rejects_partially_parsed_messages(request_message, body):
+    request = mock.MagicMock()
+    request.method = "POST"
+    request.content_type = "application/json"
+    request.get_json = mock.MagicMock()
+    request.get_json.return_value = body
+    with pytest.raises(MlflowException, match="Invalid request") as exc:
+        _get_request_message(request_message, flask_request=request)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    request.get_json.assert_called_once_with(force=True, silent=True)
 
 
 def test_can_parse_post_json_with_content_type_params():
@@ -6275,6 +6306,45 @@ def test_create_gateway_endpoint_accepts_specified_linkage_type(
     mock_tracking_store.create_gateway_endpoint.assert_called_once()
 
 
+@pytest.mark.parametrize("exclude_content", [None, True, False])
+def test_gateway_endpoint_handlers_pass_exclude_content_only_when_set(
+    mock_get_request_message, mock_tracking_store, exclude_content
+):
+    # Stores whose create/update methods predate the parameter (e.g. plugins) keep working
+    # for requests that don't use it. Update still forwards an explicit False, which turns
+    # redaction off.
+    mock_endpoint = mock.MagicMock()
+    mock_endpoint.to_proto.return_value = GatewayEndpoint(endpoint_id="ep-123")
+    mock_tracking_store.create_gateway_endpoint.return_value = mock_endpoint
+    mock_tracking_store.update_gateway_endpoint.return_value = mock_endpoint
+
+    create_msg = CreateGatewayEndpoint(name="valid-name")
+    config = create_msg.model_configs.add()
+    config.model_definition_id = "d-123"
+    config.linkage_type = ProtoGatewayModelLinkageType.PRIMARY
+    update_msg = UpdateGatewayEndpoint(endpoint_id="ep-123")
+    if exclude_content is not None:
+        create_msg.exclude_content = exclude_content
+        update_msg.exclude_content = exclude_content
+
+    mock_get_request_message.return_value = create_msg
+    assert _create_gateway_endpoint().status_code == 200
+    mock_get_request_message.return_value = update_msg
+    assert _update_gateway_endpoint().status_code == 200
+
+    create_kwargs = mock_tracking_store.create_gateway_endpoint.call_args.kwargs
+    if exclude_content:
+        assert create_kwargs["exclude_content"] is True
+    else:
+        assert "exclude_content" not in create_kwargs
+
+    update_kwargs = mock_tracking_store.update_gateway_endpoint.call_args.kwargs
+    if exclude_content is None:
+        assert "exclude_content" not in update_kwargs
+    else:
+        assert update_kwargs["exclude_content"] is exclude_content
+
+
 def test_update_gateway_endpoint_rejects_unspecified_linkage_type(
     mock_get_request_message, mock_tracking_store
 ):
@@ -8171,6 +8241,63 @@ def test_skill_content_cannot_be_mutated_through_flask_artifact_handlers(
     get_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("enable_workspaces", [False, True])
+@pytest.mark.parametrize("path", [".", "%2E", "./", "./."])
+def test_delete_artifact_mlflow_artifacts_rejects_artifact_root(
+    enable_serve_artifacts, monkeypatch, enable_workspaces, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(enable_workspaces).lower())
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext(DEFAULT_WORKSPACE_NAME),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces/", "Workspaces", "workspaces/team-a"])
+def test_delete_artifact_mlflow_artifacts_rejects_workspaces_dir_without_workspaces(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    with (
+        app.test_request_context(method="DELETE"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [".", "./", "workspaces/team-a", "./workspaces/team-a/."])
+def test_delete_artifact_mlflow_artifacts_rejects_workspace_root(
+    enable_serve_artifacts, monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    with (
+        app.test_request_context(method="DELETE"),
+        WorkspaceContext("team-a"),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = _delete_artifact_mlflow_artifacts(path)
+    assert response.status_code == 400
+    assert (
+        json.loads(response.get_data())["message"]
+        == "Cannot delete the artifact root or a workspace root."
+    )
+    get_repo.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "handler",
     [
@@ -9305,6 +9432,54 @@ def test_get_workspace_scoped_repo_path_if_enabled_prefix_ignores_case(
             _get_workspace_scoped_repo_path_if_enabled(f"{prefix}/{workspace}/data.txt")
             == f"{prefix}/{workspace}/data.txt"
         )
+
+
+@pytest.mark.parametrize("workspace", [DEFAULT_WORKSPACE_NAME, "team-a"])
+@pytest.mark.parametrize(
+    "path",
+    ["./workspaces/team-b/data.txt", ".//workspaces/team-b/data.txt", "workspaces/./team-b/x"],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_resolves_dot_segments(
+    monkeypatch, workspace, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        with pytest.raises(MlflowException, match="targets workspace 'team-b'"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
+        assert (
+            _get_workspace_scoped_repo_path_if_enabled(f"./workspaces/{workspace}/data.txt")
+            == f"workspaces/{workspace}/data.txt"
+        )
+
+
+@pytest.mark.parametrize(
+    ("workspace", "path", "expected"),
+    [
+        ("team-a", "reports/./out.txt", "workspaces/team-a/reports/./out.txt"),
+        ("team-a", "workspaces/team-a/reports/./out.txt", "workspaces/team-a/reports/./out.txt"),
+        ("team-a", "./workspaces/./team-a/./out.txt", "workspaces/team-a/./out.txt"),
+        ("default", "./workspaces/./default/./out.txt", "workspaces/default/./out.txt"),
+    ],
+)
+def test_get_workspace_scoped_repo_path_if_enabled_keeps_dot_segments_after_prefix(
+    monkeypatch, workspace, path, expected
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(workspace):
+        assert _get_workspace_scoped_repo_path_if_enabled(path) == expected
+
+
+@pytest.mark.parametrize("path", ["workspaces", "./workspaces", "WORKSPACES/"])
+def test_get_workspace_scoped_repo_path_if_enabled_default_rejects_workspaces_root(
+    monkeypatch, path
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+
+    with WorkspaceContext(DEFAULT_WORKSPACE_NAME):
+        with pytest.raises(MlflowException, match="must include a workspace name"):
+            _get_workspace_scoped_repo_path_if_enabled(path)
 
 
 def test_get_workspace_scoped_repo_path_if_enabled_requires_active_workspace(monkeypatch):
@@ -10915,21 +11090,6 @@ def _trace_info_in_experiment(trace_id: str, experiment_id: str) -> TraceInfo:
     )
 
 
-def _make_issue_detection_job() -> JobEntity:
-    return JobEntity(
-        job_id="job-123",
-        creation_time=1234567890000,
-        job_name="invoke_issue_detection",
-        params='{"experiment_id": "exp-123"}',
-        timeout=None,
-        status=JobStatus.PENDING,
-        result=None,
-        retry_count=0,
-        last_update_time=1234567890000,
-        status_details=None,
-    )
-
-
 @pytest.mark.parametrize("experiment_id", ["123", 123])
 def test_validate_trace_ids_in_experiment_accepts_same_experiment(experiment_id):
     store = mock.MagicMock()
@@ -11007,108 +11167,6 @@ def test_validate_trace_ids_in_experiment_fails_closed_without_any_trace_lookup(
 
     with pytest.raises(NotImplementedError, match="no per-trace lookup"):
         _validate_trace_ids_in_experiment(store, ["trace-1"], "123")
-
-
-def test_invoke_issue_detection_handler_success(monkeypatch):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-
-    mock_job = JobEntity(
-        job_id="job-123",
-        creation_time=1234567890000,
-        job_name="invoke_issue_detection",
-        params='{"experiment_id": "exp-123"}',
-        timeout=None,
-        status=JobStatus.PENDING,
-        result=None,
-        retry_count=0,
-        last_update_time=1234567890000,
-        status_details=None,
-    )
-
-    mock_run_info = mock.MagicMock()
-    mock_run_info.run_id = "run-123"
-    mock_run = mock.MagicMock()
-    mock_run.info = mock_run_info
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1", "trace-2"],
-        "categories": ["correctness", "safety"],
-        "provider": "openai",
-        "model": "gpt-4o",
-        "secret_id": "secret-123",
-    }
-
-    with (
-        mock.patch("mlflow.server.handlers._get_tracking_store") as mock_store,
-        mock.patch(
-            "mlflow.genai.discovery.job._fetch_provider_credentials",
-            return_value={"OPENAI_API_KEY": "test-key"},
-        ) as mock_fetch_creds,
-        mock.patch("mlflow.server.jobs.submit_job", return_value=mock_job) as mock_submit_job,
-        mock.patch("mlflow.start_run", return_value=mock_run),
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        app.test_client() as c,
-    ):
-        mock_store.return_value.search_runs.return_value = []
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 200
-        json_response = resp.get_json()
-
-        assert json_response["job_id"] == "job-123"
-        assert json_response["run_id"] == "run-123"
-
-        mock_fetch_creds.assert_called_once_with(mock_store.return_value, "openai", "secret-123")
-        mock_submit_job.assert_called_once()
-        call_kwargs = mock_submit_job.call_args.kwargs
-        assert call_kwargs["params"]["experiment_id"] == "exp-123"
-        assert call_kwargs["params"]["trace_ids"] == ["trace-1", "trace-2"]
-        assert call_kwargs["params"]["categories"] == ["correctness", "safety"]
-        assert call_kwargs["params"]["model"] == "openai:/gpt-4o"
-        assert call_kwargs["extra_envs"] == {"OPENAI_API_KEY": "test-key"}
-
-
-def test_invoke_issue_detection_handler_starts_a_run_while_another_is_in_flight(
-    monkeypatch, mock_tracking_store
-):
-    # Ad-hoc runs from the Issues tab overlap the experiment's other detection runs, ad-hoc or
-    # scheduled, as on Databricks.
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    in_flight = mock.MagicMock()
-    in_flight.info.run_id = "run-already-going"
-    mock_tracking_store.search_runs.return_value = [in_flight]
-    started = mock.MagicMock()
-    started.info.run_id = "run-123"
-    job = mock.MagicMock()
-    job.job_id = "job-123"
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job", return_value=job) as submit_job,
-        mock.patch("mlflow.start_run", return_value=started),
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": ["trace-1"],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-            },
-        )
-
-    assert resp.status_code == 200
-    assert resp.get_json()["run_id"] == "run-123"
-    mock_tracking_store.search_runs.assert_not_called()
-    submit_job.assert_called_once()
 
 
 def _schedule_experiment(mock_tracking_store, schedule_json, state_json=None):
@@ -11255,450 +11313,6 @@ def test_schedule_state_handler_reports_no_next_run_without_a_schedule(mock_trac
     assert _written_state(mock_tracking_store) is None
 
 
-def test_invoke_issue_detection_handler_rejects_cross_experiment_traces(
-    monkeypatch, mock_tracking_store
-):
-    """Regression test for GHSA-v7w2-x9m4-3743: a caller authorized on experiment A must not
-    be able to run issue detection on traces that belong to experiment B.
-    """
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.batch_get_trace_infos.return_value = [
-        TraceInfo(
-            trace_id="victim-trace-1",
-            trace_location=EntityTraceLocation.from_experiment_id("exp-999"),
-            request_time=1234567890,
-            state=TraceState.OK,
-        )
-    ]
-
-    with (
-        mock.patch("mlflow.genai.discovery.job._fetch_provider_credentials") as mock_fetch_creds,
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
-        mock.patch("mlflow.start_run") as mock_start_run,
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": ["victim-trace-1"],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "secret_id": "secret-123",
-            },
-        )
-        assert resp.status_code == 403
-        assert resp.get_json()["error_code"] == "PERMISSION_DENIED"
-        assert resp.get_json()["message"] == "Not all requested traces could be accessed."
-        mock_tracking_store.batch_get_trace_infos.assert_called_once_with(["victim-trace-1"])
-        mock_fetch_creds.assert_not_called()
-        mock_start_run.assert_not_called()
-        mock_submit_job.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "not_implemented_error",
-    [MlflowNotImplementedException("Not implemented"), NotImplementedError("Not implemented")],
-)
-def test_invoke_issue_detection_handler_rejects_foreign_trace_fallback_path(
-    monkeypatch, mock_tracking_store, not_implemented_error
-):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.batch_get_trace_infos.side_effect = not_implemented_error
-    mock_tracking_store.get_trace_info.return_value = _trace_info_in_experiment(
-        "foreign-trace", "exp-999"
-    )
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
-        mock.patch("mlflow.start_run") as mock_start_run,
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": ["foreign-trace"],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        )
-        assert resp.status_code == 403
-        assert resp.get_json()["error_code"] == "PERMISSION_DENIED"
-        mock_tracking_store.get_trace_info.assert_called_once_with("foreign-trace")
-        mock_start_run.assert_not_called()
-        mock_submit_job.assert_not_called()
-
-
-def test_invoke_issue_detection_handler_submits_same_experiment_traces(
-    monkeypatch, mock_tracking_store
-):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.batch_get_trace_infos.return_value = [
-        _trace_info_in_experiment("trace-1", "exp-123"),
-        _trace_info_in_experiment("trace-2", "exp-123"),
-    ]
-    mock_run = mock.MagicMock()
-    mock_run.info.run_id = "run-123"
-
-    with (
-        mock.patch(
-            "mlflow.server.jobs.submit_job", return_value=_make_issue_detection_job()
-        ) as mock_submit_job,
-        mock.patch("mlflow.start_run", return_value=mock_run),
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": ["trace-1", "trace-2"],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        )
-        assert resp.status_code == 200
-        assert resp.get_json() == {"job_id": "job-123", "run_id": "run-123"}
-        mock_tracking_store.batch_get_trace_infos.assert_called_once_with(["trace-1", "trace-2"])
-        mock_submit_job.assert_called_once()
-        assert mock_submit_job.call_args.kwargs["params"]["trace_ids"] == ["trace-1", "trace-2"]
-
-
-def test_invoke_issue_detection_handler_rejects_empty_trace_ids(monkeypatch, mock_tracking_store):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
-        mock.patch("mlflow.start_run") as mock_start_run,
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": [],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        )
-        assert resp.status_code == 400
-        assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
-        assert "at least one trace" in resp.get_json()["message"]
-        mock_tracking_store.batch_get_trace_infos.assert_not_called()
-        mock_start_run.assert_not_called()
-        mock_submit_job.assert_not_called()
-
-
-def test_invoke_issue_detection_handler_deduplicates_trace_ids(monkeypatch, mock_tracking_store):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.batch_get_trace_infos.return_value = [
-        _trace_info_in_experiment("trace-1", "exp-123"),
-        _trace_info_in_experiment("trace-2", "exp-123"),
-    ]
-    mock_run = mock.MagicMock()
-    mock_run.info.run_id = "run-123"
-
-    with (
-        mock.patch(
-            "mlflow.server.jobs.submit_job", return_value=_make_issue_detection_job()
-        ) as mock_submit_job,
-        mock.patch("mlflow.start_run", return_value=mock_run) as mock_start_run,
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": ["trace-1", "trace-2", "trace-1"],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        )
-        assert resp.status_code == 200
-        mock_tracking_store.batch_get_trace_infos.assert_called_once_with(["trace-1", "trace-2"])
-        assert mock_submit_job.call_args.kwargs["params"]["trace_ids"] == ["trace-1", "trace-2"]
-        assert mock_start_run.call_args.kwargs["tags"]["total_traces"] == 2
-
-
-def test_invoke_issue_detection_handler_rejects_non_string_trace_ids(
-    monkeypatch, mock_tracking_store
-):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
-        mock.patch("mlflow.start_run") as mock_start_run,
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json={
-                "experiment_id": "exp-123",
-                "trace_ids": [{"trace_id": "victim-trace-1"}],
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        )
-        assert resp.status_code == 400
-        assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
-        mock_tracking_store.batch_get_trace_infos.assert_not_called()
-        mock_start_run.assert_not_called()
-        mock_submit_job.assert_not_called()
-
-
-def test_invoke_issue_detection_handler_with_endpoint(monkeypatch, mock_tracking_store):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-
-    mock_job = JobEntity(
-        job_id="job-456",
-        creation_time=1234567890000,
-        job_name="invoke_issue_detection",
-        params='{"experiment_id": "exp-123"}',
-        timeout=None,
-        status=JobStatus.PENDING,
-        result=None,
-        retry_count=0,
-        last_update_time=1234567890000,
-        status_details=None,
-    )
-
-    mock_run_info = mock.MagicMock()
-    mock_run_info.run_id = "run-456"
-    mock_run = mock.MagicMock()
-    mock_run.info = mock_run_info
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1"],
-        "categories": ["correctness"],
-        "provider": "openai",
-        "endpoint_name": "my-endpoint",
-        "secret_id": "secret-123",
-    }
-
-    with (
-        mock.patch(
-            "mlflow.genai.discovery.job._fetch_provider_credentials",
-            return_value={"OPENAI_API_KEY": "test-key"},
-        ),
-        mock.patch("mlflow.server.jobs.submit_job", return_value=mock_job) as mock_submit_job,
-        mock.patch("mlflow.start_run", return_value=mock_run),
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        mock.patch("mlflow.server.handlers._get_request_username", return_value="alice"),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 200
-        json_response = resp.get_json()
-
-        assert json_response["job_id"] == "job-456"
-        assert json_response["run_id"] == "run-456"
-
-        call_kwargs = mock_submit_job.call_args.kwargs
-        assert call_kwargs["params"]["model"] == "gateway:/my-endpoint"
-        assert call_kwargs["params"]["username"] == "alice"
-
-
-def test_invoke_issue_detection_handler_missing_required_params(monkeypatch):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1"],
-        "categories": ["correctness"],
-        "provider": "openai",
-        # Missing both 'model' and 'endpoint_name'
-        "secret_id": "secret-123",
-    }
-
-    with (
-        mock.patch(
-            "mlflow.genai.discovery.job._fetch_provider_credentials",
-            return_value={"OPENAI_API_KEY": "test-key"},
-        ),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 500
-        json_response = resp.get_json()
-        assert (
-            "Either 'endpoint_name' or both 'provider' and 'model' must be provided"
-            in json_response["message"]
-        )
-
-
-def test_invoke_issue_detection_handler_no_api_key_fails_fast(monkeypatch):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1"],
-        "categories": ["correctness"],
-        "provider": "openai",
-        "model": "gpt-4o",
-        # No secret_id and no endpoint_name
-    }
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 400
-        json_response = resp.get_json()
-        assert "No API key available for provider 'openai'" in json_response["message"]
-        assert "OPENAI_API_KEY" in json_response["message"]
-        mock_submit_job.assert_not_called()
-
-
-def test_invoke_issue_detection_handler_uses_server_env_key(monkeypatch, mock_tracking_store):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    monkeypatch.setenv("OPENAI_API_KEY", "server-env-key")
-
-    mock_job = JobEntity(
-        job_id="job-456",
-        creation_time=1234567890000,
-        job_name="invoke_issue_detection",
-        params='{"experiment_id": "exp-123"}',
-        timeout=None,
-        status=JobStatus.PENDING,
-        result=None,
-        retry_count=0,
-        last_update_time=1234567890000,
-        status_details=None,
-    )
-    mock_run = mock.MagicMock()
-    mock_run.info.run_id = "run-456"
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1"],
-        "categories": ["correctness"],
-        "provider": "OpenAI",
-        "model": "gpt-4o",
-        # No secret_id: the job inherits the server's environment key
-    }
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job", return_value=mock_job) as mock_submit_job,
-        mock.patch("mlflow.start_run", return_value=mock_run),
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 200
-        assert resp.get_json()["job_id"] == "job-456"
-        mock_submit_job.assert_called_once()
-        assert mock_submit_job.call_args.kwargs["extra_envs"] is None
-        assert mock_submit_job.call_args.kwargs["params"]["model"] == "openai:/gpt-4o"
-
-
-def test_invoke_issue_detection_handler_bedrock_uses_server_env_credentials(
-    monkeypatch, mock_tracking_store
-):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
-    monkeypatch.delenv("AWS_SESSION_TOKEN", raising=False)
-
-    mock_job = JobEntity(
-        job_id="job-bedrock",
-        creation_time=1234567890000,
-        job_name="invoke_issue_detection",
-        params='{"experiment_id": "exp-123"}',
-        timeout=None,
-        status=JobStatus.PENDING,
-        result=None,
-        retry_count=0,
-        last_update_time=1234567890000,
-        status_details=None,
-    )
-    mock_run = mock.MagicMock()
-    mock_run.info.run_id = "run-bedrock"
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1"],
-        "categories": ["correctness"],
-        "provider": "bedrock",
-        "model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    }
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job", return_value=mock_job) as mock_submit_job,
-        mock.patch("mlflow.start_run", return_value=mock_run),
-        mock.patch("mlflow.set_tag"),
-        mock.patch("mlflow.end_run"),
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 200
-        assert resp.get_json()["job_id"] == "job-bedrock"
-        mock_submit_job.assert_called_once()
-        assert mock_submit_job.call_args.kwargs["extra_envs"] is None
-        assert (
-            mock_submit_job.call_args.kwargs["params"]["model"]
-            == "bedrock:/anthropic.claude-3-5-sonnet-20241022-v2:0"
-        )
-
-
-def test_invoke_issue_detection_handler_unknown_provider_fails_fast(monkeypatch):
-    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-
-    request_json = {
-        "experiment_id": "exp-123",
-        "trace_ids": ["trace-1"],
-        "categories": ["correctness"],
-        "provider": "unknown",
-        "model": "some-model",
-    }
-
-    with (
-        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
-        app.test_client() as c,
-    ):
-        resp = c.post(
-            "/ajax-api/3.0/mlflow/issues/invoke",
-            json=request_json,
-        )
-        assert resp.status_code == 400
-        assert "Unsupported provider 'unknown'" in resp.get_json()["message"]
-        mock_submit_job.assert_not_called()
-
-
 def _make_detect_issues_job(job_id: str = "job-detect-1") -> JobEntity:
     return JobEntity(
         job_id=job_id,
@@ -11829,8 +11443,11 @@ def test_detect_issues_handler_runs_a_gateway_model_without_a_server_key(
     assert submit_kwargs["extra_envs"] is None
 
 
-def test_detect_issues_handler_lowercases_the_models_provider(
-    monkeypatch, mock_tracking_store, detect_issues_client
+@pytest.mark.parametrize(
+    "model", ["OpenAI:/gpt-5-mini", " openai:/gpt-5-mini ", "openai :/ gpt-5-mini"]
+)
+def test_detect_issues_handler_normalizes_the_model(
+    monkeypatch, mock_tracking_store, detect_issues_client, model
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
     monkeypatch.setenv("OPENAI_API_KEY", "server-key")
@@ -11843,8 +11460,7 @@ def test_detect_issues_handler_lowercases_the_models_provider(
         app.test_client() as c,
     ):
         resp = c.post(
-            "/api/3.0/mlflow/issues/detect",
-            json={"experiment_id": "exp-123", "model": "OpenAI:/gpt-5-mini"},
+            "/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123", "model": model}
         )
 
     assert resp.status_code == 200
@@ -11852,13 +11468,78 @@ def test_detect_issues_handler_lowercases_the_models_provider(
     assert mock_submit_job.call_args.kwargs["params"]["model"] == "openai:/gpt-5-mini"
 
 
-def test_detect_issues_handler_uses_the_schedule_model_and_its_secret(
+def test_detect_issues_handler_runs_bedrock_on_the_servers_aws_credentials(
     monkeypatch, mock_tracking_store, detect_issues_client
 ):
+    # Bedrock is authenticated by a set of variables rather than one API key, and the server
+    # having them is enough: the job reads them from its environment, so nothing is passed along.
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+    monkeypatch.delenv("AWS_SESSION_TOKEN", raising=False)
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
+    model = "bedrock:/anthropic.claude-3-5-sonnet-20241022-v2:0"
+
+    with (
+        mock.patch(
+            "mlflow.server.jobs.submit_job", return_value=_make_detect_issues_job()
+        ) as mock_submit_job,
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123", "model": model}
+        )
+
+    assert resp.status_code == 200
+    submit_kwargs = mock_submit_job.call_args.kwargs
+    assert submit_kwargs["params"]["model"] == model
+    assert submit_kwargs["extra_envs"] is None
+
+
+@pytest.mark.parametrize(
+    "saved_model",
+    [
+        ScheduleModel(provider="openai", model="gpt-5", secret_id="secret-1"),
+        ScheduleModel(endpoint_name="saved-endpoint"),
+    ],
+    ids=["provider_model_and_secret", "gateway_endpoint"],
+)
+def test_detect_issues_handler_requires_a_model_whatever_the_schedule_saved(
+    monkeypatch, mock_tracking_store, detect_issues_client, saved_model
+):
+    # The model and the secret saved in the detection schedule belong to the scheduled runs. A
+    # request never falls back to them, so one without a model is refused and no secret is read.
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "server-key")
+    mock_tracking_store.get_experiment.return_value = _detection_experiment(
+        _detection_schedule_tags(saved_model)
+    )
+
+    with (
+        mock.patch("mlflow.genai.discovery.job._fetch_provider_credentials") as mock_fetch_creds,
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123"})
+
+    assert resp.status_code == 400
+    assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "Missing value for required parameter 'model'" in resp.get_json()["message"]
+    mock_fetch_creds.assert_not_called()
+    detect_issues_client.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
+def test_detect_issues_handler_runs_a_provider_model_on_a_named_secret(
+    monkeypatch, mock_tracking_store, detect_issues_client
+):
+    # The Issues tab's dialog names the stored secret it picked, which takes precedence over the
+    # server's own key. The schedule's model and secret play no part.
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     mock_tracking_store.get_experiment.return_value = _detection_experiment(
         _detection_schedule_tags(
-            ScheduleModel(provider="openai", model="gpt-5", secret_id="secret-1")
+            ScheduleModel(provider="anthropic", model="claude", secret_id="schedule-secret")
         )
     )
 
@@ -11872,7 +11553,10 @@ def test_detect_issues_handler_uses_the_schedule_model_and_its_secret(
         ) as mock_submit_job,
         app.test_client() as c,
     ):
-        resp = c.post("/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123"})
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={"experiment_id": "exp-123", "model": "OpenAI:/gpt-5", "secret_id": "secret-1"},
+        )
 
     assert resp.status_code == 200
     mock_fetch_creds.assert_called_once_with(mock_tracking_store, "openai", "secret-1")
@@ -11881,25 +11565,87 @@ def test_detect_issues_handler_uses_the_schedule_model_and_its_secret(
     assert submit_kwargs["extra_envs"] == {"OPENAI_API_KEY": "stored-key"}
 
 
-def test_detect_issues_handler_uses_the_schedule_gateway_endpoint(
-    monkeypatch, mock_tracking_store, detect_issues_client
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"experiment_id": "exp-123", "model": "gateway:/e", "secret_id": "secret-1"},
+        {"experiment_id": "exp-123", "model": "Gateway:/e", "secret_id": "secret-1"},
+        # Read as the run reads the model, which drops whitespace around the provider.
+        {"experiment_id": "exp-123", "model": " gateway:/e", "secret_id": "secret-1"},
+        {"experiment_id": "exp-123", "model": "gateway :/e", "secret_id": "secret-1"},
+    ],
+)
+def test_detect_issues_handler_rejects_a_secret_with_a_gateway_model(
+    monkeypatch, mock_tracking_store, detect_issues_client, body
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
-    mock_tracking_store.get_experiment.return_value = _detection_experiment(
-        _detection_schedule_tags(ScheduleModel(endpoint_name="saved-endpoint"))
-    )
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
 
     with (
+        mock.patch("mlflow.genai.discovery.job._fetch_provider_credentials") as mock_fetch_creds,
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_client() as c,
+    ):
+        resp = c.post("/api/3.0/mlflow/issues/detect", json=body)
+
+    assert resp.status_code == 400
+    assert "`secret_id` needs a `model`" in resp.get_json()["message"]
+    mock_fetch_creds.assert_not_called()
+    detect_issues_client.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
+def test_detect_issues_handler_starts_a_run_on_a_secret_that_adds_no_credentials(
+    monkeypatch, mock_tracking_store, detect_issues_client
+):
+    # A Bedrock secret that uses the server's own AWS identity gives the job nothing to add to its
+    # environment. That is a valid secret, so the run starts.
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
+
+    with (
+        mock.patch(
+            "mlflow.genai.discovery.job._fetch_provider_credentials", return_value={}
+        ) as mock_fetch_creds,
         mock.patch(
             "mlflow.server.jobs.submit_job", return_value=_make_detect_issues_job()
         ) as mock_submit_job,
         app.test_client() as c,
     ):
-        resp = c.post("/api/3.0/mlflow/issues/detect", json={"experiment_id": "exp-123"})
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={"experiment_id": "exp-123", "model": "bedrock:/claude", "secret_id": "secret-1"},
+        )
 
     assert resp.status_code == 200
-    assert mock_submit_job.call_args.kwargs["params"]["model"] == "gateway:/saved-endpoint"
-    assert mock_submit_job.call_args.kwargs["extra_envs"] is None
+    mock_fetch_creds.assert_called_once_with(mock_tracking_store, "bedrock", "secret-1")
+    submit_kwargs = mock_submit_job.call_args.kwargs
+    assert submit_kwargs["params"]["model"] == "bedrock:/claude"
+    assert submit_kwargs["extra_envs"] == {}
+
+
+def test_detect_issues_handler_rejects_a_secret_for_an_unsupported_provider(
+    monkeypatch, mock_tracking_store, detect_issues_client
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
+
+    with (
+        mock.patch("mlflow.genai.discovery.job._fetch_provider_credentials") as mock_fetch_creds,
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={"experiment_id": "exp-123", "model": "nope:/m", "secret_id": "secret-1"},
+        )
+
+    assert resp.status_code == 400
+    assert "Unsupported provider 'nope'" in resp.get_json()["message"]
+    # The secret isn't decrypted for a provider it can't serve.
+    mock_fetch_creds.assert_not_called()
+    detect_issues_client.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
 
 
 def _trace_info_in(trace_id: str, experiment_id: str) -> TraceInfo:
@@ -11942,6 +11688,32 @@ def test_detect_issues_handler_analyzes_the_given_traces(
     params = mock_submit_job.call_args.kwargs["params"]
     assert params["trace_ids"] == ["trace-1", "trace-2"]
     assert params["filter_string"] is None
+
+
+def test_detect_issues_handler_rejects_trace_ids_that_arent_strings(
+    monkeypatch, mock_tracking_store, detect_issues_client
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    mock_tracking_store.get_experiment.return_value = _detection_experiment()
+
+    with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_client() as c,
+    ):
+        resp = c.post(
+            "/api/3.0/mlflow/issues/detect",
+            json={
+                "experiment_id": "exp-123",
+                "model": "gateway:/e",
+                "trace_ids": [{"trace_id": "trace-1"}],
+            },
+        )
+
+    assert resp.status_code == 400
+    assert resp.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    mock_tracking_store.batch_get_trace_infos.assert_not_called()
+    detect_issues_client.create_run.assert_not_called()
+    mock_submit_job.assert_not_called()
 
 
 def test_detect_issues_handler_rejects_trace_ids_that_dont_exist(
@@ -12034,8 +11806,8 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             {},
             {},
             "INVALID_PARAMETER_VALUE",
-            "save a model in the experiment's issue detection schedule",
-            id="no_model_and_no_saved_model",
+            "Missing value for required parameter 'model'",
+            id="no_model",
         ),
         pytest.param(
             {"experiment_id": "exp-123", "model": "openai:/gpt-5-mini"},
@@ -12044,6 +11816,14 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             "INVALID_PARAMETER_VALUE",
             "No API key available for provider 'openai'",
             id="no_server_key",
+        ),
+        pytest.param(
+            {"experiment_id": "exp-123", "model": "unknown:/some-model"},
+            {},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "Unsupported provider 'unknown'",
+            id="unsupported_provider",
         ),
         pytest.param(
             {"experiment_id": "exp-123", "model": "gpt-5-mini"},

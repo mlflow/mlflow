@@ -1,8 +1,7 @@
 // Auto-close PRs based on linked-issue policy:
 //   1. PRs that modify maintainer-only paths (see PROTECTED_PATHS).
 //   2. PRs that attempt to close an issue without the "ready" label.
-//   3. PRs that don't link to any issue and change more than LOC_THRESHOLD
-//      lines.
+//   3. PRs that don't link to any issue or reference an issue or PR in the body.
 //   4. PRs that reference multiple issues, closed issues, or unassigned issues
 //      already claimed by an earlier open PR.
 
@@ -11,8 +10,6 @@ const path = require("path");
 
 const READY_LABEL = "ready";
 const PR_TEMPLATE_PATH = ".github/pull_request_template.md";
-// PRs with more than this many LOC changed must link to an issue.
-const LOC_THRESHOLD = 100;
 // Paths only maintainers may change. Agent instruction files are listed here because a
 // coding agent silently obeys them, but any path that outside contributions shouldn't
 // touch can be added.
@@ -199,19 +196,7 @@ async function getCloseReason({ github, context }) {
       return undefined;
     }
 
-    const { additions, deletions } = context.payload.pull_request;
-    const totalChanges = additions + deletions;
-
-    if (totalChanges <= LOC_THRESHOLD) {
-      console.log(
-        `PR #${prNumber} has no linked issue but only ${totalChanges} LOC changed (<= ${LOC_THRESHOLD}). Skipping.`
-      );
-      return undefined;
-    }
-
-    console.log(
-      `PR #${prNumber} has no linked issue and ${totalChanges} LOC changed (> ${LOC_THRESHOLD}). Closing.`
-    );
+    console.log(`PR #${prNumber} has no linked issue. Closing.`);
     return [
       "This PR was automatically closed because it does not link to an issue.",
       "Please open an issue describing the bug or feature first, wait for a maintainer to triage it, then link it from your PR description (e.g. `Fixes #123`).",

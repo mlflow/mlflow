@@ -34,7 +34,13 @@ from mlflow.environment_variables import (
     MLFLOW_WORKSPACE_STORE_URI,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.genai.discovery.schedule import DetectionCadence, DetectionSchedule, ScheduleModel
+from mlflow.genai.discovery.schedule import (
+    DetectionCadence,
+    DetectionSchedule,
+    DetectionScheduleOwner,
+    ScheduleModel,
+    parse_detection_schedule_owner,
+)
 from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     UNAUTHENTICATED,
@@ -79,6 +85,8 @@ from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider imp
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_RUN_TYPE,
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
@@ -468,14 +476,21 @@ def test_find_fastapi_validator_handles_static_prefix(monkeypatch):
     assert _find_fastapi_validator("/mlflow/api/2.0/mlflow/experiments/search", "GET") is None
 
 
-def test_find_fastapi_validator_leaves_prefixed_artifact_paths_to_flask(monkeypatch):
-    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, "/mlflow")
-    artifact_path = "/api/2.0/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+# Prefixes that overlap the API paths must not break the unprefixed artifact routes.
+@pytest.mark.parametrize("static_prefix", ["/mlflow", "/api", "/ajax-api"])
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_find_fastapi_validator_handles_prefixed_artifact_paths(
+    monkeypatch, method, static_prefix, api_prefix
+):
+    monkeypatch.setenv(STATIC_PREFIX_ENV_VAR, static_prefix)
+    artifact_path = f"{api_prefix}/mlflow-artifacts/artifacts/1/run-id/artifacts/model.pkl"
+    qualname = "_get_fastapi_proxy_artifact_validator.<locals>.validator"
 
-    native = _find_fastapi_validator(artifact_path, "GET")
-    assert native.__qualname__ == "_get_fastapi_proxy_artifact_validator.<locals>.validator"
-
-    assert _find_fastapi_validator(f"/mlflow{artifact_path}", "GET") is None
+    assert _find_fastapi_validator(artifact_path, method).__qualname__ == qualname
+    assert (
+        _find_fastapi_validator(f"{static_prefix}{artifact_path}", method).__qualname__ == qualname
+    )
 
 
 def test_proxy_artifact_mpu_path_detection():
@@ -839,6 +854,37 @@ def test_proxy_artifact_list_query_param_uses_experiment_permission_on_fastapi_s
         auth=(username2, password2),
     )
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "fastapi_client",
+    [
+        {
+            "MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini",
+            "_MLFLOW_SERVER_SERVE_ARTIFACTS": "true",
+            STATIC_PREFIX_ENV_VAR: "/mlflow",
+        }
+    ],
+    indirect=True,
+)
+def test_native_proxy_artifact_routes_enforce_permissions_under_static_prefix(
+    fastapi_client, monkeypatch
+):
+    base = fastapi_client.tracking_uri + "/mlflow"
+    owner, owner_pw = create_user(base)
+    other, other_pw = create_user(base)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = MlflowClient(base).create_experiment("prefixed-native-artifact-auth")
+
+    url = f"{base}/api/2.0/mlflow-artifacts/artifacts/{experiment_id}/run-id/artifacts/f.bin"
+    assert requests.put(url, data=b"payload").status_code == 401
+    assert requests.put(url, data=b"payload", auth=(other, other_pw)).status_code == 403
+    assert requests.put(url, data=b"payload", auth=(owner, owner_pw)).status_code == 200
+
+    assert requests.get(url, auth=(other, other_pw)).status_code == 403
+    resp = requests.get(url, auth=(owner, owner_pw))
+    assert resp.status_code == 200
+    assert resp.content == b"payload"
 
 
 @pytest.mark.parametrize("mpu_action", ["create", "complete", "abort"])
@@ -9413,8 +9459,8 @@ def test_dataset_apis_accept_double_encoded_bodies(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def test_invoke_endpoints_require_experiment_update_permission(client):
-    # invoke routes create runs in an experiment -> a user without update on it is denied.
+def test_run_creating_endpoints_require_experiment_update_permission(client):
+    # These routes create runs in an experiment -> a user without update on it is denied.
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
     attacker, attacker_pw = create_user(base)
@@ -9425,19 +9471,16 @@ def test_invoke_endpoints_require_experiment_update_permission(client):
         auth=(owner, owner_pw),
     ).json()["experiment_id"]
 
-    for path in (
-        "/ajax-api/3.0/mlflow/issues/invoke",
-        "/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+    for path, payload in (
+        ("/ajax-api/3.0/mlflow/issues/detect", {"model": "gateway:/my-endpoint"}),
+        (
+            "/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+            {"trace_ids": ["tr-1"], "serialized_scorers": ["s"]},
+        ),
     ):
         resp = requests.post(
             f"{base}{path}",
-            json={
-                "experiment_id": exp_id,
-                "trace_ids": ["tr-1"],
-                "categories": ["x"],
-                "provider": "p",
-                "serialized_scorers": ["s"],
-            },
+            json={"experiment_id": exp_id, **payload},
             auth=(attacker, attacker_pw),
         )
         assert resp.status_code == 403, f"{path} -> {resp.status_code}"
@@ -9447,13 +9490,7 @@ def test_invoke_endpoints_require_experiment_update_permission(client):
         # error (e.g. the invoke backend isn't wired in this test env).
         resp = requests.post(
             f"{base}{path}",
-            json={
-                "experiment_id": exp_id,
-                "trace_ids": ["tr-1"],
-                "categories": ["x"],
-                "provider": "p",
-                "serialized_scorers": ["s"],
-            },
+            json={"experiment_id": exp_id, **payload},
             auth=(owner, owner_pw),
         )
         assert resp.status_code != 403, f"{path} -> {resp.status_code}"
@@ -9482,80 +9519,6 @@ def test_issue_detection_schedule_state_requires_experiment_update(client):
     resp = requests.post(url, json={"experiment_id": exp_id}, auth=(owner, owner_pw))
     assert resp.status_code == 200
     assert resp.json() == {"next_fire_time_ms": None}
-
-
-@pytest.mark.parametrize(
-    "client",
-    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
-    indirect=True,
-)
-def test_issue_detection_invoke_requires_use_permission_on_secret(client):
-    # issues/invoke decrypts the referenced gateway secret into the job environment, so
-    # UPDATE on the caller's own experiment must not be enough to consume someone else's
-    # secret (GHSA-2m86-c5q7-rxgr).
-    base = client.tracking_uri
-    owner, owner_pw = create_user(base)
-    attacker, attacker_pw = create_user(base)
-
-    resp = requests.post(
-        f"{base}/api/3.0/mlflow/gateway/secrets/create",
-        json={
-            "secret_name": "owner-openai-key",
-            "secret_value": {"api_key": "sk-owner"},
-            "provider": "openai",
-        },
-        auth=(owner, owner_pw),
-    )
-    resp.raise_for_status()
-    secret_id = resp.json()["secret"]["secret_id"]
-
-    attacker_exp_id = requests.post(
-        f"{base}/api/2.0/mlflow/experiments/create",
-        json={"name": "attacker-exp"},
-        auth=(attacker, attacker_pw),
-    ).json()["experiment_id"]
-
-    payload = {
-        "experiment_id": attacker_exp_id,
-        "trace_ids": ["tr-1"],
-        "categories": ["x"],
-        "provider": "openai",
-        "model": "gpt-4o",
-        "secret_id": secret_id,
-    }
-    url = f"{base}/ajax-api/3.0/mlflow/issues/invoke"
-
-    # UPDATE on the experiment alone: denied at the secret boundary.
-    resp = requests.post(url, json=payload, auth=(attacker, attacker_pw))
-    assert resp.status_code == 403
-
-    # READ on the secret only exposes masked metadata; consuming it still requires USE.
-    grant_role_permission(base, attacker, "gateway_secret", secret_id, "READ")
-    resp = requests.post(url, json=payload, auth=(attacker, attacker_pw))
-    assert resp.status_code == 403
-
-    # Unknown secret id: fail closed rather than surface a permission oracle.
-    resp = requests.post(
-        url, json={**payload, "secret_id": "s-does-not-exist"}, auth=(attacker, attacker_pw)
-    )
-    assert resp.status_code == 403
-
-    # With USE the auth gate passes. The handler may still fail later (e.g. the job
-    # backend isn't wired in this test env), so only assert it is no longer a 403.
-    grant_role_permission(base, attacker, "gateway_secret", secret_id, "USE")
-    resp = requests.post(url, json=payload, auth=(attacker, attacker_pw))
-    assert resp.status_code != 403
-
-    # The secret owner (MANAGE) passes the gate against their own experiment.
-    owner_exp_id = requests.post(
-        f"{base}/api/2.0/mlflow/experiments/create",
-        json={"name": "owner-exp"},
-        auth=(owner, owner_pw),
-    ).json()["experiment_id"]
-    resp = requests.post(
-        url, json={**payload, "experiment_id": owner_exp_id}, auth=(owner, owner_pw)
-    )
-    assert resp.status_code != 403
 
 
 @pytest.mark.parametrize(
@@ -9608,11 +9571,11 @@ def test_cancel_issue_detection_run_needs_edit_whoever_started_the_run(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
-def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
-    # Without `model`, issues/detect runs on the model saved in the experiment's detection
-    # schedule, decrypting the stored secret it names into the job environment. That requires
-    # USE on the secret, as issues/invoke requires for a secret named in the request: EDIT on a
-    # shared experiment whose owner saved their own key in its schedule is not enough.
+def test_detect_issues_never_runs_on_the_schedule_secret(client):
+    # The model and the stored secret saved in an experiment's detection schedule belong to its
+    # scheduled runs. issues/detect never falls back to them, so a request without `model` is
+    # refused for everyone, and EDIT on a shared experiment gives no way to run on the key its
+    # owner saved in the schedule.
     base = client.tracking_uri
     owner, owner_pw = create_user(base)
     collaborator, collaborator_pw = create_user(base)
@@ -9652,20 +9615,79 @@ def test_detect_issues_requires_use_permission_on_the_schedule_secret(client):
     url = f"{base}/api/3.0/mlflow/issues/detect"
     payload = {"experiment_id": exp_id}
 
+    # Refused for the collaborator, with or without USE on the secret, and for its owner.
+    callers = [(collaborator, collaborator_pw), (owner, owner_pw)]
+    for auth in callers:
+        resp = requests.post(url, json=payload, auth=auth)
+        assert resp.status_code == 400
+        assert "Missing value for required parameter 'model'" in resp.json()["message"]
+    grant_role_permission(base, collaborator, "gateway_secret", secret_id, "USE")
+    resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
+    assert resp.status_code == 400
+
+    runs = requests.post(
+        f"{base}/api/2.0/mlflow/runs/search",
+        json={"experiment_ids": [exp_id]},
+        auth=(owner, owner_pw),
+    )
+    runs.raise_for_status()
+    assert runs.json().get("runs", []) == []
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_detect_issues_requires_use_permission_on_a_secret_named_in_the_request(client):
+    # The Issues tab names the stored secret it runs on, which the run decrypts into its job, so
+    # EDIT on the experiment is not enough to run on another user's key (GHSA-2m86-c5q7-rxgr).
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    collaborator, collaborator_pw = create_user(base)
+    resp = requests.post(
+        f"{base}/api/3.0/mlflow/gateway/secrets/create",
+        json={
+            "secret_name": "owner-key",
+            "secret_value": {"api_key": "sk-owner"},
+            "provider": "openai",
+        },
+        auth=(owner, owner_pw),
+    )
+    resp.raise_for_status()
+    secret_id = resp.json()["secret"]["secret_id"]
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": "named-secret-exp"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    grant_role_permission(base, collaborator, "experiment", exp_id, "EDIT")
+
+    url = f"{base}/api/3.0/mlflow/issues/detect"
+    payload = {"experiment_id": exp_id, "model": "openai:/gpt-4o", "secret_id": secret_id}
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
     assert resp.status_code == 403
 
+    # READ on the secret only exposes masked metadata; running on it still requires USE.
     grant_role_permission(base, collaborator, "gateway_secret", secret_id, "READ")
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
     assert resp.status_code == 403
 
-    # With USE the auth gate passes. The handler may still fail later (job execution is not
-    # enabled in this test env), so only assert it is no longer a 403.
+    # An unknown secret ID fails closed rather than revealing whether the secret exists.
+    resp = requests.post(
+        url,
+        json={**payload, "secret_id": "s-does-not-exist"},
+        auth=(collaborator, collaborator_pw),
+    )
+    assert resp.status_code == 403
+
+    # Past the gate with USE. Job execution is off in this test server, so the request fails
+    # later, but not with a 403.
     grant_role_permission(base, collaborator, "gateway_secret", secret_id, "USE")
     resp = requests.post(url, json=payload, auth=(collaborator, collaborator_pw))
     assert resp.status_code != 403
 
-    # The owner holds the secret, so their own schedule passes the gate.
+    # The secret's owner, who can manage it, passes the gate too.
     resp = requests.post(url, json=payload, auth=(owner, owner_pw))
     assert resp.status_code != 403
 
@@ -9701,6 +9723,53 @@ def test_detect_issues_is_refused_under_an_assessment_deny(client):
     assert resp.status_code == 403
 
 
+def _create_experiment_with_tags(base, name, auth, tags=None):
+    return requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": name} | ({"tags": tags} if tags else {}),
+        auth=auth,
+    )
+
+
+def _detection_schedule(model, **overrides):
+    return json.dumps(
+        {"version": 1, "cadence": "daily", "timezone": "UTC", "paused": False, "model": model}
+        | overrides
+    )
+
+
+def _set_experiment_tag(base, experiment_id, value, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE):
+    return requests.post(
+        f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
+        json={"experiment_id": experiment_id, "key": key, "value": value},
+        auth=auth,
+    )
+
+
+def _delete_experiment_tag(base, experiment_id, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE):
+    return requests.post(
+        f"{base}/api/2.0/mlflow/experiments/delete-experiment-tag",
+        json={"experiment_id": experiment_id, "key": key},
+        auth=auth,
+    )
+
+
+def _experiment_tags(base, experiment_id, auth=(ADMIN_USERNAME, ADMIN_PASSWORD)):
+    resp = requests.get(
+        f"{base}/api/2.0/mlflow/experiments/get",
+        params={"experiment_id": experiment_id},
+        auth=auth,
+    )
+    resp.raise_for_status()
+    return {tag["key"]: tag["value"] for tag in resp.json()["experiment"].get("tags", [])}
+
+
+def _schedule_owner(base, experiment_id):
+    return parse_detection_schedule_owner(
+        _experiment_tags(base, experiment_id).get(MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER)
+    )
+
+
 @pytest.mark.parametrize(
     "client",
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
@@ -9725,50 +9794,27 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
     resp.raise_for_status()
     secret_id = resp.json()["secret"]["secret_id"]
 
-    def create_experiment(name, auth, tags=None):
-        return requests.post(
-            f"{base}/api/2.0/mlflow/experiments/create",
-            json={"name": name} | ({"tags": tags} if tags else {}),
-            auth=auth,
-        )
-
-    def schedule(model, **overrides):
-        return json.dumps(
-            {"version": 1, "cadence": "daily", "timezone": "UTC", "paused": False, "model": model}
-            | overrides
-        )
-
-    def set_tag(value, auth, experiment_id, key=MLFLOW_ISSUE_DETECTION_SCHEDULE):
-        return requests.post(
-            f"{base}/api/2.0/mlflow/experiments/set-experiment-tag",
-            json={"experiment_id": experiment_id, "key": key, "value": value},
-            auth=auth,
-        )
-
-    def stored_tags(experiment_id, auth):
-        resp = requests.get(
-            f"{base}/api/2.0/mlflow/experiments/get",
-            params={"experiment_id": experiment_id},
-            auth=auth,
-        )
-        resp.raise_for_status()
-        return {tag["key"]: tag["value"] for tag in resp.json()["experiment"].get("tags", [])}
-
     attacker_auth = (attacker, attacker_pw)
-    attacker_exp_id = create_experiment("attacker-exp", attacker_auth).json()["experiment_id"]
+    attacker_exp_id = _create_experiment_with_tags(base, "attacker-exp", attacker_auth).json()[
+        "experiment_id"
+    ]
     direct = {"provider": "openai", "model": "gpt-4o"}
-    with_owner_secret = schedule(direct | {"secretId": secret_id})
+    with_owner_secret = _detection_schedule(direct | {"secretId": secret_id})
+
+    def set_tag(value, key=MLFLOW_ISSUE_DETECTION_SCHEDULE):
+        return _set_experiment_tag(base, attacker_exp_id, value, attacker_auth, key=key)
 
     # UPDATE on the experiment alone is not enough, and nothing is stored.
-    assert set_tag(with_owner_secret, attacker_auth, attacker_exp_id).status_code == 403
-    assert MLFLOW_ISSUE_DETECTION_SCHEDULE not in stored_tags(attacker_exp_id, attacker_auth)
+    assert set_tag(with_owner_secret).status_code == 403
+    assert MLFLOW_ISSUE_DETECTION_SCHEDULE not in _experiment_tags(base, attacker_exp_id)
 
     # Same for a paused schedule.
-    paused = schedule(direct | {"secretId": secret_id}, paused=True)
-    assert set_tag(paused, attacker_auth, attacker_exp_id).status_code == 403
+    paused = _detection_schedule(direct | {"secretId": secret_id}, paused=True)
+    assert set_tag(paused).status_code == 403
 
     # Same when the experiment is created with the tag.
-    resp = create_experiment(
+    resp = _create_experiment_with_tags(
+        base,
         "attacker-exp-born-scheduled",
         attacker_auth,
         tags=[{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": with_owner_secret}],
@@ -9777,38 +9823,257 @@ def test_issue_detection_schedule_requires_use_permission_on_secret(client):
 
     # READ on the secret is not enough.
     grant_role_permission(base, attacker, "gateway_secret", secret_id, "READ")
-    assert set_tag(with_owner_secret, attacker_auth, attacker_exp_id).status_code == 403
+    assert set_tag(with_owner_secret).status_code == 403
 
     # An unknown secret id fails closed.
-    unknown = schedule(direct | {"secretId": "s-does-not-exist"})
-    assert set_tag(unknown, attacker_auth, attacker_exp_id).status_code == 403
+    unknown = _detection_schedule(direct | {"secretId": "s-does-not-exist"})
+    assert set_tag(unknown).status_code == 403
 
     # No secret named, or another tag key: an ordinary tag write.
-    assert set_tag(schedule(direct), attacker_auth, attacker_exp_id).status_code == 200
+    assert set_tag(_detection_schedule(direct)).status_code == 200
+    assert set_tag(with_owner_secret, key="notes").status_code == 200
+
+    # The secret's owner can schedule on their own experiment.
+    owner_auth = (owner, owner_pw)
+    owner_exp_id = _create_experiment_with_tags(base, "owner-exp", owner_auth).json()[
+        "experiment_id"
+    ]
+    assert _set_experiment_tag(base, owner_exp_id, with_owner_secret, owner_auth).status_code == 200
+
+    # With UPDATE there, the attacker can stop that schedule but not start it again: pausing
+    # decrypts nothing, and it leaves the schedule naming the secret its owner chose.
+    grant_role_permission(base, attacker, "experiment", owner_exp_id, "EDIT")
+    assert _set_experiment_tag(base, owner_exp_id, paused, attacker_auth).status_code == 200
+    assert _experiment_tags(base, owner_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE] == paused
     assert (
-        set_tag(schedule({"endpointName": "ep"}), attacker_auth, attacker_exp_id).status_code == 200
+        _set_experiment_tag(base, owner_exp_id, with_owner_secret, attacker_auth).status_code == 403
+    )
+    hourly_and_paused = _detection_schedule(
+        direct | {"secretId": secret_id}, paused=True, cadence="hourly"
     )
     assert (
-        set_tag(with_owner_secret, attacker_auth, attacker_exp_id, key="notes").status_code == 200
+        _set_experiment_tag(base, owner_exp_id, hourly_and_paused, attacker_auth).status_code == 403
     )
 
     # USE on the secret allows both routes.
     grant_role_permission(base, attacker, "gateway_secret", secret_id, "USE")
-    assert set_tag(with_owner_secret, attacker_auth, attacker_exp_id).status_code == 200
+    assert set_tag(with_owner_secret).status_code == 200
     assert (
-        stored_tags(attacker_exp_id, attacker_auth)[MLFLOW_ISSUE_DETECTION_SCHEDULE]
+        _experiment_tags(base, attacker_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE]
         == with_owner_secret
     )
-    resp = create_experiment(
+    resp = _create_experiment_with_tags(
+        base,
         "attacker-exp-born-scheduled",
         attacker_auth,
         tags=[{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": with_owner_secret}],
     )
     assert resp.status_code == 200
 
-    # The secret's owner can schedule on their own experiment.
-    owner_exp_id = create_experiment("owner-exp", (owner, owner_pw)).json()["experiment_id"]
-    assert set_tag(with_owner_secret, (owner, owner_pw), owner_exp_id).status_code == 200
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
+    # A scheduled run calls the endpoint its schedule names with no request to authorize, so
+    # saving the schedule takes USE on that endpoint.
+    base = client.tracking_uri
+    owner_auth = create_user(base)
+    editor, editor_pw = create_user(base)
+    editor_auth = (editor, editor_pw)
+    endpoint = _create_gateway_endpoint(base, "judge", owner_auth)
+    experiment_id = _create_experiment_with_tags(base, "editor-exp", editor_auth).json()[
+        "experiment_id"
+    ]
+    on_endpoint = _detection_schedule({"endpointName": "judge"})
+    born_scheduled = [{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": on_endpoint}]
+
+    # UPDATE on the experiment alone is not enough, and nothing is stored.
+    assert _set_experiment_tag(base, experiment_id, on_endpoint, editor_auth).status_code == 403
+    assert MLFLOW_ISSUE_DETECTION_SCHEDULE not in _experiment_tags(base, experiment_id)
+
+    # Same for a schedule that starts out paused, and for an experiment created with the tag.
+    paused = _detection_schedule({"endpointName": "judge"}, paused=True)
+    assert _set_experiment_tag(base, experiment_id, paused, editor_auth).status_code == 403
+    assert (
+        _create_experiment_with_tags(base, "born-1", editor_auth, tags=born_scheduled).status_code
+        == 403
+    )
+
+    # READ on the endpoint is not enough.
+    grant_role_permission(base, editor, "gateway_endpoint", endpoint["endpoint_id"], "READ")
+    assert _set_experiment_tag(base, experiment_id, on_endpoint, editor_auth).status_code == 403
+
+    # An endpoint that does not exist fails closed.
+    unknown = _detection_schedule({"endpointName": "no-such-endpoint"})
+    assert _set_experiment_tag(base, experiment_id, unknown, editor_auth).status_code == 403
+
+    # USE on the endpoint allows both routes, and whoever saved is who the runs are made as.
+    grant_role_permission(base, editor, "gateway_endpoint", endpoint["endpoint_id"], "USE")
+    assert _set_experiment_tag(base, experiment_id, on_endpoint, editor_auth).status_code == 200
+    assert _schedule_owner(base, experiment_id) == DetectionScheduleOwner(editor, "judge")
+    resp = _create_experiment_with_tags(base, "born-2", editor_auth, tags=born_scheduled)
+    assert resp.status_code == 200
+    assert _schedule_owner(base, resp.json()["experiment_id"]) == DetectionScheduleOwner(
+        editor, "judge"
+    )
+
+    # An admin is let through the gateway without a grant, so one can save and own a schedule.
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    admin_exp_id = _create_experiment_with_tags(base, "admin-exp", admin_auth).json()[
+        "experiment_id"
+    ]
+    assert _set_experiment_tag(base, admin_exp_id, on_endpoint, admin_auth).status_code == 200
+    assert _schedule_owner(base, admin_exp_id) == DetectionScheduleOwner(ADMIN_USERNAME, "judge")
+
+
+def test_what_the_server_records_about_a_schedule_is_written_only_by_the_server(client):
+    # The owner names the user whose access a scheduled run calls the endpoint with, and the
+    # state says when the next run fires. Anybody who could write them could have runs made as
+    # a user allowed to use an endpoint they are not, or start one whenever they liked.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    owner_auth = (owner, owner_pw)
+    editor_auth = create_user(base)
+    _create_gateway_endpoint(base, "judge", owner_auth)
+    experiment_id = _create_experiment_with_tags(base, "editor-exp", editor_auth).json()[
+        "experiment_id"
+    ]
+    forged = DetectionScheduleOwner(username=owner, endpoint_name="judge").to_json()
+
+    def write_owner():
+        return _set_experiment_tag(
+            base, experiment_id, forged, editor_auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+        )
+
+    assert write_owner().status_code == 403
+    resp = _create_experiment_with_tags(
+        base,
+        "born-owned",
+        editor_auth,
+        tags=[{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER, "value": forged}],
+    )
+    assert resp.status_code == 403
+    assert MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER not in _experiment_tags(base, experiment_id)
+
+    # Nor can the record the server wrote be replaced or removed.
+    owner_exp_id = _create_experiment_with_tags(base, "owner-exp", owner_auth).json()[
+        "experiment_id"
+    ]
+    # With UPDATE on the experiment too, so it is the tag that is refused and not the write.
+    grant_role_permission(base, editor_auth[0], "experiment", owner_exp_id, "EDIT")
+    on_endpoint = _detection_schedule({"endpointName": "judge"})
+    assert _set_experiment_tag(base, owner_exp_id, on_endpoint, owner_auth).status_code == 200
+    recorded = DetectionScheduleOwner(username=owner, endpoint_name="judge")
+    for auth in (owner_auth, editor_auth):
+        resp = _set_experiment_tag(
+            base, owner_exp_id, forged, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+        )
+        assert resp.status_code == 403
+        resp = _delete_experiment_tag(
+            base, owner_exp_id, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+        )
+        assert resp.status_code == 403
+    assert _schedule_owner(base, owner_exp_id) == recorded
+
+    # The same goes for the dispatch state, which the dialog has the server write for it.
+    resp = requests.post(
+        f"{base}/ajax-api/3.0/mlflow/issues/schedule/state",
+        json={"experiment_id": owner_exp_id},
+        auth=owner_auth,
+    )
+    assert resp.status_code == 200
+    state = _experiment_tags(base, owner_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE]
+    due_at_once = json.dumps({"version": 1, "lastFireTimeMs": 0})
+    for auth in (owner_auth, editor_auth):
+        resp = _set_experiment_tag(
+            base, owner_exp_id, due_at_once, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE
+        )
+        assert resp.status_code == 403
+        resp = _delete_experiment_tag(
+            base, owner_exp_id, auth, key=MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE
+        )
+        assert resp.status_code == 403
+    assert _experiment_tags(base, owner_exp_id)[MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE] == state
+
+    # Other tags are still deleted with UPDATE alone.
+    assert _set_experiment_tag(base, owner_exp_id, "x", owner_auth, key="notes").status_code == 200
+    assert _delete_experiment_tag(base, owner_exp_id, owner_auth, key="notes").status_code == 200
+
+
+def test_issue_detection_schedule_owner_is_whoever_chose_the_endpoint(client):
+    base = client.tracking_uri
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    alice, alice_pw = create_user(base)
+    bob, bob_pw = create_user(base)
+    carol, carol_pw = create_user(base)
+    alice_auth = (alice, alice_pw)
+    bob_auth = (bob, bob_pw)
+    carol_auth = (carol, carol_pw)
+    judge = _create_gateway_endpoint(base, "judge", admin_auth)
+    _create_gateway_endpoint(base, "bobs-judge", bob_auth)
+    experiment_id = _create_experiment_with_tags(base, "shared", alice_auth).json()["experiment_id"]
+    # Alice and Bob can use the endpoint; Bob and Carol can edit Alice's experiment.
+    for user in (alice, bob):
+        grant_role_permission(base, user, "gateway_endpoint", judge["endpoint_id"], "USE")
+    for user in (bob, carol):
+        grant_role_permission(base, user, "experiment", experiment_id, "EDIT")
+
+    def save(auth, **overrides):
+        model = overrides.pop("model", {"endpointName": "judge"})
+        value = _detection_schedule(model, **overrides)
+        return _set_experiment_tag(base, experiment_id, value, auth).status_code
+
+    def owner():
+        return _schedule_owner(base, experiment_id)
+
+    assert save(alice_auth) == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+
+    # Bob moves the schedule. He could run the endpoint himself, but Alice chose it, so the
+    # runs are still made as her.
+    assert save(bob_auth, cadence="hourly") == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+
+    # Carol cannot use the endpoint, so she can stop the schedule and nothing else.
+    assert save(carol_auth, cadence="weekly") == 403
+    assert save(carol_auth, cadence="hourly", paused=True) == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+    assert save(carol_auth, cadence="hourly") == 403
+    assert save(bob_auth, cadence="hourly") == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+
+    # Bob points it at an endpoint Alice cannot use. Nobody's access is used for an endpoint
+    # they did not choose, so the runs are his from here.
+    assert save(bob_auth, model={"endpointName": "bobs-judge"}) == 200
+    assert owner() == DetectionScheduleOwner(bob, "bobs-judge")
+    # Alice cannot move it back onto her identity without being the one who saves it.
+    assert save(alice_auth, model={"endpointName": "bobs-judge"}, cadence="hourly") == 403
+    assert save(alice_auth) == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+
+    # A provider called directly goes nowhere near the gateway, so no owner is kept for it.
+    assert save(alice_auth, model={"provider": "openai", "model": "gpt-4o"}) == 200
+    assert owner() is None
+    assert save(alice_auth) == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+
+    # Alice's account goes away. The schedule is stuck until somebody who can use the endpoint
+    # saves it, changed or not, and then it is theirs.
+    resp = requests.delete(
+        f"{base}/api/2.0/mlflow/users/delete", json={"username": alice}, auth=admin_auth
+    )
+    resp.raise_for_status()
+    assert save(carol_auth, paused=True) == 200
+    assert owner() == DetectionScheduleOwner(alice, "judge")
+    assert save(bob_auth) == 200
+    assert owner() == DetectionScheduleOwner(bob, "judge")
+
+    # Deleting the schedule forgets its owner, so the record cannot speak for the next one.
+    assert _delete_experiment_tag(base, experiment_id, bob_auth).status_code == 200
+    assert owner() is None
 
 
 @pytest.mark.parametrize(
@@ -9847,6 +10112,38 @@ def test_genai_evaluate_invoke_respects_a_deny_on_the_registered_scorer(client, 
             "trace_ids": ["tr-1"],
             "serialized_scorers": ['{"name": "judge"}'],
             "scorer_versions": [1],
+        },
+        auth=(user, user_pw),
+    )
+
+    if denied:
+        assert resp.status_code == 403
+    else:
+        # The gate passes; the handler may still reject the request (the trace does not exist).
+        assert resp.status_code != 403, resp.text
+
+
+@pytest.mark.parametrize("denied", [False, True], ids=["no_deny", "assessment_deny"])
+def test_genai_evaluate_invoke_respects_a_deny_on_assessments(client, denied):
+    # The job logs every scorer result to the traces as an assessment.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    user, user_pw = create_user(base)
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": f"evaluate-assessment-deny-{denied}"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    grant_role_permission(base, user, "experiment", exp_id, "EDIT")
+    if denied:
+        grant_role_permission(base, user, "assessment", "*", "DENY")
+
+    resp = requests.post(
+        f"{base}/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+        json={
+            "experiment_id": exp_id,
+            "trace_ids": ["tr-1"],
+            "serialized_scorers": ['{"name": "inline"}'],
         },
         auth=(user, user_pw),
     )
@@ -9953,25 +10250,24 @@ def test_genai_evaluate_invoke_denies_a_registered_scorer_without_a_name(client)
 
 @pytest.mark.parametrize(
     "client",
-    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    [
+        {
+            "MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini",
+            # DetectIssues refuses any request while job execution is off, before it reads a
+            # trace. Nothing is submitted here: the request is rejected first.
+            "MLFLOW_SERVER_ENABLE_JOB_EXECUTION": "true",
+        }
+    ],
     indirect=True,
 )
 @pytest.mark.parametrize(
     ("path", "extra_payload"),
     [
         ("genai/evaluate/invoke", {"serialized_scorers": ['{"name": "judge"}']}),
-        (
-            "issues/invoke",
-            {
-                "categories": ["correctness"],
-                "provider": "openai",
-                "model": "gpt-4o",
-                "endpoint_name": "my-endpoint",
-            },
-        ),
+        ("issues/detect", {"model": "gateway:/my-endpoint"}),
     ],
 )
-def test_invoke_endpoints_reject_foreign_trace_ids(client, path, extra_payload):
+def test_trace_processing_endpoints_reject_foreign_trace_ids(client, path, extra_payload):
     # UPDATE on the caller's own experiment must not be enough to process a trace from an
     # experiment the caller cannot read (GHSA-v7w2-x9m4-3743).
     base = client.tracking_uri

@@ -75,8 +75,29 @@ jobs:
           }
           # MLFLOW_TRACKING_URI must reach the Service on its own port, not
           # the container port, once they're decoupled.
-          render | grep -q 'mlflow.default.svc.cluster.local:5000'
-          render --set service.port=80 | grep -q 'mlflow.default.svc.cluster.local:80'
+          render | grep -q 'mlflow.default.svc.cluster.local:5000"$'
+          render --set service.port=80 | grep -q 'mlflow.default.svc.cluster.local:80"$'
+          # Append server.staticPrefix (without trailing slash) when configured.
+          render --set server.staticPrefix=/mlflow/ | grep -q 'mlflow.default.svc.cluster.local:5000/mlflow"$'
+
+      - name: Render NetworkPolicy with garbage collection
+        run: |
+          render() {
+            helm template mlflow charts/ \
+              --set mlflow.backendStoreUri="sqlite:////tmp/mlflow.db" \
+              --set networkPolicy.enabled=true "$@" \
+              -s templates/networkpolicy.yaml
+          }
+          # Self-egress rule is omitted when GC is disabled.
+          if render | grep -q '    - to:'; then
+            echo "GC egress rule should have been omitted" >&2
+            exit 1
+          fi
+          # When GC is enabled, allow egress to the server pods on the container port.
+          np=$(render --set garbageCollection.enabled=true --set server.value_options.port=5050 --set service.port=80)
+          echo "$np" | grep -q '^    - to:$'
+          echo "$np" | grep -q '^        - podSelector:$'
+          echo "$np" | grep -q '^          port: 5050$'
 
       - name: Render ServiceMonitor
         run: |

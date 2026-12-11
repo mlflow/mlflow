@@ -170,6 +170,8 @@ When set to `false`, MLflow raises an error instead of loading:
 
 Saving a model with `infer_code_paths=True` also raises an error, because inferring code paths requires loading the model. Pass `code_paths` explicitly instead. Inferring pip requirements also loads the model while saving; if that load is refused, MLflow logs a warning and saves the model with only its default requirements. Pass `pip_requirements` explicitly when saving such models.
 
+Adding libraries to a registered model with <APILink fn="mlflow.models.add_libraries_to_model" /> also raises an error, because pip can build source distributions named by the model's requirements, which runs their build code.
+
 Only set it to `true` for models from sources you trust. The default is `true` for backward compatibility.
 
 `MLFLOW_ALLOW_MODEL_CODE_EXECUTION` was introduced in MLflow 3.18.0 and replaces `MLFLOW_ALLOW_PICKLE_DESERIALIZATION`, which is now deprecated. For backward compatibility, the old variable keeps its previous behavior: setting `MLFLOW_ALLOW_PICKLE_DESERIALIZATION=false` refuses only `pickle` and `cloudpickle` models. To also refuse the other models listed above, set `MLFLOW_ALLOW_MODEL_CODE_EXECUTION=false`. In MLflow versions before 3.18.0, only `MLFLOW_ALLOW_PICKLE_DESERIALIZATION` is available.
