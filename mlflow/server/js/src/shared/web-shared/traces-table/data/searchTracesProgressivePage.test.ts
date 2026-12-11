@@ -170,7 +170,7 @@ describe('fetchTracesProgressivePage', () => {
 
     expect(body['client']).toBe('UI_WEB');
     expect(body['page_size']).toBe(IDENTITY.pageSize);
-    expect(body['location']).toEqual(IDENTITY.locations[0]);
+    expect(body['location']).toEqual(IDENTITY.locations?.[0]);
     expect(body).not.toHaveProperty('locations');
     expect(body).not.toHaveProperty('max_results');
     // No `sql_warehouse_id`: warehouse plumbing is Databricks-only and omitted from the OSS payload.

@@ -37,13 +37,19 @@ export interface SearchTracesPagePayload {
 
 /** Stable identity of a query — everything except the page cursor. Drives the token-cache key. */
 export interface TracesQueryIdentity {
-  locations: ModelTraceSearchLocation[];
+  /** Null sends no `locations`, so the backend searches every readable experiment of the active workspace. */
+  locations: ModelTraceSearchLocation[] | null;
   /** An opaque, consumer-compiled server filter string. The hook never parses or builds it. */
   filter?: string;
   orderBy?: string[];
   /** Optional warehouse id the hook forwards verbatim; it doesn't know what a warehouse is. */
   sqlWarehouseId?: string;
   pageSize: number;
+  /**
+   * Only in the cache keys, never sent: tells apart equal requests with different results, such as one search in
+   * two workspaces.
+   */
+  cacheScope?: string;
 }
 
 /**
@@ -57,6 +63,7 @@ const stableQueryKey = (identity: TracesQueryIdentity): string =>
     identity.orderBy ?? null,
     identity.sqlWarehouseId ?? null,
     identity.pageSize,
+    identity.cacheScope ?? null,
   ]);
 
 /** Build the shared request payload (used by both the synchronous and long-running transports). */
@@ -65,7 +72,7 @@ export const buildSearchTracesPagePayload = (
   pageToken: string | undefined,
 ): SearchTracesPagePayload => {
   const payload: SearchTracesPagePayload = {
-    locations: identity.locations,
+    ...(identity.locations !== null && { locations: identity.locations }),
     filter: identity.filter,
     max_results: identity.pageSize,
     order_by: identity.orderBy,

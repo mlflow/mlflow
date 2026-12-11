@@ -1,21 +1,24 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Button, Empty, NoIcon, PlusIcon } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
-import { emptyCenterStyles } from '../styles';
+import { emptyCenterStyles, fullHeightEmptyCenterStyles } from '../styles';
 
 export const MCPRegistryEmptyState = ({
   title,
   description,
   button,
   image,
+  fullHeight = false,
 }: {
   title: ReactNode;
   description?: ReactNode;
   button?: ReactElement;
   image?: ReactElement;
+  /** Fills its container and centers in it, instead of sitting near the top. */
+  fullHeight?: boolean;
 }) => {
   return (
-    <div css={emptyCenterStyles}>
+    <div css={fullHeight ? fullHeightEmptyCenterStyles : emptyCenterStyles}>
       <Empty title={title} description={description ?? null} button={button} image={image} />
     </div>
   );

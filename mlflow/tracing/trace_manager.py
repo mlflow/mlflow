@@ -4,7 +4,6 @@ import threading
 from dataclasses import dataclass, field
 from typing import Generator, Sequence
 
-import mlflow
 from mlflow.entities import LiveSpan, Trace, TraceData, TraceInfo
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.environment_variables import MLFLOW_TRACE_TIMEOUT_SECONDS
@@ -12,6 +11,7 @@ from mlflow.tracing.constant import TraceTagKey
 from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.timeout import get_trace_cache_with_timeout
 from mlflow.tracing.utils.truncation import set_request_response_preview
+from mlflow.tracking._tracking_service.utils import get_tracking_uri
 from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ class InMemoryTraceManager:
                 trace_info,
                 is_remote_trace=is_remote_trace,
                 workspace=get_request_workspace(),
-                tracking_uri=mlflow.get_tracking_uri(),
+                tracking_uri=get_tracking_uri(),
             )
             self._otel_id_to_mlflow_trace_id[otel_trace_id] = trace_info.trace_id
 

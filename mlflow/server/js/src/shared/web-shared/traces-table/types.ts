@@ -56,6 +56,11 @@ export type SessionCellRenderer = (traces: ModelTraceInfoV3[]) => ReactNode;
 /** A table column definition over a trace row — the type product code passes as an `extraColumns` entry. */
 export type TraceTableColumn = ColumnDef<ModelTraceInfoV3> & {
   renderSessionCell?: SessionCellRenderer;
+  /**
+   * `false` keeps `renderSessionCell` on a session the page may hold only part of (`sessionsMayBeIncomplete`),
+   * for a value every trace of the session shares. Defaults to true.
+   */
+  sessionCellIsAggregate?: boolean;
   /** Replaces `cell` in comparison rows only; every other row kind still renders `cell`. */
   renderComparisonCell?: ComparisonCellRenderer;
   /** Additional product options rendered in the column menu, above Hide column. */
@@ -64,6 +69,8 @@ export type TraceTableColumn = ColumnDef<ModelTraceInfoV3> & {
   labelText?: string;
   /** `'rich'` lets a consumer render a block header (such as a score summary) instead of a one-line label. */
   headerVariant?: 'standard' | 'rich';
+  /** `false` makes the header neither draggable nor a drop target. Defaults to true. */
+  enableReordering?: boolean;
 };
 
 /**

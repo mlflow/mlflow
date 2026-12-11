@@ -44,7 +44,7 @@ const buildProgressiveSearchPayload = (
   pageToken: string | undefined,
 ): SearchTracesProgressivePayload => {
   const payload: SearchTracesProgressivePayload = {
-    location: identity.locations[0],
+    location: identity.locations?.[0],
     filter: identity.filter,
     page_size: identity.pageSize,
     order_by: identity.orderBy,

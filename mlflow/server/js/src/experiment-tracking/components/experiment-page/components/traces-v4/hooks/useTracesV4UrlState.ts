@@ -1,5 +1,10 @@
 import { useCallback, useMemo } from 'react';
-import { useTracesV4SearchParams } from './useTracesV4SearchParams';
+import { SPAN_ID_PARAM, useTracesV4SearchParams } from './useTracesV4SearchParams';
+import { END_TIME_PARAM, START_TIME_LABEL_PARAM, START_TIME_PARAM } from './useTracesV4TimeRange';
+import {
+  TRACE_DRAWER_SESSION_ID_QUERY_PARAM,
+  TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
+} from '@mlflow/mlflow/src/experiment-tracking/constants';
 import { shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 // Reuse the generic (branding-free) number-search-param helper from datasets-v2.
 import { useNumberSearchParam } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useNumberSearchParam';
@@ -15,7 +20,7 @@ import {
 } from '@databricks/web-shared/traces-table';
 
 const Q_PARAM = 'q';
-const PAGE_PARAM = 'page';
+export const PAGE_PARAM = 'page';
 const PAGE_SIZE_PARAM = 'pageSize';
 const SORT_PARAM = 'sort';
 const DIR_PARAM = 'dir';
@@ -32,6 +37,27 @@ const TAG_PARAM = 'tag';
 // Present only when grouping is on; the single `session` value leaves room for other groupings later.
 const GROUP_BY_PARAM = 'groupBy';
 const SESSION_GROUP_BY_VALUE = 'session';
+
+export const TRACES_V4_URL_PARAMS: readonly string[] = [
+  Q_PARAM,
+  PAGE_PARAM,
+  PAGE_SIZE_PARAM,
+  SORT_PARAM,
+  DIR_PARAM,
+  TAG_PARAM,
+  GROUP_BY_PARAM,
+  START_TIME_LABEL_PARAM,
+  START_TIME_PARAM,
+  END_TIME_PARAM,
+  TRACE_ID_PARAM,
+  LEGACY_TRACE_ID_PARAM,
+  SPAN_ID_PARAM,
+  BASELINE_TRACE_ID_PARAM,
+  CANDIDATE_TRACE_ID_PARAM,
+  PAIRWISE_REVIEW_MODE_PARAM,
+  TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
+  TRACE_DRAWER_SESSION_ID_QUERY_PARAM,
+];
 
 /** A single click-to-filter tag constraint (`tags.<key> = '<value>'`), persisted in the URL. */
 export interface TagFilter {

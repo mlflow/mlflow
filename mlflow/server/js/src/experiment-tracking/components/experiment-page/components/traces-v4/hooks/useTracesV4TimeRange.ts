@@ -11,9 +11,9 @@ import {
   type TracesV4TimeLabel,
 } from '../utils/timeRange';
 
-const START_TIME_LABEL_PARAM = 'startTimeLabel';
-const START_TIME_PARAM = 'startTime';
-const END_TIME_PARAM = 'endTime';
+export const START_TIME_LABEL_PARAM = 'startTimeLabel';
+export const START_TIME_PARAM = 'startTime';
+export const END_TIME_PARAM = 'endTime';
 
 // Bump if the persisted shape changes so stale entries reset.
 const TIME_RANGE_STORAGE_VERSION = 1;

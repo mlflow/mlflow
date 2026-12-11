@@ -23,6 +23,7 @@ import { doesTraceSupportV4API } from '../../../genai-traces-table/utils/TraceLo
 import { formatCostUSD, formatEstimatedCostUSD } from '../../CostUtils';
 import { estimatedCostMessages } from '../../EstimatedCostValue';
 import { getExperimentChatSessionPageRoute } from '../../MlflowUtils';
+import { getTraceInfoExperimentId, resolveTraceExperimentId } from '../../ModelTraceExplorer.utils';
 import type { ModelTrace, ModelTraceSpanNode, SpanCostInfo } from '../ModelTrace.types';
 import { createTraceV4LongIdentifier, getSpanExceptionCount, isV3ModelTraceInfo } from '../ModelTraceExplorer.utils';
 import { getNonIssueAssessmentCount } from '../../IssueAssessmentUtils';
@@ -37,6 +38,10 @@ import { ModelTraceExplorerLinkedPromptsPopover } from '../../linked-prompts/Mod
 import { MLFLOW_LINKED_PROMPTS_TAG, parseLinkedPrompts } from '../../linked-prompts/utils';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
 import { shouldEnableNewEvalRunsUi } from '../../../../../common/utils/FeatureUtils';
+import { McpServerMetadataItem } from '../mcp-servers/McpServerMetadataItem';
+import { MetadataItem } from './ModelTraceExplorerHeaderMetadataItem';
+import { ModelTraceExplorerMcpServersPopover } from '../mcp-servers/ModelTraceExplorerMcpServersPopover';
+import { collectMcpServerNames } from '../mcp-servers/utils';
 
 export type HeaderTokenUsage = SpanTokenUsage;
 
@@ -46,31 +51,6 @@ const getUserFacingTags = (tags: ModelTrace['info']['tags']): Array<[string, unk
   }
 
   return Object.entries(tags ?? {}).filter(([key]) => isUserFacingTag(key));
-};
-
-const MetadataItem = ({ children, tooltip }: { children: ReactNode; tooltip: ReactNode }) => {
-  const { theme } = useDesignSystemTheme();
-
-  return (
-    <Tooltip componentId="shared.model-trace-explorer.right-pane-header-metadata-tooltip" content={tooltip}>
-      <span
-        css={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: theme.spacing.xs,
-          minWidth: 0,
-          color: theme.colors.textSecondary,
-          svg: {
-            color: theme.colors.textSecondary,
-            width: 12,
-            height: 12,
-          },
-        }}
-      >
-        {children}
-      </span>
-    </Tooltip>
-  );
 };
 
 const SessionMetadataItem = ({ sessionId, sessionPageUrl }: { sessionId: string; sessionPageUrl?: string }) => {
@@ -436,10 +416,18 @@ export const ModelTraceExplorerRightPaneHeader = ({
 }): React.ReactElement | null => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
-  const { selectedComparisonNode, selectedNodeComparisonRole: comparisonRole } = useModelTraceExplorerViewState();
+  const {
+    selectedComparisonNode,
+    selectedNodeComparisonRole: comparisonRole,
+    topLevelNodes,
+  } = useModelTraceExplorerViewState();
   const { experimentId: experimentIdFromParams } = useParams();
   const { experimentId: experimentIdFromContext, rightPaneHeaderActions } = useModelTraceExplorerContext();
-  const experimentId = experimentIdFromContext ?? experimentIdFromParams;
+  const experimentId = resolveTraceExperimentId({
+    traceExperimentId: getTraceInfoExperimentId(modelTraceInfo),
+    hostExperimentId: experimentIdFromContext,
+    routeExperimentId: experimentIdFromParams,
+  });
   const activeSpanTitle = typeof activeSpan.title === 'string' ? activeSpan.title : undefined;
   const hasException = getSpanExceptionCount(activeSpan) > 0;
   const isRootSpan = !activeSpan.parentId;
@@ -479,11 +467,17 @@ export const ModelTraceExplorerRightPaneHeader = ({
     isRootSpan &&
     isV3ModelTraceInfo(modelTraceInfo) &&
     parseLinkedPrompts(modelTraceInfo.tags?.[MLFLOW_LINKED_PROMPTS_TAG]).length > 0;
+  // Read from the unfiltered span trees: the selected root can be a copy whose children exclude filtered-out spans.
+  const mcpServerNames = useMemo(
+    () => (isRootSpan && !comparisonRole ? collectMcpServerNames(topLevelNodes) : []),
+    [isRootSpan, comparisonRole, topLevelNodes],
+  );
+  const hasMcpServers = mcpServerNames.length > 0;
 
   const hasSpanMetadata = comparisonRole
     ? hasComparisonModelName
-    : Boolean(modelName || tokenUsage || isTraceCostType(cost));
-  const hasMetadata = hasSpanMetadata || sessionId || tags.length > 0 || hasLinkedPrompts;
+    : Boolean(modelName || activeSpan.mcpServer || tokenUsage || isTraceCostType(cost));
+  const hasMetadata = hasSpanMetadata || sessionId || tags.length > 0 || hasLinkedPrompts || hasMcpServers;
   const spanTreeToggleLabel = showSpanTree
     ? intl.formatMessage({
         defaultMessage: 'Hide span tree',
@@ -664,6 +658,9 @@ export const ModelTraceExplorerRightPaneHeader = ({
                 </Typography.Text>
               </MetadataItem>
             ) : null}
+            {!comparisonRole && activeSpan.mcpServer && (
+              <McpServerMetadataItem mcpServer={activeSpan.mcpServer} spanName={activeSpanTitle} />
+            )}
             {!comparisonRole && tokenUsage && <TokenUsageMetadataItem tokenUsage={tokenUsage} />}
             {!comparisonRole && isTraceCostType(cost) && <CostMetadataItem cost={cost} />}
             {sessionId && <SessionMetadataItem sessionId={sessionId} sessionPageUrl={sessionPageUrl} />}
@@ -671,6 +668,7 @@ export const ModelTraceExplorerRightPaneHeader = ({
             {hasLinkedPrompts && isV3ModelTraceInfo(modelTraceInfo) && (
               <ModelTraceExplorerLinkedPromptsPopover experimentId={experimentId} traceInfo={modelTraceInfo} />
             )}
+            {hasMcpServers && <ModelTraceExplorerMcpServersPopover serverNames={mcpServerNames} />}
           </div>
         )}
         {!comparisonRole && (showAssessmentsToggle || rightPaneHeaderActions) && (

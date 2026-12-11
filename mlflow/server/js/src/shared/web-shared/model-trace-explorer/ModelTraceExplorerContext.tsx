@@ -48,7 +48,8 @@ export interface ModelTraceExplorerContextValue {
   initiallyFullscreen?: boolean;
   /**
    * The experiment whose traces this host is showing, for reads that are scoped to it rather than
-   * to one trace -- currently the issue statuses that decide which issues a trace still shows.
+   * to one trace -- currently the issue statuses that decide which issues a trace still shows. A
+   * trace's own experiment takes precedence (see `resolveTraceExperimentId`).
    *
    * Supplied by the host rather than read from the route, because the drawer and the traces table
    * are embedded outside experiment routes too, and a host that knows which experiment it is

@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { TracesTable, type TracesTableProps } from './TracesTable';
 import { TRACE_COLUMN_IDS } from './constants';
-import type { TraceColumnId } from './types';
+import type { TraceColumnId, TraceTableColumn } from './types';
+import type { ModelTraceInfoV3 } from '../model-trace-explorer/ModelTrace.types';
 import { makeTrace, makeSessionTrace, makeTraces } from './test-utils/mockTraces';
 import { renderWithProviders } from './test-utils/renderWithProviders';
 
@@ -16,6 +17,48 @@ const openColumnMenu = async (columnName: RegExp) => {
 };
 
 const ALL_COLUMNS: TraceColumnId[] = [...TRACE_COLUMN_IDS];
+
+const traceInExperiment = (trace: ModelTraceInfoV3, experimentId: string): ModelTraceInfoV3 => ({
+  ...trace,
+  trace_location: {
+    type: 'MLFLOW_EXPERIMENT',
+    mlflow_experiment: { experiment_id: experimentId },
+  } as ModelTraceInfoV3['trace_location'],
+});
+const experimentOf = (trace: ModelTraceInfoV3) =>
+  trace.trace_location.type === 'MLFLOW_EXPERIMENT' ? trace.trace_location.mlflow_experiment.experiment_id : '';
+
+// jsdom lays nothing out, so each header gets a 100px slot in DOM order for the pointer-X collision detection.
+const layOutHeadersInRow = () =>
+  jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const header = this.closest('[role="columnheader"]');
+    const left = header ? screen.getAllByRole('columnheader').indexOf(header as HTMLElement) * 100 : 0;
+    return { x: left, y: 0, left, top: 0, right: left + 100, bottom: 40, width: 100, height: 40 } as DOMRect;
+  });
+
+const dispatchPointer = (type: string, target: EventTarget, clientX: number) => {
+  // dnd-kit's pointer sensor only starts on a primary button press, which jsdom's MouseEvent doesn't mark.
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY: 20 });
+  Object.defineProperty(event, 'isPrimary', { value: true });
+  act(() => {
+    target.dispatchEvent(event);
+  });
+};
+
+const headerCenterX = (label: string) => {
+  const { left, width } = screen.getByRole('columnheader', { name: new RegExp(label) }).getBoundingClientRect();
+  return left + width / 2;
+};
+
+/** Moves in steps past dnd-kit's 8px activation distance. */
+const dragHeaderLabel = (label: string, dropX: number) => {
+  const handle = within(screen.getByRole('columnheader', { name: new RegExp(label) })).getByText(label);
+  const startX = headerCenterX(label);
+  dispatchPointer('pointerdown', handle, startX);
+  dispatchPointer('pointermove', document, startX + 20);
+  dispatchPointer('pointermove', document, dropX);
+  dispatchPointer('pointerup', document, dropX);
+};
 
 class TestResizeObserver implements ResizeObserver {
   static instances: TestResizeObserver[] = [];
@@ -183,6 +226,16 @@ describe('TracesTable', () => {
     expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
   });
 
+  test('renders no selection checkbox with hideBulkSelection, for sessions', async () => {
+    const traces = [makeSessionTrace('s1-turn-1', 's1'), makeTrace('tr-standalone')];
+    await renderWithProviders(
+      <TracesTable {...baseProps({ traces, isGroupedBySession: true, hideBulkSelection: true })} />,
+    );
+
+    expect(screen.getByText('request for tr-standalone')).toBeInTheDocument();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
   test('session cell renders a link when getSessionHref returns a target', async () => {
     const traces = [makeSessionTrace('s1', 'my-session')];
     await renderWithProviders(
@@ -280,6 +333,38 @@ describe('TracesTable', () => {
     expect(renderSessionCell).toHaveBeenCalledWith(traces);
   });
 
+  test('keeps only non-aggregate extra column session cells when sessions may be incomplete', async () => {
+    const traces = [makeSessionTrace('s1-turn-1', 's1'), makeSessionTrace('s1-turn-2', 's1')];
+    await renderWithProviders(
+      <TracesTable
+        {...baseProps({
+          traces,
+          visibleColumns: [],
+          extraColumns: [
+            {
+              id: 'assessment:relevance',
+              header: () => 'relevance',
+              cell: () => 'Yes',
+              renderSessionCell: (sessionTraces) => `${sessionTraces.length} assessed traces`,
+            },
+            {
+              id: 'experiment',
+              header: () => 'experiment',
+              cell: () => 'agent-demo',
+              renderSessionCell: () => 'agent-demo',
+              sessionCellIsAggregate: false,
+            },
+          ],
+          isGroupedBySession: true,
+          sessionsMayBeIncomplete: true,
+        })}
+      />,
+    );
+
+    expect(screen.queryByText('2 assessed traces')).not.toBeInTheDocument();
+    expect(screen.getByText('agent-demo')).toBeInTheDocument();
+  });
+
   test('selecting a session header selects all traces in that session', async () => {
     const onToggleBulkRows = jest.fn();
     const onSessionSelected = jest.fn();
@@ -330,6 +415,49 @@ describe('TracesTable', () => {
 
     expect(onSessionSelected).toHaveBeenCalledWith({ trace: traces[0], sessionId: 's1' });
     expect(onTraceSelected).not.toHaveBeenCalled();
+  });
+
+  describe('with session ids repeated across experiments', () => {
+    const traces = [
+      traceInExperiment(makeSessionTrace('exp4-turn-1', 's1'), '4'),
+      traceInExperiment(makeSessionTrace('exp7-turn-1', 's1'), '7'),
+      traceInExperiment(makeSessionTrace('exp4-turn-2', 's1'), '4'),
+    ];
+    const getSessionGroupKey = (trace: ModelTraceInfoV3, sessionId: string) => `${experimentOf(trace)}/${sessionId}`;
+
+    test('keeps one group per getSessionGroupKey key, each labelled with the plain session id', async () => {
+      const onSessionSelected = jest.fn();
+      await renderWithProviders(
+        <TracesTable
+          {...baseProps({
+            traces,
+            visibleColumns: ['start_time'],
+            isGroupedBySession: true,
+            getSessionGroupKey,
+            getSessionHref: ({ trace, sessionId }) => `/experiments/${experimentOf(trace)}/sessions/${sessionId}`,
+            onSessionSelected,
+          })}
+        />,
+      );
+
+      const sessionLinks = screen.getAllByRole('link', { name: 's1' });
+      expect(sessionLinks.map((link) => link.getAttribute('href'))).toEqual([
+        expect.stringContaining('/experiments/4/sessions/s1'),
+        expect.stringContaining('/experiments/7/sessions/s1'),
+      ]);
+      expect(screen.getAllByRole('button', { name: 'Expand session s1' })).toHaveLength(2);
+
+      await userEvent.click(screen.getByText('request for exp7-turn-1'));
+      expect(onSessionSelected).toHaveBeenCalledWith({ trace: traces[1], sessionId: 's1' });
+
+      await userEvent.click(screen.getAllByRole('button', { name: 'Expand session s1' })[0]);
+      expect(screen.getByRole('button', { name: 'Collapse session s1' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Expand session s1' })).toBeInTheDocument();
+      expect(screen.getByText('Turn 1')).toBeInTheDocument();
+      expect(screen.getByText('Turn 2')).toBeInTheDocument();
+      expect(screen.queryByText('Turn 3')).not.toBeInTheDocument();
+      expect(screen.getAllByText('request for exp7-turn-1')).toHaveLength(1);
+    });
   });
 
   test('a grouped session summary is inert when no session selection handler is provided', async () => {
@@ -551,6 +679,50 @@ describe('TracesTable', () => {
     await userEvent.click(screen.getByText('Sort ascending'));
     expect(onSort).toHaveBeenCalledWith('duration', 'asc');
     expect(onReorderColumn).not.toHaveBeenCalled();
+  });
+
+  describe('a column with enableReordering false', () => {
+    const pinnedColumn: TraceTableColumn = {
+      id: 'pinned',
+      header: 'Pinned',
+      cell: () => 'pinned value',
+      enableReordering: false,
+    };
+    const renderReorderableTable = async (onReorderColumn: TracesTableProps['onReorderColumn']) => {
+      await renderWithProviders(
+        <TracesTable
+          {...baseProps({
+            visibleColumns: ['start_time', 'duration', 'tokens'],
+            extraColumns: [pinnedColumn],
+            columnOrder: ['start_time', 'pinned', 'duration', 'tokens'],
+            onReorderColumn,
+          })}
+        />,
+      );
+      layOutHeadersInRow();
+    };
+
+    test('cannot be dragged, while the other headers still can', async () => {
+      const onReorderColumn = jest.fn();
+      await renderReorderableTable(onReorderColumn);
+
+      dragHeaderLabel('Pinned', headerCenterX('Tokens'));
+      expect(onReorderColumn).not.toHaveBeenCalled();
+
+      dragHeaderLabel('Duration', headerCenterX('Tokens'));
+      expect(onReorderColumn).toHaveBeenCalledWith('duration', 'tokens');
+    });
+
+    test('is not a drop target: a header dropped on it goes to the nearest reorderable header', async () => {
+      const onReorderColumn = jest.fn();
+      await renderReorderableTable(onReorderColumn);
+
+      // Just left of the Pinned header's center, which is nearer Time's center than Duration's.
+      dragHeaderLabel('Duration', headerCenterX('Pinned') - 10);
+
+      expect(onReorderColumn).toHaveBeenCalledWith('duration', 'start_time');
+      expect(onReorderColumn).not.toHaveBeenCalledWith(expect.anything(), 'pinned');
+    });
   });
 
   test('headers still render normally when reordering is enabled', async () => {

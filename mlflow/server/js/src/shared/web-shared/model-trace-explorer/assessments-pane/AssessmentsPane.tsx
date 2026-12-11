@@ -30,6 +30,7 @@ export const AssessmentsPane = ({
   assessmentsTitleOverride,
   disableCloseButton,
   enableRunScorer = true,
+  traceExperimentId,
 }: {
   assessments: Assessment[];
   traceId: string;
@@ -39,6 +40,7 @@ export const AssessmentsPane = ({
   assessmentsTitleOverride?: (count?: number) => JSX.Element;
   disableCloseButton?: boolean;
   enableRunScorer?: boolean;
+  traceExperimentId?: string;
 }) => {
   const reconstructAssessments = useTraceCachedActions((state) => state.reconstructAssessments);
   const cachedActions = useTraceCachedActions((state) => state.assessmentActions[traceId]);
@@ -146,7 +148,11 @@ export const AssessmentsPane = ({
       {issues.length > 0 && (
         <>
           <Spacer size="sm" shrinks={false} />
-          <AssessmentsPaneIssuesSection issues={issues} selectedIssueId={selectedIssueId} />
+          <AssessmentsPaneIssuesSection
+            issues={issues}
+            selectedIssueId={selectedIssueId}
+            traceExperimentId={traceExperimentId}
+          />
         </>
       )}
       <Spacer size="sm" shrinks={false} />

@@ -34,6 +34,36 @@ const renderSidebarAt = (path: string, features: { tracking_mcp?: boolean } = {}
     </QueryClientProvider>,
   );
 
+const renderSidebarAfterVisitingExperiment = (previousPath: string) => {
+  let navigate: NavigateFunction | undefined;
+  const NavigateCapture = () => {
+    navigate = useNavigate();
+    return null;
+  };
+  const Layout = () => (
+    <>
+      <MlflowSidebar showSidebar setShowSidebar={() => {}} />
+      <NavigateCapture />
+      <Outlet />
+    </>
+  );
+
+  renderWithDesignSystem(
+    <QueryClientProvider client={createSidebarClient()}>
+      <MemoryRouter initialEntries={[previousPath, '/experiments/123/traces']} initialIndex={1}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/experiments/:experimentId/*" element={null} />
+            <Route path="*" element={null} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  return { goBack: () => act(() => navigate?.(-1)) };
+};
+
 describe('MlflowSidebar', () => {
   test.each([{}, { tracking_mcp: false }])('hides MCP setup unless the server advertises it', (features) => {
     renderSidebarAt('/experiments', features);
@@ -74,40 +104,18 @@ describe('MlflowSidebar', () => {
     expect(screen.getByRole('link', { name: /Skills/ })).toBeInTheDocument();
   });
 
-  test('shows the top-level menu after navigating back to the experiments list', () => {
-    let navigate: NavigateFunction | undefined;
-    const NavigateCapture = () => {
-      navigate = useNavigate();
-      return null;
-    };
-    const Layout = () => (
-      <>
-        <MlflowSidebar showSidebar setShowSidebar={() => {}} />
-        <NavigateCapture />
-        <Outlet />
-      </>
-    );
+  test.each(['/experiments', '/prompts', '/mcp-registry/com.example%2Fweather', '/skills'])(
+    'shows the top-level menu after navigating back from an experiment to %s',
+    (previousPath) => {
+      const { goBack } = renderSidebarAfterVisitingExperiment(previousPath);
 
-    renderWithDesignSystem(
-      <QueryClientProvider client={createSidebarClient()}>
-        <MemoryRouter initialEntries={['/experiments', '/experiments/123/traces']} initialIndex={1}>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route path="/experiments" element={null} />
-              <Route path="/experiments/:experimentId/*" element={null} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+      expect(screen.getByText('Experiment items for 123')).toBeInTheDocument();
+      expect(screen.queryByText('Home')).not.toBeInTheDocument();
 
-    expect(screen.getByText('Experiment items for 123')).toBeInTheDocument();
-    expect(screen.queryByText('Home')).not.toBeInTheDocument();
+      goBack();
 
-    // Simulate the browser back button
-    act(() => navigate?.(-1));
-
-    expect(screen.queryByText('Experiment items for 123')).not.toBeInTheDocument();
-    expect(screen.getByText('Home')).toBeInTheDocument();
-  });
+      expect(screen.queryByText('Experiment items for 123')).not.toBeInTheDocument();
+      expect(screen.getByText('Home')).toBeInTheDocument();
+    },
+  );
 });

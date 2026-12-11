@@ -11,12 +11,12 @@ import { getParsedExpectationValue } from './AssessmentsPane.utils';
 import { ExpectationValuePreview } from './ExpectationValuePreview';
 import { SpanNameDetailViewLink } from './SpanNameDetailViewLink';
 import { getSourceIcon } from './utils';
+import { useAssessmentExperimentId } from './useAssessmentExperimentId';
 import type { ExpectationAssessment } from '../ModelTrace.types';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
 import { ASSESSMENT_SESSION_METADATA_KEY } from '../constants';
 import { isEmpty } from 'lodash';
 import { ModelTraceHeaderSessionIdTag } from '../ModelTraceHeaderSessionIdTag';
-import { useParams } from '../RoutingUtils';
 
 export const ExpectationItem = ({ expectation }: { expectation: ExpectationAssessment }) => {
   const { theme } = useDesignSystemTheme();
@@ -24,7 +24,7 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const { nodeMap, activeView } = useModelTraceExplorerViewState();
-  const { experimentId } = useParams();
+  const experimentId = useAssessmentExperimentId();
 
   const associatedSpan = expectation.span_id ? nodeMap[expectation.span_id] : null;
   // indicate if the assessment is session-level
@@ -128,13 +128,17 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
               description="Label for the session to which an assessment belongs"
             />
           </Typography.Text>
-          <ModelTraceHeaderSessionIdTag
-            experimentId={experimentId ?? ''}
-            sessionId={sessionId ?? ''}
-            traceId={expectation.trace_id}
-            handleCopy={() => {}}
-            hideLabel
-          />
+          {experimentId ? (
+            <ModelTraceHeaderSessionIdTag
+              experimentId={experimentId}
+              sessionId={sessionId ?? ''}
+              traceId={expectation.trace_id}
+              handleCopy={() => {}}
+              hideLabel
+            />
+          ) : (
+            <Typography.Text>{sessionId}</Typography.Text>
+          )}
         </div>
       )}
     </div>

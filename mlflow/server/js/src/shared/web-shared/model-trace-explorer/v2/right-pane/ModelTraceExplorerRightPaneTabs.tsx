@@ -262,7 +262,12 @@ function ModelTraceExplorerRightPaneTabsImpl({
         )}
       </Tabs.List>
       <Tabs.Content css={contentStyle} value="content">
-        <ModelTraceExplorerContentTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
+        <ModelTraceExplorerContentTab
+          activeSpan={activeSpan}
+          modelTraceInfo={modelTraceInfo}
+          searchFilter={searchFilter}
+          activeMatch={activeMatch}
+        />
       </Tabs.Content>
       <Tabs.Content css={contentStyle} value="attributes">
         <ModelTraceExplorerAttributesTab

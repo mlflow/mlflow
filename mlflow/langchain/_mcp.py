@@ -19,7 +19,6 @@ from opentelemetry.sdk.trace import ConcurrentMultiSpanProcessor, SynchronousMul
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from packaging.version import Version
 
-import mlflow
 from mlflow.entities import LiveSpan, MCPServerRef
 from mlflow.entities.mcp_server import MCPRemoteTransportType
 from mlflow.langchain.constant import FLAVOR_NAME
@@ -27,7 +26,7 @@ from mlflow.tracing.processor.otel import OtelSpanProcessor
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils.once import Once
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH
-from mlflow.tracking._tracking_service.utils import _get_store
+from mlflow.tracking._tracking_service.utils import _get_store, get_tracking_uri
 from mlflow.utils import get_installed_version, gorilla
 from mlflow.utils.autologging_utils import get_autologging_config
 from mlflow.utils.autologging_utils.safety import _store_patch, _wrap_patch, safe_patch
@@ -300,7 +299,7 @@ async def _patched_list_tools(original, self, *args, **kwargs):
     if transport is None:
         return await original(self, *args, **kwargs)
 
-    tracking_uri = mlflow.get_tracking_uri()
+    tracking_uri = get_tracking_uri()
     workspace = get_request_workspace()
     discovery = _MCPDiscovery(client)
     token = _MCP_DISCOVERY.set(discovery)

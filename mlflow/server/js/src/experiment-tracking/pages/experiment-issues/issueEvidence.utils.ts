@@ -7,7 +7,6 @@ import {
   isV3ModelTraceSpan,
   tryDeserializeAttribute,
 } from '../../../shared/web-shared/model-trace-explorer/ModelTraceExplorer.utils';
-import { createTraceV4LongIdentifier } from '../../../shared/web-shared/model-trace-explorer/traceV4Identifiers';
 import type {
   ModelTrace,
   ModelTraceEvent,
@@ -16,7 +15,7 @@ import type {
   ModelTraceSpanV3,
   ModelTraceState,
 } from '../../../shared/web-shared/model-trace-explorer';
-import { doesTraceSupportV4API } from '../../../shared/web-shared/genai-traces-table';
+import { getTraceUrlId } from '../../components/experiment-page/components/traces-v4/utils/traceUrlId';
 
 const TRACE_NAME_TAG = 'mlflow.traceName';
 const SPAN_INPUTS_ATTRIBUTE = 'mlflow.spanInputs';
@@ -213,18 +212,8 @@ const getSpanErrorText = (span: ModelTraceSpanV3 | undefined): string | undefine
   return typeof statusMessage === 'string' && statusMessage !== '' ? statusMessage : undefined;
 };
 
-/**
- * The id anything resolving this trace needs — a per-trace read, or the `selectedEvaluationId` param
- * the drawer reopens from. UC-resident traces get the long `trace:/<location>/<id>` identifier, the
- * rest their bare id.
- *
- * Deliberately un-gated on the v4 rollout flag: the flag says which API a page prefers, not what is
- * resolvable, and a bare OTEL id in the URL reopens nothing on a cold load. Gating on
- * `doesTraceSupportV4API` alone also matches `useActiveEvaluation`'s writer, so a row and a card
- * cannot give one trace two URL forms.
- */
-export const getAddressableTraceId = (info: ModelTraceInfoV3): string =>
-  doesTraceSupportV4API(info) ? createTraceV4LongIdentifier(info) : info.trace_id;
+/** See `getTraceUrlId`: every reader and writer of a trace's URL id must use the same form. */
+export const getAddressableTraceId = getTraceUrlId;
 
 /**
  * Flattens a trace's summary row into a card header, or `undefined` for a response whose info is

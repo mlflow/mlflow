@@ -19,6 +19,10 @@
     "defaultMessage": "Registered At",
     "description": "Label name for registered timestamp metadata in model version page"
   },
+  "+2AvMD": {
+    "defaultMessage": "{mcpServersLabel} in trace metadata",
+    "description": "Accessible label for the MCP servers used by a trace in the trace explorer metadata"
+  },
   "+33ShX": {
     "defaultMessage": "Cancel",
     "description": "Button label for cancelling the creation of an assessment"
@@ -1179,6 +1183,10 @@
     "defaultMessage": "Currently sorted by",
     "description": "Label for the custom column group in the logged model column selector"
   },
+  "1xi0X1": {
+    "defaultMessage": "MCP server: {name}, version unknown, tool {tool}",
+    "description": "Tooltip for the MCP server and tool a span is linked to, in the trace explorer span header, when the trace does not record which version of the server ran"
+  },
   "1xiLzr": {
     "defaultMessage": "Experiment settings",
     "description": "Link to the experiment settings page"
@@ -1575,6 +1583,10 @@
     "defaultMessage": "No value",
     "description": "Eval-runs chart tooltip: shown when a run has no value for an assessment"
   },
+  "31eO07": {
+    "defaultMessage": "Select version {version}",
+    "description": "Aria label for the checkbox of a row of the MCP server versions table in traces mode"
+  },
   "3253th": {
     "defaultMessage": "Trace archival retention update failed",
     "description": "Partial save status message when experiment trace archival retention update fails"
@@ -1962,6 +1974,10 @@
   "4Jyn2b": {
     "defaultMessage": "Add/Edit alias for model version {version}",
     "description": "Model registry > model version alias editor > Title of the update alias modal"
+  },
+  "4KWFby": {
+    "defaultMessage": "No version selected",
+    "description": "Title of the empty state of the traces mode of the MCP server details page, shown when the All traces toggle is off and no version is ticked"
   },
   "4KbMMR": {
     "defaultMessage": "Traces",
@@ -8591,6 +8607,10 @@
     "defaultMessage": "Create",
     "description": "MCP registry create access endpoint modal create button"
   },
+  "Ox0ns9": {
+    "defaultMessage": "Couldn't load the versions",
+    "description": "Title of the error state shown in place of the traces in the traces mode of the MCP server details page, when the versions in the URL can't be checked because the versions list failed to load"
+  },
   "OxQK9l": {
     "defaultMessage": "Key name is required",
     "description": "Error message when key name is empty"
@@ -9247,6 +9267,10 @@
     "defaultMessage": "Next unreviewed",
     "description": "Review focused view: jump to the next pending trace"
   },
+  "R+FOsb": {
+    "defaultMessage": "MCP server: {name}, version unknown",
+    "description": "Tooltip for the MCP server a span is linked to, in the trace explorer span header, when the trace does not record which version of the server ran"
+  },
   "R/4/8G": {
     "defaultMessage": "Metric",
     "description": "Label for the metric column in the logged model details metrics table"
@@ -9798,6 +9822,10 @@
   "Smixdu": {
     "defaultMessage": "Day",
     "description": "Time unit: day"
+  },
+  "Sn0h+x": {
+    "defaultMessage": "No traces linked to this MCP server were found in the experiments you can access.",
+    "description": "Description of the empty state of the traces view of an MCP server, shown when no trace is linked to the server"
   },
   "SnPghu": {
     "defaultMessage": "Delete sessions",
@@ -10771,6 +10799,10 @@
     "defaultMessage": "Edit tags",
     "description": "Label for the edit tags button in the experiment list table"
   },
+  "Vk+vMJ": {
+    "defaultMessage": "MCP server: {name}, version {version}",
+    "description": "Tooltip for the MCP server a span is linked to, in the trace explorer span header"
+  },
   "VkK38/": {
     "defaultMessage": "Equivalence",
     "description": "LLM template option"
@@ -10786,6 +10818,10 @@
   "Vkycv2": {
     "defaultMessage": "Refresh trace",
     "description": "Action to refresh trace details"
+  },
+  "VlJheR": {
+    "defaultMessage": "Select one or more versions, or All traces, to view traces.",
+    "description": "Description of the empty state of the traces mode of the MCP server details page, shown when the All traces toggle is off and no version is ticked"
   },
   "Vm9CvZ": {
     "defaultMessage": "Description",
@@ -11406,6 +11442,10 @@
   "XYUKDW": {
     "defaultMessage": "Comparison isn't available for regression-test runs",
     "description": "Tooltip for the compare button when a regression-test run is selected"
+  },
+  "XYcoqP": {
+    "defaultMessage": "All traces",
+    "description": "Toggle in the header of the MCP server versions table in traces mode. Pressed, it shows every trace linked to the server and every version is ticked; unpressed, only the traces of the ticked versions are shown"
   },
   "XZlIAj": {
     "defaultMessage": "Remove fallback model",
@@ -12391,6 +12431,10 @@
     "defaultMessage": "Up to {max} options.",
     "description": "Categorical options hint"
   },
+  "ap6U0E": {
+    "defaultMessage": "MCP server: {name}, version {version}, tool {tool}",
+    "description": "Tooltip for the MCP server and tool a span is linked to, in the trace explorer span header"
+  },
   "aqMseN": {
     "defaultMessage": "Manage prompt updates and collaborate across teams.",
     "description": "Home page quick action description for registering prompts"
@@ -12822,6 +12866,10 @@
   "cBSSLp": {
     "defaultMessage": "String",
     "description": "String select menu option for assessment data type"
+  },
+  "cBZ2KP": {
+    "defaultMessage": "Traces",
+    "description": "MCP server detail traces tab"
   },
   "cBlZb0": {
     "defaultMessage": "Status",
@@ -14103,6 +14151,10 @@
     "defaultMessage": "Context sufficiency assessment is missing. This is likely because your agent is not returning retrieved_context.",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
   },
+  "g0wyI3": {
+    "defaultMessage": "Retry",
+    "description": "Button of the error state of the traces mode of the MCP server details page that loads the versions list again"
+  },
   "g17Es2": {
     "defaultMessage": "Name",
     "description": "Column title for model name in the registered model page"
@@ -14450,6 +14502,10 @@
   "grhPkj": {
     "defaultMessage": "New dataset record",
     "description": "Aria label for the dataset record create side panel"
+  },
+  "gs9B3F": {
+    "defaultMessage": "Experiment",
+    "description": "Header of the column of a traces table listing traces from many experiments, showing the experiment each trace was logged to"
   },
   "gsF5IQ": {
     "defaultMessage": "{agentName} uses its own credentials, so no API key is required. The provider and model are pre-configured.",
@@ -15014,6 +15070,10 @@
   "iRNZkJ": {
     "defaultMessage": "Failed to delete assessment. Error: {error}",
     "description": "Error message when deleting an assessment fails."
+  },
+  "iRVV/z": {
+    "defaultMessage": "{count, plural, one {# linked MCP server} other {# linked MCP servers}}",
+    "description": "Number of distinct MCP servers linked to the spans of a trace, shown in the trace explorer header"
   },
   "iRs4JD": {
     "defaultMessage": "No cost data available",
@@ -15886,6 +15946,10 @@
   "l/+0SR": {
     "defaultMessage": "Last modified",
     "description": "Header for the last modified column in the experiments table"
+  },
+  "l/sehP": {
+    "defaultMessage": "Linked MCP servers",
+    "description": "Title for the popover listing the MCP servers linked to the spans of a trace in the trace explorer"
   },
   "l119W9": {
     "defaultMessage": "No matching questions",
@@ -17435,6 +17499,10 @@
     "defaultMessage": "Are you sure you want to delete this assessment?",
     "description": "Delete assessments modal confirmation text"
   },
+  "pv0icr": {
+    "defaultMessage": "{name} · {version}",
+    "description": "MCP server name and its version, in the trace explorer span header"
+  },
   "pvjUFP": {
     "defaultMessage": "e.g., gpt-5.2, claude-4.5-opus",
     "description": "Placeholder for model name input"
@@ -17747,6 +17815,10 @@
     "defaultMessage": "Conversation completeness",
     "description": "LLM template option"
   },
+  "qst3Yq": {
+    "defaultMessage": "Open experiment {name}",
+    "description": "Accessible name of the link in the Experiment column of a traces table listing traces from many experiments, which opens the Traces page of the experiment a trace was logged to"
+  },
   "quxZB8": {
     "defaultMessage": "Create version",
     "description": "Button for creating a new genai model version"
@@ -18034,6 +18106,10 @@
   "rgSaFx": {
     "defaultMessage": "Span type",
     "description": "Section label for span type filters in the trace explorer."
+  },
+  "rhEVur": {
+    "defaultMessage": "No traces linked to the selected versions were found in the experiments you can access.",
+    "description": "Description of the empty state of the traces view of an MCP server, shown when no trace is linked to any of the selected versions"
   },
   "rj4nd8": {
     "defaultMessage": "Sampling controls. Adjust how creative or deterministic the model's responses are. Leave a field blank to use the provider's default. Some parameters may not be supported by the provider you are using.",
@@ -18947,6 +19023,10 @@
     "defaultMessage": "Latest",
     "description": "Column title for the column displaying the latest metric values for a metric"
   },
+  "unIalM": {
+    "defaultMessage": "{server} · {tool}",
+    "description": "MCP server and the tool called on it, in the trace explorer span header"
+  },
   "uoJWOm": {
     "defaultMessage": "Overall",
     "description": "Evaluation results > known type of evaluation result assessment > overall assessment."
@@ -18966,6 +19046,10 @@
   "uqr+Me": {
     "defaultMessage": "A category name cannot contain {braces}.",
     "description": "Issue detection settings modal > Error shown when the typed custom category contains doubled braces"
+  },
+  "uqyuxY": {
+    "defaultMessage": "No traces found",
+    "description": "Title of the empty state of the traces view of an MCP server, shown when no trace is linked to it"
   },
   "urvfNd": {
     "defaultMessage": "Cancel",
@@ -20506,6 +20590,10 @@
   "zZCBR9": {
     "defaultMessage": "Metrics",
     "description": "Header for metric columns in the evaluation runs table column configuration"
+  },
+  "zb3RyL": {
+    "defaultMessage": "{count, plural, one {and # more MCP server} other {and # more MCP servers}}",
+    "description": "Last line of the popover listing the MCP servers linked to the spans of a trace in the trace explorer, counting the servers left out of the list"
   },
   "zc/Ask": {
     "defaultMessage": "Dataset",

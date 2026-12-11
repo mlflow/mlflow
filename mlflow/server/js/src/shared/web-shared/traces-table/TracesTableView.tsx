@@ -70,6 +70,7 @@ export interface TracesTableViewProps {
   /** Toggle-select every trace in a session header row; omit to disable session-level selection. */
   onToggleBulkRows?: (traces: ModelTraceInfoV3[]) => void;
   onToggleBulkAll: () => void;
+  hideBulkSelection?: boolean;
   sort: TraceSortColumnId;
   dir: SortDirection;
   onSort: (column: TraceColumnId, direction: SortDirection) => void;
@@ -87,6 +88,8 @@ export interface TracesTableViewProps {
   columnHeaderActions?: Readonly<Partial<Record<string, TraceColumnHeaderAction>>>;
   /** Groups traces with a session id into collapsible session rows — forwarded to the table. */
   isGroupedBySession?: boolean;
+  /** Defaults to the session id — forwarded to the table. */
+  getSessionGroupKey?: (trace: ModelTraceInfoV3, sessionId: string) => string;
   /** Blanks session-level column aggregates when the page may not hold every trace of a session — forwarded to the table. */
   sessionsMayBeIncomplete?: boolean;
   /** Maximum lines shown by input and output previews before truncation. Defaults to one line. */
@@ -244,6 +247,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       onToggleBulkRow={props.onToggleBulkRow}
       onToggleBulkRows={props.onToggleBulkRows}
       onToggleBulkAll={props.onToggleBulkAll}
+      hideBulkSelection={props.hideBulkSelection}
       sort={props.sort}
       dir={props.dir}
       onSort={props.onSort}
@@ -258,6 +262,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       onHideColumn={props.onHideColumn}
       columnHeaderActions={props.columnHeaderActions}
       isGroupedBySession={props.isGroupedBySession}
+      getSessionGroupKey={props.getSessionGroupKey}
       sessionsMayBeIncomplete={props.sessionsMayBeIncomplete}
       previewLineClamp={props.previewLineClamp}
       headerBottomOverlay={props.headerBottomOverlay}

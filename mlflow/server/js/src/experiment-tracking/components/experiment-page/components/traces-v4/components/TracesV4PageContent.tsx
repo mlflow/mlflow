@@ -18,12 +18,8 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import { useIntl, FormattedMessage } from 'react-intl';
-import {
-  createTraceV4LongIdentifier,
-  SESSION_ID_METADATA_KEY,
-  type ModelTraceInfoV3,
-} from '@databricks/web-shared/model-trace-explorer';
-import { doesTraceSupportV4API, MLFLOW_SOURCE_RUN_KEY, RunName } from '@databricks/web-shared/genai-traces-table';
+import { SESSION_ID_METADATA_KEY, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
+import { MLFLOW_SOURCE_RUN_KEY, RunName } from '@databricks/web-shared/genai-traces-table';
 import {
   EMPTY_FILTER_MODEL,
   TRACE_COLUMN_IDS,
@@ -33,7 +29,6 @@ import {
   type TraceColumnId,
   type TraceHrefGetter,
   type TracesTableViewProps,
-  type TracesTableViewState,
 } from '@databricks/web-shared/traces-table';
 import { useDeleteTracesMutation } from '@mlflow/mlflow/src/experiment-tracking/components/evaluations/hooks/useDeleteTraces';
 import {
@@ -45,7 +40,12 @@ import { useExperimentPageLayoutContainer } from '@mlflow/mlflow/src/experiment-
 import { AssistantAwareActionBar } from '@mlflow/mlflow/src/common/components/AssistantAwareActionBar';
 import Routes from '@mlflow/mlflow/src/experiment-tracking/routes';
 import { useNavigate, useLocationSelector, type To } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
-import { SPAN_ID_PARAM, useTracesV4SearchParams, selectTracesV4PageLocation } from '../hooks/useTracesV4SearchParams';
+import {
+  SPAN_ID_PARAM,
+  useTracesV4SearchParams,
+  useTracesV4SelectSpan,
+  selectTracesV4PageLocation,
+} from '../hooks/useTracesV4SearchParams';
 import { shouldEnableIssueDetection, shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 import {
   SELECTED_TRACE_ID_QUERY_PARAM,
@@ -56,6 +56,9 @@ import {
 import { useSlashFocusSearch } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { isAssessmentColumnId } from '../utils/assessmentColumns';
 import { isCustomTraceColumnId } from '../utils/customColumns';
+import { PREVIEW_LINE_CLAMP_BY_DENSITY } from '../utils/constants';
+import { getTracesV4ViewState } from '../utils/tracesV4ViewState';
+import { getTraceUrlId } from '../utils/traceUrlId';
 import { useTracesV4Controller } from '../hooks/useTracesV4Controller';
 import { useTracesV4Density } from '../hooks/useTracesV4Density';
 import { useTracesV4Notifications } from '../hooks/useTracesV4Notifications';
@@ -89,12 +92,6 @@ const SESSION_LINK_DROPPED_PARAMS = [
   TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
   TRACE_DRAWER_SESSION_ID_QUERY_PARAM,
 ];
-
-const PREVIEW_LINE_CLAMP_BY_DENSITY = {
-  small: 1,
-  standard: 2,
-  tall: 6,
-} as const;
 
 // Narrows a column id to a standard `TraceColumnId` (assessment columns are namespaced separately).
 const isStandardColumnId = (id: string): id is TraceColumnId => (TRACE_COLUMN_IDS as readonly string[]).includes(id);
@@ -500,18 +497,14 @@ const TracesV4PageContentBody = ({
   // UC-backed V4 traces must be opened with a V4 long identifier (`trace:/<catalog.schema>/<id>`);
   // the bare hex id would fall through to the legacy GetTraceInfo path and be rejected as "Invalid
   // request id". Mirrors v1's `useActiveEvaluation` selection logic.
-  const handleTraceSelected = useCallback(
-    (trace: ModelTraceInfoV3) =>
-      url.setTraceId(doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id),
-    [url],
-  );
+  const handleTraceSelected = useCallback((trace: ModelTraceInfoV3) => url.setTraceId(getTraceUrlId(trace)), [url]);
   const closeDrawer = useCallback(() => url.setTraceId(undefined), [url]);
 
   // Open a trace by adding `traceId` to the *current* location rather than resetting to a bare Traces
   // route, so active filters/sort in the URL survive an open (and a Cmd/Ctrl+click into a new tab).
   const getTraceHref = useCallback<TraceHrefGetter>(
     (trace) => {
-      const traceId = doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id;
+      const traceId = getTraceUrlId(trace);
       const searchParams = new URLSearchParams(search);
       searchParams.set('traceId', traceId);
       return `${pathname}?${searchParams.toString()}${hash}`;
@@ -555,10 +548,7 @@ const TracesV4PageContentBody = ({
   const handleSessionSelected = useCallback<SessionSelectionHandler>(
     (session) => {
       if (sessionDrawerEnabled) {
-        openSession(
-          session.sessionId,
-          doesTraceSupportV4API(session.trace) ? createTraceV4LongIdentifier(session.trace) : session.trace.trace_id,
-        );
+        openSession(session.sessionId, getTraceUrlId(session.trace));
         return;
       }
       const href = getSessionHref(session);
@@ -578,10 +568,7 @@ const TracesV4PageContentBody = ({
     for (const trace of page.traces) {
       const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
       if (sessionId && !firstTraceBySession.has(sessionId)) {
-        firstTraceBySession.set(
-          sessionId,
-          doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
-        );
+        firstTraceBySession.set(sessionId, getTraceUrlId(trace));
       }
     }
     return Array.from(firstTraceBySession, ([sessionId, traceId]) => ({ sessionId, traceId }));
@@ -638,12 +625,6 @@ const TracesV4PageContentBody = ({
     clearAllFilters();
   }, [searchInput, clearAllFilters]);
 
-  const hasRows = page.traces.length > 0;
-  const showErrorAlert = Boolean(page.error) && hasRows; // refetch failed but prior rows remain
-  // A fetch in flight (first load OR a reload — keepPreviousData keeps isLoading false on reload)
-  // renders the skeleton, so error/empty branches wait until the fetch settles.
-  const showFirstLoadError = Boolean(page.error) && !hasRows && !controller.isResultsPending;
-
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
 
   // AI issue detection: the shared modal (reused from v3) seeds itself with the current bulk
@@ -652,19 +633,7 @@ const TracesV4PageContentBody = ({
   const [isIssueDetectionOpen, setIsIssueDetectionOpen] = useState(false);
 
   const [searchParams, setSearchParams] = useTracesV4SearchParams();
-  const onSelectSpan = useCallback(
-    (spanId?: string) => {
-      setSearchParams(
-        (params) => {
-          if (spanId) params.set(SPAN_ID_PARAM, spanId);
-          else params.delete(SPAN_ID_PARAM);
-          return params;
-        },
-        { replace: true },
-      );
-    },
-    [setSearchParams],
-  );
+  const onSelectSpan = useTracesV4SelectSpan();
   // The overview and run pages deep-link here with `?detectIssues=true` to auto-open the modal.
   // Wait for the first page so the modal seeds from real traces, then strip the param via `replace`
   // so a refresh doesn't reopen it.
@@ -719,10 +688,9 @@ const TracesV4PageContentBody = ({
     density,
     onDensityChange: setDensity,
     selectionCount: bulk.selected.size,
-    onBulkDelete: openDelete,
+    bulkActions: { actions, onDelete: openDelete },
     isRefreshing: controller.isResultsPending && !page.isLoading,
     experimentId,
-    actions,
     selectedTraceInfos,
     onDetectIssues: () => setIsIssueDetectionOpen(true),
     inProgressIssueDetection: issueDetectionInProgress,
@@ -732,18 +700,16 @@ const TracesV4PageContentBody = ({
     showSessionViewSwitch: isNewEvalRunsUi,
   });
 
-  // Map the controller's flags to a single shared `viewState`. Order mirrors the prior
-  // `renderTableRegion()` precedence: first-load error, then end-of-results, then the two empty
-  // states, else the table. The no-warehouse case is handled via `customEmptyState` below.
-  const viewState: TracesTableViewState = showFirstLoadError
-    ? 'error'
-    : flags.isEmptyPageBeyondFirst
-      ? 'no-more-results'
-      : flags.hasNoTracesInRange
-        ? 'empty'
-        : flags.hasNoSearchResults
-          ? 'no-results'
-          : 'ready';
+  // Map the controller's flags to a single shared `viewState`. The no-warehouse case is handled via
+  // `customEmptyState` below.
+  const { viewState, showErrorAlert } = getTracesV4ViewState({
+    error: page.error,
+    hasRows: page.traces.length > 0,
+    isResultsPending: controller.isResultsPending,
+    isEmptyPageBeyondFirst: flags.isEmptyPageBeyondFirst,
+    hasNoTraces: flags.hasNoTracesInRange,
+    hasNoSearchResults: flags.hasNoSearchResults,
+  });
 
   const tableViewProps: TracesTableViewProps = {
     viewState,
