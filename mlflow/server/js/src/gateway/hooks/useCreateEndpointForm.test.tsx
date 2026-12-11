@@ -100,4 +100,68 @@ describe('useCreateEndpointForm', () => {
     act(() => result.current.form.setValue('name', 'corrected'));
     expect(result.current.complete).toBe(true);
   });
+
+  test('validates required configuration reactively for credential-free modes', () => {
+    jest.mocked(useProviderConfigQuery).mockReturnValue({
+      data: {
+        default_mode: 'default_chain',
+        auth_modes: [
+          {
+            mode: 'default_chain',
+            display_name: 'Application Default Credentials',
+            secret_fields: [],
+            config_fields: [{ name: 'vertex_project', type: 'string', required: true }],
+          },
+        ],
+      },
+    } as any);
+    const { result } = renderHook(() => {
+      const state = useCreateEndpointForm({
+        defaultProvider: 'vertex_ai',
+        defaultModel: 'test-model',
+        defaultSecretName: 'ambient',
+      });
+      return { ...state, complete: useCreateEndpointFormComplete(state.form.control) };
+    });
+    act(() => result.current.form.setValue('newSecret.authMode', 'default_chain'));
+    expect(result.current.complete).toBe(false);
+    act(() => result.current.form.setValue('newSecret.configFields.vertex_project', 'test-project'));
+    expect(result.current.complete).toBe(true);
+    act(() => result.current.form.setValue('newSecret.configFields.vertex_project', '   '));
+    expect(result.current.complete).toBe(false);
+  });
+
+  test('requires all secret fields in a mode with multiple credentials', () => {
+    jest.mocked(useProviderConfigQuery).mockReturnValue({
+      data: {
+        default_mode: 'access_keys',
+        auth_modes: [
+          {
+            mode: 'access_keys',
+            display_name: 'Access Keys',
+            secret_fields: [
+              { name: 'aws_access_key_id', type: 'string', required: true },
+              { name: 'aws_secret_access_key', type: 'string', required: true },
+            ],
+            config_fields: [],
+          },
+        ],
+      },
+    } as any);
+    const { result } = renderHook(() => {
+      const state = useCreateEndpointForm({
+        defaultProvider: 'bedrock',
+        defaultModel: 'test-model',
+        defaultSecretName: 'keys',
+      });
+      return { ...state, complete: useCreateEndpointFormComplete(state.form.control) };
+    });
+    act(() => {
+      result.current.form.setValue('newSecret.authMode', 'access_keys');
+      result.current.form.setValue('newSecret.secretFields', { aws_access_key_id: 'synthetic' });
+    });
+    expect(result.current.complete).toBe(false);
+    act(() => result.current.form.setValue('newSecret.secretFields.aws_secret_access_key', 'synthetic'));
+    expect(result.current.complete).toBe(true);
+  });
 });
