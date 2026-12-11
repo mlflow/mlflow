@@ -52,8 +52,12 @@ class RedundantLazyImport(Rule):
                 return
             if isinstance(node, ast.Lambda):
                 return
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
                 out.add(node.id)
+            elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+                out.add(node.name)
+            elif isinstance(node, ast.MatchMapping) and node.rest:
+                out.add(node.rest)
             elif isinstance(node, ast.ExceptHandler) and node.name:
                 out.add(node.name)
             elif isinstance(node, ast.Import):

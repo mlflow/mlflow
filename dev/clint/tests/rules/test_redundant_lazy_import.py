@@ -81,3 +81,24 @@ def f(flag):
     config = Config(select={RedundantLazyImport.name})
     results = lint_file(Path("mlflow/foo.py"), code, config, index)
     assert results == []
+
+
+def test_redundant_lazy_import_ignores_del_and_match_capture(index: SymbolIndex) -> None:
+    code = """
+import numpy as np
+
+def f():
+    import numpy as np
+    x = np.zeros(1)
+    del np
+    return x
+
+def g(v):
+    import numpy as np
+    match v:
+        case [np]:
+            return np
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert results == []

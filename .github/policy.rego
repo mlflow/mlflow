@@ -668,7 +668,7 @@ deny_redundant_shell_env_self_assignment contains msg if {
 deny_failure_without_cancelled contains msg if {
 	some job_id, job in input.jobs
 	is_string(job["if"])
-	contains(job["if"], "failure()")
+	regex.match(`(?:^|[^!\w])\s*failure\(\)`, job["if"])
 	not contains(job["if"], "cancelled()")
 	not contains(job["if"], "always()")
 	some needed in job_needs_list(job)
