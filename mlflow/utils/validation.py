@@ -1805,7 +1805,7 @@ def _validate_webhook_events(events: list[WebhookEvent]) -> None:
 
 def _resolve_experiment_ids_and_locations(
     experiment_ids: list[str] | None, locations: list[str] | None
-) -> list[str]:
+) -> list[str] | None:
     if experiment_ids:
         if locations:
             raise MlflowException.invalid_parameter_value(
@@ -1813,6 +1813,9 @@ def _resolve_experiment_ids_and_locations(
             )
         else:
             locations = experiment_ids
+    elif experiment_ids is not None and locations is None:
+        # An empty `experiment_ids` names no experiment; `None` would search without restriction.
+        locations = []
     if not locations:
         return locations
 

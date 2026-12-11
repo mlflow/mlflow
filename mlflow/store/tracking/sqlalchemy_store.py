@@ -4587,7 +4587,9 @@ class SqlAlchemyStore(
                 a ``search_traces`` call.
             model_id: If specified, search traces associated with the given model ID.
             locations: A list of locations to search over. To search over experiments, provide
-                a list of experiment IDs.
+                a list of experiment IDs. An empty list matches nothing. If neither this nor
+                ``experiment_ids`` is specified, the search covers every active experiment in
+                the active workspace; naming a deleted experiment still returns its traces.
 
         Returns:
             A tuple of a list of :py:class:`TraceInfo <mlflow.entities.TraceInfo>` objects that
@@ -4602,7 +4604,12 @@ class SqlAlchemyStore(
                 locations = [int(e) for e in locations]
                 location_filter = SqlTraceInfo.experiment_id.in_(locations)
             else:
-                location_filter = None
+                location_filter = SqlTraceInfo.experiment_id.in_(
+                    select(SqlExperiment.experiment_id).where(
+                        SqlExperiment.lifecycle_stage == LifecycleStage.ACTIVE,
+                        *self._experiment_where_clauses(),
+                    )
+                )
 
             cases_orderby, parsed_orderby, sorting_joins = _get_orderby_clauses_for_search_traces(
                 order_by or [], session
@@ -4611,9 +4618,7 @@ class SqlAlchemyStore(
             if cases_orderby:
                 stmt = stmt.add_columns(*cases_orderby)
 
-            scoped_trace_query = self._trace_query(session)
-            if locations is not None:
-                scoped_trace_query = scoped_trace_query.filter(location_filter)
+            scoped_trace_query = self._trace_query(session).filter(location_filter)
             (
                 attribute_filters,
                 non_attribute_filters,
@@ -4640,8 +4645,7 @@ class SqlAlchemyStore(
                 stmt = stmt.outerjoin(j)
 
             offset = SearchTraceUtils.parse_start_offset_from_page_token(page_token)
-            if location_filter is not None:
-                stmt = stmt.filter(location_filter)
+            stmt = stmt.filter(location_filter)
 
             # One row past the page, so the token is issued only when something actually follows
             # it. Reading exactly `max_results` cannot tell a full page with more behind it from
@@ -11342,6 +11346,18 @@ def _get_session_scoped_trace_ids(scoped_trace_query: Query, assessment_filters)
     )
 
 
+def _get_experiment_id_filter(clause, dialect):
+    # `experiment_id` is an INTEGER column, but filter values are parsed as strings.
+    value = (
+        tuple(_parse_experiment_id(v) for v in clause.value)
+        if isinstance(clause.value, tuple)
+        else _parse_experiment_id(clause.value)
+    )
+    return SearchTraceUtils.get_sql_comparison_func(clause.comparator.upper(), dialect)(
+        SqlTraceInfo.experiment_id, value
+    )
+
+
 def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scoped_trace_query):
     """
     Creates trace attribute filters and subqueries that will be inner-joined
@@ -11363,7 +11379,17 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
     span_start_time_lower_bound_ms = None
     mcp_server_filters = []
 
-    for clause in _parse_trace_filter(filter_string):
+    clauses = _parse_trace_filter(filter_string)
+    # Session-scoped assessments are looked up in `scoped_trace_query`, so the experiments the
+    # filter names narrow that lookup too.
+    scoped_trace_query = scoped_trace_query.filter(*[
+        _get_experiment_id_filter(clause, dialect)
+        for clause in clauses
+        if clause.key == "experiment_id"
+        and SearchTraceUtils.is_attribute(clause.key_type, clause.key, clause.comparator.upper())
+    ])
+
+    for clause in clauses:
         key_type = clause.key_type
         key_name = clause.key
         value = clause.value
@@ -11377,11 +11403,16 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
             )
             if key_name == "version" and dialect == MSSQL:
                 # BIN2 preserves Unicode identity; DATALENGTH also distinguishes trailing spaces.
-                version = sqlalchemy.literal(value, type_=column.type)
-                mcp_server_filters.extend([
-                    column.collate("Latin1_General_100_BIN2") == version,
-                    func.datalength(column) == func.datalength(version),
-                ])
+                exact_matches = []
+                for version in value if comparator == "IN" else [value]:
+                    literal = sqlalchemy.literal(version, type_=column.type)
+                    exact_matches.append(
+                        and_(
+                            column.collate("Latin1_General_100_BIN2") == literal,
+                            func.datalength(column) == func.datalength(literal),
+                        )
+                    )
+                mcp_server_filters.append(or_(*exact_matches))
             else:
                 mcp_server_filters.append(
                     SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(column, value)
@@ -11415,6 +11446,9 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                     if span_start_time_lower_bound_ms is None
                     else max(span_start_time_lower_bound_ms, value)
                 )
+            if key_name == "experiment_id":
+                attribute_filters.append(_get_experiment_id_filter(clause, dialect))
+                continue
             if key_name in ("end_time_ms", "end_time"):
                 # end_time = timestamp_ms + execution_time_ms
                 attribute = SqlTraceInfo.timestamp_ms + func.coalesce(

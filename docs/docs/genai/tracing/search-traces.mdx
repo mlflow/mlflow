@@ -68,9 +68,10 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 | **Trace Status**                                   | `trace.status`                                                       | `=`, `!=`                                                     | trace.status = "OK"                         |
 | **Trace Timestamps**                               | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                               | trace.end_time_ms > 1762408895531           |
 | **Trace IDs**                                      | `trace.run_id`                                                       | `=`                                                           | trace.run_id = "run_id"                     |
+| **Experiment ID** (OSS only)                       | `trace.experiment_id`                                                | `=`, `!=`, `IN`, `NOT IN`                                     | trace.experiment_id IN ("1", "2")           |
 | **String Fields**                                  | `trace.client_request_id`, `trace.name`                              | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                           | trace.name LIKE "%Generate%"                |
 | **Linked Prompts**                                 | `prompt`                                                             | `=` (format: `"name/version"`)                                | prompt = "qa-system-prompt/4"               |
-| **Linked MCP Servers** (OSS SQLAlchemy store only) | `mcp_server`, `mcp_server.version`                                   | `=`                                                           | mcp_server = "com.example/weather"          |
+| **Linked MCP Servers** (OSS SQLAlchemy store only) | `mcp_server`, `mcp_server.version`                                   | `=`, `IN` (`mcp_server.version` only)                         | mcp_server = "com.example/weather"          |
 | **Span Name/Type**                                 | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                           | span.type RLIKE "^LLM"                      |
 | **Tags**                                           | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | tag.key = "value"                           |
 | **Metadata**                                       | `metadata.<key>`                                                     | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | metadata.\`mlflow.trace.user\` = "user_123" |
@@ -240,11 +241,18 @@ mlflow.search_traces(filter_string="mcp_server = 'com.example/weather'")
 mlflow.search_traces(
     filter_string="mcp_server = 'com.example/weather' AND mcp_server.version = '1.0.0'"
 )
+
+# Find traces linked to any of several server versions
+mlflow.search_traces(
+    filter_string=(
+        "mcp_server = 'com.example/weather' AND mcp_server.version IN ('1.0.0', '2.0.0')"
+    )
+)
 ```
 
 :::note
 When combined, server name and version filters must match the same link. Links without
-a recorded version match name-only searches but not specific-version searches.
+a recorded version match name-only searches but not specific-version or version-list searches.
 A version-only filter matches that version across all server names. MCP server filters
 continue to work after trace archival.
 :::

@@ -9315,6 +9315,41 @@ def test_search_traces_v3_sees_mixed_alias_locations(workspace_permission_setup)
     assert _run_search_traces_v3([_camel_location("exp-1")]) is True
 
 
+@pytest.mark.parametrize(
+    ("grants", "scoped_filter"),
+    [
+        (
+            [("2", READ), ("1", READ), ("3", DENY), ("exp-1", READ)],
+            "trace.experiment_id IN ('1', '2')",
+        ),
+        ([("exp-1", READ)], "trace.experiment_id = '0' AND trace.experiment_id != '0'"),
+        ([("*", READ), ("exp-1", DENY), ("3", DENY)], "trace.experiment_id NOT IN ('3')"),
+        ([("*", READ), ("exp-1", DENY)], None),
+    ],
+)
+def test_workspace_trace_search_scope_skips_grants_that_name_no_built_in_experiment(
+    workspace_permission_setup, monkeypatch, grants, scoped_filter
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(
+        store,
+        username,
+        "team-a",
+        [("experiment", pattern, permission.name) for pattern, permission in grants],
+    )
+    monkeypatch.setattr(auth_module, "_auth_initialized", True)
+
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/traces/search", method="POST", json={}
+    ):
+        assert auth_module.validate_can_search_traces_v3() is True
+        auth_module._scope_trace_search_query()
+        assert handlers._get_scoped_trace_filter() == scoped_filter
+        assert request.get_json() == ({} if scoped_filter is None else {"filter": scoped_filter})
+
+
 def test_start_trace_v3_accepts_camel_case_locations(workspace_permission_setup):
     # A structural match on raw JSON refused the lowerCamelCase spelling the handler accepts.
     store = workspace_permission_setup["store"]

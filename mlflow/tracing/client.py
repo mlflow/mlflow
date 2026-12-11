@@ -363,7 +363,7 @@ class TracingClient:
 
         if run_id:
             run = self.store.get_run(run_id)
-            if run.info.experiment_id not in locations:
+            if locations is not None and run.info.experiment_id not in locations:
                 raise MlflowException(
                     f"Run {run_id} belongs to experiment {run.info.experiment_id}, which is not "
                     f"in the list of locations provided: {locations}. Please include "

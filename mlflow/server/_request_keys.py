@@ -10,6 +10,8 @@ SCOPED_EXPERIMENT_IDS = "mlflow_scoped_experiment_ids"
 SCOPED_EXPERIMENT_FILTER = "mlflow_scoped_experiment_filter"
 # Flask g key: effective registered model filter retained for scoped-query error reporting.
 SCOPED_REGISTERED_MODEL_FILTER = "mlflow_scoped_registered_model_filter"
+# Flask g key: effective trace filter retained for scoped-query error reporting.
+SCOPED_TRACE_FILTER = "mlflow_scoped_trace_filter"
 
 # Starlette request.state keys (FastAPI request scope)
 SCOPED_MCP_SERVER_FILTER = "mlflow_scoped_mcp_server_filter"

@@ -5128,7 +5128,10 @@ class SearchTracesV3(_message.Message):
     """Token indicating the page of traces to fetch."""
     @_builtins.property
     def locations(self) -> _containers.RepeatedCompositeFieldContainer[Global___TraceLocation]:
-        """A list of MLflow experiments to search over."""
+        """A list of MLflow experiments to search over. If omitted, the search covers every active
+        experiment in the active workspace that the caller can read, which only database-backed
+        tracking stores support. An empty list matches nothing.
+        """
 
     @_builtins.property
     def order_by(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:

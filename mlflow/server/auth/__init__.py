@@ -288,6 +288,7 @@ from mlflow.server._request_keys import (
     SCOPED_MCP_SERVER_FILTER,
     SCOPED_REGISTERED_MODEL_FILTER,
     SCOPED_SCORER_LIST,
+    SCOPED_TRACE_FILTER,
     SCORER_LIST_SCOPE_REQUIRED,
 )
 from mlflow.server.asgi_utils import get_routed_asgi_path
@@ -454,6 +455,7 @@ from mlflow.server.handlers import (
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
+    _raw_request_has_locations,
     _remember_authorized_detection_model,
     catch_mlflow_exception,
     get_endpoints,
@@ -526,6 +528,7 @@ from mlflow.utils.search_utils import (
     SearchMCPAccessEndpointUtils,
     SearchMCPServerUtils,
     SearchModelUtils,
+    SearchTraceUtils,
 )
 from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
 from mlflow.utils.validation import (
@@ -3880,6 +3883,57 @@ def _set_request_field(message, field_name: str, value: str | list[str]) -> None
         request._cached_json = (body, body)
 
 
+_TRACE_SEARCH_READ_SCOPE = "mlflow_trace_search_read_scope"
+
+
+def _trace_search_read_scope() -> _ResourceReadScope:
+    """The caller's experiment read scope, resolved once for the request.
+
+    The validator and the scoper of a workspace trace search both need it. Only the server
+    writes to ``g``, so the scoper can reuse what the validator resolved.
+    """
+    scope = g.get(_TRACE_SEARCH_READ_SCOPE)
+    if scope is None:
+        scope = _get_resource_read_scope_for_user(
+            authenticate_request().username, RESOURCE_TYPE_EXPERIMENT
+        )
+        setattr(g, _TRACE_SEARCH_READ_SCOPE, scope)
+    return scope
+
+
+def _scope_trace_search_query() -> None:
+    """Confine a workspace trace search to the experiments the caller can read.
+
+    The scope is added to the filter so the store applies it: pages stay full, and a denied
+    experiment cannot be probed through short pages or the page token.
+    """
+    # A search that names its experiments is not rewritten, so its errors are left to the handler.
+    if _raw_request_has_locations():
+        return
+    message = _get_request_message(
+        SearchTracesV3(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
+    )
+    # Validated on its own first, so that a filter error does not quote the scope composed
+    # with it.
+    SearchTraceUtils.parse_search_filter_for_search_traces(message.filter)
+    scope = _trace_search_read_scope()
+    if scope.comparator is None:
+        return
+    ids = sorted(value for value in scope.resource_ids if _is_supported_experiment_grant_id(value))
+    if not ids:
+        if scope.comparator == "NOT IN":
+            return
+        scope_filter = "trace.experiment_id = '0' AND trace.experiment_id != '0'"
+    else:
+        values = ", ".join(repr(value) for value in ids)
+        scope_filter = f"trace.experiment_id {scope.comparator} ({values})"
+    # The scope goes first: a filter can end in a way that parses alone but swallows what follows
+    # it, such as a quoted value ending in a backslash.
+    scoped_filter = f"{scope_filter} AND {message.filter}" if message.filter else scope_filter
+    setattr(g, SCOPED_TRACE_FILTER, scoped_filter)
+    _set_request_field(message, "filter", scoped_filter)
+
+
 def _supports_batch_trace_experiment_scope(store, method_name: str) -> bool:
     # Databricks rejects non-None scopes; older plugins may not accept the keyword at all.
     # For these stores, leave an omitted request field alone and enforce scope on the response.
@@ -3942,6 +3996,7 @@ REQUEST_SCOPE_FUNCTIONS = {
     BatchGetTraces: _scope_batch_trace_query,
     BatchGetTraceInfos: _scope_batch_trace_query,
     SearchLoggedModels: _scope_logged_model_query,
+    SearchTracesV3: _scope_trace_search_query,
 }
 
 REQUEST_SCOPE_HANDLERS = {
@@ -4531,7 +4586,6 @@ def _trace_search_selects_on_tiers(
     itself is withheld from every row.
     """
     from mlflow.tracing.constant import TraceMetadataKey
-    from mlflow.utils.search_utils import SearchTraceUtils
 
     metadata_tiers = {
         TraceMetadataKey.SOURCE_RUN: RESOURCE_TYPE_RUN,
@@ -4608,6 +4662,28 @@ def validate_can_search_traces():
     )
 
 
+def _authorize_workspace_trace_search(message) -> bool:
+    """Authorize a workspace trace search through one readable experiment.
+
+    The scoper confines the search to readable experiments, and the trace-tier checks give the
+    same answer for each of them, so one stands for all: ``*`` when the caller reads the
+    workspace, otherwise any readable ID. Checking every ID is quadratic in the number of grants.
+    """
+    scope = _trace_search_read_scope()
+    if scope.comparator == "IN":
+        readable_ids = [
+            value for value in scope.resource_ids if _is_supported_experiment_grant_id(value)
+        ]
+        if not readable_ids:
+            # Nothing is readable, so there is nothing to disclose: the scoper makes the search
+            # match nothing and the caller gets an empty page, as an experiment search does.
+            return True
+        experiment_key = min(readable_ids)
+    else:
+        experiment_key = "*"
+    return _authorize_trace_search([experiment_key], message.filter, order_by=message.order_by)
+
+
 def validate_can_search_traces_v3():
     """Only ``mlflow_experiment`` locations carry an experiment_id we can permission-check.
 
@@ -4619,7 +4695,23 @@ def validate_can_search_traces_v3():
     accepts lowerCamelCase aliases per list element, so a body mixing one snake_case location with
     one ``mlflowExperiment``/``experimentId`` location would hide the second experiment from
     authorization while the handler searched both.
+
+    A search that leaves ``locations`` out covers the workspace. This only gates it:
+    ``_scope_trace_search_query`` confines it to the experiments the caller can read.
     """
+    request_json = _get_normalized_request_json()
+    if not _raw_request_has_locations():
+        if not isinstance(request_json, dict):
+            raise MlflowException.invalid_parameter_value(
+                "Invalid request: the request body must be a JSON object."
+            )
+        # Parsed strictly, so that a malformed body is reported instead of being authorized on
+        # the fields that happened to parse.
+        message = _get_request_message(SearchTracesV3(), raise_on_parse_error=True)
+        return _authorize_workspace_trace_search(message)
+    if request_json["locations"] == []:
+        # An empty list names no experiment, so the store is asked for nothing.
+        return True
     message = _get_request_message(SearchTracesV3())
     experiment_ids = [
         location.mlflow_experiment.experiment_id
