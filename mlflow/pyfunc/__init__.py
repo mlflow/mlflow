@@ -1082,6 +1082,14 @@ def _get_pip_requirements_from_model_path(model_path: str):
     return [req.req_str for req in _parse_requirements(req_file_path, is_constraint=False)]
 
 
+_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE = (
+    "Loading PyFunc models is disallowed because a PyFunc model names the Python module "
+    "that loads it, which can run arbitrary code. If you trust this model, set "
+    f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to "
+    "load it."
+)
+
+
 @trace_disabled  # Suppress traces while loading model
 def load_model(
     model_uri: str,
@@ -1128,12 +1136,7 @@ def load_model(
 
     # Inferring pip requirements loads the user's own model while saving it.
     if not _is_model_code_loading_allowed() and not _MLFLOW_IN_CAPTURE_MODULE_PROCESS.get():
-        raise MlflowException(
-            "Loading PyFunc models is disallowed because a PyFunc model names the Python module "
-            "that loads it, which can run arbitrary code. If you trust this model, set "
-            f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to "
-            "load it."
-        )
+        raise MlflowException(_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE)
 
     lineage_header_info = None
     if (
@@ -2263,6 +2266,13 @@ def spark_udf(
 
     from mlflow.pyfunc.spark_model_cache import SparkModelCache
     from mlflow.utils._spark_utils import _SparkDirectoryDistributor
+
+    # Refuse before the driver downloads or inspects the model: checking its requirements
+    # can import module names read from the model. With Databricks Connect the model runs on
+    # Databricks, where this setting does not apply, and the required prebuilt environment
+    # means the driver never checks the model's requirements.
+    if not _is_model_code_loading_allowed() and not is_databricks_connect(spark):
+        raise MlflowException(_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE)
 
     is_spark_connect = is_spark_connect_mode()
     # Used in test to force install local version of mlflow when starting a model server
