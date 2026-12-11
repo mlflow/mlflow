@@ -2,6 +2,8 @@
 # gh workflow run merge.yml --ref <branch> -f dry_run=true -f pr_numbers=123,456
 # Scheduled runs use the MERGE_MODEL and MERGE_EFFORT repository variables; manual runs can
 # override them: `-f model=system.ai.claude-sonnet-5-5 -f effort=high`.
+# Set the MERGE_AUTO_MERGE_ENABLED repository variable to true to enable auto-merge for
+# eligible triage PRs. With the variable off or in a dry run, report what would be queued.
 name: Merge
 
 on:
@@ -43,6 +45,9 @@ env:
   BASE_BRANCH: ${{ github.event.repository.default_branch }}
   PR_NUMBERS: ${{ inputs.pr_numbers }}
   DRY_RUN: ${{ inputs.dry_run }}
+  AUTO_MERGE: >-
+    ${{ vars.MERGE_AUTO_MERGE_ENABLED == 'true' && !inputs.dry_run &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
 jobs:
   collect:
@@ -59,6 +64,7 @@ jobs:
       pull-requests: read
     outputs:
       candidates: ${{ steps.collect.outputs.candidates }}
+      cached_verdicts: ${{ steps.collect.outputs.cached_verdicts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,15 +201,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  auto-merge:
     needs: [collect, assess]
     if: >-
       !cancelled() && needs.collect.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || needs.collect.outputs.candidates != '[]')
+      (github.event_name == 'workflow_dispatch' || needs.collect.outputs.candidates != '[]' ||
+       needs.collect.outputs.cached_verdicts != '[]')
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
+      issues: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -216,8 +226,25 @@ jobs:
           pattern: merge-verdict-*
           merge-multiple: true
           path: ${{ runner.temp }}/verdicts
-      - name: Publish verdicts
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: >-
+          env.AUTO_MERGE == 'true' &&
+          (needs.collect.outputs.candidates != '[]' || needs.collect.outputs.cached_verdicts != '[]')
+        with:
+          client-id: ${{ secrets.REVIEW_CLIENT_ID }}
+          private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
+          owner: mlflow
+          repositories: mlflow
+          permission-contents: write
+          permission-issues: read
+          permission-merge-queues: write
+          permission-pull-requests: write
+      - name: Summarize verdicts and queue eligible revisions
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          ARTIFACT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
+          CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
         run: |
-          python3 .claude/skills/merge-check/scripts/merge.py publish
+          python3 .claude/skills/merge-check/scripts/merge.py auto-merge

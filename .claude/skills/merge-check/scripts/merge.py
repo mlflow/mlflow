@@ -5,13 +5,20 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
+from functools import cache
+from io import BytesIO
 from pathlib import Path
 from typing import TypedDict, cast
+from zipfile import ZipFile
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 MAX_ASSESSMENTS = 32
 MAX_DRY_RUN_ASSESSMENTS = 3
+MAX_RATIONALE_LENGTH = 500
 FIELDS = [
+    "id",
+    "mergeStateStatus",
     "number",
     "state",
     "isDraft",
@@ -24,17 +31,41 @@ FIELDS = [
     "title",
     "body",
     "changedFiles",
+    "autoMergeRequest",
 ]
 ISSUE_BRANCH = r"triage/issue-([1-9][0-9]*)"
 COPILOT = "copilot-pull-request-reviewer[bot]"
 REVIEWERS = {COPILOT, "mlflow-review[bot]"}
 
 
+QUEUE_STATUS_QUERY = """query($id: ID!) {
+  node(id: $id) {
+    ... on PullRequest {
+      isInMergeQueue
+      timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes { ... on RemovedFromMergeQueueEvent { beforeCommit { oid } } }
+      }
+    }
+  }
+}"""
+ENQUEUE_MUTATION = """mutation($id: ID!, $head: GitObjectID!) {
+  enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+    mergeQueueEntry { id }
+  }
+}"""
+
+
 class Author(TypedDict):
     login: str
 
 
+class AutoMergeRequest(TypedDict):
+    enabledAt: str
+
+
 class PullRequest(TypedDict):
+    id: str
+    mergeStateStatus: str
     number: int
     state: str
     isDraft: bool
@@ -47,6 +78,7 @@ class PullRequest(TypedDict):
     title: str
     body: str
     changedFiles: int
+    autoMergeRequest: AutoMergeRequest | None
 
 
 class Candidate(TypedDict):
@@ -55,9 +87,18 @@ class Candidate(TypedDict):
     name: str
 
 
+class CachedVerdict(TypedDict):
+    candidate: Candidate
+    artifact_id: int
+
+
 class Verdict(TypedDict):
     merge: bool
     rationale: str
+
+
+class RationaleCommentError(Exception):
+    pass
 
 
 def revision_link(number: int, head: str) -> str:
@@ -65,11 +106,12 @@ def revision_link(number: int, head: str) -> str:
     return f"[PR #{number}]({url}) at [`{head[:12]}`]({url}/commits/{head})"
 
 
-def gh(*args: str) -> bytes:
-    return subprocess.check_output(["gh", *args])
+def gh(*args: str, stdin: bytes | None = None, token: str | None = None) -> bytes:
+    env = {**os.environ, "GH_TOKEN": token} if token is not None else None
+    return subprocess.check_output(["gh", *args], input=stdin, env=env)
 
 
-def write_output(name: str, value: bool | list[Candidate]) -> None:
+def write_output(name: str, value: bool | Sequence[Candidate | CachedVerdict]) -> None:
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as f:
         print(f"{name}={json.dumps(value, separators=(',', ':'))}", file=f)
 
@@ -116,7 +158,7 @@ def missing_approvals(number: int, head: str) -> list[str]:
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    approved: set[str] = set()
+    approvers: set[str] = set()
     for page in pages:
         for review in page:
             login = (review["user"] or {}).get("login")
@@ -128,13 +170,13 @@ def missing_approvals(number: int, head: str) -> list[str]:
                     heading = body.lstrip().partition("\n")[0].rstrip()
                     approves = heading == "### 🟢 Approval recommended"
                 if approves:
-                    approved.add(login)
+                    approvers.add(login)
                 else:
-                    approved.discard(login)
-    return sorted(REVIEWERS - approved)
+                    approvers.discard(login)
+    return sorted(REVIEWERS - approvers)
 
 
-def candidate(pr: PullRequest) -> Candidate | None:
+def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
     triage = (
         not pr["isCrossRepository"]
         and pr["author"] is not None
@@ -143,7 +185,7 @@ def candidate(pr: PullRequest) -> Candidate | None:
     )
     number = pr["number"]
     head = pr["headRefOid"]
-    if str(number) not in requested_numbers():
+    if not requested:
         if not triage or pr["state"] != "OPEN" or pr["isDraft"]:
             return None
         if pr["baseRefName"] != os.environ["BASE_BRANCH"]:
@@ -165,45 +207,64 @@ def candidate(pr: PullRequest) -> Candidate | None:
         )
     # Commits landing on the target branch can advance its tip during an assessment.
     agent = [os.environ["MODEL"], os.environ["EFFORT"]]
-    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent]
+    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent, MAX_RATIONALE_LENGTH]
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    # A summary-only run must not prevent a later live run from acting on the same revision.
+    suffix = "-auto" if os.environ.get("AUTO_MERGE") == "true" else ""
     return {
         "number": number,
         "head": head,
-        "name": f"merge-verdict-{number}-{head}-{key}",
+        "name": f"merge-verdict-{number}-{head}-{key}{suffix}",
     }
 
 
-def assessed_run(name: str) -> int | None:
+@cache
+def trusted_run(run_id: int) -> bool:
+    run = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}"))
+    if run["path"] != ".github/workflows/merge.yml":
+        return False
+    if run["event"] == "schedule":
+        return True
+    if run["event"] != "workflow_dispatch":
+        return False
+    # A tag and a protected branch can have the same short name in workflow_run.
+    base = os.environ["GITHUB_SHA"]
+    status = gh("api", f"repos/{REPO}/compare/{run['head_sha']}...{base}", "--jq", ".status")
+    return status.strip() in {b"ahead", b"identical"}
+
+
+def assessed_artifact(name: str) -> tuple[int, int] | None:
     artifacts = json.loads(gh("api", f"repos/{REPO}/actions/artifacts?name={name}&per_page=100"))
-    # Any workflow can upload an artifact under this name, including one triggered from a fork.
-    return next(
-        (
-            run["id"]
-            for a in artifacts["artifacts"]
-            if not a["expired"]
-            and (run := a["workflow_run"])
+    for artifact in artifacts["artifacts"]:
+        run = artifact["workflow_run"]
+        if (
+            not artifact["expired"]
+            and run
             and run["head_branch"] == os.environ["GITHUB_REF_NAME"]
             and run["head_repository_id"] == run["repository_id"]
-        ),
-        None,
-    )
+            and trusted_run(run["id"])
+        ):
+            return run["id"], artifact["id"]
+    return None
 
 
 def collect() -> None:
     candidates: list[Candidate] = []
+    cached: list[CachedVerdict] = []
     scheduled = os.environ["GITHUB_EVENT_NAME"] == "schedule"
     numbers = requested_numbers()
     # A dry run that names no PRs only previews a sample.
     sample = os.environ.get("DRY_RUN") == "true" and not numbers
     limit = MAX_DRY_RUN_ASSESSMENTS if sample else MAX_ASSESSMENTS
     for pr in pulls(numbers):
-        if not (entry := candidate(pr)):
+        if not (entry := candidate(pr, requested=str(pr["number"]) in numbers)):
             continue
         number = entry["number"]
         # Identical inputs yield the same verdict, so a scheduled run assesses each revision once
         # until its artifact expires. A manual run always assesses again.
-        if scheduled and (run := assessed_run(entry["name"])):
+        if scheduled and (artifact := assessed_artifact(entry["name"])):
+            run, artifact_id = artifact
+            cached.append({"candidate": entry, "artifact_id": artifact_id})
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
                     f"- {revision_link(number, entry['head'])} was already assessed in "
@@ -215,11 +276,12 @@ def collect() -> None:
         if len(candidates) == limit:
             break
     write_output("candidates", candidates)
+    write_output("cached_verdicts", cached)
 
 
 def current_candidate() -> PullRequest | None:
     (pr,) = pulls([os.environ["PR_NUMBER"]])
-    result = candidate(pr)
+    result = candidate(pr, requested=str(pr["number"]) in requested_numbers())
     if result and result["name"] == os.environ["ARTIFACT"]:
         return pr
     return None
@@ -274,27 +336,117 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
         and value["rationale"].strip()
     ):
         raise ValueError("Expected a boolean merge and a nonempty rationale")
+    if len(value["rationale"]) > MAX_RATIONALE_LENGTH:
+        raise ValueError(f"Rationale exceeds {MAX_RATIONALE_LENGTH} characters")
     return cast(Verdict, value)
 
 
-def publish() -> None:
+def load_verdicts() -> list[tuple[Candidate, Verdict | None]]:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
+    cached: list[CachedVerdict] = json.loads(os.environ["CACHED_VERDICTS"])
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+    results: list[tuple[Candidate, Verdict | None]] = []
+    for pr in candidates:
+        path = verdicts / f"{pr['name']}.json"
+        results.append((pr, verdict(path.read_bytes()) if path.is_file() else None))
+    for record in cached:
+        pr = record["candidate"]
+        raw = gh(
+            "api",
+            f"repos/{REPO}/actions/artifacts/{record['artifact_id']}/zip",
+            token=os.environ["ARTIFACT_TOKEN"],
+        )
+        with ZipFile(BytesIO(raw)) as archive:
+            results.append((pr, verdict(archive.read(f"{pr['name']}.json"))))
+    return results
+
+
+def enable_auto_merge(entry: Candidate, rationale: str) -> str:
+    number = str(entry["number"])
+    (pr,) = pulls([number])
+    if candidate(pr) != entry:
+        return "Skipped because the assessment is stale or the PR is ineligible."
+    if pr["autoMergeRequest"] is not None:
+        return "Auto-merge is already enabled."
+    if pr["mergeStateStatus"] in {"BLOCKED", "DIRTY", "DRAFT", "UNKNOWN"}:
+        return "Waiting for the PR to be eligible for the merge queue."
+    pr_id = f"id={pr['id']}"
+    queue = json.loads(gh("api", "graphql", "-f", pr_id, "-f", f"query={QUEUE_STATUS_QUERY}"))[
+        "data"
+    ]["node"]
+    if queue["isInMergeQueue"]:
+        return "Already in the merge queue."
+    # A scheduled retry must respect a maintainer's removal or a failed queue check.
+    if os.environ["GITHUB_EVENT_NAME"] == "schedule":
+        match queue["timelineItems"]["nodes"]:
+            case [{"beforeCommit": {"oid": oid}}] if oid == entry["head"]:
+                return "This revision was removed from the merge queue."
+    if os.environ.get("AUTO_MERGE") != "true":
+        return "Would submit the assessed commit to the merge queue."
+    text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
+    comment = (
+        f"Added {revision_link(entry['number'], entry['head'])} to the merge queue.\n\n"
+        f"**Merge rationale**\n\n<p>{text}</p>"
+    )
+    response = gh(
+        "api",
+        "graphql",
+        "-f",
+        pr_id,
+        "-f",
+        f"head={entry['head']}",
+        "-f",
+        f"query={ENQUEUE_MUTATION}",
+    )
+    if not json.loads(response)["data"]["enqueuePullRequest"]["mergeQueueEntry"]:
+        return "GitHub did not confirm a merge queue entry."
+    try:
+        gh(
+            "pr",
+            "comment",
+            number,
+            "--repo",
+            REPO,
+            "--body-file",
+            "-",
+            stdin=comment.encode(),
+        )
+    except subprocess.CalledProcessError as e:
+        raise RationaleCommentError from e
+    return "Added the assessed commit to the merge queue and posted the rationale."
+
+
+def auto_merge() -> None:
+    results = load_verdicts()
+    failed: list[int] = []
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", buffering=1) as summary:
         print(f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary)
-        if not candidates:
+        if os.environ.get("AUTO_MERGE") != "true":
+            print("Auto-merge is disabled for this run.\n", file=summary)
+        if not results:
             print("No PRs to assess.", file=summary)
-        for pr in candidates:
-            print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary)
-            path = verdicts / f"{pr['name']}.json"
-            if not path.is_file():
+        for entry, result in results:
+            print(f"### {revision_link(entry['number'], entry['head'])}\n", file=summary)
+            if result is None:
                 print("No verdict available for this revision.\n", file=summary)
                 continue
-            value = verdict(path.read_bytes())
-            emoji = "✅" if value["merge"] else "✋"
-            print(f"{emoji} `merge: {json.dumps(value['merge'])}`\n", file=summary)
-            rationale = "<br>".join(html.escape(value["rationale"]).splitlines())
+            emoji = "✅" if result["merge"] else "✋"
+            print(f"{emoji} `merge: {json.dumps(result['merge'])}`\n", file=summary)
+            rationale = "<br>".join(html.escape(result["rationale"]).splitlines())
             print(f"<p>{rationale}</p>\n", file=summary)
+            if not result["merge"]:
+                continue
+            try:
+                status = enable_auto_merge(entry, result["rationale"])
+            except RationaleCommentError:
+                failed.append(entry["number"])
+                status = "Queued the assessed commit, but posting the rationale failed."
+            except subprocess.CalledProcessError:
+                failed.append(entry["number"])
+                status = "Failed to request auto-merge. See the job log."
+            print(f"{status}\n", file=summary)
+    if failed:
+        raise SystemExit(f"Auto-merge failed for PRs {failed}")
 
 
 if __name__ == "__main__":
@@ -305,5 +457,5 @@ if __name__ == "__main__":
             prepare()
         case "validate":
             validate()
-        case "publish":
-            publish()
+        case "auto-merge":
+            auto_merge()
