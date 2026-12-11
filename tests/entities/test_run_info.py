@@ -1,3 +1,5 @@
+import pytest
+
 from mlflow.entities import RunInfo
 
 
@@ -112,3 +114,17 @@ def test_searchable_attributes():
         "run_name",
         "run_id",
     }
+
+
+@pytest.mark.parametrize("end_time", [None, 0, 123])
+def test_end_time_proto_round_trip(end_time):
+    ri = RunInfo(
+        run_id="run",
+        experiment_id="0",
+        user_id="user",
+        status="FINISHED",
+        start_time=0,
+        end_time=end_time,
+        lifecycle_stage="active",
+    )
+    assert RunInfo.from_proto(ri.to_proto()).end_time == end_time
