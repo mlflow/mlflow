@@ -164,7 +164,8 @@ def candidate(pr: PullRequest) -> Candidate | None:
             gh("issue", "view", match[1], "--repo", REPO, "--json", "number,title,body")
         )
     # Commits landing on the target branch can advance its tip during an assessment.
-    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue]
+    agent = [os.environ["MODEL"], os.environ["EFFORT"]]
+    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent]
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     return {
         "number": number,

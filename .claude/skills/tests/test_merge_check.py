@@ -12,6 +12,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "merge-check/scripts/merge.py"
 @pytest.fixture
 def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setenv("GITHUB_REPOSITORY", "mlflow/mlflow")
+    monkeypatch.setenv("MODEL", "opus")
+    monkeypatch.setenv("EFFORT", "medium")
     spec = importlib.util.spec_from_file_location("merge_check", SCRIPT)
     assert spec is not None
     assert spec.loader is not None
@@ -60,6 +62,24 @@ def test_candidate_survives_base_advance(cli: ModuleType, monkeypatch: pytest.Mo
     assert cli.candidate(pr | {"baseRefOid": "new-base"}) == candidate
     assert cli.candidate(pr | {"headRefOid": "new-head"}) != candidate
     assert cli.candidate(pr | {"baseRefName": "release"}) != candidate
+
+
+@pytest.mark.parametrize("name", ["MODEL", "EFFORT"])
+def test_candidate_changes_with_agent_settings(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv("PR_NUMBERS", "123")
+    pr = {
+        "number": 123,
+        "isCrossRepository": True,
+        "baseRefName": "master",
+        "headRefOid": "head",
+        "title": "Title",
+        "body": "Body",
+    }
+    candidate = cli.candidate(pr)
+    monkeypatch.setenv(name, "other")
+    assert cli.candidate(pr) != candidate
 
 
 @pytest.mark.parametrize(
