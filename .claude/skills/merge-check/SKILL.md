@@ -39,8 +39,8 @@ deserve particular scrutiny. If the evidence is incomplete or the change calls
 for a maintainer's decision, return false.
 
 Write `verdict.json` in the same directory as the input snapshot following the [payload schema](payload.schema.yml).
-In `rationale`, state the decisive evidence or remaining uncertainty.
-Validate the file and correct any errors before finishing.
+Include a boolean `merge` and a short `rationale` explaining the decisive
+evidence or uncertainty. Validate the file and correct any errors before finishing.
 
 ```bash
 uvx check-jsonschema@0.37.4 \
