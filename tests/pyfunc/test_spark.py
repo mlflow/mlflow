@@ -203,6 +203,25 @@ def test_spark_udf_allowed_in_managed_environment_when_model_code_execution_disa
     assert callable(udf)
 
 
+def test_spark_udf_not_refused_for_databricks_connect_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    # A remote Databricks Connect client must pass `prebuilt_env_uri`, so reaching that check
+    # shows the setting did not refuse the model.
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ),
+        mock.patch("mlflow.pyfunc.is_databricks_connect", return_value=True) as mock_dbconnect,
+        pytest.raises(RuntimeError, match="'prebuilt_env_uri' param is required"),
+    ):
+        mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_dbconnect.assert_called_with(spark)
+
+
 def test_spark_udf(spark, model_path):
     mlflow.pyfunc.save_model(
         path=model_path,

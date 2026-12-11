@@ -2268,8 +2268,10 @@ def spark_udf(
     from mlflow.utils._spark_utils import _SparkDirectoryDistributor
 
     # Refuse before the driver downloads or inspects the model: checking its requirements
-    # can import module names read from the model.
-    if not _is_model_code_loading_allowed():
+    # can import module names read from the model. With Databricks Connect the model runs on
+    # Databricks, where this setting does not apply, and the required prebuilt environment
+    # means the driver never checks the model's requirements.
+    if not _is_model_code_loading_allowed() and not is_databricks_connect(spark):
         raise MlflowException(_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE)
 
     is_spark_connect = is_spark_connect_mode()
