@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       issues: read
       pull-requests: read

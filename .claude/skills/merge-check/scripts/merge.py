@@ -168,10 +168,38 @@ def candidate(pr: PullRequest) -> Candidate | None:
     }
 
 
+def assessed_run(name: str) -> int | None:
+    artifacts = json.loads(gh("api", f"repos/{REPO}/actions/artifacts?name={name}&per_page=100"))
+    # Any workflow can upload an artifact under this name, including one triggered from a fork.
+    return next(
+        (
+            run["id"]
+            for a in artifacts["artifacts"]
+            if not a["expired"]
+            and (run := a["workflow_run"])
+            and run["head_branch"] == os.environ["GITHUB_REF_NAME"]
+            and run["head_repository_id"] == run["repository_id"]
+        ),
+        None,
+    )
+
+
 def collect() -> None:
     candidates: list[Candidate] = []
-    for pr in pulls(requested_numbers()):
+    numbers = requested_numbers()
+    for pr in pulls(numbers):
         if not (entry := candidate(pr)):
+            continue
+        number = entry["number"]
+        # Identical inputs yield the same verdict, so each revision is assessed once per branch
+        # until its artifact expires. Requesting a PR explicitly assesses it again.
+        if str(number) not in numbers and (run := assessed_run(entry["name"])):
+            with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+                print(
+                    f"- PR {pr_link(number)} at `{entry['head'][:12]}` was already assessed in "
+                    f"[run {run}](https://github.com/{REPO}/actions/runs/{run}).",
+                    file=summary,
+                )
             continue
         candidates.append(entry)
         if len(candidates) == MAX_ASSESSMENTS:
@@ -244,7 +272,7 @@ def publish() -> None:
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         if not candidates:
-            print("No eligible triage PRs.", file=summary)
+            print("No PRs to assess.", file=summary)
         for pr in candidates:
             print(f"### PR {pr_link(pr['number'])} at `{pr['head'][:12]}`\n", file=summary)
             path = verdicts / f"{pr['name']}.json"
