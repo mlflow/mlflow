@@ -240,7 +240,7 @@ jobs:
           permission-issues: read
           permission-merge-queues: write
           permission-pull-requests: write
-      - name: Summarize verdicts and enable auto-merge
+      - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           ARTIFACT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
