@@ -209,8 +209,13 @@ MLFLOW_LATEST_ONLINE_SCORING_TRACE_CHECKPOINT = "mlflow.latestOnlineScoring.trac
 # For online scoring session checkpoint tracking
 MLFLOW_LATEST_ONLINE_SCORING_SESSION_CHECKPOINT = "mlflow.latestOnlineScoring.session.checkpoint"
 
+MLFLOW_LINKED_SKILLS = "mlflow.linkedSkills"
+MLFLOW_LINKED_SKILLS_TOTAL = "mlflow.linkedSkillsTotal"
+LINKED_SKILL_TRACE_TAGS = frozenset({MLFLOW_LINKED_SKILLS, MLFLOW_LINKED_SKILLS_TOTAL})
+
 # A set of tags that cannot be updated by the user
 IMMUTABLE_TAGS = {
+    *LINKED_SKILL_TRACE_TAGS,
     MLFLOW_USER,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_TRACE_SPANS_LOCATION,

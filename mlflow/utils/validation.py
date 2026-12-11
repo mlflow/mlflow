@@ -35,6 +35,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.utils.mlflow_tags import LINKED_SKILL_TRACE_TAGS
 from mlflow.utils.os import is_windows
 from mlflow.utils.string_utils import is_string_type
 
@@ -970,8 +971,16 @@ def _validate_password(password) -> None:
         raise MlflowException.invalid_parameter_value("Password must be at least 12 characters.")
 
 
-def _validate_trace_tag(key, value):
+def _validate_writable_trace_tag_key(key):
     _validate_tag_name(key)
+    if key in LINKED_SKILL_TRACE_TAGS:
+        raise MlflowException.invalid_parameter_value(
+            f"Trace tag '{key}' is derived from skill links."
+        )
+
+
+def _validate_trace_tag(key, value):
+    _validate_writable_trace_tag_key(key)
     key = _validate_length_limit("key", MAX_TRACE_TAG_KEY_LENGTH, key)
     value = _validate_length_limit("value", MAX_TRACE_TAG_VAL_LENGTH, value, truncate=True)
     return key, value

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.trace import TracerProvider
@@ -30,12 +31,16 @@ from mlflow.server.fastapi_app import (
 )
 from mlflow.server.otel_api import is_missing_experiment_id_header_error, otel_router
 from mlflow.store.tracking.abstract_store import AbstractStore
+from mlflow.store.tracking.dbmodels.models import SqlSpanSkillLink
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.tracing.constant import TraceTagKey
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, _set_otel_proto_anyvalue
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
-from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
+from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACE_HEADER_NAME
+
+from tests.store.tracking.sqlalchemy_store.conftest import create_test_span
 
 
 def _build_otlp_payload(resource_attrs=None, span_attrs=None):
@@ -1173,3 +1178,163 @@ def test_otlp_span_kind_preserved_in_batch_get(monkeypatch, tmp_path, db_uri):
         "server-request": "SPAN_KIND_SERVER",
         "outgoing-call": "SPAN_KIND_CLIENT",
     }
+
+
+def _skill_attributes(**overrides):
+    values = {"workspace": "shared", "name": "code-review", "version": 3}
+    values.update(overrides)
+    return {f"mlflow.skill.{key}": value for key, value in values.items()}
+
+
+def _skill_links(store):
+    with store.ManagedSessionMaker() as session:
+        return {
+            (
+                row.trace_id,
+                row.span_id,
+                row.skill_workspace,
+                row.skill_organization,
+                row.skill_name,
+                row.skill_version,
+                row.role,
+            ): row.created_at
+            for row in store._get_query(session, SqlSpanSkillLink).all()
+        }
+
+
+@pytest.fixture(params=[False, True], ids=["workspace-disabled", "workspace-enabled"])
+def skill_link_store(request, monkeypatch, db_uri, tmp_path):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(request.param).lower())
+    store_cls = WorkspaceAwareSqlAlchemyStore if request.param else SqlAlchemyStore
+    with workspace_context.WorkspaceContext(DEFAULT_WORKSPACE_NAME):
+        store = store_cls(db_uri, tmp_path.joinpath("artifacts").as_uri())
+        try:
+            yield store
+        finally:
+            store._dispose_engine()
+
+
+@pytest.fixture
+def otlp_client(skill_link_store, monkeypatch):
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: skill_link_store)
+    monkeypatch.setattr(
+        "mlflow.server.fastapi_app.resolve_workspace_for_request_if_enabled",
+        lambda path, header: Workspace(name=header or DEFAULT_WORKSPACE_NAME),
+    )
+    with _make_test_client() as client:
+        yield client
+
+
+@pytest.mark.parametrize(
+    ("producer", "version"), [("sdk", 3), ("plain-otel", 3), ("plain-otel", "3")]
+)
+@pytest.mark.parametrize("encoding", ["protobuf", "json"])
+def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, version, encoding):
+    experiment_id = skill_link_store.create_experiment("otlp-skill-links")
+    provider = TracerProvider()
+    otel_span = provider.get_tracer("test").start_span("review")
+    trace_id = f"tr-{otel_span.context.trace_id:032x}"
+    span = create_mlflow_span(otel_span, trace_id=trace_id)
+    request = ExportTraceServiceRequest()
+    proto_spans = request.resource_spans.add().scope_spans.add().spans
+    if producer == "sdk":
+        span.link_skill(
+            name="code-review", version=version, workspace="shared", organization="acme"
+        )
+        span.end()
+        proto_spans.append(span.to_otel_proto(serialize_strings=True))
+    else:
+        otel_span.end()
+        proto = proto_spans.add(
+            trace_id=otel_span.context.trace_id.to_bytes(16, "big"),
+            span_id=otel_span.context.span_id.to_bytes(8, "big"),
+            name="review",
+            start_time_unix_nano=otel_span.start_time,
+            end_time_unix_nano=otel_span.end_time,
+        )
+        for key, value in _skill_attributes(organization="acme", version=version).items():
+            attr = proto.attributes.add(key=key)
+            _set_otel_proto_anyvalue(attr.value, value)
+
+    if encoding == "protobuf":
+        content = request.SerializeToString()
+    else:
+        payload = MessageToDict(request, use_integers_for_enums=True)
+        json_span = payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        json_span["traceId"] = proto_spans[0].trace_id.hex()
+        json_span["spanId"] = proto_spans[0].span_id.hex()
+        content = json.dumps(payload)
+    for _ in range(2):
+        response = otlp_client.post(
+            OTLP_TRACES_PATH,
+            content=content,
+            headers={
+                "Content-Type": "application/x-protobuf"
+                if encoding == "protobuf"
+                else "application/json",
+                "X-MLflow-Experiment-Id": experiment_id,
+                WORKSPACE_HEADER_NAME: DEFAULT_WORKSPACE_NAME,
+            },
+        )
+        assert response.status_code == 200
+
+    assert _skill_links(skill_link_store).keys() == {
+        (trace_id, span.span_id, "shared", "acme", "code-review", 3, "activation")
+    }
+    assert len(skill_link_store.get_trace(trace_id).data.spans) == 1
+    provider.shutdown()
+
+
+@pytest.mark.parametrize("fail_write", [False, True])
+@pytest.mark.parametrize(
+    "invalid_attributes",
+    [
+        pytest.param({"version": "3.5"}, id="fractional-version"),
+        pytest.param({"workspace": "sha\x00red"}, id="nul-workspace"),
+        pytest.param({"organization": "ac\x00me"}, id="nul-organization"),
+        pytest.param({"name": "code\x00review"}, id="nul-name"),
+        pytest.param({"name": "Code-Review"}, id="registry-name"),
+        pytest.param({"organization": "Acme"}, id="registry-organization"),
+    ],
+)
+def test_otlp_skill_failures_preserve_ingestion(
+    skill_link_store, otlp_client, caplog, fail_write, invalid_attributes
+):
+    experiment_id = skill_link_store.create_experiment("otlp-skill-failures")
+    request = ExportTraceServiceRequest()
+    proto_spans = request.resource_spans.add().scope_spans.add().spans
+    trace_id = f"tr-{12345:032x}"
+    spans = [
+        create_test_span(trace_id, span_id=1, attributes=_skill_attributes(**invalid_attributes)),
+        create_test_span(trace_id, span_id=2, attributes=_skill_attributes()),
+    ]
+    proto_spans.extend(span.to_otel_proto(serialize_strings=True) for span in spans)
+
+    with mock.patch.object(
+        skill_link_store,
+        "upsert_span_skill_links",
+        side_effect=RuntimeError("Link storage unavailable")
+        if fail_write
+        else skill_link_store.upsert_span_skill_links,
+    ) as upsert:
+        response = otlp_client.post(
+            OTLP_TRACES_PATH,
+            content=request.SerializeToString(),
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-MLflow-Experiment-Id": experiment_id,
+                WORKSPACE_HEADER_NAME: DEFAULT_WORKSPACE_NAME,
+            },
+        )
+    upsert.assert_called_once()
+
+    assert response.status_code == 200
+    assert len(skill_link_store.get_trace(spans[0].trace_id).data.spans) == 2
+    assert "Ignoring invalid skill attributes" in caplog.text
+    if fail_write:
+        assert _skill_links(skill_link_store) == {}
+        assert "Failed to persist skill links" in caplog.text
+    else:
+        assert _skill_links(skill_link_store).keys() == {
+            (spans[1].trace_id, spans[1].span_id, "shared", "", "code-review", 3, "activation")
+        }

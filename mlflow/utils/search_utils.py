@@ -27,6 +27,7 @@ from mlflow.entities.model_registry.prompt_version import IS_PROMPT_TAG_KEY
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
+from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.tracing.constant import (
     AssessmentMetricSearchKey,
     SpanMetricSearchKey,
@@ -36,6 +37,11 @@ from mlflow.tracing.constant import (
 )
 from mlflow.utils.mlflow_tags import (
     MLFLOW_DATASET_CONTEXT,
+)
+from mlflow.utils.validation import (
+    _validate_organization_name,
+    _validate_skill_name,
+    _validate_skill_version,
 )
 
 if TYPE_CHECKING:
@@ -1781,6 +1787,7 @@ class SearchTraceUtils(SearchUtils):
         "end_time_ms",
         "status",
         "client_request_id",
+        "skill",
         # The following keys are mapped to tags or metadata
         "name",
         "run_id",
@@ -1835,6 +1842,7 @@ class SearchTraceUtils(SearchUtils):
     _TAG_IDENTIFIER = "tag"
     _ATTRIBUTE_IDENTIFIER = "attribute"
     _SPAN_IDENTIFIER = "span"
+    _SKILL_IDENTIFIER = "skill"
     _FEEDBACK_IDENTIFIER = "feedback"
     _EXPECTATION_IDENTIFIER = "expectation"
     _ISSUE_IDENTIFIER = "issue"
@@ -1852,6 +1860,7 @@ class SearchTraceUtils(SearchUtils):
         _REQUEST_METADATA_IDENTIFIER,
         _ATTRIBUTE_IDENTIFIER,
         _SPAN_IDENTIFIER,
+        _SKILL_IDENTIFIER,
         _FEEDBACK_IDENTIFIER,
         _EXPECTATION_IDENTIFIER,
         _ISSUE_IDENTIFIER,
@@ -1966,7 +1975,74 @@ class SearchTraceUtils(SearchUtils):
     @classmethod
     def parse_search_filter_for_search_traces(cls, filter_string):
         parsed = cls.parse_search_filter(filter_string)
+        for comparison in parsed:
+            cls._validate_skill_filter(comparison)
         return [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
+
+    @classmethod
+    def _validate_skill_filter(cls, comparison):
+        key_type = comparison["type"]
+        key = comparison["key"]
+        comparator = comparison["comparator"].upper()
+
+        if key_type == cls._ATTRIBUTE_IDENTIFIER and key == "skill":
+            if comparator != "=":
+                raise MlflowException.invalid_parameter_value(
+                    f"Invalid comparator '{comparator}' for skill filter. Only '=' is supported."
+                )
+            cls._parse_skill_filter_identity(comparison["value"])
+        elif key_type == cls._SKILL_IDENTIFIER:
+            raise MlflowException.invalid_parameter_value(
+                f"The skill.{key} filter is not supported. Include the optional workspace "
+                "prefix in the skill filter value instead."
+            )
+
+    @staticmethod
+    def _parse_skill_filter_identity(value):
+        if not isinstance(value, str):
+            raise MlflowException.invalid_parameter_value(
+                "Skill filter value must be a quoted skill identity."
+            )
+
+        workspace = None
+        if ":" in value:
+            workspace, value = value.split(":", 1)
+            if not workspace or not value:
+                raise MlflowException.invalid_parameter_value(
+                    "Skill filter workspace prefixes must be followed by a skill identity."
+                )
+            WorkspaceNameValidator.validate(workspace)
+
+        organization = ""
+        identity = value
+        if identity.startswith("@"):
+            organization, separator, identity = identity[1:].partition("/")
+            if not separator or not organization:
+                raise MlflowException.invalid_parameter_value(
+                    "Skill filter identities must be 'name' or '@organization/name', "
+                    "optionally followed by '/version'."
+                )
+
+        name = identity
+        version = None
+        if "/" in identity:
+            name, separator, version_text = identity.rpartition("/")
+            if not separator or not version_text.isdigit():
+                raise MlflowException.invalid_parameter_value(
+                    "Skill filter versions must be positive integers."
+                )
+            try:
+                version = int(version_text)
+            except ValueError as e:
+                raise MlflowException.invalid_parameter_value(
+                    "Skill filter versions must be positive integers."
+                ) from e
+
+        _validate_organization_name(organization)
+        _validate_skill_name(name)
+        if version is not None:
+            _validate_skill_version(version)
+        return workspace, organization, name, version
 
     @classmethod
     def _replace_key_to_tag_or_metadata(cls, parsed: dict[str, Any]):
@@ -2237,7 +2313,14 @@ class SearchTraceUtils(SearchUtils):
 
     @classmethod
     def _get_value(cls, identifier_type, key, token):
-        if identifier_type == cls._TAG_IDENTIFIER:
+        if identifier_type == cls._SKILL_IDENTIFIER:
+            if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                return cls._strip_quotes(token.value, expect_quoted_value=True)
+            raise MlflowException(
+                f"Expected a quoted string value for skill filters. Got value {token.value}",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        elif identifier_type == cls._TAG_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
