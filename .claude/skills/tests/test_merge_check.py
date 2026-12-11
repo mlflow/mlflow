@@ -165,3 +165,32 @@ def test_collect_skips_assessed_revision_on_schedule(
     else:
         assessed_run.assert_called_once_with(entry["name"])
         assert "actions/runs/7" in summary.read_text()
+
+
+@pytest.mark.parametrize(
+    ("dry_run", "requested", "expected"),
+    [("true", "", 3), ("true", "1,2,3,4,5", 5), ("false", "", 5), ("", "", 5)],
+)
+def test_collect_samples_unrequested_dry_run(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    dry_run: str,
+    requested: str,
+    expected: int,
+) -> None:
+    output = tmp_path / "output.txt"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("DRY_RUN", dry_run)
+    monkeypatch.setenv("PR_NUMBERS", requested)
+    pulls = Mock(return_value=[{"number": n} for n in range(1, 6)])
+    candidate = Mock(side_effect=lambda pr: {"number": pr["number"], "head": "head", "name": "n"})
+    monkeypatch.setattr(cli, "pulls", pulls)
+    monkeypatch.setattr(cli, "candidate", candidate)
+
+    cli.collect()
+
+    pulls.assert_called_once_with(requested.split(",") if requested else [])
+    assert candidate.call_count == expected
+    assert len(json.loads(output.read_text().removeprefix("candidates="))) == expected

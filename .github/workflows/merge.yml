@@ -13,7 +13,7 @@ on:
         type: boolean
         default: true
       pr_numbers:
-        description: "Comma-separated PR numbers to assess in any state (defaults to eligible triage PRs)"
+        description: "Comma-separated PR numbers to assess in any state (defaults to eligible triage PRs, at most 3 in a dry run)"
         type: string
 
 concurrency:
@@ -31,6 +31,7 @@ env:
   MODEL: ${{ vars.MERGE_MODEL || 'system.ai.claude-opus-5-5' }}
   BASE_BRANCH: ${{ github.event.repository.default_branch }}
   PR_NUMBERS: ${{ inputs.pr_numbers }}
+  DRY_RUN: ${{ inputs.dry_run }}
 
 jobs:
   collect:

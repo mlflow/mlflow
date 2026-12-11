@@ -10,6 +10,7 @@ from typing import TypedDict, cast
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 MAX_ASSESSMENTS = 32
+MAX_DRY_RUN_ASSESSMENTS = 3
 FIELDS = [
     "number",
     "state",
@@ -191,7 +192,11 @@ def assessed_run(name: str) -> int | None:
 def collect() -> None:
     candidates: list[Candidate] = []
     scheduled = os.environ["GITHUB_EVENT_NAME"] == "schedule"
-    for pr in pulls(requested_numbers()):
+    numbers = requested_numbers()
+    # A dry run that names no PRs only previews a sample.
+    sample = os.environ.get("DRY_RUN") == "true" and not numbers
+    limit = MAX_DRY_RUN_ASSESSMENTS if sample else MAX_ASSESSMENTS
+    for pr in pulls(numbers):
         if not (entry := candidate(pr)):
             continue
         number = entry["number"]
@@ -206,7 +211,7 @@ def collect() -> None:
                 )
             continue
         candidates.append(entry)
-        if len(candidates) == MAX_ASSESSMENTS:
+        if len(candidates) == limit:
             break
     write_output("candidates", candidates)
 
