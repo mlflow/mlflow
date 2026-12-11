@@ -4,6 +4,7 @@ import asyncio
 import functools
 import json
 import re
+from typing import TYPE_CHECKING
 
 import anyio
 import httpx
@@ -32,6 +33,9 @@ from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider imp
 from mlflow.utils.proto_json_utils import parse_dict
 from mlflow.utils.rest_utils import verify_rest_response
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
+
+if TYPE_CHECKING:
+    from mlflow.mcp.tools import ToolCapability
 
 _ALLOWED_OPERATIONS = (
     api.CreateExperiment,
@@ -242,11 +246,15 @@ class _ASGIStore(RestStore):
         return response.json() if response.status_code != 204 else None
 
 
+def _enabled_capabilities() -> frozenset["ToolCapability"]:
+    return frozenset({"trace_archival"}) if is_trace_archival_enabled() else frozenset()
+
+
 def create_server_mcp_app(path: str, parent_app: FastAPI):
     from fastmcp import FastMCP
     from fastmcp.server.dependencies import get_http_request
 
-    from mlflow.mcp.server import shared_function_tools
+    from mlflow.mcp.capability_gate import CapabilityGate
     from mlflow.mcp.tools import SHARED_TOOLS
 
     header_names = _forwarded_header_names()
@@ -289,15 +297,13 @@ def create_server_mcp_app(path: str, parent_app: FastAPI):
                 functools.partial(fn, ctx, **arguments), limiter=limiter()
             )
 
-    workspaces_enabled = MLFLOW_ENABLE_WORKSPACES.get()
     read_only = MLFLOW_SERVER_MCP_READ_ONLY.get()
-    server = FastMCP(
-        name="MLflow Tracking",
-        tools=shared_function_tools(
-            [tool for tool in SHARED_TOOLS if not read_only or tool.read_only],
-            workspaces_enabled=workspaces_enabled,
-            capabilities={"trace_archival"} if is_trace_archival_enabled() else set(),
-            call_tool=call_tool,
-        ),
+    gate = CapabilityGate(
+        [tool for tool in SHARED_TOOLS if not read_only or tool.read_only],
+        enabled_capabilities=_enabled_capabilities,
+        workspaces_enabled=MLFLOW_ENABLE_WORKSPACES.get(),
+        call_tool=call_tool,
     )
+    server = FastMCP(name="MLflow Tracking", tools=gate.registered_tools)
+    server.add_middleware(gate)
     return server.http_app(path=path, transport="streamable-http", stateless_http=True)

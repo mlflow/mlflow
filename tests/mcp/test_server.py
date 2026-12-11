@@ -410,6 +410,21 @@ def test_authentication_for_discovery_and_tool_calls(basic_auth_url):
     url = basic_auth_url
     reader = create_user(url)
     rest = f"{url}/api/2.0/mlflow/experiments"
+    for origin in ("http://localhost:3000", "https://other.invalid"):
+        preflight = httpx.options(
+            f"{url}/mcp",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization, content-type",
+            },
+        )
+        if origin == "http://localhost:3000":
+            assert preflight.status_code == 200
+            assert preflight.headers["access-control-allow-origin"] == origin
+        else:
+            assert "access-control-allow-origin" not in preflight.headers
+
     for credentials in (None, (reader[0], "wrong-password")):
         assert httpx.post(f"{rest}/search", json={}, auth=credentials).status_code == 401
         for method, params in [

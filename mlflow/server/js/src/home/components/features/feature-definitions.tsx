@@ -33,6 +33,19 @@ export const featureDefinitions: FeatureDefinition[] = [
     componentId: 'mlflow.home.feature_card.tracing',
   },
   {
+    id: 'evaluation',
+    icon: BeakerIcon,
+    title: <FormattedMessage defaultMessage="Evaluation" description="Feature card title for evaluation" />,
+    summary: (
+      <FormattedMessage
+        defaultMessage="Measure and compare LLM quality with built-in and custom scorers."
+        description="Feature card summary for evaluation"
+      />
+    ),
+    docsLink: 'https://mlflow.org/docs/latest/llms/llm-evaluate/index.html',
+    componentId: 'mlflow.home.feature_card.evaluation',
+  },
+  {
     id: 'tracking-mcp',
     icon: LinkIcon,
     title: (
@@ -49,19 +62,6 @@ export const featureDefinitions: FeatureDefinition[] = [
     ),
     docsLink: 'https://mlflow.org/docs/latest/genai/mcp/#connect-to-a-tracking-server-over-http',
     componentId: 'mlflow.home.feature_card.tracking_mcp',
-  },
-  {
-    id: 'evaluation',
-    icon: BeakerIcon,
-    title: <FormattedMessage defaultMessage="Evaluation" description="Feature card title for evaluation" />,
-    summary: (
-      <FormattedMessage
-        defaultMessage="Measure and compare LLM quality with built-in and custom scorers."
-        description="Feature card summary for evaluation"
-      />
-    ),
-    docsLink: 'https://mlflow.org/docs/latest/llms/llm-evaluate/index.html',
-    componentId: 'mlflow.home.feature_card.evaluation',
   },
   {
     id: 'prompts',
