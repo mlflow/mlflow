@@ -400,7 +400,7 @@ class Linter(ast.NodeVisitor):
         self.is_mlflow_init_py = path == Path("mlflow", "__init__.py")
         self.is_test_file = path.name.startswith("test_")
         self.imported_modules: set[str] = set()
-        self.top_level_imports: set[tuple[str, str, str | None]] = set()
+        self.top_level_imports: rules.redundant_lazy_import.TopLevelImports = {}
         self.lazy_modules: dict[str, Range] = {}
         self.offset = offset or Position(0, 0)
         self.resolver = Resolver()

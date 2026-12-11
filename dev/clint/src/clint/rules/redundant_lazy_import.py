@@ -3,6 +3,8 @@ import ast
 from clint.rules.base import Rule
 
 TopLevelImport = tuple[str, str, str | None]
+# Maps each top-level import to the line of its first occurrence.
+TopLevelImports = dict[TopLevelImport, int]
 
 
 class RedundantLazyImport(Rule):
@@ -10,17 +12,29 @@ class RedundantLazyImport(Rule):
         return "This symbol is already imported at the top level of this module."
 
     @staticmethod
-    def collect_top_level_imports(module: ast.Module) -> set[TopLevelImport]:
+    def collect_top_level_imports(module: ast.Module) -> TopLevelImports:
         """Collect unconditional top-level imports (excluding `if TYPE_CHECKING:` and `try:`)."""
-        imports: set[TopLevelImport] = set()
+        imports: TopLevelImports = {}
         for stmt in module.body:
             if isinstance(stmt, ast.Import):
-                imports.update(("import", alias.name, alias.asname) for alias in stmt.names)
+                keys = [("import", alias.name, alias.asname) for alias in stmt.names]
             elif isinstance(stmt, ast.ImportFrom) and stmt.level == 0 and stmt.module:
-                imports.update(
-                    (f"from:{stmt.module}", alias.name, alias.asname) for alias in stmt.names
-                )
+                keys = [(f"from:{stmt.module}", a.name, a.asname) for a in stmt.names]
+            else:
+                continue
+            for key in keys:
+                imports.setdefault(key, stmt.lineno)
         return imports
+
+    @staticmethod
+    def _is_covered(
+        key: TopLevelImport,
+        top_level: TopLevelImports,
+        stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
+    ) -> bool:
+        # A function that runs at import time, before a later top-level import, still needs its own.
+        line = top_level.get(key)
+        return line is not None and line < stack[0].lineno
 
     @staticmethod
     def _enclosing_bound_names(
@@ -49,7 +63,16 @@ class RedundantLazyImport(Rule):
                 return
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 out.add(node.name)
+                # `nonlocal x` in a nested scope makes `x` a binding of this function.
+                out.update(
+                    name
+                    for sub in ast.walk(node)
+                    if isinstance(sub, (ast.Nonlocal, ast.Global))
+                    for name in sub.names
+                )
                 return
+            if isinstance(node, (ast.Nonlocal, ast.Global)):
+                out.update(node.names)
             if isinstance(node, ast.Lambda):
                 return
             if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
@@ -74,25 +97,28 @@ class RedundantLazyImport(Rule):
     def check_import(
         node: ast.Import,
         alias: ast.alias,
-        top_level: set[TopLevelImport],
+        top_level: TopLevelImports,
         stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
     ) -> bool:
         bound_name = alias.asname or alias.name.split(".", 1)[0]
         if bound_name in RedundantLazyImport._enclosing_bound_names(stack, node):
             return False
-        return ("import", alias.name, alias.asname) in top_level
+        key = ("import", alias.name, alias.asname)
+        return RedundantLazyImport._is_covered(key, top_level, stack)
 
     @staticmethod
     def check_import_from(
         node: ast.ImportFrom,
-        top_level: set[TopLevelImport],
+        top_level: TopLevelImports,
         stack: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef],
     ) -> bool:
         if node.level != 0 or not node.module:
             return False
         shadowed = RedundantLazyImport._enclosing_bound_names(stack, node)
         return any(
-            (f"from:{node.module}", alias.name, alias.asname) in top_level
+            RedundantLazyImport._is_covered(
+                (f"from:{node.module}", alias.name, alias.asname), top_level, stack
+            )
             and (alias.asname or alias.name) not in shadowed
             for alias in node.names
         )

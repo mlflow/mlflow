@@ -102,3 +102,55 @@ def g(v):
     config = Config(select={RedundantLazyImport.name})
     results = lint_file(Path("mlflow/foo.py"), code, config, index)
     assert results == []
+
+
+def test_redundant_lazy_import_ignores_nonlocal_in_nested_function(index: SymbolIndex) -> None:
+    code = """
+import numpy as np
+
+def g():
+    import numpy as np
+
+    def inner():
+        nonlocal np
+        np = 1
+
+    inner()
+    return np
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert results == []
+
+
+def test_redundant_lazy_import_ignores_function_defined_before_top_level_import(
+    index: SymbolIndex,
+) -> None:
+    code = """
+def early():
+    from mlflow.utils.time import get_current_time_millis
+    return get_current_time_millis
+
+early()
+
+from mlflow.utils.time import get_current_time_millis
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert results == []
+
+
+def test_redundant_lazy_import_flags_function_defined_after_top_level_import(
+    index: SymbolIndex,
+) -> None:
+    code = """
+from mlflow.utils.time import get_current_time_millis
+
+def late():
+    from mlflow.utils.time import get_current_time_millis
+    return get_current_time_millis
+"""
+    config = Config(select={RedundantLazyImport.name})
+    results = lint_file(Path("mlflow/foo.py"), code, config, index)
+    assert len(results) == 1
+    assert isinstance(results[0].rule, RedundantLazyImport)
