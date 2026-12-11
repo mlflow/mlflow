@@ -342,8 +342,8 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
 @pytest.mark.parametrize(
     ("change", "missing", "status"),
     [
-        ({}, [], "Requested auto merge"),
-        ({"mergeStateStatus": "BLOCKED"}, [], "Requested auto merge"),
+        ({}, [], "Enabled auto-merge"),
+        ({"mergeStateStatus": "BLOCKED"}, [], "Enabled auto-merge"),
         ({"mergeStateStatus": "BLOCKED"}, ["mlflow-review[bot]"], "ineligible"),
         ({"mergeStateStatus": "DIRTY"}, [], "Waiting"),
         ({"mergeStateStatus": "UNKNOWN"}, [], "Waiting"),
@@ -416,7 +416,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     else:
         approvals.assert_called_once_with(123, change.get("headRefOid", head))
     expected = [] if status == "ineligible" else [issue]
-    if status == "Requested auto merge":
+    if status == "Enabled auto-merge":
         expected.append(
             call("api", "graphql", "-f", "id=PR_123", "-f", f"query={cli.QUEUE_STATUS_QUERY}")
         )
@@ -443,7 +443,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
                 "<p>Small fix.<br>Covers &lt;input&gt; and &#64;example.</p>"
             )
         else:
-            status = "Would request auto-merge"
+            status = "Would enable auto-merge"
     assert gh.call_args_list == expected
     assert status in (tmp_path / "summary").read_text()
 
@@ -454,7 +454,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         (True, [], "Already in"),
         (False, [{"beforeCommit": {"oid": "head"}}], "was removed"),
         (False, [{"__typename": "AutoMergeDisabledEvent"}], "was disabled"),
-        (False, [{"__typename": "PullRequestCommit"}], "Would request"),
+        (False, [{"__typename": "PullRequestCommit"}], "Would enable"),
     ],
 )
 def test_scheduled_retry_respects_queue_state(
@@ -485,7 +485,7 @@ def test_scheduled_retry_respects_queue_state(
 
 
 @pytest.mark.parametrize("outcome", ["merge_error", "comment_error"])
-def test_auto_merge_reports_request_and_comment_failures(
+def test_auto_merge_reports_enable_and_comment_failures(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
 ) -> None:
     monkeypatch.setenv("AUTO_MERGE", "true")
@@ -517,13 +517,13 @@ def test_auto_merge_reports_request_and_comment_failures(
     summary = (tmp_path / "summary").read_text()
     if outcome == "comment_error":
         assert gh.call_args.args[:2] == ("pr", "comment")
-        assert "Requested auto merge, but posting the rationale failed" in summary
+        assert "Enabled auto-merge, but posting the rationale failed" in summary
     else:
         assert gh.call_count == 2
         assert gh.call_args == call(
             "pr", "merge", "1", "--repo", cli.REPO, "--auto", "--match-head-commit", "head"
         )
-        assert "Failed to request auto-merge" in summary
+        assert "Failed to enable auto-merge" in summary
 
 
 def test_auto_merge_continues_after_github_failure(
@@ -536,14 +536,14 @@ def test_auto_merge_continues_after_github_failure(
         Mock(return_value=[(entry, {"merge": True, "rationale": "OK"}) for entry in entries]),
     )
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
-    submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Requested auto merge"])
+    submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Enabled auto-merge"])
     monkeypatch.setattr(cli, "enable_auto_merge", submit)
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
         cli.auto_merge()
 
     assert submit.call_args_list == [call(entry, "OK") for entry in entries]
-    assert "Requested auto merge" in (tmp_path / "summary").read_text()
+    assert "Enabled auto-merge" in (tmp_path / "summary").read_text()
 
 
 @pytest.mark.parametrize("default_token", ["app-token", "workflow-token"])

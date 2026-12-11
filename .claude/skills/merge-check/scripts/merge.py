@@ -382,7 +382,7 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
             case [{"beforeCommit": {"oid": oid}}] if oid == entry["head"]:
                 return "This revision was removed from the merge queue."
     if os.environ.get("AUTO_MERGE") != "true":
-        return "Would request auto-merge for the assessed commit."
+        return "Would enable auto-merge for the assessed commit."
     text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
     head = entry["head"]
     run_url = f"{os.environ['RUN_URL']}?pr={number}"
@@ -401,7 +401,7 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
         )
     except subprocess.CalledProcessError as e:
         raise RationaleCommentError from e
-    return "Requested auto merge and posted the rationale."
+    return "Enabled auto-merge and posted the rationale."
 
 
 def auto_merge() -> None:
@@ -428,10 +428,10 @@ def auto_merge() -> None:
                 status = enable_auto_merge(entry, result["rationale"])
             except RationaleCommentError:
                 failed.append(entry["number"])
-                status = "Requested auto merge, but posting the rationale failed."
+                status = "Enabled auto-merge, but posting the rationale failed."
             except subprocess.CalledProcessError:
                 failed.append(entry["number"])
-                status = "Failed to request auto-merge. See the job log."
+                status = "Failed to enable auto-merge. See the job log."
             print(f"{status}\n", file=summary)
     if failed:
         raise SystemExit(f"Auto-merge failed for PRs {failed}")
