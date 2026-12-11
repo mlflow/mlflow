@@ -1,6 +1,7 @@
 # This file contains utility functions for scorer functionality.
 
 import ast
+import dis
 import hashlib
 import inspect
 import json
@@ -165,6 +166,28 @@ def _signature_param_names(signature: str) -> set[str]:
             f"Invalid signature format: {signature!r}", error_code=INVALID_PARAMETER_VALUE
         )
     return {arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+
+
+def find_undefined_names(source: str, signature: str, func_name: str) -> list[str]:
+    """
+    Names that a ``@scorer`` function body reads but that won't be defined when the body runs as
+    a registered scorer, such as module-level constants, helper functions, top-level imports and
+    variables from an enclosing function. The body is rebuilt with ``recreate_function``, the same
+    way it is rebuilt when a registered scorer runs, and every global name its code loads is
+    checked against the rebuilt function's globals and builtins.
+    """
+    func = recreate_function(source, signature, func_name)
+    defined = func.__globals__.keys() | func.__builtins__.keys()
+    names = set()
+    codes = [func.__code__]
+    # Nested functions, lambdas and comprehensions are code objects in `co_consts`
+    while codes:
+        code = codes.pop()
+        names.update(
+            instr.argval for instr in dis.get_instructions(code) if instr.opname == "LOAD_GLOBAL"
+        )
+        codes.extend(const for const in code.co_consts if inspect.iscode(const))
+    return sorted(names - defined)
 
 
 def recreate_function(source: str, signature: str, func_name: str) -> Callable[..., Any]:
