@@ -617,6 +617,48 @@ def test_tracing_client_search_traces_with_model_id(monkeypatch, sql_warehouse_i
     )
 
 
+@pytest.mark.parametrize(
+    ("experiment_ids", "expected_locations"),
+    [
+        (None, ["2"]),
+        (["1", "2"], None),
+    ],
+)
+def test_tracing_client_search_traces_with_run_id_and_no_locations(
+    experiment_ids, expected_locations
+):
+    mock_store = Mock()
+    mock_store.search_traces.return_value = ([], None)
+    mock_store.get_run.return_value.info.experiment_id = "2"
+
+    with patch("mlflow.tracing.client._get_store", return_value=mock_store) as mock_get_store:
+        TracingClient().search_traces(experiment_ids=experiment_ids, run_id="run_id")
+
+    mock_get_store.assert_called()
+    mock_store.get_run.assert_called_once_with("run_id")
+    mock_store.search_traces.assert_called_once()
+    call_kwargs = mock_store.search_traces.call_args.kwargs
+    assert call_kwargs["filter_string"] == "attribute.run_id = 'run_id'"
+    assert call_kwargs["experiment_ids"] == experiment_ids
+    assert call_kwargs["locations"] == expected_locations
+
+
+@pytest.mark.parametrize("search_scope", [{"experiment_ids": ["1"]}, {"locations": []}])
+def test_tracing_client_search_traces_with_run_id_outside_search_scope(search_scope):
+    mock_store = Mock()
+    mock_store.get_run.return_value.info.experiment_id = "2"
+
+    with (
+        patch("mlflow.tracing.client._get_store", return_value=mock_store) as mock_get_store,
+        pytest.raises(MlflowException, match="Run run_id belongs to experiment 2") as exc,
+    ):
+        TracingClient().search_traces(**search_scope, run_id="run_id")
+
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_get_store.assert_called()
+    mock_store.search_traces.assert_not_called()
+
+
 @skip_when_testing_trace_sdk
 def test_tracing_client_get_trace_with_database_stored_spans():
     client = TracingClient()

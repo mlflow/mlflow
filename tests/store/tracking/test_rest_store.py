@@ -74,8 +74,10 @@ from mlflow.exceptions import (
 from mlflow.models import Model
 from mlflow.protos.databricks_pb2 import (
     ENDPOINT_NOT_FOUND,
+    INVALID_PARAMETER_VALUE,
     PERMISSION_DENIED,
     RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
 )
 from mlflow.protos.issues_pb2 import CreateIssue, SearchIssues, UpdateIssue
 from mlflow.protos.service_pb2 import (
@@ -1048,6 +1050,93 @@ def test_search_traces_errors():
         match="Searching traces by model_id is not supported on the current tracking server.",
     ):
         store.search_traces(model_id="model_id")
+
+
+def test_search_traces_without_locations_sends_v3_request_without_locations():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch.object(
+        store, "_call_endpoint", return_value=SearchTracesV3.Response()
+    ) as mock_endpoint:
+        assert store.search_traces(
+            filter_string="mcp_server = 'com.example/weather'", max_results=10
+        ) == ([], None)
+
+    mock_endpoint.assert_called_once()
+    proto, body, endpoint = mock_endpoint.call_args.args
+    assert proto is SearchTracesV3
+    assert endpoint == f"{_V3_TRACE_REST_API_PATH_PREFIX}/search"
+    assert json.loads(body) == {
+        "filter": "mcp_server = 'com.example/weather'",
+        "max_results": 10,
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        pytest.param(
+            RestException({
+                "error_code": "INVALID_PARAMETER_VALUE",
+                "message": (
+                    "Missing value for required parameter 'locations'. "
+                    "See the API docs for more information about request parameters."
+                ),
+            }),
+            "This tracking server does not support searching traces without `locations`",
+            id="missing-locations",
+        ),
+        pytest.param(
+            MlflowException(
+                "API request to endpoint /api/3.0/mlflow/traces/search failed with error code "
+                "404 != 200",
+                error_code=ENDPOINT_NOT_FOUND,
+            ),
+            "The tracking server returned 404 for the trace search endpoint. Check that the "
+            "tracking URI is correct",
+            id="endpoint-not-found",
+        ),
+    ],
+)
+def test_search_traces_without_locations_on_old_server(error, message):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with (
+        mock.patch.object(store, "_call_endpoint", side_effect=error) as mock_endpoint,
+        pytest.raises(MlflowException, match=message) as exc_info,
+    ):
+        store.search_traces()
+
+    mock_endpoint.assert_called_once()
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert exc_info.value.__cause__ is error
+
+
+def test_search_traces_without_locations_keeps_other_errors():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    error = RestException({
+        "error_code": "INVALID_PARAMETER_VALUE",
+        "message": "Invalid clause(s) in filter string: 'mcp_server'.",
+    })
+
+    with (
+        mock.patch.object(store, "_call_endpoint", side_effect=error) as mock_endpoint,
+        pytest.raises(RestException, match="Invalid clause") as exc_info,
+    ):
+        store.search_traces(filter_string="mcp_server")
+
+    mock_endpoint.assert_called_once()
+    assert exc_info.value is error
+
+
+@pytest.mark.parametrize("kwargs", [{"locations": []}, {"experiment_ids": []}])
+def test_search_traces_with_empty_locations_sends_no_request(kwargs):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch.object(store, "_call_endpoint") as mock_endpoint:
+        assert store.search_traces(**kwargs) == ([], None)
+
+    mock_endpoint.assert_not_called()
 
 
 def test_search_traces_v3_endpoint_not_found_falls_back_to_v2():

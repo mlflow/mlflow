@@ -21,6 +21,7 @@ from mlflow.utils.validation import (
     _find_destination_keys,
     _is_numeric,
     _parse_trace_archival_duration_config,
+    _resolve_experiment_ids_and_locations,
     _validate_alias_name,
     _validate_alias_name_reserved,
     _validate_batch_log_data,
@@ -1678,3 +1679,18 @@ def test_validate_text_field_rejects_values_the_database_would_refuse(value, mat
     with pytest.raises(MlflowException, match=match) as exc:
         _validate_text_field("Field", value, 5)
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    ("experiment_ids", "locations", "expected"),
+    [
+        (None, None, None),
+        (None, [], []),
+        ([], None, []),
+        (["1"], None, ["1"]),
+        (None, ["1", "2"], ["1", "2"]),
+        ([], ["1"], ["1"]),
+    ],
+)
+def test_resolve_experiment_ids_and_locations(experiment_ids, locations, expected):
+    assert _resolve_experiment_ids_and_locations(experiment_ids, locations) == expected

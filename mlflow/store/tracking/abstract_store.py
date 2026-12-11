@@ -536,7 +536,11 @@ class AbstractStore(SkillRegistryMixin, MCPServerRegistryMixin, GatewayStoreMixi
             page_token: Token specifying the next page of results. It should be obtained from
                 a ``search_traces`` call.
             model_id: If specified, return traces associated with the model ID.
-            locations: A list of locations to search over.
+            locations: A list of locations to search over. ``None`` searches every active
+                experiment in the active workspace, and an empty list matches nothing or is
+                rejected with ``INVALID_PARAMETER_VALUE``, as the Databricks store does. A store
+                that cannot search a whole workspace should raise ``INVALID_PARAMETER_VALUE``,
+                as the file store does.
 
         Returns:
             A tuple of a list of :py:class:`TraceInfo <mlflow.entities.TraceInfo>` objects that

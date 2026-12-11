@@ -72,7 +72,11 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceMetrics,
     SqlTraceTag,
 )
-from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore, _TraceArchiveCandidate
+from mlflow.store.tracking.sqlalchemy_store import (
+    SqlAlchemyStore,
+    _get_filter_clauses_for_search_traces,
+    _TraceArchiveCandidate,
+)
 from mlflow.store.tracking.utils.trace_archival import _TraceDeleteSelection
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
 from mlflow.tracing.constant import (
@@ -951,6 +955,105 @@ def test_search_traces_pagination(store_with_traces):
     traces, token = store_with_traces.search_traces(exps, max_results=2, page_token=token)
     assert [t.trace_id for t in traces] == ["tr-0"]
     assert token is None
+
+
+@pytest.mark.parametrize("kwargs", [{"locations": []}, {"experiment_ids": []}])
+def test_search_traces_with_empty_locations_matches_nothing(store_with_traces, kwargs):
+    assert store_with_traces.search_traces(**kwargs) == ([], None)
+
+
+def test_search_traces_without_locations_excludes_deleted_experiments(store_with_traces):
+    exp1 = store_with_traces.get_experiment_by_name("exp1").experiment_id
+    exp2 = store_with_traces.get_experiment_by_name("exp2").experiment_id
+    store_with_traces.delete_experiment(exp2)
+
+    traces, token = store_with_traces.search_traces()
+    assert [t.trace_id for t in traces] == ["tr-4", "tr-3", "tr-2"]
+    assert token is None
+    traces, token = store_with_traces.search_traces(max_results=2)
+    assert [t.trace_id for t in traces] == ["tr-4", "tr-3"]
+    traces, token = store_with_traces.search_traces(max_results=2, page_token=token)
+    assert [t.trace_id for t in traces] == ["tr-2"]
+    assert token is None
+    traces, _ = store_with_traces.search_traces(filter_string=f"trace.experiment_id = '{exp2}'")
+    assert traces == []
+
+    traces, _ = store_with_traces.search_traces(locations=[exp2])
+    assert [t.trace_id for t in traces] == ["tr-1", "tr-0"]
+    traces, _ = store_with_traces.search_traces(locations=[exp1, exp2])
+    assert [t.trace_id for t in traces] == ["tr-4", "tr-3", "tr-2", "tr-1", "tr-0"]
+
+    store_with_traces.restore_experiment(exp2)
+    traces, _ = store_with_traces.search_traces()
+    assert [t.trace_id for t in traces] == ["tr-4", "tr-3", "tr-2", "tr-1", "tr-0"]
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_ids"),
+    [
+        ("trace.experiment_id = '{exp1}'", ["tr-4", "tr-3", "tr-2"]),
+        ("trace.experiment_id != '{exp1}'", ["tr-1", "tr-0"]),
+        ("trace.experiment_id IN ('{exp1}', '{exp2}')", ["tr-4", "tr-3", "tr-2", "tr-1", "tr-0"]),
+        ("trace.experiment_id NOT IN ('{exp2}')", ["tr-4", "tr-3", "tr-2"]),
+        ("trace.experiment_id = '{exp1}' AND tag.fruit = 'apple'", ["tr-2"]),
+        ("trace.experiment_id = '{exp1}' AND trace.experiment_id != '{exp1}'", []),
+        ("trace.experiment_id = '9223372036854775807'", []),
+        ("tag.experiment_id = 'abc'", []),
+        ("metadata.experiment_id = 'abc'", []),
+    ],
+)
+def test_search_traces_experiment_id_filter(store_with_traces, filter_string, expected_ids):
+    exp1 = store_with_traces.get_experiment_by_name("exp1").experiment_id
+    exp2 = store_with_traces.get_experiment_by_name("exp2").experiment_id
+
+    traces, _ = store_with_traces.search_traces(
+        filter_string=filter_string.format(exp1=exp1, exp2=exp2)
+    )
+    assert [t.trace_id for t in traces] == expected_ids
+
+
+def test_search_traces_experiment_id_filter_narrows_named_locations(store_with_traces):
+    exp1 = store_with_traces.get_experiment_by_name("exp1").experiment_id
+    exp2 = store_with_traces.get_experiment_by_name("exp2").experiment_id
+
+    traces, _ = store_with_traces.search_traces(
+        locations=[exp1], filter_string=f"trace.experiment_id IN ('{exp1}', '{exp2}')"
+    )
+    assert [t.trace_id for t in traces] == ["tr-4", "tr-3", "tr-2"]
+    traces, _ = store_with_traces.search_traces(
+        locations=[exp1], filter_string=f"trace.experiment_id = '{exp2}'"
+    )
+    assert traces == []
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected"),
+    [
+        ("trace.experiment_id = '5'", 5),
+        ("trace.experiment_id != '5'", 5),
+        ("trace.experiment_id IN ('5', '6')", [5, 6]),
+        ("trace.experiment_id NOT IN ('5', '6')", [5, 6]),
+    ],
+)
+def test_search_traces_experiment_id_filter_binds_integers(store, filter_string, expected):
+    # SQLite compares a quoted number with the INTEGER column anyway; PostgreSQL rejects it.
+    with store.ManagedSessionMaker() as session:
+        query = session.query(SqlTraceInfo)
+        attribute_filters, *_ = _get_filter_clauses_for_search_traces(
+            filter_string,
+            session,
+            store._get_dialect(),
+            query,
+            workspace=store._get_active_workspace(),
+        )
+        statement = query.filter(*attribute_filters).statement
+    assert list(statement.compile().params.values()) == [expected]
+    psycopg_sql = str(
+        statement.compile(
+            dialect=postgresql.psycopg.dialect(), compile_kwargs={"render_postcompile": True}
+        )
+    )
+    assert "::BIGINT" in psycopg_sql
 
 
 @pytest.mark.parametrize("page_size", [5, 2, 1])
@@ -1839,6 +1942,7 @@ def test_search_traces_span_filters_use_correlated_exists(store: SqlAlchemyStore
             session,
             store._get_dialect(),
             store._trace_query(session).filter(SqlTraceInfo.experiment_id == int(exp_id)),
+            workspace=store._get_active_workspace(),
         )
         stmt = store._apply_trace_filter_clauses(
             stmt,
@@ -2691,6 +2795,81 @@ def test_search_traces_session_scoped_assessment_is_limited_to_requested_experim
     traces, _ = store.search_traces([searched_experiment_id], filter_string=filter_string)
 
     assert {trace.request_id for trace in traces} == expected_trace_ids
+
+
+@pytest.mark.parametrize(
+    "experiment_filter",
+    ["trace.experiment_id IN ('{searched}')", "trace.experiment_id NOT IN ('{other}')"],
+)
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ('feedback.session_quality = "good"', set()),
+        ("feedback.session_quality IS NOT NULL", set()),
+        ("feedback.session_quality IS NULL", {"searched-trace"}),
+    ],
+)
+def test_search_traces_session_scoped_assessment_is_limited_to_filtered_experiments(
+    store: SqlAlchemyStore,
+    experiment_filter: str,
+    filter_string: str,
+    expected_trace_ids: set[str],
+):
+    searched_experiment_id = store.create_experiment("searched-experiment")
+    other_experiment_id = store.create_experiment("other-experiment")
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "shared-session"}
+    _create_trace(store, "searched-trace", searched_experiment_id, trace_metadata=session_metadata)
+    _create_trace(store, "other-trace", other_experiment_id, trace_metadata=session_metadata)
+    store.create_assessment(
+        Feedback(
+            trace_id="other-trace",
+            name="session_quality",
+            value="good",
+            source=AssessmentSource(source_type="HUMAN", source_id="user@example.com"),
+            metadata=session_metadata,
+        )
+    )
+    experiment_filter = experiment_filter.format(
+        searched=searched_experiment_id, other=other_experiment_id
+    )
+
+    traces, _ = store.search_traces(filter_string=f"{experiment_filter} AND {filter_string}")
+
+    assert {trace.request_id for trace in traces} == expected_trace_ids
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ('feedback.session_quality = "good"', set()),
+        ("feedback.session_quality IS NOT NULL", set()),
+        ("feedback.session_quality IS NULL", {"active-trace"}),
+    ],
+)
+def test_search_traces_session_scoped_assessment_without_locations_excludes_deleted_experiments(
+    store: SqlAlchemyStore,
+    filter_string: str,
+    expected_trace_ids: set[str],
+):
+    active_experiment_id = store.create_experiment("active-experiment")
+    deleted_experiment_id = store.create_experiment("deleted-experiment")
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "shared-session"}
+    _create_trace(store, "active-trace", active_experiment_id, trace_metadata=session_metadata)
+    _create_trace(store, "deleted-trace", deleted_experiment_id, trace_metadata=session_metadata)
+    store.create_assessment(
+        Feedback(
+            trace_id="deleted-trace",
+            name="session_quality",
+            value="good",
+            source=AssessmentSource(source_type="HUMAN", source_id="user@example.com"),
+            metadata=session_metadata,
+        )
+    )
+    store.delete_experiment(deleted_experiment_id)
+
+    traces, _ = store.search_traces(filter_string=filter_string)
+
+    assert {trace.trace_id for trace in traces} == expected_trace_ids
 
 
 def test_search_traces_with_expectation_like_filters(store: SqlAlchemyStore):

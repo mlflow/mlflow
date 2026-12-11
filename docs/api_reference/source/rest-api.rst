@@ -10828,7 +10828,8 @@ SearchTracesV3
 +-------------+----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------+
 | Field Name  |                  Type                  |                                                                  Description                                                                  |
 +=============+========================================+===============================================================================================================================================+
-| locations   | An array of :ref:`mlflowtracelocation` | A list of MLflow experiments to search over.                                                                                                  |
+| locations   | An array of :ref:`mlflowtracelocation` | A list of MLflow experiments to search over. If omitted, the search covers every active experiment in the active workspace that the caller    |
+|             |                                        | can read, which only database-backed tracking stores support. An empty list matches nothing.                                                  |
 +-------------+----------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------+
 | filter      | ``STRING``                             | A filter expression over trace attributes and tags that allows returning a subset of traces. The syntax is a subset of SQL that supports      |
 |             |                                        | ANDing together binary operations Example: ``trace.status = 'OK' and trace.timestamp_ms > 1711089570679``.                                    |

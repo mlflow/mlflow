@@ -2255,6 +2255,11 @@ class FileStore(AbstractStore):
             not be meaningful in such cases.
         """
         locations = _resolve_experiment_ids_and_locations(experiment_ids, locations)
+        if locations is None:
+            raise MlflowException.invalid_parameter_value(
+                "Searching traces without `locations` is not supported by the file store. "
+                "Specify the experiments to search, or use a database-backed tracking store."
+            )
         if max_results > SEARCH_MAX_RESULTS_THRESHOLD:
             raise MlflowException(
                 "Invalid value for request parameter max_results. It must be at "

@@ -1317,6 +1317,124 @@ def test_search_traces_mcp_links_are_workspace_scoped(workspace_tracking_store):
         }
 
 
+@pytest.mark.parametrize(
+    ("workspace", "versions", "expected"),
+    [
+        ("team-a", "('1.0.0', '2.0.0')", ["trace-mcp-team-a"]),
+        ("team-a", "('2.0.0')", []),
+        ("team-b", "('1.0.0', '2.0.0')", ["trace-mcp-team-b"]),
+        ("team-b", "('1.0.0')", []),
+    ],
+)
+def test_search_traces_mcp_version_list_filter_is_workspace_scoped(
+    workspace_tracking_store, workspace, versions, expected
+):
+    store = workspace_tracking_store
+    experiment_ids = []
+    for link_workspace, version in [("team-a", "1.0.0"), ("team-b", "2.0.0")]:
+        with WorkspaceContext(link_workspace):
+            experiment_id = store.create_experiment("mcp-version-list-search")
+            experiment_ids.append(experiment_id)
+            _create_trace(store, f"trace-mcp-{link_workspace}", experiment_id=experiment_id)
+            upsert_mcp_server_links_for_test(
+                store,
+                f"trace-mcp-{link_workspace}",
+                [MCPServerSpanObservation("span-1", "com.example/weather", version)],
+            )
+
+    with WorkspaceContext(workspace):
+        traces, _ = store.search_traces(
+            experiment_ids,
+            filter_string=(
+                f"mcp_server = 'com.example/weather' AND mcp_server.version IN {versions}"
+            ),
+        )
+    assert [trace.trace_id for trace in traces] == expected
+
+
+def test_search_traces_mcp_filter_without_locations_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            experiment_id = store.create_experiment("mcp-workspace-search")
+            for suffix in ("linked", "unlinked"):
+                _create_trace(store, f"trace-{workspace}-{suffix}", experiment_id=experiment_id)
+            upsert_mcp_server_links_for_test(
+                store,
+                f"trace-{workspace}-linked",
+                [MCPServerSpanObservation("span-1", "com.example/weather")],
+            )
+
+    # Scoping traces to the workspace alone would let this team-b link match a team-a trace.
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add(
+            SqlSpanMCPServerLink(
+                trace_id="trace-team-a-unlinked",
+                span_id="span-1",
+                mcp_workspace="team-b",
+                mcp_name="com.example/weather",
+            )
+        )
+
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            traces, token = store.search_traces(filter_string="mcp_server = 'com.example/weather'")
+            assert [trace.trace_id for trace in traces] == [f"trace-{workspace}-linked"]
+            assert token is None
+
+
+def test_session_and_correlation_mcp_filters_are_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    experiment_ids = {}
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            experiment_ids[workspace] = store.create_experiment("mcp-sessions-correlation")
+            for suffix in ("linked", "unlinked"):
+                _create_trace(
+                    store,
+                    f"trace-{workspace}-{suffix}",
+                    experiment_id=experiment_ids[workspace],
+                    trace_metadata={
+                        TraceMetadataKey.TRACE_SESSION: f"session-{workspace}-{suffix}"
+                    },
+                )
+            upsert_mcp_server_links_for_test(
+                store,
+                f"trace-{workspace}-linked",
+                [MCPServerSpanObservation("span-1", "com.example/weather")],
+            )
+
+    # Scoping traces to the workspace alone would let this team-b link match a team-a trace.
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add(
+            SqlSpanMCPServerLink(
+                trace_id="trace-team-a-unlinked",
+                span_id="span-1",
+                mcp_workspace="team-b",
+                mcp_name="com.example/weather",
+            )
+        )
+
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            completed = store.find_completed_sessions(
+                experiment_id=experiment_ids[workspace],
+                min_last_trace_timestamp_ms=0,
+                max_last_trace_timestamp_ms=1000,
+                filter_string="mcp_server = 'com.example/weather'",
+            )
+            assert [s.session_id for s in completed] == [f"session-{workspace}-linked"]
+
+            result = store.calculate_trace_filter_correlation(
+                experiment_ids=[experiment_ids[workspace]],
+                filter_string1="mcp_server = 'com.example/weather'",
+                filter_string2="status = 'OK'",
+            )
+            assert result.filter1_count == 1
+            assert result.joint_count == 1
+            assert result.total_count == 2
+
+
 def test_get_trace_is_workspace_scoped(workspace_tracking_store):
     trace_id = f"tr-{uuid.uuid4().hex}"
     span = create_test_span(trace_id=trace_id)
@@ -1900,6 +2018,50 @@ def test_search_traces_without_locations_is_workspace_scoped_for_span_filters(
         assert results[0].trace_id == "trace-b"
 
 
+def test_search_traces_without_locations_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            for suffix in ("first", "second"):
+                experiment_id = store.create_experiment(f"unscoped-search-{suffix}")
+                _create_trace(store, f"trace-{workspace}-{suffix}", experiment_id=experiment_id)
+
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            traces, token = store.search_traces()
+            assert {trace.trace_id for trace in traces} == {
+                f"trace-{workspace}-first",
+                f"trace-{workspace}-second",
+            }
+            assert token is None
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected"),
+    [
+        ("trace.experiment_id != '{own_first}'", {"trace-team-a-second"}),
+        ("trace.experiment_id IN ('{own_second}', '{other_first}')", {"trace-team-a-second"}),
+        ("trace.experiment_id = '{other_first}'", set()),
+        ("trace.experiment_id NOT IN ('{own_first}', '{own_second}')", set()),
+    ],
+)
+def test_search_traces_experiment_id_filter_is_workspace_scoped(
+    workspace_tracking_store, filter_string, expected
+):
+    store = workspace_tracking_store
+    experiment_ids = {}
+    for workspace, owner in (("team-a", "own"), ("team-b", "other")):
+        with WorkspaceContext(workspace):
+            for suffix in ("first", "second"):
+                experiment_id = store.create_experiment(f"experiment-id-filter-{suffix}")
+                experiment_ids[f"{owner}_{suffix}"] = experiment_id
+                _create_trace(store, f"trace-{workspace}-{suffix}", experiment_id=experiment_id)
+
+    with WorkspaceContext("team-a"):
+        traces, _ = store.search_traces(filter_string=filter_string.format(**experiment_ids))
+    assert {trace.trace_id for trace in traces} == expected
+
+
 def test_search_traces_with_assessment_numeric_filters_is_workspace_scoped(
     workspace_tracking_store,
 ):
@@ -2053,6 +2215,45 @@ def test_search_traces_session_scoped_assessment_is_workspace_scoped(
         traces, _ = workspace_tracking_store.search_traces(
             locations=[exp_a], filter_string=filter_string
         )
+
+    assert {trace.trace_id for trace in traces} == expected_trace_ids
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ('feedback.session_quality = "good"', set()),
+        ("feedback.session_quality IS NOT NULL", set()),
+        ("feedback.session_quality IS NULL", {"trace-a"}),
+    ],
+)
+def test_search_traces_session_scoped_assessment_without_locations_is_workspace_scoped(
+    workspace_tracking_store,
+    filter_string: str,
+    expected_trace_ids: set[str],
+):
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "shared-session"}
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+
+    with WorkspaceContext("team-session-search-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-session-search-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a, trace_metadata=session_metadata)
+
+    with WorkspaceContext("team-session-search-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-session-search-b")
+        _create_trace(workspace_tracking_store, "trace-b", exp_b, trace_metadata=session_metadata)
+        workspace_tracking_store.create_assessment(
+            Feedback(
+                trace_id="trace-b",
+                name="session_quality",
+                value="good",
+                source=source,
+                metadata=session_metadata,
+            )
+        )
+
+    with WorkspaceContext("team-session-search-a"):
+        traces, _ = workspace_tracking_store.search_traces(filter_string=filter_string)
 
     assert {trace.trace_id for trace in traces} == expected_trace_ids
 

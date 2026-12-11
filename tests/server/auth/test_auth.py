@@ -7639,6 +7639,47 @@ def test_trace_search_v3_permission(client, monkeypatch):
     assert search_v3((user2, password2)).status_code == 200
 
 
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_trace_search_v3_without_locations_permission(client, monkeypatch):
+    user1, password1 = create_user(client.tracking_uri)
+    user2, password2 = create_user(client.tracking_uri)
+    user3, password3 = create_user(client.tracking_uri)
+
+    with User(user1, password1, monkeypatch):
+        first_experiment_id = client.create_experiment("trace_search_v3_workspace_first")
+        second_experiment_id = client.create_experiment("trace_search_v3_workspace_second")
+    with User(user3, password3, monkeypatch):
+        other_experiment_id = client.create_experiment("trace_search_v3_workspace_other")
+    first = _create_trace(client.tracking_uri, first_experiment_id, (user1, password1))
+    second = _create_trace(client.tracking_uri, second_experiment_id, (user1, password1))
+    other = _create_trace(client.tracking_uri, other_experiment_id, (user3, password3))
+
+    def search_v3(auth):
+        return requests.post(
+            url=client.tracking_uri + "/api/3.0/mlflow/traces/search", json={}, auth=auth
+        )
+
+    def trace_ids(response):
+        assert response.status_code == 200
+        return {trace["trace_id"] for trace in response.json().get("traces", [])}
+
+    assert search_v3((user2, password2)).json() == {}
+    assert trace_ids(search_v3((user1, password1))) == {first, second}
+    assert trace_ids(search_v3((user3, password3))) == {other}
+
+    _grant_experiment_permission(
+        client.tracking_uri, first_experiment_id, user2, "READ", (user1, password1)
+    )
+    assert trace_ids(search_v3((user2, password2))) == {first}
+
+    admin = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    assert trace_ids(search_v3(admin)) == {first, second, other}
+
+
 _MCP_AJAX_PREFIX = "/ajax-api/3.0/mlflow/mcp-servers"
 _MCP_REST_PREFIX = "/api/3.0/mlflow/mcp-servers"
 

@@ -1519,6 +1519,7 @@ class MlflowClient:
             run_id: A run id to scope the search. When a trace is created under an active run,
                 it will be associated with the run and you can filter on the run id to retrieve
                 the trace.
+                Without ``locations`` or ``experiment_ids``, searches the run's experiment.
             include_spans: If ``True``, include spans in the returned traces. Otherwise, only
                 the trace metadata is returned, e.g., trace ID, start time, end time, etc,
                 without any spans.
@@ -1526,6 +1527,11 @@ class MlflowClient:
             locations: A list of locations to search over. To search over experiments, provide
                 a list of experiment IDs. To search over UC tables on databricks, provide
                 a list of locations in the format `<catalog_name>.<schema_name>`.
+                Leaving out both ``locations`` and ``experiment_ids`` searches every active
+                experiment in the active workspace that the caller can read. This needs a
+                SQL-based backend store (for example ``sqlite:///mlflow.db``), used directly
+                or through a tracking server new enough to support it; older servers raise an
+                error.
             flush: If ``True``, flush any pending async trace writes before searching.
                 Useful in tests or scripts to ensure all traces are visible. Default to ``False``.
 
