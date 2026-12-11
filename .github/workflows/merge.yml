@@ -1,5 +1,7 @@
 # Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
 # gh workflow run merge.yml --ref <branch> -f dry_run=true -f pr_numbers=123,456
+# Scheduled runs use the MERGE_MODEL and MERGE_EFFORT repository variables; manual runs can
+# override them: `-f model=system.ai.claude-sonnet-5-5 -f effort=high`.
 name: Merge
 
 on:
@@ -15,6 +17,14 @@ on:
       pr_numbers:
         description: "Comma-separated PR numbers to assess in any state (defaults to eligible triage PRs, at most 3 in a dry run)"
         type: string
+      model:
+        description: "AI Gateway Claude model, e.g. system.ai.claude-opus-5-5"
+        type: string
+      effort:
+        description: "Claude reasoning effort"
+        type: choice
+        default: medium
+        options: [low, medium, high, xhigh, max]
 
 concurrency:
   group: merge-${{ github.ref }}
@@ -28,7 +38,8 @@ permissions: {}
 cache-mode: none
 
 env:
-  MODEL: ${{ vars.MERGE_MODEL || 'system.ai.claude-opus-5-5' }}
+  MODEL: ${{ inputs.model || vars.MERGE_MODEL || 'system.ai.claude-opus-5-5' }}
+  EFFORT: ${{ inputs.effort || vars.MERGE_EFFORT || 'medium' }}
   BASE_BRANCH: ${{ github.event.repository.default_branch }}
   PR_NUMBERS: ${{ inputs.pr_numbers }}
   DRY_RUN: ${{ inputs.dry_run }}
@@ -144,7 +155,7 @@ jobs:
             --verbose \
             --output-format stream-json \
             --model "$MODEL" \
-            --effort medium \
+            --effort "$EFFORT" \
             --max-budget-usd 1 \
             --tools Bash,Glob,Grep,Read,Write \
             --add-dir "$work_dir" \

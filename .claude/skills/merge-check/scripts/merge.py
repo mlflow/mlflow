@@ -280,6 +280,7 @@ def publish() -> None:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        print(f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary)
         if not candidates:
             print("No PRs to assess.", file=summary)
         for pr in candidates:
