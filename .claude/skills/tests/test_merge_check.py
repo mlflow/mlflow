@@ -438,7 +438,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
             ]
             body = gh.call_args_list[-1].kwargs["stdin"].decode()
             assert body == (
-                f"Requested auto merge for {head} ([workflow run]"
+                f"Enabled auto-merge for {head} ([workflow run]"
                 "(https://github.com/mlflow/mlflow/actions/runs/456/attempts/2?pr=123)).\n\n"
                 "<p>Small fix.<br>Covers &lt;input&gt; and &#64;example.</p>"
             )

@@ -386,7 +386,7 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
     text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
     head = entry["head"]
     run_url = f"{os.environ['RUN_URL']}?pr={number}"
-    comment = f"Requested auto merge for {head} ([workflow run]({run_url})).\n\n<p>{text}</p>"
+    comment = f"Enabled auto-merge for {head} ([workflow run]({run_url})).\n\n<p>{text}</p>"
     gh("pr", "merge", number, "--repo", REPO, "--auto", "--match-head-commit", head)
     try:
         gh(
