@@ -16,9 +16,9 @@ A plain mention such as `Closes #123` or `Relates to #123` is enough. This appli
 | Bug report      | Anyone                | MLflow team                         |
 | Feature request | Anyone                | Assigned contributor or MLflow team |
 
-## Why
+## Why community pull requests focus on features
 
-Most of the work in fixing a bug happens before any code is written: reproducing the issue, finding the root cause, and choosing a fix that fits the rest of the codebase. A maintainer has to do that work before merging a fix, whoever writes the code, and once it is done the change itself is usually small. So maintainers and our triage agent now handle bug fixes from start to finish. Your bug reports, reproduction steps, and root-cause analyses are what make that possible, and they are some of the most valuable contributions you can make.
+Most of the work in fixing a bug happens before any code is written: reproducing the issue, finding the root cause, and choosing a fix that fits the rest of the codebase. Once that is done, the change itself is usually small. Having maintainers and our triage agent handle bug fixes from start to finish lets us ship fixes faster and keep them consistent. Your bug reports, reproduction steps, and root-cause analyses are what make that possible, and they are some of the most valuable contributions you can make.
 
 Features are different. They are best shaped by the people who need them, so we welcome pull requests for feature requests that have been triaged and assigned.
 
@@ -26,7 +26,7 @@ Features are different. They are best shaped by the people who need them, so we 
 
 ### You found a bug
 
-1. File a [bug report](https://github.com/mlflow/mlflow/issues/new/choose) with steps to reproduce.
+1. File a [bug report](https://github.com/mlflow/mlflow/issues/new/choose) with steps to reproduce, and your root-cause analysis if you have one.
 2. An automated triage agent responds with its findings. For simple, reproducible bugs, it also files a pull request with the fix.
 3. Other bugs are investigated by a maintainer, who may ask for more details.
 4. A maintainer reviews and merges the fix, which closes the issue.
