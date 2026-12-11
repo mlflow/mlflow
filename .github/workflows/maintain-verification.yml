@@ -1,8 +1,13 @@
+# Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
+# gh workflow run maintain-verification.yml --ref <branch> -F dry_run=true
+# Dispatches from a branch other than master require dry_run=true (the default).
 name: Maintain verification map
+# Weekly maintenance pass for .claude/skills/feature-verify/: audits every feature file against
+# master, drives every feature live, and opens at most one PR of proven corrections. Laid out like
+# triage.yml: a gate job, a sandboxed agent job, and a job that opens the PR from the patch.
+# Scheduled runs use the MAINTAIN_VERIFICATION_MODEL and MAINTAIN_VERIFICATION_EFFORT repository
+# variables; manual runs can override them.
 
-# Weekly maintenance pass for .claude/skills/feature-verify/. Audits every feature file against
-# master source, drives every feature live, and opens at most one PR of proven doc, map, or
-# harness corrections.
 on:
   schedule:
     # Mondays at 11:00 JST (02:00 UTC), off the top of peak weekday hours.
@@ -10,26 +15,26 @@ on:
       timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
-      model:
-        description: "AI Gateway Claude model"
-        required: false
-        type: choice
-        default: databricks-claude-opus-5-5
-        options:
-          - databricks-claude-opus-5-5
-          - databricks-claude-sonnet-5-5
-          - databricks-claude-haiku-5-5
-      effort:
-        description: "Reasoning effort"
-        required: false
-        type: choice
-        default: medium
-        options: [low, medium, high, xhigh, max]
       dry_run:
-        description: "Run the pass without opening a pull request"
+        description: "Run the pass and preview the PR without opening it"
         required: false
         type: boolean
         default: true
+      model:
+        description: "AI Gateway Claude model for the agent, e.g. system.ai.claude-opus-5-5"
+        required: false
+        type: string
+      effort:
+        description: "Reasoning effort for the agent"
+        required: false
+        type: choice
+        default: medium
+        options:
+          - low
+          - medium
+          - high
+          - xhigh
+          - max
 
 concurrency:
   group: ${{ github.workflow }}
@@ -45,14 +50,38 @@ cache-mode: none
 jobs:
   gate:
     # Off until the repository variable MAINTAIN_VERIFICATION_ENABLED is set to "true".
-    if: github.repository == 'mlflow/mlflow' && vars.MAINTAIN_VERIFICATION_ENABLED == 'true'
+    if: >-
+      github.repository == 'mlflow/mlflow' && vars.MAINTAIN_VERIFICATION_ENABLED == 'true' &&
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run))
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       pull-requests: read
     outputs:
-      open-pr: ${{ steps.existing.outputs.number }}
+      model: ${{ steps.agent.outputs.model }}
+      effort: ${{ steps.agent.outputs.effort }}
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      open_pr: ${{ steps.existing.outputs.number }}
     steps:
+      - name: Resolve agent model and effort
+        id: agent
+        env:
+          MODEL: ${{ inputs.model || vars.MAINTAIN_VERIFICATION_MODEL || 'system.ai.claude-opus-5-5' }}
+          EFFORT: ${{ inputs.effort || vars.MAINTAIN_VERIFICATION_EFFORT || 'medium' }}
+        run: |
+          # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
+          [[ "$MODEL" != *$'\n'* ]] || { echo "::error::Model must be a single line."; exit 1; }
+          case "$EFFORT" in
+            low | medium | high | xhigh | max) ;;
+            *)
+              echo "::error::Invalid effort '$EFFORT'. Check the MAINTAIN_VERIFICATION_EFFORT repository variable."
+              exit 1
+              ;;
+          esac
+          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
+          echo "effort=$EFFORT" >> "$GITHUB_OUTPUT"
+          echo "Agent model: \`$MODEL\`, effort: \`$EFFORT\`" >> "$GITHUB_STEP_SUMMARY"
       # A pass against master would repeat a pending PR's corrections, so skip it while one is open.
       - name: Check for an open maintenance PR
         id: existing
@@ -70,13 +99,18 @@ jobs:
 
   maintain:
     needs: gate
-    if: needs.gate.outputs.open-pr == ''
+    if: needs.gate.outputs.open_pr == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    env:
-      MAINTAIN_TMP_DIR: /tmp/maintain-verification
     permissions:
       contents: read
+    cache-mode: read
+    env:
+      MAINTAIN_TMP_DIR: /tmp/maintain-verification
+      AGENT_BROWSER_SOCKET_DIR: /tmp/maintain-agent-browser
+      XDG_DATA_HOME: /tmp/maintain-xdg-data
+      XDG_CONFIG_HOME: /tmp/maintain-xdg-config
+      XDG_CACHE_HOME: /tmp/maintain-xdg-cache
     outputs:
       changed: ${{ steps.collect.outputs.changed }}
       outcome: ${{ steps.collect.outputs.outcome }}
@@ -84,15 +118,44 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          # Covers the skill's 7-day churn sweep; the skill deepens history when it needs more.
           fetch-depth: 300
           persist-credentials: false
+      # TODO: Restore parallel setup once the runner fix is deployed to hosted runners.
+      # https://github.com/actions/runner/issues/4789
       - uses: ./.github/actions/setup-python
       - uses: ./.github/actions/setup-node
-      - name: Install agent tools
-        run: |
-          .claude/scripts/install-claude.sh
-          .claude/scripts/install-agent-browser.sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - parallel:
+          - name: Install system packages
+            run: |
+              for attempt in 1 2 3; do
+                echo "apt-get update attempt $attempt/3"
+                if sudo timeout --kill-after=10s 1m apt-get update --error-on=any; then
+                  break
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  echo "::error::apt-get update failed after 3 attempts"
+                  exit 1
+                fi
+                echo "::warning::apt-get update failed or timed out; retrying in 5 seconds"
+                sleep 5
+              done
+              sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep
+              if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+                sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+              fi
+          - name: Install Claude Code
+            run: |
+              .claude/scripts/install-claude.sh
+              claude --version
+          - name: Install agent-browser
+            run: |
+              .claude/scripts/install-agent-browser.sh
+              agent-browser --version
+          - name: Install sandbox runtime
+            run: |
+              export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%d)"
+              npm install -g @anthropic-ai/sandbox-runtime@0.0.80
       - id: gateway
         uses: ./.github/actions/setup-gateway
         with:
@@ -103,71 +166,221 @@ jobs:
       - name: Start gateway proxy
         id: gateway-proxy
         env:
-          GATEWAY_BURST_SIZE: "30"
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
-            GATEWAY_URL="$GATEWAY_URL" node .claude/sandbox/gateway-proxy.mjs \
+            node .claude/sandbox/gateway-proxy.mjs \
             > "$RUNNER_TEMP/maintain-gateway-proxy.log" 2>&1 &
           proxy_pid=$!
           unset GATEWAY_TOKEN placeholder_token
-          echo "$proxy_pid" > "$RUNNER_TEMP/maintain-gateway-proxy.pid"
+          printf '%s\n' "$proxy_pid" > "$RUNNER_TEMP/maintain-gateway-proxy.pid"
           for _ in $(seq 1 30); do
             if ! kill -0 "$proxy_pid" 2>/dev/null; then
               break
             fi
-            if curl --noproxy '*' -fsS http://127.0.0.1:8080/healthz > /dev/null; then
+            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null; then
               exit 0
             fi
             sleep 2
           done
-          cat "$RUNNER_TEMP/maintain-gateway-proxy.log"
-          echo '::error::Gateway proxy did not become ready.'
+          echo "::error::Gateway proxy did not become ready"
           exit 1
+      # Claude Code exports OpenTelemetry traces and logs to MLflow through a local proxy that holds
+      # the token, like the gateway proxy. Disabled unless MAINTAIN_VERIFICATION_MLFLOW_TRACE_LOCATION
+      # is set to the <catalog>.<schema>.<table_prefix> of a UC-linked experiment.
+      - id: telemetry
+        name: Mint telemetry token
+        if: vars.MAINTAIN_VERIFICATION_MLFLOW_TRACE_LOCATION != ''
+        uses: ./.github/actions/mint-telemetry-token
+        with:
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Start telemetry proxy
+        id: telemetry-proxy
+        if: steps.telemetry.outcome == 'success'
+        env:
+          TELEMETRY_TOKEN: ${{ steps.telemetry.outputs.token }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          TRACE_LOCATION: ${{ vars.MAINTAIN_VERIFICATION_MLFLOW_TRACE_LOCATION }}
+          TELEMETRY_SOCKET: ${{ runner.temp }}/maintain-telemetry.sock
+        run: |
+          placeholder_token=$(openssl rand -hex 32)
+          echo "::add-mask::$placeholder_token"
+          printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
+          printf '%s\n%s\n' "$TELEMETRY_TOKEN" "$placeholder_token" | env -u TELEMETRY_TOKEN \
+            node .claude/sandbox/otel-proxy.mjs \
+            > "$RUNNER_TEMP/maintain-telemetry-proxy.log" 2>&1 &
+          proxy_pid=$!
+          unset TELEMETRY_TOKEN placeholder_token
+          printf '%s\n' "$proxy_pid" > "$RUNNER_TEMP/maintain-telemetry-proxy.pid"
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$proxy_pid" 2>/dev/null; then
+              break
+            fi
+            if [ -S "$TELEMETRY_SOCKET" ] && curl -fsS http://127.0.0.1:8081/healthz > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/maintain-telemetry-proxy.log"
+          echo "::error::Telemetry proxy did not become ready"
+          exit 1
+      - name: Prepare sandbox paths
+        run: |
+          cp .claude/sandbox/srt.json "$RUNNER_TEMP/maintain-srt.json"
+          # srt skips write rules for paths that don't exist yet.
+          mkdir -p ~/.claude ~/.cache/uv ~/.npm
+          # Claude Code rejects an empty config file.
+          echo '{}' > ~/.claude.json
+          # srt mounts read-only placeholders over missing mandatory deny paths in the checkout.
+          # Git inside the sandbox lists them as untracked and `git clean` can't remove them, so
+          # exclude them. Mirrors DANGEROUS_FILES and getDangerousDirectories() in the pinned srt:
+          # https://github.com/anthropics/sandbox-runtime/blob/626a59671ee2be556d70a290a8036224be996193/src/sandbox/sandbox-utils.ts#L21-L50
+          # https://github.com/anthropics/sandbox-runtime/issues/740
+          for name in .gitconfig .gitmodules .bashrc .bash_profile .zshrc .zprofile .profile \
+            .ripgreprc .mcp.json .vscode .idea .claude/commands .claude/agents; do
+            [ -e "$name" ] || printf '/%s\n' "$name"
+          done >> .git/info/exclude
+      - name: Check sandbox restrictions
+        run: |
+          # Otherwise a sandbox that fails to start would pass every check below.
+          srt --settings "$RUNNER_TEMP/maintain-srt.json" -- true
+          # Verify the sandbox's PID namespace hides Runner.Worker, which holds
+          # credentials referenced by this job.
+          host_processes=$(ps -e -o comm=)
+          if ! grep -Fxq 'Runner.Worker' <<< "$host_processes"; then
+            echo "::error::Runner.Worker was not found on the host"
+            exit 1
+          fi
+          srt --settings "$RUNNER_TEMP/maintain-srt.json" -- bash -c '
+            set -euo pipefail
+            processes=$(ps -e -o comm=)
+            if grep -Fxq "Runner.Worker" <<< "$processes"; then
+              echo "Runner.Worker is visible inside the sandbox" >&2
+              exit 1
+            fi
+          '
+          proxy_pid=$(cat "$RUNNER_TEMP/maintain-gateway-proxy.pid")
+          if ! kill -0 "$proxy_pid" 2>/dev/null; then
+            echo "::error::Gateway proxy is not running"
+            exit 1
+          fi
+          if [ ! -r "/proc/$proxy_pid/environ" ]; then
+            echo "::error::Gateway proxy environment is unreadable"
+            exit 1
+          fi
+          if grep -azq '^GATEWAY_TOKEN=' "/proc/$proxy_pid/environ"; then
+            echo "::error::Gateway proxy inherited GATEWAY_TOKEN"
+            exit 1
+          elif [ "$?" -ne 1 ]; then
+            echo "::error::Could not check gateway proxy environment"
+            exit 1
+          fi
+          if [ -f "$RUNNER_TEMP/maintain-telemetry-proxy.pid" ]; then
+            telemetry_pid=$(cat "$RUNNER_TEMP/maintain-telemetry-proxy.pid")
+            if ! kill -0 "$telemetry_pid" 2>/dev/null; then
+              echo "::error::Telemetry proxy is not running"
+              exit 1
+            fi
+            if grep -azq '^TELEMETRY_TOKEN=' "/proc/$telemetry_pid/environ"; then
+              echo "::error::Telemetry proxy inherited TELEMETRY_TOKEN"
+              exit 1
+            elif [ "$?" -ne 1 ]; then
+              echo "::error::Could not check telemetry proxy environment"
+              exit 1
+            fi
+            TELEMETRY_SOCKET="$RUNNER_TEMP/maintain-telemetry.sock" \
+              srt --settings "$RUNNER_TEMP/maintain-srt.json" -- bash -c '
+                socat TCP-LISTEN:8081,bind=127.0.0.1,reuseaddr "UNIX-CONNECT:$TELEMETRY_SOCKET" &
+                for _ in $(seq 1 10); do
+                  curl --noproxy "*" -fsS http://127.0.0.1:8081/healthz > /dev/null && exit 0
+                  sleep 0.5
+                done
+                exit 1
+              ' || { echo "::error::Telemetry proxy is unreachable from the sandbox"; exit 1; }
+          fi
+          # srt masks a denied directory with an empty one, so check for visible entries.
+          for command in \
+            'curl -sf https://example.com' \
+            'curl -sf --unix-socket /var/run/docker.sock http://localhost/version' \
+            'curl -sf --unix-socket /run/docker.sock http://localhost/version' \
+            'ls /home/runner/work/_temp/_runner_file_commands | grep -q .'; do
+            if srt --settings "$RUNNER_TEMP/maintain-srt.json" -- bash -c "$command"; then
+              echo "::error::Sandbox allowed a forbidden operation"
+              exit 1
+            fi
+          done
+      # Fixed up front so the trace can be found by its session after the run.
+      - id: session
+        name: Generate session ID
+        run: |
+          echo "id=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
       # No GH_TOKEN: the agent reads only master, never PR comments, which anyone can write.
-      - name: Run maintain-verification pass
+      - id: pass
+        name: Run maintain-verification pass
         env:
           ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
+          # Placeholder the sandbox sends to the local gateway proxy; the proxy swaps in the real gateway token.
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
-          ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
+          # Without coding agent mode, the gateway answers Claude Code's `anthropic-beta` headers with a 400.
+          ANTHROPIC_CUSTOM_HEADERS: |-
+            ${{ steps.gateway.outputs.custom-headers }}
+            x-databricks-use-coding-agent-mode: true
           # Used by the auto mode classifier. The gateway rejects its requests for Sonnet 5.5.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5
-          MODEL: ${{ inputs.model || 'databricks-claude-opus-5-5' }}
-          EFFORT: ${{ inputs.effort || 'medium' }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
           AGENT_BROWSER_ARGS: --no-sandbox
           AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.MAINTAIN_TMP_DIR }}/out/media
+          MODEL: ${{ needs.gate.outputs.model }}
+          EFFORT: ${{ needs.gate.outputs.effort }}
+          SESSION_ID: ${{ steps.session.outputs.id }}
+          # OpenTelemetry export through the telemetry proxy, as in triage.yml.
+          CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
+          CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
+          OTEL_TRACES_EXPORTER: otlp
+          OTEL_LOGS_EXPORTER: otlp
+          OTEL_METRICS_EXPORTER: otlp
+          OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+          OTEL_EXPORTER_OTLP_HEADERS: ${{ steps.telemetry.outcome == 'success' && format('Authorization={0} {1}', 'Bearer', steps.telemetry-proxy.outputs.placeholder-token) || '' }}
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://localhost:8081/v1/traces
+          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://localhost:8081/v1/logs
+          OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://localhost:8081/v1/metrics
+          OTEL_LOG_USER_PROMPTS: "1"
+          OTEL_LOG_ASSISTANT_RESPONSES: "1"
+          OTEL_LOG_TOOL_DETAILS: "1"
+          OTEL_LOG_TOOL_CONTENT: "1"
+          TELEMETRY_SOCKET: ${{ runner.temp }}/maintain-telemetry.sock
+          OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p "$MAINTAIN_TMP_DIR/out/media" "$MAINTAIN_TMP_DIR/work"
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
-          timeout --kill-after=10s 60m setsid bash -o pipefail -c '
-            echo "$$" > "$RUNNER_TEMP/maintain-agent.pgid"
-            claude \
-              --model "$MODEL" \
-              --effort "$EFFORT" \
-              --max-budget-usd 8 \
-              --permission-mode auto \
-              --disallowed-tools "WebSearch,WebFetch" \
-              --print \
-              --verbose \
-              --output-format stream-json \
-              "/maintain-verification $MAINTAIN_TMP_DIR" \
-              | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl"
-          ' || { echo "::$token::"; exit 1; }
-          echo "::$token::"
-      - name: Stop agent processes
-        if: always()
-        run: |
-          if [ -s "$RUNNER_TEMP/maintain-agent.pgid" ]; then
-            pgid=$(cat "$RUNNER_TEMP/maintain-agent.pgid")
-            if [[ "$pgid" =~ ^[1-9][0-9]*$ ]]; then
-              kill -KILL -- "-$pgid" 2>/dev/null || true
-            fi
+          # Claude Code's OTel exporter may connect to localhost:8081 directly rather than through
+          # srt's HTTP proxy, so relay that port inside the sandbox to the telemetry proxy's socket.
+          relay=()
+          if [ -S "$TELEMETRY_SOCKET" ]; then
+            relay=(bash -c 'socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr "UNIX-CONNECT:$0" & exec "$@"' "$TELEMETRY_SOCKET")
           fi
+          # WebFetch's domain safety check calls api.anthropic.com, which the sandbox cannot reach.
+          timeout --kill-after=10s 60m srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
+            "${relay[@]}" env -u NO_PROXY -u no_proxy claude \
+            --model "$MODEL" \
+            --session-id "$SESSION_ID" \
+            --effort "$EFFORT" \
+            --max-budget-usd 8 \
+            --permission-mode auto \
+            --disallowed-tools "WebSearch,WebFetch" \
+            --print \
+            --verbose \
+            --output-format stream-json \
+            "/maintain-verification $MAINTAIN_TMP_DIR" \
+            | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl" || { echo "::$token::"; exit 1; }
+          echo "::$token::"
       - name: Stop gateway proxy
         if: always()
         run: |
@@ -176,6 +389,15 @@ jobs:
           fi
           if [ -f "$RUNNER_TEMP/maintain-gateway-proxy.pid" ]; then
             kill "$(cat "$RUNNER_TEMP/maintain-gateway-proxy.pid")" 2>/dev/null || true
+          fi
+      - name: Stop telemetry proxy
+        if: always() && steps.telemetry.outcome == 'success'
+        run: |
+          if [ -s "$RUNNER_TEMP/maintain-telemetry-proxy.log" ]; then
+            cat "$RUNNER_TEMP/maintain-telemetry-proxy.log"
+          fi
+          if [ -f "$RUNNER_TEMP/maintain-telemetry-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/maintain-telemetry-proxy.pid")" 2>/dev/null || true
           fi
       - name: Upload agent stream
         if: always()
@@ -186,16 +408,56 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
-      - name: Validate scope and collect patch
-        id: collect
+      # The agent can write to its output directory, so copy only regular files, never following
+      # links, into a directory it can't reach. Same approach as triage.yml's report staging.
+      - name: Stage run notes
+        if: always() && steps.pass.outcome != 'skipped'
         run: |
-          outcome=$(tr -d '[:space:]' < "$MAINTAIN_TMP_DIR/out/outcome.txt" 2>/dev/null || echo "unknown")
+          python - <<'PY'
+          import os
+          import shutil
+          import stat
+          from pathlib import Path
+
+          stage = Path(os.environ["RUNNER_TEMP"]) / "maintain-out"
+          stage.mkdir(mode=0o700)
+          flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+          try:
+              out_fd = os.open(
+                  os.path.join(os.environ["MAINTAIN_TMP_DIR"], "out"), flags | os.O_DIRECTORY
+              )
+          except OSError as e:
+              raise SystemExit(f"No agent output to stage: {e}")
+          try:
+              for name in ("outcome.txt", "summary.md"):
+                  try:
+                      fd = os.open(name, flags, dir_fd=out_fd)
+                  except (FileNotFoundError, OSError) as e:
+                      print(f"Skipping {name}: {e}")
+                      continue
+                  with os.fdopen(fd, "rb") as source:
+                      if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                          print(f"Skipping {name}: not a regular file")
+                          continue
+                      with (stage / name).open("xb") as target:
+                          shutil.copyfileobj(source, target)
+          finally:
+              os.close(out_fd)
+          PY
+      - name: Check scope and collect patch
+        id: collect
+        if: steps.pass.outcome == 'success'
+        run: |
+          out="$RUNNER_TEMP/maintain-out"
+          outcome=$(tr -d '[:space:]' < "$out/outcome.txt" 2>/dev/null || true)
+          case "$outcome" in
+            clean | changed | blocked) ;;
+            *)
+              echo "::error::Invalid or missing outcome: '$outcome'."
+              exit 1
+              ;;
+          esac
           echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
-          if [ -s "$MAINTAIN_TMP_DIR/out/summary.md" ]; then
-            cat "$MAINTAIN_TMP_DIR/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            printf 'Maintenance outcome: `%s`\n' "$outcome" >> "$GITHUB_STEP_SUMMARY"
-          fi
 
           # Reject local commits and enforce edit scope strictly: only
           # .claude/skills/feature-verify/ may change.
@@ -222,46 +484,117 @@ jobs:
             case "$outcome" in
               clean) ;;
               blocked) echo "::warning::Maintenance pass was blocked; see the run summary." ;;
-              *)
-                echo "::error::No changes, but the outcome is '$outcome'."
+              changed)
+                echo "::error::The outcome is 'changed', but nothing changed."
                 exit 1
                 ;;
             esac
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-
           if [ "$outcome" != "changed" ]; then
-            echo "::error::Working tree has changes under .claude/skills/feature-verify/ but outcome is '$outcome'."
+            echo "::error::Files under .claude/skills/feature-verify/ changed, but the outcome is '$outcome'."
             exit 1
           fi
 
-          uv run .claude/skills/feature-verify/scripts/feature_map.py validate
-          uv run --with pyyaml --with jsonschema --with pytest pytest .claude/skills/tests/
+          # The patch can change these scripts, so run them in the sandbox, not on the host.
+          srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
+            uv run .claude/skills/feature-verify/scripts/feature_map.py validate
+          srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
+            uv run --package skills --with pytest --with jsonschema pytest -p no:cacheprovider .claude/skills/tests/
 
-          git diff --binary -- .claude/skills/feature-verify/ > "$MAINTAIN_TMP_DIR/out/maintain.patch"
+          git diff --binary -- .claude/skills/feature-verify/ > "$out/maintain.patch"
           echo "changed=true" >> "$GITHUB_OUTPUT"
-      - name: Upload maintenance output
+      - name: Reset worktree
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        run: |
+          git reset --hard "$GITHUB_SHA"
+          git clean -fd
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
+      # After the reset, so the sanitizer is master's copy, not one the agent could edit.
+      - name: Show run notes
+        if: always() && steps.pass.outcome != 'skipped'
+        run: |
+          notes="$RUNNER_TEMP/maintain-out/summary.md"
+          if [ -s "$notes" ]; then
+            node .claude/skills/triage/scripts/sanitize.js output < "$notes" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No run notes." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.pass.outcome != 'skipped'
         with:
           name: maintain-verification-out-${{ github.run_id }}
-          path: ${{ env.MAINTAIN_TMP_DIR }}/out/
+          path: ${{ runner.temp }}/maintain-out
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
 
-  open-pr:
-    needs: maintain
-    # Only master: a dispatch on another branch would carry that branch's commits into the PR.
+  create_pr:
+    needs: [gate, maintain]
+    # Dry runs preview the PR on any branch; live runs publish from the default branch only.
     if: >-
-      needs.maintain.outputs.changed == 'true' && github.ref == 'refs/heads/master' &&
-      (github.event_name == 'schedule' || inputs.dry_run == false)
-    runs-on: ubuntu-slim
+      needs.maintain.outputs.changed == 'true' &&
+      (needs.gate.outputs.dry_run == 'true' ||
+       github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maintain-verification-out-${{ github.run_id }}
+          path: /tmp/maintain-out
+      - name: Apply patch
+        run: |
+          git apply --index /tmp/maintain-out/maintain.patch
+          # --no-renames lists both sides of a rename.
+          git diff --cached --no-renames --exit-code --name-only -- . \
+            ':(exclude).claude/skills/feature-verify/'
+          if git diff --cached --quiet; then
+            echo "::error::maintain.patch changes no files"
+            exit 1
+          fi
+      - name: Prepare pull request
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          SHOULD_POST: ${{ needs.gate.outputs.dry_run == 'false' }}
+        run: |
+          {
+            printf '> [!NOTE]\n> Created by the [weekly verification map maintenance pass](%s). Please review carefully.\n\n' "$RUN_URL"
+            if [ -s /tmp/maintain-out/summary.md ]; then
+              node .claude/skills/triage/scripts/sanitize.js output < /tmp/maintain-out/summary.md
+            else
+              echo 'Proven corrections to `.claude/skills/feature-verify/`.'
+            fi
+          } > "$RUNNER_TEMP/pr-body.md"
+          if [ "$SHOULD_POST" = true ]; then
+            state="Opening a pull request with these corrections."
+          else
+            state="Pull request not opened (dry run)."
+          fi
+          {
+            echo "### Pull request preview"
+            echo
+            echo "$state"
+            echo
+            jq -Rsr '"<pre>\(@html)</pre>"' "$RUNNER_TEMP/pr-body.md"
+            echo
+            # Context lines start with a space, which can still close a Markdown fence, so escape instead.
+            jq -Rsr '"<pre>\(@html)</pre>"' /tmp/maintain-out/maintain.patch
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
+        if: needs.gate.outputs.dry_run == 'false'
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
@@ -269,68 +602,43 @@ jobs:
           repositories: mlflow
           permission-contents: write
           permission-pull-requests: write
-      # Catches a PR opened while this run's pass was in progress.
-      - name: Check for existing maintenance PR
-        id: existing
+      - name: Open pull request
+        id: open
+        if: needs.gate.outputs.dry_run == 'false'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
         run: |
-          existing_pr=$(gh pr list --repo "$REPO" --author 'app/mlflow-app' --state open \
+          # Catches a PR opened while this run's pass was in progress.
+          existing=$(gh pr list --repo "$REPO" --author 'app/mlflow-app' --state open \
             --json number,headRefName \
             --jq '[.[] | select(.headRefName | startswith("auto/maintain-verification-"))][0].number // empty')
-          if [ -n "$existing_pr" ]; then
-            echo "Open maintenance PR #$existing_pr already exists — skipping this run."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ -n "$existing" ]; then
+            echo "Maintenance PR #$existing opened during this run; not opening another." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.existing.outputs.skip != 'true'
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: true
-          token: ${{ steps.app-token.outputs.token }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.existing.outputs.skip != 'true'
-        with:
-          name: maintain-verification-out-${{ github.run_id }}
-          path: ${{ runner.temp }}/maintain-out
-      - name: Apply patch and open pull request
-        if: steps.existing.outputs.skip != 'true'
+          branch="auto/maintain-verification-$GITHUB_RUN_ID"
+          git config user.name 'mlflow-app[bot]'
+          git config user.email '191841109+mlflow-app[bot]@users.noreply.github.com'
+          # The apply step already staged the patch.
+          git switch -c "$branch"
+          git commit -s -m "Maintain the feature verification map"
+          remote="https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
+          git push "$remote" "HEAD:refs/heads/$branch"
+          pr_url=$(gh pr create --repo "$REPO" \
+            --base "$BASE" --head "$branch" \
+            --title "Maintain the feature verification map" \
+            --body-file "$RUNNER_TEMP/pr-body.md" \
+            --label team-review)
+          echo "Opened $pr_url" >> "$GITHUB_STEP_SUMMARY"
+          echo "number=${pr_url##*/}" >> "$GITHUB_OUTPUT"
+      - name: Request review
+        if: steps.open.outputs.number != ''
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.open.outputs.number }}
         run: |
-          git apply --check "$RUNNER_TEMP/maintain-out/maintain.patch"
-          git apply "$RUNNER_TEMP/maintain-out/maintain.patch"
-
-          disallowed=$(
-            {
-              git -c core.quotepath=false diff --name-only --no-renames HEAD
-              git -c core.quotepath=false ls-files --others --exclude-standard
-            } | grep -vE '^\.claude/skills/feature-verify/' || true
-          )
-          if [ -n "$disallowed" ]; then
-            echo "::error::Patch touches paths outside .claude/skills/feature-verify/:"
-            printf '%s\n' "$disallowed"
-            exit 1
-          fi
-
-          git config user.name 'mlflow-app[bot]'
-          git config user.email 'mlflow-app[bot]@users.noreply.github.com'
-          branch="auto/maintain-verification-${GITHUB_RUN_ID}"
-          git checkout -b "$branch"
-          git add -- .claude/skills/feature-verify/
-          git commit -s -m "Maintain feature verification map"
-          git push -u origin "$branch"
-
-          body_file="$RUNNER_TEMP/maintain-out/summary.md"
-          if [ ! -s "$body_file" ]; then
-            printf 'Automated weekly maintenance pass for `.claude/skills/feature-verify/`.\n' > "$body_file"
-          fi
-          gh pr create --repo "$REPO" \
-            --base master \
-            --title "Maintain feature verification map" \
-            --body-file "$body_file" \
-            --label team-review
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body '/review'
