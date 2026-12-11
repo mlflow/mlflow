@@ -371,6 +371,8 @@ def load_model(model_uri, dst_path=None):
         <http://docs.h2o.ai/h2o/latest-stable/h2o-py/docs/intro.html#models>`_.
 
     """
+    # Refuse before downloading so rejected loads don't leave artifacts behind.
+    _check_model_code_loading_allowed("an H2O binary model")
     local_model_path = _download_artifact_from_uri(artifact_uri=model_uri, output_path=dst_path)
     flavor_conf = _get_flavor_configuration(model_path=local_model_path, flavor_name=FLAVOR_NAME)
     _add_code_from_conf_to_system_path(local_model_path, flavor_conf)

@@ -48,6 +48,18 @@ def test_load_model_refused_when_model_code_execution_disallowed(
     h2o.upload_model.assert_not_called()
 
 
+def test_load_model_refused_before_downloading_artifacts(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with (
+        mock.patch("mlflow.h2o._download_artifact_from_uri") as mock_download,
+        pytest.raises(MlflowException, match=MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name),
+    ):
+        mlflow.h2o.load_model("runs:/123/model")
+
+    mock_download.assert_not_called()
+
+
 def test_load_model_allowed_when_model_code_execution_allowed(h2o, model_path, monkeypatch):
     monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "true")
 
