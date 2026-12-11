@@ -74,8 +74,10 @@ from mlflow.exceptions import (
 from mlflow.models import Model
 from mlflow.protos.databricks_pb2 import (
     ENDPOINT_NOT_FOUND,
+    INVALID_PARAMETER_VALUE,
     PERMISSION_DENIED,
     RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
 )
 from mlflow.protos.issues_pb2 import CreateIssue, SearchIssues, UpdateIssue
 from mlflow.protos.service_pb2 import (
@@ -1048,6 +1050,29 @@ def test_search_traces_errors():
         match="Searching traces by model_id is not supported on the current tracking server.",
     ):
         store.search_traces(model_id="model_id")
+
+
+def test_search_traces_without_locations_is_invalid():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch.object(store, "_call_endpoint") as mock_endpoint:
+        with pytest.raises(
+            MlflowException, match="without `locations` is not supported over REST"
+        ) as exc_info:
+            store.search_traces()
+
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    mock_endpoint.assert_not_called()
+
+
+@pytest.mark.parametrize("kwargs", [{"locations": []}, {"experiment_ids": []}])
+def test_search_traces_with_empty_locations_sends_no_request(kwargs):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch.object(store, "_call_endpoint") as mock_endpoint:
+        assert store.search_traces(**kwargs) == ([], None)
+
+    mock_endpoint.assert_not_called()
 
 
 def test_search_traces_v3_endpoint_not_found_falls_back_to_v2():

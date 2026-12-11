@@ -170566,7 +170566,9 @@ public final class Service {
 
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -170575,7 +170577,9 @@ public final class Service {
         getLocationsList();
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -170583,7 +170587,9 @@ public final class Service {
     org.mlflow.api.proto.Service.TraceLocation getLocations(int index);
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -170591,7 +170597,9 @@ public final class Service {
     int getLocationsCount();
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -170600,7 +170608,9 @@ public final class Service {
         getLocationsOrBuilderList();
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -171951,7 +171961,9 @@ public final class Service {
     private java.util.List<org.mlflow.api.proto.Service.TraceLocation> locations_;
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -171962,7 +171974,9 @@ public final class Service {
     }
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -171974,7 +171988,9 @@ public final class Service {
     }
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -171985,7 +172001,9 @@ public final class Service {
     }
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -171996,7 +172014,9 @@ public final class Service {
     }
     /**
      * <pre>
-     * A list of MLflow experiments to search over.
+     * A list of MLflow experiments to search over. If omitted, the search covers every active
+     * experiment in the active workspace that the caller can read, which only database-backed
+     * tracking stores support. An empty list matches nothing.
      * </pre>
      *
      * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172680,7 +172700,9 @@ public final class Service {
 
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172694,7 +172716,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172708,7 +172732,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172722,7 +172748,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172743,7 +172771,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172761,7 +172791,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172781,7 +172813,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172802,7 +172836,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172820,7 +172856,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172838,7 +172876,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172857,7 +172897,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172874,7 +172916,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172891,7 +172935,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172902,7 +172948,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172916,7 +172964,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172931,7 +172981,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172942,7 +172994,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>
@@ -172954,7 +173008,9 @@ public final class Service {
       }
       /**
        * <pre>
-       * A list of MLflow experiments to search over.
+       * A list of MLflow experiments to search over. If omitted, the search covers every active
+       * experiment in the active workspace that the caller can read, which only database-backed
+       * tracking stores support. An empty list matches nothing.
        * </pre>
        *
        * <code>repeated .mlflow.TraceLocation locations = 1;</code>

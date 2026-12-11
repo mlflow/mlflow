@@ -1295,6 +1295,17 @@ def test_search_traces_mcp_links_are_workspace_scoped(workspace_tracking_store):
                 ),
             )
             assert traces == []
+            for versions, expected in [
+                ("('1.0.0', '2.0.0')", [f"trace-mcp-{workspace}"]),
+                (f"('{other_version}')", []),
+            ]:
+                traces, _ = store.search_traces(
+                    experiment_ids,
+                    filter_string=(
+                        f"mcp_server = 'com.example/weather' AND mcp_server.version IN {versions}"
+                    ),
+                )
+                assert [trace.trace_id for trace in traces] == expected
 
     # Even an inconsistent observation inserted directly must not match another workspace.
     with store.ManagedSessionMaker(read_only=False) as session:
@@ -1898,6 +1909,50 @@ def test_search_traces_without_locations_is_workspace_scoped_for_span_filters(
         )
         assert len(results) == 1
         assert results[0].trace_id == "trace-b"
+
+
+def test_search_traces_without_locations_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            for suffix in ("first", "second"):
+                experiment_id = store.create_experiment(f"unscoped-search-{suffix}")
+                _create_trace(store, f"trace-{workspace}-{suffix}", experiment_id=experiment_id)
+
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            traces, token = store.search_traces()
+            assert {trace.trace_id for trace in traces} == {
+                f"trace-{workspace}-first",
+                f"trace-{workspace}-second",
+            }
+            assert token is None
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected"),
+    [
+        ("trace.experiment_id != '{own_first}'", {"trace-team-a-second"}),
+        ("trace.experiment_id IN ('{own_second}', '{other_first}')", {"trace-team-a-second"}),
+        ("trace.experiment_id = '{other_first}'", set()),
+        ("trace.experiment_id NOT IN ('{own_first}', '{own_second}')", set()),
+    ],
+)
+def test_search_traces_experiment_id_filter_is_workspace_scoped(
+    workspace_tracking_store, filter_string, expected
+):
+    store = workspace_tracking_store
+    experiment_ids = {}
+    for workspace, owner in (("team-a", "own"), ("team-b", "other")):
+        with WorkspaceContext(workspace):
+            for suffix in ("first", "second"):
+                experiment_id = store.create_experiment(f"experiment-id-filter-{suffix}")
+                experiment_ids[f"{owner}_{suffix}"] = experiment_id
+                _create_trace(store, f"trace-{workspace}-{suffix}", experiment_id=experiment_id)
+
+    with WorkspaceContext("team-a"):
+        traces, _ = store.search_traces(filter_string=filter_string.format(**experiment_ids))
+    assert {trace.trace_id for trace in traces} == expected
 
 
 def test_search_traces_with_assessment_numeric_filters_is_workspace_scoped(

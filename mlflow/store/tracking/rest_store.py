@@ -656,6 +656,15 @@ class RestStore(
                 "Searching traces by model_id is not supported on the current tracking server.",
             )
 
+        if locations is None:
+            raise MlflowException.invalid_parameter_value(
+                "Searching traces without `locations` is not supported over REST. "
+                "Specify the experiments to search."
+            )
+        if not locations:
+            # Protobuf JSON drops an empty list, so the server would see no locations at all.
+            return [], None
+
         return self._search_traces(
             locations=locations,
             filter_string=filter_string,

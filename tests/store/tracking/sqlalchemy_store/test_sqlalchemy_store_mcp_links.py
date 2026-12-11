@@ -265,10 +265,11 @@ def test_mcp_version_roundtrip_preserves_identity(store, versions, source):
         # MySQL and PostgreSQL version equality follows the column collation, which may equate
         # distinct Unicode strings. Verify exact search identity only where the query enforces it.
         for index, version in enumerate(versions):
-            traces, _ = store.search_traces(
-                [experiment_id], filter_string=f"mcp_server.version = '{version}'"
-            )
-            assert [trace.trace_id for trace in traces] == [f"tr-unicode-{index}"]
+            for comparison in (f"= '{version}'", f"IN ('{version}', 'x')"):
+                traces, _ = store.search_traces(
+                    [experiment_id], filter_string=f"mcp_server.version {comparison}"
+                )
+                assert [trace.trace_id for trace in traces] == [f"tr-unicode-{index}"]
 
     for index, version in enumerate(versions):
         assert get_mcp_server_links_for_test(store, f"tr-unicode-{index}") == [
@@ -903,6 +904,22 @@ def store_with_mcp_links(store):
         ("mcp_server = 'com.example/Weather'", []),
         ("mcp_server = 'com.example/weather' AND timestamp >= 20", ["tr-a", "tr-b"]),
         ("mcp_server = 'com.example/weather' AND tag.env = 'prod'", ["tr-a", "tr-b"]),
+        (
+            "mcp_server = 'com.example/weather' AND mcp_server.version IN ('1.0.0', '2.0.0')",
+            ["tr-a", "tr-c"],
+        ),
+        (
+            "mcp_server = 'com.example/weather' AND mcp_server.version IN ('2.0.0', '3.0.0')",
+            ["tr-c"],
+        ),
+        # tr-a links search at 2.0.0 and weather at 1.0.0; name and version must share a link.
+        ("mcp_server = 'com.example/search' AND mcp_server.version IN ('1.0.0')", []),
+        ("mcp_server.version IN ('1.0.0', '2.0.0')", ["tr-a", "tr-c"]),
+        (
+            "mcp_server.version IN ('1.0.0', '2.0.0') AND mcp_server.version = '2.0.0' "
+            "AND mcp_server = 'com.example/weather'",
+            ["tr-c"],
+        ),
     ],
 )
 def test_search_traces_mcp_filters(store_with_mcp_links, filter_string, expected_ids):
@@ -978,5 +995,55 @@ def test_search_traces_mcp_filters_use_one_correlated_exists(store, dialect, ver
     else:
         assert "datalength(" not in compiled_sql
     assert "span_mcp_server_links" not in compiled_sql.split("exists")[0]
+    assert non_attribute_filters == span_attribute_filters == span_filters == []
+    assert run_id is None
+
+
+@pytest.mark.parametrize(
+    "dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect(), mssql.dialect()]
+)
+@pytest.mark.parametrize("versions", [["1.0.0"], ["1.0.0", "发布🧪 ", "2.0.0"]])
+def test_search_traces_mcp_version_list_filter_uses_one_correlated_exists(store, dialect, versions):
+    version_list = ", ".join(f"'{version}'" for version in versions)
+    with store.ManagedSessionMaker() as session:
+        query = session.query(SqlTraceInfo)
+        attribute_filters, non_attribute_filters, span_attribute_filters, span_filters, run_id = (
+            _get_filter_clauses_for_search_traces(
+                f"mcp_server = 'com.example/weather' AND mcp_server.version IN ({version_list})",
+                session,
+                dialect.name,
+                query,
+            )
+        )
+        compiled = query.filter(*attribute_filters).statement.compile(dialect=dialect)
+        compiled_sql = str(compiled).lower()
+    # Name and version stay in one EXISTS, so both are matched against the same link.
+    assert compiled_sql.count("exists") == 1
+    assert "span_mcp_server_links.trace_id = trace_info.request_id" in compiled_sql
+    assert "experiments.experiment_id = trace_info.experiment_id" in compiled_sql
+    assert "experiments.workspace = span_mcp_server_links.mcp_workspace" in compiled_sql
+    assert "span_mcp_server_links.mcp_name" in compiled_sql
+    assert "span_mcp_server_links" not in compiled_sql.split("exists")[0]
+    if dialect.name == "mssql":
+        # A plain IN would ignore trailing spaces; every version keeps the exact comparison.
+        assert " in " not in compiled_sql.split("exists")[1]
+        assert compiled_sql.count(
+            "span_mcp_server_links.mcp_version collate latin1_general_100_bin2"
+        ) == len(versions)
+        assert compiled_sql.count(
+            "datalength(span_mcp_server_links.mcp_version) = datalength("
+        ) == len(versions)
+        assert compiled_sql.count(" or ") == len(versions) - 1
+        for version in versions:
+            version_binds = [bind for bind in compiled.binds.values() if bind.value == version]
+            assert version_binds
+            assert all(
+                isinstance(bind.type.dialect_impl(dialect), sa.Unicode) for bind in version_binds
+            )
+    else:
+        assert "datalength(" not in compiled_sql
+        assert "span_mcp_server_links.mcp_version in " in compiled_sql
+        if dialect.name == "mysql":
+            assert "binary span_mcp_server_links.mcp_version in " in compiled_sql
     assert non_attribute_filters == span_attribute_filters == span_filters == []
     assert run_id is None

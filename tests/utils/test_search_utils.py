@@ -70,7 +70,6 @@ def test_trace_mcp_server_filter_parsing(filter_string, key, value):
         "LIKE 'value'",
         "ILIKE 'value'",
         "RLIKE 'value'",
-        "IN ('value')",
         "NOT IN ('value')",
         "IS NULL",
         "IS NOT NULL",
@@ -83,6 +82,45 @@ def test_trace_mcp_server_filter_rejects_other_comparators(key, comparison):
 
 
 @pytest.mark.parametrize(
+    ("filter_string", "comparator", "versions"),
+    [
+        ("mcp_server.version IN ('1.0.0')", "IN", ("1.0.0",)),
+        ("mcp_server.version IN ('1.0.0', '2.0.0')", "IN", ("1.0.0", "2.0.0")),
+        ("mcp_server.version in ('1.0.0','2.0.0')", "in", ("1.0.0", "2.0.0")),
+        ("mcp_server.version IN ('1.0.0', \"1.0.0+Build.1\")", "IN", ("1.0.0", "1.0.0+Build.1")),
+        # Each item is read like the value of `=`: nothing is unescaped or trimmed.
+        ('mcp_server.version IN ("it\'s", \'say "hi"\')', "IN", ("it's", 'say "hi"')),
+        ("mcp_server.version IN ('a''b', 'a\\nb')", "IN", ("a''b", "a\\nb")),
+        (
+            "mcp_server.version IN (' 1.0.0', '1.0.0 ', '发布🧪 ')",
+            "IN",
+            (" 1.0.0", "1.0.0 ", "发布🧪 "),
+        ),
+    ],
+)
+def test_trace_mcp_server_version_list_filter_parsing(filter_string, comparator, versions):
+    assert SearchTraceUtils.parse_search_filter_for_search_traces(filter_string) == [
+        {"type": "mcp_server", "key": "version", "comparator": comparator, "value": versions}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("values", "match"),
+    [
+        ("()", "expected a non-empty list of string values, but got empty list"),
+        ("('1.0.0', latest)", "but got ill-formed list"),
+        ("('1.0.0', 2)", "expected string value, punctuation, or whitespace"),
+        ("('1.0.0', '')", "MCP server version must be non-empty"),
+        ("(' ')", "MCP server version must be non-empty"),
+    ],
+)
+def test_trace_mcp_server_version_list_filter_rejects_invalid_values(values, match):
+    with pytest.raises(MlflowException, match=match) as exc:
+        SearchTraceUtils.parse_search_filter_for_search_traces(f"mcp_server.version IN {values}")
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
     ("filter_string", "match"),
     [
         ("mcp_server.alias = 'production'", "Invalid MCP server search key"),
@@ -90,6 +128,10 @@ def test_trace_mcp_server_filter_rejects_other_comparators(key, comparison):
         ("mcp_server.version = 123", "Expected a quoted string"),
         ("mcp_server = 123", "Expected a quoted string"),
         ("mcp_server.version = ('1.0.0', '2.0.0')", "Expected a quoted string"),
+        ("mcp_server = ('com.example/weather', 'com.example/maps')", "Expected a quoted string"),
+        ("mcp_server.version IN '1.0.0'", "Invalid clause"),
+        ("mcp_server IN ('com.example/weather')", "comparator 'IN' is not supported for name"),
+        ("mcp_server in ('com.example/weather')", "comparator 'IN' is not supported for name"),
         *[
             (f"mcp_server.version = '{value}'", "MCP server version must be non-empty")
             for value in ["", " ", "\t\n"]
@@ -1210,6 +1252,73 @@ def test_search_trace_utils_rejects_in_memory_mcp_filtering(filter_string):
     ) as exc:
         SearchTraceUtils.filter([trace], filter_string)
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "comparator", "value"),
+    [
+        ("trace.experiment_id = '1'", "=", "1"),
+        ("attribute.experiment_id != '1'", "!=", "1"),
+        ('experiment_id = "1"', "=", "1"),
+        ("trace.experiment_id IN ('1')", "IN", ("1",)),
+        ("trace.experiment_id in ('1', '2')", "in", ("1", "2")),
+        ("trace.experiment_id NOT IN ('1', '2')", "NOT IN", ("1", "2")),
+        ("trace.experiment_id = '0'", "=", "0"),
+        ("trace.experiment_id = '9223372036854775807'", "=", "9223372036854775807"),
+    ],
+)
+def test_trace_experiment_id_filter_parsing(filter_string, comparator, value):
+    assert SearchTraceUtils.parse_search_filter_for_search_traces(filter_string) == [
+        {"type": "attribute", "key": "experiment_id", "comparator": comparator, "value": value}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "match"),
+    [
+        ("trace.experiment_id LIKE '1%'", "Invalid comparator 'LIKE' for experiment_id"),
+        ("trace.experiment_id > '1'", "Invalid comparator '>' for experiment_id"),
+        ("trace.experiment_id IS NULL", "Invalid comparator 'IS NULL' for experiment_id"),
+        ("trace.experiment_id IS NOT NULL", "Invalid comparator 'IS NOT NULL' for experiment_id"),
+        ("trace.experiment_id = ('1', '2')", r"a list .* for 'IN' or 'NOT IN' on experiment_id"),
+        ("trace.experiment_id = 1", "support comparison with numeric values"),
+        ("trace.experiment_id = 'abc'", "Invalid experiment ID 'abc'"),
+        ("trace.experiment_id IN ('1', 'abc')", "Invalid experiment ID 'abc'"),
+        ("trace.experiment_id = ' 1 '", "Invalid experiment ID ' 1 '"),
+        ("trace.experiment_id = '+1'", r"Invalid experiment ID '\+1'"),
+        ("trace.experiment_id = '01'", "Invalid experiment ID '01'"),
+        ("trace.experiment_id = '-1'", "Invalid experiment ID '-1'"),
+        ("trace.experiment_id = '9223372036854775808'", "between 0 and 9223372036854775807"),
+        ("trace.experiment_id IN ('1', abc)", "got ill-formed list"),
+    ],
+)
+def test_trace_experiment_id_filter_rejects_invalid_comparisons(filter_string, match):
+    with pytest.raises(MlflowException, match=match) as exc:
+        SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("trace.experiment_id = '1'", {"t1"}),
+        ("trace.experiment_id != '1'", {"t2", "t3"}),
+        ("trace.experiment_id IN ('1', '3')", {"t1", "t3"}),
+        ("trace.experiment_id NOT IN ('1', '3')", {"t2"}),
+    ],
+)
+def test_search_trace_utils_filter_experiment_id(filter_string, expected_trace_ids):
+    traces = [
+        TraceInfo(
+            trace_id=f"t{experiment_id}",
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=0,
+            state=TraceState.OK,
+        )
+        for experiment_id in ("1", "2", "3")
+    ]
+    filtered = SearchTraceUtils.filter(traces, filter_string)
+    assert {trace.trace_id for trace in filtered} == expected_trace_ids
 
 
 def test_search_trace_utils_filter_tag_is_null():

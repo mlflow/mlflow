@@ -36,6 +36,7 @@ from mlflow.entities import (
     InputTag,
     IssueSeverity,
     IssueStatus,
+    MCPServerRef,
     Metric,
     Param,
     RoutingStrategy,
@@ -2790,6 +2791,51 @@ def test_search_traces(mlflow_client):
     )
     assert _get_request_ids(traces) == [request_id_1]
     assert traces.token is None
+
+
+def test_search_traces_without_locations_via_rest(mlflow_client):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+
+    def _create_trace(experiment_id, version):
+        span = mlflow_client.start_trace(name=f"weather-{version}", experiment_id=experiment_id)
+        if version is not None:
+            span.link_mcp_server(MCPServerRef("com.example/weather", version=version))
+        mlflow_client.end_trace(trace_id=span.trace_id)
+        return span.trace_id
+
+    first_experiment_id = mlflow_client.create_experiment("mcp traces first experiment")
+    second_experiment_id = mlflow_client.create_experiment("mcp traces second experiment")
+    deleted_experiment_id = mlflow_client.create_experiment("mcp traces deleted experiment")
+    first = _create_trace(first_experiment_id, "1.0.0")
+    second = _create_trace(second_experiment_id, "1.0.0")
+    other_version = _create_trace(second_experiment_id, "2.0.0")
+    unlinked = _create_trace(first_experiment_id, None)
+    in_deleted_experiment = _create_trace(deleted_experiment_id, "1.0.0")
+    mlflow.flush_trace_async_logging()
+    mlflow_client.delete_experiment(deleted_experiment_id)
+
+    def _search(**body):
+        response = requests.post(
+            f"{mlflow_client.tracking_uri}/api/3.0/mlflow/traces/search", json=body
+        )
+        assert response.status_code == 200
+        return {trace["trace_id"] for trace in response.json().get("traces", [])}
+
+    assert _search() == {first, second, other_version, unlinked}
+    version_list_filter = (
+        "mcp_server = 'com.example/weather' AND mcp_server.version IN ('1.0.0', '2.0.0')"
+    )
+    assert _search(filter=version_list_filter) == {first, second, other_version}
+    second_experiment_filter = f"trace.experiment_id = '{second_experiment_id}'"
+    assert _search(filter=f"{version_list_filter} AND {second_experiment_filter}") == {
+        second,
+        other_version,
+    }
+    deleted_location = {
+        "type": "MLFLOW_EXPERIMENT",
+        "mlflow_experiment": {"experiment_id": deleted_experiment_id},
+    }
+    assert _search(locations=[deleted_location]) == {in_deleted_experiment}
 
 
 def test_search_traces_parameter_validation(mlflow_client):
