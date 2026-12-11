@@ -290,7 +290,7 @@ def test_collect_samples_unrequested_dry_run(
 
 
 @pytest.mark.parametrize("cached_merge", [True, False])
-def test_publish_selects_only_positive_verdicts(
+def test_summary_selects_only_positive_verdicts(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cached_merge: bool
 ) -> None:
     entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}.json"} for n in (1, 2, 3)]
@@ -308,7 +308,7 @@ def test_publish_selects_only_positive_verdicts(
     for entry, merge in zip(entries[:2], [True, False], strict=True):
         (directory / str(entry["name"])).write_text(json.dumps({"merge": merge, "rationale": "OK"}))
 
-    cli.publish()
+    cli.summary()
 
     assert outputs(tmp_path / "output")["approved"] == [entries[0]] + (
         [retry] if cached_merge else []

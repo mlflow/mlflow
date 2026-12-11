@@ -202,7 +202,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  summary:
     needs: [collect, assess]
     if: >-
       !cancelled() && needs.collect.result == 'success' &&
@@ -226,17 +226,17 @@ jobs:
           merge-multiple: true
           skip-decompress: true
           path: ${{ runner.temp }}/verdicts
-      - name: Publish verdicts
-        id: publish
+      - name: Summarize verdicts
+        id: summary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
           CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
         run: |
-          python3 .claude/skills/merge-check/scripts/merge.py publish
+          python3 .claude/skills/merge-check/scripts/merge.py summary
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
-        if: env.AUTO_MERGE == 'true' && steps.publish.outputs.approved != '[]'
+        if: env.AUTO_MERGE == 'true' && steps.summary.outputs.approved != '[]'
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
           private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
@@ -250,6 +250,6 @@ jobs:
         if: steps.app-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          APPROVED: ${{ steps.publish.outputs.approved }}
+          APPROVED: ${{ steps.summary.outputs.approved }}
         run: |
-          python3 .claude/skills/merge-check/scripts/merge.py enable-auto-merge
+          python3 .claude/skills/merge-check/scripts/merge.py auto-merge

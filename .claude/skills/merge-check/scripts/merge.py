@@ -339,7 +339,7 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
     return cast(Verdict, value)
 
 
-def publish() -> None:
+def summary() -> None:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
     cached: list[CachedVerdict] = json.loads(os.environ["CACHED_VERDICTS"])
     approved: list[Candidate] = []
@@ -350,23 +350,25 @@ def publish() -> None:
         raw = gh("api", f"repos/{REPO}/actions/artifacts/{record['artifact_id']}/zip")
         (verdicts / pr["name"]).write_bytes(raw)
         candidates.append(pr)
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-        print(f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary_file:
+        print(
+            f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary_file
+        )
         if os.environ.get("AUTO_MERGE") != "true":
-            print("Auto-merge is disabled for this run.\n", file=summary)
+            print("Auto-merge is disabled for this run.\n", file=summary_file)
         if not candidates:
-            print("No PRs to assess.", file=summary)
+            print("No PRs to assess.", file=summary_file)
         for pr in candidates:
-            print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary)
+            print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary_file)
             path = verdicts / pr["name"]
             if not path.is_file():
-                print("No verdict available for this revision.\n", file=summary)
+                print("No verdict available for this revision.\n", file=summary_file)
                 continue
             value = verdict(path.read_bytes())
             emoji = "✅" if value["merge"] else "✋"
-            print(f"{emoji} `merge: {json.dumps(value['merge'])}`\n", file=summary)
+            print(f"{emoji} `merge: {json.dumps(value['merge'])}`\n", file=summary_file)
             rationale = "<br>".join(html.escape(value["rationale"]).splitlines())
-            print(f"<p>{rationale}</p>\n", file=summary)
+            print(f"<p>{rationale}</p>\n", file=summary_file)
             if value["merge"]:
                 approved.append(pr)
     write_output("approved", approved)
@@ -444,7 +446,7 @@ if __name__ == "__main__":
             prepare()
         case "validate":
             validate()
-        case "publish":
-            publish()
-        case "enable-auto-merge":
+        case "summary":
+            summary()
+        case "auto-merge":
             enable_auto_merge_for_approved_prs()
