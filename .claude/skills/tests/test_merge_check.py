@@ -342,8 +342,11 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
 @pytest.mark.parametrize(
     ("change", "missing", "status"),
     [
-        ({}, [], "Added the assessed commit"),
-        ({"mergeStateStatus": "BLOCKED"}, [], "Waiting"),
+        ({}, [], "Requested auto merge"),
+        ({"mergeStateStatus": "BLOCKED"}, [], "Requested auto merge"),
+        ({"mergeStateStatus": "BLOCKED"}, ["mlflow-review[bot]"], "ineligible"),
+        ({"mergeStateStatus": "DIRTY"}, [], "Waiting"),
+        ({"mergeStateStatus": "UNKNOWN"}, [], "Waiting"),
         ({"headRefOid": "new"}, [], "stale"),
         ({"title": "changed"}, [], "stale"),
         ({"isCrossRepository": True}, [], "ineligible"),
@@ -386,12 +389,8 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     }
     issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
     queue = {"data": {"node": {"isInMergeQueue": False, "timelineItems": {"nodes": []}}}}
-    enqueued = {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "entry"}}}}
-    gh = Mock(
-        side_effect=lambda *args, **kwargs: json.dumps(
-            enqueued if args[-1] == f"query={cli.ENQUEUE_MUTATION}" else queue
-        )
-    )
+    replies = {"issue": b"{}", "api": json.dumps(queue).encode(), "pr": b""}
+    gh = Mock(side_effect=lambda cmd, *args, **kwargs: replies[cmd])
     monkeypatch.setattr(cli, "gh", gh)
     entry = cli.candidate(pr, requested=True)
     monkeypatch.setenv("CANDIDATES", json.dumps([entry]))
@@ -417,13 +416,15 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     else:
         approvals.assert_called_once_with(123, change.get("headRefOid", head))
     expected = [] if status == "ineligible" else [issue]
-    if status == "Added the assessed commit":
+    if status == "Requested auto merge":
         expected.append(
             call("api", "graphql", "-f", "id=PR_123", "-f", f"query={cli.QUEUE_STATUS_QUERY}")
         )
         if live:
             expected += [
-                call("api", "graphql", "-f", "id=PR_123", "-f", f"head={head}", "-f", ANY),
+                call(
+                    "pr", "merge", "123", "--repo", cli.REPO, "--auto", "--match-head-commit", head
+                ),
                 call(
                     "pr",
                     "comment",
@@ -435,41 +436,42 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
                     stdin=ANY,
                 ),
             ]
-            mutation = gh.call_args_list[-2].args[-1]
-            assert (
-                "enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head})"
-                in mutation
-            )
             body = gh.call_args_list[-1].kwargs["stdin"].decode()
             assert body == (
-                f"Enabled auto merge for {head} ([workflow run]"
+                f"Requested auto merge for {head} ([workflow run]"
                 "(https://github.com/mlflow/mlflow/actions/runs/456/attempts/2?pr=123)).\n\n"
                 "<p>Small fix.<br>Covers &lt;input&gt; and &#64;example.</p>"
             )
         else:
-            status = "Would submit the assessed commit"
+            status = "Would request auto-merge"
     assert gh.call_args_list == expected
     assert status in (tmp_path / "summary").read_text()
 
 
 @pytest.mark.parametrize(
-    ("queued", "removed", "status"),
-    [(True, [], "Already in"), (False, [{"beforeCommit": {"oid": "head"}}], "was removed")],
+    ("queued", "latest_events", "status"),
+    [
+        (True, [], "Already in"),
+        (False, [{"beforeCommit": {"oid": "head"}}], "was removed"),
+        (False, [{"__typename": "AutoMergeDisabledEvent"}], "was disabled"),
+        (False, [{"__typename": "PullRequestCommit"}], "Would request"),
+    ],
 )
 def test_scheduled_retry_respects_queue_state(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     queued: bool,
-    removed: list[dict[str, dict[str, str]]],
+    latest_events: list[dict[str, str | dict[str, str]]],
     status: str,
 ) -> None:
     entry = {"number": 1, "head": "head", "name": "verdict"}
     pr = {"id": "PR_1", "autoMergeRequest": None, "mergeStateStatus": "CLEAN"}
     pulls = Mock(return_value=[pr])
     candidate = Mock(return_value=entry)
-    queue = {"isInMergeQueue": queued, "timelineItems": {"nodes": removed}}
+    queue = {"isInMergeQueue": queued, "timelineItems": {"nodes": latest_events}}
     gh = Mock(return_value=json.dumps({"data": {"node": queue}}))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("AUTO_MERGE", "false")
     monkeypatch.setattr(cli, "pulls", pulls)
     monkeypatch.setattr(cli, "candidate", candidate)
     monkeypatch.setattr(cli, "gh", gh)
@@ -482,8 +484,8 @@ def test_scheduled_retry_respects_queue_state(
     )
 
 
-@pytest.mark.parametrize("outcome", ["enqueue_error", "no_entry", "comment_error"])
-def test_auto_merge_reports_queue_and_comment_failures(
+@pytest.mark.parametrize("outcome", ["merge_error", "comment_error"])
+def test_auto_merge_reports_request_and_comment_failures(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
 ) -> None:
     monkeypatch.setenv("AUTO_MERGE", "true")
@@ -501,26 +503,13 @@ def test_auto_merge_reports_queue_and_comment_failures(
     monkeypatch.setattr(cli, "candidate", Mock(return_value=entry))
     queue = {"data": {"node": {"isInMergeQueue": False, "timelineItems": {"nodes": []}}}}
     failure = subprocess.CalledProcessError(1, "gh")
-    mutation = {
-        "data": {
-            "enqueuePullRequest": {
-                "mergeQueueEntry": ({"id": "entry"} if outcome == "comment_error" else None)
-            }
-        }
-    }
     replies = (
         [json.dumps(queue), failure]
-        if outcome == "enqueue_error"
-        else [json.dumps(queue), json.dumps(mutation), failure]
+        if outcome == "merge_error"
+        else [json.dumps(queue), b"", failure]
     )
     gh = Mock(side_effect=replies)
     monkeypatch.setattr(cli, "gh", gh)
-
-    if outcome == "no_entry":
-        cli.auto_merge()
-        assert "GitHub did not confirm a merge queue entry" in (tmp_path / "summary").read_text()
-        assert gh.call_count == 2
-        return
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
         cli.auto_merge()
@@ -528,10 +517,12 @@ def test_auto_merge_reports_queue_and_comment_failures(
     summary = (tmp_path / "summary").read_text()
     if outcome == "comment_error":
         assert gh.call_args.args[:2] == ("pr", "comment")
-        assert "Queued the assessed commit, but posting the rationale failed" in summary
+        assert "Requested auto merge, but posting the rationale failed" in summary
     else:
         assert gh.call_count == 2
-        assert gh.call_args.args[-1] == f"query={cli.ENQUEUE_MUTATION}"
+        assert gh.call_args == call(
+            "pr", "merge", "1", "--repo", cli.REPO, "--auto", "--match-head-commit", "head"
+        )
         assert "Failed to request auto-merge" in summary
 
 
@@ -545,14 +536,14 @@ def test_auto_merge_continues_after_github_failure(
         Mock(return_value=[(entry, {"merge": True, "rationale": "OK"}) for entry in entries]),
     )
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
-    submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Added to queue"])
+    submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Requested auto merge"])
     monkeypatch.setattr(cli, "enable_auto_merge", submit)
 
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
         cli.auto_merge()
 
     assert submit.call_args_list == [call(entry, "OK") for entry in entries]
-    assert "Added to queue" in (tmp_path / "summary").read_text()
+    assert "Requested auto merge" in (tmp_path / "summary").read_text()
 
 
 @pytest.mark.parametrize("default_token", ["app-token", "workflow-token"])
