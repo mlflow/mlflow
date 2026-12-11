@@ -43,17 +43,40 @@ permissions: {}
 cache-mode: none
 
 jobs:
-  maintain:
+  gate:
     # Set MAINTAIN_VERIFICATION_DISABLED=true in repository variables to pause scheduled runs.
     if: github.repository == 'mlflow/mlflow' && vars.MAINTAIN_VERIFICATION_DISABLED != 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      open-pr: ${{ steps.existing.outputs.number }}
+    steps:
+      # A pass against master would repeat a pending PR's corrections, so skip it while one is open.
+      - name: Check for an open maintenance PR
+        id: existing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          number=$(gh pr list --repo "$REPO" --author 'app/mlflow-app' --state open \
+            --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("auto/maintain-verification-"))][0].number // empty')
+          if [ -n "$number" ]; then
+            echo "Maintenance PR #$number is still open; skipping this pass." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  maintain:
+    needs: gate
+    if: needs.gate.outputs.open-pr == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
       MAINTAIN_TMP_DIR: /tmp/maintain-verification
     permissions:
       contents: read
-      issues: read
-      pull-requests: read
     outputs:
       changed: ${{ steps.collect.outputs.changed }}
       outcome: ${{ steps.collect.outputs.outcome }}
@@ -105,14 +128,14 @@ jobs:
           cat "$RUNNER_TEMP/maintain-gateway-proxy.log"
           echo '::error::Gateway proxy did not become ready.'
           exit 1
+      # No GH_TOKEN: the agent reads only master, never PR comments, which anyone can write.
       - name: Run maintain-verification pass
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           ANTHROPIC_BASE_URL: http://localhost:8080/anthropic
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
-          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5-5
+          # Used by the auto mode classifier. The gateway rejects its requests for Sonnet 5.5.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: databricks-claude-sonnet-5
           MODEL: ${{ inputs.model || 'databricks-claude-opus-5-5' }}
           EFFORT: ${{ inputs.effort || 'medium' }}
           AGENT_BROWSER_ARGS: --no-sandbox
@@ -193,8 +216,17 @@ jobs:
             exit 1
           fi
 
-          git add -N -- .claude/skills/feature-verify/
+          # --ignore-removal keeps deletions unstaged, so the worktree diff below still includes them.
+          git add -N --ignore-removal -- .claude/skills/feature-verify/
           if git diff --quiet -- .claude/skills/feature-verify/; then
+            case "$outcome" in
+              clean) ;;
+              blocked) echo "::warning::Maintenance pass was blocked; see the run summary." ;;
+              *)
+                echo "::error::No changes, but the outcome is '$outcome'."
+                exit 1
+                ;;
+            esac
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -221,8 +253,9 @@ jobs:
 
   open-pr:
     needs: maintain
+    # Only master: a dispatch on another branch would carry that branch's commits into the PR.
     if: >-
-      needs.maintain.outputs.changed == 'true' &&
+      needs.maintain.outputs.changed == 'true' && github.ref == 'refs/heads/master' &&
       (github.event_name == 'schedule' || inputs.dry_run == false)
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -236,15 +269,16 @@ jobs:
           repositories: mlflow
           permission-contents: write
           permission-pull-requests: write
+      # Catches a PR opened while this run's pass was in progress.
       - name: Check for existing maintenance PR
         id: existing
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
         run: |
-          existing_pr=$(gh pr list --repo "$REPO" --author '@me' \
-            --search 'in:title "Maintain feature verification map"' \
-            --state open --json number --jq '.[0].number // empty')
+          existing_pr=$(gh pr list --repo "$REPO" --author 'app/mlflow-app' --state open \
+            --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("auto/maintain-verification-"))][0].number // empty')
           if [ -n "$existing_pr" ]; then
             echo "Open maintenance PR #$existing_pr already exists — skipping this run."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -298,4 +332,5 @@ jobs:
           gh pr create --repo "$REPO" \
             --base master \
             --title "Maintain feature verification map" \
-            --body-file "$body_file"
+            --body-file "$body_file" \
+            --label team-review
