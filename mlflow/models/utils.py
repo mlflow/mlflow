@@ -1680,7 +1680,7 @@ def _enforce_params_schema(params: dict[str, Any] | None, schema: ParamSchema | 
             except MlflowException as e:
                 invalid_params.add((param_spec.name, e.message))
         else:
-            params[param_spec.name] = param_spec.default
+            params[param_spec.name] = deepcopy(param_spec.default)
 
     if invalid_params:
         raise MlflowException.invalid_parameter_value(
