@@ -2,14 +2,21 @@ from pathlib import Path
 
 import pytest
 import requests
+from click.testing import CliRunner
 
 import mlflow
+from mlflow.cli.demo import demo
 from mlflow.demo.generators.mcp_servers import DEMO_MCP_SERVER_NAME
-from mlflow.demo.generators.skills import DEMO_SKILL_NAME, DEMO_SKILL_ORGANIZATION
+from mlflow.demo.generators.skills import (
+    DEMO_SETUP_SKILL_NAME,
+    DEMO_SKILL_NAME,
+    DEMO_SKILL_ORGANIZATION,
+)
 from mlflow.entities.mcp_server import MCPStatus
 from mlflow.entities.skill import SkillStatus
-from mlflow.entities.skill_source import GitSource
+from mlflow.entities.skill_source import GitSource, MlflowSource
 from mlflow.server import handlers
+from mlflow.server.constants import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR
 from mlflow.server.fastapi_app import app
 from mlflow.server.handlers import initialize_backend_stores
 
@@ -18,13 +25,14 @@ from tests.tracking.integration_test_utils import ServerThread
 
 
 @pytest.fixture
-def tracking_server(db_uri: str, tmp_path: Path):
-    handlers._tracking_store = None
-    handlers._model_registry_store = None
+def tracking_server(db_uri: str, tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(handlers, "_tracking_store", None)
+    monkeypatch.setattr(handlers, "_model_registry_store", None)
+    monkeypatch.setattr(handlers, "_artifact_repo", None)
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "false")
     initialize_backend_stores(db_uri, default_artifact_root=tmp_path.as_uri())
 
     with ServerThread(app, get_safe_port()) as url:
-        mlflow.set_tracking_uri(url)
         yield url
         mlflow.set_tracking_uri(None)
 
@@ -108,6 +116,44 @@ def test_generate_demo_route_idempotent(tracking_server):
     data2 = response2.json()
     assert data2["status"] == "exists"
     assert data2["features_generated"] == []
+
+
+@pytest.mark.parametrize("entry_point", ["ui", "cli"])
+@pytest.mark.parametrize("serve_artifacts", [False, True])
+def test_seed_setup_skill(tracking_server, tmp_path, monkeypatch, entry_point, serve_artifacts):
+    if serve_artifacts:
+        monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+        monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, tmp_path.as_uri())
+
+    if entry_point == "ui":
+        response = requests.post(
+            f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate", json={"features": ["skills"]}
+        )
+        assert response.status_code == 200
+    else:
+        result = CliRunner().invoke(
+            demo,
+            ["--tracking-uri", tracking_server, "--no-browser", "--debug"],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+
+    client = mlflow.MlflowClient(tracking_server)
+    version = client.get_skill_version(name=DEMO_SETUP_SKILL_NAME, version=1)
+    assert version.status == SkillStatus.DRAFT
+    if serve_artifacts:
+        assert isinstance(version.source, MlflowSource)
+        path = version.source.artifact_path.removeprefix("mlflow-artifacts:/")
+        url = f"{tracking_server}/ajax-api/2.0/mlflow-artifacts/artifacts/{path}/SKILL.md"
+        response = requests.get(url)
+        assert response.status_code == 200
+        assert "# MLflow Tracing Setup" in response.text
+
+        response = requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/delete")
+        assert response.status_code == 200
+        assert not (tmp_path / path).exists()
+    else:
+        assert isinstance(version.source, GitSource)
 
 
 @pytest.mark.parametrize("features", [["skills"], ["mcp_servers"], ["skills", "mcp_servers"]])

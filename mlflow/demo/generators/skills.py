@@ -1,15 +1,26 @@
+import os
+import sys
 from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 
 from mlflow.demo.base import BaseDemoGenerator, DemoFeature, DemoResult
 from mlflow.entities.skill import Skill
 from mlflow.entities.skill_source import GitSource
+from mlflow.entities.skill_version import SkillVersion
+from mlflow.genai.skill_content.archive import package_skill_tree
 from mlflow.tracking.client import MlflowClient
+from mlflow.utils.credentials import get_default_host_creds
+from mlflow.utils.server_info import SERVER_INFO_ARTIFACT_SERVING_ENABLED, fetch_server_info
+from mlflow.utils.uri import is_http_uri
 
 DEMO_SKILL_ORGANIZATION = "mlflow-demo"
 DEMO_SKILL_NAME = "claude-code-tracing-status"
+DEMO_SETUP_SKILL_NAME = "demo-claude-code-tracing-setup"
 _CLAUDE_CODE_REF = "6abe3cd42c08cc5ba8d87319cfdd210c53296dc9"
 _CLAUDE_CODE_SKILLS = "libs/typescript/integrations/claude-code/skills"
+_BUNDLED_SETUP_SKILL = Path(__file__).resolve().parents[1] / "resources" / "skills" / "setup"
 
 
 @dataclass(frozen=True)
@@ -27,6 +38,7 @@ class _DemoSkill:
     description: str
     subpath: str
     versions: tuple[_DemoVersion, ...]
+    local_content: Path | None = None
 
     @property
     def identity(self) -> str:
@@ -47,7 +59,7 @@ _SKILLS = (
         ),
     ),
     _DemoSkill(
-        name="demo-claude-code-tracing-setup",
+        name=DEMO_SETUP_SKILL_NAME,
         organization="",
         description="Configure MLflow tracing for a Claude Code project.",
         subpath=f"{_CLAUDE_CODE_SKILLS}/setup",
@@ -58,6 +70,7 @@ _SKILLS = (
                 status="draft",
             ),
         ),
+        local_content=_BUNDLED_SETUP_SKILL,
     ),
     _DemoSkill(
         name="python-style",
@@ -98,17 +111,7 @@ class SkillsDemoGenerator(BaseDemoGenerator):
                 continue
             if skill.latest_version is None:
                 for spec in demo.versions:
-                    version = client.create_skill_version(
-                        name=demo.name,
-                        organization=demo.organization,
-                        source=GitSource(
-                            url="https://github.com/mlflow/mlflow.git",
-                            ref=spec.ref,
-                            subpath=demo.subpath,
-                        ),
-                        digest=spec.digest,
-                        status=spec.status,
-                    )
+                    version = self._create_version(client, demo, spec)
                     if spec.alias:
                         client.set_skill_alias(
                             name=demo.name,
@@ -119,6 +122,51 @@ class SkillsDemoGenerator(BaseDemoGenerator):
             entity_ids.append(demo.identity)
 
         return DemoResult(self.name, entity_ids, "#/skills")
+
+    @staticmethod
+    def _create_version(client: MlflowClient, demo: _DemoSkill, spec: _DemoVersion) -> SkillVersion:
+        in_server = _is_server_request()
+        if demo.local_content is not None and _can_upload_skill(client.tracking_uri, in_server):
+            with TemporaryDirectory() as tmp:
+                archive = package_skill_tree(demo.local_content, Path(tmp) / "skill.tar.gz")
+                if in_server:
+                    # The server-side demo uses the tracking backend directly.
+                    from mlflow.server.skill_registry import (
+                        SkillVersionRegistration,
+                        register_skill_version,
+                    )
+
+                    with archive.open("rb") as content:
+                        return register_skill_version(
+                            SkillVersionRegistration(
+                                name=demo.name,
+                                organization=demo.organization,
+                                digest=spec.digest,
+                                status=spec.status,
+                            ),
+                            content=content,
+                            multipart=True,
+                            expected_parent_exists=True,
+                        )
+                return client.create_skill_version(
+                    name=demo.name,
+                    organization=demo.organization,
+                    source=str(archive),
+                    digest=spec.digest,
+                    status=spec.status,
+                )
+
+        return client.create_skill_version(
+            name=demo.name,
+            organization=demo.organization,
+            source=GitSource(
+                url="https://github.com/mlflow/mlflow.git",
+                ref=spec.ref,
+                subpath=demo.subpath,
+            ),
+            digest=spec.digest,
+            status=spec.status,
+        )
 
     @staticmethod
     def _get_skills(client: MlflowClient) -> dict[tuple[str, str], Skill]:
@@ -133,7 +181,29 @@ class SkillsDemoGenerator(BaseDemoGenerator):
 
     def delete_demo(self) -> None:
         client = MlflowClient()
+        if _is_server_request():
+            from mlflow.server.skill_registry.deletion import delete_skill
+        else:
+            delete_skill = client.delete_skill
         descriptions = {(demo.organization, demo.name): demo.description for demo in _SKILLS}
         for (organization, name), skill in self._get_skills(client).items():
             if skill.description == descriptions[organization, name]:
-                client.delete_skill(name=name, organization=organization)
+                delete_skill(name=name, organization=organization)
+
+
+def _is_server_request() -> bool:
+    # Keep the existing-server CLI usable without importing the Flask application.
+    is_serving_request = getattr(sys.modules.get("mlflow.server"), "_is_serving_request", None)
+    return is_serving_request is not None and is_serving_request()
+
+
+def _can_upload_skill(tracking_uri: str, in_server: bool) -> bool:
+    if in_server:
+        from mlflow.server.constants import ARTIFACTS_DESTINATION_ENV_VAR
+        from mlflow.server.skill_registry.artifacts import is_serving_artifacts
+
+        return is_serving_artifacts() and bool(os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR))
+    if not is_http_uri(tracking_uri):
+        return False
+    info = fetch_server_info(get_default_host_creds(tracking_uri))
+    return (info.data or {}).get(SERVER_INFO_ARTIFACT_SERVING_ENABLED) is True

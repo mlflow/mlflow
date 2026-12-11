@@ -157,6 +157,7 @@ mlflow = [
   "ai_commands/**/*.md",
   "assistant/skills/**/*",
   "agent/setup/templates/**/*.md",
+  "demo/resources/skills/*/SKILL.md",
   "models/container/**/*",
   "server/js/build/**/*",
   "utils/model_catalog/*.json",
