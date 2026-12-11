@@ -314,6 +314,7 @@ def test_create_agent_plugin_version_request_preserves_status_reason_presence():
 @pytest.mark.parametrize(
     "mcp_server",
     [
+        {},
         {"endpoint_id": "endpoint-1", "client_config": {"type": "stdio"}},
         {"endpoint_id": "endpoint-1", "url": "https://mcp.example.com"},
         {"endpoint_id": "endpoint-1", "transport_type": "sse"},
@@ -321,7 +322,7 @@ def test_create_agent_plugin_version_request_preserves_status_reason_presence():
         {"endpoint_id": ""},
     ],
 )
-def test_create_agent_plugin_version_rejects_invalid_endpoint_references(mcp_server):
+def test_create_agent_plugin_version_rejects_invalid_mcp_server_definitions(mcp_server):
     store = mock.Mock()
     client = TestClient(_create_agent_plugin_app())
 

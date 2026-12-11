@@ -176,28 +176,30 @@ class SearchAgentPluginsResponse(BaseModel):
     next_page_token: str | None = None
 
 
-class AgentPluginMCPServerRequest(BaseModel):
-    """An inline MCP endpoint definition or a reference to an existing endpoint."""
-
+class MCPAccessEndpointPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     endpoint_id: str | None = None
-    client_config: dict[str, Any] | None = None
     server_name: str | None = None
     server_version: str | None = None
     server_alias: str | None = None
     url: str | None = None
     transport_type: MCPRemoteTransportType | None = None
+    client_config: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def validate_form(self):
-        if self.endpoint_id is not None and (
-            not self.endpoint_id or self.model_fields_set != {"endpoint_id"}
-        ):
-            raise ValueError(
-                "An existing endpoint reference must contain only a nonempty endpoint_id."
-            )
+        if self.endpoint_id is not None:
+            if not self.endpoint_id or self.model_fields_set != {"endpoint_id"}:
+                raise ValueError(
+                    "An existing endpoint reference must contain only a nonempty endpoint_id."
+                )
+        elif self.client_config is None and self.url is None:
+            raise ValueError("A new endpoint requires client_config or a remote URL.")
         return self
+
+    def to_entity(self) -> MCPAccessEndpoint:
+        return MCPAccessEndpoint(id=self.endpoint_id, **self.model_dump(exclude={"endpoint_id"}))
 
 
 class CreateAgentPluginVersionRequest(BaseModel):
@@ -206,7 +208,7 @@ class CreateAgentPluginVersionRequest(BaseModel):
     version: str | None = None
     plugin_json: dict[str, Any] | None = None
     skills: list[str] | None = None
-    mcp_servers: dict[str, AgentPluginMCPServerRequest] | None = None
+    mcp_servers: dict[str, MCPAccessEndpointPayload] | None = None
     source_type: str | None = None
     source: str | None = None
     ref: str | None = None
@@ -248,32 +250,6 @@ class MemberSkillDefinition(BaseModel):
     subpath: str
     description: str | None = None
     digest: str | None = None
-
-
-class MCPAccessEndpointPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    endpoint_id: str | None = None
-    server_name: str | None = None
-    server_version: str | None = None
-    server_alias: str | None = None
-    url: str | None = None
-    transport_type: MCPRemoteTransportType | None = None
-    client_config: dict[str, Any] | None = None
-
-    @model_validator(mode="after")
-    def validate_form(self):
-        if self.endpoint_id is not None:
-            if not self.endpoint_id or self.model_fields_set != {"endpoint_id"}:
-                raise ValueError(
-                    "An existing endpoint reference must contain only a nonempty endpoint_id."
-                )
-        elif self.client_config is None and self.url is None:
-            raise ValueError("A new endpoint requires client_config or a remote URL.")
-        return self
-
-    def to_entity(self) -> MCPAccessEndpoint:
-        return MCPAccessEndpoint(id=self.endpoint_id, **self.model_dump(exclude={"endpoint_id"}))
 
 
 class ImportRegisterRequest(BaseModel):
@@ -487,26 +463,11 @@ def _icons_to_entities(
 
 
 def _mcp_servers_to_entities(
-    mcp_servers: dict[str, AgentPluginMCPServerRequest] | None,
+    mcp_servers: dict[str, MCPAccessEndpointPayload] | None,
 ) -> dict[str, MCPAccessEndpoint] | None:
     if mcp_servers is None:
         return None
-    return {
-        name: MCPAccessEndpoint(
-            id=endpoint.endpoint_id,
-            client_config=endpoint.client_config,
-            server_name=endpoint.server_name,
-            server_version=endpoint.server_version,
-            server_alias=endpoint.server_alias,
-            url=endpoint.url,
-            transport_type=(
-                None
-                if endpoint.transport_type is None
-                else MCPRemoteTransportType(endpoint.transport_type)
-            ),
-        )
-        for name, endpoint in mcp_servers.items()
-    }
+    return {name: endpoint.to_entity() for name, endpoint in mcp_servers.items()}
 
 
 @agent_plugin_router.post("", response_model=AgentPluginResponse)
