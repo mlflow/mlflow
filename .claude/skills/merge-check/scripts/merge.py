@@ -186,14 +186,14 @@ def assessed_run(name: str) -> int | None:
 
 def collect() -> None:
     candidates: list[Candidate] = []
-    numbers = requested_numbers()
-    for pr in pulls(numbers):
+    scheduled = os.environ["GITHUB_EVENT_NAME"] == "schedule"
+    for pr in pulls(requested_numbers()):
         if not (entry := candidate(pr)):
             continue
         number = entry["number"]
-        # Identical inputs yield the same verdict, so each revision is assessed once per branch
-        # until its artifact expires. Requesting a PR explicitly assesses it again.
-        if str(number) not in numbers and (run := assessed_run(entry["name"])):
+        # Identical inputs yield the same verdict, so a scheduled run assesses each revision once
+        # until its artifact expires. A manual run always assesses again.
+        if scheduled and (run := assessed_run(entry["name"])):
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
                     f"- PR {pr_link(number)} at `{entry['head'][:12]}` was already assessed in "

@@ -93,17 +93,17 @@ def test_assessed_run_requires_live_artifact_from_this_branch(
     )
 
 
-@pytest.mark.parametrize(("requested", "kept"), [("", False), ("123", True)])
-def test_collect_skips_assessed_revision_unless_requested(
+@pytest.mark.parametrize(("event", "kept"), [("schedule", False), ("workflow_dispatch", True)])
+def test_collect_skips_assessed_revision_on_schedule(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    requested: str,
+    event: str,
     kept: bool,
 ) -> None:
     summary = tmp_path / "summary.md"
     output = tmp_path / "output.txt"
-    monkeypatch.setenv("PR_NUMBERS", requested)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     entry = {"number": 123, "head": "head", "name": "merge-verdict-123-head-key"}
@@ -117,7 +117,7 @@ def test_collect_skips_assessed_revision_unless_requested(
 
     cli.collect()
 
-    pulls.assert_called_once_with([requested] if requested else [])
+    pulls.assert_called_once_with([])
     candidate.assert_called_once_with(pr)
     assert json.loads(output.read_text().removeprefix("candidates=")) == ([entry] if kept else [])
     if kept:
