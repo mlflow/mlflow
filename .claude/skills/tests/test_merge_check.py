@@ -62,6 +62,46 @@ def test_candidate_survives_base_advance(cli: ModuleType, monkeypatch: pytest.Mo
     assert cli.candidate(pr | {"baseRefName": "release"}) != candidate
 
 
+@pytest.mark.parametrize(
+    ("branch", "body", "eligible"),
+    [
+        ("triage/issue-456", "Closes #456", True),
+        ("triage/issue-xc181db6884d1", "Relates to N/A", False),
+        ("triage/issue-456", "Closes mlflow/internal#286", False),
+    ],
+)
+def test_candidate_excludes_internal_issue_fixes(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, branch: str, body: str, eligible: bool
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    monkeypatch.delenv("PR_NUMBERS", raising=False)
+    issue = {"number": 456, "title": "Issue", "body": "Details"}
+    gh = Mock(return_value=json.dumps(issue))
+    missing_approvals = Mock(return_value=[])
+    monkeypatch.setattr(cli, "gh", gh)
+    monkeypatch.setattr(cli, "missing_approvals", missing_approvals)
+    pr = {
+        "number": 123,
+        "state": "OPEN",
+        "isDraft": False,
+        "author": {"login": "app/mlflow-app"},
+        "isCrossRepository": False,
+        "headRefName": branch,
+        "headRefOid": "head",
+        "baseRefName": "master",
+        "title": "Title",
+        "body": body,
+    }
+
+    assert (cli.candidate(pr) is not None) == eligible
+    if eligible:
+        missing_approvals.assert_called_once_with(123, "head")
+        gh.assert_called_once()
+    else:
+        missing_approvals.assert_not_called()
+        gh.assert_not_called()
+
+
 RUN = {"id": 7, "head_branch": "master", "head_repository_id": 1, "repository_id": 1}
 
 

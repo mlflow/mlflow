@@ -24,6 +24,7 @@ FIELDS = [
     "body",
     "changedFiles",
 ]
+ISSUE_BRANCH = r"triage/issue-([1-9][0-9]*)"
 COPILOT = "copilot-pull-request-reviewer[bot]"
 REVIEWERS = {COPILOT, "mlflow-review[bot]"}
 
@@ -146,6 +147,9 @@ def candidate(pr: PullRequest) -> Candidate | None:
             return None
         if pr["baseRefName"] != os.environ["BASE_BRANCH"]:
             return None
+        # For now, skip fixes for mlflow/internal issues, which get a `triage/issue-x<hash>` branch.
+        if not re.fullmatch(ISSUE_BRANCH, pr["headRefName"]) or "mlflow/internal" in pr["body"]:
+            return None
         if missing := missing_approvals(number, head):
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
@@ -154,7 +158,7 @@ def candidate(pr: PullRequest) -> Candidate | None:
                 )
             return None
     issue = None
-    if triage and (match := re.fullmatch(r"triage/issue-([1-9][0-9]*)", pr["headRefName"])):
+    if triage and (match := re.fullmatch(ISSUE_BRANCH, pr["headRefName"])):
         issue = json.loads(
             gh("issue", "view", match[1], "--repo", REPO, "--json", "number,title,body")
         )
