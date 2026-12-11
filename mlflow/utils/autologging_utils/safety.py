@@ -4,7 +4,7 @@ import inspect
 import itertools
 import uuid
 from collections.abc import Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from typing import Any, Callable, NamedTuple
 
 import mlflow
@@ -237,6 +237,9 @@ def safe_patch(
     manage_run=False,
     extra_tags=None,
     return_patch_result=False,
+    *,
+    run_independent=False,
+    log_call_details=True,
 ):
     """Patches the specified `function_name` on the specified `destination` class for autologging
     purposes, preceding its implementation with an error-safe copy of the specified patch
@@ -263,6 +266,10 @@ def safe_patch(
         return_patch_result: If `True`, returns the result of `patch_function` instead of the
             original function. This is required when the patch wraps the original return value,
             such as a generator for a streaming API.
+        run_independent: If `True`, use a private autologging session and preserve warning behavior.
+            The patch can run during a user-created MLflow run even when `exclusive=True`.
+        log_call_details: If `False`, omit call arguments and exception messages from
+            autologging diagnostics for functions that may receive credentials.
     """
     from mlflow.tracking.fluent import active_run
     from mlflow.utils.autologging_utils import autologging_is_disabled, get_autologging_config
@@ -321,6 +328,15 @@ def safe_patch(
         original = original_fn
         is_property_method = False
 
+    def original_warnings():
+        return (
+            nullcontext()
+            if run_independent
+            else NonMlflowWarningsBehaviorForCurrentThread(
+                disable_warnings=False, reroute_warnings=False
+            )
+        )
+
     def safe_patch_function(*args, **kwargs):
         """
         A safe wrapper around the specified `patch_function` implementation designed to
@@ -351,7 +367,9 @@ def safe_patch(
         # during model serialization by ML frameworks such as scikit-learn
         is_silent_mode = get_autologging_config(autologging_integration, "silent", False)
         with (
-            MlflowEventsAndWarningsBehaviorGlobally(
+            nullcontext()
+            if run_independent
+            else MlflowEventsAndWarningsBehaviorGlobally(
                 # MLflow warnings emitted during autologging training sessions are likely not
                 # actionable and result from the autologging implementation invoking another MLflow
                 # API. Accordingly, we reroute these warnings to the MLflow event logger with level
@@ -361,7 +379,9 @@ def safe_patch(
                 disable_event_logs=is_silent_mode,
                 disable_warnings=is_silent_mode,
             ),
-            NonMlflowWarningsBehaviorForCurrentThread(
+            nullcontext()
+            if run_independent
+            else NonMlflowWarningsBehaviorForCurrentThread(
                 # non-MLflow Warnings emitted during the autologging preamble (before the original /
                 # underlying ML function is called) and postamble (after the original / underlying
                 # ML function is called) are likely not actionable and result from the autologging
@@ -388,9 +408,9 @@ def safe_patch(
             )
 
             if (
-                active_session_failed
+                (active_session_failed and not run_independent)
                 or autologging_is_disabled(autologging_integration)
-                or (user_created_fluent_run_is_active and exclusive)
+                or (user_created_fluent_run_is_active and exclusive and not run_independent)
                 or (
                     mlflow.utils.autologging_utils._AUTOLOGGING_GLOBALLY_DISABLED
                     and autologging_integration
@@ -401,10 +421,7 @@ def safe_patch(
                 # fluent run is active, call the original function and return. Restore the original
                 # warning behavior during original function execution, since autologging is being
                 # skipped
-                with NonMlflowWarningsBehaviorForCurrentThread(
-                    disable_warnings=False,
-                    reroute_warnings=False,
-                ):
+                with original_warnings():
                     return original(*args, **kwargs)
 
             # Whether or not the original / underlying function has been called during the
@@ -422,8 +439,15 @@ def safe_patch(
             patch_error = None
             patch_result = None
 
-            with _AutologgingSessionManager.start_session(autologging_integration) as session:
-                event_logger = AutologgingEventLoggerWrapper(session, destination, function_name)
+            with _AutologgingSessionManager.start_session(
+                autologging_integration, isolate=run_independent
+            ) as session:
+                event_logger = AutologgingEventLoggerWrapper(
+                    session,
+                    destination,
+                    function_name,
+                    enabled=log_call_details and not (run_independent and is_silent_mode),
+                )
 
                 def call_original_fn_with_event_logging(original_fn, og_args, og_kwargs):
                     try:
@@ -471,10 +495,7 @@ def safe_patch(
                             # during original function execution, even if silent mode is enabled
                             # (`silent=True`), since these warnings originate from the ML framework
                             # or one of its dependencies and are likely relevant to the caller
-                            with NonMlflowWarningsBehaviorForCurrentThread(
-                                disable_warnings=False,
-                                reroute_warnings=False,
-                            ):
+                            with original_warnings():
                                 original_result = original(*_og_args, **_og_kwargs)
                                 return original_result
 
@@ -527,7 +548,9 @@ def safe_patch(
                     # means there's some error in user code (e.g. user provide wrong arguments)
                     if patch_error is not None and not failed_during_original:
                         event_logger.log_patch_function_error(args, kwargs, patch_error)
-                        _logger.warning(_ERROR_MSG.format(autologging_integration, patch_error))
+                        if not (run_independent and is_silent_mode):
+                            detail = patch_error if log_call_details else type(patch_error).__name__
+                            _logger.warning(_ERROR_MSG.format(autologging_integration, detail))
 
     async def async_safe_patch_function(*args, **kwargs):
         """
@@ -545,12 +568,16 @@ def safe_patch(
         """
         is_silent_mode = get_autologging_config(autologging_integration, "silent", False)
         async with (
-            MlflowEventsAndWarningsBehaviorGlobally(
+            nullcontext()
+            if run_independent
+            else MlflowEventsAndWarningsBehaviorGlobally(
                 reroute_warnings=True,
                 disable_event_logs=is_silent_mode,
                 disable_warnings=is_silent_mode,
             ),
-            NonMlflowWarningsBehaviorForCurrentThread(
+            nullcontext()
+            if run_independent
+            else NonMlflowWarningsBehaviorForCurrentThread(
                 disable_warnings=is_silent_mode,
                 reroute_warnings=True,
             ),
@@ -570,15 +597,15 @@ def safe_patch(
             )
 
             if (
-                active_session_failed
+                (active_session_failed and not run_independent)
                 or autologging_is_disabled(autologging_integration)
-                or (user_created_fluent_run_is_active and exclusive)
+                or (user_created_fluent_run_is_active and exclusive and not run_independent)
                 or (
                     mlflow.utils.autologging_utils._AUTOLOGGING_GLOBALLY_DISABLED
                     and autologging_integration
                 )
             ):
-                async with NonMlflowWarningsBehaviorForCurrentThread(False, False):
+                async with original_warnings():
                     return await original(*args, **kwargs)
 
             original_has_been_called = False
@@ -589,9 +616,14 @@ def safe_patch(
             patch_result = None
 
             async with _AutologgingSessionManager.astart_session(
-                autologging_integration
+                autologging_integration, isolate=run_independent
             ) as session:
-                event_logger = AutologgingEventLoggerWrapper(session, destination, function_name)
+                event_logger = AutologgingEventLoggerWrapper(
+                    session,
+                    destination,
+                    function_name,
+                    enabled=log_call_details and not (run_independent and is_silent_mode),
+                )
 
                 async def call_original_fn_with_event_logging(original_fn, og_args, og_kwargs):
                     try:
@@ -625,7 +657,7 @@ def safe_patch(
                             original_has_been_called = True
 
                             nonlocal original_result
-                            async with NonMlflowWarningsBehaviorForCurrentThread(False, False):
+                            async with original_warnings():
                                 original_result = await original(*_og_args, **_og_kwargs)
                                 return original_result
 
@@ -674,7 +706,9 @@ def safe_patch(
                 finally:
                     if patch_error is not None and not failed_during_original:
                         event_logger.log_patch_function_error(args, kwargs, patch_error)
-                        _logger.warning(_ERROR_MSG.format(autologging_integration, patch_error))
+                        if not (run_independent and is_silent_mode):
+                            detail = patch_error if log_call_details else type(patch_error).__name__
+                            _logger.warning(_ERROR_MSG.format(autologging_integration, detail))
 
     if is_property_method:
         # Create a patched function (also property decorated)
@@ -757,7 +791,10 @@ class _AutologgingSessionManager:
 
     @classmethod
     @contextmanager
-    def start_session(cls, integration):
+    def start_session(cls, integration, *, isolate=False):
+        if isolate:
+            yield AutologgingSession(integration, uuid.uuid4().hex)
+            return
         try:
             prev_session = cls._session
             if prev_session is None:
@@ -773,7 +810,10 @@ class _AutologgingSessionManager:
 
     @classmethod
     @asynccontextmanager
-    async def astart_session(cls, integration):
+    async def astart_session(cls, integration, *, isolate=False):
+        if isolate:
+            yield AutologgingSession(integration, uuid.uuid4().hex)
+            return
         try:
             prev_session = cls._session
             if prev_session is None:
