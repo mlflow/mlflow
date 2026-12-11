@@ -181,7 +181,10 @@ async def send_request(
             try:
                 response.raise_for_status()
             except aiohttp.ClientResponseError as e:
-                detail = js.get("error", {}).get("message", e.message) if "error" in js else js
+                if isinstance(js, dict) and "error" not in js:
+                    detail = js
+                else:
+                    detail = _error_detail(js) or e.message
                 raise HTTPException(status_code=e.status, detail=detail)
     finally:
         # Record full provider HTTP time for non-streaming, even when raising.
