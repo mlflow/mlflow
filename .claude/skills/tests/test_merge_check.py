@@ -291,9 +291,15 @@ def test_collect_samples_unrequested_dry_run(
     assert len(outputs(output)["candidates"]) == expected
 
 
-@pytest.mark.parametrize("cached_merge", [True, False])
-def test_summary_selects_only_positive_verdicts(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cached_merge: bool
+@pytest.mark.parametrize(
+    ("fresh_merge", "cached_merge"), [(True, False), (False, True), (False, False), (True, True)]
+)
+def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    fresh_merge: bool,
+    cached_merge: bool,
 ) -> None:
     entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}"} for n in (1, 2, 3)]
     retry = {"number": 4, "head": "old", "name": "merge-verdict-4"}
@@ -306,22 +312,23 @@ def test_summary_selects_only_positive_verdicts(
     monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setenv("CANDIDATES", json.dumps(entries))
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("AUTO_MERGE", "false")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     directory = tmp_path / "verdicts"
     directory.mkdir()
-    for entry, merge in zip(entries[:2], [True, False], strict=True):
+    for entry, merge in zip(entries[:2], [fresh_merge, False], strict=True):
         (directory / f"{entry['name']}.json").write_text(
             json.dumps({"merge": merge, "rationale": "OK"})
         )
 
-    cli.summary()
+    submit = Mock(return_value="Would submit the assessed commit to the merge queue.")
+    monkeypatch.setattr(cli, "enable_auto_merge", submit)
+    cli.auto_merge()
 
-    assert outputs(tmp_path / "output")["merge_candidates"] == [entries[0]] + (
-        [retry] if cached_merge else []
+    assert submit.call_args_list == ([call(entries[0], "OK")] if fresh_merge else []) + (
+        [call(retry, "Cached rationale")] if cached_merge else []
     )
     gh.assert_called_once_with("api", "repos/mlflow/mlflow/actions/artifacts/42/zip")
-    assert (directory / f"{retry['name']}.json").read_bytes() == raw
     summary = (tmp_path / "summary").read_text()
     assert "Auto-merge is disabled" in summary
     assert "merge: false" in summary
@@ -382,7 +389,8 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     )
     monkeypatch.setattr(cli, "gh", gh)
     entry = cli.candidate(pr, requested=True)
-    monkeypatch.setenv("MERGE_CANDIDATES", json.dumps([entry]))
+    monkeypatch.setenv("CANDIDATES", json.dumps([entry]))
+    monkeypatch.setenv("CACHED_VERDICTS", "[]")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     verdicts = tmp_path / "verdicts"
     verdicts.mkdir()
@@ -410,8 +418,18 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         )
         if live:
             expected += [
-                call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY),
-                call("pr", "comment", "123", "--repo", cli.REPO, "--body-file", "-", stdin=ANY),
+                call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY, write=True),
+                call(
+                    "pr",
+                    "comment",
+                    "123",
+                    "--repo",
+                    cli.REPO,
+                    "--body-file",
+                    "-",
+                    stdin=ANY,
+                    write=True,
+                ),
             ]
             mutation = gh.call_args_list[-2].args[-1]
             assert (
@@ -449,7 +467,7 @@ def test_scheduled_retry_respects_queue_state(
     monkeypatch.setattr(cli, "candidate", candidate)
     monkeypatch.setattr(cli, "gh", gh)
 
-    assert status in cli.enable_auto_merge(entry)
+    assert status in cli.enable_auto_merge(entry, "Small fix.")
     pulls.assert_called_once_with(["1"])
     candidate.assert_called_once_with(pr)
     gh.assert_called_once_with(
@@ -463,7 +481,8 @@ def test_auto_merge_reports_queue_and_comment_failures(
 ) -> None:
     monkeypatch.setenv("AUTO_MERGE", "true")
     entry = {"number": 1, "head": "head", "name": "verdict"}
-    monkeypatch.setenv("MERGE_CANDIDATES", json.dumps([entry]))
+    monkeypatch.setenv("CANDIDATES", json.dumps([entry]))
+    monkeypatch.setenv("CACHED_VERDICTS", "[]")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
@@ -513,7 +532,11 @@ def test_auto_merge_continues_after_github_failure(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}"} for n in (1, 2)]
-    monkeypatch.setenv("MERGE_CANDIDATES", json.dumps(entries))
+    monkeypatch.setattr(
+        cli,
+        "load_verdicts",
+        Mock(return_value=[(entry, {"merge": True, "rationale": "OK"}) for entry in entries]),
+    )
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     submit = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), "Added to queue"])
     monkeypatch.setattr(cli, "enable_auto_merge", submit)
@@ -521,5 +544,28 @@ def test_auto_merge_continues_after_github_failure(
     with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
         cli.auto_merge()
 
-    assert submit.call_args_list == [call(entry) for entry in entries]
+    assert submit.call_args_list == [call(entry, "OK") for entry in entries]
     assert "Added to queue" in (tmp_path / "summary").read_text()
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_gh_uses_app_token_only_for_writes(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, write: bool
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "read-only")
+    monkeypatch.setenv("MERGE_TOKEN", "app-token")
+    run = Mock(return_value=b"ok")
+    monkeypatch.setattr(subprocess, "check_output", run)
+    assert cli.gh("api", "graphql", write=write) == b"ok"
+    env = run.call_args.kwargs["env"]
+    assert env["GH_TOKEN"] == ("app-token" if write else "read-only")
+    assert "MERGE_TOKEN" not in env
+
+
+def test_gh_requires_app_token_for_writes(cli: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MERGE_TOKEN", raising=False)
+    run = Mock()
+    monkeypatch.setattr(subprocess, "check_output", run)
+    with pytest.raises(RuntimeError, match="Missing merge token"):
+        cli.gh("api", "graphql", write=True)
+    run.assert_not_called()

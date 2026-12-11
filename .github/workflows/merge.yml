@@ -226,17 +226,11 @@ jobs:
           pattern: merge-verdict-*
           merge-multiple: true
           path: ${{ runner.temp }}/verdicts
-      - name: Summarize verdicts
-        id: summary
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CANDIDATES: ${{ needs.collect.outputs.candidates }}
-          CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
-        run: |
-          python3 .claude/skills/merge-check/scripts/merge.py summary
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
-        if: env.AUTO_MERGE == 'true' && steps.summary.outputs.merge_candidates != '[]'
+        if: >-
+          env.AUTO_MERGE == 'true' &&
+          (needs.collect.outputs.candidates != '[]' || needs.collect.outputs.cached_verdicts != '[]')
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
           private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
@@ -245,11 +239,11 @@ jobs:
           permission-contents: write
           permission-merge-queues: write
           permission-pull-requests: write
-          permission-issues: read
-      - name: Check merge eligibility and queue revisions if enabled
-        if: steps.summary.outputs.merge_candidates != '[]'
+      - name: Summarize verdicts and queue eligible revisions
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-          MERGE_CANDIDATES: ${{ steps.summary.outputs.merge_candidates }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_TOKEN: ${{ steps.app-token.outputs.token }}
+          CANDIDATES: ${{ needs.collect.outputs.candidates }}
+          CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py auto-merge

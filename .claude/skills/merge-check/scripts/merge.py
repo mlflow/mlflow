@@ -106,8 +106,14 @@ def revision_link(number: int, head: str) -> str:
     return f"[PR #{number}]({url}) at [`{head[:12]}`]({url}/commits/{head})"
 
 
-def gh(*args: str, stdin: bytes | None = None) -> bytes:
-    return subprocess.check_output(["gh", *args], input=stdin)
+def gh(*args: str, stdin: bytes | None = None, write: bool = False) -> bytes:
+    env = os.environ.copy()
+    merge_token = env.pop("MERGE_TOKEN", "")
+    if write:
+        if not merge_token:
+            raise RuntimeError("Missing merge token for GitHub write")
+        env["GH_TOKEN"] = merge_token
+    return subprocess.check_output(["gh", *args], input=stdin, env=env)
 
 
 def write_output(name: str, value: bool | Sequence[Candidate | CachedVerdict]) -> None:
@@ -340,44 +346,23 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
     return cast(Verdict, value)
 
 
-def summary() -> None:
+def load_verdicts() -> list[tuple[Candidate, Verdict | None]]:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
     cached: list[CachedVerdict] = json.loads(os.environ["CACHED_VERDICTS"])
-    merge_candidates: list[Candidate] = []
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
-    verdicts.mkdir(exist_ok=True)
+    results: list[tuple[Candidate, Verdict | None]] = []
+    for pr in candidates:
+        path = verdicts / f"{pr['name']}.json"
+        results.append((pr, verdict(path.read_bytes()) if path.is_file() else None))
     for record in cached:
         pr = record["candidate"]
         raw = gh("api", f"repos/{REPO}/actions/artifacts/{record['artifact_id']}/zip")
-        filename = f"{pr['name']}.json"
         with ZipFile(BytesIO(raw)) as archive:
-            (verdicts / filename).write_bytes(archive.read(filename))
-        candidates.append(pr)
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary_file:
-        print(
-            f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary_file
-        )
-        if os.environ.get("AUTO_MERGE") != "true":
-            print("Auto-merge is disabled for this run.\n", file=summary_file)
-        if not candidates:
-            print("No PRs to assess.", file=summary_file)
-        for pr in candidates:
-            print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary_file)
-            path = verdicts / f"{pr['name']}.json"
-            if not path.is_file():
-                print("No verdict available for this revision.\n", file=summary_file)
-                continue
-            value = verdict(path.read_bytes())
-            emoji = "✅" if value["merge"] else "✋"
-            print(f"{emoji} `merge: {json.dumps(value['merge'])}`\n", file=summary_file)
-            rationale = "<br>".join(html.escape(value["rationale"]).splitlines())
-            print(f"<p>{rationale}</p>\n", file=summary_file)
-            if value["merge"]:
-                merge_candidates.append(pr)
-    write_output("merge_candidates", merge_candidates)
+            results.append((pr, verdict(archive.read(f"{pr['name']}.json"))))
+    return results
 
 
-def enable_auto_merge(entry: Candidate) -> str:
+def enable_auto_merge(entry: Candidate, rationale: str) -> str:
     number = str(entry["number"])
     (pr,) = pulls([number])
     if candidate(pr) != entry:
@@ -397,15 +382,13 @@ def enable_auto_merge(entry: Candidate) -> str:
         match queue["timelineItems"]["nodes"]:
             case [{"beforeCommit": {"oid": oid}}] if oid == entry["head"]:
                 return "This revision was removed from the merge queue."
-    path = Path(os.environ["RUNNER_TEMP"]) / "verdicts" / f"{entry['name']}.json"
-    rationale = verdict(path.read_bytes())["rationale"]
+    if os.environ.get("AUTO_MERGE") != "true":
+        return "Would submit the assessed commit to the merge queue."
     text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
     comment = (
         f"Added {revision_link(entry['number'], entry['head'])} to the merge queue.\n\n"
         f"**Merge rationale**\n\n<p>{text}</p>"
     )
-    if os.environ.get("AUTO_MERGE") != "true":
-        return "Would submit the assessed commit to the merge queue."
     response = gh(
         "api",
         "graphql",
@@ -415,30 +398,56 @@ def enable_auto_merge(entry: Candidate) -> str:
         f"head={entry['head']}",
         "-f",
         f"query={ENQUEUE_MUTATION}",
+        write=True,
     )
     if not json.loads(response)["data"]["enqueuePullRequest"]["mergeQueueEntry"]:
         return "GitHub did not confirm a merge queue entry."
     try:
-        gh("pr", "comment", number, "--repo", REPO, "--body-file", "-", stdin=comment.encode())
+        gh(
+            "pr",
+            "comment",
+            number,
+            "--repo",
+            REPO,
+            "--body-file",
+            "-",
+            stdin=comment.encode(),
+            write=True,
+        )
     except subprocess.CalledProcessError as e:
         raise RationaleCommentError from e
     return "Added the assessed commit to the merge queue and posted the rationale."
 
 
 def auto_merge() -> None:
-    merge_candidates: list[Candidate] = json.loads(os.environ["MERGE_CANDIDATES"])
+    results = load_verdicts()
     failed: list[int] = []
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-        for entry in merge_candidates:
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", buffering=1) as summary:
+        print(f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary)
+        if os.environ.get("AUTO_MERGE") != "true":
+            print("Auto-merge is disabled for this run.\n", file=summary)
+        if not results:
+            print("No PRs to assess.", file=summary)
+        for entry, result in results:
+            print(f"### {revision_link(entry['number'], entry['head'])}\n", file=summary)
+            if result is None:
+                print("No verdict available for this revision.\n", file=summary)
+                continue
+            emoji = "✅" if result["merge"] else "✋"
+            print(f"{emoji} `merge: {json.dumps(result['merge'])}`\n", file=summary)
+            rationale = "<br>".join(html.escape(result["rationale"]).splitlines())
+            print(f"<p>{rationale}</p>\n", file=summary)
+            if not result["merge"]:
+                continue
             try:
-                status = enable_auto_merge(entry)
+                status = enable_auto_merge(entry, result["rationale"])
             except RationaleCommentError:
                 failed.append(entry["number"])
                 status = "Queued the assessed commit, but posting the rationale failed."
             except subprocess.CalledProcessError:
                 failed.append(entry["number"])
                 status = "Failed to request auto-merge. See the job log."
-            print(f"- {revision_link(entry['number'], entry['head'])} — {status}", file=summary)
+            print(f"{status}\n", file=summary)
     if failed:
         raise SystemExit(f"Auto-merge failed for PRs {failed}")
 
@@ -451,7 +460,5 @@ if __name__ == "__main__":
             prepare()
         case "validate":
             validate()
-        case "summary":
-            summary()
         case "auto-merge":
             auto_merge()
