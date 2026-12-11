@@ -1,6 +1,6 @@
 import functools
 import logging
-from typing import Any, Iterator
+from typing import Any, AsyncIterator, Iterator
 
 import mlflow
 from mlflow.entities import SpanType
@@ -17,16 +17,20 @@ _logger = logging.getLogger(__name__)
 
 
 def _get_span_type(resource: type) -> str:
-    from groq.resources.audio.transcriptions import Transcriptions
-    from groq.resources.audio.translations import Translations
-    from groq.resources.chat.completions import Completions
-    from groq.resources.embeddings import Embeddings
+    from groq.resources.audio.transcriptions import AsyncTranscriptions, Transcriptions
+    from groq.resources.audio.translations import AsyncTranslations, Translations
+    from groq.resources.chat.completions import AsyncCompletions, Completions
+    from groq.resources.embeddings import AsyncEmbeddings, Embeddings
 
     span_type_mapping = {
         Completions: SpanType.CHAT_MODEL,
+        AsyncCompletions: SpanType.CHAT_MODEL,
         Transcriptions: SpanType.LLM,
+        AsyncTranscriptions: SpanType.LLM,
         Translations: SpanType.LLM,
+        AsyncTranslations: SpanType.LLM,
         Embeddings: SpanType.EMBEDDING,
+        AsyncEmbeddings: SpanType.EMBEDDING,
     }
     return span_type_mapping.get(resource, SpanType.UNKNOWN)
 
@@ -37,26 +41,7 @@ def patched_call(original, self, *args, **kwargs):
     config = AutoLoggingConfig.init(flavor_name=mlflow.groq.FLAVOR_NAME)
 
     if config.log_traces:
-        # Use a detached span so that a streaming response can end it after this call returns.
-        span = start_span_no_context(
-            name=f"{self.__class__.__name__}",
-            span_type=_get_span_type(self.__class__),
-            inputs=kwargs,
-            attributes={SpanAttributeKey.MESSAGE_FORMAT: "groq"},
-        )
-
-        # Extract model name from kwargs
-        if model := kwargs.get("model"):
-            span.set_attribute(SpanAttributeKey.MODEL, model)
-            span.set_attribute(SpanAttributeKey.MODEL_PROVIDER, "groq")
-
-        if tools := kwargs.get("tools"):
-            try:
-                set_span_chat_tools(span, tools)
-            except Exception:
-                _logger.debug(f"Failed to set tools for {span}.", exc_info=True)
-
-        _inject_tracing_headers(kwargs, span)
+        span = _start_span(self, kwargs)
         try:
             outputs = original(self, *args, **kwargs)
         except Exception as e:
@@ -69,6 +54,51 @@ def patched_call(original, self, *args, **kwargs):
             _end_span(span, outputs, _parse_usage(outputs))
 
         return outputs
+
+
+async def async_patched_call(original, self, *args, **kwargs):
+    from groq import AsyncStream
+
+    config = AutoLoggingConfig.init(flavor_name=mlflow.groq.FLAVOR_NAME)
+
+    if config.log_traces:
+        span = _start_span(self, kwargs)
+        try:
+            outputs = await original(self, *args, **kwargs)
+        except BaseException as e:
+            _end_span_on_exception(span, e)
+            raise
+
+        if isinstance(outputs, AsyncStream):
+            _wrap_async_stream(outputs, span)
+        else:
+            _end_span(span, outputs, _parse_usage(outputs))
+
+        return outputs
+
+
+def _start_span(resource: Any, kwargs: dict[str, Any]) -> LiveSpan:
+    # Use a detached span so that a streaming response can end it after this call returns.
+    span = start_span_no_context(
+        name=f"{resource.__class__.__name__}",
+        span_type=_get_span_type(resource.__class__),
+        inputs=kwargs,
+        attributes={SpanAttributeKey.MESSAGE_FORMAT: "groq"},
+    )
+
+    # Extract model name from kwargs
+    if model := kwargs.get("model"):
+        span.set_attribute(SpanAttributeKey.MODEL, model)
+        span.set_attribute(SpanAttributeKey.MODEL_PROVIDER, "groq")
+
+    if tools := kwargs.get("tools"):
+        try:
+            set_span_chat_tools(span, tools)
+        except Exception:
+            _logger.debug(f"Failed to set tools for {span}.", exc_info=True)
+
+    _inject_tracing_headers(kwargs, span)
+    return span
 
 
 def _end_span(span: LiveSpan, outputs: Any, usage: dict[str, int] | None):
@@ -85,12 +115,11 @@ def _end_span_on_exception(span: LiveSpan, e: BaseException):
         _logger.debug("Failed to end span on exception", exc_info=True)
 
 
-def _wrap_stream(stream, span: LiveSpan):
+def _make_stream_finisher(span: LiveSpan, chunks: list[Any]):
     """
-    Record the chunks of a streaming response and end the span when the stream is
-    exhausted or closed, instead of when ``create`` returns.
+    Return a callback that ends the span of a streaming response once, from the chunks
+    recorded so far, or with the given error.
     """
-    chunks = []
     finished = False
 
     def _finish(error=None):
@@ -109,6 +138,17 @@ def _wrap_stream(stream, span: LiveSpan):
             outputs, usage = None, None
         _end_span(span, outputs, usage)
 
+    return _finish
+
+
+def _wrap_stream(stream, span: LiveSpan):
+    """
+    Record the chunks of a streaming response and end the span when the stream is
+    exhausted or closed, instead of when ``create`` returns.
+    """
+    chunks = []
+    _finish = _make_stream_finisher(span, chunks)
+
     def _record_chunks(iterator: Iterator) -> Iterator:
         try:
             for chunk in iterator:
@@ -126,6 +166,39 @@ def _wrap_stream(stream, span: LiveSpan):
     def _close():
         try:
             return original_close()
+        finally:
+            _finish()
+
+    stream._iterator = _record_chunks(stream._iterator)
+    stream.close = _close
+
+
+def _wrap_async_stream(stream, span: LiveSpan):
+    """
+    The async counterpart of ``_wrap_stream`` for ``AsyncStream`` responses.
+    """
+    chunks = []
+    _finish = _make_stream_finisher(span, chunks)
+
+    async def _record_chunks(iterator: AsyncIterator) -> AsyncIterator:
+        try:
+            async for chunk in iterator:
+                chunks.append(chunk)
+                yield chunk
+        except GeneratorExit:
+            raise
+        except BaseException as e:
+            _finish(e)
+            raise
+        finally:
+            _finish()
+
+    original_close = stream.close
+
+    @functools.wraps(original_close)
+    async def _close():
+        try:
+            return await original_close()
         finally:
             _finish()
 
