@@ -1107,6 +1107,137 @@ def test_update_gateway_endpoint(store: SqlAlchemyStore):
     assert primary_model_ids == {model_def2.model_definition_id, model_def3.model_definition_id}
 
 
+@pytest.mark.parametrize("fallback_indices", [(1, 2), (2, 3), ()])
+@pytest.mark.parametrize(
+    ("fallback_config", "expected_config"),
+    [
+        (None, FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1)),
+        (
+            FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=2),
+            FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=2),
+        ),
+        (
+            FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL),
+            FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL),
+        ),
+        (FallbackConfig(), FallbackConfig()),
+    ],
+)
+def test_update_gateway_endpoint_model_configs_fallback_policy(
+    store: SqlAlchemyStore, fallback_indices, fallback_config, expected_config
+):
+    secret = store.create_gateway_secret(
+        secret_name="update-policy-key", secret_value={"api_key": "test"}
+    )
+    models = [
+        store.create_gateway_model_definition(
+            name=f"update-policy-model-{index}",
+            secret_id=secret.secret_id,
+            provider="openai",
+            model_name="gpt-4o",
+        )
+        for index in range(4)
+    ]
+    primary = GatewayEndpointModelConfig(
+        model_definition_id=models[0].model_definition_id,
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="update-policy-endpoint",
+        model_configs=[
+            primary,
+            *[
+                GatewayEndpointModelConfig(
+                    model_definition_id=models[index].model_definition_id,
+                    linkage_type=GatewayModelLinkageType.FALLBACK,
+                    fallback_order=order,
+                )
+                for order, index in enumerate((1, 2))
+            ],
+        ],
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+    )
+    primary.weight = 0.75
+    kwargs = {"fallback_config": fallback_config} if fallback_config is not None else {}
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        model_configs=[
+            primary,
+            *[
+                GatewayEndpointModelConfig(
+                    model_definition_id=models[index].model_definition_id,
+                    linkage_type=GatewayModelLinkageType.FALLBACK,
+                    fallback_order=order,
+                )
+                for order, index in enumerate(fallback_indices)
+            ],
+        ],
+        **kwargs,
+    )
+
+    assert updated.fallback_config == expected_config
+    assert (
+        store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).fallback_config
+        == expected_config
+    )
+    with store.ManagedSessionMaker() as session:
+        stored = (
+            store
+            ._get_query(session, SqlGatewayEndpoint)
+            .filter_by(endpoint_id=endpoint.endpoint_id)
+            .one()
+        )
+        assert json.loads(stored.fallback_config_json) == {
+            "strategy": expected_config.strategy.value if expected_config.strategy else None,
+            "max_attempts": expected_config.max_attempts,
+            "model_definition_ids": [
+                models[index].model_definition_id for index in fallback_indices
+            ],
+        }
+    weights = {mapping.model_definition_id: mapping.weight for mapping in updated.model_mappings}
+    assert weights[models[0].model_definition_id] == 0.75
+
+
+@pytest.mark.parametrize("stored_config", [None, "{", "null", "[]"])
+@pytest.mark.parametrize(
+    "fallback_config", [None, FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=2)]
+)
+def test_update_gateway_endpoint_model_configs_repairs_invalid_fallback_policy(
+    store: SqlAlchemyStore, stored_config, fallback_config
+):
+    secret = store.create_gateway_secret(
+        secret_name="repair-policy-key", secret_value={"api_key": "test"}
+    )
+    model = store.create_gateway_model_definition(
+        name="repair-policy-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o",
+    )
+    model_config = GatewayEndpointModelConfig(
+        model_definition_id=model.model_definition_id, linkage_type=GatewayModelLinkageType.PRIMARY
+    )
+    endpoint = store.create_gateway_endpoint(name="repair-policy", model_configs=[model_config])
+    with store.ManagedSessionMaker(read_only=False) as session:
+        stored = (
+            store
+            ._get_query(session, SqlGatewayEndpoint)
+            .filter_by(endpoint_id=endpoint.endpoint_id)
+            .one()
+        )
+        stored.fallback_config_json = stored_config
+
+    model_config.weight = 0.75
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        model_configs=[model_config],
+        fallback_config=fallback_config,
+    )
+
+    assert updated.fallback_config == (fallback_config or FallbackConfig())
+    assert updated.model_mappings[0].weight == 0.75
+
+
 def test_delete_gateway_endpoint(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="del-ep-key", secret_value={"api_key": "value"}

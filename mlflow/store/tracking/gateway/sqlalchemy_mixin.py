@@ -809,7 +809,9 @@ class SqlAlchemyGatewayStoreMixin:
             name: Optional new name for the endpoint.
             updated_by: Optional username of the updater.
             routing_strategy: Optional new routing strategy.
-            fallback_config: Optional fallback configuration (includes strategy and max_attempts).
+            fallback_config: Optional replacement fallback policy (strategy and max_attempts).
+                When omitted, the existing policy is preserved. An empty ``FallbackConfig()``
+                resets the strategy and attempt limit without removing fallback model mappings.
             model_configs: Optional new list of model configurations (replaces all linkages).
             experiment_id: Optional new experiment ID for tracing.
             usage_tracking: Optional flag to enable/disable usage tracking.
@@ -896,13 +898,22 @@ class SqlAlchemyGatewayStoreMixin:
                     for config in model_configs
                     if config.linkage_type == GatewayModelLinkageType.FALLBACK
                 ]
-                sql_endpoint.fallback_config_json = json.dumps({
-                    "strategy": fallback_config.strategy.value
-                    if fallback_config and fallback_config.strategy
-                    else None,
-                    "max_attempts": fallback_config.max_attempts if fallback_config else None,
-                    "model_definition_ids": fallback_model_def_ids,
-                })
+                fallback_config_dict = {"strategy": None, "max_attempts": None}
+                try:
+                    existing_config = json.loads(sql_endpoint.fallback_config_json or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    existing_config = {}
+                if isinstance(existing_config, dict):
+                    fallback_config_dict.update(existing_config)
+                if fallback_config is not None:
+                    fallback_config_dict.update({
+                        "strategy": fallback_config.strategy.value
+                        if fallback_config.strategy
+                        else None,
+                        "max_attempts": fallback_config.max_attempts,
+                    })
+                fallback_config_dict["model_definition_ids"] = fallback_model_def_ids
+                sql_endpoint.fallback_config_json = json.dumps(fallback_config_dict)
 
             # Update fallback_config_json if only fallback_config provided (without model_configs)
             elif fallback_config is not None:

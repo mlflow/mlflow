@@ -45,6 +45,7 @@ from mlflow.gateway.config import (
     VertexAIConfig,
 )
 from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATEWAY_OVERHEAD_HEADER
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.guardrails import _SANITIZE_BYPASS_HEADER, JudgeGuardrail
 from mlflow.gateway.providers.anthropic import AnthropicProvider
 from mlflow.gateway.providers.base import (
@@ -2968,6 +2969,53 @@ async def test_gemini_passthrough_stream_generate_content(store: SqlAlchemyStore
         assert b"!" in chunks[1]
         assert b"How can I help you?" in chunks[2]
         assert b"STOP" in chunks[2]
+
+
+@pytest.mark.asyncio
+async def test_weight_update_preserves_fallback_attempt_limit(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(
+        secret_name="weight-update-key", secret_value={"api_key": "test"}, provider="openai"
+    )
+    models = [
+        store.create_gateway_model_definition(
+            name=f"weight-update-model-{index}",
+            secret_id=secret.secret_id,
+            provider="openai",
+            model_name="gpt-4o",
+        )
+        for index in range(3)
+    ]
+    model_configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY
+            if index == 0
+            else GatewayModelLinkageType.FALLBACK,
+            fallback_order=index - 1 if index else None,
+        )
+        for index, model in enumerate(models)
+    ]
+    endpoint = store.create_gateway_endpoint(
+        name="weight-update-limit",
+        model_configs=model_configs,
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=1),
+    )
+    payload = chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}])
+    for weight in (1.0, 0.75):
+        if weight != 1.0:
+            model_configs[0].weight = weight
+            store.update_gateway_endpoint(
+                endpoint_id=endpoint.endpoint_id, model_configs=model_configs
+            )
+        provider, _ = _create_provider_from_endpoint_name(
+            store, endpoint.name, EndpointType.LLM_V1_CHAT, enable_tracing=False
+        )
+        with patch.object(
+            OpenAIProvider, "chat", new_callable=AsyncMock, side_effect=HTTPException(400, "failed")
+        ) as upstream:
+            with pytest.raises(AIGatewayException, match="All 2 fallback attempts failed"):
+                await provider.chat(payload)
+            assert upstream.await_count == 2
 
 
 def test_create_fallback_provider_single_model(store: SqlAlchemyStore):
