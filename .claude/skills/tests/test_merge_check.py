@@ -1,8 +1,9 @@
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -46,8 +47,7 @@ def test_approval_is_scoped_to_commit(
     )
 
 
-def test_candidate_survives_base_advance(cli: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PR_NUMBERS", "123")
+def test_candidate_survives_base_advance(cli: ModuleType) -> None:
     pr = {
         "number": 123,
         "isCrossRepository": True,
@@ -57,18 +57,19 @@ def test_candidate_survives_base_advance(cli: ModuleType, monkeypatch: pytest.Mo
         "title": "Title",
         "body": "Body",
     }
-    candidate = cli.candidate(pr)
+    candidate = cli.candidate(pr, requested=True)
     assert candidate is not None
-    assert cli.candidate(pr | {"baseRefOid": "new-base"}) == candidate
-    assert cli.candidate(pr | {"headRefOid": "new-head"}) != candidate
-    assert cli.candidate(pr | {"baseRefName": "release"}) != candidate
+    assert cli.candidate(pr | {"baseRefOid": "new-base"}, requested=True) == candidate
+    assert cli.candidate(pr | {"headRefOid": "new-head"}, requested=True) != candidate
+    assert cli.candidate(pr | {"baseRefName": "release"}, requested=True) != candidate
 
 
-@pytest.mark.parametrize("name", ["MODEL", "EFFORT"])
-def test_candidate_changes_with_agent_settings(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, name: str
+@pytest.mark.parametrize(
+    ("name", "value"), [("MODEL", "other"), ("EFFORT", "high"), ("AUTO_MERGE", "true")]
+)
+def test_candidate_changes_with_run_settings(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
-    monkeypatch.setenv("PR_NUMBERS", "123")
     pr = {
         "number": 123,
         "isCrossRepository": True,
@@ -77,9 +78,9 @@ def test_candidate_changes_with_agent_settings(
         "title": "Title",
         "body": "Body",
     }
-    candidate = cli.candidate(pr)
-    monkeypatch.setenv(name, "other")
-    assert cli.candidate(pr) != candidate
+    candidate = cli.candidate(pr, requested=True)
+    monkeypatch.setenv(name, value)
+    assert cli.candidate(pr, requested=True) != candidate
 
 
 @pytest.mark.parametrize(
@@ -178,7 +179,7 @@ def test_collect_skips_assessed_revision_on_schedule(
     cli.collect()
 
     pulls.assert_called_once_with([])
-    candidate.assert_called_once_with(pr)
+    candidate.assert_called_once_with(pr, requested=False)
     assert json.loads(output.read_text().removeprefix("candidates=")) == ([entry] if kept else [])
     if kept:
         assessed_run.assert_not_called()
@@ -205,7 +206,9 @@ def test_collect_samples_unrequested_dry_run(
     monkeypatch.setenv("DRY_RUN", dry_run)
     monkeypatch.setenv("PR_NUMBERS", requested)
     pulls = Mock(return_value=[{"number": n} for n in range(1, 6)])
-    candidate = Mock(side_effect=lambda pr: {"number": pr["number"], "head": "head", "name": "n"})
+    candidate = Mock(
+        side_effect=lambda pr, *, requested: {"number": pr["number"], "head": "head", "name": "n"}
+    )
     monkeypatch.setattr(cli, "pulls", pulls)
     monkeypatch.setattr(cli, "candidate", candidate)
 
@@ -214,3 +217,121 @@ def test_collect_samples_unrequested_dry_run(
     pulls.assert_called_once_with(requested.split(",") if requested else [])
     assert candidate.call_count == expected
     assert len(json.loads(output.read_text().removeprefix("candidates="))) == expected
+
+
+def test_publish_selects_only_positive_verdicts(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}.json"} for n in (1, 2, 3)]
+    monkeypatch.setenv("CANDIDATES", json.dumps(entries))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    directory = tmp_path / "verdicts"
+    directory.mkdir()
+    for entry, merge in zip(entries[:2], [True, False], strict=True):
+        (directory / str(entry["name"])).write_text(json.dumps({"merge": merge, "rationale": "OK"}))
+
+    cli.publish()
+
+    assert json.loads((tmp_path / "output").read_text().removeprefix("approved=")) == entries[:1]
+    summary = (tmp_path / "summary").read_text()
+    assert "Auto-merge is disabled" in summary
+    assert "merge: false" in summary
+    assert "No verdict available" in summary
+
+
+@pytest.mark.parametrize(
+    ("change", "missing", "status"),
+    [
+        ({}, [], "Requested auto-merge"),
+        ({"headRefOid": "new"}, [], "stale"),
+        ({"title": "changed"}, [], "stale"),
+        ({"isCrossRepository": True}, [], "ineligible"),
+        ({"isDraft": True}, [], "ineligible"),
+        ({"state": "CLOSED"}, [], "ineligible"),
+        ({}, ["mlflow-review[bot]"], "ineligible"),
+        ({"autoMergeRequest": {"enabledAt": "2026-12-11T00:00:00Z"}}, [], "already enabled"),
+    ],
+)
+def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change: dict[str, str | bool | dict[str, str]],
+    missing: list[str],
+    status: str,
+) -> None:
+    monkeypatch.setenv("PR_NUMBERS", "123")
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    pr = {
+        "number": 123,
+        "state": "OPEN",
+        "isDraft": False,
+        "isCrossRepository": False,
+        "author": {"login": "app/mlflow-app"},
+        "headRefName": "triage/issue-456",
+        "headRefOid": "head",
+        "baseRefName": "master",
+        "title": "Title",
+        "body": "Body",
+        "autoMergeRequest": None,
+    }
+    issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
+    gh = Mock(return_value=b"{}")
+    monkeypatch.setattr(cli, "gh", gh)
+    monkeypatch.setenv("APPROVED", json.dumps([cli.candidate(pr, requested=True)]))
+    gh.assert_called_once_with(*issue.args)
+    gh.reset_mock()
+    pulls = Mock(return_value=[pr | change])
+    approvals = Mock(return_value=missing)
+    monkeypatch.setattr(cli, "pulls", pulls)
+    monkeypatch.setattr(cli, "missing_approvals", approvals)
+
+    cli.enable_auto_merge()
+
+    pulls.assert_called_once_with(["123"])
+    if change.keys() & {"isCrossRepository", "isDraft", "state"}:
+        approvals.assert_not_called()
+    else:
+        approvals.assert_called_once_with(123, change.get("headRefOid", "head"))
+    expected = [] if status == "ineligible" else [issue]
+    if status == "Requested auto-merge":
+        expected.append(
+            call(
+                "pr",
+                "merge",
+                "123",
+                "--repo",
+                cli.REPO,
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                "head",
+            )
+        )
+    assert gh.call_args_list == expected
+    assert status in (tmp_path / "summary").read_text()
+
+
+def test_auto_merge_continues_after_github_failure(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}"} for n in (1, 2)]
+    monkeypatch.setenv("APPROVED", json.dumps(entries))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    pulls = Mock(return_value=[{"autoMergeRequest": None}])
+    candidate = Mock(side_effect=entries)
+    gh = Mock(side_effect=[subprocess.CalledProcessError(1, "gh"), b""])
+    monkeypatch.setattr(cli, "pulls", pulls)
+    monkeypatch.setattr(cli, "candidate", candidate)
+    monkeypatch.setattr(cli, "gh", gh)
+
+    with pytest.raises(SystemExit, match=r"Auto-merge failed for PRs \[1\]"):
+        cli.enable_auto_merge()
+
+    assert pulls.call_args_list == [call(["1"]), call(["2"])]
+    assert candidate.call_count == 2
+    assert gh.call_count == 2
+    assert "Requested auto-merge" in (tmp_path / "summary").read_text()

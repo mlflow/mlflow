@@ -24,6 +24,7 @@ FIELDS = [
     "title",
     "body",
     "changedFiles",
+    "autoMergeRequest",
 ]
 ISSUE_BRANCH = r"triage/issue-([1-9][0-9]*)"
 COPILOT = "copilot-pull-request-reviewer[bot]"
@@ -32,6 +33,10 @@ REVIEWERS = {COPILOT, "mlflow-review[bot]"}
 
 class Author(TypedDict):
     login: str
+
+
+class AutoMergeRequest(TypedDict):
+    enabledAt: str
 
 
 class PullRequest(TypedDict):
@@ -47,6 +52,7 @@ class PullRequest(TypedDict):
     title: str
     body: str
     changedFiles: int
+    autoMergeRequest: AutoMergeRequest | None
 
 
 class Candidate(TypedDict):
@@ -134,7 +140,7 @@ def missing_approvals(number: int, head: str) -> list[str]:
     return sorted(REVIEWERS - approved)
 
 
-def candidate(pr: PullRequest) -> Candidate | None:
+def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
     triage = (
         not pr["isCrossRepository"]
         and pr["author"] is not None
@@ -143,7 +149,7 @@ def candidate(pr: PullRequest) -> Candidate | None:
     )
     number = pr["number"]
     head = pr["headRefOid"]
-    if str(number) not in requested_numbers():
+    if not requested:
         if not triage or pr["state"] != "OPEN" or pr["isDraft"]:
             return None
         if pr["baseRefName"] != os.environ["BASE_BRANCH"]:
@@ -167,10 +173,12 @@ def candidate(pr: PullRequest) -> Candidate | None:
     agent = [os.environ["MODEL"], os.environ["EFFORT"]]
     inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent]
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    # A summary-only run must not prevent a later live run from acting on the same revision.
+    suffix = "-auto" if os.environ.get("AUTO_MERGE") == "true" else ""
     return {
         "number": number,
         "head": head,
-        "name": f"merge-verdict-{number}-{head}-{key}",
+        "name": f"merge-verdict-{number}-{head}-{key}{suffix}.json",
     }
 
 
@@ -198,7 +206,7 @@ def collect() -> None:
     sample = os.environ.get("DRY_RUN") == "true" and not numbers
     limit = MAX_DRY_RUN_ASSESSMENTS if sample else MAX_ASSESSMENTS
     for pr in pulls(numbers):
-        if not (entry := candidate(pr)):
+        if not (entry := candidate(pr, requested=str(pr["number"]) in numbers)):
             continue
         number = entry["number"]
         # Identical inputs yield the same verdict, so a scheduled run assesses each revision once
@@ -219,7 +227,7 @@ def collect() -> None:
 
 def current_candidate() -> PullRequest | None:
     (pr,) = pulls([os.environ["PR_NUMBER"]])
-    result = candidate(pr)
+    result = candidate(pr, requested=str(pr["number"]) in requested_numbers())
     if result and result["name"] == os.environ["ARTIFACT"]:
         return pr
     return None
@@ -279,14 +287,17 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
 
 def publish() -> None:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
+    approved: list[Candidate] = []
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary)
+        if os.environ.get("AUTO_MERGE") != "true":
+            print("Auto-merge is disabled for this run.\n", file=summary)
         if not candidates:
             print("No PRs to assess.", file=summary)
         for pr in candidates:
             print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary)
-            path = verdicts / f"{pr['name']}.json"
+            path = verdicts / pr["name"]
             if not path.is_file():
                 print("No verdict available for this revision.\n", file=summary)
                 continue
@@ -295,6 +306,45 @@ def publish() -> None:
             print(f"{emoji} `merge: {json.dumps(value['merge'])}`\n", file=summary)
             rationale = "<br>".join(html.escape(value["rationale"]).splitlines())
             print(f"<p>{rationale}</p>\n", file=summary)
+            if value["merge"]:
+                approved.append(pr)
+    write_output("approved", approved)
+
+
+def request_auto_merge(entry: Candidate) -> str:
+    number = str(entry["number"])
+    (pr,) = pulls([number])
+    if candidate(pr) != entry:
+        return "Skipped because the assessment is stale or the PR is ineligible."
+    if pr["autoMergeRequest"] is not None:
+        return "Auto-merge is already enabled."
+    gh(
+        "pr",
+        "merge",
+        number,
+        "--repo",
+        REPO,
+        "--auto",
+        "--squash",
+        "--match-head-commit",
+        entry["head"],
+    )
+    return "Requested auto-merge."
+
+
+def enable_auto_merge() -> None:
+    approved: list[Candidate] = json.loads(os.environ["APPROVED"])
+    failed: list[int] = []
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        for entry in approved:
+            try:
+                status = request_auto_merge(entry)
+            except subprocess.CalledProcessError:
+                failed.append(entry["number"])
+                status = "Failed to request auto-merge. See the job log."
+            print(f"- {revision_link(entry['number'], entry['head'])} — {status}", file=summary)
+    if failed:
+        raise SystemExit(f"Auto-merge failed for PRs {failed}")
 
 
 if __name__ == "__main__":
@@ -307,3 +357,5 @@ if __name__ == "__main__":
             validate()
         case "publish":
             publish()
+        case "enable-auto-merge":
+            enable_auto_merge()
