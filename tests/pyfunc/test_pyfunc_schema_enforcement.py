@@ -31,6 +31,7 @@ from mlflow.pyfunc.scoring_server import is_unified_llm_input
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.types import ColSpec, DataType, ParamSchema, ParamSpec, Schema, TensorSpec
 from mlflow.types.schema import AnyType, Array, Map, Object, Property
+from mlflow.types.utils import _infer_param_schema
 from mlflow.utils.proto_json_utils import dump_input_data
 
 from tests.helper_functions import pyfunc_scoring_endpoint
@@ -1371,6 +1372,16 @@ def test_enforce_params_schema_add_default_values():
         in mock_warning.call_args[0][0]
     )
     assert loaded_predict == ["string", [1, 2, 3]]
+
+
+def test_enforce_params_schema_default_values_are_not_shared_across_calls():
+    schema = _infer_param_schema({"filters": {"customer": "any"}, "stop": ["a"]})
+
+    params = _enforce_params_schema(None, schema)
+    params["filters"]["customer"] = "acme"
+    params["stop"].append("b")
+
+    assert _enforce_params_schema(None, schema) == {"filters": {"customer": "any"}, "stop": ["a"]}
 
 
 def test_enforce_params_schema_errors():
