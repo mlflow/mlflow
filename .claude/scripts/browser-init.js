@@ -88,6 +88,12 @@ if (window.top === window) {
   }
   // A reload or a back/forward that loads a new document runs this script again, so light up
   // the button from how this document was reached. Wait for a frame so the flash is painted.
-  const activation = window.navigation?.activation;
-  requestAnimationFrame(() => flash(activation?.navigationType, activation?.from));
+  const flashActivation = () => {
+    const activation = window.navigation?.activation;
+    requestAnimationFrame(() => flash(activation?.navigationType, activation?.from));
+  };
+  flashActivation();
+  // A back/forward that restores this document from the back/forward cache does not run this
+  // script again and does not fire currententrychange.
+  window.addEventListener("pageshow", (event) => event.persisted && flashActivation());
 }
