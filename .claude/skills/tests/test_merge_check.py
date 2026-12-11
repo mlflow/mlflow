@@ -1,9 +1,11 @@
 import importlib.util
 import json
 import subprocess
+from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import ANY, Mock, call
+from zipfile import ZipFile
 
 import jsonschema  # type: ignore[import-untyped]
 import pytest
@@ -235,7 +237,7 @@ def test_collect_cached_verdict(
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("AUTO_MERGE", str(live).lower())
-    entry = {"number": 123, "head": "head", "name": "merge-verdict-123-head-key.json"}
+    entry = {"number": 123, "head": "head", "name": "merge-verdict-123-head-key"}
     pr = {"number": 123}
     pulls = Mock(return_value=[pr])
     candidate = Mock(return_value=entry)
@@ -293,11 +295,14 @@ def test_collect_samples_unrequested_dry_run(
 def test_summary_selects_only_positive_verdicts(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cached_merge: bool
 ) -> None:
-    entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}.json"} for n in (1, 2, 3)]
-    retry = {"number": 4, "head": "old", "name": "merge-verdict-4.json"}
+    entries = [{"number": n, "head": "head", "name": f"merge-verdict-{n}"} for n in (1, 2, 3)]
+    retry = {"number": 4, "head": "old", "name": "merge-verdict-4"}
     monkeypatch.setenv("CACHED_VERDICTS", json.dumps([{"candidate": retry, "artifact_id": 42}]))
     raw = json.dumps({"merge": cached_merge, "rationale": "Cached rationale"}).encode()
-    gh = Mock(return_value=raw)
+    zipped = BytesIO()
+    with ZipFile(zipped, "w") as archive:
+        archive.writestr(f"{retry['name']}.json", raw)
+    gh = Mock(return_value=zipped.getvalue())
     monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setenv("CANDIDATES", json.dumps(entries))
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
@@ -306,7 +311,9 @@ def test_summary_selects_only_positive_verdicts(
     directory = tmp_path / "verdicts"
     directory.mkdir()
     for entry, merge in zip(entries[:2], [True, False], strict=True):
-        (directory / str(entry["name"])).write_text(json.dumps({"merge": merge, "rationale": "OK"}))
+        (directory / f"{entry['name']}.json").write_text(
+            json.dumps({"merge": merge, "rationale": "OK"})
+        )
 
     cli.summary()
 
@@ -314,7 +321,7 @@ def test_summary_selects_only_positive_verdicts(
         [retry] if cached_merge else []
     )
     gh.assert_called_once_with("api", "repos/mlflow/mlflow/actions/artifacts/42/zip")
-    assert (directory / str(retry["name"])).read_bytes() == raw
+    assert (directory / f"{retry['name']}.json").read_bytes() == raw
     summary = (tmp_path / "summary").read_text()
     assert "Auto-merge is disabled" in summary
     assert "merge: false" in summary
@@ -376,7 +383,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     verdicts = tmp_path / "verdicts"
     verdicts.mkdir()
-    (verdicts / entry["name"]).write_text(
+    (verdicts / f"{entry['name']}.json").write_text(
         json.dumps({"merge": True, "rationale": "Small fix.\nCovers <input> and @example."})
     )
     gh.assert_called_once_with(*issue.args)
@@ -443,7 +450,7 @@ def test_scheduled_retry_respects_queue_state(
 def test_auto_merge_reports_queue_and_comment_failures(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
 ) -> None:
-    entry = {"number": 1, "head": "head", "name": "verdict.json"}
+    entry = {"number": 1, "head": "head", "name": "verdict"}
     monkeypatch.setenv("APPROVED", json.dumps([entry]))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")

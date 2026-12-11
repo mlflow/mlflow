@@ -185,7 +185,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py validate
-          mv "$RUNNER_TEMP/merge-check/verdict.json" "$RUNNER_TEMP/merge-check/$ARTIFACT"
+          mv "$RUNNER_TEMP/merge-check/verdict.json" "$RUNNER_TEMP/merge-check/$ARTIFACT.json"
       - name: Stop gateway proxy
         if: always() && steps.gateway-proxy.outcome != 'skipped'
         run: |
@@ -196,8 +196,7 @@ jobs:
         if: steps.validate.outputs.current == 'true'
         with:
           name: ${{ matrix.name }}
-          archive: false
-          path: ${{ runner.temp }}/merge-check/${{ matrix.name }}
+          path: ${{ runner.temp }}/merge-check/${{ matrix.name }}.json
           overwrite: true
           if-no-files-found: error
           retention-days: 7
@@ -222,9 +221,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.collect.outputs.candidates != '[]'
         with:
-          pattern: merge-verdict-*.json
+          pattern: merge-verdict-*
           merge-multiple: true
-          skip-decompress: true
           path: ${{ runner.temp }}/verdicts
       - name: Summarize verdicts
         id: summary

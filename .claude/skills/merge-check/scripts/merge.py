@@ -7,8 +7,10 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from functools import cache
+from io import BytesIO
 from pathlib import Path
 from typing import TypedDict, cast
+from zipfile import ZipFile
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 MAX_ASSESSMENTS = 32
@@ -211,7 +213,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
     return {
         "number": number,
         "head": head,
-        "name": f"merge-verdict-{number}-{head}-{key}{suffix}.json",
+        "name": f"merge-verdict-{number}-{head}-{key}{suffix}",
     }
 
 
@@ -348,7 +350,9 @@ def summary() -> None:
     for record in cached:
         pr = record["candidate"]
         raw = gh("api", f"repos/{REPO}/actions/artifacts/{record['artifact_id']}/zip")
-        (verdicts / pr["name"]).write_bytes(raw)
+        filename = f"{pr['name']}.json"
+        with ZipFile(BytesIO(raw)) as archive:
+            (verdicts / filename).write_bytes(archive.read(filename))
         candidates.append(pr)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary_file:
         print(
@@ -360,7 +364,7 @@ def summary() -> None:
             print("No PRs to assess.", file=summary_file)
         for pr in candidates:
             print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary_file)
-            path = verdicts / pr["name"]
+            path = verdicts / f"{pr['name']}.json"
             if not path.is_file():
                 print("No verdict available for this revision.\n", file=summary_file)
                 continue
@@ -394,7 +398,7 @@ def enable_auto_merge(entry: Candidate) -> str:
         match queue["timelineItems"]["nodes"]:
             case [{"beforeCommit": {"oid": oid}}] if oid == entry["head"]:
                 return "This revision was removed from the merge queue."
-    path = Path(os.environ["RUNNER_TEMP"]) / "verdicts" / entry["name"]
+    path = Path(os.environ["RUNNER_TEMP"]) / "verdicts" / f"{entry['name']}.json"
     rationale = verdict(path.read_bytes())["rationale"]
     text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
     comment = (
