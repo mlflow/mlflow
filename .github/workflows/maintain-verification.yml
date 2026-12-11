@@ -44,8 +44,8 @@ cache-mode: none
 
 jobs:
   gate:
-    # Set MAINTAIN_VERIFICATION_DISABLED=true in repository variables to pause scheduled runs.
-    if: github.repository == 'mlflow/mlflow' && vars.MAINTAIN_VERIFICATION_DISABLED != 'true'
+    # Off until the repository variable MAINTAIN_VERIFICATION_ENABLED is set to "true".
+    if: github.repository == 'mlflow/mlflow' && vars.MAINTAIN_VERIFICATION_ENABLED == 'true'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
