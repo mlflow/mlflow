@@ -142,6 +142,17 @@ def test_log_batch_with_numpy_array(tracking_client_log_batch):
     assert run_data.tags == expected_tags
 
 
+def test_create_run_and_set_terminated_preserve_zero_timestamps(db_uri):
+    client = TrackingServiceClient(db_uri)
+    exp_id = client.create_experiment("test_zero_timestamps")
+    run_id = client.create_run(exp_id, start_time=0).info.run_id
+    client.set_terminated(run_id, end_time=0)
+
+    info = client.get_run(run_id).info
+    assert info.start_time == 0
+    assert info.end_time == 0
+
+
 def test_link_traces_to_run_validation():
     client = newTrackingServiceClient()
 
