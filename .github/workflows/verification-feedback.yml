@@ -1,10 +1,12 @@
 name: Verification feedback
 
 # Records reviewers' 👍/👎 votes on feature-verify report comments in MLflow. GitHub has no
-# reaction event, so this polls once a day.
+# reaction event, so this polls once a day. Off until the repository variable
+# VERIFICATION_FEEDBACK_ENABLED is `true`.
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "0 15 * * *" # 06:00 UTC
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
 
 concurrency:
@@ -20,7 +22,7 @@ cache-mode: none
 
 jobs:
   record:
-    if: github.repository == 'mlflow/mlflow'
+    if: github.repository == 'mlflow/mlflow' && vars.VERIFICATION_FEEDBACK_ENABLED == 'true'
     runs-on: ubuntu-slim
     permissions:
       contents: read
