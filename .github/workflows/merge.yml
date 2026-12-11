@@ -1,15 +1,20 @@
+# Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
+# gh workflow run merge.yml --ref <branch> -f dry_run=true -f pr_numbers=123,456
 name: Merge
 
 on:
+  schedule:
+    - cron: "*/15 * * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
       dry_run:
         description: "Preview merge verdicts from the selected workflow ref"
         type: boolean
         default: true
-      pr_number:
-        description: "Assess one eligible triage PR (defaults to all)"
-        type: number
+      pr_numbers:
+        description: "Comma-separated PR numbers to assess in any state (defaults to eligible triage PRs)"
+        type: string
 
 concurrency:
   group: merge-${{ github.ref }}
@@ -22,10 +27,184 @@ defaults:
 permissions: {}
 cache-mode: none
 
+env:
+  MODEL: ${{ vars.MERGE_MODEL || 'system.ai.claude-opus-5-5' }}
+  BASE_BRANCH: ${{ github.event.repository.default_branch }}
+  PR_NUMBERS: ${{ inputs.pr_numbers }}
+
 jobs:
-  noop:
+  collect:
+    if: >-
+      github.repository == 'mlflow/mlflow' &&
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run))
     runs-on: ubuntu-slim
-    timeout-minutes: 1
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      candidates: ${{ steps.collect.outputs.candidates }}
     steps:
-      - run: |
-          echo "Merge workflow is registered."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.claude/skills/merge-check/scripts/merge.py
+      - id: collect
+        name: Find eligible PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .claude/skills/merge-check/scripts/merge.py collect
+
+  assess:
+    needs: collect
+    if: needs.collect.outputs.candidates != '[]'
+    name: Assess PR
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        number: ${{ fromJSON(needs.collect.outputs.candidates).*.number }}
+        include: ${{ fromJSON(needs.collect.outputs.candidates) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    env:
+      PR_NUMBER: ${{ matrix.number }}
+      ARTIFACT: ${{ matrix.name }}
+    steps:
+      - name: Check out trusted source
+        id: trusted
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the PR diff and context
+        id: prepare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .claude/skills/merge-check/scripts/merge.py prepare
+      - uses: ./.github/actions/setup-python
+        if: steps.prepare.outputs.ready == 'true'
+      - name: Install Claude Code
+        if: steps.prepare.outputs.ready == 'true'
+        run: |
+          .claude/scripts/install-claude.sh
+      - uses: ./.github/actions/setup-gateway
+        id: gateway
+        if: steps.prepare.outputs.ready == 'true'
+        with:
+          task: merge
+          host: ${{ secrets.DATABRICKS_HOST }}
+          client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      - name: Start gateway proxy
+        id: gateway-proxy
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
+          GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+        run: |
+          placeholder_token=$(openssl rand -hex 32)
+          echo "::add-mask::$placeholder_token"
+          printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
+          printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN -u GH_TOKEN \
+            node .claude/sandbox/gateway-proxy.mjs \
+            > "$RUNNER_TEMP/merge-gateway-proxy.log" 2>&1 &
+          printf '%s\n' "$!" > "$RUNNER_TEMP/merge-gateway-proxy.pid"
+          unset GATEWAY_TOKEN placeholder_token
+          curl --noproxy '*' --retry 30 --retry-connrefused --retry-delay 1 \
+            -fsS http://127.0.0.1:8080/healthz > /dev/null
+      - name: Assess merge risk
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_BASE_URL: http://127.0.0.1:8080/anthropic
+          ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway-proxy.outputs.placeholder-token }}
+          ANTHROPIC_CUSTOM_HEADERS: |-
+            ${{ steps.gateway.outputs.custom-headers }}
+            x-databricks-use-coding-agent-mode: true
+          # Auto mode uses this gateway model for permission decisions.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
+        run: |
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          trap 'echo "::$token::"' EXIT
+          work_dir="$RUNNER_TEMP/merge-check"
+          timeout --kill-after=10s 10m claude \
+            --print \
+            --verbose \
+            --output-format stream-json \
+            --model "$MODEL" \
+            --effort medium \
+            --max-budget-usd 1 \
+            --tools Bash,Glob,Grep,Read,Write \
+            --add-dir "$work_dir" \
+            --permission-mode auto \
+            "/merge-check $work_dir/input.json" \
+            | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl"
+      - name: Reset trusted checkout
+        if: always() && steps.trusted.outcome == 'success'
+        run: |
+          git reset --hard "$GITHUB_SHA"
+          git clean -ffdx
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
+      - name: Validate verdict
+        id: validate
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .claude/skills/merge-check/scripts/merge.py validate
+          mv "$RUNNER_TEMP/merge-check/verdict.json" "$RUNNER_TEMP/merge-check/$ARTIFACT.json"
+      - name: Stop gateway proxy
+        if: always() && steps.gateway-proxy.outcome != 'skipped'
+        run: |
+          if [ -f "$RUNNER_TEMP/merge-gateway-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/merge-gateway-proxy.pid")" 2>/dev/null || true
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.validate.outputs.current == 'true'
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/merge-check/${{ matrix.name }}.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [collect, assess]
+    if: >-
+      !cancelled() && needs.collect.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || needs.collect.outputs.candidates != '[]')
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.claude/skills/merge-check/scripts/merge.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.collect.outputs.candidates != '[]'
+        with:
+          pattern: merge-verdict-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/verdicts
+      - name: Publish verdicts
+        env:
+          CANDIDATES: ${{ needs.collect.outputs.candidates }}
+        run: |
+          python3 .claude/skills/merge-check/scripts/merge.py publish

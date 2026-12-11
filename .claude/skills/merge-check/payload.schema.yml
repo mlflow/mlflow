@@ -1,0 +1,13 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: Pull request merge verdict
+type: object
+additionalProperties: false
+required: [merge, rationale]
+properties:
+  merge:
+    type: boolean
+    description: Whether this PR can land without human review once required checks pass.
+  rationale:
+    type: string
+    pattern: '\S'
+    description: Briefly explain the decisive evidence or uncertainty.
