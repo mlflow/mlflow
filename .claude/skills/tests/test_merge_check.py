@@ -17,6 +17,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "merge-check/scripts/merge.py"
 @pytest.fixture
 def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setenv("GITHUB_REPOSITORY", "mlflow/mlflow")
+    monkeypatch.setenv("RUN_URL", "https://github.com/mlflow/mlflow/actions/runs/456/attempts/2")
     monkeypatch.setenv("MODEL", "opus")
     monkeypatch.setenv("EFFORT", "medium")
     spec = importlib.util.spec_from_file_location("merge_check", SCRIPT)
@@ -367,6 +368,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     monkeypatch.setenv("BASE_BRANCH", "master")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    head = "0123456789abcdef0123456789abcdef01234567"
     pr = {
         "number": 123,
         "id": "PR_123",
@@ -376,7 +378,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         "isCrossRepository": False,
         "author": {"login": "app/mlflow-app"},
         "headRefName": "triage/issue-456",
-        "headRefOid": "head",
+        "headRefOid": head,
         "baseRefName": "master",
         "title": "Title",
         "body": "Body",
@@ -413,7 +415,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     if change.keys() & {"isCrossRepository", "isDraft", "state"}:
         approvals.assert_not_called()
     else:
-        approvals.assert_called_once_with(123, change.get("headRefOid", "head"))
+        approvals.assert_called_once_with(123, change.get("headRefOid", head))
     expected = [] if status == "ineligible" else [issue]
     if status == "Added the assessed commit":
         expected.append(
@@ -421,7 +423,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         )
         if live:
             expected += [
-                call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY),
+                call("api", "graphql", "-f", "id=PR_123", "-f", f"head={head}", "-f", ANY),
                 call(
                     "pr",
                     "comment",
@@ -439,8 +441,11 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
                 in mutation
             )
             body = gh.call_args_list[-1].kwargs["stdin"].decode()
-            assert "https://github.com/mlflow/mlflow/pull/123/commits/head" in body
-            assert "Small fix.<br>Covers &lt;input&gt; and &#64;example." in body
+            assert body == (
+                f"Enabled auto merge for {head} ([workflow run]"
+                "(https://github.com/mlflow/mlflow/actions/runs/456/attempts/2?pr=123)).\n\n"
+                "<p>Small fix.<br>Covers &lt;input&gt; and &#64;example.</p>"
+            )
         else:
             status = "Would submit the assessed commit"
     assert gh.call_args_list == expected

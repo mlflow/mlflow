@@ -384,17 +384,16 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
     if os.environ.get("AUTO_MERGE") != "true":
         return "Would submit the assessed commit to the merge queue."
     text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
-    comment = (
-        f"Added {revision_link(entry['number'], entry['head'])} to the merge queue.\n\n"
-        f"**Merge rationale**\n\n<p>{text}</p>"
-    )
+    head = entry["head"]
+    run_url = f"{os.environ['RUN_URL']}?pr={number}"
+    comment = f"Enabled auto merge for {head} ([workflow run]({run_url})).\n\n<p>{text}</p>"
     response = gh(
         "api",
         "graphql",
         "-f",
         pr_id,
         "-f",
-        f"head={entry['head']}",
+        f"head={head}",
         "-f",
         f"query={ENQUEUE_MUTATION}",
     )

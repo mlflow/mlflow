@@ -246,5 +246,6 @@ jobs:
           ARTIFACT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
           CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py auto-merge
