@@ -28,12 +28,23 @@ def model_path(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_load_model_refused_when_model_code_execution_disallowed(h2o, model_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("loader", "model_subpath"),
+    [
+        (mlflow.h2o.load_model, ""),
+        (mlflow.h2o._load_pyfunc, "model.h2o"),
+    ],
+)
+def test_load_model_refused_when_model_code_execution_disallowed(
+    h2o, model_path, monkeypatch, loader, model_subpath
+):
     monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    h2o.init = mock.MagicMock()
 
     with pytest.raises(MlflowException, match=MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name):
-        mlflow.h2o.load_model(str(model_path))
+        loader(str(model_path / model_subpath))
 
+    h2o.init.assert_not_called()
     h2o.upload_model.assert_not_called()
 
 
@@ -48,7 +59,11 @@ def test_load_model_allowed_when_model_code_execution_allowed(h2o, model_path, m
 def test_load_model_allowed_in_databricks_runtime(h2o, model_path, monkeypatch):
     monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
 
-    with mock.patch("mlflow.utils.model_utils.is_in_databricks_runtime", return_value=True):
+    with mock.patch(
+        "mlflow.utils.model_utils.is_in_databricks_runtime", return_value=True
+    ) as mock_is_in_databricks_runtime:
         assert mlflow.h2o.load_model(str(model_path)) == "h2o-model"
+
+    mock_is_in_databricks_runtime.assert_called_with()
 
     h2o.upload_model.assert_called_once()
