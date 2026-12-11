@@ -1,0 +1,217 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Feature verification report
+description: |
+  Write the report payload as a JSON object matching this schema. report.py publishes it as one PR
+  comment, which reviewers vote on with 👍 or 👎. Report only what you
+  observed while driving MLflow. Avoid @-mentions.
+
+  Save screenshots or recordings in the supplied temporary directory's out/media folder. Cite
+  each one by its absolute path in the observed result or the finding it supports, for example:
+  ![Breadcrumb after the rename](/absolute/path/to/out/media/rename.png)
+  Put recording citations on their own lines. Do not upload media yourself.
+
+  Anything you saw fail, including a test you ran, belongs in a failing check or a finding.
+  Gaps are only for behavior you could not run.
+type: object
+additionalProperties: false
+required:
+  - head_sha
+  - verdict
+  - summary
+  - matched_features
+  - checks
+  - findings
+  - gaps
+  - learnings
+properties:
+  head_sha:
+    description: Commit you verified. report.py refuses to publish when it is not the PR head.
+    type: string
+    pattern: ^[0-9a-f]{40}$
+    # jsonschema's $ also matches before a trailing newline.
+    maxLength: 40
+  verdict:
+    description: >-
+      Choose pass when you drove every matched sub-feature and every planned check, all of them
+      passed, and no finding remains. Choose fail when any check failed or any finding remains,
+      since findings are problems the change causes. Choose incomplete when nothing failed but
+      behavior the change affects stayed unchecked or inconclusive. report.py rejects a verdict
+      that its checks and findings contradict.
+    type: string
+    enum:
+      - pass
+      - fail
+      - incomplete
+  summary:
+    description: >-
+      At most three short sentences and 80 words. Don't join clauses with semicolons or colons
+      to fit more in. Open with the verdict and the entry points it covers, not with what you
+      ran. Then report only what needs attention: failures, findings, and gaps. Cover behavior
+      that matched expectations in one clause. Leave out your method and test pass counts.
+    type: string
+    minLength: 1
+    maxLength: 600
+  matched_features:
+    description: >-
+      Ids of the features that feature_map.py match listed, which are its feature file names
+      without .md. A pass report needs a check for every sub-feature of each one.
+    type: array
+    uniqueItems: true
+    items:
+      type: string
+  checks:
+    description: One entry per check you ran, in the order you ran them.
+    type: array
+    minItems: 1
+    maxItems: 30
+    items:
+      $ref: "#/$defs/check"
+  findings:
+    description: >-
+      Problems the change causes, observed outside the checks, such as failing tests, broken
+      callers, or a wrong claim in the change. Tell the user about problems the change didn't
+      cause instead of listing them here. Report a finding inferred from the source only on
+      conclusive evidence, after searching the whole repository. Prioritize by impact. Use []
+      when there is none.
+    type: array
+    maxItems: 10
+    items:
+      $ref: "#/$defs/finding"
+  gaps:
+    description: >-
+      Behavior the change affects that you could not run. Use [] when there is none.
+    type: array
+    maxItems: 10
+    items:
+      $ref: "#/$defs/gap"
+  learnings:
+    description: >-
+      What the feature map lacked or got wrong during this run, so reviewers know where the map
+      fell short. Use [] when the map was complete and correct.
+    type: array
+    maxItems: 10
+    items:
+      $ref: "#/$defs/learning"
+$defs:
+  text:
+    type: string
+    minLength: 1
+    maxLength: 1000
+    pattern: \S
+  line:
+    description: One line, so it can't add lines to the check or gap lists.
+    type: string
+    minLength: 1
+    maxLength: 1000
+    pattern: ^[^\r\n]*\S[^\r\n]*$
+  check:
+    type: object
+    additionalProperties: false
+    required:
+      - feature
+      - sub_feature
+      - entry_point
+      - input
+      - expected
+      - observed
+      - status
+    properties:
+      feature:
+        description: Feature id from the feature map, or null for an unmapped entry point.
+        type:
+          - string
+          - "null"
+      sub_feature:
+        description: Sub-feature id from the feature file, or null for an unmapped behavior.
+        type:
+          - string
+          - "null"
+      entry_point:
+        description: The UI route, REST endpoint, CLI command, or SDK call you drove.
+        $ref: "#/$defs/line"
+      input:
+        description: The exact command or user action.
+        $ref: "#/$defs/text"
+      expected:
+        $ref: "#/$defs/text"
+      observed:
+        description: The returned value or visible state, with a short output excerpt.
+        $ref: "#/$defs/text"
+      status:
+        type: string
+        enum:
+          - pass
+          - fail
+          - inconclusive
+  finding:
+    type: object
+    additionalProperties: false
+    required:
+      - path
+      - line
+      - body
+    properties:
+      path:
+        description: Repository-relative path of the change responsible.
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: \S
+      line:
+        description: Line in the PR head that the finding points at, or null for the whole file.
+        type:
+          - integer
+          - "null"
+        minimum: 1
+      body:
+        description: |
+          Use this format, the same as /review inline comments:
+
+          ```markdown
+          **🐛 Issue:** <Trigger and consequence. Give the observed result.>
+
+          **🔧 Fix:** <Recommended change.>
+          ```
+
+          Say whether you observed the result at runtime or inferred it from the source.
+        type: string
+        minLength: 1
+        maxLength: 3000
+        pattern: \S
+  gap:
+    type: object
+    additionalProperties: false
+    required:
+      - behavior
+      - attempt
+    properties:
+      behavior:
+        $ref: "#/$defs/line"
+      attempt:
+        description: The command you ran, the error, and the recovery you tried.
+        $ref: "#/$defs/text"
+  learning:
+    type: object
+    additionalProperties: false
+    required:
+      - kind
+      - feature
+      - note
+    properties:
+      kind:
+        description: >-
+          unmapped: the change touched user-facing code no feature covers. recipe_failed: a
+          mapped step did not work as written. new_gotcha: a trap the feature file does not
+          mention.
+        type: string
+        enum:
+          - unmapped
+          - recipe_failed
+          - new_gotcha
+      feature:
+        type:
+          - string
+          - "null"
+      note:
+        description: What happened and the change to the map you would propose.
+        $ref: "#/$defs/text"
