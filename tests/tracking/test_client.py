@@ -4367,8 +4367,11 @@ def test_register_prompt_ui_link_logs_debug_on_error(tracking_uri):
 
 @pytest.mark.parametrize("method", ["create", "get", "search", "add", "remove"])
 @pytest.mark.parametrize("change_default_after_retrieval", [False, True])
-def test_dataset_handles_keep_client_tracking_uri(tmp_path, method, change_default_after_retrieval):
-    origin_uri = f"sqlite:///{tmp_path / 'origin.db'}"
+def test_dataset_handles_keep_client_tracking_uri(
+    tmp_path, db_uri, method, change_default_after_retrieval
+):
+    origin_uri = db_uri
+    shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
     default_uri = f"sqlite:///{tmp_path / 'default.db'}"
     origin = MlflowClient(tracking_uri=origin_uri)
     default = MlflowClient(tracking_uri=default_uri)
@@ -4423,3 +4426,29 @@ def test_dataset_handles_keep_client_tracking_uri(tmp_path, method, change_defau
             dataset.merge_records([{"inputs": {"question": "missing"}}])
         assert origin_uri in str(error.value)
         assert default_uri not in str(error.value)
+
+
+@pytest.mark.parametrize("serialization", ["dict", "proto"])
+def test_deserialized_dataset_handles_use_global_tracking_uri(tmp_path, db_uri, serialization):
+    origin_uri = db_uri
+    shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
+    default_uri = f"sqlite:///{tmp_path / 'default.db'}"
+    origin = MlflowClient(tracking_uri=origin_uri)
+    default = MlflowClient(tracking_uri=default_uri)
+    dataset = origin.create_dataset("origin")
+    dataset.merge_records([{"inputs": {"question": "original"}}])
+
+    if serialization == "dict":
+        restored = EvaluationDataset.from_dict(dataset.to_dict())
+    else:
+        restored = EvaluationDataset.from_proto(dataset.to_proto())
+
+    with _use_tracking_uri(default_uri):
+        with pytest.raises(MlflowException, match="Dataset not found") as error:
+            restored.merge_records([{"inputs": {"question": "restored"}}])
+        assert default_uri in str(error.value)
+        assert origin_uri not in str(error.value)
+        assert default.search_datasets() == []
+
+        dataset.merge_records([{"inputs": {"question": "bound"}}])
+        assert {record.inputs["question"] for record in dataset.records} == {"original", "bound"}
