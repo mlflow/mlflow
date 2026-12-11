@@ -218,7 +218,7 @@ def outputs(path: Path) -> dict[str, list[dict[str, str | int | CandidateFields]
 @pytest.mark.parametrize(
     ("event", "live", "assess_again", "use_cache"),
     [
-        ("schedule", False, False, False),
+        ("schedule", False, False, True),
         ("schedule", True, False, True),
         ("workflow_dispatch", True, True, False),
     ],
@@ -342,6 +342,7 @@ def test_summary_selects_only_positive_verdicts(
         ({"autoMergeRequest": {"enabledAt": "2026-12-11T00:00:00Z"}}, [], "already enabled"),
     ],
 )
+@pytest.mark.parametrize("live", [False, True])
 def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -349,7 +350,9 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     change: dict[str, str | bool | dict[str, str]],
     missing: list[str],
     status: str,
+    live: bool,
 ) -> None:
+    monkeypatch.setenv("AUTO_MERGE", str(live).lower())
     monkeypatch.setenv("PR_NUMBERS", "123")
     monkeypatch.setenv("BASE_BRANCH", "master")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
@@ -402,16 +405,24 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         approvals.assert_called_once_with(123, change.get("headRefOid", "head"))
     expected = [] if status == "ineligible" else [issue]
     if status == "Added the assessed commit":
-        expected += [
-            call("api", "graphql", "-f", "id=PR_123", "-f", ANY),
-            call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY),
-            call("pr", "comment", "123", "--repo", cli.REPO, "--body-file", "-", stdin=ANY),
-        ]
-        mutation = gh.call_args_list[-2].args[-1]
-        assert "enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head})" in mutation
-        body = gh.call_args_list[-1].kwargs["stdin"].decode()
-        assert "https://github.com/mlflow/mlflow/pull/123/commits/head" in body
-        assert "Small fix.<br>Covers &lt;input&gt; and &#64;example." in body
+        expected.append(
+            call("api", "graphql", "-f", "id=PR_123", "-f", f"query={cli.QUEUE_STATUS_QUERY}")
+        )
+        if live:
+            expected += [
+                call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY),
+                call("pr", "comment", "123", "--repo", cli.REPO, "--body-file", "-", stdin=ANY),
+            ]
+            mutation = gh.call_args_list[-2].args[-1]
+            assert (
+                "enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head})"
+                in mutation
+            )
+            body = gh.call_args_list[-1].kwargs["stdin"].decode()
+            assert "https://github.com/mlflow/mlflow/pull/123/commits/head" in body
+            assert "Small fix.<br>Covers &lt;input&gt; and &#64;example." in body
+        else:
+            status = "Would submit the assessed commit"
     assert gh.call_args_list == expected
     assert status in (tmp_path / "summary").read_text()
 
@@ -450,6 +461,7 @@ def test_scheduled_retry_respects_queue_state(
 def test_auto_merge_reports_queue_and_comment_failures(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
 ) -> None:
+    monkeypatch.setenv("AUTO_MERGE", "true")
     entry = {"number": 1, "head": "head", "name": "verdict"}
     monkeypatch.setenv("APPROVED", json.dumps([entry]))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))

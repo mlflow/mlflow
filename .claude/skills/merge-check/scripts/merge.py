@@ -263,8 +263,7 @@ def collect() -> None:
         # until its artifact expires. A manual run always assesses again.
         if scheduled and (artifact := assessed_artifact(entry["name"])):
             run, artifact_id = artifact
-            if os.environ.get("AUTO_MERGE") == "true":
-                cached.append({"candidate": entry, "artifact_id": artifact_id})
+            cached.append({"candidate": entry, "artifact_id": artifact_id})
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
                     f"- {revision_link(number, entry['head'])} was already assessed in "
@@ -405,6 +404,8 @@ def enable_auto_merge(entry: Candidate) -> str:
         f"Added {revision_link(entry['number'], entry['head'])} to the merge queue.\n\n"
         f"**Merge rationale**\n\n<p>{text}</p>"
     )
+    if os.environ.get("AUTO_MERGE") != "true":
+        return "Would submit the assessed commit to the merge queue."
     response = gh(
         "api",
         "graphql",
