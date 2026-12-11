@@ -189,8 +189,11 @@ jobs:
           # --python python uses the 3.12 interpreter from setup-python. An
           # unqualified `uv venv` would follow .python-version and stay on 3.10.
           # --resolution highest selects the newest release the 7-day cooldown allows.
+          # The build group supplies pip. CI sets CI=true, which turns on the
+          # serve_wheel fixture (`python -m pip wheel`). Other pytest jobs get
+          # that group through `uv sync`.
           uv venv --python python
-          uv pip install --resolution highest --group pytest -e . "$FASTMCP_REQUIREMENT"
+          uv pip install --resolution highest --group pytest --group build -e . "$FASTMCP_REQUIREMENT"
       - name: Run FastMCP compatibility tests
         run: |
           .venv/bin/python -c 'import sys, fastmcp; print("python", sys.version.split()[0]); print("fastmcp", fastmcp.__version__)'
