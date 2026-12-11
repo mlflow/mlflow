@@ -201,7 +201,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  summary:
+  auto-merge:
     needs: [collect, assess]
     if: >-
       !cancelled() && needs.collect.result == 'success' &&
