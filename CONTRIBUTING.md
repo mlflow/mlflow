@@ -7,7 +7,7 @@ We welcome community contributions to MLflow. This page provides useful informat
 - [Governance](#governance)
 - [Core Members](#core-members)
 - [Contribution process](#contribution-process)
-  - [Why only collaborators can file pull requests](#why-only-collaborators-can-file-pull-requests)
+  - [Why community pull requests focus on features](#why-community-pull-requests-focus-on-features)
   - [Bug reports](#bug-reports)
   - [Feature requests](#feature-requests)
 - [Contribution guidelines](#contribution-guidelines)
@@ -78,22 +78,22 @@ build and fix. Details about each issue type and the issue lifecycle are in
 the [MLflow Issue
 Policy](https://github.com/mlflow/mlflow/blob/master/ISSUE_POLICY.md).
 
-**Only collaborators can file pull requests.** Collaborators are maintainers,
-plus contributors with a feature request assigned to them.
+Community contributors can open a pull request from their fork for a feature
+request assigned to them.
 
-|                 | File an issue | File a pull request       |
-| --------------- | ------------- | ------------------------- |
-| Bug report      | ✅            | MLflow team               |
-| Feature request | ✅            | ✅ (once assigned to you) |
+|                 | Who can file an issue | Who implements the change           |
+| --------------- | --------------------- | ----------------------------------- |
+| Bug report      | Anyone                | MLflow team                         |
+| Feature request | Anyone                | Assigned contributor or MLflow team |
 
-### Why only collaborators can file pull requests
+### Why community pull requests focus on features
 
 With coding agents, implementing a fix is quick. Understanding the problem,
 reproducing it, and choosing the right solution are the hard parts, and
 reviewing an external pull request often takes longer than making the change
 directly.
 
-Feature work is different: it benefits from the people who need it, so we
+Feature work benefits from the people who need it, so we
 welcome pull requests for feature requests that have been triaged and
 assigned.
 
@@ -113,13 +113,22 @@ assigned.
    changes](#write-designs-for-significant-changes) are labeled
    `needs design` first. For small features, the maintainer may have the
    agent implement it.
-4. Comment on the issue to have it assigned to you. Unclaimed issues are
+4. Comment on the issue to request assignment. Unclaimed issues are
    labeled `help wanted`.
-5. Once assigned, you are temporarily added as a collaborator. File a pull
-   request that closes the issue (`Closes #123`). See [developing
-   changes](#developing-and-testing-mlflow).
-6. A maintainer reviews and merges it, and your collaborator access is
-   removed.
+5. Once the open issue in `mlflow/mlflow` has both the `ready` and
+   `enhancement` labels and is assigned to you, open a pull request from your
+   fork. Mention the issue in the PR description. Use `Closes #123` if merging
+   the PR should close the issue, or `Relates to #123` to reference it.
+   See [Developing and testing MLflow](#developing-and-testing-mlflow).
+
+When you open or reopen a community PR, the workflow checks its description
+for a link to at least one issue that meets those conditions. If it finds no
+match, it comments with the reason and closes the PR. Check the issue's labels
+and assignment, update the PR description to link it, then ask a maintainer to
+reopen the PR.
+
+The workflow skips repository owners, organization members, repository
+collaborators, bots, and authors it identifies as Databricks-affiliated.
 
 Once your pull request against the MLflow Repository has been merged,
 your corresponding changes will be automatically included in the next
