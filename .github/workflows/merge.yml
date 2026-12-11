@@ -3,7 +3,7 @@
 # Scheduled runs use the MERGE_MODEL and MERGE_EFFORT repository variables; manual runs can
 # override them: `-f model=system.ai.claude-sonnet-5-5 -f effort=high`.
 # Set the MERGE_AUTO_MERGE_ENABLED repository variable to true to enable auto-merge for
-# eligible triage PRs. With the variable off or in a dry run, report what would be queued.
+# eligible triage PRs. With the variable off or in a dry run, report which PRs would have auto-merge enabled.
 name: Merge
 
 on:
@@ -240,11 +240,12 @@ jobs:
           permission-issues: read
           permission-merge-queues: write
           permission-pull-requests: write
-      - name: Summarize verdicts and queue eligible revisions
+      - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           ARTIFACT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
           CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py auto-merge

@@ -42,15 +42,13 @@ QUEUE_STATUS_QUERY = """query($id: ID!) {
   node(id: $id) {
     ... on PullRequest {
       isInMergeQueue
-      timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-        nodes { ... on RemovedFromMergeQueueEvent { beforeCommit { oid } } }
+      timelineItems(last: 1, itemTypes: [
+        PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT,
+        AUTO_MERGE_DISABLED_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT
+      ]) {
+        nodes { __typename ... on RemovedFromMergeQueueEvent { beforeCommit { oid } } }
       }
     }
-  }
-}"""
-ENQUEUE_MUTATION = """mutation($id: ID!, $head: GitObjectID!) {
-  enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
-    mergeQueueEntry { id }
   }
 }"""
 
@@ -368,38 +366,28 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
         return "Skipped because the assessment is stale or the PR is ineligible."
     if pr["autoMergeRequest"] is not None:
         return "Auto-merge is already enabled."
-    if pr["mergeStateStatus"] in {"BLOCKED", "DIRTY", "DRAFT", "UNKNOWN"}:
-        return "Waiting for the PR to be eligible for the merge queue."
+    if pr["mergeStateStatus"] in {"DIRTY", "DRAFT", "UNKNOWN"}:
+        return "Waiting for the PR to be eligible for auto-merge."
     pr_id = f"id={pr['id']}"
     queue = json.loads(gh("api", "graphql", "-f", pr_id, "-f", f"query={QUEUE_STATUS_QUERY}"))[
         "data"
     ]["node"]
     if queue["isInMergeQueue"]:
         return "Already in the merge queue."
-    # A scheduled retry must respect a maintainer's removal or a failed queue check.
+    # A scheduled retry must respect cancellation until the head changes.
     if os.environ["GITHUB_EVENT_NAME"] == "schedule":
         match queue["timelineItems"]["nodes"]:
+            case [{"__typename": "AutoMergeDisabledEvent"}]:
+                return "Auto-merge was disabled for this revision."
             case [{"beforeCommit": {"oid": oid}}] if oid == entry["head"]:
                 return "This revision was removed from the merge queue."
     if os.environ.get("AUTO_MERGE") != "true":
-        return "Would submit the assessed commit to the merge queue."
+        return "Would enable auto-merge for the assessed commit."
     text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
-    comment = (
-        f"Added {revision_link(entry['number'], entry['head'])} to the merge queue.\n\n"
-        f"**Merge rationale**\n\n<p>{text}</p>"
-    )
-    response = gh(
-        "api",
-        "graphql",
-        "-f",
-        pr_id,
-        "-f",
-        f"head={entry['head']}",
-        "-f",
-        f"query={ENQUEUE_MUTATION}",
-    )
-    if not json.loads(response)["data"]["enqueuePullRequest"]["mergeQueueEntry"]:
-        return "GitHub did not confirm a merge queue entry."
+    head = entry["head"]
+    run_url = f"{os.environ['RUN_URL']}?pr={number}"
+    comment = f"Enabled auto-merge for {head} ([workflow run]({run_url})).\n\n<p>{text}</p>"
+    gh("pr", "merge", number, "--repo", REPO, "--auto", "--match-head-commit", head)
     try:
         gh(
             "pr",
@@ -413,7 +401,7 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
         )
     except subprocess.CalledProcessError as e:
         raise RationaleCommentError from e
-    return "Added the assessed commit to the merge queue and posted the rationale."
+    return "Enabled auto-merge and posted the rationale."
 
 
 def auto_merge() -> None:
@@ -440,10 +428,10 @@ def auto_merge() -> None:
                 status = enable_auto_merge(entry, result["rationale"])
             except RationaleCommentError:
                 failed.append(entry["number"])
-                status = "Queued the assessed commit, but posting the rationale failed."
+                status = "Enabled auto-merge, but posting the rationale failed."
             except subprocess.CalledProcessError:
                 failed.append(entry["number"])
-                status = "Failed to request auto-merge. See the job log."
+                status = "Failed to enable auto-merge. See the job log."
             print(f"{status}\n", file=summary)
     if failed:
         raise SystemExit(f"Auto-merge failed for PRs {failed}")
