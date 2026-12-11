@@ -103,6 +103,19 @@ def test_source_load(tmp_path):
         source5.load()
 
 
+def test_source_load_creates_missing_dst_path(tmp_path):
+    source = HTTPDatasetSource(
+        "https://raw.githubusercontent.com/mlflow/mlflow/master/tests/datasets/winequality-red.csv"
+    )
+    dst_path = tmp_path / "datasets" / "wine"
+
+    loaded = source.load(dst_path=dst_path)
+
+    assert loaded == str(dst_path / "winequality-red.csv")
+    parsed = pd.read_csv(loaded, sep=";")
+    assert "fixed acidity" in parsed.columns
+
+
 @pytest.mark.parametrize(
     ("attachment_filename", "expected_filename"),
     [
