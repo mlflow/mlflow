@@ -13,8 +13,9 @@ def get_default_trace_location(schema_name: str = "default") -> UnityCatalog | N
     catalog, and queries that don't specify a catalog use it.
 
     The location is returned only if the current user has ``USE_CATALOG`` on the catalog and
-    ``USE_SCHEMA`` and ``CREATE_TABLE`` on the schema. ``None`` is also returned if the catalog
-    or schema does not exist or is not accessible.
+    ``USE_SCHEMA`` and ``CREATE_TABLE`` on the schema. Owning the catalog or the schema satisfies
+    the requirement for that object. ``None`` is also returned if the catalog or schema does not
+    exist or is not accessible.
 
     Args:
         schema_name: The schema in the default catalog to store traces in.

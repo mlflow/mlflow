@@ -533,6 +533,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -594,6 +595,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: {{ kwargs }}
 
     Returns:
@@ -624,4 +626,5 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )

@@ -1,9 +1,27 @@
 import threading
 from functools import lru_cache
 
-from mlflow.tracking.registry import StoreRegistry
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.tracking.registry import StoreRegistry, UnsupportedModelRegistryStoreURIException
+from mlflow.utils.uri import redact_uri_credentials
 
 _building_store_lock = threading.Lock()
+
+
+class UnsupportedTrackingStoreURIException(MlflowException):
+    """Exception thrown when building a tracking store with an unsupported URI"""
+
+    def __init__(self, unsupported_uri, supported_uri_schemes):
+        message = (
+            "Tracking functionality is unavailable; got unsupported URI"
+            f" '{redact_uri_credentials(unsupported_uri)}' for tracking data storage."
+            f" Supported URI schemes are: {supported_uri_schemes}."
+            " See https://www.mlflow.org/docs/latest/tracking.html#storage for how to run"
+            " an MLflow server against one of the supported backend storage locations."
+        )
+        super().__init__(message, error_code=INVALID_PARAMETER_VALUE)
+        self.supported_uri_schemes = supported_uri_schemes
 
 
 class TrackingStoreRegistry(StoreRegistry):
@@ -52,5 +70,11 @@ class TrackingStoreRegistry(StoreRegistry):
         depending on external configuration, such as environment variables
         """
         with _building_store_lock:
-            builder = self.get_store_builder(resolved_store_uri)
+            try:
+                builder = self.get_store_builder(resolved_store_uri)
+            except UnsupportedModelRegistryStoreURIException as exc:
+                raise UnsupportedTrackingStoreURIException(
+                    unsupported_uri=resolved_store_uri,
+                    supported_uri_schemes=exc.supported_uri_schemes,
+                ) from None
             return builder(store_uri=resolved_store_uri, artifact_uri=artifact_uri)

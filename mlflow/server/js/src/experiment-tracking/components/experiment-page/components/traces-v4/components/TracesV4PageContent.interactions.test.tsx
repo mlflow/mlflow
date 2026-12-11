@@ -309,14 +309,14 @@ describe('TracesV4PageContent (interactions)', () => {
       return screen.findByRole('menu');
     };
 
-    test('always offers "Run scorers" and "Add to evaluation dataset" for a selection', async () => {
+    test('always offers "Run scorers" and "Add to evaluation datasets" for a selection', async () => {
       const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
       renderPage();
       const menu = await openActionsMenuForFirstTrace(user);
 
       // These two are always available (no extra feature gate) — the core evaluation actions.
       expect(within(menu).getByRole('menuitem', { name: 'Run scorers' })).toBeInTheDocument();
-      expect(within(menu).getByRole('menuitem', { name: 'Add to evaluation dataset' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Add to evaluation datasets' })).toBeInTheDocument();
       // Delete remains, below the evaluation group. In OSS traces have no UC gate, so it's enabled.
       const deleteItem = within(menu).getByRole('menuitem', { name: /Delete/ });
       expect(deleteItem).toBeInTheDocument();
@@ -439,8 +439,11 @@ describe('TracesV4PageContent (interactions)', () => {
       await user.click(await findTraceRow('tr-000'));
 
       const drawer = await screen.findByRole('dialog');
-      await user.click(within(drawer).getByRole('button', { name: 'Flag for review' }));
-      await user.click(await screen.findByRole('checkbox', { name: 'Relevance' }));
+      await user.click(await within(drawer).findByRole('button', { name: 'Flag for review' }));
+      // Wait for single-trace membership loading to finish and enable the checkbox before clicking.
+      const relevanceCheckbox = await screen.findByRole('checkbox', { name: 'Relevance' });
+      await waitFor(() => expect(relevanceCheckbox).toBeEnabled(), { timeout: 10000 });
+      await user.click(relevanceCheckbox);
       await waitFor(() => expect(addItemsRequest).toEqual({ queue_id: 'rq-relevance', item_ids: ['tr-000'] }));
       expect(await screen.findByText('Added 1 trace to review.')).toBeInTheDocument();
       expect(drawer).toBeInTheDocument();

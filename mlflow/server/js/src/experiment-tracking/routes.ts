@@ -2,6 +2,9 @@ import { createMLflowRoutePath, generatePath } from '../common/utils/RoutingUtil
 import { type ExperimentPageTabName, ExperimentPageTabName as TabName } from './constants';
 import { OverviewTab } from './pages/experiment-overview/hooks/useOverviewTab';
 
+// Shared by the links that open the playground and the playground page that reads it.
+export const PLAYGROUND_ENDPOINT_QUERY_PARAM = 'endpoint';
+
 /**
  * Page identifiers for MLflow experiment tracking pages.
  * Keys should correspond to route paths.
@@ -35,6 +38,7 @@ export enum PageId {
   experimentPageTabScorers = 'mlflow.experiment.tab.scorers',
   experimentPageTabReviewQueue = 'mlflow.experiment.tab.review-queue',
   experimentPageTabPlayground = 'mlflow.experiment.tab.playground',
+  experimentPageTabSettings = 'mlflow.experiment.tab.settings',
   experimentPageTabPrompts = 'mlflow.experiment.prompts.list',
   experimentPageTabPromptDetails = 'mlflow.experiment.prompt.details',
   // Child routes for experiment page - end
@@ -110,6 +114,9 @@ export class RoutePaths {
   }
   static get experimentPageTabReviewQueue() {
     return createMLflowRoutePath('/experiments/:experimentId/review-queue');
+  }
+  static get experimentPageTabSettings() {
+    return createMLflowRoutePath('/experiments/:experimentId/settings');
   }
   // Child routes for experiment page - end
   static get experimentLoggedModelDetailsPageTab() {
@@ -238,11 +245,24 @@ class Routes {
   }
 
   static getExperimentPageTabSingleChatSessionRoute(experimentId: string, sessionId: string) {
-    return generatePath(RoutePaths.experimentPageTabSingleChatSession, { experimentId, sessionId });
+    // generatePath does not encode params; useParams decodes them, so encode here to keep `/`, `#`, `?`, `%` intact.
+    return generatePath(RoutePaths.experimentPageTabSingleChatSession, {
+      experimentId,
+      sessionId: encodeURIComponent(sessionId),
+    });
   }
 
   static getExperimentPageDatasetDetailRoute(experimentId: string, datasetId: string) {
     return generatePath(RoutePaths.experimentPageTabDatasetDetail, { experimentId, datasetId });
+  }
+
+  static getExperimentPagePlaygroundRoute(experimentId: string, { endpointName }: { endpointName?: string } = {}) {
+    const path = generatePath(RoutePaths.experimentPageTabPlayground, { experimentId });
+    if (!endpointName) {
+      return path;
+    }
+    const params = new URLSearchParams({ [PLAYGROUND_ENDPOINT_QUERY_PARAM]: endpointName });
+    return `${path}?${params.toString()}`;
   }
 
   static getExperimentLoggedModelDetailsPage(experimentId: string, loggedModelId: string) {

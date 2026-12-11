@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.models.auth_policy import AuthPolicy
+from mlflow.models.inference import _build_inference_section, _validate_inference_section
 from mlflow.models.resources import Resource, ResourceType, _ResourceBuilder
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
@@ -114,6 +116,24 @@ ENV_VAR_FILE_HEADER = (
 )
 
 
+def _load_inference_section(section: Any) -> Any:
+    """
+    The ``inference`` section read from an MLmodel file, as it is. The section is advisory, so a
+    section this version can't validate (written by a newer MLflow, or by other tooling under the
+    same key) must not make the model unloadable: it is logged as a warning and kept as it is, so
+    that saving the model again writes it back unchanged.
+    """
+    try:
+        return _validate_inference_section(section)
+    except MlflowException as e:
+        _logger.warning(
+            "The `inference` section of the MLmodel file doesn't validate with this MLflow "
+            "version and is kept as it is: %s",
+            e.message,
+        )
+        return copy.deepcopy(section)
+
+
 class ModelInfo:
     """
     The metadata of a logged MLflow Model.
@@ -135,6 +155,7 @@ class ModelInfo:
         env_vars: list[str] | None = None,
         prompts: list[str] | None = None,
         logged_model: LoggedModel | None = None,
+        inference: dict[str, Any] | None = None,
     ):
         self._artifact_path = artifact_path
         self._flavors = flavors
@@ -150,6 +171,7 @@ class ModelInfo:
         self._registered_model_version = registered_model_version
         self._env_vars = env_vars
         self._logged_model = logged_model
+        self._inference = inference
 
     @property
     def artifact_path(self) -> str:
@@ -281,6 +303,20 @@ class ModelInfo:
         if value and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
             raise TypeError(f"env_vars must be a list of strings. Got: {value}")
         self._env_vars = value
+
+    @property
+    def inference(self) -> dict[str, Any] | None:
+        """
+        Facts about the model artifact that MLflow recorded for serving systems, from the
+        ``inference`` section of the MLmodel file. For example,
+        ``{"batchable": {"value": True, "source": "user"}}``. ``None`` if the model was logged
+        without the ``inference`` argument. See :py:attr:`Model.inference
+        <mlflow.models.Model.inference>`.
+
+        :getter: Gets a copy of the ``inference`` section of the logged model
+        :type: Optional[Dict[str, Any]]
+        """
+        return copy.deepcopy(self._inference)
 
     @property
     def metadata(self) -> dict[str, Any] | None:
@@ -422,6 +458,7 @@ class Model:
         auth_policy: AuthPolicy | None = None,
         model_id: str | None = None,
         prompts: list[str] | None = None,
+        inference: dict[str, Any] | None = None,
         **kwargs,
     ):
         # store model id instead of run_id and path to avoid confusion when model gets exported
@@ -444,7 +481,10 @@ class Model:
         self.env_vars = env_vars
         self.auth_policy = auth_policy
         self.model_id = model_id
-        self.__dict__.update(kwargs)
+        self.inference = inference
+        # Attributes like `_inference` are private; setting them from keyword arguments, for
+        # example from an MLmodel file's keys, would bypass their validation.
+        self.__dict__.update({k: v for k, v in kwargs.items() if not k.startswith("_")})
 
     def __eq__(self, other):
         if not isinstance(other, Model):
@@ -676,6 +716,51 @@ class Model:
             raise TypeError(f"env_vars must be a list of strings. Got: {value}")
         self._env_vars = value
 
+    @property
+    def inference(self) -> dict[str, Any] | None:
+        """
+        The ``inference`` section of the MLmodel file: facts about the saved model artifact that
+        MLflow records and that the serving system, not the model, reads. It is currently used
+        only by Databricks Model Serving.
+
+        Today it has one entry, ``batchable``, which says whether each row's outputs depend only
+        on that row, so that a serving system may group several requests into one batch:
+
+        .. code-block:: yaml
+
+            inference:
+              batchable:
+                value: true     # true | false | unknown
+                source: user    # user | detected
+
+        A model may be batched only if ``inference["batchable"]["value"]`` is ``True``. Anything
+        else, including ``None`` for models logged without it, means "do not batch".
+
+        This is different from ``model_config``, which holds settings that the model itself reads
+        at runtime and that can be overridden when the model is loaded, and from ``metadata``,
+        which is free-form user data. To record it, pass ``inference={"batchable": True}`` (or
+        ``False``) to ``log_model``. ``mlflow.pyfunc``, ``mlflow.pytorch``, ``mlflow.sklearn``,
+        ``mlflow.onnx``, ``mlflow.tensorflow`` and ``mlflow.keras`` document the argument. To
+        record it with ``save_model``, pass the section itself:
+        ``mlflow_model=Model(inference={"batchable": {"value": True, "source": "user"}})``.
+
+        :getter: Gets a copy of the ``inference`` section, or ``None`` if the model doesn't have
+            one. When a model is loaded, a section that doesn't validate (for example, one written
+            by a newer MLflow version) never makes the model unloadable: it is logged as a warning
+            and kept as it is, so it may not have the format above. Consumers must treat anything
+            other than ``inference["batchable"]["value"] is True`` as "do not batch".
+        :setter: Validates and sets the ``inference`` section. Unknown keys are kept as they are.
+        :type: Optional[Dict[str, Any]]
+
+        .. Note:: Experimental: This property may change or be removed in a future release
+            without warning.
+        """
+        return copy.deepcopy(self._inference)
+
+    @inference.setter
+    def inference(self, value: dict[str, Any] | None) -> None:
+        self._inference = _validate_inference_section(value)
+
     def _is_signature_from_type_hint(self):
         return self.signature._is_signature_from_type_hint if self.signature is not None else False
 
@@ -707,6 +792,7 @@ class Model:
             prompts=self.prompts,
             env_vars=self.env_vars,
             logged_model=logged_model,
+            inference=self.inference,
         )
 
     def get_tags_dict(self) -> dict[str, Any]:
@@ -760,6 +846,8 @@ class Model:
             res.pop("run_id", None)
         if self.env_vars is not None:
             res["env_vars"] = self.env_vars
+        if self._inference is not None:
+            res["inference"] = copy.deepcopy(self._inference)
         return res
 
     def to_yaml(self, stream=None) -> str:
@@ -845,7 +933,13 @@ class Model:
 
         if _MLFLOW_VERSION_KEY not in model_dict:
             model_dict[_MLFLOW_VERSION_KEY] = None
-        return cls(**model_dict)
+
+        # Private attributes can't be set from the MLmodel file.
+        model_dict = {k: v for k, v in model_dict.items() if not k.startswith("_")}
+        inference = model_dict.pop("inference", None)
+        model = cls(**model_dict)
+        model._inference = _load_inference_section(inference)
+        return model
 
     # MLflow 2.x log_model API. Only spark flavors uses this API.
     # https://github.com/mlflow/mlflow/blob/fd2d9861fa52eeca178825c871d5d29fbb3b95c4/mlflow/models/model.py#L773-L982
@@ -917,10 +1011,6 @@ class Model:
                 prompts=prompts,
             )
             flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
-            # `save_model` calls `load_model` to infer the model requirements, which may result in
-            # __pycache__ directories being created in the model directory.
-            for pycache in Path(local_path).rglob("__pycache__"):
-                shutil.rmtree(pycache, ignore_errors=True)
 
             if is_in_databricks_runtime():
                 _copy_model_metadata_for_uc_sharing(local_path, flavor)
@@ -995,6 +1085,11 @@ class Model:
                 client = mlflow.MlflowClient()
                 for prompt in prompts:
                     client.link_prompt_version_to_run(run_id, prompt)
+
+            # `save_model` and the serving input validation load the model, which may result in
+            # __pycache__ directories being created in the model directory.
+            for pycache in Path(local_path).rglob("__pycache__"):
+                shutil.rmtree(pycache, ignore_errors=True)
 
             mlflow.tracking.fluent.log_artifacts(local_path, mlflow_model.artifact_path, run_id)
 
@@ -1079,6 +1174,7 @@ class Model:
         tags: dict[str, Any] | None = None,
         step: int = 0,
         model_id: str | None = None,
+        inference: dict[str, Any] | None = None,
         **kwargs,
     ) -> ModelInfo:
         """
@@ -1108,6 +1204,7 @@ class Model:
             tags: {{ tags }}
             step: {{ step }}
             model_id: {{ model_id }}
+            inference: {{ inference }}
             kwargs: Extra args passed to the model flavor.
 
         Returns:
@@ -1149,6 +1246,9 @@ class Model:
 
         if resources is not None and auth_policy is not None:
             raise ValueError("Only one of `resources`, and `auth_policy` can be specified.")
+
+        # Validate before creating the logged model so that a bad argument leaves nothing behind.
+        inference_section = _build_inference_section(inference)
 
         registered_model = None
         with TempDir() as tmp:
@@ -1224,12 +1324,9 @@ class Model:
                     auth_policy=auth_policy,
                     prompts=prompts,
                     model_id=model.model_id,
+                    inference=inference_section,
                 )
                 flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
-                # `save_model` calls `load_model` to infer the model requirements, which may result
-                # in __pycache__ directories being created in the model directory.
-                for pycache in Path(local_path).rglob("__pycache__"):
-                    shutil.rmtree(pycache, ignore_errors=True)
 
                 if is_in_databricks_runtime():
                     _copy_model_metadata_for_uc_sharing(local_path, flavor)
@@ -1304,6 +1401,11 @@ class Model:
                     mlflow_model.env_vars = env_vars
                     # mlflow_model is updated, rewrite the MLmodel file
                     mlflow_model.save(os.path.join(local_path, MLMODEL_FILE_NAME))
+
+                # `save_model` and the serving input validation load the model, which may result
+                # in __pycache__ directories being created in the model directory.
+                for pycache in Path(local_path).rglob("__pycache__"):
+                    shutil.rmtree(pycache, ignore_errors=True)
 
                 client.log_model_artifacts(model.model_id, local_path)
                 # If the model was previously identified as external, delete the tag because

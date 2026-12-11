@@ -1,0 +1,31 @@
+name: Merge
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview merge verdicts from the selected workflow ref"
+        type: boolean
+        default: true
+      pr_number:
+        description: "Assess one eligible triage PR (defaults to all)"
+        type: number
+
+concurrency:
+  group: merge-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+cache-mode: none
+
+jobs:
+  noop:
+    runs-on: ubuntu-slim
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo "Merge workflow is registered."

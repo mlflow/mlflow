@@ -432,7 +432,8 @@ def rag_pipeline(query):
 
 
 result = rag_pipeline("What is MLflow?")
-trace = mlflow.get_last_active_trace()
+trace_id = mlflow.get_last_active_trace_id()
+trace = mlflow.get_trace(trace_id=trace_id, flush=True)
 evaluation = rag_judge(trace=trace)
 ```
 
@@ -466,13 +467,18 @@ To see the actual MCP tool calls that the Agent-as-a-Judge makes while analyzing
 ```python
 import logging
 
+import mlflow
+
 # Enable debug logging to see agent tool calls
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger("mlflow.genai.judges")
 logger.setLevel(logging.DEBUG)
 
+trace_id = mlflow.get_last_active_trace_id()
+trace = mlflow.get_trace(trace_id=trace_id, flush=True)
+
 # Now when you run the judge, you'll see detailed tool usage
-feedback = performance_judge(trace=trace)
+feedback = tool_call_judge(trace=trace)
 ```
 
 With debug logging enabled, you'll see output like:

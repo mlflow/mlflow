@@ -51,6 +51,18 @@ describe('SessionIdLinkWrapper', () => {
     expect(screen.getByText('Test Content')).toBeInTheDocument();
   });
 
+  test('should encode reserved characters in sessionId so the link resolves to the same session', async () => {
+    renderComponent({
+      sessionId: 'web/3f9c2a#1?x%',
+      experimentId: 'exp-456',
+    });
+    const link = screen.getByRole('link');
+    expect(link).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/experiments\/exp-456\/chat-sessions\/web%2F3f9c2a%231%3Fx%25$/),
+    );
+  });
+
   test('should encode special characters in traceId', async () => {
     renderComponent({
       sessionId: 'test-session-123',

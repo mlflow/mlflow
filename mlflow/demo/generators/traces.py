@@ -31,6 +31,7 @@ from mlflow.demo.data import (
 from mlflow.entities import SpanType
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 from mlflow.tracking._tracking_service.utils import _get_store
+from mlflow.utils.mlflow_tags import MLFLOW_EXPERIMENT_KIND, ExperimentKind
 
 _logger = logging.getLogger(__name__)
 
@@ -326,7 +327,7 @@ class TracesDemoGenerator(BaseDemoGenerator):
         self._restore_experiment_if_deleted()
         experiment = mlflow.set_experiment(DEMO_EXPERIMENT_NAME)
         mlflow.MlflowClient().set_experiment_tag(
-            experiment.experiment_id, "mlflow.experimentKind", "genai_development"
+            experiment.experiment_id, MLFLOW_EXPERIMENT_KIND, ExperimentKind.GENAI_DEVELOPMENT
         )
         mlflow.set_experiment_tag(
             "mlflow.note.content",

@@ -32,9 +32,9 @@ If you don't have a handy app to test, you can use the <ins>[demo chatbot app](h
 
 :::
 
-### 1. Start MLflow Tracking Server
+### 1. Start the MLflow server
 
-Start MLflow Tracking Server if you don't have one already:
+Start the MLflow server if you don't have one already:
 
 ```bash
 mlflow server --backend-store-uri sqlite:///mlruns.db --port 5000
@@ -47,7 +47,7 @@ Alternatively, you can use [Docker Compose](/self-hosting/#docker-compose) to st
 Set the following environment variable in your `.env.local` file:
 
 ```bash title=".env.local"
-OTEL_EXPORTER_OTLP_ENDPOINT=<your-mlflow-tracking-server-endpoint>
+OTEL_EXPORTER_OTLP_ENDPOINT=<your-mlflow-server-endpoint>
 OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-mlflow-experiment-id=<your-experiment-id>
 OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
 ```
@@ -98,7 +98,7 @@ See [Vercel OpenTelemetry documentation](https://vercel.com/docs/tracing/instrum
 
 ### 5. Run the Application and View Traces
 
-Run the application and view traces in MLflow UI. The UI is available at the tracking server endpoint you specified in the environment variables, e.g., `http://localhost:5000`.
+Run the application and view traces in MLflow UI. The UI is available at the MLflow server endpoint you specified in the environment variables, e.g., `http://localhost:5000`.
 
 ## Other Node.js Applications
 
@@ -117,7 +117,7 @@ const sdk = new NodeSDK({
   spanProcessors: [
     new SimpleSpanProcessor(
       new OTLPTraceExporter({
-        url: '<your-mlflow-tracking-server-endpoint>/v1/traces',
+        url: '<your-mlflow-server-endpoint>/v1/traces',
         headers: { 'x-mlflow-experiment-id': '<your-experiment-id>' },
       }),
     ),

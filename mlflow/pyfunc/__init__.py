@@ -949,9 +949,14 @@ class PyFuncModel:
 
         self.input_schema = self.metadata.get_input_schema()
         self.params_schema = self.metadata.get_params_schema()
-        data, params = _validate_prediction_input(
-            data, params, self.input_schema, self.params_schema, self.loader_module
-        )
+        # A signature inferred from type hints describes `predict`'s batch input, so it does not
+        # apply to the single input of `predict_stream`
+        if self.metadata._is_signature_from_type_hint():
+            params = _enforce_params_schema(params, self.params_schema)
+        else:
+            data, params = _validate_prediction_input(
+                data, params, self.input_schema, self.params_schema, self.loader_module
+            )
         data = _convert_llm_input_data(data)
         if isinstance(data, list):
             # `predict_stream` only accepts single input.
@@ -1272,6 +1277,12 @@ class _ServedPyFuncModel(PyFuncModel):
         self._env_manager = value
 
 
+def _drain_server_output(server_stdout):
+    for line in server_stdout:
+        decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
+        _logger.info("[model server] %s", decoded.rstrip())
+
+
 def _load_model_or_server(
     model_uri: str, env_manager: str, model_config: dict[str, Any] | None = None
 ):
@@ -1348,6 +1359,15 @@ def _load_model_or_server(
             "MLflow model server failed to launch, server process stdout and stderr are:\n"
             + server_output
         ) from e
+
+    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
+        # Drain the server output so the pipe buffer doesn't fill up and block the server
+        threading.Thread(
+            target=_drain_server_output,
+            args=(scoring_server_proc.stdout,),
+            daemon=True,
+            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
+        ).start()
 
     return _ServedPyFuncModel(
         model_meta=model_meta,
@@ -2831,7 +2851,7 @@ e.g., struct<a:int, b:array<int>>.
                     raise MlflowException(
                         message="Cannot apply udf because no column names specified. The udf "
                         f"expects {len(input_schema.inputs)} columns with types: "
-                        "{input_schema.inputs}. Input column names could not be inferred from the"
+                        f"{input_schema.inputs}. Input column names could not be inferred from the"
                         " model signature (column names not found).",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
@@ -3484,6 +3504,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Pyfunc model with custom inference logic and optional data dependencies as an MLflow
@@ -3712,6 +3733,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
 
     Returns:
         A :py:class:`ModelInfo <mlflow.models.model.ModelInfo>` instance that contains the
@@ -3749,6 +3771,7 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
         # only used for checking python model type
         flavor_name=flavor_name,
     )

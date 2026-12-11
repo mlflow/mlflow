@@ -202,6 +202,8 @@ class JudgeGuardrail(Guardrail):
             kwargs["inputs"] = inputs
         if outputs is not None:
             kwargs["outputs"] = outputs
+        # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
+        # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
         with server_gateway_uri(self.gateway_uri):
             return self.scorer(**kwargs)
 
@@ -298,6 +300,10 @@ class JudgeGuardrail(Guardrail):
             )
 
         url = self.action_llm_url
+        # Like a judge on a gateway:/ model, the action endpoint traces this call under its
+        # own tracing mode, so content exclusion on the guarded endpoint does not carry
+        # over. It is not propagated on purpose: any client could send the same marker to
+        # hide its own requests from an endpoint that keeps full traces.
         path = f"gateway/{self.action_endpoint_name}/mlflow/invocations"
         body: dict[str, Any] = {
             "messages": [

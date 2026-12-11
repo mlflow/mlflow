@@ -80,6 +80,49 @@ the following fields:
 - `input_example`: reference to an artifact with [input example](/ml/model/signatures).
 - `databricks_runtime`: Databricks runtime version and type, if the model was trained in a Databricks notebook or job.
 - `mlflow_version`: The version of MLflow that was used to log the model.
+- `inference`: Facts about the model that MLflow records for the serving system, set with the
+  `inference` argument of `log_model`. See [Inference section](#inference-section).
+
+### Inference section
+
+:::info
+The `inference` section is currently used only by Databricks Model Serving.
+:::
+
+The optional `inference` section records facts about the saved model that the serving system reads,
+not the model itself. Today it has one entry, `batchable`, which says whether each row's outputs
+depend only on that row. This is about batching across requests: the serving system may combine
+rows from several separate requests into one model call. A single request can already contain many
+rows, for example a tensor of several images. `batchable` is about grouping separate requests, not
+about the rows inside one request.
+
+```python
+mlflow.pytorch.log_model(model, name="model", input_example=x, inference={"batchable": True})
+```
+
+```yaml
+inference:
+  batchable:
+    value: true # true | false | unknown
+    source: user # user | detected
+```
+
+`inference` accepts `{"batchable": True}` or `{"batchable": False}`. The `log_model` functions of
+`mlflow.pyfunc`, `mlflow.pytorch`, `mlflow.sklearn`, `mlflow.onnx`, `mlflow.tensorflow` and
+`mlflow.keras` accept it. To record it with `save_model`, pass the
+section itself: `mlflow_model=Model(inference={"batchable": {"value": True, "source": "user"}})`. If you don't pass it, nothing is recorded,
+and the model is treated as not batchable. Read it back with `Model.load(model_uri).inference` or
+`ModelInfo.inference`.
+
+`batchable: true` allows the serving system to batch requests for this model. It doesn't turn
+batching on: whether and how requests are batched is configured in the serving system. When it
+batches, the serving system checks that the first dimension of each input is the batch dimension,
+and a request whose dimensions don't match fails. Set `batchable: true` only when each row is
+processed independently of the other rows. MLflow doesn't verify this.
+
+`inference` is different from `model_config`, which holds settings that the model reads at runtime
+and that can be overridden when the model is loaded. It is also separate from `metadata`, which is
+free-form user data that MLflow doesn't interpret.
 
 ### Additional Logged Files
 

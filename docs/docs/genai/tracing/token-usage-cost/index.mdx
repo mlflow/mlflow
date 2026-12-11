@@ -34,30 +34,24 @@ This information is available at both the span level (individual LLM calls) and 
 | Token Usage Tracking | >= 3.2.0       |
 | Cost Tracking        | >= 3.10.0      |
 
-To enable cost tracking, you need to start **MLflow Tracking Server** with the `[genai]` extra installed.
+To enable cost tracking, install MLflow and start the **MLflow server**:
 
 <TabsWrapper>
 <Tabs>
   <TabItem value="pip" label="pip" default>
 ```bash
-pip install 'mlflow[genai]>=3.10.0'
+pip install 'mlflow>=3.10.0'
 mlflow server
 ```
   </TabItem>
   <TabItem value="uv" label="uv">
 ```bash
-uv add 'mlflow[genai]>=3.10.0'
+uv add 'mlflow>=3.10.0'
 uv run mlflow server
 ```
   </TabItem>
 </Tabs>
 </TabsWrapper>
-
-:::tip[What is the GenAI extra?]
-
-The `[genai]` extra enables other powerful features such as <ins>[AI Gateway](/genai/governance/ai-gateway)</ins>, <ins>[Automatic Evaluation](/genai/eval-monitor/automatic-evaluations/)</ins>, and <ins>[Prompt Optimization](/genai/prompt-registry/optimize-prompts)</ins>. It is recommended to start your MLflow server with the extra installed, even if you don't need cost tracking.
-
-:::
 
 :::info
 
@@ -73,9 +67,9 @@ Token usage and cost information is displayed in the MLflow Trace UI.
 
 <br />
 
-The aggregated cost and trend charts are available in the **Overview** tab of the experiment page.
+The aggregated cost and trend charts are available on the **Usage** tab of the experiment's **Dashboard** page.
 
-<img src={useBaseUrl("/images/llms/tracing/overview-token-cost-charts.png")} alt="Token Usage and Cost charts in Overview tab" />
+<img src={useBaseUrl("/images/llms/tracing/overview-token-cost-charts.png")} alt="Token Usage and Cost charts on the Usage tab" />
 
 ## Accessing Programmatically
 
@@ -89,7 +83,7 @@ import mlflow
 
 # Get the most recent trace
 last_trace_id = mlflow.get_last_active_trace_id()
-trace = mlflow.get_trace(trace_id=last_trace_id)
+trace = mlflow.get_trace(trace_id=last_trace_id, flush=True)
 
 # Access token usage
 total_usage = trace.info.token_usage
@@ -99,7 +93,7 @@ if total_usage:
     print(f"  Output tokens: {total_usage['output_tokens']}")
     print(f"  Total tokens: {total_usage['total_tokens']}")
 
-# Access cost (requires MLflow >= 3.10.0 and LiteLLM)
+# Access cost (requires MLflow >= 3.10.0)
 total_cost = trace.info.cost
 if total_cost:
     print("\n== Total cost (USD): ==")
@@ -116,7 +110,7 @@ import mlflow
 
 # Get the most recent trace
 last_trace_id = mlflow.get_last_active_trace_id()
-trace = mlflow.get_trace(trace_id=last_trace_id)
+trace = mlflow.get_trace(trace_id=last_trace_id, flush=True)
 
 # Access token usage and cost for each LLM call
 print("== Token usage and cost for each LLM call: ==")

@@ -1,6 +1,8 @@
 import json
 import logging
+import os
 import time
+import urllib.parse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
     )
 from mlflow.entities.assessment import Assessment
 from mlflow.entities.issue import Issue, IssueSeverity, IssueStatus
+from mlflow.entities.issue_detection_run import IssueDetectionRun
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.entities.span import NO_OP_SPAN_TRACE_ID, Span
 from mlflow.entities.trace import Trace
@@ -52,8 +55,10 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     NOT_FOUND,
     RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
 )
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+from mlflow.store.artifact.host_policy import _SERVER_SERVE_ARTIFACTS_ENV_VAR
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.telemetry.events import LogAssessmentEvent, StartTraceEvent, TraceAttachmentsEvent
@@ -71,7 +76,11 @@ from mlflow.tracking._tracking_service.utils import _get_store, _resolve_trackin
 from mlflow.utils import is_uuid
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
 from mlflow.utils.thread_utils import map_with_context
-from mlflow.utils.uri import add_databricks_profile_info_to_artifact_uri, is_databricks_uri
+from mlflow.utils.uri import (
+    add_databricks_profile_info_to_artifact_uri,
+    is_databricks_uri,
+    is_http_uri,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -735,6 +744,20 @@ class TracingClient:
                     return self.store.create_assessment(assessment)
                 trace.info.assessments.append(assessment)
             return assessment
+
+        try:
+            return self.store.create_assessment(assessment)
+        except MlflowException as e:
+            # The store also raises not-found errors when the `overrides` target is
+            # missing; flushing pending trace writes cannot fix that, so re-raise it as is.
+            if e.error_code not in (
+                ErrorCode.Name(RESOURCE_DOES_NOT_EXIST),
+                ErrorCode.Name(NOT_FOUND),
+            ) or (assessment.overrides and assessment.overrides in e.message):
+                raise
+        # A trace that just ended in this process may not have been exported yet when async
+        # trace logging is enabled, so flush pending trace writes and retry once.
+        mlflow.flush_trace_async_logging()
         return self.store.create_assessment(assessment)
 
     def update_assessment(
@@ -775,6 +798,19 @@ class TracingClient:
 
     def _get_artifact_repo_for_trace(self, trace_info: TraceInfo):
         artifact_uri = get_artifact_uri_for_trace(trace_info)
+        if (
+            urllib.parse.urlparse(artifact_uri).scheme == "mlflow-artifacts"
+            and not is_http_uri(self.tracking_uri)
+            # Check the server's serve-artifacts flag before importing `mlflow.server`, which
+            # requires Flask and isn't available in skinny client installations.
+            and os.environ.get(_SERVER_SERVE_ARTIFACTS_ENV_VAR, "false") == "true"
+        ):
+            # Inside a tracking server (e.g. AI Gateway usage tracking), the tracking URI is the
+            # backend store URI, so `mlflow-artifacts:` can't be resolved over HTTP. Resolve it to
+            # `--artifacts-destination` the same way the server's trace artifact handlers do.
+            from mlflow.server import handlers
+
+            return handlers._get_trace_repo_from_uri(artifact_uri)
         artifact_uri = add_databricks_profile_info_to_artifact_uri(artifact_uri, self.tracking_uri)
         return get_artifact_repository(artifact_uri)
 
@@ -1058,6 +1094,72 @@ class TracingClient:
         if not include_total_count:
             options.pop("include_total_count")
         return self.store.search_issues(**options)
+
+    def _detect_issues(
+        self,
+        experiment_id: str,
+        *,
+        filter_string: str | None = None,
+        model: str | None = None,
+        trace_ids: list[str] | None = None,
+        idempotency_token: str | None = None,
+    ) -> IssueDetectionRun:
+        """
+        Start an issue detection run over an experiment's traces.
+
+        Args:
+            experiment_id: The experiment whose traces to analyze.
+            filter_string: Restricts the run to traces matching this ``search_traces`` filter.
+            model: The model to analyze traces with. Required on an MLflow tracking server and
+                not supported on Databricks.
+            trace_ids: The IDs of the traces to analyze.
+            idempotency_token: Makes the request safe to retry: a request with the same token
+                as the caller's earlier one returns the run that request started.
+
+        Returns:
+            The run, which has just started.
+        """
+        return self.store.detect_issues(
+            experiment_id,
+            filter_string=filter_string,
+            model=model,
+            trace_ids=trace_ids,
+            idempotency_token=idempotency_token,
+        )
+
+    def _get_issue_detection_run(
+        self, run_id: str, *, experiment_id: str | None = None
+    ) -> IssueDetectionRun:
+        """
+        Get an issue detection run.
+
+        Args:
+            run_id: ID of the run.
+            experiment_id: Parent experiment for Databricks routing.
+
+        Returns:
+            The run.
+        """
+        if is_databricks_uri(self.tracking_uri):
+            return self.store.get_issue_detection_run(run_id, experiment_id=experiment_id)
+        return self.store.get_issue_detection_run(run_id)
+
+    def _cancel_issue_detection_run(
+        self, run_id: str, *, experiment_id: str | None = None
+    ) -> IssueDetectionRun:
+        """
+        Cancel an issue detection run. Canceling a run that has ended returns it unchanged.
+
+        Args:
+            run_id: ID of the run.
+            experiment_id: Parent experiment for Databricks routing.
+
+        Returns:
+            The run.
+        """
+        if is_databricks_uri(self.tracking_uri):
+            return self.store.cancel_issue_detection_run(run_id, experiment_id=experiment_id)
+        return self.store.cancel_issue_detection_run(run_id)
 
     # ----- Label schemas (tracking-store CRUD) -----
 

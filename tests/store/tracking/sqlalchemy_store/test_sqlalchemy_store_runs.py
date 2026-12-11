@@ -4,6 +4,7 @@ import math
 import re
 import time
 import uuid
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
@@ -2481,6 +2482,65 @@ def test_log_batch_releases_validation_connection(store: SqlAlchemyStore, fail_m
         assert run.data.tags["tag"] == "value"
 
 
+@pytest.mark.parametrize(
+    ("operation", "expected_run_name"),
+    [
+        (lambda store, run_id: store.set_tag(run_id, RunTag(MLFLOW_RUN_NAME, "new")), "new"),
+        (
+            lambda store, run_id: store.log_batch(
+                run_id, metrics=[], params=[], tags=[RunTag(MLFLOW_RUN_NAME, "new")]
+            ),
+            "new",
+        ),
+        (
+            lambda store, run_id: store.log_inputs(
+                run_id,
+                datasets=[
+                    entities.DatasetInput(
+                        entities.Dataset(
+                            name="name", digest="digest", source_type="type", source="source"
+                        )
+                    )
+                ],
+            ),
+            None,
+        ),
+    ],
+    ids=["set_tag", "log_batch", "log_inputs"],
+)
+def test_run_writes_hold_single_connection(store: SqlAlchemyStore, operation, expected_run_name):
+    run = _run_factory(store)
+    run_id = run.info.run_id
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        operation(store, run_id)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert active_connections == 0
+    assert peak_connections == 1
+    updated_run = store.get_run(run_id)
+    if expected_run_name:
+        assert updated_run.info.run_name == expected_run_name
+        assert updated_run.data.tags[MLFLOW_RUN_NAME] == expected_run_name
+    else:
+        assert len(updated_run.inputs.dataset_inputs) == 1
+
+
 def test_log_batch_limits(store: SqlAlchemyStore):
     # Test that log batch at the maximum allowed request size succeeds (i.e doesn't hit
     # SQL limitations, etc)
@@ -4469,6 +4529,107 @@ def test_log_batch_nan_logged_model_metric_duplicates(store: SqlAlchemyStore):
         store.log_batch(
             run_id, metrics=[Metric("loss", 0.5, 100, 0, model_id=model_id)], params=[], tags=[]
         )
+
+
+def test_log_batch_logged_model_metric_duplicates_across_key_batches(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    run_id = store.create_run(
+        experiment_id=exp_id, user_id="user", start_time=0, tags=[], run_name="run"
+    ).info.run_id
+    model_id = store.create_logged_model(experiment_id=exp_id, name="model").model_id
+    metrics = [Metric(f"m{i:03d}", 1.0, 100, 0, model_id=model_id) for i in range(150)]
+
+    # The existing metric's key falls in the second chunk of the dedup lookup.
+    store.log_batch(run_id, metrics=[metrics[120]], params=[], tags=[])
+    store.log_batch(run_id, metrics=metrics, params=[], tags=[])
+
+    assert len(store.get_logged_model(model_id).metrics) == 150
+
+
+def test_log_batch_logged_model_metrics_committed_during_dedup(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    run_id = store.create_run(
+        experiment_id=exp_id, user_id="user", start_time=0, tags=[], run_name="run"
+    ).info.run_id
+    model_id = store.create_logged_model(experiment_id=exp_id, name="model").model_id
+    existing = Metric("loss", 0.5, 100, 0, model_id=model_id)
+    concurrent = [
+        Metric("val_loss", 0.4, 100, 0, model_id=model_id),
+        Metric("val_acc", 0.9, 100, 0, model_id=model_id),
+    ]
+    store.log_batch(run_id, metrics=[existing], params=[], tags=[])
+
+    injected = False
+
+    def commit_concurrently_after_dedup_query(state):
+        nonlocal injected
+        is_dedup_query = state.is_select and any(
+            d.get("entity") is models.SqlLoggedModelMetric
+            for d in state.statement.column_descriptions
+        )
+        if injected or not is_dedup_query:
+            return None
+        injected = True
+        result = state.invoke_statement().freeze()
+        store._log_model_metrics(run_id, concurrent, experiment_id=exp_id)
+        return result()
+
+    sqlalchemy.event.listen(
+        sqlalchemy.orm.Session, "do_orm_execute", commit_concurrently_after_dedup_query
+    )
+    try:
+        store._log_model_metrics(run_id, [existing, *concurrent], experiment_id=exp_id)
+    finally:
+        sqlalchemy.event.remove(
+            sqlalchemy.orm.Session, "do_orm_execute", commit_concurrently_after_dedup_query
+        )
+
+    assert injected
+    metrics = store.get_logged_model(model_id).metrics
+    assert sorted((m.key, m.value) for m in metrics) == [
+        ("loss", 0.5),
+        ("val_acc", 0.9),
+        ("val_loss", 0.4),
+    ]
+
+
+def test_log_batch_logged_model_metric_conflict_fails_without_retry(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    run_id = store.create_run(
+        experiment_id=exp_id, user_id="user", start_time=0, tags=[], run_name="run"
+    ).info.run_id
+    model_id = store.create_logged_model(experiment_id=exp_id, name="model").model_id
+    store.log_batch(
+        run_id, metrics=[Metric("loss", 0.5, 100, 0, model_id=model_id)], params=[], tags=[]
+    )
+
+    statements = []
+
+    def capture_statement(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement.lower())
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture_statement)
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with pytest.raises(
+                MlflowException, match="UNIQUE constraint failed|duplicate key|Duplicate entry"
+            ):
+                store.log_batch(
+                    run_id,
+                    metrics=[Metric("loss", 0.7, 100, 0, model_id=model_id)],
+                    params=[],
+                    tags=[],
+                )
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture_statement)
+
+    # The dedup lookup matches no stored row, so the insert is not retried.
+    inserts = [s for s in statements if s.lstrip().startswith("insert into logged_model_metrics")]
+    assert len(inserts) == 1
+    # The lookup selects columns, so no entity enters the identity map and conflicts with the
+    # instance being inserted.
+    assert not [w for w in caught if issubclass(w.category, sqlalchemy.exc.SAWarning)]
 
 
 @pytest.mark.parametrize("value", [None, "abc"])

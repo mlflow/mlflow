@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -32,8 +33,8 @@ from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -528,7 +529,8 @@ def test_delete_gateway_model_definition_in_use_raises(store: SqlAlchemyStore):
 
     with pytest.raises(MlflowException, match="currently in use") as exc:
         store.delete_gateway_model_definition(model_def.model_definition_id)
-    assert exc.value.error_code == ErrorCode.Name(INVALID_STATE)
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_CONFLICT)
+    assert exc.value.get_http_status_code() == 409
 
 
 # =============================================================================
@@ -621,6 +623,200 @@ def test_create_gateway_endpoint_usage_tracking_defaults_to_true(store: SqlAlche
     assert endpoint.usage_tracking is True
     # An experiment should be auto-created since usage_tracking defaults to True
     assert endpoint.experiment_id is not None
+
+
+def test_create_gateway_endpoint_exclude_content(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(secret_name="excl-key", secret_value={"api_key": "value"})
+    model_def = store.create_gateway_model_definition(
+        name="excl-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+    )
+
+    assert endpoint.exclude_content is True
+    fetched = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert fetched.exclude_content is True
+
+
+def test_create_gateway_endpoint_exclude_content_defaults_to_false(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(
+        secret_name="excl-default-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-default-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4",
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-default-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+
+    assert endpoint.exclude_content is False
+
+
+def test_update_gateway_endpoint_exclude_content(store: SqlAlchemyStore):
+    secret = store.create_gateway_secret(
+        secret_name="excl-upd-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-upd-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-upd-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+    assert endpoint.exclude_content is False
+
+    updated = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=True)
+    assert updated.exclude_content is True
+    assert updated.usage_tracking is True
+
+    # Omitting exclude_content leaves the stored value unchanged
+    renamed = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, name="excl-upd-endpoint-2"
+    )
+    assert renamed.exclude_content is True
+
+    reverted = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, exclude_content=False
+    )
+    assert reverted.exclude_content is False
+
+
+def test_create_gateway_endpoint_exclude_content_requires_usage_tracking(
+    store: SqlAlchemyStore,
+):
+    secret = store.create_gateway_secret(
+        secret_name="excl-no-track-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-no-track-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4",
+    )
+
+    with pytest.raises(MlflowException, match="exclude_content can only be enabled") as exc:
+        store.create_gateway_endpoint(
+            name="excl-no-track-endpoint",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=model_def.model_definition_id,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                    weight=1.0,
+                ),
+            ],
+            usage_tracking=False,
+            exclude_content=True,
+        )
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert all(e.name != "excl-no-track-endpoint" for e in store.list_gateway_endpoints())
+
+
+def test_update_gateway_endpoint_disabling_usage_tracking_clears_exclude_content(
+    store: SqlAlchemyStore,
+):
+    secret = store.create_gateway_secret(
+        secret_name="excl-clear-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-clear-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-clear-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+    )
+    assert endpoint.exclude_content is True
+
+    disabled = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, usage_tracking=False)
+    assert disabled.usage_tracking is False
+    assert disabled.exclude_content is False
+
+    # Re-enabling tracing must not resurrect redaction the caller never asked for
+    re_enabled = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, usage_tracking=True
+    )
+    assert re_enabled.usage_tracking is True
+    assert re_enabled.exclude_content is False
+
+
+def test_update_gateway_endpoint_exclude_content_requires_usage_tracking(
+    store: SqlAlchemyStore,
+):
+    secret = store.create_gateway_secret(
+        secret_name="excl-both-key", secret_value={"api_key": "value"}
+    )
+    model_def = store.create_gateway_model_definition(
+        name="excl-both-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+
+    endpoint = store.create_gateway_endpoint(
+        name="excl-both-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+
+    # Rejected whether tracking is disabled in the same request or was already off, and
+    # the rejected request leaves the endpoint unchanged.
+    with pytest.raises(MlflowException, match="exclude_content can only be enabled"):
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id, usage_tracking=False, exclude_content=True
+        )
+    unchanged = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert unchanged.usage_tracking is True
+    assert unchanged.exclude_content is False
+
+    store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, usage_tracking=False)
+    with pytest.raises(MlflowException, match="exclude_content can only be enabled"):
+        store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=True)
+
+    # Explicitly keeping content is always allowed
+    updated = store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, exclude_content=False)
+    assert updated.usage_tracking is False
+    assert updated.exclude_content is False
 
 
 def test_create_gateway_endpoint_empty_models_raises(store: SqlAlchemyStore):
@@ -1501,6 +1697,52 @@ def test_get_gateway_endpoint_config(store: SqlAlchemyStore):
     assert model_config.secret_value == {"api_key": "sk-endpoint-secret-789"}
 
 
+def _create_cached_endpoint(store: SqlAlchemyStore, name: str):
+    secret = store.create_gateway_secret(
+        secret_name=f"{name}-key", secret_value={"api_key": "sk-test"}, provider="openai"
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"{name}-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4o"
+    )
+    return store.create_gateway_endpoint(
+        name=name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+        usage_tracking=True,
+    )
+
+
+@pytest.mark.parametrize("setting", ["exclude_content", "usage_tracking"])
+def test_endpoint_config_reflects_tracing_changes_after_cache_expiry(
+    store: SqlAlchemyStore, tmp_path: Path, setting: str
+):
+    gateway_store = type(store)(store.db_uri, (tmp_path / "gateway-artifacts").as_uri())
+    endpoint = _create_cached_endpoint(store, "cross-worker-endpoint")
+    cached_at = time.time()
+    with mock.patch("mlflow.store.tracking._secret_cache.time.time", return_value=cached_at):
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        assert (config.usage_tracking, config.exclude_content) == (True, False)
+
+        store.update_gateway_endpoint(
+            endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
+        )
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        assert (config.usage_tracking, config.exclude_content) == (True, False)
+
+    with mock.patch(
+        "mlflow.store.tracking._secret_cache.time.time",
+        return_value=cached_at + gateway_store.secret_cache._ttl + 1,
+    ):
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+        expected_settings = (True, True) if setting == "exclude_content" else (False, False)
+        assert (config.usage_tracking, config.exclude_content) == expected_settings
+
+
 def test_get_gateway_endpoint_config_with_auth_config(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="ep-auth-key",
@@ -1827,16 +2069,20 @@ def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
     )
 
     # First call populates the cache
-    config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+    with mock.patch.object(
+        store, "ManagedSessionMaker", wraps=store.ManagedSessionMaker
+    ) as mock_session:
+        config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+        mock_session.assert_called_once_with()
     assert config1.endpoint_name == endpoint.name
 
-    # Second call should hit the cache and not open a new DB session
-    original_session_maker = store.ManagedSessionMaker
-    with mock.patch.object(
-        store, "ManagedSessionMaker", wraps=original_session_maker
-    ) as mock_session:
+    with (
+        mock.patch.object(store, "ManagedSessionMaker") as mock_session,
+        mock.patch("mlflow.store.tracking.gateway.config_resolver._decrypt_secret") as mock_decrypt,
+    ):
         config2 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
         mock_session.assert_not_called()
+        mock_decrypt.assert_not_called()
 
     assert config2.endpoint_name == config1.endpoint_name
     assert config2.models[0].secret_value == config1.models[0].secret_value

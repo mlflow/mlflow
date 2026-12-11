@@ -1,7 +1,6 @@
 # TODO: Move this in mlflow/gateway/utils/uc_functions.py
 
 import json
-import re
 from dataclasses import dataclass
 from io import StringIO
 from typing import TYPE_CHECKING, Any, Literal
@@ -297,28 +296,29 @@ class ParseResult:
     tool_messages: list[dict[str, Any]]
 
 
-_UC_REGEX = re.compile(
-    r"""
-<uc_function_call>
-(?P<uc_function_call>.*?)
-</uc_function_call>
-
-<uc_function_result>
-(?P<uc_function_result>.*?)
-</uc_function_result>
-""",
-    re.DOTALL,
-)
+_UC_CALL_START = "\n<uc_function_call>\n"
+_UC_CALL_END_RESULT_START = "\n</uc_function_call>\n\n<uc_function_result>\n"
+_UC_RESULT_END = "\n</uc_function_result>\n"
 
 
 def parse_uc_functions(content) -> ParseResult | None:
     tool_calls = []
     tool_messages = []
-    for m in _UC_REGEX.finditer(content):
-        c = m.group("uc_function_call")
-        g = m.group("uc_function_result")
-        tool_calls.append(json.loads(c))
-        tool_messages.append(json.loads(g))
+    position = 0
+    while (start := content.find(_UC_CALL_START, position)) != -1:
+        call_start = start + len(_UC_CALL_START)
+        call_end = content.find(_UC_CALL_END_RESULT_START, call_start)
+        if call_end == -1:
+            break
+        result_start = call_end + len(_UC_CALL_END_RESULT_START)
+        result_end = content.find(_UC_RESULT_END, result_start)
+        if result_end == -1:
+            break
+        # Advance past each pair, and stop on a missing delimiter rather than rescanning
+        # the remaining content for every opening marker.
+        tool_calls.append(json.loads(content[call_start:call_end]))
+        tool_messages.append(json.loads(content[result_start:result_end]))
+        position = result_end + len(_UC_RESULT_END)
 
     return ParseResult(tool_calls, tool_messages) if tool_calls else None
 

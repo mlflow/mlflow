@@ -11,11 +11,9 @@ class TraceMetadataKey:
     SIZE_STATS = "mlflow.trace.sizeStats"
     # Aggregated token usage information in a single trace, stored as a dumped JSON string.
     TOKEN_USAGE = "mlflow.trace.tokenUsage"
-    # Set by start_trace() when it writes the authoritative (DFS-dedup) TOKEN_USAGE / COST
-    # so that concurrent log_spans() calls do not accumulate on top of them.
-    # Set by start_trace() after writing authoritative trace-level values (TOKEN_USAGE,
-    # COST, session ID, request_time, execution_duration) so that concurrent log_spans()
-    # calls do not overwrite them.
+    # Set by start_trace() after writing authoritative trace-level values (session ID,
+    # request_time, execution_duration) so that concurrent log_spans() calls do not overwrite
+    # them. log_spans() still recomputes TOKEN_USAGE and COST from the stored spans.
     TRACE_INFO_FINALIZED = "mlflow.trace.infoFinalized"
     # Aggregated cost information in a single trace, stored as a dumped JSON string (USD).
     COST = "mlflow.trace.cost"
@@ -32,6 +30,9 @@ class TraceMetadataKey:
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
     GATEWAY_REQUEST_TYPE = "mlflow.gateway.requestType"
     GATEWAY_CALLER = "mlflow.gateway.caller"
+    # "true" on traces of endpoints with `exclude_content` enabled: request/response content
+    # was removed from every span before export.
+    GATEWAY_EXCLUDE_CONTENT = "mlflow.gateway.excludeContent"
     # Store the user ID/name from authentication
     AUTH_USER_ID = "mlflow.auth.userId"
     AUTH_USERNAME = "mlflow.auth.username"
@@ -129,6 +130,8 @@ class SpanAttributeKey:
     # This attribute stores the model name extracted from span inputs/attributes.
     MODEL = "mlflow.llm.model"
     MODEL_PROVIDER = "mlflow.llm.provider"
+    # Endpoint location used for model pricing, not the application's deployment region.
+    MODEL_REGION = "mlflow.llm.region"
     # This attribute indicates which flavor/format generated the LLM span. This is
     # used by downstream (e.g., UI) to determine the message format for parsing.
     MESSAGE_FORMAT = "mlflow.message.format"
@@ -269,6 +272,9 @@ class TraceMetricDimensionKey:
 
     TRACE_NAME = "trace_name"
     TRACE_STATUS = "trace_status"
+    # Who made an AI Gateway request, from the trace's ``mlflow.gateway.caller`` metadata.
+    # Traces without it (non-gateway traces) are left out of the results.
+    GATEWAY_CALLER = "gateway_caller"
 
 
 class SpanMetricKey:
@@ -297,6 +303,8 @@ class SpanMetricDimensionKey:
     SPAN_STATUS = "span_status"
     SPAN_MODEL_NAME = "span_model_name"
     SPAN_MODEL_PROVIDER = "span_model_provider"
+    # The caller of the AI Gateway request the span belongs to (a trace-level value).
+    GATEWAY_CALLER = TraceMetricDimensionKey.GATEWAY_CALLER
 
 
 class AssessmentMetricKey:
