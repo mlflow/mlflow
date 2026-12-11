@@ -5,14 +5,6 @@ from mlflow.entities.mcp_server import MCPServer, MCPStatus, MCPTool
 from mlflow.tracking.client import MlflowClient
 
 DEMO_MCP_SERVER_NAME = "org.mlflow.demo/support-knowledge-base"
-_RETIRED_SERVER_DESCRIPTIONS = {
-    "org.mlflow.demo/order-tracking": (
-        "Demo MCP server for looking up order fulfillment and shipment status."
-    ),
-    "org.mlflow.demo/legacy-order-lookup": (
-        "Deprecated order lookup example. The order tracking server replaces it."
-    ),
-}
 
 _SEARCH_ARTICLES = MCPTool(
     name="search_support_articles",
@@ -49,6 +41,7 @@ class _DemoServer:
     name: str
     description: str
     versions: tuple[_DemoVersion, ...]
+    preview_description: str | None = None
 
 
 _SERVERS = (
@@ -81,11 +74,12 @@ _SERVERS = (
     ),
     _DemoServer(
         name="org.mlflow.demo/appointment-booking",
-        description="Draft MCP server for booking customer support appointments.",
+        description="Demo MCP server for booking customer support appointments.",
+        preview_description="Draft MCP server for booking customer support appointments.",
         versions=(
             _DemoVersion(
                 "0.1.0",
-                MCPStatus.DRAFT,
+                MCPStatus.ACTIVE,
                 (
                     MCPTool(
                         name="book_appointment",
@@ -106,7 +100,7 @@ _SERVERS = (
 
 class MCPServersDemoGenerator(BaseDemoGenerator):
     name = DemoFeature.MCP_SERVERS
-    version = 4
+    version = 1
 
     def generate(self) -> DemoResult:
         client = MlflowClient()
@@ -140,12 +134,16 @@ class MCPServersDemoGenerator(BaseDemoGenerator):
             client.update_mcp_server_version(demo.name, version.number, status=version.status)
         if version.alias:
             client.set_mcp_server_alias(demo.name, version.alias, version.number)
+        if version.status == MCPStatus.ACTIVE:
+            client.create_mcp_access_endpoint(
+                server_name=demo.name,
+                url=f"https://mcp.example.com/{demo.name.split('/')[-1]}",
+                server_version=version.number,
+            )
 
     @staticmethod
     def _get_servers(client: MlflowClient) -> dict[str, MCPServer]:
-        demo_names = [demo.name for demo in _SERVERS]
-        demo_names.extend(_RETIRED_SERVER_DESCRIPTIONS)
-        names = ", ".join(f"'{name}'" for name in demo_names)
+        names = ", ".join(f"'{demo.name}'" for demo in _SERVERS)
         return {
             server.name: server
             for server in client.search_mcp_servers(filter_string=f"name IN ({names})")
@@ -156,11 +154,12 @@ class MCPServersDemoGenerator(BaseDemoGenerator):
 
     def delete_demo(self) -> None:
         client = MlflowClient()
-        descriptions = _RETIRED_SERVER_DESCRIPTIONS | {
-            demo.name: demo.description for demo in _SERVERS
-        }
+        demos = {demo.name: demo for demo in _SERVERS}
         for server in self._get_servers(client).values():
-            if server.description != descriptions[server.name]:
+            demo = demos[server.name]
+            if server.description != demo.description and (
+                demo.preview_description is None or server.description != demo.preview_description
+            ):
                 continue
             for version in client.search_mcp_server_versions(server.name):
                 if version.status == MCPStatus.ACTIVE:

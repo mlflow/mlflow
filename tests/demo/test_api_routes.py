@@ -61,9 +61,20 @@ def test_generate_demo_route_creates_data(tracking_server):
     assert stable_skill.digest != draft_skill.digest
 
     servers = client.search_mcp_servers()
-    assert len(servers) == 2
-    assert {server.status for server in servers} == {MCPStatus.ACTIVE, MCPStatus.DRAFT}
-    assert all(not server.access_endpoints for server in servers)
+    expected = {
+        DEMO_MCP_SERVER_NAME: ("1.1.0", "https://mcp.example.com/support-knowledge-base"),
+        "org.mlflow.demo/appointment-booking": (
+            "0.1.0",
+            "https://mcp.example.com/appointment-booking",
+        ),
+    }
+    assert {server.name for server in servers} == expected.keys()
+    for server in servers:
+        expected_version, expected_url = expected[server.name]
+        assert server.status == MCPStatus.ACTIVE
+        (endpoint,) = server.access_endpoints
+        assert endpoint.url == expected_url
+        assert endpoint.resolved_version.version == server.latest_version == expected_version
     server = client.get_mcp_server(DEMO_MCP_SERVER_NAME)
     assert server.latest_version == "1.1.0"
     latest = client.get_mcp_server_version_by_alias(server.name, "latest")
@@ -145,6 +156,7 @@ def test_delete_demo_route_removes_data(tracking_server):
     client = mlflow.MlflowClient(tracking_server)
     assert not client.search_skills()
     assert not client.search_mcp_servers()
+    assert not client.search_mcp_access_endpoints()
 
 
 def test_delete_demo_route_when_no_data(tracking_server):
@@ -154,6 +166,30 @@ def test_delete_demo_route_when_no_data(tracking_server):
     data = response.json()
     assert data["status"] == "deleted"
     assert data["features_deleted"] == []
+
+
+def test_generate_mcp_demo_replaces_preview_appointment_server(tracking_server):
+    client = mlflow.MlflowClient(tracking_server)
+    name = "org.mlflow.demo/appointment-booking"
+    client.create_mcp_server(
+        name, description="Draft MCP server for booking customer support appointments."
+    )
+    client.create_mcp_server_version(
+        server_json={"name": name, "version": "0.1.0"}, status=MCPStatus.DRAFT, tools=[]
+    )
+    experiment_id = client.create_experiment("MLflow Demo")
+    client.set_experiment_tag(experiment_id, "mlflow.demo.version.mcp_servers", "4")
+
+    response = requests.post(
+        f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate", json={"features": ["mcp_servers"]}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["features_generated"] == ["mcp_servers"]
+    server = client.get_mcp_server(name)
+    assert server.status == MCPStatus.ACTIVE
+    (endpoint,) = server.access_endpoints
+    assert endpoint.resolved_version.version == "0.1.0"
 
 
 @pytest.mark.parametrize("features", [None, ["skills", "mcp_servers"]])

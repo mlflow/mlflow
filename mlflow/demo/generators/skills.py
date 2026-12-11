@@ -10,11 +10,6 @@ DEMO_SKILL_ORGANIZATION = "mlflow-demo"
 DEMO_SKILL_NAME = "claude-code-tracing-status"
 _CLAUDE_CODE_REF = "6abe3cd42c08cc5ba8d87319cfdd210c53296dc9"
 _CLAUDE_CODE_SKILLS = "libs/typescript/integrations/claude-code/skills"
-_RETIRED_SKILL_DESCRIPTIONS = {
-    (DEMO_SKILL_ORGANIZATION, "analyze-ci"): (
-        "Summarize failures in GitHub Actions jobs and identify the relevant logs."
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -87,7 +82,7 @@ _SKILLS = (
 
 class SkillsDemoGenerator(BaseDemoGenerator):
     name = DemoFeature.SKILLS
-    version = 3
+    version = 1
 
     def generate(self) -> DemoResult:
         client = MlflowClient()
@@ -128,7 +123,6 @@ class SkillsDemoGenerator(BaseDemoGenerator):
     @staticmethod
     def _get_skills(client: MlflowClient) -> dict[tuple[str, str], Skill]:
         identities = [demo.identity for demo in _SKILLS]
-        identities.extend(f"@{org}/{name}" for org, name in _RETIRED_SKILL_DESCRIPTIONS)
         return {
             (skill.organization, skill.name): skill
             for skill in client.search_skills(include_skill_identities=identities)
@@ -139,9 +133,7 @@ class SkillsDemoGenerator(BaseDemoGenerator):
 
     def delete_demo(self) -> None:
         client = MlflowClient()
-        descriptions = _RETIRED_SKILL_DESCRIPTIONS | {
-            (demo.organization, demo.name): demo.description for demo in _SKILLS
-        }
+        descriptions = {(demo.organization, demo.name): demo.description for demo in _SKILLS}
         for (organization, name), skill in self._get_skills(client).items():
             if skill.description == descriptions[organization, name]:
                 client.delete_skill(name=name, organization=organization)
