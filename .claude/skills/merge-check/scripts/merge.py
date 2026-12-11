@@ -106,13 +106,8 @@ def revision_link(number: int, head: str) -> str:
     return f"[PR #{number}]({url}) at [`{head[:12]}`]({url}/commits/{head})"
 
 
-def gh(*args: str, stdin: bytes | None = None, write: bool = False) -> bytes:
-    env = os.environ.copy()
-    merge_token = env.pop("MERGE_TOKEN", "")
-    if write:
-        if not merge_token:
-            raise RuntimeError("Missing merge token for GitHub write")
-        env["GH_TOKEN"] = merge_token
+def gh(*args: str, stdin: bytes | None = None, token: str | None = None) -> bytes:
+    env = {**os.environ, "GH_TOKEN": token} if token is not None else None
     return subprocess.check_output(["gh", *args], input=stdin, env=env)
 
 
@@ -356,7 +351,11 @@ def load_verdicts() -> list[tuple[Candidate, Verdict | None]]:
         results.append((pr, verdict(path.read_bytes()) if path.is_file() else None))
     for record in cached:
         pr = record["candidate"]
-        raw = gh("api", f"repos/{REPO}/actions/artifacts/{record['artifact_id']}/zip")
+        raw = gh(
+            "api",
+            f"repos/{REPO}/actions/artifacts/{record['artifact_id']}/zip",
+            token=os.environ["ARTIFACT_TOKEN"],
+        )
         with ZipFile(BytesIO(raw)) as archive:
             results.append((pr, verdict(archive.read(f"{pr['name']}.json"))))
     return results
@@ -398,7 +397,6 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
         f"head={entry['head']}",
         "-f",
         f"query={ENQUEUE_MUTATION}",
-        write=True,
     )
     if not json.loads(response)["data"]["enqueuePullRequest"]["mergeQueueEntry"]:
         return "GitHub did not confirm a merge queue entry."
@@ -412,7 +410,6 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
             "--body-file",
             "-",
             stdin=comment.encode(),
-            write=True,
         )
     except subprocess.CalledProcessError as e:
         raise RationaleCommentError from e

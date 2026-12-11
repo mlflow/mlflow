@@ -308,6 +308,7 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
     zipped = BytesIO()
     with ZipFile(zipped, "w") as archive:
         archive.writestr(f"{retry['name']}.json", raw)
+    monkeypatch.setenv("ARTIFACT_TOKEN", "read-only")
     gh = Mock(return_value=zipped.getvalue())
     monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setenv("CANDIDATES", json.dumps(entries))
@@ -328,7 +329,9 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
     assert submit.call_args_list == ([call(entries[0], "OK")] if fresh_merge else []) + (
         [call(retry, "Cached rationale")] if cached_merge else []
     )
-    gh.assert_called_once_with("api", "repos/mlflow/mlflow/actions/artifacts/42/zip")
+    gh.assert_called_once_with(
+        "api", "repos/mlflow/mlflow/actions/artifacts/42/zip", token="read-only"
+    )
     summary = (tmp_path / "summary").read_text()
     assert "Auto-merge is disabled" in summary
     assert "merge: false" in summary
@@ -418,7 +421,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         )
         if live:
             expected += [
-                call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY, write=True),
+                call("api", "graphql", "-f", "id=PR_123", "-f", "head=head", "-f", ANY),
                 call(
                     "pr",
                     "comment",
@@ -428,7 +431,6 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
                     "--body-file",
                     "-",
                     stdin=ANY,
-                    write=True,
                 ),
             ]
             mutation = gh.call_args_list[-2].args[-1]
@@ -548,24 +550,17 @@ def test_auto_merge_continues_after_github_failure(
     assert "Added to queue" in (tmp_path / "summary").read_text()
 
 
-@pytest.mark.parametrize("write", [False, True])
-def test_gh_uses_app_token_only_for_writes(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, write: bool
+@pytest.mark.parametrize("default_token", ["app-token", "workflow-token"])
+def test_gh_token_override_for_artifacts(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, default_token: str
 ) -> None:
-    monkeypatch.setenv("GH_TOKEN", "read-only")
-    monkeypatch.setenv("MERGE_TOKEN", "app-token")
+    monkeypatch.setenv("GH_TOKEN", default_token)
     run = Mock(return_value=b"ok")
     monkeypatch.setattr(subprocess, "check_output", run)
-    assert cli.gh("api", "graphql", write=write) == b"ok"
-    env = run.call_args.kwargs["env"]
-    assert env["GH_TOKEN"] == ("app-token" if write else "read-only")
-    assert "MERGE_TOKEN" not in env
 
+    cli.gh("api", "artifact", token="workflow-token")
+    assert run.call_args.kwargs["env"]["GH_TOKEN"] == "workflow-token"
 
-def test_gh_requires_app_token_for_writes(cli: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("MERGE_TOKEN", raising=False)
-    run = Mock()
-    monkeypatch.setattr(subprocess, "check_output", run)
-    with pytest.raises(RuntimeError, match="Missing merge token"):
-        cli.gh("api", "graphql", write=True)
-    run.assert_not_called()
+    cli.gh("api", "graphql")
+    assert run.call_args.kwargs["env"] is None
+    assert cli.os.environ["GH_TOKEN"] == default_token

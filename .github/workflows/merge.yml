@@ -237,12 +237,13 @@ jobs:
           owner: mlflow
           repositories: mlflow
           permission-contents: write
+          permission-issues: read
           permission-merge-queues: write
           permission-pull-requests: write
       - name: Summarize verdicts and queue eligible revisions
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MERGE_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          ARTIFACT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATES: ${{ needs.collect.outputs.candidates }}
           CACHED_VERDICTS: ${{ needs.collect.outputs.cached_verdicts }}
         run: |
