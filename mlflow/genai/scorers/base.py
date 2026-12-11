@@ -353,6 +353,22 @@ def _record_scorer_call_with_context(func):
     return wrapper
 
 
+def _hint_databricks_monitoring_started() -> None:
+    """Tell a coding agent how to verify Databricks monitoring once a scorer starts sampling."""
+    from mlflow.agent.hint import maybe_warn_agent
+
+    maybe_warn_agent(
+        "databricks-monitoring-started",
+        "Databricks monitoring scores new traces asynchronously: STARTED means the scorer is "
+        "scheduled, not that anything has been scored, and first scores take about 15-20 "
+        "minutes. The monitor's scores carry `mlflow.assessment.scorerName` metadata without "
+        "`mlflow.assessment.sourceRunId`. If none appear after about 30 minutes, stop polling "
+        "and tell the user what you checked; don't replace monitoring with local scoring "
+        "without asking the user. The checks for when nothing scores are in "
+        "mlflow-evaluation/references/databricks-online-monitoring.md.",
+    )
+
+
 def _in_job_executor() -> bool:
     """True while running inside a job-executor subprocess permitted to reconstruct scorer code."""
     return _MLFLOW_IN_JOB_EXECUTOR.get()
@@ -1344,13 +1360,15 @@ class Scorer(BaseModel):
         store = _get_scorer_store()
 
         if isinstance(store, DatabricksStore):
-            return store.update_registered_scorer(
+            started = store.update_registered_scorer(
                 name=scorer_name,
                 scorer=self,
                 sample_rate=sample_rate,
                 filter_string=sampling_config.filter_string,
                 experiment_id=experiment_id,
             )
+            _hint_databricks_monitoring_started()
+            return started
 
         # For MLflow backend, use provided experiment_id or fall back to scorer's experiment_id
         exp_id = experiment_id or self._experiment_id
@@ -1432,13 +1450,16 @@ class Scorer(BaseModel):
         store = _get_scorer_store()
 
         if isinstance(store, DatabricksStore):
-            return store.update_registered_scorer(
+            updated = store.update_registered_scorer(
                 name=scorer_name,
                 scorer=self,
                 sample_rate=sample_rate,
                 filter_string=sampling_config.filter_string,
                 experiment_id=experiment_id,
             )
+            if (sample_rate or 0) > 0:
+                _hint_databricks_monitoring_started()
+            return updated
 
         # For MLflow backend, use provided experiment_id or fall back to scorer's experiment_id
         exp_id = experiment_id or self._experiment_id
