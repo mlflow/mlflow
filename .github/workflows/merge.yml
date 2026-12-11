@@ -243,6 +243,7 @@ jobs:
           owner: mlflow
           repositories: mlflow
           permission-contents: write
+          permission-merge-queues: write
           permission-pull-requests: write
           permission-issues: read
       - name: Add approved revisions to the merge queue
