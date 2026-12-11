@@ -56,7 +56,7 @@ async function getCloseReason({ github, context }) {
   if (assignedIssues.length === 0) {
     return [
       "This PR was automatically closed because none of your assigned open issues in this repository have both the `ready` and `enhancement` labels.",
-      "Once a qualifying issue is assigned to you, mention it in the PR description and reopen this PR.",
+      "Once a qualifying issue is assigned to you, mention it in the PR description and ask a maintainer to reopen this PR.",
     ].join(" ");
   }
 
@@ -70,7 +70,7 @@ async function getCloseReason({ github, context }) {
 
   return [
     "This PR was automatically closed because its description does not mention an open issue assigned to you with both the `ready` and `enhancement` labels.",
-    `Mention the issue this PR addresses in the description (for example, \`Relates to #${assignedIssues[0].number}\`), then reopen this PR.`,
+    `Mention the issue this PR addresses in the description (for example, \`Relates to #${assignedIssues[0].number}\`), then ask a maintainer to reopen this PR.`,
   ].join(" ");
 }
 
