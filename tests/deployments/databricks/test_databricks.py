@@ -629,18 +629,23 @@ def mock_workspace_client():
 
 
 @pytest.fixture
-def route_optimized_endpoint(mock_workspace_client):
-    query_info = mock_workspace_client.serving_endpoints.get.return_value.data_plane_info.query_info
-    query_info.endpoint_url = (
-        "https://abc123.serving.cloud.databricks.com/456/serving-endpoints/test/invocations"
-    )
-    query_info.authorization_details = "auth-details"
+def mock_token_source():
     with mock.patch(
         "mlflow.deployments.databricks._get_data_plane_token_source"
     ) as mock_get_token_source:
         token_source = mock_get_token_source.return_value
         token_source.token.return_value.access_token = "data-plane-token"
         yield token_source
+
+
+@pytest.fixture
+def route_optimized_endpoint(mock_workspace_client, mock_token_source):
+    query_info = mock_workspace_client.serving_endpoints.get.return_value.data_plane_info.query_info
+    query_info.endpoint_url = (
+        "https://abc123.serving.cloud.databricks.com/456/serving-endpoints/test/invocations"
+    )
+    query_info.authorization_details = "auth-details"
+    return mock_token_source
 
 
 def test_predict_route_optimized_endpoint(mock_workspace_client, route_optimized_endpoint):
@@ -755,3 +760,62 @@ def test_predict_looks_up_route_optimized_endpoint_again_after_not_found(
 
     assert mock_http.call_count == 4
     assert mock_workspace_client.serving_endpoints.get.call_count == 2
+
+
+def test_predict_with_route_optimized(mock_workspace_client, route_optimized_endpoint):
+    client = get_deploy_client("databricks")
+    with mock.patch(
+        "mlflow.deployments.databricks.http_request",
+        side_effect=[_response(200, {"foo": "bar"}), _response(200, {"foo": "baz"})],
+    ) as mock_http:
+        assert client.predict(endpoint="test", inputs={}, route_optimized=True) == {"foo": "bar"}
+        assert client.predict(endpoint="test", inputs={}, route_optimized=True) == {"foo": "baz"}
+
+    # The workspace URL is never queried and the endpoint is looked up only once
+    mock_workspace_client.serving_endpoints.get.assert_called_once_with("test")
+    assert mock_http.call_count == 2
+    for call in mock_http.call_args_list:
+        assert call.kwargs["host_creds"].host == "https://abc123.serving.cloud.databricks.com"
+        assert call.kwargs["endpoint"] == "/456/serving-endpoints/test/invocations"
+
+
+def test_predict_stream_with_route_optimized(route_optimized_endpoint):
+    client = get_deploy_client("databricks")
+    stream_resp = mock.Mock()
+    stream_resp.status_code = 200
+    stream_resp.iter_lines.return_value = iter(['data: {"foo": "bar"}', "data: [DONE]"])
+    with mock.patch(
+        "mlflow.deployments.databricks.http_request", return_value=stream_resp
+    ) as mock_http:
+        chunks = list(client.predict_stream(endpoint="test", inputs={}, route_optimized=True))
+
+    assert chunks == [{"foo": "bar"}]
+    mock_http.assert_called_once()
+    assert (
+        mock_http.call_args.kwargs["host_creds"].host
+        == "https://abc123.serving.cloud.databricks.com"
+    )
+
+
+def test_predict_with_route_optimized_on_regular_endpoint(mock_workspace_client, mock_token_source):
+    mock_workspace_client.serving_endpoints.get.return_value.data_plane_info = None
+    client = get_deploy_client("databricks")
+    with mock.patch("mlflow.deployments.databricks.http_request") as mock_http:
+        with pytest.raises(MlflowException, match="'test' is not route-optimized"):
+            client.predict(endpoint="test", inputs={}, route_optimized=True)
+
+    mock_http.assert_not_called()
+
+
+def test_predict_with_route_optimized_when_endpoint_lookup_fails(
+    mock_workspace_client, mock_token_source
+):
+    mock_workspace_client.serving_endpoints.get.side_effect = Exception("Permission denied")
+    client = get_deploy_client("databricks")
+    with mock.patch("mlflow.deployments.databricks.http_request") as mock_http:
+        with pytest.raises(
+            MlflowException, match="Failed to look up serving endpoint 'test': Permission denied"
+        ):
+            client.predict(endpoint="test", inputs={}, route_optimized=True)
+
+    mock_http.assert_not_called()
