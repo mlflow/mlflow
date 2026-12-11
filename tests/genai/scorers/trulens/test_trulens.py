@@ -122,6 +122,35 @@ def test_trulens_scorer_unparsable_judge_reply(monkeypatch):
     assert result.metadata["mlflow.scorer.framework"] == "trulens"
 
 
+def test_trulens_scorer_parse_error_uses_unparsable_score_feedback():
+    class ParseError(Exception):
+        def __init__(self, text: str):
+            super().__init__(f"Tried to find numeric score in\n{text}")
+            self.text = text
+
+    judge_reply = json.dumps({
+        "criteria": "Coherence of the text",
+        "supporting_evidence": "The judge could not decide on a rating.",
+        "score": "N/A",
+    })
+    provider = Mock()
+    provider.coherence_with_cot_reasons = Mock(side_effect=ParseError(judge_reply))
+    with patch("mlflow.genai.scorers.trulens.create_trulens_provider", return_value=provider):
+        scorer = Coherence(model="openai:/gpt-4")
+
+    result = scorer(outputs="The the report report is.")
+
+    assert result.value is None
+    assert result.error_code == "MlflowException"
+    assert "unparsable judge score: -1.0" in result.error_message
+    assert "The judge could not decide on a rating." in result.rationale
+    assert result.metadata == {
+        "mlflow.scorer.framework": "trulens",
+        "score": -1.0,
+        "threshold": 0.5,
+    }
+
+
 def test_trulens_scorer_custom_threshold(mock_provider):
     with patch("mlflow.genai.scorers.trulens.create_trulens_provider", return_value=mock_provider):
         from mlflow.genai.scorers.trulens import Groundedness

@@ -41,6 +41,31 @@ _logger = logging.getLogger(__name__)
 
 # Threshold for determining pass/fail
 _DEFAULT_THRESHOLD = 0.5
+# TruLens used to report an unparsable judge reply as this score. 2.17 raises
+# ParseError instead, so the scorer keeps the same sentinel.
+_UNPARSABLE_JUDGE_SCORE = -1.0
+
+
+def _unparsable_judge_feedback(
+    *,
+    name: str,
+    score: float,
+    threshold: float,
+    rationale: str | None,
+    source: AssessmentSource,
+) -> Feedback:
+    return Feedback(
+        name=name,
+        value=None,
+        error=MlflowException(f"TruLens metric {name} returned an unparsable judge score: {score}"),
+        rationale=rationale,
+        source=source,
+        metadata={
+            FRAMEWORK_METADATA_KEY: "trulens",
+            "score": score,
+            "threshold": threshold,
+        },
+    )
 
 
 @format_docstring(_MODEL_API_DOC)
@@ -112,20 +137,19 @@ class TruLensScorer(Scorer):
 
             rationale = format_rationale(reasons)
             if score < 0:
-                value = None
-                error = MlflowException(
-                    f"TruLens metric {self.name} returned an unparsable judge score: {score}"
+                return _unparsable_judge_feedback(
+                    name=self.name,
+                    score=score,
+                    threshold=self._threshold,
+                    rationale=rationale,
+                    source=assessment_source,
                 )
-            else:
-                value = CategoricalRating.YES if score >= self._threshold else CategoricalRating.NO
-                error = None
 
             return Feedback(
                 name=self.name,
-                value=value,
-                error=error,
-                rationale=rationale,
+                value=CategoricalRating.YES if score >= self._threshold else CategoricalRating.NO,
                 source=assessment_source,
+                rationale=rationale,
                 metadata={
                     FRAMEWORK_METADATA_KEY: "trulens",
                     "score": score,
@@ -133,6 +157,15 @@ class TruLensScorer(Scorer):
                 },
             )
         except Exception as e:
+            if type(e).__name__ == "ParseError":
+                text = getattr(e, "text", None)
+                return _unparsable_judge_feedback(
+                    name=self.name,
+                    score=_UNPARSABLE_JUDGE_SCORE,
+                    threshold=self._threshold,
+                    rationale=text if isinstance(text, str) and text else None,
+                    source=assessment_source,
+                )
             _logger.error(f"Error evaluating TruLens metric {self.name}: {e}")
             return Feedback(
                 name=self.name,
