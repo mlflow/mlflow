@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -12,6 +13,8 @@ REPO = os.environ["GITHUB_REPOSITORY"]
 MAX_ASSESSMENTS = 32
 MAX_DRY_RUN_ASSESSMENTS = 3
 FIELDS = [
+    "id",
+    "mergeStateStatus",
     "number",
     "state",
     "isDraft",
@@ -31,6 +34,23 @@ COPILOT = "copilot-pull-request-reviewer[bot]"
 REVIEWERS = {COPILOT, "mlflow-review[bot]"}
 
 
+QUEUE_STATUS_QUERY = """query($id: ID!) {
+  node(id: $id) {
+    ... on PullRequest {
+      isInMergeQueue
+      timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes { ... on RemovedFromMergeQueueEvent { beforeCommit { oid } } }
+      }
+    }
+  }
+}"""
+ENQUEUE_MUTATION = """mutation($id: ID!, $head: GitObjectID!) {
+  enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+    mergeQueueEntry { id }
+  }
+}"""
+
+
 class Author(TypedDict):
     login: str
 
@@ -40,6 +60,8 @@ class AutoMergeRequest(TypedDict):
 
 
 class PullRequest(TypedDict):
+    id: str
+    mergeStateStatus: str
     number: int
     state: str
     isDraft: bool
@@ -182,24 +204,39 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
     }
 
 
-def assessed_run(name: str) -> int | None:
+@cache
+def trusted_run(run_id: int) -> bool:
+    run = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}"))
+    if run["path"] != ".github/workflows/merge.yml":
+        return False
+    if run["event"] == "schedule":
+        return True
+    if run["event"] != "workflow_dispatch":
+        return False
+    # A tag and a protected branch can have the same short name in workflow_run.
+    base = os.environ["GITHUB_SHA"]
+    status = gh("api", f"repos/{REPO}/compare/{run['head_sha']}...{base}", "--jq", ".status")
+    return status.strip() in {b"ahead", b"identical"}
+
+
+def assessed_artifact(name: str) -> tuple[int, int] | None:
     artifacts = json.loads(gh("api", f"repos/{REPO}/actions/artifacts?name={name}&per_page=100"))
-    # Any workflow can upload an artifact under this name, including one triggered from a fork.
-    return next(
-        (
-            run["id"]
-            for a in artifacts["artifacts"]
-            if not a["expired"]
-            and (run := a["workflow_run"])
+    for artifact in artifacts["artifacts"]:
+        run = artifact["workflow_run"]
+        if (
+            not artifact["expired"]
+            and run
             and run["head_branch"] == os.environ["GITHUB_REF_NAME"]
             and run["head_repository_id"] == run["repository_id"]
-        ),
-        None,
-    )
+            and trusted_run(run["id"])
+        ):
+            return run["id"], artifact["id"]
+    return None
 
 
 def collect() -> None:
     candidates: list[Candidate] = []
+    cached_approved: list[Candidate] = []
     scheduled = os.environ["GITHUB_EVENT_NAME"] == "schedule"
     numbers = requested_numbers()
     # A dry run that names no PRs only previews a sample.
@@ -211,7 +248,13 @@ def collect() -> None:
         number = entry["number"]
         # Identical inputs yield the same verdict, so a scheduled run assesses each revision once
         # until its artifact expires. A manual run always assesses again.
-        if scheduled and (run := assessed_run(entry["name"])):
+        if scheduled and (artifact := assessed_artifact(entry["name"])):
+            run, artifact_id = artifact
+            if (
+                os.environ.get("AUTO_MERGE") == "true"
+                and verdict(gh("api", f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"))["merge"]
+            ):
+                cached_approved.append(entry)
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
                     f"- {revision_link(number, entry['head'])} was already assessed in "
@@ -223,6 +266,7 @@ def collect() -> None:
         if len(candidates) == limit:
             break
     write_output("candidates", candidates)
+    write_output("cached_approved", cached_approved)
 
 
 def current_candidate() -> PullRequest | None:
@@ -287,13 +331,13 @@ def verdict(raw: str | bytes | bytearray) -> Verdict:
 
 def publish() -> None:
     candidates: list[Candidate] = json.loads(os.environ["CANDIDATES"])
-    approved: list[Candidate] = []
+    approved: list[Candidate] = json.loads(os.environ["CACHED_APPROVED"])
     verdicts = Path(os.environ["RUNNER_TEMP"]) / "verdicts"
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
         print(f"Model: `{os.environ['MODEL']}`, effort: `{os.environ['EFFORT']}`\n", file=summary)
         if os.environ.get("AUTO_MERGE") != "true":
             print("Auto-merge is disabled for this run.\n", file=summary)
-        if not candidates:
+        if not candidates and not approved:
             print("No PRs to assess.", file=summary)
         for pr in candidates:
             print(f"### {revision_link(pr['number'], pr['head'])}\n", file=summary)
@@ -318,18 +362,30 @@ def request_auto_merge(entry: Candidate) -> str:
         return "Skipped because the assessment is stale or the PR is ineligible."
     if pr["autoMergeRequest"] is not None:
         return "Auto-merge is already enabled."
+    if pr["mergeStateStatus"] in {"BLOCKED", "DIRTY", "DRAFT", "UNKNOWN"}:
+        return "Waiting for the PR to be eligible for the merge queue."
+    pr_id = f"id={pr['id']}"
+    queue = json.loads(gh("api", "graphql", "-f", pr_id, "-f", f"query={QUEUE_STATUS_QUERY}"))[
+        "data"
+    ]["node"]
+    if queue["isInMergeQueue"]:
+        return "Already in the merge queue."
+    # A scheduled retry must respect a maintainer's removal or a failed queue check.
+    if os.environ["GITHUB_EVENT_NAME"] == "schedule":
+        match queue["timelineItems"]["nodes"]:
+            case [{"beforeCommit": {"oid": oid}}] if oid == entry["head"]:
+                return "This revision was removed from the merge queue."
     gh(
-        "pr",
-        "merge",
-        number,
-        "--repo",
-        REPO,
-        "--auto",
-        "--squash",
-        "--match-head-commit",
-        entry["head"],
+        "api",
+        "graphql",
+        "-f",
+        pr_id,
+        "-f",
+        f"head={entry['head']}",
+        "-f",
+        f"query={ENQUEUE_MUTATION}",
     )
-    return "Requested auto-merge."
+    return "Added the assessed commit to the merge queue."
 
 
 def enable_auto_merge() -> None:
