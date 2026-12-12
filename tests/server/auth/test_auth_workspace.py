@@ -4363,7 +4363,7 @@ def _graphql_post_resolve(username, field_name, result):
     # The row filter is out of scope here; these tests cover sibling redaction on RETAINED rows.
     middleware._model_version_read_predicate = lambda _username: lambda _mv: True
     with auth_module.app.test_request_context("/graphql", method="POST"):
-        return middleware._post_resolve(field_name, result, username)
+        return middleware._post_resolve(field_name, result, username, {})
 
 
 def _a_run_with_model_links():
