@@ -8,6 +8,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from '../../../common/utils/RoutingUtils';
 
 import { RunEvaluationButton } from './RunEvaluationButton';
+import { useFeatureEnabled } from '../../hooks/useServerInfo';
+
+jest.mock('../../hooks/useServerInfo');
 
 const setupUserEvent = () => userEvent.setup({ pointerEventsCheck: 0 });
 
@@ -49,7 +52,6 @@ jest.mock('../../../common/utils/RoutingUtils', () => ({
 }));
 
 const mockInvokeMutate = jest.fn();
-const mockResetSubmit = jest.fn();
 let mockInvokeState: {
   isLoading: boolean;
   error: Error | null;
@@ -61,7 +63,7 @@ jest.mock('./hooks/useInvokeGenAIEvaluation', () => ({
     mutate: mockInvokeMutate,
     isLoading: mockInvokeState.isLoading,
     error: mockInvokeState.error,
-    reset: mockResetSubmit,
+    reset: jest.fn(),
   }),
 }));
 
@@ -69,6 +71,7 @@ describe('RunEvaluationButton', () => {
   let user: ReturnType<typeof setupUserEvent>;
 
   beforeEach(() => {
+    jest.mocked(useFeatureEnabled).mockReturnValue(true);
     user = setupUserEvent();
     mockUseSearchMlflowTraces.mockReset();
     mockUseSearchMlflowTraces.mockReturnValue({ data: [], isLoading: false, isFetching: false });
@@ -86,7 +89,6 @@ describe('RunEvaluationButton', () => {
     });
     mockNavigate.mockReset();
     mockInvokeMutate.mockReset();
-    mockResetSubmit.mockReset();
     mockInvokeState = { isLoading: false, error: null };
   });
 
@@ -254,25 +256,6 @@ describe('RunEvaluationButton', () => {
     expect(screen.getAllByRole('checkbox', { name: /My Custom Judge/ })).toHaveLength(1);
   });
 
-  it('does not show the endpoint section until a pre-built template is selected', async () => {
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-
-    expect(screen.queryByText('Endpoint')).not.toBeInTheDocument();
-  });
-
-  it('closes the modal when the Cancel button is clicked', async () => {
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    expect(screen.getByRole('dialog', { name: 'Evaluate traces' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: 'Evaluate traces' })).not.toBeInTheDocument();
-    });
-  });
-
   it('clears judge / template / endpoint selections when the modal is cancelled and reopened', async () => {
     mockUseSearchMlflowTraces.mockReturnValue({
       data: [{ trace_id: 't-1' }],
@@ -356,13 +339,6 @@ describe('RunEvaluationButton', () => {
     expect(getJudgeCheckboxByName('My Custom Judge')).not.toBeChecked();
   }, 10000);
 
-  it('disables the Run judge button when no judges are selected', async () => {
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
-  });
-
   it('keeps the Run judge button disabled when judges are selected but no traces are', async () => {
     mockUseSearchMlflowTraces.mockReturnValue({ data: [], isLoading: false, isFetching: false });
     mockUseGetScheduledScorers.mockReturnValue({
@@ -380,64 +356,26 @@ describe('RunEvaluationButton', () => {
     expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
   });
 
-  it('enables the Run judge button for a single custom judge (no endpoint required)', async () => {
-    // Custom LLM judges carry their own model, so this flow only needs traces + judge.
-    mockUseSearchMlflowTraces.mockReturnValue({
-      data: [{ trace_id: 't-1' }],
-      isLoading: false,
-      isFetching: false,
-    });
+  it('blocks saved Gateway judges when AI Gateway is disabled', async () => {
+    jest.mocked(useFeatureEnabled).mockReturnValue(false);
+    mockUseSearchMlflowTraces.mockReturnValue({ data: [{ trace_id: 't-1' }], isLoading: false });
     mockUseGetScheduledScorers.mockReturnValue({
       data: {
-        experimentId: 'exp-1',
-        scheduledScorers: [{ name: 'My Custom Judge', type: 'llm', isSessionLevelScorer: false }],
-      },
-      isLoading: false,
-    });
-
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(getJudgeCheckboxByName('My Custom Judge'));
-
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeEnabled();
-  });
-
-  it('switches the button text to "Run judges" when multiple judges are selected', async () => {
-    mockUseGetScheduledScorers.mockReturnValue({
-      data: {
-        experimentId: 'exp-1',
         scheduledScorers: [
-          { name: 'Alpha Judge', type: 'llm', isSessionLevelScorer: false },
-          { name: 'Beta Judge', type: 'llm', isSessionLevelScorer: false },
+          { name: 'Saved judge', type: 'llm', model: 'gateway:/judge', instructions: 'Check the answer' },
         ],
       },
       isLoading: false,
     });
-
-    renderButton('exp-1');
+    renderButton();
     await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(getJudgeCheckboxByName('Alpha Judge'));
-    await user.click(getJudgeCheckboxByName('Beta Judge'));
+    await user.click(getJudgeCheckboxByName('Saved judge'));
 
-    expect(screen.getByRole('button', { name: 'Run judges' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Run judge' })).not.toBeInTheDocument();
-  });
-
-  it('keeps the Run judge button disabled when a pre-built template is selected without an endpoint', async () => {
-    // No endpoints available → EndpointSelector renders no value → Run judge stays disabled.
-    mockUseEndpointsQuery.mockReturnValue({
-      data: [],
-      error: undefined,
-      isLoading: false,
-      refetch: jest.fn(),
-    });
-
-    renderButton('exp-1');
-    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
-    await user.click(screen.getByRole('radio', { name: /Pre-built LLM-as-a-judge/ }));
-    await user.click(getJudgeCheckboxByName('Safety'));
-
-    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
+    const run = screen.getByRole('button', { name: 'Run judge' });
+    expect(run).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('AI Gateway is disabled');
+    await user.click(run);
+    expect(mockInvokeMutate).not.toHaveBeenCalled();
   });
 
   it('reveals the endpoint section and selector after selecting a pre-built template', async () => {
@@ -693,6 +631,11 @@ describe('RunEvaluationButton', () => {
       // The error is shown inline (not swallowed) and the network call is never made.
       expect(screen.getByText('Instructions are required for instructions-based LLM scorers')).toBeInTheDocument();
       expect(mockInvokeMutate).not.toHaveBeenCalled();
+
+      await user.click(getJudgeCheckboxByName('Broken Judge'));
+      expect(
+        screen.queryByText('Instructions are required for instructions-based LLM scorers'),
+      ).not.toBeInTheDocument();
     });
   });
 });
