@@ -28,11 +28,18 @@ _logger = logging.getLogger(__name__)
 
 VOLUME_ARTIFACTS_PATH_METADATA_KEY = "volume_artifacts_path"
 
-_POLL_INTERVAL_SECONDS = 10
+# How often the staging status is read while Databricks is copying the weights. Registration
+# returns up to this long after the copy finishes.
+_POLL_INTERVAL_SECONDS = 1
+# How long to wait before reading the status again when it doesn't show a copy in progress.
+# That is after a restart, when the status can still show the failed attempt and reading it as
+# a second failure would use up the restarts, and for a missing or unknown state.
+_SLOW_POLL_INTERVAL_SECONDS = 10
 # Staging that fails is started again this many times before registration gives up. Databricks
 # restages only the failed model, so the environment isn't built again.
 _MAX_STAGING_RESTARTS = 2
 
+_STATE_IN_PROGRESS = "IN_PROGRESS"
 _STATE_SUCCEEDED = "SUCCEEDED"
 _STATE_FAILED = "FAILED"
 _STATE_NOT_STAGED = "NOT_STAGED"
@@ -243,7 +250,7 @@ def wait_for_model_artifact_staging(
                 _MAX_STAGING_RESTARTS + 1,
             )
             # The status read right after restarting can still show the failed attempt, so the
-            # restart is judged by the next poll.
+            # restart is judged by the next poll, after it has had time to start.
             start_model_serving_staging(name, version, host_creds)
             # Restarting takes time, so the wait before that poll mustn't outlast the deadline.
             remaining = max(deadline - time.monotonic(), 0)
@@ -254,5 +261,7 @@ def wait_for_model_artifact_staging(
                 f"{timeout} seconds. Register the model again, or raise "
                 f"{MLFLOW_DATABRICKS_VOLUME_WEIGHTS_STAGING_TIMEOUT.name} for larger models."
             )
-        time.sleep(min(_POLL_INTERVAL_SECONDS, remaining))
+        in_progress = state == _STATE_IN_PROGRESS
+        wait = _POLL_INTERVAL_SECONDS if in_progress else _SLOW_POLL_INTERVAL_SECONDS
+        time.sleep(min(wait, remaining))
         status = get_databricks_model_serving_staging_status(name, version, host_creds=host_creds)
