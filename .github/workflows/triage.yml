@@ -1069,16 +1069,17 @@ jobs:
             }')
           # Give span ingestion up to a minute, including time spent on search requests.
           deadline=$((SECONDS + 60))
+          poll_interval=5
           ids='[]'
           while (( (remaining = deadline - SECONDS) > 0 )); do
             ids=$(curl -sS --fail-with-body --max-time "$((remaining < 30 ? remaining : 30))" \
               --oauth2-bearer "$TOKEN" \
               -H "Content-Type: application/json" --data-binary "$search" \
               "$DATABRICKS_HOST/api/4.0/mlflow/traces/search" | jq -c '[.trace_infos[]?.trace_id]') || ids='[]'
-            if [[ "$ids" != '[]' ]] || (( SECONDS + 15 >= deadline )); then
+            if [[ "$ids" != '[]' ]] || (( SECONDS + poll_interval >= deadline )); then
               break
             fi
-            sleep 15
+            sleep "$poll_interval"
           done
           if [ "$ids" = '[]' ]; then
             echo "::warning::No traces found for session $SESSION_ID"
