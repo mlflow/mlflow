@@ -85,9 +85,7 @@ const server = setupServer(
   rest.get('*/ajax-api/3.0/mlflow/gateway/endpoints/list', (_req, res, ctx) =>
     res(ctx.json({ endpoints: gatewayEndpoints })),
   ),
-  rest.get('*/ajax-api/3.0/mlflow/gateway/secrets/list', (_req, res, ctx) =>
-    res(ctx.json({ secrets: gatewaySecrets })),
-  ),
+  rest.get('*/ajax-api/3.0/mlflow/secrets/list', (_req, res, ctx) => res(ctx.json({ secrets: gatewaySecrets }))),
   rest.get('*/ajax-api/3.0/mlflow/gateway/provider-config', (_req, res, ctx) =>
     res(
       ctx.json({
@@ -120,7 +118,7 @@ const server = setupServer(
     ];
     return res(ctx.json({ next_fire_time_ms: syncedNextRunMs }));
   }),
-  rest.post('*/ajax-api/3.0/mlflow/gateway/secrets/create', async (req, res, ctx) => {
+  rest.post('*/ajax-api/3.0/mlflow/secrets/create', async (req, res, ctx) => {
     const body = (await req.json()) as (typeof createdSecrets)[number];
     createdSecrets.push(body);
     const secret = { secret_id: 'sec-new', secret_name: body.secret_name, provider: body.provider ?? '' };
@@ -1039,7 +1037,7 @@ describe('ExperimentIssuesScheduleControl', () => {
       releaseCreate = resolve;
     });
     server.use(
-      rest.post('*/ajax-api/3.0/mlflow/gateway/secrets/create', async (req, res, ctx) => {
+      rest.post('*/ajax-api/3.0/mlflow/secrets/create', async (req, res, ctx) => {
         const body = (await req.json()) as (typeof createdSecrets)[number];
         createdSecrets.push(body);
         await createHeld;

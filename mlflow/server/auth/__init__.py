@@ -433,6 +433,7 @@ from mlflow.server.auth.routes import (
     REMOVE_ROLE_PERMISSION,
     REVOKE_USER_PERMISSION,
     SEARCH_DATASETS,
+    SECRETS_CONFIG,
     SERVER_VERSION,
     SIGNUP,
     SYNC_ISSUE_DETECTION_SCHEDULE_STATE,
@@ -5757,6 +5758,7 @@ BEFORE_REQUEST_VALIDATORS.update({
     (GATEWAY_SUPPORTED_MODELS, "GET"): _allow_authenticated,
     (GATEWAY_PROVIDER_CONFIG, "GET"): _allow_authenticated,
     (GATEWAY_SECRETS_CONFIG, "GET"): _allow_authenticated,
+    (SECRETS_CONFIG, "GET"): _allow_authenticated,
     # The web UI itself, for any signed-in user: the SPA shell, the server version
     # string the bundle reads, and the UI's own telemetry config. None carries
     # tenant-scoped data, and none has a permission that could sensibly be checked.
@@ -8048,6 +8050,7 @@ _AJAX_GATEWAY_PATHS = frozenset([
     GATEWAY_SUPPORTED_MODELS,
     GATEWAY_PROVIDER_CONFIG,
     GATEWAY_SECRETS_CONFIG,
+    SECRETS_CONFIG,
     INVOKE_SCORER,
 ])
 
@@ -8075,9 +8078,10 @@ PARAMETERIZED_AFTER_REQUEST_HANDLERS = {
     if "<" in path
 }
 
-# GATEWAY_SECRETS_CONFIG is excluded from the auto-built handlers above (it is an ajax gateway
-# path); register its non-admin redaction filter explicitly.
+# GATEWAY_SECRETS_CONFIG and SECRETS_CONFIG are excluded from the auto-built handlers above (they
+# are ajax view routes); register their non-admin redaction filter explicitly.
 AFTER_REQUEST_HANDLERS[(GATEWAY_SECRETS_CONFIG, "GET")] = redact_secrets_config_for_non_admins
+AFTER_REQUEST_HANDLERS[(SECRETS_CONFIG, "GET")] = redact_secrets_config_for_non_admins
 
 # The proxied artifact listing is dispatched by path prefix rather than by proto (see
 # `_get_proxy_artifact_validator`), so it is absent from the auto-built table above. Its path is

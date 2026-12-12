@@ -68,11 +68,6 @@ def test_gateway_endpoints_pass_through_when_enabled():
 @pytest.mark.parametrize(
     "handler_name",
     [
-        "_create_gateway_secret",
-        "_get_gateway_secret_info",
-        "_update_gateway_secret",
-        "_delete_gateway_secret",
-        "_list_gateway_secrets",
         "_create_gateway_endpoint",
         "_get_gateway_endpoint",
         "_update_gateway_endpoint",
@@ -104,10 +99,6 @@ def test_gateway_endpoints_pass_through_when_enabled():
         "_remove_guardrail_from_endpoint",
         "_list_endpoint_guardrail_configs",
         "_update_endpoint_guardrail_config",
-        "_list_supported_providers",
-        "_list_supported_models",
-        "_get_provider_config",
-        "_get_secrets_config",
     ],
 )
 def test_flask_gateway_handlers_return_501_when_disabled(monkeypatch, handler_name):

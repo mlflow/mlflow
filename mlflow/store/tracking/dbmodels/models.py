@@ -58,7 +58,6 @@ from mlflow.entities import (
     GatewayEndpointTag,
     GatewayModelDefinition,
     GatewayResourceType,
-    GatewaySecretInfo,
     InputTag,
     Issue,
     IssueReference,
@@ -78,6 +77,7 @@ from mlflow.entities import (
     RunInfo,
     RunStatus,
     RunTag,
+    SecretInfo,
     Skill,
     SkillSourceType,
     SkillStatus,
@@ -2888,10 +2888,12 @@ class SqlSchedulerLease(Base):
         return f"<SqlSchedulerLease ({self.lease_key}, {self.acquired_at})>"
 
 
-class SqlGatewaySecret(Base):
+class SqlSecret(Base):
     """
     DB model for secrets. These are recorded in the ``secrets`` table.
     Stores encrypted credentials used by MLflow resources (e.g., LLM provider API keys).
+    Secrets are a general-purpose credential store ("LLM connections" in the UI) shared by
+    the AI Gateway and other features that call model providers.
     """
 
     __tablename__ = "secrets"
@@ -2987,7 +2989,7 @@ class SqlGatewaySecret(Base):
     )
 
     def __repr__(self):
-        return f"<SqlGatewaySecret ({self.secret_id}, {self.secret_name})>"
+        return f"<SqlSecret ({self.secret_id}, {self.secret_name})>"
 
     def to_mlflow_entity(self):
         try:
@@ -2995,7 +2997,7 @@ class SqlGatewaySecret(Base):
         except (json.JSONDecodeError, TypeError):
             masked_value = {"value": "***"}
 
-        return GatewaySecretInfo(
+        return SecretInfo(
             secret_id=self.secret_id,
             secret_name=self.secret_name,
             masked_values=masked_value,
@@ -3007,6 +3009,10 @@ class SqlGatewaySecret(Base):
             created_by=self.created_by,
             last_updated_by=self.last_updated_by,
         )
+
+
+# Secrets were originally scoped to the AI Gateway; keep the old name importable.
+SqlGatewaySecret = SqlSecret
 
 
 class SqlGatewayEndpoint(Base):
@@ -3187,10 +3193,10 @@ class SqlGatewayModelDefinition(Base):
     Workspace: `String` (limit 63 characters). Workspace scope for logical isolation.
     """
 
-    secret = relationship("SqlGatewaySecret")
+    secret = relationship("SqlSecret")
     """
     SQLAlchemy relationship (many:one) with
-    :py:class:`mlflow.store.tracking.dbmodels.models.SqlGatewaySecret`.
+    :py:class:`mlflow.store.tracking.dbmodels.models.SqlSecret`.
     """
 
     __table_args__ = (

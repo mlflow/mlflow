@@ -77,6 +77,12 @@ When deleting a connection:
 Creating reusable LLM connections simplifies credential rotation. When you need to update an API key, edit the connection once rather than updating every endpoint individually.
 :::
 
+## Using Connections Outside the AI Gateway
+
+LLM connections are a general-purpose credential store for model providers, not something owned by the AI Gateway. Gateway endpoints reference them, and features such as issue detection can use a connection's key directly to call a provider. Connections stay available when the AI Gateway is turned off with `MLFLOW_ENABLE_AI_GATEWAY=false`, which only disables gateway endpoints and their UI.
+
+Connections are managed through the `/api/3.0/mlflow/secrets/{create,get,update,delete,list}` REST endpoints. The `/api/3.0/mlflow/gateway/secrets/*` paths remain available for existing clients.
+
 ## Best Practices
 
 1. **Use descriptive names**: Name connections by provider and purpose (e.g., `openai-production`, `anthropic-dev`)

@@ -258,7 +258,7 @@ export const AdminApi = {
 
   listGatewaySecretsLite: (workspace?: string) => {
     return fetchEndpoint({
-      relativeUrl: 'ajax-api/3.0/mlflow/gateway/secrets/list',
+      relativeUrl: 'ajax-api/3.0/mlflow/secrets/list',
       error: defaultErrorHandler,
       ...workspaceHeader(workspace),
     }) as Promise<{ secrets?: { secret_id: string; secret_name: string }[] }>;
