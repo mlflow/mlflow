@@ -6,6 +6,7 @@
  */
 
 import React from 'react';
+import { WarningIcon } from '@databricks/design-system';
 import Utils from '../../utils/Utils';
 
 type Props = {
@@ -32,11 +33,7 @@ export class SectionErrorBoundary extends React.Component<Props, State> {
       return (
         <div>
           <p>
-            <i
-              data-testid="icon-fail"
-              className="fa fa-exclamation-triangle mlflow-icon-fail"
-              css={classNames.wrapper}
-            />
+            <WarningIcon data-testid="icon-fail" className="mlflow-icon-fail" css={classNames.wrapper} />
             <span> Something went wrong with this section. </span>
             <span>If this error persists, please report an issue </span>
             {/* Reported during ESLint upgrade */}
