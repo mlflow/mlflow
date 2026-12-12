@@ -148,7 +148,6 @@ from mlflow.protos.service_pb2 import (
     BatchGetTraceInfos,
     BatchGetTraces,
     CalculateTraceFilterCorrelation,
-    CancelPromptOptimizationJob,
     CreateAssessment,
     CreateDataset,
     CreateExperiment,
@@ -161,7 +160,6 @@ from mlflow.protos.service_pb2 import (
     CreateLoggedModel,
     CreatePresignedDownloadUrl,
     CreatePresignedUploadUrl,
-    CreatePromptOptimizationJob,
     CreateRun,
     CreateWorkspace,
     DeleteAssessment,
@@ -179,7 +177,6 @@ from mlflow.protos.service_pb2 import (
     DeleteGatewaySecret,
     DeleteLoggedModel,
     DeleteLoggedModelTag,
-    DeletePromptOptimizationJob,
     DeleteRun,
     DeleteScorer,
     DeleteTag,
@@ -204,7 +201,6 @@ from mlflow.protos.service_pb2 import (
     GetGatewaySecretInfo,
     GetLoggedModel,
     GetMetricHistory,
-    GetPromptOptimizationJob,
     GetRun,
     GetScorer,
     GetTrace,
@@ -238,7 +234,6 @@ from mlflow.protos.service_pb2 import (
     SearchEvaluationDatasets,
     SearchExperiments,
     SearchLoggedModels,
-    SearchPromptOptimizationJobs,
     SearchRuns,
     SearchTraces,
     SearchTracesV3,
@@ -472,7 +467,6 @@ from mlflow.server.handlers import (
     _disable_if_workspaces_disabled as _disable_if_workspaces_disabled,
 )
 from mlflow.server.job_api import search_jobs as _search_jobs_endpoint
-from mlflow.server.jobs import get_job
 from mlflow.server.mcp_server_api import (
     create_mcp_access_endpoint as _create_mcp_access_endpoint_endpoint,
 )
@@ -1573,31 +1567,6 @@ def _authorize_logged_model_id(model_id: str, action: str) -> bool:
     )
 
 
-def _prompt_optimization_job_experiment_id() -> str | None:
-    job_entity = get_job(_get_request_param("job_id"))
-    experiment_id = json.loads(job_entity.params).get("experiment_id")
-    return experiment_id or None
-
-
-def _get_permission_from_prompt_optimization_job_id() -> Permission:
-    # prompt optimization job permissions inherit from parent resource (experiment)
-    job_id = _get_request_param("job_id")
-    job_entity = get_job(job_id)
-    params = json.loads(job_entity.params)
-    experiment_id = params.get("experiment_id")
-    username = authenticate_request().username
-    return _get_role_permission_or_default(
-        _role_permission_for(
-            username=username,
-            resource_type="experiment",
-            resource_key=experiment_id,
-            workspace_lookup_id=experiment_id,
-            workspace_fetcher=_get_tracking_store().get_experiment,
-            workspace_label="experiment",
-        ),
-    )
-
-
 def _registry_name_permission(username: str, resource_type: str, name: str) -> Permission:
     # Under a case-insensitive collation (MySQL's default), a case variant of a name fetches the
     # stored row, while grants are keyed on the stored spelling. One fetch gives both that
@@ -1670,159 +1639,6 @@ def validate_can_register_scorer():
             Requirement(RESOURCE_TYPE_SCORER_VERSION, "*", ACTION_NOT_DENIED),
         ],
     )
-
-
-def _optimizer_gateway_endpoint(optimizer_config_json: str) -> str | None:
-    if not optimizer_config_json:
-        return None
-    try:
-        config = json.loads(optimizer_config_json)
-    except (TypeError, ValueError):
-        return None
-    model = config.get("reflection_model") if isinstance(config, dict) else None
-    if not isinstance(model, str):
-        return None
-    provider, _, name = model.partition(":/")
-    return (name.lstrip("/") or None) if provider == "gateway" else None
-
-
-_OPTIMIZER_ENDPOINT_UNRESOLVED = object()
-
-
-def _optimizer_gateway_endpoint_requirement(optimizer_config_json: str):
-    """The gateway-endpoint requirement for the reflection model, keyed by its stored id.
-
-    ``gateway_endpoint`` grants are keyed by generated id (``e-...``), so requiring the NAME the
-    config carries matched no grant and a denied endpoint was not blocked. Resolve the name the
-    way every other gateway route addresses an endpoint. Returns ``None`` when the config names
-    no gateway endpoint, or ``_OPTIMIZER_ENDPOINT_UNRESOLVED`` when it names one that cannot be
-    resolved, which must refuse rather than drop the requirement.
-    """
-    endpoint_name = _optimizer_gateway_endpoint(optimizer_config_json)
-    if endpoint_name is None:
-        return None
-    try:
-        endpoint = _get_tracking_store().get_gateway_endpoint(name=endpoint_name)
-    except MlflowException:
-        return _OPTIMIZER_ENDPOINT_UNRESOLVED
-    return Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint.endpoint_id, ACTION_NOT_DENIED)
-
-
-def _registered_scorer_names(names: "Sequence[str]") -> list[str]:
-    # A built-in that instantiates is code, not a stored resource. Any other name makes the
-    # worker load the REGISTERED scorer of that name (optimize.job._load_scorers).
-    from mlflow.genai.scorers.builtin_scorers import _get_builtin_scorer_class
-
-    registered = set()
-    for name in names:
-        builtin = _get_builtin_scorer_class(name)
-        if builtin is not None:
-            try:
-                builtin()
-                continue
-            except Exception:
-                pass
-        registered.add(name)
-    return sorted(registered)
-
-
-def _source_prompt_names(prompt_uri: str) -> "list[str]":
-    """Every prompt name the submitted URI could resolve to, or ``[]`` if none could be read.
-
-    A ``prompts:/`` URI is resolved by ``_parse_model_uri``, the parser ``load_prompt`` itself
-    uses, which takes the name as everything before the LAST ``@``. Splitting at the first one
-    disagreed for any name containing ``@``, so the grant was checked on a prompt the worker never
-    loads and a ``DENY`` on the real one did not stop the job.
-
-    A bare name is normalized by ``parse_prompt_name_or_uri`` into ``prompts:/<value>@latest``, so
-    the whole value is the name even when it embeds an ``@``: ``other@latest`` loads a prompt
-    literally named ``other@latest``, not alias ``latest`` of prompt ``other``. That is surprising
-    enough that a caller writing it plausibly meant the latter, so both readings are required and a
-    ``DENY`` on either stops the job.
-    """
-    if prompt_uri.startswith("prompts:/"):
-        try:
-            name = _parse_model_uri(prompt_uri, scheme="prompts").name
-        except MlflowException:
-            # Includes `prompts:/` with no name, and `prompts:/name` with no version or alias,
-            # which prompts have no form for.
-            return []
-        return [name] if name else []
-    names = [prompt_uri]
-    if "@" in prompt_uri:
-        before_alias = prompt_uri.rpartition("@")[0]
-        if not before_alias:
-            # `@prod`: no name precedes the alias, so nothing could be identified.
-            return []
-        names.append(before_alias)
-    return names
-
-
-def _source_prompt_requirements(prompt_uri: str) -> "list[Requirement] | None":
-    if not prompt_uri:
-        return []
-    names = _source_prompt_names(prompt_uri)
-    if not names:
-        # Non-empty but no name could be read. The worker still resolves it somehow, so refuse
-        # rather than authorize a prompt the auth layer could not identify.
-        return None
-    return [
-        *(
-            Requirement(
-                RESOURCE_TYPE_PROMPT, _stored_registered_model_name(name), ACTION_NOT_DENIED
-            )
-            for name in names
-        ),
-        Requirement(RESOURCE_TYPE_PROMPT_VERSION, "*", ACTION_NOT_DENIED),
-    ]
-
-
-def validate_can_create_prompt_optimization_job():
-    """Submitting hands work to a worker running with NO caller identity.
-
-    This is the only validator that must parse protected resource identities out of free-form
-    payload fields -- ``source_prompt_uri`` and ``optimizer_config_json`` -- rather than reading
-    request params the handler uses verbatim. Everywhere else the gate and the handler cannot
-    disagree because they read the same field; here each identity has to be resolved the same way
-    the worker resolves it, or the grant is checked against the wrong resource.
-    """
-    message = _get_request_message(CreatePromptOptimizationJob())
-    experiment_id = message.experiment_id
-    experiment = (RESOURCE_TYPE_EXPERIMENT, experiment_id)
-    source_prompt_requirements = _source_prompt_requirements(message.source_prompt_uri)
-    if source_prompt_requirements is None:
-        return False
-    endpoint_requirement = _optimizer_gateway_endpoint_requirement(
-        message.config.optimizer_config_json
-    )
-    if endpoint_requirement is _OPTIMIZER_ENDPOINT_UNRESOLVED:
-        return False
-    requirements = [
-        Requirement(RESOURCE_TYPE_EXPERIMENT, experiment_id, "update"),
-        # The handler creates a run in the experiment to track the optimization.
-        Requirement(RESOURCE_TYPE_RUN, "*", ACTION_NOT_DENIED),
-        # The worker loads and executes stored scorer versions.
-        Requirement(RESOURCE_TYPE_SCORER_VERSION, "*", ACTION_NOT_DENIED),
-        *source_prompt_requirements,
-        *(
-            Requirement(
-                RESOURCE_TYPE_SCORER,
-                store._scorer_pattern(experiment_id, name),
-                ACTION_NOT_DENIED,
-            )
-            for name in _registered_scorer_names(message.config.scorers)
-        ),
-    ]
-    if endpoint_requirement is not None:
-        requirements.append(endpoint_requirement)
-    username = authenticate_request().username
-    if not authorize(username, experiment, requirements):
-        return False
-    # The handler logs the dataset as an input of the new run and the worker reads its records,
-    # so require what `GetDataset` requires: read on every experiment the dataset is linked to.
-    if dataset_id := message.config.dataset_id:
-        return _can_read_dataset(dataset_id, username)
-    return True
 
 
 def validate_can_invoke_scorer():
@@ -2377,34 +2193,6 @@ def validate_can_delete_run():
 
 def validate_can_manage_run():
     return _authorize_run("manage")
-
-
-# Prompt optimization jobs
-def validate_can_read_prompt_optimization_job():
-    return _get_permission_from_prompt_optimization_job_id().can_read
-
-
-def _authorize_prompt_optimization_job(action: str) -> bool:
-    experiment_id = _prompt_optimization_job_experiment_id()
-    if experiment_id is None:
-        return False
-    experiment = (RESOURCE_TYPE_EXPERIMENT, experiment_id)
-    return authorize(
-        authenticate_request().username,
-        experiment,
-        [
-            Requirement(RESOURCE_TYPE_EXPERIMENT, experiment_id, action),
-            Requirement(RESOURCE_TYPE_RUN, "*", ACTION_NOT_DENIED),
-        ],
-    )
-
-
-def validate_can_update_prompt_optimization_job():
-    return _authorize_prompt_optimization_job("update")
-
-
-def validate_can_delete_prompt_optimization_job():
-    return _authorize_prompt_optimization_job("delete")
 
 
 # Logged models
@@ -5534,12 +5322,6 @@ BEFORE_REQUEST_HANDLERS = {
     # Routes for gateway endpoint tags
     SetGatewayEndpointTag: validate_can_set_gateway_endpoint_tag,
     DeleteGatewayEndpointTag: validate_can_delete_gateway_endpoint_tag,
-    # Routes for prompt optimization jobs
-    CreatePromptOptimizationJob: validate_can_create_prompt_optimization_job,
-    GetPromptOptimizationJob: validate_can_read_prompt_optimization_job,
-    SearchPromptOptimizationJobs: validate_can_read_experiment,
-    CancelPromptOptimizationJob: validate_can_update_prompt_optimization_job,
-    DeletePromptOptimizationJob: validate_can_delete_prompt_optimization_job,
     # Routes for traces
     StartTrace: validate_can_start_trace,
     StartTraceV3: validate_can_start_trace_v3,

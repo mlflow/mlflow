@@ -102,7 +102,6 @@ _RETRY_SAFE_POST_RESPONSES = frozenset([
     "mlflow.SearchEvaluationDatasets.Response",
     "mlflow.SearchExperiments.Response",
     "mlflow.SearchLoggedModels.Response",
-    "mlflow.SearchPromptOptimizationJobs.Response",
     "mlflow.SearchRuns.Response",
     "mlflow.SearchTracesV3.Response",
     "mlflow.databricks.SearchTraces.Response",
