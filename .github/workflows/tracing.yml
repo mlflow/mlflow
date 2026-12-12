@@ -67,6 +67,8 @@ jobs:
         run: |
           uv pip install --system pytest pytest-asyncio pytest-timeout litellm
 
+      - uses: ./.github/actions/show-versions
+
       - name: Run core tracing tests
         # NB: OTLP exporter includes large dependencies, so we want to test it in a separate job
         #     to avoid overlooking unnecessary dependencies in the core tracing package.

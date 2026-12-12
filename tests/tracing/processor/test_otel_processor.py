@@ -92,6 +92,13 @@ def test_on_end_exported_copy_keeps_attribute_limits():
     tracer = TracerProvider(
         span_limits=SpanLimits(max_span_attributes=2, max_span_attribute_length=3)
     ).get_tracer(__name__)
+    # When the span is full, opentelemetry-sdk < 1.46 evicts the oldest attribute while
+    # newer versions drop the incoming one, so compare against a span populated by the
+    # installed SDK under the same limits.
+    reference_span = tracer.start_span("reference", attributes={"a": "1", "b": "2", "c": "3"})
+    reference_span.set_attribute(SpanAttributeKey.TRACE_TAG_PREFIX + "env", "production")
+    reference_span.end()
+
     root_span = tracer.start_span("root", attributes={"a": "1", "b": "2", "c": "3"})
     root_span.end()
     readable_span = root_span._readable_span()
@@ -101,12 +108,29 @@ def test_on_end_exported_copy_keeps_attribute_limits():
 
     exported = _run_on_end(processor, readable_span, manager_trace)
 
-    assert dict(exported.attributes) == {
-        "c": "3",
-        SpanAttributeKey.TRACE_TAG_PREFIX + "env": "pro",
-    }
+    assert dict(exported.attributes) == dict(reference_span.attributes)
     assert exported.dropped_attributes == 2
     assert readable_span.dropped_attributes == 1
+
+
+def test_on_end_exported_copy_truncates_tag_values():
+    processor, _ = _make_processor()
+    tracer = TracerProvider(
+        span_limits=SpanLimits(max_span_attributes=2, max_span_attribute_length=3)
+    ).get_tracer(__name__)
+    root_span = tracer.start_span("root", attributes={"a": "1"})
+    root_span.end()
+    readable_span = root_span._readable_span()
+
+    manager_trace = _make_manager_trace(tags={"env": "production"})
+
+    exported = _run_on_end(processor, readable_span, manager_trace)
+
+    assert dict(exported.attributes) == {
+        "a": "1",
+        SpanAttributeKey.TRACE_TAG_PREFIX + "env": "pro",
+    }
+    assert exported.dropped_attributes == 0
 
 
 def test_on_end_exports_span_when_tag_emission_fails():
