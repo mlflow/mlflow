@@ -1,0 +1,242 @@
+---
+title: Request Rate Limits
+description: Cap AI Gateway request rates per endpoint and per caller with fixed-window counters backed by in-memory or distributed Redis tracking.
+---
+
+# Request Rate Limits
+
+Request rate limits let you cap how many requests reach an AI Gateway endpoint within a fixed `MINUTE` or `HOUR` window. While [budget policies](/genai/governance/ai-gateway/budget-alerts-limits) control dollar spend after responses complete, request rate limits enforce admission **before** invoking the upstream provider, protecting provider quotas from sudden traffic bursts and isolating callers from one another.
+
+Rate limits are opt-in per endpoint. Endpoints without configured rate limits skip the rate limiter completely.
+
+## Scopes and Windows
+
+Each endpoint can configure up to four fixed-window rules — at most one per `(key, renewal_period)` pair:
+
+| Field            | Allowed values          | Description                                                                                             |
+| ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| `key`            | `SERVICE`, `USER_DEFAULT` | `SERVICE` shares one counter across all callers of the endpoint; `USER_DEFAULT` gives each caller its own counter with the same allowance. |
+| `renewal_period` | `MINUTE`, `HOUR`        | Epoch-aligned fixed UTC window (`MINUTE` resets at `:00` of every minute; `HOUR` resets at `:00` of every hour). |
+| `requests`       | Integer `>= 0`          | Maximum admitted requests per window. `0` intentionally blocks all requests to the endpoint.             |
+
+When multiple limits are configured on the same endpoint, admission is **all-or-nothing**: a request is admitted only if every applicable counter has capacity. Rejected requests do **not** increment any counter.
+
+### Sizing `SERVICE` and `USER_DEFAULT` Together
+
+`SERVICE` bounds total traffic sent to the upstream provider; it does not divide that quota equally among callers. If a small group of active callers exhausts the `SERVICE` cap, every other caller receives HTTP 429 until the window resets, even if those callers are under their own `USER_DEFAULT` allowance.
+
+To guarantee that every concurrent caller can use its full `USER_DEFAULT` allowance without tripping `SERVICE`, size the limits so that:
+
+```text
+USER_DEFAULT <= SERVICE / expected_concurrent_callers
+```
+
+Setting `USER_DEFAULT` higher than `SERVICE / expected_concurrent_callers` is still valid when you want busy callers to borrow idle capacity from quiet callers at the tradeoff of strict per-caller isolation.
+
+### Fixed-Window Burst Behavior
+
+Because counters reset on fixed epoch boundaries, a caller can send up to `requests` calls near the end of one window and `requests` more immediately after the next window begins (up to `2x` over a short span across the boundary). Pair a `MINUTE` limit with an `HOUR` limit when you need to bound sustained throughput over longer periods.
+
+## Enforcement Order
+
+Rate limits run on every provider-facing AI Gateway route (invocations, chat completions, OpenAI/Anthropic/Gemini/Typesafe passthroughs, and raw proxy) in the following order:
+
+1. **Budget check** — evaluated first so budget-rejected requests never consume rate limit quota.
+2. **Rate limit check** — runs only when the endpoint has configured limits.
+3. **Pre-LLM guardrails** — a request admitted by the rate limiter and later blocked by a guardrail still consumes one rate limit slot.
+4. **Provider invocation** — each gateway request consumes **one** slot, even for streaming responses or multi-attempt fallback chains.
+5. **Budget cost recording** — runs after the provider responds.
+
+Non-provider discovery routes such as `GET /gateway/mlflow/v1/models` are not rate limited.
+
+## Configuring Rate Limits via the REST API
+
+Rate limits are stored as `rate_limit_config.rate_limits` on gateway endpoints and follow the same authentication and endpoint `UPDATE` permissions as other endpoint configuration changes.
+
+### Create an Endpoint with Rate Limits
+
+```bash
+curl -X POST http://localhost:5000/api/3.0/mlflow/gateway/endpoints/create \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "support-bot-chat",
+    "model_configs": [
+      {
+        "model_definition_id": "d-1234",
+        "linkage_type": "PRIMARY"
+      }
+    ],
+    "rate_limit_config": {
+      "rate_limits": [
+        { "key": "SERVICE", "requests": 600, "renewal_period": "MINUTE" },
+        { "key": "SERVICE", "requests": 20000, "renewal_period": "HOUR" },
+        { "key": "USER_DEFAULT", "requests": 60, "renewal_period": "MINUTE" }
+      ]
+    }
+  }'
+```
+
+### Look Up and Update an Existing Endpoint
+
+**cURL:**
+
+```bash
+# 1. Look up the endpoint ID
+ENDPOINT_ID=$(curl -s "http://localhost:5000/api/3.0/mlflow/gateway/endpoints/get?name=support-bot-chat" | jq -r '.endpoint.endpoint_id')
+
+# 2. Configure or replace rate limits
+curl -X POST http://localhost:5000/api/3.0/mlflow/gateway/endpoints/update \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"endpoint_id\": \"${ENDPOINT_ID}\",
+    \"rate_limit_config\": {
+      \"rate_limits\": [
+        { \"key\": \"SERVICE\", \"requests\": 600, \"renewal_period\": \"MINUTE\" },
+        { \"key\": \"USER_DEFAULT\", \"requests\": 60, \"renewal_period\": \"MINUTE\" }
+      ]
+    }
+  }"
+```
+
+**Python (`requests`):**
+
+```python
+import requests
+
+base_url = "http://localhost:5000/api/3.0/mlflow/gateway/endpoints"
+
+endpoint = requests.get(f"{base_url}/get", params={"name": "support-bot-chat"}).json()["endpoint"]
+
+requests.post(
+    f"{base_url}/update",
+    json={
+        "endpoint_id": endpoint["endpoint_id"],
+        "rate_limit_config": {
+            "rate_limits": [
+                {"key": "SERVICE", "requests": 600, "renewal_period": "MINUTE"},
+                {"key": "USER_DEFAULT", "requests": 60, "renewal_period": "MINUTE"},
+            ]
+        },
+    },
+).raise_for_status()
+```
+
+### Preserve or Clear Rate Limits
+
+- **Preserve existing limits:** omit `rate_limit_config` when updating unrelated fields (such as renaming an endpoint). Counters are keyed by `endpoint_id`, so renaming an endpoint does not reset active counters, and endpoints with the same name in different workspaces have independent limits.
+- **Clear all limits:** pass an explicitly empty `rate_limits` list:
+
+```bash
+curl -X POST http://localhost:5000/api/3.0/mlflow/gateway/endpoints/update \
+  -H "Content-Type: application/json" \
+  -d '{
+    "endpoint_id": "e-1234",
+    "rate_limit_config": {
+      "rate_limits": []
+    }
+  }'
+```
+
+When an endpoint has no rate limits configured, `rate_limit_config` is omitted from `get` and `list` responses.
+
+### Cache Propagation
+
+Rate limits travel inside the cached endpoint configuration. Updates take effect once the cached endpoint configuration expires (controlled by `--secrets-cache-ttl` / `MLFLOW_SERVER_SECRETS_CACHE_TTL`, range `10`–`300` seconds, default `60` seconds). No server restart is required.
+
+## Rejection Responses and Retry Handling
+
+When a limit is exceeded, the gateway returns HTTP `429 Too Many Requests` with a `Retry-After` header (whole seconds until the violated window resets, rounded up to at least `1`) and a structured JSON body:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 23
+Content-Type: application/json
+
+{
+  "detail": {
+    "error_code": "RESOURCE_EXHAUSTED",
+    "message": "Rate limit exceeded for endpoint 'support-bot-chat': 60 requests per minute per caller (USER_DEFAULT). Retry after 23 seconds."
+  }
+}
+```
+
+- When multiple limits are violated simultaneously (for example, both a `MINUTE` and an `HOUR` limit), the response reports the limit whose window resets last.
+- Rejection messages intentionally omit the caller's username and IP address.
+- Rate limit rejections do **not** create error traces in the tracking store, avoiding store overload during traffic spikes.
+- Because all callers blocked on the same fixed window receive the same reset boundary, clients should add random jitter on top of `Retry-After` before retrying to prevent synchronized retry bursts.
+
+## Caller Identity and Reverse Proxies
+
+For `USER_DEFAULT` limits, the gateway resolves caller identity in the following order:
+
+1. **Authenticated username** (`user:<username>`) when [MLflow authentication](/self-hosting/security/basic-http-auth) is enabled.
+2. **Client IP address** (`ip:<client_ip>`) when authentication is disabled.
+
+Distinct prefixes ensure usernames and IP addresses can never collide.
+
+:::warning Reverse Proxies and Load Balancers
+When authentication is disabled and MLflow runs behind a reverse proxy or load balancer, `request.client.host` is the proxy's address unless uvicorn is configured to trust forwarded headers. Without this setting, every caller resolves to the same IP and `USER_DEFAULT` silently behaves like a second `SERVICE` limit.
+
+Configure uvicorn's `--forwarded-allow-ips` option to trust only your proxy's IP or CIDR range:
+
+```bash
+mlflow server --uvicorn-opts "--proxy-headers --forwarded-allow-ips=10.0.0.0/8"
+```
+
+The gateway does not parse `X-Forwarded-For` directly because untrusted clients can spoof it.
+:::
+
+## Tracking Backends and Multi-Worker Deployments
+
+### Local In-Memory Tracker
+
+With no Redis URL configured, rate limit counters are stored in memory inside each worker process.
+
+:::caution Worker Count
+`mlflow server` starts **4 workers** by default. With the in-memory tracker, counters are process-local, so an endpoint limited to `60` requests/minute can admit up to `240` requests/minute across 4 workers. The server logs a warning when rate limits are used with more than one worker and no Redis backend.
+
+The in-memory tracker is exact **only** with a single worker and single replica (`mlflow server --workers 1`). Use Redis for multi-worker or multi-replica deployments.
+:::
+
+### Distributed Redis Tracker
+
+Configure Redis to enforce exact, atomic limits across all workers and server replicas using a single Lua script keyed on Redis server `TIME` (avoiding host clock skew). Caller identities are hashed with SHA-256 before being used in Redis keys, and keys expire automatically after their window closes.
+
+| Environment Variable                              | Default                                           | Description                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL`             | Falls back to `MLFLOW_GATEWAY_BUDGET_REDIS_URL`   | Redis connection URL for rate limiting (e.g., `redis://localhost:6379/0`). Requires `pip install redis`.            |
+| `MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED`           | `false`                                           | When `false` (default), requests are admitted during a Redis outage with rate-limited warnings. When `true`, rate-limited endpoints return HTTP 503 (`TEMPORARILY_UNAVAILABLE`). |
+| `MLFLOW_GATEWAY_RATE_LIMIT_REDIS_TIMEOUT_SECONDS` | `0.1`                                             | Connect and read timeout (seconds) for Redis rate limit calls. Automatic client retries are disabled.               |
+
+If you already set `MLFLOW_GATEWAY_BUDGET_REDIS_URL`, the rate limiter reuses that Redis instance automatically unless you override `MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL`:
+
+```bash
+export MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL="redis://localhost:6379/0"
+mlflow server --workers 4
+```
+
+### Shared Redis Outage Behavior
+
+The budget check runs **before** the rate limit check and fails closed (`MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED=true`) by default, while the rate limit check fails open (`MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED=false`) by default. When both checks share the same Redis instance and Redis becomes unavailable, their settings combine as follows:
+
+| `MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED` | `MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED` | Endpoint with rate limits    | Endpoint without rate limits |
+| ----------------------------------- | --------------------------------------- | ---------------------------- | ---------------------------- |
+| `true` (default)                    | `false` (default)                       | HTTP 503 (from budget check) | HTTP 503 (from budget check) |
+| `true`                              | `true`                                  | HTTP 503 (from budget check) | HTTP 503 (from budget check) |
+| `false`                             | `false`                                 | Admitted (with warnings)     | Admitted (with warning)      |
+| `false`                             | `true`                                  | HTTP 503 (from rate limiter) | Admitted (with warning)      |
+
+The rate limiter's fail-open default takes effect whenever budgets are not affected by the same Redis outage (for example, `MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED=false`, budgets using the in-memory tracker, or rate limits on a dedicated `MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL`). During an outage, the Redis tracker never falls back to independent in-memory counters.
+
+## Migrating from the Legacy AI Gateway
+
+If you previously configured `limit` blocks in the legacy YAML-based AI Gateway, map them as follows:
+
+| Legacy AI Gateway Setting                | New AI Gateway Equivalent                                                   |
+| ---------------------------------------- | --------------------------------------------------------------------------- |
+| `calls: N`                               | `requests: N`                                                               |
+| `renewal_period: minute`                 | `renewal_period: MINUTE`                                                    |
+| `renewal_period: hour`                   | `renewal_period: HOUR`                                                      |
+| Other periods (`second`, `day`, etc.)    | Not supported; use [budget policies](/genai/governance/ai-gateway/budget-alerts-limits) for day-scale or longer caps |
+| Implicit per client IP                   | `key: USER_DEFAULT` (plus optional `key: SERVICE` to cap total endpoint load) |
+| `MLFLOW_GATEWAY_RATE_LIMITS_STORAGE_URI` | `MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL` or `MLFLOW_GATEWAY_BUDGET_REDIS_URL`  |
