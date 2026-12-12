@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from packaging.version import Version
 
 from mlflow.environment_variables import (
     MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
@@ -26,7 +27,7 @@ from mlflow.store.artifact.artifact_repository_registry import get_artifact_repo
 from mlflow.store.artifact.models_artifact_repo import ModelsArtifactRepository
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
-from mlflow.utils import get_parent_module
+from mlflow.utils import get_installed_version, get_parent_module
 from mlflow.utils.databricks_utils import (
     is_in_databricks_model_serving_environment,
     is_in_databricks_runtime,
@@ -426,6 +427,65 @@ def _check_model_code_loading_allowed(model_description: str) -> None:
             f"Loading {model_description} is disallowed because it runs code supplied by the "
             "model. If you trust this model, set environment variable "
             f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
+        )
+
+
+def _transformers_config_can_enable_remote_code() -> bool:
+    # In transformers 4.54.0 through 5.4.x, `LightGlueConfig` reads `trust_remote_code` from the
+    # model's own configuration and uses it to load a nested configuration, with its code, from
+    # the repository that configuration names. The `trust_remote_code` argument passed to
+    # `from_pretrained` does not override it, so a model with a built-in class can still run code.
+    version = get_installed_version("transformers")
+    return version is not None and Version("4.54.0") <= version < Version("5.5.0")
+
+
+def _sets_trust_remote_code(content: Any) -> bool:
+    stack = [content]
+    while stack:
+        match stack.pop():
+            case dict() as mapping:
+                if mapping.get("trust_remote_code"):
+                    return True
+                stack.extend(mapping.values())
+            case list() as items:
+                stack.extend(items)
+    return False
+
+
+def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLike[str]) -> None:
+    """
+    Refuses a model whose configuration files enable remote code, on the transformers versions
+    that honor that setting from a model's configuration.
+    """
+    if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
+        return
+    for model_path in model_paths:
+        for json_path in Path(model_path).rglob("*.json"):
+            try:
+                content = json.loads(json_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                # transformers reads configuration files the same way, so it cannot load a file
+                # that fails to parse here either.
+                continue
+            if _sets_trust_remote_code(content):
+                raise MlflowException(
+                    f"Loading this model is disallowed because its configuration file "
+                    f"'{json_path.name}' sets 'trust_remote_code', which the installed "
+                    "`transformers` version uses to download and run code. If you trust this "
+                    "model, set environment variable "
+                    f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
+                    "Otherwise, upgrade to `transformers` >= 5.5.0."
+                )
+
+
+def _check_transformers_hub_config_allowed() -> None:
+    if not _is_model_code_loading_allowed() and _transformers_config_can_enable_remote_code():
+        raise MlflowException(
+            "Loading a model from the Hugging Face Hub is disallowed with the installed "
+            "`transformers` version, because the model's configuration can enable remote code "
+            "and cannot be checked before it is loaded. If you trust this model, set environment "
+            f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
+            "Otherwise, upgrade to `transformers` >= 5.5.0."
         )
 
 

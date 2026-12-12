@@ -20,10 +20,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
+from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
-from mlflow.environment_variables import MLFLOW_DEFAULT_PREDICTION_DEVICE
+from mlflow.environment_variables import (
+    MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
+    MLFLOW_DEFAULT_PREDICTION_DEVICE,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME
@@ -52,6 +56,8 @@ from mlflow.utils.file_utils import get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
     _get_flavor_configuration,
+    _is_model_code_loading_allowed,
+    _transformers_config_can_enable_remote_code,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
@@ -158,6 +164,33 @@ def get_default_conda_env():
     return _mlflow_conda_env(additional_pip_deps=get_default_pip_requirements())
 
 
+def _check_saved_base_model_loading_allowed() -> None:
+    # The base model reference comes from the saved model. diffusers before 0.38.0 runs a
+    # pipeline's custom code without `trust_remote_code`, and its transformers components can
+    # enable remote code from their configuration on some transformers versions.
+    if _is_model_code_loading_allowed():
+        return
+    import diffusers
+
+    if Version(diffusers.__version__) < Version("0.38.0"):
+        reason = (
+            f"the installed `diffusers` version ({diffusers.__version__}) can run code from the "
+            "base model repository. Upgrade to `diffusers` >= 0.38.0"
+        )
+    elif _transformers_config_can_enable_remote_code():
+        reason = (
+            "the installed `transformers` version can run code that the base model's "
+            "configuration enables. Upgrade to `transformers` >= 5.5.0"
+        )
+    else:
+        return
+    raise MlflowException(
+        f"Loading the base model referenced by this model is disallowed because {reason}, pass "
+        "a base model you trust via `load_pipeline(base_model=...)`, or set environment "
+        f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
+    )
+
+
 @dataclass(frozen=True)
 class DiffusersAdapterModel:
     """A loaded LoRA adapter referencing a HuggingFace base model.
@@ -187,6 +220,8 @@ class DiffusersAdapterModel:
         """
         from diffusers import DiffusionPipeline
 
+        if base_model is None:
+            _check_saved_base_model_loading_allowed()
         effective_base_model = base_model or self.base_model
         device = _detect_device(kwargs.pop("device", None))
         kwargs.setdefault("torch_dtype", "auto")

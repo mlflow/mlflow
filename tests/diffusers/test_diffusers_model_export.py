@@ -721,3 +721,57 @@ def test_save_model_validates_all_safetensors_in_multi_file_dir(tmp_path, model_
             path=str(model_path),
             base_model=BASE_MODEL_ID,
         )
+
+
+@pytest.mark.parametrize(
+    ("diffusers_version", "transformers_affected", "refused"),
+    [
+        ("0.37.1", False, "installed `diffusers` version"),
+        ("0.39.0", True, "installed `transformers` version"),
+        ("0.39.0", False, None),
+    ],
+)
+def test_load_pipeline_saved_base_model_when_model_code_execution_disallowed(
+    monkeypatch, diffusers_version, transformers_affected, refused
+):
+    import diffusers
+
+    model = DiffusersAdapterModel(
+        adapter_path="/fake", base_model=BASE_MODEL_ID, adapter_type="lora"
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(diffusers, "__version__", diffusers_version)
+    monkeypatch.setattr(
+        mlflow.diffusers,
+        "_transformers_config_can_enable_remote_code",
+        lambda: transformers_affected,
+    )
+
+    with (
+        patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
+        patch("mlflow.diffusers._detect_device", return_value="cpu"),
+    ):
+        if refused:
+            with pytest.raises(MlflowException, match=refused):
+                model.load_pipeline()
+            mock_fp.assert_not_called()
+        else:
+            model.load_pipeline()
+            mock_fp.assert_called_once()
+
+
+def test_load_pipeline_base_model_override_when_model_code_execution_disallowed(monkeypatch):
+    import diffusers
+
+    model = DiffusersAdapterModel(
+        adapter_path="/fake", base_model=BASE_MODEL_ID, adapter_type="lora"
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(diffusers, "__version__", "0.37.1")
+
+    with (
+        patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
+        patch("mlflow.diffusers._detect_device", return_value="cpu"),
+    ):
+        model.load_pipeline(base_model="other-org/other-model")
+        mock_fp.assert_called_once()

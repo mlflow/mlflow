@@ -131,6 +131,8 @@ from mlflow.utils.huggingface_utils import (
 from mlflow.utils.logging_utils import suppress_logs
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_transformers_config_remote_code_allowed,
+    _check_transformers_hub_config_allowed,
     _download_artifact_from_uri,
     _get_flavor_configuration,
     _get_flavor_configuration_from_uri,
@@ -1450,6 +1452,9 @@ def _load_model(
     # 2. MODEL_REVISION: Model saved with save_pretrained=False (HuggingFace Hub reference)
     # 3. Otherwise: Model saved locally in the MLflow artifact
     if flavor_config.get(FlavorKey.MODEL_LOCAL_BASE):
+        _check_transformers_config_remote_code_allowed(
+            path, base_model_path or flavor_config[FlavorKey.MODEL_LOCAL_BASE]
+        )
         model_and_components = load_model_and_components_from_local_base_path(
             path=pathlib.Path(path),
             flavor_conf=flavor_config,
@@ -1458,6 +1463,7 @@ def _load_model(
             base_model_path=base_model_path,
         )
     elif FlavorKey.MODEL_REVISION not in flavor_config:
+        _check_transformers_config_remote_code_allowed(path)
         model_and_components = load_model_and_components_from_local(
             path=pathlib.Path(path),
             flavor_conf=flavor_config,
@@ -1465,6 +1471,7 @@ def _load_model(
             device=device,
         )
     else:
+        _check_transformers_hub_config_allowed()
         model_and_components = load_model_and_components_from_huggingface_hub(
             flavor_conf=flavor_config, accelerate_conf=accelerate_model_conf, device=device
         )

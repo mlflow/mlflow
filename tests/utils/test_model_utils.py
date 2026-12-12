@@ -1,3 +1,5 @@
+import importlib.metadata
+import json
 import os
 import sys
 from unittest import mock
@@ -262,3 +264,102 @@ def test_save_model_with_infer_code_paths_refused_when_model_code_execution_disa
             pip_requirements=["mlflow"],
             infer_code_paths=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("4.53.3", False),
+        ("4.54.0", True),
+        ("4.57.6", True),
+        ("5.4.0", True),
+        ("5.5.0", False),
+        ("5.20.2", False),
+    ],
+)
+def test_transformers_config_can_enable_remote_code(monkeypatch, version, expected):
+    monkeypatch.setattr(importlib.metadata, "version", lambda _: version)
+    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is expected
+
+
+def test_transformers_config_can_enable_remote_code_without_transformers(monkeypatch):
+    def version(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is False
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"trust_remote_code": True},
+        {"model_type": "lightglue", "trust_remote_code": 1},
+        {"text_config": {"sub": {"trust_remote_code": "yes"}}},
+        {"items": [{"a": 1}, {"trust_remote_code": True}]},
+    ],
+)
+def test_check_transformers_config_remote_code_refuses_config(tmp_path, monkeypatch, config):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
+    )
+    (tmp_path / "components" / "processor").mkdir(parents=True)
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "config.json").write_text(json.dumps({"model_type": "bert"}))
+    (tmp_path / "components" / "processor" / "config.json").write_text(json.dumps(config))
+    with pytest.raises(MlflowException, match="sets 'trust_remote_code'"):
+        mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"model_type": "bert"},
+        {"trust_remote_code": False},
+        {"trust_remote_code": None, "text_config": {"trust_remote_code": False}},
+    ],
+)
+def test_check_transformers_config_remote_code_allows_config(tmp_path, monkeypatch, config):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
+    )
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "broken.json").write_text("{not json")
+    mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("model_code", "affected_version"),
+    [("true", True), ("false", False)],
+)
+def test_check_transformers_config_remote_code_allows_when_not_applicable(
+    tmp_path, monkeypatch, model_code, affected_version
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", model_code)
+    monkeypatch.setattr(
+        mlflow_model_utils,
+        "_transformers_config_can_enable_remote_code",
+        lambda: affected_version,
+    )
+    (tmp_path / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("model_code", "affected_version", "refused"),
+    [("false", True, True), ("false", False, False), ("true", True, False)],
+)
+def test_check_transformers_hub_config_allowed(monkeypatch, model_code, affected_version, refused):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", model_code)
+    monkeypatch.setattr(
+        mlflow_model_utils,
+        "_transformers_config_can_enable_remote_code",
+        lambda: affected_version,
+    )
+    if refused:
+        with pytest.raises(MlflowException, match="from the Hugging Face Hub is disallowed"):
+            mlflow_model_utils._check_transformers_hub_config_allowed()
+    else:
+        mlflow_model_utils._check_transformers_hub_config_allowed()
