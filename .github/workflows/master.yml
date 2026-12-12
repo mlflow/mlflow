@@ -157,6 +157,50 @@ jobs:
           uv run --no-sync --with 'databricks-agents,databricks-connect' \
             pytest tests/utils/test_requirements_utils.py::test_infer_pip_requirements_on_databricks_agents
 
+  fastmcp:
+    name: FastMCP ${{ matrix.major }}.x
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 3
+            requirement: "fastmcp>=3.4.8,<4"
+          - major: 4
+            requirement: "fastmcp>=4,<5"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/untracked
+      - uses: ./.github/actions/setup-python
+        with:
+          # FastMCP 4.2+ requires Python 3.11 or newer. The repo default is 3.10,
+          # which can only install FastMCP 4.1.x.
+          python-version: "3.12"
+          pin-micro-version: false
+      - name: Install latest stable FastMCP in the series
+        env:
+          FASTMCP_REQUIREMENT: ${{ matrix.requirement }}
+        run: |
+          # --python python uses the 3.12 interpreter from setup-python. An
+          # unqualified `uv venv` would follow .python-version and stay on 3.10.
+          # --resolution highest selects the newest release the 7-day cooldown allows.
+          # The build group supplies pip. CI sets CI=true, which turns on the
+          # serve_wheel fixture (`python -m pip wheel`). Other pytest jobs get
+          # that group through `uv sync`.
+          uv venv --python python
+          uv pip install --resolution highest --group pytest --group build -e . "$FASTMCP_REQUIREMENT"
+      - name: Run FastMCP compatibility tests
+        run: |
+          .venv/bin/python -c 'import sys, fastmcp; print("python", sys.version.split()[0]); print("fastmcp", fastmcp.__version__)'
+          .venv/bin/python -m pytest \
+            tests/mcp/test_mcp.py \
+            tests/genai/test_mcp_tool_discovery.py::test_discover_mcp_tools_against_live_fastmcp_server
+
   database:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
