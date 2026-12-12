@@ -626,7 +626,7 @@ export const EditEndpointFormRenderer = ({
             flexShrink: 0,
           }}
         >
-          <Button componentId="mlflow.gateway.edit-endpoint.cancel" onClick={onCancel}>
+          <Button componentId="mlflow.gateway.edit-endpoint.cancel" onClick={onCancel} disabled={isSubmitting}>
             <FormattedMessage defaultMessage="Cancel" description="Cancel button" />
           </Button>
           <Tooltip
