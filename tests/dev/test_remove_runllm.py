@@ -7,7 +7,7 @@ import pytest
 from dev.remove_runllm import LOADER
 
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="RunLLM CLI output assertions expect POSIX path separators"
+    sys.platform == "win32", reason="The docs workflow runs remove_runllm.py only on Linux"
 )
 
 SCRIPT_PATH = "dev/remove_runllm.py"
