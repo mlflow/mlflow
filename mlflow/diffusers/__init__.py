@@ -220,7 +220,7 @@ class DiffusersAdapterModel:
         """
         from diffusers import DiffusionPipeline
 
-        if base_model is None:
+        if not base_model:
             _check_saved_base_model_loading_allowed()
         effective_base_model = base_model or self.base_model
         device = _detect_device(kwargs.pop("device", None))

@@ -775,3 +775,23 @@ def test_load_pipeline_base_model_override_when_model_code_execution_disallowed(
     ):
         model.load_pipeline(base_model="other-org/other-model")
         mock_fp.assert_called_once()
+
+
+def test_load_pipeline_empty_base_model_override_when_model_code_execution_disallowed(
+    monkeypatch,
+):
+    import diffusers
+
+    model = DiffusersAdapterModel(
+        adapter_path="/fake", base_model=BASE_MODEL_ID, adapter_type="lora"
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(diffusers, "__version__", "0.37.1")
+
+    with (
+        patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
+        patch("mlflow.diffusers._detect_device", return_value="cpu"),
+    ):
+        with pytest.raises(MlflowException, match="installed `diffusers` version"):
+            model.load_pipeline(base_model="")
+        mock_fp.assert_not_called()
