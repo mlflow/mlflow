@@ -7279,12 +7279,16 @@ def _upsert_online_scoring_config():
 
 # =============================================================================
 # Secrets Management Handlers
+#
+# Secrets ("LLM connections" in the UI) are a general-purpose store for model provider
+# credentials shared by the AI Gateway, issue detection, and other features, so these handlers
+# (and the provider metadata handlers they rely on) stay available when the AI Gateway is
+# disabled.
 # =============================================================================
 
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _create_gateway_secret():
     request_message = _get_request_message(
         CreateGatewaySecret(),
@@ -7302,7 +7306,7 @@ def _create_gateway_secret():
     secret_value = dict(request_message.secret_value)
     _validate_gateway_secret_value(secret_value)
 
-    secret = _get_tracking_store().create_gateway_secret(
+    secret = _get_tracking_store().create_secret(
         secret_name=request_message.secret_name,
         secret_value=secret_value,
         provider=request_message.provider or None,
@@ -7316,7 +7320,6 @@ def _create_gateway_secret():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _get_gateway_secret_info():
     request_message = _get_request_message(
         GetGatewaySecretInfo(),
@@ -7332,7 +7335,6 @@ def _get_gateway_secret_info():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _update_gateway_secret():
     request_message = _get_request_message(
         UpdateGatewaySecret(),
@@ -7350,7 +7352,7 @@ def _update_gateway_secret():
     secret_value = dict(request_message.secret_value) or None
     _validate_gateway_secret_value(secret_value)
 
-    secret = _get_tracking_store().update_gateway_secret(
+    secret = _get_tracking_store().update_secret(
         secret_id=request_message.secret_id,
         secret_value=secret_value,
         auth_config=auth_config,
@@ -7363,7 +7365,6 @@ def _update_gateway_secret():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _delete_gateway_secret():
     request_message = _get_request_message(
         DeleteGatewaySecret(),
@@ -7371,14 +7372,13 @@ def _delete_gateway_secret():
             "secret_id": [_assert_required, _assert_string],
         },
     )
-    _get_tracking_store().delete_gateway_secret(request_message.secret_id)
+    _get_tracking_store().delete_secret(request_message.secret_id)
     response_message = DeleteGatewaySecret.Response()
     return _wrap_response(response_message)
 
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _list_gateway_secrets():
     request_message = _get_request_message(
         ListGatewaySecretInfos(),
@@ -8506,7 +8506,6 @@ def _get_server_info():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _list_supported_providers():
     try:
         providers = get_all_providers()
@@ -8517,7 +8516,6 @@ def _list_supported_providers():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _list_supported_models():
     try:
         provider_filter = request.args.get("provider")
@@ -8529,7 +8527,6 @@ def _list_supported_models():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _get_provider_config():
     from mlflow.utils.providers import has_env_credentials
 
@@ -8550,7 +8547,6 @@ def _get_provider_config():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-@_disable_if_gateway_disabled
 def _get_secrets_config():
     using_default_passphrase = not os.environ.get(CRYPTO_KEK_PASSPHRASE_ENV_VAR)
     return jsonify({
@@ -8732,12 +8728,40 @@ def get_endpoints(get_handler=get_handler):
             (_path, _get_server_info, ["GET"])
             for _path in _get_paths("/mlflow/server-info", version=3)
         ]
+        + get_secrets_endpoints(get_handler)
         + get_gateway_endpoints()
         + get_demo_endpoints()
         + get_issues_detection_endpoints()
         + get_genai_evaluate_endpoints()
         + get_job_endpoints()
     )
+
+
+# Secrets RPCs are declared in service.proto under ``/mlflow/gateway/secrets/*``, from when secrets
+# were scoped to the AI Gateway. These register the same RPCs under ``/mlflow/secrets/*``.
+_SECRETS_API_ROUTES = (
+    ("/mlflow/secrets/create", CreateGatewaySecret, "POST"),
+    ("/mlflow/secrets/get", GetGatewaySecretInfo, "GET"),
+    ("/mlflow/secrets/update", UpdateGatewaySecret, "POST"),
+    ("/mlflow/secrets/delete", DeleteGatewaySecret, "DELETE"),
+    ("/mlflow/secrets/list", ListGatewaySecretInfos, "GET"),
+)
+
+
+def get_secrets_endpoints(get_handler=get_handler):
+    """
+    Returns endpoint tuples for the secrets ("LLM connections") APIs at ``/mlflow/secrets/*``.
+
+    Handlers are resolved through ``get_handler`` from the proto request class, like proto-declared
+    routes, so selectors such as the basic-auth validators apply to these paths as well.
+    """
+    return [
+        (http_path, get_handler(request_class), [method])
+        for path, request_class, method in _SECRETS_API_ROUTES
+        for http_path in _get_paths(path, version=3)
+    ] + [
+        (_get_ajax_path("/mlflow/secrets/config", version=3), _get_secrets_config, ["GET"]),
+    ]
 
 
 def get_gateway_endpoints():

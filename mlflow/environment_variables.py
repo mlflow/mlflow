@@ -115,7 +115,8 @@ MLFLOW_WORKSPACE_STORE_URI = _EnvironmentVariable("MLFLOW_WORKSPACE_STORE_URI", 
 #: (default: ``False``)
 MLFLOW_ENABLE_WORKSPACES = _BooleanEnvironmentVariable("MLFLOW_ENABLE_WORKSPACES", False)
 
-#: Enables AI Gateway endpoints and UI.
+#: Enables AI Gateway endpoints and UI. Secrets (LLM connections) are not part of the AI Gateway
+#: and remain available when this is disabled.
 #: (default: ``True``)
 MLFLOW_ENABLE_AI_GATEWAY = _BooleanEnvironmentVariable("MLFLOW_ENABLE_AI_GATEWAY", True)
 
