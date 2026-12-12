@@ -3,12 +3,31 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS
 from mlflow.tracking._tracking_service.utils import _get_store
 
 _logger = logging.getLogger(__name__)
 
 DEMO_EXPERIMENT_NAME = "MLflow Demo"
 DEMO_PROMPT_PREFIX = "mlflow-demo"
+DEMO_VERSION_TAG_PREFIX = "mlflow.demo.version."
+
+
+def validate_demo_experiment(experiment) -> None:
+    """Raise if ``experiment`` (the one named ``DEMO_EXPERIMENT_NAME``) was not made by the demo.
+
+    Generators find the demo experiment by name only, so without this check they would write
+    demo data into, and clean up data from, a user's own experiment that has the same name.
+    """
+    if experiment is None:
+        return
+    if not any(key.startswith(DEMO_VERSION_TAG_PREFIX) for key in experiment.tags):
+        raise MlflowException(
+            f"An experiment named '{DEMO_EXPERIMENT_NAME}' already exists and was not created "
+            "by the MLflow demo. Rename or delete it to generate the demo.",
+            error_code=RESOURCE_ALREADY_EXISTS,
+        )
 
 
 class DemoFeature(str, Enum):
@@ -118,7 +137,7 @@ class BaseDemoGenerator(ABC):
             experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
             if experiment is None:
                 return None
-            version_tag = experiment.tags.get(f"mlflow.demo.version.{self.name}")
+            version_tag = experiment.tags.get(f"{DEMO_VERSION_TAG_PREFIX}{self.name}")
             return int(version_tag) if version_tag else None
         except Exception:
             _logger.debug("Failed to get stored version for %s", self.name, exc_info=True)
@@ -131,7 +150,7 @@ class BaseDemoGenerator(ABC):
         store = _get_store()
         if experiment := store.get_experiment_by_name(DEMO_EXPERIMENT_NAME):
             tag = ExperimentTag(
-                key=f"mlflow.demo.version.{self.name}",
+                key=f"{DEMO_VERSION_TAG_PREFIX}{self.name}",
                 value=str(self.version),
             )
             store.set_experiment_tag(experiment.experiment_id, tag)

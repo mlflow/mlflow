@@ -62,6 +62,44 @@ describe('DemoBanner', () => {
     });
   });
 
+  it('opens the existing demo with a read when generation is refused', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new Error('Permission denied'));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: {
+        experiment_id: '7',
+        lifecycle_stage: 'active',
+        tags: [{ key: 'mlflow.demo.version.traces', value: '1' }],
+      },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/experiments/7');
+    });
+    expect(mockFetchAPI).toHaveBeenLastCalledWith(
+      '/ajax-api/2.0/mlflow/experiments/get-by-name?experiment_name=MLflow+Demo',
+    );
+  });
+
+  it('does not open a same-name experiment the demo did not create', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new Error('Permission denied'));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: { experiment_id: '7', lifecycle_stage: 'active', tags: [] },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockFetchAPI).toHaveBeenCalledTimes(2);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('does not navigate on failed demo generation', async () => {
     mockFetchAPI.mockRejectedValueOnce(new Error('Network error'));
 

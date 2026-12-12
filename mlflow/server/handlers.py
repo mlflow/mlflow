@@ -8839,7 +8839,7 @@ def _generate_demo():
     are generated.
     """
     from mlflow.demo import generate_all_demos
-    from mlflow.demo.base import DEMO_EXPERIMENT_NAME
+    from mlflow.demo.base import DEMO_EXPERIMENT_NAME, validate_demo_experiment
     from mlflow.demo.registry import demo_registry
 
     request_json = request.get_json(silent=True) or {}
@@ -8847,6 +8847,8 @@ def _generate_demo():
 
     store = _get_tracking_store()
     experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+    # Before `is_generated()`, which deletes stale data from the experiment.
+    validate_demo_experiment(experiment)
 
     generator_names = demo_registry.list_generators()
     if features is not None:

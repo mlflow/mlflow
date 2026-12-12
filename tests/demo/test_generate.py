@@ -1,9 +1,13 @@
 import threading
 from unittest import mock
 
+import pytest
+
+import mlflow
 from mlflow.demo import generate_all_demos
 from mlflow.demo.base import BaseDemoGenerator, DemoFeature, DemoResult
 from mlflow.environment_variables import MLFLOW_WORKSPACE
+from mlflow.exceptions import MlflowException
 from mlflow.utils.workspace_context import (
     clear_server_request_workspace,
     get_request_workspace,
@@ -37,6 +41,21 @@ def test_generate_all_demos_skips_existing(stub_generator):
 
         assert len(results) == 0
         assert not stub_generator.generate_called
+
+
+def test_generate_all_demos_refuses_same_name_experiment_not_created_by_demo(stub_generator):
+    mlflow.create_experiment("MLflow Demo")
+    stub_generator.data_exists_value = True
+
+    with mock.patch("mlflow.demo.demo_registry") as mock_registry:
+        mock_registry.list_generators.return_value = ["stub"]
+        mock_registry.get.return_value = lambda: stub_generator
+
+        with pytest.raises(MlflowException, match="was not created by the MLflow demo"):
+            generate_all_demos(refresh=True)
+
+    assert not stub_generator.delete_demo_called
+    assert not stub_generator.generate_called
 
 
 def test_generate_all_demos_empty_registry():

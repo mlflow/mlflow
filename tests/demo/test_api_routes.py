@@ -48,6 +48,20 @@ def test_generate_demo_route_idempotent(tracking_server):
     assert data2["features_generated"] == []
 
 
+def test_generate_demo_route_refuses_same_name_experiment_not_created_by_demo(tracking_server):
+    experiment_id = mlflow.create_experiment("MLflow Demo")
+    with mlflow.start_run(experiment_id=experiment_id) as run:
+        pass
+
+    response = requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate")
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "RESOURCE_ALREADY_EXISTS"
+    experiment = mlflow.get_experiment(experiment_id)
+    assert not any(key.startswith("mlflow.demo.version.") for key in experiment.tags)
+    assert mlflow.get_run(run.info.run_id).info.lifecycle_stage == "active"
+
+
 def test_delete_demo_route_removes_data(tracking_server):
     requests.post(f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate")
 
