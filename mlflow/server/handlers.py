@@ -375,6 +375,7 @@ from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
 )
+from mlflow.server.constants import REL_STATIC_DIR
 from mlflow.server.validation import _validate_content_type
 from mlflow.server.workspace_helpers import (
     _get_workspace_store,
@@ -484,9 +485,11 @@ from mlflow.utils.server_info import (
 from mlflow.utils.string_utils import is_string_type
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import (
+    _strip_extended_length_prefix,
     append_to_uri_path,
     get_uri_scheme,
     is_local_uri,
+    resolve_uri_if_local,
     validate_path_is_safe,
     validate_query_string,
 )
@@ -1602,6 +1605,53 @@ def _validate_artifact_uri_scheme(uri: str, field_name: str) -> None:
         )
 
 
+# The server serves everything under this directory via the unauthenticated ``/static-files``
+# route (see ``serve_static_file`` in ``mlflow/server/__init__.py``), i.e. the ``static_folder``
+# the Flask app is created with. A storage location pointing inside it would let uploaded artifacts
+# be served from the app origin as inline content, bypassing the attachment handling that artifact
+# downloads use.
+_SERVER_STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), REL_STATIC_DIR))
+
+
+def _validate_storage_location_not_in_static_dir(value: str, field_name: str) -> None:
+    # Classify with ``get_uri_scheme`` like the artifact repository registry does, so that values
+    # it treats as local paths (including single-letter "schemes" such as 'x:/..') are checked.
+    if get_uri_scheme(value) not in ("", "file"):
+        return
+    try:
+        # Resolve the value as the tracking store does before ``LocalArtifactRepository`` decodes
+        # it, so a relative double-encoded path is checked against the directory it writes to.
+        uri = resolve_uri_if_local(value)
+        parsed = urllib.parse.urlparse(uri)
+        if len(parsed.scheme) == 1:
+            # ``append_to_uri_path`` moves the query after the appended run path, so it doesn't
+            # name a directory the artifacts are written to.
+            uri = urllib.parse.urlunparse(parsed._replace(query=""))
+        path = local_file_uri_to_path(uri)
+        # ``realpath`` keeps a ``\\?\`` extended-length prefix on Windows, which names the same
+        # location as the plain form but would fail the prefix comparison below.
+        resolved = os.path.normcase(
+            str(_strip_extended_length_prefix(pathlib.Path(os.path.realpath(path))))
+        )
+    # ``is_local_uri`` raises ``MlflowException`` for a ``file:`` URI with a non-local host.
+    except (ValueError, MlflowException) as e:
+        raise MlflowException.invalid_parameter_value(
+            f"'{field_name}' is not a valid local path."
+        ) from e
+    static_dir = os.path.normcase(
+        str(_strip_extended_length_prefix(pathlib.Path(_SERVER_STATIC_DIR)))
+    )
+    # ``normcase`` is a no-op on POSIX, but macOS volumes are case-insensitive by default, so a
+    # case variant of the path would otherwise slip past the check.
+    if sys.platform == "darwin":
+        resolved = resolved.lower()
+        static_dir = static_dir.lower()
+    if resolved == static_dir or resolved.startswith(static_dir + os.sep):
+        raise MlflowException.invalid_parameter_value(
+            f"'{field_name}' cannot point to the MLflow server's static file directory."
+        )
+
+
 def _get_artifact_repository_for_uri(artifact_uri: str) -> ArtifactRepository:
     """
     Build the artifact repository for a stored location the server did not configure itself,
@@ -1623,6 +1673,7 @@ def _validate_storage_location_uri(value: str, field_name: str) -> str:
 
     validate_query_string(parsed.query)
     _validate_artifact_uri_scheme(value, field_name)
+    _validate_storage_location_not_in_static_dir(value, field_name)
     _validate_experiment_artifact_location(value)
     _validate_experiment_artifact_location_length(value)
     return value
