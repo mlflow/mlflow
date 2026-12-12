@@ -166,6 +166,7 @@ from mlflow.protos.service_pb2 import (
     StartTrace,
     StartTraceV3,
     TraceLocation,
+    TraceRequestMetadata,
     TraceTag,
     UpdateGatewayEndpoint,
     UpdateGatewaySecret,
@@ -325,7 +326,7 @@ from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_MAX_RE
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.telemetry.schemas import Record, Status
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
-from mlflow.tracing.constant import SpansLocation, TraceTagKey
+from mlflow.tracing.constant import SpansLocation, TraceMetadataKey, TraceTagKey
 from mlflow.tracing.utils import build_otel_context
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ARTIFACT_LOCATION,
@@ -6014,6 +6015,121 @@ def test_deprecated_start_trace_v2_handler_drops_immutable_tags(
     assert mock_tracking_store.deprecated_start_trace_v2.call_args.kwargs["tags"] == {
         "user_tag": "v"
     }
+
+
+_SERVER_MANAGED_TRACE_METADATA = {
+    TraceMetadataKey.GATEWAY_ENDPOINT_ID: "e-123",
+    TraceMetadataKey.GATEWAY_REQUEST_TYPE: "unified_chat",
+    TraceMetadataKey.GATEWAY_CALLER: "judge",
+    TraceMetadataKey.AUTH_USER_ID: "1",
+    TraceMetadataKey.AUTH_USERNAME: "alice",
+}
+
+
+def test_start_trace_v3_handler_drops_server_managed_metadata(
+    mock_get_request_message, mock_tracking_store
+):
+    trace_info = TraceInfo(
+        trace_id="tr-123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        state=TraceState.OK,
+        trace_metadata={**_SERVER_MANAGED_TRACE_METADATA, "user_key": "v"},
+    )
+    mock_get_request_message.return_value = StartTraceV3(
+        trace=ProtoTrace(trace_info=trace_info.to_proto())
+    )
+    mock_tracking_store.start_trace.side_effect = lambda trace_info: trace_info
+
+    response = _start_trace_v3()
+
+    assert response.status_code == 200
+    assert mock_tracking_store.start_trace.call_args.args[0].trace_metadata == {"user_key": "v"}
+
+
+def test_deprecated_start_trace_v2_handler_drops_server_managed_metadata(
+    mock_get_request_message, mock_tracking_store
+):
+    mock_get_request_message.return_value = StartTrace(
+        experiment_id="0",
+        timestamp_ms=0,
+        request_metadata=[
+            TraceRequestMetadata(key=k, value=v)
+            for k, v in {**_SERVER_MANAGED_TRACE_METADATA, "user_key": "v"}.items()
+        ],
+    )
+    mock_tracking_store.deprecated_start_trace_v2.return_value = TraceInfoV2(
+        request_id="tr-123",
+        experiment_id="0",
+        timestamp_ms=0,
+        execution_time_ms=None,
+        status=TraceStatus.IN_PROGRESS,
+    )
+
+    response = _deprecated_start_trace_v2()
+
+    assert response.status_code == 200
+    assert mock_tracking_store.deprecated_start_trace_v2.call_args.kwargs["request_metadata"] == {
+        "user_key": "v"
+    }
+
+
+def test_deprecated_end_trace_v2_handler_drops_server_managed_metadata(
+    mock_get_request_message, mock_tracking_store
+):
+    mock_get_request_message.return_value = EndTrace(
+        timestamp_ms=1,
+        request_metadata=[
+            TraceRequestMetadata(key=k, value=v)
+            for k, v in {**_SERVER_MANAGED_TRACE_METADATA, "user_key": "v"}.items()
+        ],
+    )
+    mock_tracking_store.deprecated_end_trace_v2.return_value = TraceInfoV2(
+        request_id="tr-123",
+        experiment_id="0",
+        timestamp_ms=0,
+        execution_time_ms=1,
+        status=TraceStatus.OK,
+    )
+
+    response = _deprecated_end_trace_v2(request_id="tr-123")
+
+    assert response.status_code == 200
+    assert mock_tracking_store.deprecated_end_trace_v2.call_args.kwargs["request_metadata"] == {
+        "user_key": "v"
+    }
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "MLFLOW.GATEWAY.ENDPOINTID",
+        "mlflow.auth.UserName",
+        "mlflow.auth.username ",
+        "mlflow.auth.us\u00e9rname",
+        "mlflow.gateway.endpoint\u200bId",
+        "\uff4dlflow.auth.username",
+    ],
+)
+def test_start_trace_v3_handler_drops_collation_equivalent_server_managed_metadata(
+    mock_get_request_message, mock_tracking_store, key
+):
+    trace_info = TraceInfo(
+        trace_id="tr-123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        state=TraceState.OK,
+        trace_metadata={key: "v", "user_key": "v"},
+    )
+    mock_get_request_message.return_value = StartTraceV3(
+        trace=ProtoTrace(trace_info=trace_info.to_proto())
+    )
+    mock_tracking_store.start_trace.side_effect = lambda trace_info: trace_info
+
+    response = _start_trace_v3()
+
+    assert response.status_code == 200
+    assert mock_tracking_store.start_trace.call_args.args[0].trace_metadata == {"user_key": "v"}
 
 
 def test_link_prompts_to_trace_handler(mock_get_request_message, mock_tracking_store):
