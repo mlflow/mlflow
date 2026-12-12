@@ -975,6 +975,65 @@ def test_schema_enforcement_for_optional_columns():
         _enforce_schema(pd_data, signature.inputs)
 
 
+@pytest.mark.parametrize("first_row", [{"a": 1}, {"a": 1, "b": None}])
+@pytest.mark.parametrize(
+    ("value", "dtype"),
+    [(3, DataType.long), (2**53 - 1, DataType.long), (np.int32(-(2**31)), DataType.integer)],
+)
+def test_inferred_signature_accepts_optional_integer_column(first_row, value, dtype):
+    data = [first_row, {"a": 2, "b": value}]
+    signature = infer_signature(data)
+
+    assert signature.inputs == Schema([
+        ColSpec(DataType.long, "a"),
+        ColSpec(dtype, "b", required=False),
+    ])
+    pd.testing.assert_frame_equal(_enforce_schema(data, signature.inputs), pd.DataFrame(data))
+
+
+@pytest.mark.parametrize(
+    ("dtype", "values"),
+    [
+        (DataType.long, [3.0]),
+        (DataType.long, [None, 3.5]),
+        (DataType.long, [None, np.inf]),
+        (DataType.long, [None, 2**53 + 1]),
+        (DataType.integer, [None, 2**31]),
+        (DataType.integer, [None, -(2**31) - 1]),
+    ],
+)
+def test_optional_integer_column_rejects_unsafe_floats(dtype, values):
+    schema = Schema([ColSpec(dtype, "b", required=False)])
+    with pytest.raises(MlflowException, match="Incompatible input types for column b"):
+        _enforce_schema(pd.DataFrame({"b": values}), schema)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [{"a": 1}, {"a": 2, "b": 3}],
+        [{"a": 1}],
+        [{"a": 2, "b": 3}],
+    ],
+    ids=["partially-missing", "omitted", "fully-populated"],
+)
+def test_optional_integer_column_in_saved_input_example(tmp_path, data):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    example = [{"a": 1}, {"a": 2, "b": 3}]
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path, python_model=IdentityModel(), input_example=example, pip_requirements=[]
+    )
+    model = mlflow.pyfunc.load_model(path)
+
+    assert model.metadata.signature is not None
+    assert model.metadata.signature.inputs == infer_signature(example).inputs
+    pd.testing.assert_frame_equal(model.predict(data), pd.DataFrame(data))
+
+
 def test_schema_enforcement_for_list_inputs_back_compatibility_check():
     # Test Dict[str, scalar or List[str]]
     test_signature = {
