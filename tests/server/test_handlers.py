@@ -19,9 +19,12 @@ from mlflow.entities import (
     Experiment,
     FallbackStrategy,
     GatewayBudgetPolicy,
+    GatewayRateLimit,
     Issue,
     IssueSeverity,
     IssueStatus,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
     RunStatus,
     ScorerVersion,
     Span,
@@ -177,6 +180,10 @@ from mlflow.protos.service_pb2 import (
 from mlflow.protos.service_pb2 import (
     GatewayModelLinkageType as ProtoGatewayModelLinkageType,
 )
+from mlflow.protos.service_pb2 import GatewayRateLimit as ProtoGatewayRateLimit
+from mlflow.protos.service_pb2 import GatewayRateLimitConfig as ProtoGatewayRateLimitConfig
+from mlflow.protos.service_pb2 import RateLimitKey as ProtoRateLimitKey
+from mlflow.protos.service_pb2 import RateLimitRenewalPeriod as ProtoRateLimitRenewalPeriod
 from mlflow.protos.service_pb2 import Trace as ProtoTrace
 from mlflow.protos.webhooks_pb2 import ListWebhooks
 from mlflow.server import (
@@ -6343,6 +6350,87 @@ def test_gateway_endpoint_handlers_pass_exclude_content_only_when_set(
         assert "exclude_content" not in update_kwargs
     else:
         assert update_kwargs["exclude_content"] is exclude_content
+
+
+@pytest.mark.parametrize("mode", ["omitted", "empty", "populated"])
+def test_gateway_endpoint_handlers_pass_rate_limits(
+    mock_get_request_message, mock_tracking_store, mode
+):
+    mock_endpoint = mock.MagicMock()
+    mock_endpoint.to_proto.return_value = GatewayEndpoint(endpoint_id="ep-123")
+    mock_tracking_store.create_gateway_endpoint.return_value = mock_endpoint
+    mock_tracking_store.update_gateway_endpoint.return_value = mock_endpoint
+
+    create_msg = CreateGatewayEndpoint(name="valid-name")
+    config = create_msg.model_configs.add()
+    config.model_definition_id = "d-123"
+    config.linkage_type = ProtoGatewayModelLinkageType.PRIMARY
+    update_msg = UpdateGatewayEndpoint(endpoint_id="ep-123")
+
+    if mode == "empty":
+        create_msg.rate_limit_config.CopyFrom(ProtoGatewayRateLimitConfig())
+        update_msg.rate_limit_config.CopyFrom(ProtoGatewayRateLimitConfig())
+    elif mode == "populated":
+        proto_rl = ProtoGatewayRateLimitConfig(
+            rate_limits=[
+                ProtoGatewayRateLimit(
+                    key=ProtoRateLimitKey.SERVICE,
+                    renewal_period=ProtoRateLimitRenewalPeriod.MINUTE,
+                    requests=0,
+                )
+            ]
+        )
+        create_msg.rate_limit_config.CopyFrom(proto_rl)
+        update_msg.rate_limit_config.CopyFrom(proto_rl)
+
+    mock_get_request_message.return_value = create_msg
+    assert _create_gateway_endpoint().status_code == 200
+    mock_get_request_message.return_value = update_msg
+    assert _update_gateway_endpoint().status_code == 200
+
+    create_kwargs = mock_tracking_store.create_gateway_endpoint.call_args.kwargs
+    update_kwargs = mock_tracking_store.update_gateway_endpoint.call_args.kwargs
+    expected = [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 0)]
+
+    if mode == "populated":
+        assert create_kwargs["rate_limits"] == expected
+        assert update_kwargs["rate_limits"] == expected
+    elif mode == "empty":
+        assert "rate_limits" not in create_kwargs
+        assert update_kwargs["rate_limits"] == []
+    else:
+        assert "rate_limits" not in create_kwargs
+        assert "rate_limits" not in update_kwargs
+
+
+@pytest.mark.parametrize(
+    "rate_limits_payload",
+    [
+        [{"renewal_period": "MINUTE", "requests": 10}],
+        [{"key": "SERVICE", "requests": 10}],
+        [{"key": "SERVICE", "renewal_period": "MINUTE"}],
+        [{"key": "SERVICE", "renewal_period": "MINUTE", "requests": -1}],
+        [
+            {"key": "SERVICE", "renewal_period": "MINUTE", "requests": 10},
+            {"key": "SERVICE", "renewal_period": "MINUTE", "requests": 20},
+        ],
+    ],
+)
+def test_gateway_endpoint_handlers_reject_invalid_rate_limits(
+    mock_tracking_store, rate_limits_payload
+):
+    with app.test_request_context(
+        "/api/3.0/mlflow/gateway/endpoints/update",
+        method="POST",
+        json={
+            "endpoint_id": "ep-123",
+            "rate_limit_config": {"rate_limits": rate_limits_payload},
+        },
+    ):
+        response = _update_gateway_endpoint()
+
+    assert response.status_code == 400
+    mock_tracking_store.update_gateway_endpoint.assert_not_called()
 
 
 def test_update_gateway_endpoint_rejects_unspecified_linkage_type(

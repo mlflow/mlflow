@@ -17,6 +17,7 @@ from mlflow.entities import (
     GatewayEndpointModelMapping,
     GatewayEndpointTag,
     GatewayModelDefinition,
+    GatewayRateLimit,
     GatewaySecretInfo,
     RoutingStrategy,
 )
@@ -28,7 +29,7 @@ from mlflow.entities.gateway_budget_policy import (
     BudgetUnit,
     GatewayBudgetPolicy,
 )
-from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
+from mlflow.entities.gateway_endpoint import GatewayModelLinkageType, validate_rate_limits
 from mlflow.entities.gateway_guardrail import (
     GatewayGuardrail,
     GatewayGuardrailConfig,
@@ -121,6 +122,22 @@ def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool
             "exclude_content can only be enabled when usage_tracking is enabled",
             error_code=INVALID_PARAMETER_VALUE,
         )
+
+
+def _serialize_rate_limits(rate_limits: list[GatewayRateLimit] | None) -> str | None:
+    if rate_limits is None:
+        return None
+    validate_rate_limits(rate_limits)
+    if not rate_limits:
+        return None
+    return json.dumps([
+        {
+            "key": limit.key.value,
+            "renewal_period": limit.renewal_period.value,
+            "requests": limit.requests,
+        }
+        for limit in rate_limits
+    ])
 
 
 _TARGETED_BUDGET_SCOPES = (BudgetTargetScope.ENDPOINT.value, BudgetTargetScope.USER.value)
@@ -632,6 +649,7 @@ class SqlAlchemyGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool = True,
         exclude_content: bool = False,
+        rate_limits: list[GatewayRateLimit] | None = None,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -653,14 +671,16 @@ class SqlAlchemyGatewayStoreMixin:
                             When True, prompts, messages, and model responses are dropped
                             from traces while usage metadata (token counts, latency,
                             status) is kept. Requires usage_tracking to be True.
+            rate_limits: Optional list of fixed-window request rate limits for the endpoint.
 
         Returns:
             Endpoint entity with model_mappings populated.
 
         Raises:
             MlflowException: If model_configs list is empty, or exclude_content is True
-                while usage_tracking is False (INVALID_PARAMETER_VALUE), or if any
-                referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
+                while usage_tracking is False, or rate_limits are invalid
+                (INVALID_PARAMETER_VALUE), or if any referenced model definition does not
+                exist (RESOURCE_DOES_NOT_EXIST).
         """
         if not model_configs:
             raise MlflowException(
@@ -668,6 +688,7 @@ class SqlAlchemyGatewayStoreMixin:
                 error_code=INVALID_PARAMETER_VALUE,
             )
         _validate_exclude_content(exclude_content, usage_tracking)
+        rate_limits_json = _serialize_rate_limits(rate_limits)
 
         with self.ManagedSessionMaker(read_only=False) as session:
             # Validate all model definitions exist
@@ -731,6 +752,7 @@ class SqlAlchemyGatewayStoreMixin:
                     else None,
                     usage_tracking=usage_tracking,
                     exclude_content=bool(exclude_content),
+                    rate_limits_json=rate_limits_json,
                 )
             )
             session.add(sql_endpoint)
@@ -800,6 +822,7 @@ class SqlAlchemyGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
         exclude_content: bool | None = None,
+        rate_limits: list[GatewayRateLimit] | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -817,10 +840,14 @@ class SqlAlchemyGatewayStoreMixin:
                             traces while keeping usage metadata. Can only be True when
                             the endpoint ends up with usage tracking enabled; disabling
                             usage tracking clears it.
+            rate_limits: Optional list of request rate limits. When None, existing limits
+                        are preserved; when an empty list, existing limits are cleared.
 
         Returns:
             Updated Endpoint entity.
         """
+        rate_limits_json = _serialize_rate_limits(rate_limits) if rate_limits is not None else None
+
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_endpoint = self._get_entity_or_raise(
                 session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
@@ -919,6 +946,9 @@ class SqlAlchemyGatewayStoreMixin:
                     "max_attempts": fallback_config.max_attempts,
                     "model_definition_ids": existing_config.get("model_definition_ids", []),
                 })
+
+            if rate_limits is not None:
+                sql_endpoint.rate_limits_json = rate_limits_json
 
             sql_endpoint.last_updated_at = get_current_time_millis()
             if updated_by:

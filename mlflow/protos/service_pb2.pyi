@@ -235,6 +235,44 @@ LoggedModel files such as model weights / agent code.
 """
 Global___LoggedModelStatus: _TypeAlias = LoggedModelStatus  # noqa: Y015
 
+class _RateLimitKey:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _RateLimitKeyEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_RateLimitKey.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    RATE_LIMIT_KEY_UNSPECIFIED: _RateLimitKey.ValueType  # 0
+    SERVICE: _RateLimitKey.ValueType  # 1
+    """All callers of the endpoint share one counter."""
+    USER_DEFAULT: _RateLimitKey.ValueType  # 2
+    """Each caller has an independent counter with the same allowance."""
+
+class RateLimitKey(_RateLimitKey, metaclass=_RateLimitKeyEnumTypeWrapper): ...
+
+RATE_LIMIT_KEY_UNSPECIFIED: RateLimitKey.ValueType  # 0
+SERVICE: RateLimitKey.ValueType  # 1
+"""All callers of the endpoint share one counter."""
+USER_DEFAULT: RateLimitKey.ValueType  # 2
+"""Each caller has an independent counter with the same allowance."""
+Global___RateLimitKey: _TypeAlias = RateLimitKey  # noqa: Y015
+
+class _RateLimitRenewalPeriod:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _RateLimitRenewalPeriodEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_RateLimitRenewalPeriod.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED: _RateLimitRenewalPeriod.ValueType  # 0
+    MINUTE: _RateLimitRenewalPeriod.ValueType  # 1
+    HOUR: _RateLimitRenewalPeriod.ValueType  # 2
+
+class RateLimitRenewalPeriod(_RateLimitRenewalPeriod, metaclass=_RateLimitRenewalPeriodEnumTypeWrapper): ...
+
+RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED: RateLimitRenewalPeriod.ValueType  # 0
+MINUTE: RateLimitRenewalPeriod.ValueType  # 1
+HOUR: RateLimitRenewalPeriod.ValueType  # 2
+Global___RateLimitRenewalPeriod: _TypeAlias = RateLimitRenewalPeriod  # noqa: Y015
+
 class _RoutingStrategy:
     ValueType = _typing.NewType("ValueType", _builtins.int)
     V: _TypeAlias = ValueType  # noqa: Y015
@@ -6260,6 +6298,54 @@ class GatewayEndpointModelMapping(_message.Message):
 Global___GatewayEndpointModelMapping: _TypeAlias = GatewayEndpointModelMapping  # noqa: Y015
 
 @_typing.final
+class GatewayRateLimit(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    KEY_FIELD_NUMBER: _builtins.int
+    RENEWAL_PERIOD_FIELD_NUMBER: _builtins.int
+    REQUESTS_FIELD_NUMBER: _builtins.int
+    key: Global___RateLimitKey.ValueType
+    renewal_period: Global___RateLimitRenewalPeriod.ValueType
+    requests: _builtins.int
+    """Maximum requests per fixed window. Zero blocks all requests."""
+    def __init__(
+        self,
+        *,
+        key: Global___RateLimitKey.ValueType | None = ...,
+        renewal_period: Global___RateLimitRenewalPeriod.ValueType | None = ...,
+        requests: _builtins.int | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["key", b"key", "renewal_period", b"renewal_period", "requests", b"requests"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["key", b"key", "renewal_period", b"renewal_period", "requests", b"requests"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GatewayRateLimit: _TypeAlias = GatewayRateLimit  # noqa: Y015
+
+@_typing.final
+class GatewayRateLimitConfig(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RATE_LIMITS_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def rate_limits(self) -> _containers.RepeatedCompositeFieldContainer[Global___GatewayRateLimit]:
+        """At most one limit for each key and renewal period pair."""
+
+    def __init__(
+        self,
+        *,
+        rate_limits: _abc.Iterable[Global___GatewayRateLimit] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["rate_limits", b"rate_limits"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GatewayRateLimitConfig: _TypeAlias = GatewayRateLimitConfig  # noqa: Y015
+
+@_typing.final
 class GatewayEndpoint(_message.Message):
     """Endpoint entity representing an LLM gateway endpoint"""
 
@@ -6278,6 +6364,7 @@ class GatewayEndpoint(_message.Message):
     EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
     USAGE_TRACKING_FIELD_NUMBER: _builtins.int
     EXCLUDE_CONTENT_FIELD_NUMBER: _builtins.int
+    RATE_LIMIT_CONFIG_FIELD_NUMBER: _builtins.int
     endpoint_id: _builtins.str
     """Unique identifier for the endpoint"""
     name: _builtins.str
@@ -6318,6 +6405,10 @@ class GatewayEndpoint(_message.Message):
     def fallback_config(self) -> Global___FallbackConfig:
         """Fallback configuration (populated if routing_strategy is FALLBACK)"""
 
+    @_builtins.property
+    def rate_limit_config(self) -> Global___GatewayRateLimitConfig:
+        """Request limits, omitted when none are configured."""
+
     def __init__(
         self,
         *,
@@ -6334,10 +6425,11 @@ class GatewayEndpoint(_message.Message):
         experiment_id: _builtins.str | None = ...,
         usage_tracking: _builtins.bool | None = ...,
         exclude_content: _builtins.bool | None = ...,
+        rate_limit_config: Global___GatewayRateLimitConfig | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "name", b"name", "rate_limit_config", b"rate_limit_config", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "model_mappings", b"model_mappings", "name", b"name", "routing_strategy", b"routing_strategy", "tags", b"tags", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_at", b"created_at", "created_by", b"created_by", "endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "last_updated_at", b"last_updated_at", "last_updated_by", b"last_updated_by", "model_mappings", b"model_mappings", "name", b"name", "rate_limit_config", b"rate_limit_config", "routing_strategy", b"routing_strategy", "tags", b"tags", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -7100,6 +7192,7 @@ class CreateGatewayEndpoint(_message.Message):
     EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
     USAGE_TRACKING_FIELD_NUMBER: _builtins.int
     EXCLUDE_CONTENT_FIELD_NUMBER: _builtins.int
+    RATE_LIMIT_CONFIG_FIELD_NUMBER: _builtins.int
     name: _builtins.str
     """Optional user-friendly name for the endpoint"""
     created_by: _builtins.str
@@ -7128,6 +7221,10 @@ class CreateGatewayEndpoint(_message.Message):
     def fallback_config(self) -> Global___FallbackConfig:
         """Optional fallback configuration (includes strategy, max_attempts)"""
 
+    @_builtins.property
+    def rate_limit_config(self) -> Global___GatewayRateLimitConfig:
+        """Optional request limits for this endpoint."""
+
     def __init__(
         self,
         *,
@@ -7139,10 +7236,11 @@ class CreateGatewayEndpoint(_message.Message):
         experiment_id: _builtins.str | None = ...,
         usage_tracking: _builtins.bool | None = ...,
         exclude_content: _builtins.bool | None = ...,
+        rate_limit_config: Global___GatewayRateLimitConfig | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "rate_limit_config", b"rate_limit_config", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["created_by", b"created_by", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "rate_limit_config", b"rate_limit_config", "routing_strategy", b"routing_strategy", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -7224,6 +7322,7 @@ class UpdateGatewayEndpoint(_message.Message):
     EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
     USAGE_TRACKING_FIELD_NUMBER: _builtins.int
     EXCLUDE_CONTENT_FIELD_NUMBER: _builtins.int
+    RATE_LIMIT_CONFIG_FIELD_NUMBER: _builtins.int
     endpoint_id: _builtins.str
     """ID of the endpoint to update"""
     name: _builtins.str
@@ -7253,6 +7352,10 @@ class UpdateGatewayEndpoint(_message.Message):
     def fallback_config(self) -> Global___FallbackConfig:
         """Optional fallback configuration (includes strategy, max_attempts)"""
 
+    @_builtins.property
+    def rate_limit_config(self) -> Global___GatewayRateLimitConfig:
+        """Omit to preserve existing limits or supply an empty list to clear them."""
+
     def __init__(
         self,
         *,
@@ -7265,10 +7368,11 @@ class UpdateGatewayEndpoint(_message.Message):
         experiment_id: _builtins.str | None = ...,
         usage_tracking: _builtins.bool | None = ...,
         exclude_content: _builtins.bool | None = ...,
+        rate_limit_config: Global___GatewayRateLimitConfig | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "name", b"name", "rate_limit_config", b"rate_limit_config", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["endpoint_id", b"endpoint_id", "exclude_content", b"exclude_content", "experiment_id", b"experiment_id", "fallback_config", b"fallback_config", "model_configs", b"model_configs", "name", b"name", "rate_limit_config", b"rate_limit_config", "routing_strategy", b"routing_strategy", "updated_by", b"updated_by", "usage_tracking", b"usage_tracking"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

@@ -1084,6 +1084,232 @@ public final class Service {
   }
 
   /**
+   * Protobuf enum {@code mlflow.RateLimitKey}
+   */
+  public enum RateLimitKey
+      implements com.google.protobuf.ProtocolMessageEnum {
+    /**
+     * <code>RATE_LIMIT_KEY_UNSPECIFIED = 0 [(.mlflow.enum_value_visibility) = PUBLIC_UNDOCUMENTED];</code>
+     */
+    RATE_LIMIT_KEY_UNSPECIFIED(0),
+    /**
+     * <pre>
+     * All callers of the endpoint share one counter.
+     * </pre>
+     *
+     * <code>SERVICE = 1;</code>
+     */
+    SERVICE(1),
+    /**
+     * <pre>
+     * Each caller has an independent counter with the same allowance.
+     * </pre>
+     *
+     * <code>USER_DEFAULT = 2;</code>
+     */
+    USER_DEFAULT(2),
+    ;
+
+    /**
+     * <code>RATE_LIMIT_KEY_UNSPECIFIED = 0 [(.mlflow.enum_value_visibility) = PUBLIC_UNDOCUMENTED];</code>
+     */
+    public static final int RATE_LIMIT_KEY_UNSPECIFIED_VALUE = 0;
+    /**
+     * <pre>
+     * All callers of the endpoint share one counter.
+     * </pre>
+     *
+     * <code>SERVICE = 1;</code>
+     */
+    public static final int SERVICE_VALUE = 1;
+    /**
+     * <pre>
+     * Each caller has an independent counter with the same allowance.
+     * </pre>
+     *
+     * <code>USER_DEFAULT = 2;</code>
+     */
+    public static final int USER_DEFAULT_VALUE = 2;
+
+
+    public final int getNumber() {
+      return value;
+    }
+
+    /**
+     * @param value The numeric wire value of the corresponding enum entry.
+     * @return The enum associated with the given numeric wire value.
+     * @deprecated Use {@link #forNumber(int)} instead.
+     */
+    @java.lang.Deprecated
+    public static RateLimitKey valueOf(int value) {
+      return forNumber(value);
+    }
+
+    /**
+     * @param value The numeric wire value of the corresponding enum entry.
+     * @return The enum associated with the given numeric wire value.
+     */
+    public static RateLimitKey forNumber(int value) {
+      switch (value) {
+        case 0: return RATE_LIMIT_KEY_UNSPECIFIED;
+        case 1: return SERVICE;
+        case 2: return USER_DEFAULT;
+        default: return null;
+      }
+    }
+
+    public static com.google.protobuf.Internal.EnumLiteMap<RateLimitKey>
+        internalGetValueMap() {
+      return internalValueMap;
+    }
+    private static final com.google.protobuf.Internal.EnumLiteMap<
+        RateLimitKey> internalValueMap =
+          new com.google.protobuf.Internal.EnumLiteMap<RateLimitKey>() {
+            public RateLimitKey findValueByNumber(int number) {
+              return RateLimitKey.forNumber(number);
+            }
+          };
+
+    public final com.google.protobuf.Descriptors.EnumValueDescriptor
+        getValueDescriptor() {
+      return getDescriptor().getValues().get(ordinal());
+    }
+    public final com.google.protobuf.Descriptors.EnumDescriptor
+        getDescriptorForType() {
+      return getDescriptor();
+    }
+    public static final com.google.protobuf.Descriptors.EnumDescriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(7);
+    }
+
+    private static final RateLimitKey[] VALUES = values();
+
+    public static RateLimitKey valueOf(
+        com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
+      if (desc.getType() != getDescriptor()) {
+        throw new java.lang.IllegalArgumentException(
+          "EnumValueDescriptor is not for this type.");
+      }
+      return VALUES[desc.getIndex()];
+    }
+
+    private final int value;
+
+    private RateLimitKey(int value) {
+      this.value = value;
+    }
+
+    // @@protoc_insertion_point(enum_scope:mlflow.RateLimitKey)
+  }
+
+  /**
+   * Protobuf enum {@code mlflow.RateLimitRenewalPeriod}
+   */
+  public enum RateLimitRenewalPeriod
+      implements com.google.protobuf.ProtocolMessageEnum {
+    /**
+     * <code>RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED = 0 [(.mlflow.enum_value_visibility) = PUBLIC_UNDOCUMENTED];</code>
+     */
+    RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED(0),
+    /**
+     * <code>MINUTE = 1;</code>
+     */
+    MINUTE(1),
+    /**
+     * <code>HOUR = 2;</code>
+     */
+    HOUR(2),
+    ;
+
+    /**
+     * <code>RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED = 0 [(.mlflow.enum_value_visibility) = PUBLIC_UNDOCUMENTED];</code>
+     */
+    public static final int RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED_VALUE = 0;
+    /**
+     * <code>MINUTE = 1;</code>
+     */
+    public static final int MINUTE_VALUE = 1;
+    /**
+     * <code>HOUR = 2;</code>
+     */
+    public static final int HOUR_VALUE = 2;
+
+
+    public final int getNumber() {
+      return value;
+    }
+
+    /**
+     * @param value The numeric wire value of the corresponding enum entry.
+     * @return The enum associated with the given numeric wire value.
+     * @deprecated Use {@link #forNumber(int)} instead.
+     */
+    @java.lang.Deprecated
+    public static RateLimitRenewalPeriod valueOf(int value) {
+      return forNumber(value);
+    }
+
+    /**
+     * @param value The numeric wire value of the corresponding enum entry.
+     * @return The enum associated with the given numeric wire value.
+     */
+    public static RateLimitRenewalPeriod forNumber(int value) {
+      switch (value) {
+        case 0: return RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED;
+        case 1: return MINUTE;
+        case 2: return HOUR;
+        default: return null;
+      }
+    }
+
+    public static com.google.protobuf.Internal.EnumLiteMap<RateLimitRenewalPeriod>
+        internalGetValueMap() {
+      return internalValueMap;
+    }
+    private static final com.google.protobuf.Internal.EnumLiteMap<
+        RateLimitRenewalPeriod> internalValueMap =
+          new com.google.protobuf.Internal.EnumLiteMap<RateLimitRenewalPeriod>() {
+            public RateLimitRenewalPeriod findValueByNumber(int number) {
+              return RateLimitRenewalPeriod.forNumber(number);
+            }
+          };
+
+    public final com.google.protobuf.Descriptors.EnumValueDescriptor
+        getValueDescriptor() {
+      return getDescriptor().getValues().get(ordinal());
+    }
+    public final com.google.protobuf.Descriptors.EnumDescriptor
+        getDescriptorForType() {
+      return getDescriptor();
+    }
+    public static final com.google.protobuf.Descriptors.EnumDescriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(8);
+    }
+
+    private static final RateLimitRenewalPeriod[] VALUES = values();
+
+    public static RateLimitRenewalPeriod valueOf(
+        com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
+      if (desc.getType() != getDescriptor()) {
+        throw new java.lang.IllegalArgumentException(
+          "EnumValueDescriptor is not for this type.");
+      }
+      return VALUES[desc.getIndex()];
+    }
+
+    private final int value;
+
+    private RateLimitRenewalPeriod(int value) {
+      this.value = value;
+    }
+
+    // @@protoc_insertion_point(enum_scope:mlflow.RateLimitRenewalPeriod)
+  }
+
+  /**
    * <pre>
    * Routing strategy for endpoints
    * </pre>
@@ -1168,7 +1394,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(7);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(9);
     }
 
     private static final RoutingStrategy[] VALUES = values();
@@ -1276,7 +1502,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(8);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(10);
     }
 
     private static final FallbackStrategy[] VALUES = values();
@@ -1401,7 +1627,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(9);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(11);
     }
 
     private static final GatewayModelLinkageType[] VALUES = values();
@@ -1537,7 +1763,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(10);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(12);
     }
 
     private static final BudgetDurationUnit[] VALUES = values();
@@ -1680,7 +1906,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(11);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(13);
     }
 
     private static final BudgetTargetScope[] VALUES = values();
@@ -1789,7 +2015,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(12);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(14);
     }
 
     private static final BudgetAction[] VALUES = values();
@@ -1889,7 +2115,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(13);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(15);
     }
 
     private static final BudgetUnit[] VALUES = values();
@@ -1998,7 +2224,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(14);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(16);
     }
 
     private static final GuardrailStage[] VALUES = values();
@@ -2107,7 +2333,7 @@ public final class Service {
     }
     public static final com.google.protobuf.Descriptors.EnumDescriptor
         getDescriptor() {
-      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(15);
+      return org.mlflow.api.proto.Service.getDescriptor().getEnumTypes().get(17);
     }
 
     private static final GuardrailAction[] VALUES = values();
@@ -213122,6 +213348,1687 @@ public final class Service {
 
   }
 
+  public interface GatewayRateLimitOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:mlflow.GatewayRateLimit)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <code>optional .mlflow.RateLimitKey key = 1;</code>
+     * @return Whether the key field is set.
+     */
+    boolean hasKey();
+    /**
+     * <code>optional .mlflow.RateLimitKey key = 1;</code>
+     * @return The key.
+     */
+    org.mlflow.api.proto.Service.RateLimitKey getKey();
+
+    /**
+     * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+     * @return Whether the renewalPeriod field is set.
+     */
+    boolean hasRenewalPeriod();
+    /**
+     * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+     * @return The renewalPeriod.
+     */
+    org.mlflow.api.proto.Service.RateLimitRenewalPeriod getRenewalPeriod();
+
+    /**
+     * <pre>
+     * Maximum requests per fixed window. Zero blocks all requests.
+     * </pre>
+     *
+     * <code>optional int64 requests = 3;</code>
+     * @return Whether the requests field is set.
+     */
+    boolean hasRequests();
+    /**
+     * <pre>
+     * Maximum requests per fixed window. Zero blocks all requests.
+     * </pre>
+     *
+     * <code>optional int64 requests = 3;</code>
+     * @return The requests.
+     */
+    long getRequests();
+  }
+  /**
+   * Protobuf type {@code mlflow.GatewayRateLimit}
+   */
+  public static final class GatewayRateLimit extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:mlflow.GatewayRateLimit)
+      GatewayRateLimitOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use GatewayRateLimit.newBuilder() to construct.
+    private GatewayRateLimit(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private GatewayRateLimit() {
+      key_ = 0;
+      renewalPeriod_ = 0;
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new GatewayRateLimit();
+    }
+
+    @java.lang.Override
+    public final com.google.protobuf.UnknownFieldSet
+    getUnknownFields() {
+      return this.unknownFields;
+    }
+    private GatewayRateLimit(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      this();
+      if (extensionRegistry == null) {
+        throw new java.lang.NullPointerException();
+      }
+      int mutable_bitField0_ = 0;
+      com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+          com.google.protobuf.UnknownFieldSet.newBuilder();
+      try {
+        boolean done = false;
+        while (!done) {
+          int tag = input.readTag();
+          switch (tag) {
+            case 0:
+              done = true;
+              break;
+            case 8: {
+              int rawValue = input.readEnum();
+                @SuppressWarnings("deprecation")
+              org.mlflow.api.proto.Service.RateLimitKey value = org.mlflow.api.proto.Service.RateLimitKey.valueOf(rawValue);
+              if (value == null) {
+                unknownFields.mergeVarintField(1, rawValue);
+              } else {
+                bitField0_ |= 0x00000001;
+                key_ = rawValue;
+              }
+              break;
+            }
+            case 16: {
+              int rawValue = input.readEnum();
+                @SuppressWarnings("deprecation")
+              org.mlflow.api.proto.Service.RateLimitRenewalPeriod value = org.mlflow.api.proto.Service.RateLimitRenewalPeriod.valueOf(rawValue);
+              if (value == null) {
+                unknownFields.mergeVarintField(2, rawValue);
+              } else {
+                bitField0_ |= 0x00000002;
+                renewalPeriod_ = rawValue;
+              }
+              break;
+            }
+            case 24: {
+              bitField0_ |= 0x00000004;
+              requests_ = input.readInt64();
+              break;
+            }
+            default: {
+              if (!parseUnknownField(
+                  input, unknownFields, extensionRegistry, tag)) {
+                done = true;
+              }
+              break;
+            }
+          }
+        }
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.setUnfinishedMessage(this);
+      } catch (java.io.IOException e) {
+        throw new com.google.protobuf.InvalidProtocolBufferException(
+            e).setUnfinishedMessage(this);
+      } finally {
+        this.unknownFields = unknownFields.build();
+        makeExtensionsImmutable();
+      }
+    }
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimit_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimit_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              org.mlflow.api.proto.Service.GatewayRateLimit.class, org.mlflow.api.proto.Service.GatewayRateLimit.Builder.class);
+    }
+
+    private int bitField0_;
+    public static final int KEY_FIELD_NUMBER = 1;
+    private int key_;
+    /**
+     * <code>optional .mlflow.RateLimitKey key = 1;</code>
+     * @return Whether the key field is set.
+     */
+    @java.lang.Override public boolean hasKey() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <code>optional .mlflow.RateLimitKey key = 1;</code>
+     * @return The key.
+     */
+    @java.lang.Override public org.mlflow.api.proto.Service.RateLimitKey getKey() {
+      @SuppressWarnings("deprecation")
+      org.mlflow.api.proto.Service.RateLimitKey result = org.mlflow.api.proto.Service.RateLimitKey.valueOf(key_);
+      return result == null ? org.mlflow.api.proto.Service.RateLimitKey.RATE_LIMIT_KEY_UNSPECIFIED : result;
+    }
+
+    public static final int RENEWAL_PERIOD_FIELD_NUMBER = 2;
+    private int renewalPeriod_;
+    /**
+     * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+     * @return Whether the renewalPeriod field is set.
+     */
+    @java.lang.Override public boolean hasRenewalPeriod() {
+      return ((bitField0_ & 0x00000002) != 0);
+    }
+    /**
+     * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+     * @return The renewalPeriod.
+     */
+    @java.lang.Override public org.mlflow.api.proto.Service.RateLimitRenewalPeriod getRenewalPeriod() {
+      @SuppressWarnings("deprecation")
+      org.mlflow.api.proto.Service.RateLimitRenewalPeriod result = org.mlflow.api.proto.Service.RateLimitRenewalPeriod.valueOf(renewalPeriod_);
+      return result == null ? org.mlflow.api.proto.Service.RateLimitRenewalPeriod.RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED : result;
+    }
+
+    public static final int REQUESTS_FIELD_NUMBER = 3;
+    private long requests_;
+    /**
+     * <pre>
+     * Maximum requests per fixed window. Zero blocks all requests.
+     * </pre>
+     *
+     * <code>optional int64 requests = 3;</code>
+     * @return Whether the requests field is set.
+     */
+    @java.lang.Override
+    public boolean hasRequests() {
+      return ((bitField0_ & 0x00000004) != 0);
+    }
+    /**
+     * <pre>
+     * Maximum requests per fixed window. Zero blocks all requests.
+     * </pre>
+     *
+     * <code>optional int64 requests = 3;</code>
+     * @return The requests.
+     */
+    @java.lang.Override
+    public long getRequests() {
+      return requests_;
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (((bitField0_ & 0x00000001) != 0)) {
+        output.writeEnum(1, key_);
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        output.writeEnum(2, renewalPeriod_);
+      }
+      if (((bitField0_ & 0x00000004) != 0)) {
+        output.writeInt64(3, requests_);
+      }
+      unknownFields.writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeEnumSize(1, key_);
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeEnumSize(2, renewalPeriod_);
+      }
+      if (((bitField0_ & 0x00000004) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeInt64Size(3, requests_);
+      }
+      size += unknownFields.getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof org.mlflow.api.proto.Service.GatewayRateLimit)) {
+        return super.equals(obj);
+      }
+      org.mlflow.api.proto.Service.GatewayRateLimit other = (org.mlflow.api.proto.Service.GatewayRateLimit) obj;
+
+      if (hasKey() != other.hasKey()) return false;
+      if (hasKey()) {
+        if (key_ != other.key_) return false;
+      }
+      if (hasRenewalPeriod() != other.hasRenewalPeriod()) return false;
+      if (hasRenewalPeriod()) {
+        if (renewalPeriod_ != other.renewalPeriod_) return false;
+      }
+      if (hasRequests() != other.hasRequests()) return false;
+      if (hasRequests()) {
+        if (getRequests()
+            != other.getRequests()) return false;
+      }
+      if (!unknownFields.equals(other.unknownFields)) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (hasKey()) {
+        hash = (37 * hash) + KEY_FIELD_NUMBER;
+        hash = (53 * hash) + key_;
+      }
+      if (hasRenewalPeriod()) {
+        hash = (37 * hash) + RENEWAL_PERIOD_FIELD_NUMBER;
+        hash = (53 * hash) + renewalPeriod_;
+      }
+      if (hasRequests()) {
+        hash = (37 * hash) + REQUESTS_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+            getRequests());
+      }
+      hash = (29 * hash) + unknownFields.hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimit parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(org.mlflow.api.proto.Service.GatewayRateLimit prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * Protobuf type {@code mlflow.GatewayRateLimit}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:mlflow.GatewayRateLimit)
+        org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimit_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimit_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.Service.GatewayRateLimit.class, org.mlflow.api.proto.Service.GatewayRateLimit.Builder.class);
+      }
+
+      // Construct using org.mlflow.api.proto.Service.GatewayRateLimit.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        key_ = 0;
+        bitField0_ = (bitField0_ & ~0x00000001);
+        renewalPeriod_ = 0;
+        bitField0_ = (bitField0_ & ~0x00000002);
+        requests_ = 0L;
+        bitField0_ = (bitField0_ & ~0x00000004);
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimit_descriptor;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.GatewayRateLimit getDefaultInstanceForType() {
+        return org.mlflow.api.proto.Service.GatewayRateLimit.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.GatewayRateLimit build() {
+        org.mlflow.api.proto.Service.GatewayRateLimit result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.GatewayRateLimit buildPartial() {
+        org.mlflow.api.proto.Service.GatewayRateLimit result = new org.mlflow.api.proto.Service.GatewayRateLimit(this);
+        int from_bitField0_ = bitField0_;
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          to_bitField0_ |= 0x00000001;
+        }
+        result.key_ = key_;
+        if (((from_bitField0_ & 0x00000002) != 0)) {
+          to_bitField0_ |= 0x00000002;
+        }
+        result.renewalPeriod_ = renewalPeriod_;
+        if (((from_bitField0_ & 0x00000004) != 0)) {
+          result.requests_ = requests_;
+          to_bitField0_ |= 0x00000004;
+        }
+        result.bitField0_ = to_bitField0_;
+        onBuilt();
+        return result;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof org.mlflow.api.proto.Service.GatewayRateLimit) {
+          return mergeFrom((org.mlflow.api.proto.Service.GatewayRateLimit)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(org.mlflow.api.proto.Service.GatewayRateLimit other) {
+        if (other == org.mlflow.api.proto.Service.GatewayRateLimit.getDefaultInstance()) return this;
+        if (other.hasKey()) {
+          setKey(other.getKey());
+        }
+        if (other.hasRenewalPeriod()) {
+          setRenewalPeriod(other.getRenewalPeriod());
+        }
+        if (other.hasRequests()) {
+          setRequests(other.getRequests());
+        }
+        this.mergeUnknownFields(other.unknownFields);
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        org.mlflow.api.proto.Service.GatewayRateLimit parsedMessage = null;
+        try {
+          parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          parsedMessage = (org.mlflow.api.proto.Service.GatewayRateLimit) e.getUnfinishedMessage();
+          throw e.unwrapIOException();
+        } finally {
+          if (parsedMessage != null) {
+            mergeFrom(parsedMessage);
+          }
+        }
+        return this;
+      }
+      private int bitField0_;
+
+      private int key_ = 0;
+      /**
+       * <code>optional .mlflow.RateLimitKey key = 1;</code>
+       * @return Whether the key field is set.
+       */
+      @java.lang.Override public boolean hasKey() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <code>optional .mlflow.RateLimitKey key = 1;</code>
+       * @return The key.
+       */
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.RateLimitKey getKey() {
+        @SuppressWarnings("deprecation")
+        org.mlflow.api.proto.Service.RateLimitKey result = org.mlflow.api.proto.Service.RateLimitKey.valueOf(key_);
+        return result == null ? org.mlflow.api.proto.Service.RateLimitKey.RATE_LIMIT_KEY_UNSPECIFIED : result;
+      }
+      /**
+       * <code>optional .mlflow.RateLimitKey key = 1;</code>
+       * @param value The key to set.
+       * @return This builder for chaining.
+       */
+      public Builder setKey(org.mlflow.api.proto.Service.RateLimitKey value) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        bitField0_ |= 0x00000001;
+        key_ = value.getNumber();
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional .mlflow.RateLimitKey key = 1;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearKey() {
+        bitField0_ = (bitField0_ & ~0x00000001);
+        key_ = 0;
+        onChanged();
+        return this;
+      }
+
+      private int renewalPeriod_ = 0;
+      /**
+       * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+       * @return Whether the renewalPeriod field is set.
+       */
+      @java.lang.Override public boolean hasRenewalPeriod() {
+        return ((bitField0_ & 0x00000002) != 0);
+      }
+      /**
+       * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+       * @return The renewalPeriod.
+       */
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.RateLimitRenewalPeriod getRenewalPeriod() {
+        @SuppressWarnings("deprecation")
+        org.mlflow.api.proto.Service.RateLimitRenewalPeriod result = org.mlflow.api.proto.Service.RateLimitRenewalPeriod.valueOf(renewalPeriod_);
+        return result == null ? org.mlflow.api.proto.Service.RateLimitRenewalPeriod.RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED : result;
+      }
+      /**
+       * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+       * @param value The renewalPeriod to set.
+       * @return This builder for chaining.
+       */
+      public Builder setRenewalPeriod(org.mlflow.api.proto.Service.RateLimitRenewalPeriod value) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        bitField0_ |= 0x00000002;
+        renewalPeriod_ = value.getNumber();
+        onChanged();
+        return this;
+      }
+      /**
+       * <code>optional .mlflow.RateLimitRenewalPeriod renewal_period = 2;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearRenewalPeriod() {
+        bitField0_ = (bitField0_ & ~0x00000002);
+        renewalPeriod_ = 0;
+        onChanged();
+        return this;
+      }
+
+      private long requests_ ;
+      /**
+       * <pre>
+       * Maximum requests per fixed window. Zero blocks all requests.
+       * </pre>
+       *
+       * <code>optional int64 requests = 3;</code>
+       * @return Whether the requests field is set.
+       */
+      @java.lang.Override
+      public boolean hasRequests() {
+        return ((bitField0_ & 0x00000004) != 0);
+      }
+      /**
+       * <pre>
+       * Maximum requests per fixed window. Zero blocks all requests.
+       * </pre>
+       *
+       * <code>optional int64 requests = 3;</code>
+       * @return The requests.
+       */
+      @java.lang.Override
+      public long getRequests() {
+        return requests_;
+      }
+      /**
+       * <pre>
+       * Maximum requests per fixed window. Zero blocks all requests.
+       * </pre>
+       *
+       * <code>optional int64 requests = 3;</code>
+       * @param value The requests to set.
+       * @return This builder for chaining.
+       */
+      public Builder setRequests(long value) {
+        bitField0_ |= 0x00000004;
+        requests_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Maximum requests per fixed window. Zero blocks all requests.
+       * </pre>
+       *
+       * <code>optional int64 requests = 3;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearRequests() {
+        bitField0_ = (bitField0_ & ~0x00000004);
+        requests_ = 0L;
+        onChanged();
+        return this;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:mlflow.GatewayRateLimit)
+    }
+
+    // @@protoc_insertion_point(class_scope:mlflow.GatewayRateLimit)
+    private static final org.mlflow.api.proto.Service.GatewayRateLimit DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new org.mlflow.api.proto.Service.GatewayRateLimit();
+    }
+
+    public static org.mlflow.api.proto.Service.GatewayRateLimit getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    @java.lang.Deprecated public static final com.google.protobuf.Parser<GatewayRateLimit>
+        PARSER = new com.google.protobuf.AbstractParser<GatewayRateLimit>() {
+      @java.lang.Override
+      public GatewayRateLimit parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return new GatewayRateLimit(input, extensionRegistry);
+      }
+    };
+
+    public static com.google.protobuf.Parser<GatewayRateLimit> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<GatewayRateLimit> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimit getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
+  public interface GatewayRateLimitConfigOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:mlflow.GatewayRateLimitConfig)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    java.util.List<org.mlflow.api.proto.Service.GatewayRateLimit> 
+        getRateLimitsList();
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimit getRateLimits(int index);
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    int getRateLimitsCount();
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    java.util.List<? extends org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder> 
+        getRateLimitsOrBuilderList();
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder getRateLimitsOrBuilder(
+        int index);
+  }
+  /**
+   * Protobuf type {@code mlflow.GatewayRateLimitConfig}
+   */
+  public static final class GatewayRateLimitConfig extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:mlflow.GatewayRateLimitConfig)
+      GatewayRateLimitConfigOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use GatewayRateLimitConfig.newBuilder() to construct.
+    private GatewayRateLimitConfig(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private GatewayRateLimitConfig() {
+      rateLimits_ = java.util.Collections.emptyList();
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new GatewayRateLimitConfig();
+    }
+
+    @java.lang.Override
+    public final com.google.protobuf.UnknownFieldSet
+    getUnknownFields() {
+      return this.unknownFields;
+    }
+    private GatewayRateLimitConfig(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      this();
+      if (extensionRegistry == null) {
+        throw new java.lang.NullPointerException();
+      }
+      int mutable_bitField0_ = 0;
+      com.google.protobuf.UnknownFieldSet.Builder unknownFields =
+          com.google.protobuf.UnknownFieldSet.newBuilder();
+      try {
+        boolean done = false;
+        while (!done) {
+          int tag = input.readTag();
+          switch (tag) {
+            case 0:
+              done = true;
+              break;
+            case 10: {
+              if (!((mutable_bitField0_ & 0x00000001) != 0)) {
+                rateLimits_ = new java.util.ArrayList<org.mlflow.api.proto.Service.GatewayRateLimit>();
+                mutable_bitField0_ |= 0x00000001;
+              }
+              rateLimits_.add(
+                  input.readMessage(org.mlflow.api.proto.Service.GatewayRateLimit.PARSER, extensionRegistry));
+              break;
+            }
+            default: {
+              if (!parseUnknownField(
+                  input, unknownFields, extensionRegistry, tag)) {
+                done = true;
+              }
+              break;
+            }
+          }
+        }
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.setUnfinishedMessage(this);
+      } catch (java.io.IOException e) {
+        throw new com.google.protobuf.InvalidProtocolBufferException(
+            e).setUnfinishedMessage(this);
+      } finally {
+        if (((mutable_bitField0_ & 0x00000001) != 0)) {
+          rateLimits_ = java.util.Collections.unmodifiableList(rateLimits_);
+        }
+        this.unknownFields = unknownFields.build();
+        makeExtensionsImmutable();
+      }
+    }
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimitConfig_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimitConfig_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.class, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder.class);
+    }
+
+    public static final int RATE_LIMITS_FIELD_NUMBER = 1;
+    private java.util.List<org.mlflow.api.proto.Service.GatewayRateLimit> rateLimits_;
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    @java.lang.Override
+    public java.util.List<org.mlflow.api.proto.Service.GatewayRateLimit> getRateLimitsList() {
+      return rateLimits_;
+    }
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    @java.lang.Override
+    public java.util.List<? extends org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder> 
+        getRateLimitsOrBuilderList() {
+      return rateLimits_;
+    }
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    @java.lang.Override
+    public int getRateLimitsCount() {
+      return rateLimits_.size();
+    }
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimit getRateLimits(int index) {
+      return rateLimits_.get(index);
+    }
+    /**
+     * <pre>
+     * At most one limit for each key and renewal period pair.
+     * </pre>
+     *
+     * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder getRateLimitsOrBuilder(
+        int index) {
+      return rateLimits_.get(index);
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      for (int i = 0; i < rateLimits_.size(); i++) {
+        output.writeMessage(1, rateLimits_.get(i));
+      }
+      unknownFields.writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      for (int i = 0; i < rateLimits_.size(); i++) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(1, rateLimits_.get(i));
+      }
+      size += unknownFields.getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof org.mlflow.api.proto.Service.GatewayRateLimitConfig)) {
+        return super.equals(obj);
+      }
+      org.mlflow.api.proto.Service.GatewayRateLimitConfig other = (org.mlflow.api.proto.Service.GatewayRateLimitConfig) obj;
+
+      if (!getRateLimitsList()
+          .equals(other.getRateLimitsList())) return false;
+      if (!unknownFields.equals(other.unknownFields)) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (getRateLimitsCount() > 0) {
+        hash = (37 * hash) + RATE_LIMITS_FIELD_NUMBER;
+        hash = (53 * hash) + getRateLimitsList().hashCode();
+      }
+      hash = (29 * hash) + unknownFields.hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(org.mlflow.api.proto.Service.GatewayRateLimitConfig prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * Protobuf type {@code mlflow.GatewayRateLimitConfig}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:mlflow.GatewayRateLimitConfig)
+        org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimitConfig_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimitConfig_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                org.mlflow.api.proto.Service.GatewayRateLimitConfig.class, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder.class);
+      }
+
+      // Construct using org.mlflow.api.proto.Service.GatewayRateLimitConfig.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+          getRateLimitsFieldBuilder();
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        if (rateLimitsBuilder_ == null) {
+          rateLimits_ = java.util.Collections.emptyList();
+          bitField0_ = (bitField0_ & ~0x00000001);
+        } else {
+          rateLimitsBuilder_.clear();
+        }
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return org.mlflow.api.proto.Service.internal_static_mlflow_GatewayRateLimitConfig_descriptor;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig getDefaultInstanceForType() {
+        return org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig build() {
+        org.mlflow.api.proto.Service.GatewayRateLimitConfig result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig buildPartial() {
+        org.mlflow.api.proto.Service.GatewayRateLimitConfig result = new org.mlflow.api.proto.Service.GatewayRateLimitConfig(this);
+        int from_bitField0_ = bitField0_;
+        if (rateLimitsBuilder_ == null) {
+          if (((bitField0_ & 0x00000001) != 0)) {
+            rateLimits_ = java.util.Collections.unmodifiableList(rateLimits_);
+            bitField0_ = (bitField0_ & ~0x00000001);
+          }
+          result.rateLimits_ = rateLimits_;
+        } else {
+          result.rateLimits_ = rateLimitsBuilder_.build();
+        }
+        onBuilt();
+        return result;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof org.mlflow.api.proto.Service.GatewayRateLimitConfig) {
+          return mergeFrom((org.mlflow.api.proto.Service.GatewayRateLimitConfig)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(org.mlflow.api.proto.Service.GatewayRateLimitConfig other) {
+        if (other == org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance()) return this;
+        if (rateLimitsBuilder_ == null) {
+          if (!other.rateLimits_.isEmpty()) {
+            if (rateLimits_.isEmpty()) {
+              rateLimits_ = other.rateLimits_;
+              bitField0_ = (bitField0_ & ~0x00000001);
+            } else {
+              ensureRateLimitsIsMutable();
+              rateLimits_.addAll(other.rateLimits_);
+            }
+            onChanged();
+          }
+        } else {
+          if (!other.rateLimits_.isEmpty()) {
+            if (rateLimitsBuilder_.isEmpty()) {
+              rateLimitsBuilder_.dispose();
+              rateLimitsBuilder_ = null;
+              rateLimits_ = other.rateLimits_;
+              bitField0_ = (bitField0_ & ~0x00000001);
+              rateLimitsBuilder_ = 
+                com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                   getRateLimitsFieldBuilder() : null;
+            } else {
+              rateLimitsBuilder_.addAllMessages(other.rateLimits_);
+            }
+          }
+        }
+        this.mergeUnknownFields(other.unknownFields);
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        org.mlflow.api.proto.Service.GatewayRateLimitConfig parsedMessage = null;
+        try {
+          parsedMessage = PARSER.parsePartialFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          parsedMessage = (org.mlflow.api.proto.Service.GatewayRateLimitConfig) e.getUnfinishedMessage();
+          throw e.unwrapIOException();
+        } finally {
+          if (parsedMessage != null) {
+            mergeFrom(parsedMessage);
+          }
+        }
+        return this;
+      }
+      private int bitField0_;
+
+      private java.util.List<org.mlflow.api.proto.Service.GatewayRateLimit> rateLimits_ =
+        java.util.Collections.emptyList();
+      private void ensureRateLimitsIsMutable() {
+        if (!((bitField0_ & 0x00000001) != 0)) {
+          rateLimits_ = new java.util.ArrayList<org.mlflow.api.proto.Service.GatewayRateLimit>(rateLimits_);
+          bitField0_ |= 0x00000001;
+         }
+      }
+
+      private com.google.protobuf.RepeatedFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimit, org.mlflow.api.proto.Service.GatewayRateLimit.Builder, org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder> rateLimitsBuilder_;
+
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public java.util.List<org.mlflow.api.proto.Service.GatewayRateLimit> getRateLimitsList() {
+        if (rateLimitsBuilder_ == null) {
+          return java.util.Collections.unmodifiableList(rateLimits_);
+        } else {
+          return rateLimitsBuilder_.getMessageList();
+        }
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public int getRateLimitsCount() {
+        if (rateLimitsBuilder_ == null) {
+          return rateLimits_.size();
+        } else {
+          return rateLimitsBuilder_.getCount();
+        }
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimit getRateLimits(int index) {
+        if (rateLimitsBuilder_ == null) {
+          return rateLimits_.get(index);
+        } else {
+          return rateLimitsBuilder_.getMessage(index);
+        }
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder setRateLimits(
+          int index, org.mlflow.api.proto.Service.GatewayRateLimit value) {
+        if (rateLimitsBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          ensureRateLimitsIsMutable();
+          rateLimits_.set(index, value);
+          onChanged();
+        } else {
+          rateLimitsBuilder_.setMessage(index, value);
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder setRateLimits(
+          int index, org.mlflow.api.proto.Service.GatewayRateLimit.Builder builderForValue) {
+        if (rateLimitsBuilder_ == null) {
+          ensureRateLimitsIsMutable();
+          rateLimits_.set(index, builderForValue.build());
+          onChanged();
+        } else {
+          rateLimitsBuilder_.setMessage(index, builderForValue.build());
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder addRateLimits(org.mlflow.api.proto.Service.GatewayRateLimit value) {
+        if (rateLimitsBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          ensureRateLimitsIsMutable();
+          rateLimits_.add(value);
+          onChanged();
+        } else {
+          rateLimitsBuilder_.addMessage(value);
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder addRateLimits(
+          int index, org.mlflow.api.proto.Service.GatewayRateLimit value) {
+        if (rateLimitsBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          ensureRateLimitsIsMutable();
+          rateLimits_.add(index, value);
+          onChanged();
+        } else {
+          rateLimitsBuilder_.addMessage(index, value);
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder addRateLimits(
+          org.mlflow.api.proto.Service.GatewayRateLimit.Builder builderForValue) {
+        if (rateLimitsBuilder_ == null) {
+          ensureRateLimitsIsMutable();
+          rateLimits_.add(builderForValue.build());
+          onChanged();
+        } else {
+          rateLimitsBuilder_.addMessage(builderForValue.build());
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder addRateLimits(
+          int index, org.mlflow.api.proto.Service.GatewayRateLimit.Builder builderForValue) {
+        if (rateLimitsBuilder_ == null) {
+          ensureRateLimitsIsMutable();
+          rateLimits_.add(index, builderForValue.build());
+          onChanged();
+        } else {
+          rateLimitsBuilder_.addMessage(index, builderForValue.build());
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder addAllRateLimits(
+          java.lang.Iterable<? extends org.mlflow.api.proto.Service.GatewayRateLimit> values) {
+        if (rateLimitsBuilder_ == null) {
+          ensureRateLimitsIsMutable();
+          com.google.protobuf.AbstractMessageLite.Builder.addAll(
+              values, rateLimits_);
+          onChanged();
+        } else {
+          rateLimitsBuilder_.addAllMessages(values);
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder clearRateLimits() {
+        if (rateLimitsBuilder_ == null) {
+          rateLimits_ = java.util.Collections.emptyList();
+          bitField0_ = (bitField0_ & ~0x00000001);
+          onChanged();
+        } else {
+          rateLimitsBuilder_.clear();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public Builder removeRateLimits(int index) {
+        if (rateLimitsBuilder_ == null) {
+          ensureRateLimitsIsMutable();
+          rateLimits_.remove(index);
+          onChanged();
+        } else {
+          rateLimitsBuilder_.remove(index);
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimit.Builder getRateLimitsBuilder(
+          int index) {
+        return getRateLimitsFieldBuilder().getBuilder(index);
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder getRateLimitsOrBuilder(
+          int index) {
+        if (rateLimitsBuilder_ == null) {
+          return rateLimits_.get(index);  } else {
+          return rateLimitsBuilder_.getMessageOrBuilder(index);
+        }
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public java.util.List<? extends org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder> 
+           getRateLimitsOrBuilderList() {
+        if (rateLimitsBuilder_ != null) {
+          return rateLimitsBuilder_.getMessageOrBuilderList();
+        } else {
+          return java.util.Collections.unmodifiableList(rateLimits_);
+        }
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimit.Builder addRateLimitsBuilder() {
+        return getRateLimitsFieldBuilder().addBuilder(
+            org.mlflow.api.proto.Service.GatewayRateLimit.getDefaultInstance());
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimit.Builder addRateLimitsBuilder(
+          int index) {
+        return getRateLimitsFieldBuilder().addBuilder(
+            index, org.mlflow.api.proto.Service.GatewayRateLimit.getDefaultInstance());
+      }
+      /**
+       * <pre>
+       * At most one limit for each key and renewal period pair.
+       * </pre>
+       *
+       * <code>repeated .mlflow.GatewayRateLimit rate_limits = 1;</code>
+       */
+      public java.util.List<org.mlflow.api.proto.Service.GatewayRateLimit.Builder> 
+           getRateLimitsBuilderList() {
+        return getRateLimitsFieldBuilder().getBuilderList();
+      }
+      private com.google.protobuf.RepeatedFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimit, org.mlflow.api.proto.Service.GatewayRateLimit.Builder, org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder> 
+          getRateLimitsFieldBuilder() {
+        if (rateLimitsBuilder_ == null) {
+          rateLimitsBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+              org.mlflow.api.proto.Service.GatewayRateLimit, org.mlflow.api.proto.Service.GatewayRateLimit.Builder, org.mlflow.api.proto.Service.GatewayRateLimitOrBuilder>(
+                  rateLimits_,
+                  ((bitField0_ & 0x00000001) != 0),
+                  getParentForChildren(),
+                  isClean());
+          rateLimits_ = null;
+        }
+        return rateLimitsBuilder_;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:mlflow.GatewayRateLimitConfig)
+    }
+
+    // @@protoc_insertion_point(class_scope:mlflow.GatewayRateLimitConfig)
+    private static final org.mlflow.api.proto.Service.GatewayRateLimitConfig DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new org.mlflow.api.proto.Service.GatewayRateLimitConfig();
+    }
+
+    public static org.mlflow.api.proto.Service.GatewayRateLimitConfig getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    @java.lang.Deprecated public static final com.google.protobuf.Parser<GatewayRateLimitConfig>
+        PARSER = new com.google.protobuf.AbstractParser<GatewayRateLimitConfig>() {
+      @java.lang.Override
+      public GatewayRateLimitConfig parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        return new GatewayRateLimitConfig(input, extensionRegistry);
+      }
+    };
+
+    public static com.google.protobuf.Parser<GatewayRateLimitConfig> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<GatewayRateLimitConfig> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfig getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
   public interface GatewayEndpointOrBuilder extends
       // @@protoc_insertion_point(interface_extends:mlflow.GatewayEndpoint)
       com.google.protobuf.MessageOrBuilder {
@@ -213492,6 +215399,33 @@ public final class Service {
      * @return The excludeContent.
      */
     boolean getExcludeContent();
+
+    /**
+     * <pre>
+     * Request limits, omitted when none are configured.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+     * @return Whether the rateLimitConfig field is set.
+     */
+    boolean hasRateLimitConfig();
+    /**
+     * <pre>
+     * Request limits, omitted when none are configured.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+     * @return The rateLimitConfig.
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig();
+    /**
+     * <pre>
+     * Request limits, omitted when none are configured.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder();
   }
   /**
    * <pre>
@@ -213642,6 +215576,19 @@ public final class Service {
             case 104: {
               bitField0_ |= 0x00000400;
               excludeContent_ = input.readBool();
+              break;
+            }
+            case 114: {
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder subBuilder = null;
+              if (((bitField0_ & 0x00000800) != 0)) {
+                subBuilder = rateLimitConfig_.toBuilder();
+              }
+              rateLimitConfig_ = input.readMessage(org.mlflow.api.proto.Service.GatewayRateLimitConfig.PARSER, extensionRegistry);
+              if (subBuilder != null) {
+                subBuilder.mergeFrom(rateLimitConfig_);
+                rateLimitConfig_ = subBuilder.buildPartial();
+              }
+              bitField0_ |= 0x00000800;
               break;
             }
             default: {
@@ -214288,6 +216235,44 @@ public final class Service {
       return excludeContent_;
     }
 
+    public static final int RATE_LIMIT_CONFIG_FIELD_NUMBER = 14;
+    private org.mlflow.api.proto.Service.GatewayRateLimitConfig rateLimitConfig_;
+    /**
+     * <pre>
+     * Request limits, omitted when none are configured.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+     * @return Whether the rateLimitConfig field is set.
+     */
+    @java.lang.Override
+    public boolean hasRateLimitConfig() {
+      return ((bitField0_ & 0x00000800) != 0);
+    }
+    /**
+     * <pre>
+     * Request limits, omitted when none are configured.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+     * @return The rateLimitConfig.
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig() {
+      return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+    }
+    /**
+     * <pre>
+     * Request limits, omitted when none are configured.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder() {
+      return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -214340,6 +216325,9 @@ public final class Service {
       }
       if (((bitField0_ & 0x00000400) != 0)) {
         output.writeBool(13, excludeContent_);
+      }
+      if (((bitField0_ & 0x00000800) != 0)) {
+        output.writeMessage(14, getRateLimitConfig());
       }
       unknownFields.writeTo(output);
     }
@@ -214396,6 +216384,10 @@ public final class Service {
       if (((bitField0_ & 0x00000400) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(13, excludeContent_);
+      }
+      if (((bitField0_ & 0x00000800) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(14, getRateLimitConfig());
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -214470,6 +216462,11 @@ public final class Service {
         if (getExcludeContent()
             != other.getExcludeContent()) return false;
       }
+      if (hasRateLimitConfig() != other.hasRateLimitConfig()) return false;
+      if (hasRateLimitConfig()) {
+        if (!getRateLimitConfig()
+            .equals(other.getRateLimitConfig())) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -214536,6 +216533,10 @@ public final class Service {
         hash = (37 * hash) + EXCLUDE_CONTENT_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getExcludeContent());
+      }
+      if (hasRateLimitConfig()) {
+        hash = (37 * hash) + RATE_LIMIT_CONFIG_FIELD_NUMBER;
+        hash = (53 * hash) + getRateLimitConfig().hashCode();
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -214672,6 +216673,7 @@ public final class Service {
           getModelMappingsFieldBuilder();
           getTagsFieldBuilder();
           getFallbackConfigFieldBuilder();
+          getRateLimitConfigFieldBuilder();
         }
       }
       @java.lang.Override
@@ -214715,6 +216717,12 @@ public final class Service {
         bitField0_ = (bitField0_ & ~0x00000800);
         excludeContent_ = false;
         bitField0_ = (bitField0_ & ~0x00001000);
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = null;
+        } else {
+          rateLimitConfigBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00002000);
         return this;
       }
 
@@ -214808,6 +216816,14 @@ public final class Service {
         if (((from_bitField0_ & 0x00001000) != 0)) {
           result.excludeContent_ = excludeContent_;
           to_bitField0_ |= 0x00000400;
+        }
+        if (((from_bitField0_ & 0x00002000) != 0)) {
+          if (rateLimitConfigBuilder_ == null) {
+            result.rateLimitConfig_ = rateLimitConfig_;
+          } else {
+            result.rateLimitConfig_ = rateLimitConfigBuilder_.build();
+          }
+          to_bitField0_ |= 0x00000800;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -214952,6 +216968,9 @@ public final class Service {
         }
         if (other.hasExcludeContent()) {
           setExcludeContent(other.getExcludeContent());
+        }
+        if (other.hasRateLimitConfig()) {
+          mergeRateLimitConfig(other.getRateLimitConfig());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -216604,6 +218623,162 @@ public final class Service {
         excludeContent_ = false;
         onChanged();
         return this;
+      }
+
+      private org.mlflow.api.proto.Service.GatewayRateLimitConfig rateLimitConfig_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder> rateLimitConfigBuilder_;
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       * @return Whether the rateLimitConfig field is set.
+       */
+      public boolean hasRateLimitConfig() {
+        return ((bitField0_ & 0x00002000) != 0);
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       * @return The rateLimitConfig.
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig() {
+        if (rateLimitConfigBuilder_ == null) {
+          return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+        } else {
+          return rateLimitConfigBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      public Builder setRateLimitConfig(org.mlflow.api.proto.Service.GatewayRateLimitConfig value) {
+        if (rateLimitConfigBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          rateLimitConfig_ = value;
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00002000;
+        return this;
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      public Builder setRateLimitConfig(
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder builderForValue) {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = builderForValue.build();
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00002000;
+        return this;
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      public Builder mergeRateLimitConfig(org.mlflow.api.proto.Service.GatewayRateLimitConfig value) {
+        if (rateLimitConfigBuilder_ == null) {
+          if (((bitField0_ & 0x00002000) != 0) &&
+              rateLimitConfig_ != null &&
+              rateLimitConfig_ != org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance()) {
+            rateLimitConfig_ =
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.newBuilder(rateLimitConfig_).mergeFrom(value).buildPartial();
+          } else {
+            rateLimitConfig_ = value;
+          }
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.mergeFrom(value);
+        }
+        bitField0_ |= 0x00002000;
+        return this;
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      public Builder clearRateLimitConfig() {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = null;
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00002000);
+        return this;
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder getRateLimitConfigBuilder() {
+        bitField0_ |= 0x00002000;
+        onChanged();
+        return getRateLimitConfigFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder() {
+        if (rateLimitConfigBuilder_ != null) {
+          return rateLimitConfigBuilder_.getMessageOrBuilder();
+        } else {
+          return rateLimitConfig_ == null ?
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+        }
+      }
+      /**
+       * <pre>
+       * Request limits, omitted when none are configured.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 14;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder> 
+          getRateLimitConfigFieldBuilder() {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfigBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder>(
+                  getRateLimitConfig(),
+                  getParentForChildren(),
+                  isClean());
+          rateLimitConfig_ = null;
+        }
+        return rateLimitConfigBuilder_;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -240433,6 +242608,33 @@ public final class Service {
      * @return The excludeContent.
      */
     boolean getExcludeContent();
+
+    /**
+     * <pre>
+     * Optional request limits for this endpoint.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+     * @return Whether the rateLimitConfig field is set.
+     */
+    boolean hasRateLimitConfig();
+    /**
+     * <pre>
+     * Optional request limits for this endpoint.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+     * @return The rateLimitConfig.
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig();
+    /**
+     * <pre>
+     * Optional request limits for this endpoint.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder();
   }
   /**
    * Protobuf type {@code mlflow.CreateGatewayEndpoint}
@@ -240545,6 +242747,19 @@ public final class Service {
             case 64: {
               bitField0_ |= 0x00000040;
               excludeContent_ = input.readBool();
+              break;
+            }
+            case 74: {
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder subBuilder = null;
+              if (((bitField0_ & 0x00000080) != 0)) {
+                subBuilder = rateLimitConfig_.toBuilder();
+              }
+              rateLimitConfig_ = input.readMessage(org.mlflow.api.proto.Service.GatewayRateLimitConfig.PARSER, extensionRegistry);
+              if (subBuilder != null) {
+                subBuilder.mergeFrom(rateLimitConfig_);
+                rateLimitConfig_ = subBuilder.buildPartial();
+              }
+              bitField0_ |= 0x00000080;
               break;
             }
             default: {
@@ -241645,6 +243860,44 @@ public final class Service {
       return excludeContent_;
     }
 
+    public static final int RATE_LIMIT_CONFIG_FIELD_NUMBER = 9;
+    private org.mlflow.api.proto.Service.GatewayRateLimitConfig rateLimitConfig_;
+    /**
+     * <pre>
+     * Optional request limits for this endpoint.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+     * @return Whether the rateLimitConfig field is set.
+     */
+    @java.lang.Override
+    public boolean hasRateLimitConfig() {
+      return ((bitField0_ & 0x00000080) != 0);
+    }
+    /**
+     * <pre>
+     * Optional request limits for this endpoint.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+     * @return The rateLimitConfig.
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig() {
+      return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+    }
+    /**
+     * <pre>
+     * Optional request limits for this endpoint.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder() {
+      return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -241683,6 +243936,9 @@ public final class Service {
       if (((bitField0_ & 0x00000040) != 0)) {
         output.writeBool(8, excludeContent_);
       }
+      if (((bitField0_ & 0x00000080) != 0)) {
+        output.writeMessage(9, getRateLimitConfig());
+      }
       unknownFields.writeTo(output);
     }
 
@@ -241720,6 +243976,10 @@ public final class Service {
       if (((bitField0_ & 0x00000040) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(8, excludeContent_);
+      }
+      if (((bitField0_ & 0x00000080) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(9, getRateLimitConfig());
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -241772,6 +244032,11 @@ public final class Service {
         if (getExcludeContent()
             != other.getExcludeContent()) return false;
       }
+      if (hasRateLimitConfig() != other.hasRateLimitConfig()) return false;
+      if (hasRateLimitConfig()) {
+        if (!getRateLimitConfig()
+            .equals(other.getRateLimitConfig())) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -241816,6 +244081,10 @@ public final class Service {
         hash = (37 * hash) + EXCLUDE_CONTENT_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getExcludeContent());
+      }
+      if (hasRateLimitConfig()) {
+        hash = (37 * hash) + RATE_LIMIT_CONFIG_FIELD_NUMBER;
+        hash = (53 * hash) + getRateLimitConfig().hashCode();
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -241947,6 +244216,7 @@ public final class Service {
                 .alwaysUseFieldBuilders) {
           getModelConfigsFieldBuilder();
           getFallbackConfigFieldBuilder();
+          getRateLimitConfigFieldBuilder();
         }
       }
       @java.lang.Override
@@ -241976,6 +244246,12 @@ public final class Service {
         bitField0_ = (bitField0_ & ~0x00000040);
         excludeContent_ = false;
         bitField0_ = (bitField0_ & ~0x00000080);
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = null;
+        } else {
+          rateLimitConfigBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00000100);
         return this;
       }
 
@@ -242044,6 +244320,14 @@ public final class Service {
         if (((from_bitField0_ & 0x00000080) != 0)) {
           result.excludeContent_ = excludeContent_;
           to_bitField0_ |= 0x00000040;
+        }
+        if (((from_bitField0_ & 0x00000100) != 0)) {
+          if (rateLimitConfigBuilder_ == null) {
+            result.rateLimitConfig_ = rateLimitConfig_;
+          } else {
+            result.rateLimitConfig_ = rateLimitConfigBuilder_.build();
+          }
+          to_bitField0_ |= 0x00000080;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -242146,6 +244430,9 @@ public final class Service {
         }
         if (other.hasExcludeContent()) {
           setExcludeContent(other.getExcludeContent());
+        }
+        if (other.hasRateLimitConfig()) {
+          mergeRateLimitConfig(other.getRateLimitConfig());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -243158,6 +245445,162 @@ public final class Service {
         excludeContent_ = false;
         onChanged();
         return this;
+      }
+
+      private org.mlflow.api.proto.Service.GatewayRateLimitConfig rateLimitConfig_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder> rateLimitConfigBuilder_;
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       * @return Whether the rateLimitConfig field is set.
+       */
+      public boolean hasRateLimitConfig() {
+        return ((bitField0_ & 0x00000100) != 0);
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       * @return The rateLimitConfig.
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig() {
+        if (rateLimitConfigBuilder_ == null) {
+          return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+        } else {
+          return rateLimitConfigBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      public Builder setRateLimitConfig(org.mlflow.api.proto.Service.GatewayRateLimitConfig value) {
+        if (rateLimitConfigBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          rateLimitConfig_ = value;
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000100;
+        return this;
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      public Builder setRateLimitConfig(
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder builderForValue) {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = builderForValue.build();
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000100;
+        return this;
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      public Builder mergeRateLimitConfig(org.mlflow.api.proto.Service.GatewayRateLimitConfig value) {
+        if (rateLimitConfigBuilder_ == null) {
+          if (((bitField0_ & 0x00000100) != 0) &&
+              rateLimitConfig_ != null &&
+              rateLimitConfig_ != org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance()) {
+            rateLimitConfig_ =
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.newBuilder(rateLimitConfig_).mergeFrom(value).buildPartial();
+          } else {
+            rateLimitConfig_ = value;
+          }
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.mergeFrom(value);
+        }
+        bitField0_ |= 0x00000100;
+        return this;
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      public Builder clearRateLimitConfig() {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = null;
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00000100);
+        return this;
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder getRateLimitConfigBuilder() {
+        bitField0_ |= 0x00000100;
+        onChanged();
+        return getRateLimitConfigFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder() {
+        if (rateLimitConfigBuilder_ != null) {
+          return rateLimitConfigBuilder_.getMessageOrBuilder();
+        } else {
+          return rateLimitConfig_ == null ?
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+        }
+      }
+      /**
+       * <pre>
+       * Optional request limits for this endpoint.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 9;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder> 
+          getRateLimitConfigFieldBuilder() {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfigBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder>(
+                  getRateLimitConfig(),
+                  getParentForChildren(),
+                  isClean());
+          rateLimitConfig_ = null;
+        }
+        return rateLimitConfigBuilder_;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -244997,6 +247440,33 @@ public final class Service {
      * @return The excludeContent.
      */
     boolean getExcludeContent();
+
+    /**
+     * <pre>
+     * Omit to preserve existing limits or supply an empty list to clear them.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+     * @return Whether the rateLimitConfig field is set.
+     */
+    boolean hasRateLimitConfig();
+    /**
+     * <pre>
+     * Omit to preserve existing limits or supply an empty list to clear them.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+     * @return The rateLimitConfig.
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig();
+    /**
+     * <pre>
+     * Omit to preserve existing limits or supply an empty list to clear them.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+     */
+    org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder();
   }
   /**
    * Protobuf type {@code mlflow.UpdateGatewayEndpoint}
@@ -245116,6 +247586,19 @@ public final class Service {
             case 72: {
               bitField0_ |= 0x00000080;
               excludeContent_ = input.readBool();
+              break;
+            }
+            case 82: {
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder subBuilder = null;
+              if (((bitField0_ & 0x00000100) != 0)) {
+                subBuilder = rateLimitConfig_.toBuilder();
+              }
+              rateLimitConfig_ = input.readMessage(org.mlflow.api.proto.Service.GatewayRateLimitConfig.PARSER, extensionRegistry);
+              if (subBuilder != null) {
+                subBuilder.mergeFrom(rateLimitConfig_);
+                rateLimitConfig_ = subBuilder.buildPartial();
+              }
+              bitField0_ |= 0x00000100;
               break;
             }
             default: {
@@ -246275,6 +248758,44 @@ public final class Service {
       return excludeContent_;
     }
 
+    public static final int RATE_LIMIT_CONFIG_FIELD_NUMBER = 10;
+    private org.mlflow.api.proto.Service.GatewayRateLimitConfig rateLimitConfig_;
+    /**
+     * <pre>
+     * Omit to preserve existing limits or supply an empty list to clear them.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+     * @return Whether the rateLimitConfig field is set.
+     */
+    @java.lang.Override
+    public boolean hasRateLimitConfig() {
+      return ((bitField0_ & 0x00000100) != 0);
+    }
+    /**
+     * <pre>
+     * Omit to preserve existing limits or supply an empty list to clear them.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+     * @return The rateLimitConfig.
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig() {
+      return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+    }
+    /**
+     * <pre>
+     * Omit to preserve existing limits or supply an empty list to clear them.
+     * </pre>
+     *
+     * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+     */
+    @java.lang.Override
+    public org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder() {
+      return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -246316,6 +248837,9 @@ public final class Service {
       if (((bitField0_ & 0x00000080) != 0)) {
         output.writeBool(9, excludeContent_);
       }
+      if (((bitField0_ & 0x00000100) != 0)) {
+        output.writeMessage(10, getRateLimitConfig());
+      }
       unknownFields.writeTo(output);
     }
 
@@ -246356,6 +248880,10 @@ public final class Service {
       if (((bitField0_ & 0x00000080) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(9, excludeContent_);
+      }
+      if (((bitField0_ & 0x00000100) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(10, getRateLimitConfig());
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -246413,6 +248941,11 @@ public final class Service {
         if (getExcludeContent()
             != other.getExcludeContent()) return false;
       }
+      if (hasRateLimitConfig() != other.hasRateLimitConfig()) return false;
+      if (hasRateLimitConfig()) {
+        if (!getRateLimitConfig()
+            .equals(other.getRateLimitConfig())) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -246461,6 +248994,10 @@ public final class Service {
         hash = (37 * hash) + EXCLUDE_CONTENT_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getExcludeContent());
+      }
+      if (hasRateLimitConfig()) {
+        hash = (37 * hash) + RATE_LIMIT_CONFIG_FIELD_NUMBER;
+        hash = (53 * hash) + getRateLimitConfig().hashCode();
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -246592,6 +249129,7 @@ public final class Service {
                 .alwaysUseFieldBuilders) {
           getModelConfigsFieldBuilder();
           getFallbackConfigFieldBuilder();
+          getRateLimitConfigFieldBuilder();
         }
       }
       @java.lang.Override
@@ -246623,6 +249161,12 @@ public final class Service {
         bitField0_ = (bitField0_ & ~0x00000080);
         excludeContent_ = false;
         bitField0_ = (bitField0_ & ~0x00000100);
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = null;
+        } else {
+          rateLimitConfigBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00000200);
         return this;
       }
 
@@ -246695,6 +249239,14 @@ public final class Service {
         if (((from_bitField0_ & 0x00000100) != 0)) {
           result.excludeContent_ = excludeContent_;
           to_bitField0_ |= 0x00000080;
+        }
+        if (((from_bitField0_ & 0x00000200) != 0)) {
+          if (rateLimitConfigBuilder_ == null) {
+            result.rateLimitConfig_ = rateLimitConfig_;
+          } else {
+            result.rateLimitConfig_ = rateLimitConfigBuilder_.build();
+          }
+          to_bitField0_ |= 0x00000100;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -246802,6 +249354,9 @@ public final class Service {
         }
         if (other.hasExcludeContent()) {
           setExcludeContent(other.getExcludeContent());
+        }
+        if (other.hasRateLimitConfig()) {
+          mergeRateLimitConfig(other.getRateLimitConfig());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -247920,6 +250475,162 @@ public final class Service {
         excludeContent_ = false;
         onChanged();
         return this;
+      }
+
+      private org.mlflow.api.proto.Service.GatewayRateLimitConfig rateLimitConfig_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder> rateLimitConfigBuilder_;
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       * @return Whether the rateLimitConfig field is set.
+       */
+      public boolean hasRateLimitConfig() {
+        return ((bitField0_ & 0x00000200) != 0);
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       * @return The rateLimitConfig.
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig getRateLimitConfig() {
+        if (rateLimitConfigBuilder_ == null) {
+          return rateLimitConfig_ == null ? org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+        } else {
+          return rateLimitConfigBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      public Builder setRateLimitConfig(org.mlflow.api.proto.Service.GatewayRateLimitConfig value) {
+        if (rateLimitConfigBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          rateLimitConfig_ = value;
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000200;
+        return this;
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      public Builder setRateLimitConfig(
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder builderForValue) {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = builderForValue.build();
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000200;
+        return this;
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      public Builder mergeRateLimitConfig(org.mlflow.api.proto.Service.GatewayRateLimitConfig value) {
+        if (rateLimitConfigBuilder_ == null) {
+          if (((bitField0_ & 0x00000200) != 0) &&
+              rateLimitConfig_ != null &&
+              rateLimitConfig_ != org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance()) {
+            rateLimitConfig_ =
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.newBuilder(rateLimitConfig_).mergeFrom(value).buildPartial();
+          } else {
+            rateLimitConfig_ = value;
+          }
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.mergeFrom(value);
+        }
+        bitField0_ |= 0x00000200;
+        return this;
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      public Builder clearRateLimitConfig() {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfig_ = null;
+          onChanged();
+        } else {
+          rateLimitConfigBuilder_.clear();
+        }
+        bitField0_ = (bitField0_ & ~0x00000200);
+        return this;
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder getRateLimitConfigBuilder() {
+        bitField0_ |= 0x00000200;
+        onChanged();
+        return getRateLimitConfigFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      public org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder getRateLimitConfigOrBuilder() {
+        if (rateLimitConfigBuilder_ != null) {
+          return rateLimitConfigBuilder_.getMessageOrBuilder();
+        } else {
+          return rateLimitConfig_ == null ?
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig.getDefaultInstance() : rateLimitConfig_;
+        }
+      }
+      /**
+       * <pre>
+       * Omit to preserve existing limits or supply an empty list to clear them.
+       * </pre>
+       *
+       * <code>optional .mlflow.GatewayRateLimitConfig rate_limit_config = 10;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder> 
+          getRateLimitConfigFieldBuilder() {
+        if (rateLimitConfigBuilder_ == null) {
+          rateLimitConfigBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              org.mlflow.api.proto.Service.GatewayRateLimitConfig, org.mlflow.api.proto.Service.GatewayRateLimitConfig.Builder, org.mlflow.api.proto.Service.GatewayRateLimitConfigOrBuilder>(
+                  getRateLimitConfig(),
+                  getParentForChildren(),
+                  isClean());
+          rateLimitConfig_ = null;
+        }
+        return rateLimitConfigBuilder_;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -310390,6 +313101,16 @@ public final class Service {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_mlflow_GatewayEndpointModelMapping_fieldAccessorTable;
   private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_GatewayRateLimit_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_GatewayRateLimit_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_mlflow_GatewayRateLimitConfig_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_mlflow_GatewayRateLimitConfig_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
     internal_static_mlflow_GatewayEndpoint_descriptor;
   private static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -311470,88 +314191,96 @@ public final class Service {
       "\n\006weight\030\005 \001(\002\022\022\n\ncreated_at\030\006 \001(\003\022\022\n\ncr" +
       "eated_by\030\007 \001(\t\0225\n\014linkage_type\030\010 \001(\0162\037.m" +
       "lflow.GatewayModelLinkageType\022\026\n\016fallbac" +
-      "k_order\030\t \001(\005\"\241\003\n\017GatewayEndpoint\022\023\n\013end" +
-      "point_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\022\n\ncreated_" +
-      "at\030\003 \001(\003\022\027\n\017last_updated_at\030\004 \001(\003\022;\n\016mod" +
-      "el_mappings\030\005 \003(\0132#.mlflow.GatewayEndpoi" +
-      "ntModelMapping\022\022\n\ncreated_by\030\006 \001(\t\022\027\n\017la" +
-      "st_updated_by\030\007 \001(\t\022(\n\004tags\030\010 \003(\0132\032.mlfl" +
-      "ow.GatewayEndpointTag\0221\n\020routing_strateg" +
-      "y\030\t \001(\0162\027.mlflow.RoutingStrategy\022/\n\017fall" +
-      "back_config\030\n \001(\0132\026.mlflow.FallbackConfi" +
-      "g\022\025\n\rexperiment_id\030\013 \001(\t\022\026\n\016usage_tracki" +
-      "ng\030\014 \001(\010\022\027\n\017exclude_content\030\r \001(\010\"0\n\022Gat" +
-      "ewayEndpointTag\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 " +
-      "\001(\t\"\311\001\n\026GatewayEndpointBinding\022\023\n\013endpoi" +
-      "nt_id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n\013re" +
-      "source_id\030\003 \001(\t\022\022\n\ncreated_at\030\004 \001(\003\022\027\n\017l" +
-      "ast_updated_at\030\005 \001(\003\022\022\n\ncreated_by\030\006 \001(\t" +
-      "\022\027\n\017last_updated_by\030\007 \001(\t\022\024\n\014display_nam" +
-      "e\030\n \001(\t\"\213\003\n\023CreateGatewaySecret\022\023\n\013secre" +
-      "t_name\030\001 \001(\t\022B\n\014secret_value\030\002 \003(\0132,.mlf" +
-      "low.CreateGatewaySecret.SecretValueEntry" +
-      "\022\020\n\010provider\030\003 \001(\t\022@\n\013auth_config\030\005 \003(\0132" +
-      "+.mlflow.CreateGatewaySecret.AuthConfigE" +
-      "ntry\022\022\n\ncreated_by\030\006 \001(\t\0322\n\020SecretValueE" +
-      "ntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0321\n\017" +
-      "AuthConfigEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 " +
-      "\001(\t:\0028\001\0325\n\010Response\022)\n\006secret\030\001 \001(\0132\031.ml" +
-      "flow.GatewaySecretInfoJ\004\010\004\020\005R\017credential" +
-      "_name\"u\n\024GetGatewaySecretInfo\022\021\n\tsecret_" +
-      "id\030\001 \001(\t\022\023\n\013secret_name\030\002 \001(\t\0325\n\010Respons" +
-      "e\022)\n\006secret\030\001 \001(\0132\031.mlflow.GatewaySecret" +
-      "Info\"\367\002\n\023UpdateGatewaySecret\022\021\n\tsecret_i" +
-      "d\030\001 \001(\t\022B\n\014secret_value\030\002 \003(\0132,.mlflow.U" +
-      "pdateGatewaySecret.SecretValueEntry\022@\n\013a" +
-      "uth_config\030\004 \003(\0132+.mlflow.UpdateGatewayS" +
-      "ecret.AuthConfigEntry\022\022\n\nupdated_by\030\005 \001(" +
-      "\t\0322\n\020SecretValueEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005va" +
-      "lue\030\002 \001(\t:\0028\001\0321\n\017AuthConfigEntry\022\013\n\003key\030" +
-      "\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0325\n\010Response\022)\n\006" +
-      "secret\030\001 \001(\0132\031.mlflow.GatewaySecretInfoJ" +
-      "\004\010\003\020\004R\017credential_name\"4\n\023DeleteGatewayS" +
-      "ecret\022\021\n\tsecret_id\030\001 \001(\t\032\n\n\010Response\"b\n\026" +
-      "ListGatewaySecretInfos\022\020\n\010provider\030\001 \001(\t" +
-      "\0326\n\010Response\022*\n\007secrets\030\001 \003(\0132\031.mlflow.G" +
-      "atewaySecretInfo\"\277\001\n\034CreateGatewayModelD" +
-      "efinition\022\014\n\004name\030\001 \001(\t\022\021\n\tsecret_id\030\002 \001" +
-      "(\t\022\020\n\010provider\030\003 \001(\t\022\022\n\nmodel_name\030\004 \001(\t" +
-      "\022\022\n\ncreated_by\030\005 \001(\t\032D\n\010Response\0228\n\020mode" +
-      "l_definition\030\001 \001(\0132\036.mlflow.GatewayModel" +
-      "Definition\"~\n\031GetGatewayModelDefinition\022" +
-      "\033\n\023model_definition_id\030\001 \001(\t\032D\n\010Response" +
-      "\0228\n\020model_definition\030\001 \001(\0132\036.mlflow.Gate" +
-      "wayModelDefinition\"\211\001\n\033ListGatewayModelD" +
-      "efinitions\022\020\n\010provider\030\001 \001(\t\022\021\n\tsecret_i" +
-      "d\030\002 \001(\t\032E\n\010Response\0229\n\021model_definitions" +
-      "\030\001 \003(\0132\036.mlflow.GatewayModelDefinition\"\334" +
-      "\001\n\034UpdateGatewayModelDefinition\022\033\n\023model" +
-      "_definition_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\021\n\tse" +
-      "cret_id\030\003 \001(\t\022\022\n\nmodel_name\030\004 \001(\t\022\022\n\nupd" +
-      "ated_by\030\005 \001(\t\022\020\n\010provider\030\006 \001(\t\032D\n\010Respo" +
-      "nse\0228\n\020model_definition\030\001 \001(\0132\036.mlflow.G" +
-      "atewayModelDefinition\"G\n\034DeleteGatewayMo" +
-      "delDefinition\022\033\n\023model_definition_id\030\001 \001" +
-      "(\t\032\n\n\010Response\"I\n\016BudgetDuration\022(\n\004unit" +
-      "\030\001 \001(\0162\032.mlflow.BudgetDurationUnit\022\r\n\005va" +
-      "lue\030\002 \001(\005\"R\n\016FallbackConfig\022*\n\010strategy\030" +
-      "\001 \001(\0162\030.mlflow.FallbackStrategy\022\024\n\014max_a" +
-      "ttempts\030\002 \001(\005\"\230\001\n\032GatewayEndpointModelCo" +
-      "nfig\022\033\n\023model_definition_id\030\001 \001(\t\0225\n\014lin" +
-      "kage_type\030\002 \001(\0162\037.mlflow.GatewayModelLin" +
-      "kageType\022\016\n\006weight\030\003 \001(\002\022\026\n\016fallback_ord" +
-      "er\030\004 \001(\005\"\327\002\n\025CreateGatewayEndpoint\022\014\n\004na" +
-      "me\030\001 \001(\t\0229\n\rmodel_configs\030\002 \003(\0132\".mlflow" +
-      ".GatewayEndpointModelConfig\022\022\n\ncreated_b" +
-      "y\030\003 \001(\t\0221\n\020routing_strategy\030\004 \001(\0162\027.mlfl" +
-      "ow.RoutingStrategy\022/\n\017fallback_config\030\005 " +
-      "\001(\0132\026.mlflow.FallbackConfig\022\025\n\rexperimen" +
-      "t_id\030\006 \001(\t\022\026\n\016usage_tracking\030\007 \001(\010\022\027\n\017ex" +
-      "clude_content\030\010 \001(\010\0325\n\010Response\022)\n\010endpo" +
+      "k_order\030\t \001(\005\"\177\n\020GatewayRateLimit\022!\n\003key" +
+      "\030\001 \001(\0162\024.mlflow.RateLimitKey\0226\n\016renewal_" +
+      "period\030\002 \001(\0162\036.mlflow.RateLimitRenewalPe" +
+      "riod\022\020\n\010requests\030\003 \001(\003\"G\n\026GatewayRateLim" +
+      "itConfig\022-\n\013rate_limits\030\001 \003(\0132\030.mlflow.G" +
+      "atewayRateLimit\"\334\003\n\017GatewayEndpoint\022\023\n\013e" +
+      "ndpoint_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\022\n\ncreate" +
+      "d_at\030\003 \001(\003\022\027\n\017last_updated_at\030\004 \001(\003\022;\n\016m" +
+      "odel_mappings\030\005 \003(\0132#.mlflow.GatewayEndp" +
+      "ointModelMapping\022\022\n\ncreated_by\030\006 \001(\t\022\027\n\017" +
+      "last_updated_by\030\007 \001(\t\022(\n\004tags\030\010 \003(\0132\032.ml" +
+      "flow.GatewayEndpointTag\0221\n\020routing_strat" +
+      "egy\030\t \001(\0162\027.mlflow.RoutingStrategy\022/\n\017fa" +
+      "llback_config\030\n \001(\0132\026.mlflow.FallbackCon" +
+      "fig\022\025\n\rexperiment_id\030\013 \001(\t\022\026\n\016usage_trac" +
+      "king\030\014 \001(\010\022\027\n\017exclude_content\030\r \001(\010\0229\n\021r" +
+      "ate_limit_config\030\016 \001(\0132\036.mlflow.GatewayR" +
+      "ateLimitConfig\"0\n\022GatewayEndpointTag\022\013\n\003" +
+      "key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t\"\311\001\n\026GatewayEndp" +
+      "ointBinding\022\023\n\013endpoint_id\030\001 \001(\t\022\025\n\rreso" +
+      "urce_type\030\002 \001(\t\022\023\n\013resource_id\030\003 \001(\t\022\022\n\n" +
+      "created_at\030\004 \001(\003\022\027\n\017last_updated_at\030\005 \001(" +
+      "\003\022\022\n\ncreated_by\030\006 \001(\t\022\027\n\017last_updated_by" +
+      "\030\007 \001(\t\022\024\n\014display_name\030\n \001(\t\"\213\003\n\023CreateG" +
+      "atewaySecret\022\023\n\013secret_name\030\001 \001(\t\022B\n\014sec" +
+      "ret_value\030\002 \003(\0132,.mlflow.CreateGatewaySe" +
+      "cret.SecretValueEntry\022\020\n\010provider\030\003 \001(\t\022" +
+      "@\n\013auth_config\030\005 \003(\0132+.mlflow.CreateGate" +
+      "waySecret.AuthConfigEntry\022\022\n\ncreated_by\030" +
+      "\006 \001(\t\0322\n\020SecretValueEntry\022\013\n\003key\030\001 \001(\t\022\r" +
+      "\n\005value\030\002 \001(\t:\0028\001\0321\n\017AuthConfigEntry\022\013\n\003" +
+      "key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0325\n\010Response" +
+      "\022)\n\006secret\030\001 \001(\0132\031.mlflow.GatewaySecretI" +
+      "nfoJ\004\010\004\020\005R\017credential_name\"u\n\024GetGateway" +
+      "SecretInfo\022\021\n\tsecret_id\030\001 \001(\t\022\023\n\013secret_" +
+      "name\030\002 \001(\t\0325\n\010Response\022)\n\006secret\030\001 \001(\0132\031" +
+      ".mlflow.GatewaySecretInfo\"\367\002\n\023UpdateGate" +
+      "waySecret\022\021\n\tsecret_id\030\001 \001(\t\022B\n\014secret_v" +
+      "alue\030\002 \003(\0132,.mlflow.UpdateGatewaySecret." +
+      "SecretValueEntry\022@\n\013auth_config\030\004 \003(\0132+." +
+      "mlflow.UpdateGatewaySecret.AuthConfigEnt" +
+      "ry\022\022\n\nupdated_by\030\005 \001(\t\0322\n\020SecretValueEnt" +
+      "ry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0321\n\017Au" +
+      "thConfigEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(" +
+      "\t:\0028\001\0325\n\010Response\022)\n\006secret\030\001 \001(\0132\031.mlfl" +
+      "ow.GatewaySecretInfoJ\004\010\003\020\004R\017credential_n" +
+      "ame\"4\n\023DeleteGatewaySecret\022\021\n\tsecret_id\030" +
+      "\001 \001(\t\032\n\n\010Response\"b\n\026ListGatewaySecretIn" +
+      "fos\022\020\n\010provider\030\001 \001(\t\0326\n\010Response\022*\n\007sec" +
+      "rets\030\001 \003(\0132\031.mlflow.GatewaySecretInfo\"\277\001" +
+      "\n\034CreateGatewayModelDefinition\022\014\n\004name\030\001" +
+      " \001(\t\022\021\n\tsecret_id\030\002 \001(\t\022\020\n\010provider\030\003 \001(" +
+      "\t\022\022\n\nmodel_name\030\004 \001(\t\022\022\n\ncreated_by\030\005 \001(" +
+      "\t\032D\n\010Response\0228\n\020model_definition\030\001 \001(\0132" +
+      "\036.mlflow.GatewayModelDefinition\"~\n\031GetGa" +
+      "tewayModelDefinition\022\033\n\023model_definition" +
+      "_id\030\001 \001(\t\032D\n\010Response\0228\n\020model_definitio" +
+      "n\030\001 \001(\0132\036.mlflow.GatewayModelDefinition\"" +
+      "\211\001\n\033ListGatewayModelDefinitions\022\020\n\010provi" +
+      "der\030\001 \001(\t\022\021\n\tsecret_id\030\002 \001(\t\032E\n\010Response" +
+      "\0229\n\021model_definitions\030\001 \003(\0132\036.mlflow.Gat" +
+      "ewayModelDefinition\"\334\001\n\034UpdateGatewayMod" +
+      "elDefinition\022\033\n\023model_definition_id\030\001 \001(" +
+      "\t\022\014\n\004name\030\002 \001(\t\022\021\n\tsecret_id\030\003 \001(\t\022\022\n\nmo" +
+      "del_name\030\004 \001(\t\022\022\n\nupdated_by\030\005 \001(\t\022\020\n\010pr" +
+      "ovider\030\006 \001(\t\032D\n\010Response\0228\n\020model_defini" +
+      "tion\030\001 \001(\0132\036.mlflow.GatewayModelDefiniti" +
+      "on\"G\n\034DeleteGatewayModelDefinition\022\033\n\023mo" +
+      "del_definition_id\030\001 \001(\t\032\n\n\010Response\"I\n\016B" +
+      "udgetDuration\022(\n\004unit\030\001 \001(\0162\032.mlflow.Bud" +
+      "getDurationUnit\022\r\n\005value\030\002 \001(\005\"R\n\016Fallba" +
+      "ckConfig\022*\n\010strategy\030\001 \001(\0162\030.mlflow.Fall" +
+      "backStrategy\022\024\n\014max_attempts\030\002 \001(\005\"\230\001\n\032G" +
+      "atewayEndpointModelConfig\022\033\n\023model_defin" +
+      "ition_id\030\001 \001(\t\0225\n\014linkage_type\030\002 \001(\0162\037.m" +
+      "lflow.GatewayModelLinkageType\022\016\n\006weight\030" +
+      "\003 \001(\002\022\026\n\016fallback_order\030\004 \001(\005\"\222\003\n\025Create" +
+      "GatewayEndpoint\022\014\n\004name\030\001 \001(\t\0229\n\rmodel_c" +
+      "onfigs\030\002 \003(\0132\".mlflow.GatewayEndpointMod" +
+      "elConfig\022\022\n\ncreated_by\030\003 \001(\t\0221\n\020routing_" +
+      "strategy\030\004 \001(\0162\027.mlflow.RoutingStrategy\022" +
+      "/\n\017fallback_config\030\005 \001(\0132\026.mlflow.Fallba" +
+      "ckConfig\022\025\n\rexperiment_id\030\006 \001(\t\022\026\n\016usage" +
+      "_tracking\030\007 \001(\010\022\027\n\017exclude_content\030\010 \001(\010" +
+      "\0229\n\021rate_limit_config\030\t \001(\0132\036.mlflow.Gat" +
+      "ewayRateLimitConfig\0325\n\010Response\022)\n\010endpo" +
       "int\030\001 \001(\0132\027.mlflow.GatewayEndpoint\"n\n\022Ge" +
       "tGatewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\014\n" +
       "\004name\030\002 \001(\t\0325\n\010Response\022)\n\010endpoint\030\001 \001(" +
-      "\0132\027.mlflow.GatewayEndpoint\"\354\002\n\025UpdateGat" +
+      "\0132\027.mlflow.GatewayEndpoint\"\247\003\n\025UpdateGat" +
       "ewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\014\n\004nam" +
       "e\030\002 \001(\t\022\022\n\nupdated_by\030\003 \001(\t\0229\n\rmodel_con" +
       "figs\030\004 \003(\0132\".mlflow.GatewayEndpointModel" +
@@ -311559,849 +314288,855 @@ public final class Service {
       "w.RoutingStrategy\022/\n\017fallback_config\030\006 \001" +
       "(\0132\026.mlflow.FallbackConfig\022\025\n\rexperiment" +
       "_id\030\007 \001(\t\022\026\n\016usage_tracking\030\010 \001(\010\022\027\n\017exc" +
-      "lude_content\030\t \001(\010\0325\n\010Response\022)\n\010endpoi" +
-      "nt\030\001 \001(\0132\027.mlflow.GatewayEndpoint\"8\n\025Del" +
-      "eteGatewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\032" +
-      "\n\n\010Response\"s\n\024ListGatewayEndpoints\022\020\n\010p" +
-      "rovider\030\001 \001(\t\022\021\n\tsecret_id\030\002 \001(\t\0326\n\010Resp" +
-      "onse\022*\n\tendpoints\030\001 \003(\0132\027.mlflow.Gateway" +
-      "Endpoint\"\303\001\n\034AttachModelToGatewayEndpoin" +
-      "t\022\023\n\013endpoint_id\030\001 \001(\t\0228\n\014model_config\030\002" +
-      " \001(\0132\".mlflow.GatewayEndpointModelConfig" +
-      "\022\022\n\ncreated_by\030\003 \001(\t\032@\n\010Response\0224\n\007mapp" +
-      "ing\030\001 \001(\0132#.mlflow.GatewayEndpointModelM" +
-      "apping\"^\n\036DetachModelFromGatewayEndpoint" +
-      "\022\023\n\013endpoint_id\030\001 \001(\t\022\033\n\023model_definitio" +
-      "n_id\030\002 \001(\t\032\n\n\010Response\"\260\001\n\034CreateGateway" +
-      "EndpointBinding\022\023\n\013endpoint_id\030\001 \001(\t\022\025\n\r" +
-      "resource_type\030\002 \001(\t\022\023\n\013resource_id\030\003 \001(\t" +
-      "\022\022\n\ncreated_by\030\004 \001(\t\032;\n\010Response\022/\n\007bind" +
-      "ing\030\001 \001(\0132\036.mlflow.GatewayEndpointBindin" +
-      "g\"k\n\034DeleteGatewayEndpointBinding\022\023\n\013end" +
-      "point_id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n" +
-      "\013resource_id\030\003 \001(\t\032\n\n\010Response\"\234\001\n\033ListG" +
-      "atewayEndpointBindings\022\023\n\013endpoint_id\030\001 " +
-      "\001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n\013resource_i" +
-      "d\030\003 \001(\t\032<\n\010Response\0220\n\010bindings\030\001 \003(\0132\036." +
-      "mlflow.GatewayEndpointBinding\"T\n\025SetGate" +
-      "wayEndpointTag\022\023\n\013endpoint_id\030\001 \001(\t\022\013\n\003k" +
-      "ey\030\002 \001(\t\022\r\n\005value\030\003 \001(\t\032\n\n\010Response\"H\n\030D" +
-      "eleteGatewayEndpointTag\022\023\n\013endpoint_id\030\001" +
-      " \001(\t\022\013\n\003key\030\002 \001(\t\032\n\n\010Response\"\347\002\n\023Gatewa" +
-      "yBudgetPolicy\022\030\n\020budget_policy_id\030\001 \001(\t\022" +
-      "\'\n\013budget_unit\030\002 \001(\0162\022.mlflow.BudgetUnit" +
-      "\022\025\n\rbudget_amount\030\003 \001(\001\022(\n\010duration\030\004 \001(" +
-      "\0132\026.mlflow.BudgetDuration\022/\n\014target_scop" +
-      "e\030\005 \001(\0162\031.mlflow.BudgetTargetScope\022+\n\rbu" +
-      "dget_action\030\006 \001(\0162\024.mlflow.BudgetAction\022" +
-      "\022\n\ncreated_by\030\007 \001(\t\022\022\n\ncreated_at\030\010 \001(\003\022" +
-      "\027\n\017last_updated_by\030\t \001(\t\022\027\n\017last_updated" +
-      "_at\030\n \001(\003\022\024\n\014target_value\030\013 \001(\t\"\315\002\n\031Crea" +
-      "teGatewayBudgetPolicy\022\'\n\013budget_unit\030\001 \001" +
-      "(\0162\022.mlflow.BudgetUnit\022\025\n\rbudget_amount\030" +
-      "\002 \001(\001\022(\n\010duration\030\003 \001(\0132\026.mlflow.BudgetD" +
-      "uration\022/\n\014target_scope\030\004 \001(\0162\031.mlflow.B" +
-      "udgetTargetScope\022+\n\rbudget_action\030\005 \001(\0162" +
-      "\024.mlflow.BudgetAction\022\022\n\ncreated_by\030\006 \001(" +
-      "\t\022\024\n\014target_value\030\007 \001(\t\032>\n\010Response\0222\n\rb" +
-      "udget_policy\030\001 \001(\0132\033.mlflow.GatewayBudge" +
-      "tPolicy\"r\n\026GetGatewayBudgetPolicy\022\030\n\020bud" +
-      "get_policy_id\030\001 \001(\t\032>\n\010Response\0222\n\rbudge" +
-      "t_policy\030\001 \001(\0132\033.mlflow.GatewayBudgetPol" +
-      "icy\"\347\002\n\031UpdateGatewayBudgetPolicy\022\030\n\020bud" +
-      "get_policy_id\030\001 \001(\t\022\'\n\013budget_unit\030\002 \001(\016" +
-      "2\022.mlflow.BudgetUnit\022\025\n\rbudget_amount\030\003 " +
-      "\001(\001\022(\n\010duration\030\004 \001(\0132\026.mlflow.BudgetDur" +
-      "ation\022/\n\014target_scope\030\005 \001(\0162\031.mlflow.Bud" +
-      "getTargetScope\022+\n\rbudget_action\030\006 \001(\0162\024." +
-      "mlflow.BudgetAction\022\022\n\nupdated_by\030\007 \001(\t\022" +
-      "\024\n\014target_value\030\010 \001(\t\032>\n\010Response\0222\n\rbud" +
-      "get_policy\030\001 \001(\0132\033.mlflow.GatewayBudgetP" +
-      "olicy\"A\n\031DeleteGatewayBudgetPolicy\022\030\n\020bu" +
-      "dget_policy_id\030\001 \001(\t\032\n\n\010Response\"\237\001\n\031Lis" +
-      "tGatewayBudgetPolicies\022\023\n\013max_results\030\001 " +
-      "\001(\003\022\022\n\npage_token\030\002 \001(\t\032Y\n\010Response\0224\n\017b" +
-      "udget_policies\030\001 \003(\0132\033.mlflow.GatewayBud" +
-      "getPolicy\022\027\n\017next_page_token\030\002 \001(\t\"\327\001\n\030L" +
-      "istGatewayBudgetWindows\032o\n\014BudgetWindow\022" +
-      "\030\n\020budget_policy_id\030\001 \001(\t\022\027\n\017window_star" +
-      "t_ms\030\002 \001(\003\022\025\n\rwindow_end_ms\030\003 \001(\003\022\025\n\rcur" +
-      "rent_spend\030\004 \001(\001\032J\n\010Response\022>\n\007windows\030" +
-      "\001 \003(\0132-.mlflow.ListGatewayBudgetWindows." +
-      "BudgetWindow\"\234\002\n\020GatewayGuardrail\022\024\n\014gua" +
-      "rdrail_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\036\n\006scorer\030" +
-      "\003 \001(\0132\016.mlflow.Scorer\022%\n\005stage\030\004 \001(\0162\026.m" +
-      "lflow.GuardrailStage\022\'\n\006action\030\005 \001(\0162\027.m" +
-      "lflow.GuardrailAction\022\032\n\022action_endpoint" +
-      "_id\030\006 \001(\t\022\022\n\ncreated_by\030\007 \001(\t\022\022\n\ncreated" +
-      "_at\030\010 \001(\003\022\027\n\017last_updated_by\030\t \001(\t\022\027\n\017la" +
-      "st_updated_at\030\n \001(\003\"\261\001\n\026GatewayGuardrail" +
-      "Config\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014guardrail" +
-      "_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(\003\022\022\n\ncr" +
-      "eated_by\030\004 \001(\t\022\022\n\ncreated_at\030\005 \001(\003\022+\n\tgu" +
-      "ardrail\030\006 \001(\0132\030.mlflow.GatewayGuardrail\"" +
-      "\243\002\n\026CreateGatewayGuardrail\022\014\n\004name\030\001 \001(\t" +
-      "\022\021\n\tscorer_id\030\002 \001(\t\022\026\n\016scorer_version\030\003 " +
-      "\001(\003\022%\n\005stage\030\004 \001(\0162\026.mlflow.GuardrailSta" +
-      "ge\022\'\n\006action\030\005 \001(\0162\027.mlflow.GuardrailAct" +
-      "ion\022\032\n\022action_endpoint_id\030\006 \001(\t\0327\n\010Respo" +
-      "nse\022+\n\tguardrail\030\001 \001(\0132\030.mlflow.GatewayG" +
-      "uardrail:+\342?(\n&com.databricks.rpc.RPC[$t" +
-      "his.Response]\"\221\001\n\023GetGatewayGuardrail\022\024\n" +
-      "\014guardrail_id\030\001 \001(\t\0327\n\010Response\022+\n\tguard" +
-      "rail\030\001 \001(\0132\030.mlflow.GatewayGuardrail:+\342?" +
-      "(\n&com.databricks.rpc.RPC[$this.Response" +
-      "]\"g\n\026DeleteGatewayGuardrail\022\024\n\014guardrail" +
-      "_id\030\001 \001(\t\032\n\n\010Response:+\342?(\n&com.databric" +
-      "ks.rpc.RPC[$this.Response]\"\300\001\n\025ListGatew" +
-      "ayGuardrails\022\023\n\013max_results\030\001 \001(\003\022\022\n\npag" +
-      "e_token\030\002 \001(\t\032Q\n\010Response\022,\n\nguardrails\030" +
-      "\001 \003(\0132\030.mlflow.GatewayGuardrail\022\027\n\017next_" +
-      "page_token\030\002 \001(\t:+\342?(\n&com.databricks.rp" +
-      "c.RPC[$this.Response]\"\305\001\n\026AddGuardrailTo" +
-      "Endpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014guardra" +
-      "il_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(\003\032:\n\010" +
-      "Response\022.\n\006config\030\001 \001(\0132\036.mlflow.Gatewa" +
-      "yGuardrailConfig:+\342?(\n&com.databricks.rp" +
-      "c.RPC[$this.Response]\"\201\001\n\033RemoveGuardrai" +
-      "lFromEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014gu" +
-      "ardrail_id\030\002 \001(\t\032\n\n\010Response:+\342?(\n&com.d" +
-      "atabricks.rpc.RPC[$this.Response]\"\235\001\n\034Li" +
-      "stEndpointGuardrailConfigs\022\023\n\013endpoint_i" +
-      "d\030\001 \001(\t\032;\n\010Response\022/\n\007configs\030\001 \003(\0132\036.m" +
-      "lflow.GatewayGuardrailConfig:+\342?(\n&com.d" +
-      "atabricks.rpc.RPC[$this.Response]\"\314\001\n\035Up" +
-      "dateEndpointGuardrailConfig\022\023\n\013endpoint_" +
+      "lude_content\030\t \001(\010\0229\n\021rate_limit_config\030" +
+      "\n \001(\0132\036.mlflow.GatewayRateLimitConfig\0325\n" +
+      "\010Response\022)\n\010endpoint\030\001 \001(\0132\027.mlflow.Gat" +
+      "ewayEndpoint\"8\n\025DeleteGatewayEndpoint\022\023\n" +
+      "\013endpoint_id\030\001 \001(\t\032\n\n\010Response\"s\n\024ListGa" +
+      "tewayEndpoints\022\020\n\010provider\030\001 \001(\t\022\021\n\tsecr" +
+      "et_id\030\002 \001(\t\0326\n\010Response\022*\n\tendpoints\030\001 \003" +
+      "(\0132\027.mlflow.GatewayEndpoint\"\303\001\n\034AttachMo" +
+      "delToGatewayEndpoint\022\023\n\013endpoint_id\030\001 \001(" +
+      "\t\0228\n\014model_config\030\002 \001(\0132\".mlflow.Gateway" +
+      "EndpointModelConfig\022\022\n\ncreated_by\030\003 \001(\t\032" +
+      "@\n\010Response\0224\n\007mapping\030\001 \001(\0132#.mlflow.Ga" +
+      "tewayEndpointModelMapping\"^\n\036DetachModel" +
+      "FromGatewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t" +
+      "\022\033\n\023model_definition_id\030\002 \001(\t\032\n\n\010Respons" +
+      "e\"\260\001\n\034CreateGatewayEndpointBinding\022\023\n\013en" +
+      "dpoint_id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023" +
+      "\n\013resource_id\030\003 \001(\t\022\022\n\ncreated_by\030\004 \001(\t\032" +
+      ";\n\010Response\022/\n\007binding\030\001 \001(\0132\036.mlflow.Ga" +
+      "tewayEndpointBinding\"k\n\034DeleteGatewayEnd" +
+      "pointBinding\022\023\n\013endpoint_id\030\001 \001(\t\022\025\n\rres" +
+      "ource_type\030\002 \001(\t\022\023\n\013resource_id\030\003 \001(\t\032\n\n" +
+      "\010Response\"\234\001\n\033ListGatewayEndpointBinding" +
+      "s\022\023\n\013endpoint_id\030\001 \001(\t\022\025\n\rresource_type\030" +
+      "\002 \001(\t\022\023\n\013resource_id\030\003 \001(\t\032<\n\010Response\0220" +
+      "\n\010bindings\030\001 \003(\0132\036.mlflow.GatewayEndpoin" +
+      "tBinding\"T\n\025SetGatewayEndpointTag\022\023\n\013end" +
+      "point_id\030\001 \001(\t\022\013\n\003key\030\002 \001(\t\022\r\n\005value\030\003 \001" +
+      "(\t\032\n\n\010Response\"H\n\030DeleteGatewayEndpointT" +
+      "ag\022\023\n\013endpoint_id\030\001 \001(\t\022\013\n\003key\030\002 \001(\t\032\n\n\010" +
+      "Response\"\347\002\n\023GatewayBudgetPolicy\022\030\n\020budg" +
+      "et_policy_id\030\001 \001(\t\022\'\n\013budget_unit\030\002 \001(\0162" +
+      "\022.mlflow.BudgetUnit\022\025\n\rbudget_amount\030\003 \001" +
+      "(\001\022(\n\010duration\030\004 \001(\0132\026.mlflow.BudgetDura" +
+      "tion\022/\n\014target_scope\030\005 \001(\0162\031.mlflow.Budg" +
+      "etTargetScope\022+\n\rbudget_action\030\006 \001(\0162\024.m" +
+      "lflow.BudgetAction\022\022\n\ncreated_by\030\007 \001(\t\022\022" +
+      "\n\ncreated_at\030\010 \001(\003\022\027\n\017last_updated_by\030\t " +
+      "\001(\t\022\027\n\017last_updated_at\030\n \001(\003\022\024\n\014target_v" +
+      "alue\030\013 \001(\t\"\315\002\n\031CreateGatewayBudgetPolicy" +
+      "\022\'\n\013budget_unit\030\001 \001(\0162\022.mlflow.BudgetUni" +
+      "t\022\025\n\rbudget_amount\030\002 \001(\001\022(\n\010duration\030\003 \001" +
+      "(\0132\026.mlflow.BudgetDuration\022/\n\014target_sco" +
+      "pe\030\004 \001(\0162\031.mlflow.BudgetTargetScope\022+\n\rb" +
+      "udget_action\030\005 \001(\0162\024.mlflow.BudgetAction" +
+      "\022\022\n\ncreated_by\030\006 \001(\t\022\024\n\014target_value\030\007 \001" +
+      "(\t\032>\n\010Response\0222\n\rbudget_policy\030\001 \001(\0132\033." +
+      "mlflow.GatewayBudgetPolicy\"r\n\026GetGateway" +
+      "BudgetPolicy\022\030\n\020budget_policy_id\030\001 \001(\t\032>" +
+      "\n\010Response\0222\n\rbudget_policy\030\001 \001(\0132\033.mlfl" +
+      "ow.GatewayBudgetPolicy\"\347\002\n\031UpdateGateway" +
+      "BudgetPolicy\022\030\n\020budget_policy_id\030\001 \001(\t\022\'" +
+      "\n\013budget_unit\030\002 \001(\0162\022.mlflow.BudgetUnit\022" +
+      "\025\n\rbudget_amount\030\003 \001(\001\022(\n\010duration\030\004 \001(\013" +
+      "2\026.mlflow.BudgetDuration\022/\n\014target_scope" +
+      "\030\005 \001(\0162\031.mlflow.BudgetTargetScope\022+\n\rbud" +
+      "get_action\030\006 \001(\0162\024.mlflow.BudgetAction\022\022" +
+      "\n\nupdated_by\030\007 \001(\t\022\024\n\014target_value\030\010 \001(\t" +
+      "\032>\n\010Response\0222\n\rbudget_policy\030\001 \001(\0132\033.ml" +
+      "flow.GatewayBudgetPolicy\"A\n\031DeleteGatewa" +
+      "yBudgetPolicy\022\030\n\020budget_policy_id\030\001 \001(\t\032" +
+      "\n\n\010Response\"\237\001\n\031ListGatewayBudgetPolicie" +
+      "s\022\023\n\013max_results\030\001 \001(\003\022\022\n\npage_token\030\002 \001" +
+      "(\t\032Y\n\010Response\0224\n\017budget_policies\030\001 \003(\0132" +
+      "\033.mlflow.GatewayBudgetPolicy\022\027\n\017next_pag" +
+      "e_token\030\002 \001(\t\"\327\001\n\030ListGatewayBudgetWindo" +
+      "ws\032o\n\014BudgetWindow\022\030\n\020budget_policy_id\030\001" +
+      " \001(\t\022\027\n\017window_start_ms\030\002 \001(\003\022\025\n\rwindow_" +
+      "end_ms\030\003 \001(\003\022\025\n\rcurrent_spend\030\004 \001(\001\032J\n\010R" +
+      "esponse\022>\n\007windows\030\001 \003(\0132-.mlflow.ListGa" +
+      "tewayBudgetWindows.BudgetWindow\"\234\002\n\020Gate" +
+      "wayGuardrail\022\024\n\014guardrail_id\030\001 \001(\t\022\014\n\004na" +
+      "me\030\002 \001(\t\022\036\n\006scorer\030\003 \001(\0132\016.mlflow.Scorer" +
+      "\022%\n\005stage\030\004 \001(\0162\026.mlflow.GuardrailStage\022" +
+      "\'\n\006action\030\005 \001(\0162\027.mlflow.GuardrailAction" +
+      "\022\032\n\022action_endpoint_id\030\006 \001(\t\022\022\n\ncreated_" +
+      "by\030\007 \001(\t\022\022\n\ncreated_at\030\010 \001(\003\022\027\n\017last_upd" +
+      "ated_by\030\t \001(\t\022\027\n\017last_updated_at\030\n \001(\003\"\261" +
+      "\001\n\026GatewayGuardrailConfig\022\023\n\013endpoint_id" +
+      "\030\001 \001(\t\022\024\n\014guardrail_id\030\002 \001(\t\022\027\n\017executio" +
+      "n_order\030\003 \001(\003\022\022\n\ncreated_by\030\004 \001(\t\022\022\n\ncre" +
+      "ated_at\030\005 \001(\003\022+\n\tguardrail\030\006 \001(\0132\030.mlflo" +
+      "w.GatewayGuardrail\"\243\002\n\026CreateGatewayGuar" +
+      "drail\022\014\n\004name\030\001 \001(\t\022\021\n\tscorer_id\030\002 \001(\t\022\026" +
+      "\n\016scorer_version\030\003 \001(\003\022%\n\005stage\030\004 \001(\0162\026." +
+      "mlflow.GuardrailStage\022\'\n\006action\030\005 \001(\0162\027." +
+      "mlflow.GuardrailAction\022\032\n\022action_endpoin" +
+      "t_id\030\006 \001(\t\0327\n\010Response\022+\n\tguardrail\030\001 \001(" +
+      "\0132\030.mlflow.GatewayGuardrail:+\342?(\n&com.da" +
+      "tabricks.rpc.RPC[$this.Response]\"\221\001\n\023Get" +
+      "GatewayGuardrail\022\024\n\014guardrail_id\030\001 \001(\t\0327" +
+      "\n\010Response\022+\n\tguardrail\030\001 \001(\0132\030.mlflow.G" +
+      "atewayGuardrail:+\342?(\n&com.databricks.rpc" +
+      ".RPC[$this.Response]\"g\n\026DeleteGatewayGua" +
+      "rdrail\022\024\n\014guardrail_id\030\001 \001(\t\032\n\n\010Response" +
+      ":+\342?(\n&com.databricks.rpc.RPC[$this.Resp" +
+      "onse]\"\300\001\n\025ListGatewayGuardrails\022\023\n\013max_r" +
+      "esults\030\001 \001(\003\022\022\n\npage_token\030\002 \001(\t\032Q\n\010Resp" +
+      "onse\022,\n\nguardrails\030\001 \003(\0132\030.mlflow.Gatewa" +
+      "yGuardrail\022\027\n\017next_page_token\030\002 \001(\t:+\342?(" +
+      "\n&com.databricks.rpc.RPC[$this.Response]" +
+      "\"\305\001\n\026AddGuardrailToEndpoint\022\023\n\013endpoint_" +
       "id\030\001 \001(\t\022\024\n\014guardrail_id\030\002 \001(\t\022\027\n\017execut" +
       "ion_order\030\003 \001(\003\032:\n\010Response\022.\n\006config\030\001 " +
       "\001(\0132\036.mlflow.GatewayGuardrailConfig:+\342?(" +
       "\n&com.databricks.rpc.RPC[$this.Response]" +
-      "\"9\n\020GetSecretsConfig\032%\n\010Response\022\031\n\021secr" +
-      "ets_available\030\001 \001(\010\"\354\001\n\033CreatePromptOpti" +
-      "mizationJob\022\025\n\rexperiment_id\030\001 \001(\t\022\031\n\021so" +
-      "urce_prompt_uri\030\002 \001(\t\0223\n\006config\030\003 \001(\0132#." +
-      "mlflow.PromptOptimizationJobConfig\022.\n\004ta" +
-      "gs\030\004 \003(\0132 .mlflow.PromptOptimizationJobT" +
-      "ag\0326\n\010Response\022*\n\003job\030\001 \001(\0132\035.mlflow.Pro" +
-      "mptOptimizationJob\"b\n\030GetPromptOptimizat" +
-      "ionJob\022\016\n\006job_id\030\001 \001(\t\0326\n\010Response\022*\n\003jo" +
-      "b\030\001 \001(\0132\035.mlflow.PromptOptimizationJob\"n" +
-      "\n\034SearchPromptOptimizationJobs\022\025\n\rexperi" +
-      "ment_id\030\001 \001(\t\0327\n\010Response\022+\n\004jobs\030\001 \003(\0132" +
-      "\035.mlflow.PromptOptimizationJob\"e\n\033Cancel" +
-      "PromptOptimizationJob\022\016\n\006job_id\030\001 \001(\t\0326\n" +
-      "\010Response\022*\n\003job\030\001 \001(\0132\035.mlflow.PromptOp" +
-      "timizationJob\"9\n\033DeletePromptOptimizatio" +
-      "nJob\022\016\n\006job_id\030\001 \001(\t\032\n\n\010Response\":\n\023Trac" +
-      "eArchivalConfig\022\020\n\010location\030\001 \001(\t\022\021\n\tret" +
-      "ention\030\002 \001(\t\"\217\001\n\tWorkspace\022\022\n\004name\030\001 \001(\t" +
-      "B\004\370\206\031\001\022\023\n\013description\030\002 \001(\t\022\035\n\025default_a" +
-      "rtifact_root\030\003 \001(\t\022:\n\025trace_archival_con" +
-      "fig\030\004 \001(\0132\033.mlflow.TraceArchivalConfig\"p" +
-      "\n\016ListWorkspaces\0321\n\010Response\022%\n\nworkspac" +
-      "es\030\001 \003(\0132\021.mlflow.Workspace:+\342?(\n&com.da" +
-      "tabricks.rpc.RPC[$this.Response]\"\364\001\n\017Cre" +
-      "ateWorkspace\022\022\n\004name\030\001 \001(\tB\004\370\206\031\001\022\023\n\013desc" +
-      "ription\030\002 \001(\t\022\035\n\025default_artifact_root\030\003" +
-      " \001(\t\022:\n\025trace_archival_config\030\004 \001(\0132\033.ml" +
-      "flow.TraceArchivalConfig\0320\n\010Response\022$\n\t" +
-      "workspace\030\001 \001(\0132\021.mlflow.Workspace:+\342?(\n" +
-      "&com.databricks.rpc.RPC[$this.Response]\"" +
-      "\213\001\n\014GetWorkspace\022\034\n\016workspace_name\030\001 \001(\t" +
-      "B\004\370\206\031\001\0320\n\010Response\022$\n\tworkspace\030\001 \001(\0132\021." +
-      "mlflow.Workspace:+\342?(\n&com.databricks.rp" +
-      "c.RPC[$this.Response]\"\376\001\n\017UpdateWorkspac" +
-      "e\022\034\n\016workspace_name\030\001 \001(\tB\004\370\206\031\001\022\023\n\013descr" +
-      "iption\030\002 \001(\t\022\035\n\025default_artifact_root\030\003 " +
-      "\001(\t\022:\n\025trace_archival_config\030\004 \001(\0132\033.mlf" +
-      "low.TraceArchivalConfig\0320\n\010Response\022$\n\tw" +
-      "orkspace\030\001 \001(\0132\021.mlflow.Workspace:+\342?(\n&" +
-      "com.databricks.rpc.RPC[$this.Response]\"h" +
-      "\n\017DeleteWorkspace\022\034\n\016workspace_name\030\001 \001(" +
-      "\tB\004\370\206\031\001\032\n\n\010Response:+\342?(\n&com.databricks" +
-      ".rpc.RPC[$this.Response]*6\n\010ViewType\022\017\n\013" +
-      "ACTIVE_ONLY\020\001\022\020\n\014DELETED_ONLY\020\002\022\007\n\003ALL\020\003" +
-      "*I\n\nSourceType\022\014\n\010NOTEBOOK\020\001\022\007\n\003JOB\020\002\022\013\n" +
-      "\007PROJECT\020\003\022\t\n\005LOCAL\020\004\022\014\n\007UNKNOWN\020\350\007*M\n\tR" +
-      "unStatus\022\013\n\007RUNNING\020\001\022\r\n\tSCHEDULED\020\002\022\014\n\010" +
-      "FINISHED\020\003\022\n\n\006FAILED\020\004\022\n\n\006KILLED\020\005*O\n\013Tr" +
-      "aceStatus\022\034\n\030TRACE_STATUS_UNSPECIFIED\020\000\022" +
-      "\006\n\002OK\020\001\022\t\n\005ERROR\020\002\022\017\n\013IN_PROGRESS\020\003*8\n\016M" +
-      "etricViewType\022\n\n\006TRACES\020\001\022\t\n\005SPANS\020\002\022\017\n\013" +
-      "ASSESSMENTS\020\003*P\n\017AggregationType\022\t\n\005COUN" +
-      "T\020\001\022\007\n\003SUM\020\002\022\007\n\003AVG\020\003\022\016\n\nPERCENTILE\020\004\022\007\n" +
-      "\003MIN\020\005\022\007\n\003MAX\020\006*\212\001\n\021LoggedModelStatus\022#\n" +
-      "\037LOGGED_MODEL_STATUS_UNSPECIFIED\020\000\022\030\n\024LO" +
-      "GGED_MODEL_PENDING\020\001\022\026\n\022LOGGED_MODEL_REA" +
-      "DY\020\002\022\036\n\032LOGGED_MODEL_UPLOAD_FAILED\020\003*Z\n\017" +
-      "RoutingStrategy\022&\n\034ROUTING_STRATEGY_UNSP" +
-      "ECIFIED\020\000\032\004\360\206\031\003\022\037\n\033REQUEST_BASED_TRAFFIC" +
-      "_SPLIT\020\001*K\n\020FallbackStrategy\022\'\n\035FALLBACK" +
-      "_STRATEGY_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nSEQUENT" +
-      "IAL\020\001*X\n\027GatewayModelLinkageType\022\"\n\030LINK" +
-      "AGE_TYPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007PRIMARY\020" +
-      "\001\022\014\n\010FALLBACK\020\002*r\n\022BudgetDurationUnit\022#\n" +
-      "\031DURATION_UNIT_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007MI" +
-      "NUTES\020\001\022\t\n\005HOURS\020\002\022\010\n\004DAYS\020\003\022\t\n\005WEEKS\020\004\022" +
-      "\n\n\006MONTHS\020\005*j\n\021BudgetTargetScope\022\"\n\030TARG" +
-      "ET_SCOPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006GLOBAL\020\001" +
-      "\022\r\n\tWORKSPACE\020\002\022\014\n\010ENDPOINT\020\003\022\010\n\004USER\020\004*" +
-      "J\n\014BudgetAction\022#\n\031BUDGET_ACTION_UNSPECI" +
-      "FIED\020\000\032\004\360\206\031\003\022\t\n\005ALERT\020\001\022\n\n\006REJECT\020\002*8\n\nB",
-      "udgetUnit\022!\n\027BUDGET_UNIT_UNSPECIFIED\020\000\032\004" +
-      "\360\206\031\003\022\007\n\003USD\020\001*N\n\016GuardrailStage\022%\n\033GUARD" +
-      "RAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006BEFORE" +
-      "\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n\034GUAR" +
-      "DRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nVALI" +
-      "DATION\020\001\022\020\n\014SANITIZATION\020\0022\215\312\001\n\rMlflowSe" +
-      "rvice\022\246\001\n\023getExperimentByName\022\033.mlflow.G" +
-      "etExperimentByName\032$.mlflow.GetExperimen" +
-      "tByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlflow/e" +
-      "xperiments/get-by-name\032\004\010\002\020\000\020\001*\026Get Expe" +
-      "riment By Name\022\224\001\n\020createExperiment\022\030.ml" +
-      "flow.CreateExperiment\032!.mlflow.CreateExp" +
-      "eriment.Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow/" +
-      "experiments/create\032\004\010\002\020\000\020\001*\021Create Exper" +
-      "iment\022\301\001\n\021searchExperiments\022\031.mlflow.Sea" +
-      "rchExperiments\032\".mlflow.SearchExperiment" +
-      "s.Response\"m\362\206\031i\n(\n\004POST\022\032/mlflow/experi" +
-      "ments/search\032\004\010\002\020\000\n\'\n\003GET\022\032/mlflow/exper" +
-      "iments/search\032\004\010\002\020\000\020\001*\022Search Experiment" +
-      "s\022\210\001\n\rgetExperiment\022\025.mlflow.GetExperime" +
-      "nt\032\036.mlflow.GetExperiment.Response\"@\362\206\0318" +
-      "\n$\n\003GET\022\027/mlflow/experiments/get\032\004\010\002\020\000\020\001" +
-      "*\016Get Experiment\272\214\031\000\022\224\001\n\020deleteExperimen" +
-      "t\022\030.mlflow.DeleteExperiment\032!.mlflow.Del" +
-      "eteExperiment.Response\"C\362\206\031?\n(\n\004POST\022\032/m" +
-      "lflow/experiments/delete\032\004\010\002\020\000\020\001*\021Delete" +
-      " Experiment\022\231\001\n\021restoreExperiment\022\031.mlfl" +
-      "ow.RestoreExperiment\032\".mlflow.RestoreExp" +
-      "eriment.Response\"E\362\206\031A\n)\n\004POST\022\033/mlflow/" +
-      "experiments/restore\032\004\010\002\020\000\020\001*\022Restore Exp" +
-      "eriment\022\224\001\n\020updateExperiment\022\030.mlflow.Up" +
-      "dateExperiment\032!.mlflow.UpdateExperiment" +
-      ".Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow/experim" +
-      "ents/update\032\004\010\002\020\000\020\001*\021Update Experiment\022q" +
-      "\n\tcreateRun\022\021.mlflow.CreateRun\032\032.mlflow." +
-      "CreateRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlflo" +
-      "w/runs/create\032\004\010\002\020\000\020\001*\nCreate Run\022q\n\tupd" +
-      "ateRun\022\021.mlflow.UpdateRun\032\032.mlflow.Updat" +
-      "eRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlflow/run" +
-      "s/update\032\004\010\002\020\000\020\001*\nUpdate Run\022q\n\tdeleteRu" +
-      "n\022\021.mlflow.DeleteRun\032\032.mlflow.DeleteRun." +
-      "Response\"5\362\206\0311\n!\n\004POST\022\023/mlflow/runs/del" +
-      "ete\032\004\010\002\020\000\020\001*\nDelete Run\022v\n\nrestoreRun\022\022." +
-      "mlflow.RestoreRun\032\033.mlflow.RestoreRun.Re" +
-      "sponse\"7\362\206\0313\n\"\n\004POST\022\024/mlflow/runs/resto" +
-      "re\032\004\010\002\020\000\020\001*\013Restore Run\022u\n\tlogMetric\022\021.m" +
-      "lflow.LogMetric\032\032.mlflow.LogMetric.Respo" +
-      "nse\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/log-metr" +
-      "ic\032\004\010\002\020\000\020\001*\nLog Metric\022t\n\010logParam\022\020.mlf" +
-      "low.LogParam\032\031.mlflow.LogParam.Response\"" +
-      ";\362\206\0317\n(\n\004POST\022\032/mlflow/runs/log-paramete" +
-      "r\032\004\010\002\020\000\020\001*\tLog Param\022\241\001\n\020setExperimentTa" +
-      "g\022\030.mlflow.SetExperimentTag\032!.mlflow.Set" +
-      "ExperimentTag.Response\"P\362\206\031L\n4\n\004POST\022&/m" +
-      "lflow/experiments/set-experiment-tag\032\004\010\002" +
-      "\020\000\020\001*\022Set Experiment Tag\022\260\001\n\023deleteExper" +
-      "imentTag\022\033.mlflow.DeleteExperimentTag\032$." +
-      "mlflow.DeleteExperimentTag.Response\"V\362\206\031" +
-      "R\n7\n\004POST\022)/mlflow/experiments/delete-ex" +
-      "periment-tag\032\004\010\002\020\000\020\001*\025Delete Experiment " +
-      "Tag\022f\n\006setTag\022\016.mlflow.SetTag\032\027.mlflow.S" +
-      "etTag.Response\"3\362\206\031/\n\"\n\004POST\022\024/mlflow/ru" +
-      "ns/set-tag\032\004\010\002\020\000\020\001*\007Set Tag\022\210\001\n\013setTrace" +
-      "Tag\022\023.mlflow.SetTraceTag\032\034.mlflow.SetTra" +
-      "ceTag.Response\"F\362\206\031B\n/\n\005PATCH\022 /mlflow/t" +
-      "races/{request_id}/tags\032\004\010\002\020\000\020\003*\rSet Tra" +
-      "ce Tag\022\217\001\n\rsetTraceTagV3\022\025.mlflow.SetTra" +
-      "ceTagV3\032\036.mlflow.SetTraceTagV3.Response\"" +
-      "G\362\206\031C\n-\n\005PATCH\022\036/mlflow/traces/{trace_id" +
-      "}/tags\032\004\010\003\020\000\020\003*\020Set Trace Tag V3\022\225\001\n\016del" +
-      "eteTraceTag\022\026.mlflow.DeleteTraceTag\032\037.ml" +
-      "flow.DeleteTraceTag.Response\"J\362\206\031F\n0\n\006DE" +
-      "LETE\022 /mlflow/traces/{request_id}/tags\032\004" +
-      "\010\002\020\000\020\003*\020Delete Trace Tag\022\234\001\n\020deleteTrace" +
-      "TagV3\022\030.mlflow.DeleteTraceTagV3\032!.mlflow" +
-      ".DeleteTraceTagV3.Response\"K\362\206\031G\n.\n\006DELE" +
-      "TE\022\036/mlflow/traces/{trace_id}/tags\032\004\010\003\020\000" +
-      "\020\003*\023Delete Trace Tag V3\022u\n\tdeleteTag\022\021.m" +
-      "lflow.DeleteTag\032\032.mlflow.DeleteTag.Respo" +
-      "nse\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/delete-t" +
-      "ag\032\004\010\002\020\000\020\001*\nDelete Tag\022e\n\006getRun\022\016.mlflo" +
-      "w.GetRun\032\027.mlflow.GetRun.Response\"2\362\206\031*\n" +
-      "\035\n\003GET\022\020/mlflow/runs/get\032\004\010\002\020\000\020\001*\007Get Ru" +
-      "n\272\214\031\000\022y\n\nsearchRuns\022\022.mlflow.SearchRuns\032" +
-      "\033.mlflow.SearchRuns.Response\":\362\206\0312\n!\n\004PO" +
-      "ST\022\023/mlflow/runs/search\032\004\010\002\020\000\020\001*\013Search " +
-      "Runs\272\214\031\000\022\207\001\n\rlistArtifacts\022\025.mlflow.List" +
-      "Artifacts\032\036.mlflow.ListArtifacts.Respons" +
-      "e\"?\362\206\0317\n#\n\003GET\022\026/mlflow/artifacts/list\032\004" +
-      "\010\002\020\000\020\001*\016List Artifacts\272\214\031\000\022\302\001\n\030createPre" +
-      "signedUploadUrl\022 .mlflow.CreatePresigned" +
-      "UploadUrl\032).mlflow.CreatePresignedUpload" +
-      "Url.Response\"Y\362\206\031U\n4\n\004POST\022&/mlflow/arti" +
-      "facts/presigned-upload-url\032\004\010\002\020\000\020\001*\033Crea" +
-      "te Presigned Upload URL\022\314\001\n\032createPresig" +
-      "nedDownloadUrl\022\".mlflow.CreatePresignedD" +
-      "ownloadUrl\032+.mlflow.CreatePresignedDownl" +
-      "oadUrl.Response\"]\362\206\031Y\n6\n\004POST\022(/mlflow/a" +
-      "rtifacts/presigned-download-url\032\004\010\002\020\000\020\001*" +
-      "\035Create Presigned Download URL\022\225\001\n\020getMe" +
-      "tricHistory\022\030.mlflow.GetMetricHistory\032!." +
-      "mlflow.GetMetricHistory.Response\"D\362\206\031@\n(" +
-      "\n\003GET\022\033/mlflow/metrics/get-history\032\004\010\002\020\000" +
-      "\020\001*\022Get Metric History\022\267\001\n\034getMetricHist" +
-      "oryBulkInterval\022$.mlflow.GetMetricHistor" +
-      "yBulkInterval\032-.mlflow.GetMetricHistoryB" +
-      "ulkInterval.Response\"B\362\206\031:\n6\n\003GET\022)/mlfl" +
-      "ow/metrics/get-history-bulk-interval\032\004\010\002" +
-      "\020\013\020\003\272\214\031\000\022p\n\010logBatch\022\020.mlflow.LogBatch\032\031" +
-      ".mlflow.LogBatch.Response\"7\362\206\0313\n$\n\004POST\022" +
-      "\026/mlflow/runs/log-batch\032\004\010\002\020\000\020\001*\tLog Bat" +
-      "ch\022p\n\010logModel\022\020.mlflow.LogModel\032\031.mlflo" +
-      "w.LogModel.Response\"7\362\206\0313\n$\n\004POST\022\026/mlfl" +
-      "ow/runs/log-model\032\004\010\002\020\000\020\001*\tLog Model\022u\n\t" +
-      "logInputs\022\021.mlflow.LogInputs\032\032.mlflow.Lo" +
-      "gInputs.Response\"9\362\206\0315\n%\n\004POST\022\027/mlflow/" +
-      "runs/log-inputs\032\004\010\002\020\000\020\001*\nLog Inputs\022v\n\nl" +
-      "ogOutputs\022\022.mlflow.LogOutputs\032\033.mlflow.L" +
-      "ogOutputs.Response\"7\362\206\0313\n\"\n\004POST\022\024/mlflo" +
-      "w/runs/outputs\032\004\010\002\020\000\020\003*\013Log Outputs\022\207\001\n\016" +
-      "searchDatasets\022\026.mlflow.SearchDatasets\032\037" +
-      ".mlflow.SearchDatasets.Response\"<\362\206\0314\n0\n" +
-      "\004POST\022\"mlflow/experiments/search-dataset" +
-      "s\032\004\010\002\020\000\020\003\272\214\031\000\022p\n\nstartTrace\022\022.mlflow.Sta" +
-      "rtTrace\032\033.mlflow.StartTrace.Response\"1\362\206" +
-      "\031-\n\034\n\004POST\022\016/mlflow/traces\032\004\010\002\020\000\020\003*\013Star" +
-      "t Trace\022v\n\010endTrace\022\020.mlflow.EndTrace\032\031." +
-      "mlflow.EndTrace.Response\"=\362\206\0319\n*\n\005PATCH\022" +
-      "\033/mlflow/traces/{request_id}\032\004\010\002\020\000\020\003*\tEn" +
-      "d Trace\022\211\001\n\014getTraceInfo\022\024.mlflow.GetTra" +
-      "ceInfo\032\035.mlflow.GetTraceInfo.Response\"D\362" +
-      "\206\031@\n-\n\003GET\022 /mlflow/traces/{request_id}/" +
-      "info\032\004\010\002\020\000\020\003*\rGet TraceInfo\022\213\001\n\016getTrace" +
-      "InfoV3\022\026.mlflow.GetTraceInfoV3\032\037.mlflow." +
-      "GetTraceInfoV3.Response\"@\362\206\031<\n&\n\003GET\022\031/m" +
-      "lflow/traces/{trace_id}\032\004\010\003\020\000\020\003*\020Get Tra" +
-      "ceInfo v3\022n\n\010getTrace\022\020.mlflow.GetTrace\032" +
-      "\031.mlflow.GetTrace.Response\"5\362\206\0311\n\037\n\003GET\022" +
-      "\022/mlflow/traces/get\032\004\010\003\020\000\020\003*\014Get Trace v" +
-      "3\022\203\001\n\016batchGetTraces\022\026.mlflow.BatchGetTr" +
-      "aces\032\037.mlflow.BatchGetTraces.Response\"8\362" +
-      "\206\0314\n$\n\003GET\022\027/mlflow/traces/batchGet\032\004\010\003\020" +
-      "\000\020\003*\nGet Traces\022\240\001\n\022batchGetTraceInfos\022\032" +
-      ".mlflow.BatchGetTraceInfos\032#.mlflow.Batc" +
-      "hGetTraceInfos.Response\"I\362\206\031E\n*\n\004POST\022\034/" +
-      "mlflow/traces/batchGetInfos\032\004\010\003\020\000\020\003*\025Bat" +
-      "ch Get Trace Infos\022w\n\014searchTraces\022\024.mlf" +
-      "low.SearchTraces\032\035.mlflow.SearchTraces.R" +
-      "esponse\"2\362\206\031.\n\033\n\003GET\022\016/mlflow/traces\032\004\010\002" +
-      "\020\000\020\003*\rSearch Traces\022\210\001\n\016searchTracesV3\022\026" +
-      ".mlflow.SearchTracesV3\032\037.mlflow.SearchTr" +
-      "acesV3.Response\"=\362\206\0319\n#\n\004POST\022\025/mlflow/t" +
-      "races/search\032\004\010\003\020\000\020\003*\020Search Traces V3\022i" +
-      "\n\014startTraceV3\022\024.mlflow.StartTraceV3\032\035.m" +
-      "lflow.StartTraceV3.Response\"$\362\206\031 \n\034\n\004POS" +
-      "T\022\016/mlflow/traces\032\004\010\003\020\000\020\003\022\222\001\n\017linkTraces" +
-      "ToRun\022\027.mlflow.LinkTracesToRun\032 .mlflow." +
-      "LinkTracesToRun.Response\"D\362\206\031@\n(\n\004POST\022\032" +
-      "/mlflow/traces/link-to-run\032\004\010\002\020\000\020\003*\022Link" +
-      " Traces to Run\022\237\001\n\022linkPromptsToTrace\022\032." +
-      "mlflow.LinkPromptsToTrace\032#.mlflow.LinkP" +
-      "romptsToTrace.Response\"H\362\206\031D\n)\n\004POST\022\033/m" +
-      "lflow/traces/link-prompts\032\004\010\002\020\000\020\003*\025Link " +
-      "Prompts to Trace\022\242\001\n\031searchUnifiedTraceH" +
-      "andler\022\033.mlflow.SearchUnifiedTraces\032$.ml" +
-      "flow.SearchUnifiedTraces.Response\"B\362\206\031>\n" +
-      "#\n\003GET\022\026/mlflow/unified-traces\032\004\010\002\020\000\020\003*\025" +
-      "Search Unified Traces\022\257\001\n\025getOnlineTrace" +
-      "Details\022\035.mlflow.GetOnlineTraceDetails\032&" +
-      ".mlflow.GetOnlineTraceDetails.Response\"O" +
-      "\362\206\031K\n-\n\003GET\022 /mlflow/get-online-trace-de" +
-      "tails\032\004\010\002\020\000\020\003*\030Get Online Trace Details\022" +
-      "\206\001\n\014deleteTraces\022\024.mlflow.DeleteTraces\032\035" +
-      ".mlflow.DeleteTraces.Response\"A\362\206\031=\n*\n\004P" +
-      "OST\022\034/mlflow/traces/delete-traces\032\004\010\002\020\000\020" +
-      "\003*\rDelete Traces\022\217\001\n\016deleteTracesV3\022\026.ml" +
-      "flow.DeleteTracesV3\032\037.mlflow.DeleteTrace" +
-      "sV3.Response\"D\362\206\031@\n*\n\004POST\022\034/mlflow/trac" +
-      "es/delete-traces\032\004\010\003\020\000\020\003*\020Delete Traces " +
-      "V3\022\343\001\n\037calculateTraceFilterCorrelation\022\'" +
-      ".mlflow.CalculateTraceFilterCorrelation\032" +
-      "0.mlflow.CalculateTraceFilterCorrelation" +
-      ".Response\"e\362\206\031a\n9\n\004POST\022+/mlflow/traces/" +
-      "calculate-filter-correlation\032\004\010\003\020\000\020\003*\"Ca" +
-      "lculate Trace Filter Correlation\022\225\001\n\021que" +
-      "ryTraceMetrics\022\031.mlflow.QueryTraceMetric" +
-      "s\032\".mlflow.QueryTraceMetrics.Response\"A\362" +
-      "\206\031=\n$\n\004POST\022\026/mlflow/traces/metrics\032\004\010\003\020" +
-      "\000\020\003*\023Query Trace Metrics\022\203\001\n\016listWorkspa" +
-      "ces\022\026.mlflow.ListWorkspaces\032\037.mlflow.Lis" +
-      "tWorkspaces.Response\"8\362\206\0314\n\037\n\003GET\022\022/mlfl" +
-      "ow/workspaces\032\004\010\003\020\000\020\003*\017List Workspaces\022\210" +
-      "\001\n\017createWorkspace\022\027.mlflow.CreateWorksp" +
-      "ace\032 .mlflow.CreateWorkspace.Response\":\362" +
-      "\206\0316\n \n\004POST\022\022/mlflow/workspaces\032\004\010\003\020\000\020\003*" +
-      "\020Create Workspace\022\214\001\n\014getWorkspace\022\024.mlf" +
-      "low.GetWorkspace\032\035.mlflow.GetWorkspace.R" +
-      "esponse\"G\362\206\031C\n0\n\003GET\022#/mlflow/workspaces" +
-      "/{workspace_name}\032\004\010\003\020\000\020\003*\rGet Workspace" +
-      "\022\232\001\n\017updateWorkspace\022\027.mlflow.UpdateWork" +
-      "space\032 .mlflow.UpdateWorkspace.Response\"" +
-      "L\362\206\031H\n2\n\005PATCH\022#/mlflow/workspaces/{work" +
-      "space_name}\032\004\010\003\020\000\020\003*\020Update Workspace\022\233\001" +
-      "\n\017deleteWorkspace\022\027.mlflow.DeleteWorkspa" +
-      "ce\032 .mlflow.DeleteWorkspace.Response\"M\362\206" +
-      "\031I\n3\n\006DELETE\022#/mlflow/workspaces/{worksp" +
-      "ace_name}\032\004\010\003\020\000\020\003*\020Delete Workspace\022\224\001\n\021" +
-      "createLoggedModel\022\031.mlflow.CreateLoggedM" +
-      "odel\032\".mlflow.CreateLoggedModel.Response" +
-      "\"@\362\206\031<\n#\n\004POST\022\025/mlflow/logged-models\032\004\010" +
-      "\002\020\000\020\003*\023Create Logged Model\022\250\001\n\023finalizeL" +
-      "oggedModel\022\033.mlflow.FinalizeLoggedModel\032" +
-      "$.mlflow.FinalizeLoggedModel.Response\"N\362" +
-      "\206\031J\n/\n\005PATCH\022 /mlflow/logged-models/{mod" +
-      "el_id}\032\004\010\002\020\000\020\003*\025Finalize Logged Model\022\222\001" +
-      "\n\016getLoggedModel\022\026.mlflow.GetLoggedModel" +
-      "\032\037.mlflow.GetLoggedModel.Response\"G\362\206\031C\n" +
-      "-\n\003GET\022 /mlflow/logged-models/{model_id}" +
-      "\032\004\010\002\020\000\020\003*\020Get Logged Model\022\243\001\n\021deleteLog" +
-      "gedModel\022\031.mlflow.DeleteLoggedModel\032\".ml" +
-      "flow.DeleteLoggedModel.Response\"O\362\206\031K\n0\n" +
-      "\006DELETE\022 /mlflow/logged-models/{model_id" +
-      "}\032\004\010\002\020\000\020\003*\025Delete a Logged Model\022\236\001\n\022sea" +
-      "rchLoggedModels\022\032.mlflow.SearchLoggedMod" +
-      "els\032#.mlflow.SearchLoggedModels.Response" +
-      "\"G\362\206\031C\n*\n\004POST\022\034/mlflow/logged-models/se" +
-      "arch\032\004\010\002\020\000\020\003*\023Search LoggedModels\022\251\001\n\022se" +
-      "tLoggedModelTags\022\032.mlflow.SetLoggedModel" +
-      "Tags\032#.mlflow.SetLoggedModelTags.Respons" +
-      "e\"R\362\206\031N\n4\n\005PATCH\022%/mlflow/logged-models/" +
-      "{model_id}/tags\032\004\010\002\020\000\020\003*\024Set Logged Mode" +
-      "l Tag\022\275\001\n\024deleteLoggedModelTag\022\034.mlflow." +
-      "DeleteLoggedModelTag\032%.mlflow.DeleteLogg" +
-      "edModelTag.Response\"`\362\206\031\\\n?\n\006DELETE\022//ml" +
-      "flow/logged-models/{model_id}/tags/{tag_" +
-      "key}\032\004\010\002\020\000\020\003*\027Delete Logged Model Tag\022\326\001" +
-      "\n\030listLoggedModelArtifacts\022 .mlflow.List" +
-      "LoggedModelArtifacts\032).mlflow.ListLogged" +
-      "ModelArtifacts.Response\"m\362\206\031i\nC\n\003GET\0226/m" +
-      "lflow/logged-models/{model_id}/artifacts" +
-      "/directories\032\004\010\002\020\000\020\003* List Artifacts for" +
-      " Logged Models\022\301\001\n\024LogLoggedModelParams\022" +
-      "#.mlflow.LogLoggedModelParamsRequest\032,.m" +
-      "lflow.LogLoggedModelParamsRequest.Respon" +
-      "se\"V\362\206\031R\n5\n\004POST\022\'/mlflow/logged-models/" +
-      "{model_id}/params\032\004\010\002\020\000\020\003*\027Log Logged Mo" +
-      "del Params\022\260\001\n\rGetAssessment\022\034.mlflow.Ge" +
-      "tAssessmentRequest\032%.mlflow.GetAssessmen" +
-      "tRequest.Response\"Z\362\206\031V\nB\n\003GET\0225/mlflow/" +
-      "traces/{trace_id}/assessments/{assessmen" +
-      "t_id}\032\004\010\003\020\000\020\003*\016Get Assessment\022\337\001\n\020create" +
-      "Assessment\022\030.mlflow.CreateAssessment\032!.m" +
-      "lflow.CreateAssessment.Response\"\215\001\362\206\031\210\001\n" +
-      ">\n\004POST\0220/mlflow/traces/{assessment.trac" +
-      "e_id}/assessments\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001*:Cre" +
-      "ate an assessment of a trace or a span w" +
-      "ithin the trace\022\320\001\n\020updateAssessment\022\030.m" +
-      "lflow.UpdateAssessment\032!.mlflow.UpdateAs" +
-      "sessment.Response\"\177\362\206\031{\nD\n\005PATCH\0225/mlflo" +
-      "w/traces/{trace_id}/assessments/{assessm" +
-      "ent_id}\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\001*)Update an exist" +
-      "ing assessment on a trace.\022\261\001\n\020deleteAss" +
-      "essment\022\030.mlflow.DeleteAssessment\032!.mlfl" +
-      "ow.DeleteAssessment.Response\"`\362\206\031\\\nE\n\006DE" +
-      "LETE\0225/mlflow/traces/{trace_id}/assessme" +
-      "nts/{assessment_id}\032\004\010\003\020\000\020\003*\021Delete Asse" +
-      "ssment\022\205\001\n\013createIssue\022\032.mlflow.issues.C" +
-      "reateIssue\032#.mlflow.issues.CreateIssue.R" +
-      "esponse\"5\362\206\0311\n\034\n\004POST\022\016/mlflow/issues\032\004\010" +
-      "\003\020\000\020\003*\017Create an issue\022\232\001\n\013updateIssue\022\032" +
-      ".mlflow.issues.UpdateIssue\032#.mlflow.issu" +
-      "es.UpdateIssue.Response\"J\362\206\031F\n(\n\005PATCH\022\031" +
-      "/mlflow/issues/{issue_id}\032\004\010\003\020\000\020\003*\030Updat" +
-      "e an existing issue\022\211\001\n\010getIssue\022\027.mlflo" +
-      "w.issues.GetIssue\032 .mlflow.issues.GetIss" +
-      "ue.Response\"B\362\206\031>\n&\n\003GET\022\031/mlflow/issues" +
-      "/{issue_id}\032\004\010\003\020\000\020\003*\022Get an issue by ID\022" +
-      "\215\001\n\014searchIssues\022\033.mlflow.issues.SearchI" +
-      "ssues\032$.mlflow.issues.SearchIssues.Respo" +
-      "nse\":\362\206\0316\n#\n\004POST\022\025/mlflow/issues/search" +
-      "\032\004\010\003\020\000\020\003*\rSearch issues\022\215\001\n\014detectIssues" +
-      "\022\033.mlflow.issues.DetectIssues\032$.mlflow.i" +
-      "ssues.DetectIssues.Response\":\362\206\0316\n#\n\004POS" +
-      "T\022\025/mlflow/issues/detect\032\004\010\003\020\000\020\003*\rDetect" +
-      " issues\022\302\001\n\024getIssueDetectionRun\022#.mlflo" +
-      "w.issues.GetIssueDetectionRun\032,.mlflow.i" +
-      "ssues.GetIssueDetectionRun.Response\"W\362\206\031" +
-      "S\n3\n\003GET\022&/mlflow/issues/detection-runs/" +
-      "{run_id}\032\004\010\003\020\000\020\003*\032Get an issue detection" +
-      " run\022\326\001\n\027cancelIssueDetectionRun\022&.mlflo" +
-      "w.issues.CancelIssueDetectionRun\032/.mlflo" +
-      "w.issues.CancelIssueDetectionRun.Respons" +
-      "e\"b\362\206\031^\n;\n\004POST\022-/mlflow/issues/detectio" +
-      "n-runs/{run_id}/cancel\032\004\010\003\020\000\020\003*\035Cancel a" +
-      "n issue detection run\022\303\001\n\021createLabelSch" +
-      "ema\022\'.mlflow.label_schemas.CreateLabelSc" +
-      "hema\0320.mlflow.label_schemas.CreateLabelS" +
-      "chema.Response\"S\362\206\031O\n*\n\004POST\022\034/mlflow/la" +
-      "bel-schemas/create\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Cr" +
-      "eate a label schema\022\267\001\n\016getLabelSchema\022$" +
-      ".mlflow.label_schemas.GetLabelSchema\032-.m" +
-      "lflow.label_schemas.GetLabelSchema.Respo" +
-      "nse\"P\362\206\031L\n&\n\003GET\022\031/mlflow/label-schemas/" +
-      "get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\030Get a label schema " +
-      "by ID\022\323\001\n\024getLabelSchemaByName\022*.mlflow." +
-      "label_schemas.GetLabelSchemaByName\0323.mlf" +
-      "low.label_schemas.GetLabelSchemaByName.R" +
-      "esponse\"Z\362\206\031V\n.\n\003GET\022!/mlflow/label-sche" +
-      "mas/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a l" +
-      "abel schema by name\022\270\001\n\020listLabelSchemas" +
-      "\022&.mlflow.label_schemas.ListLabelSchemas" +
-      "\032/.mlflow.label_schemas.ListLabelSchemas" +
-      ".Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/label-sc" +
-      "hemas/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List label s" +
-      "chemas\022\304\001\n\021updateLabelSchema\022\'.mlflow.la" +
-      "bel_schemas.UpdateLabelSchema\0320.mlflow.l" +
-      "abel_schemas.UpdateLabelSchema.Response\"" +
-      "T\362\206\031P\n+\n\005PATCH\022\034/mlflow/label-schemas/up" +
-      "date\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Update a label s" +
-      "chema\022\300\001\n\021deleteLabelSchema\022\'.mlflow.lab" +
-      "el_schemas.DeleteLabelSchema\0320.mlflow.la" +
-      "bel_schemas.DeleteLabelSchema.Response\"P" +
-      "\362\206\031L\n,\n\006DELETE\022\034/mlflow/label-schemas/de" +
-      "lete\032\004\010\003\020\000\020\003\030\350\007\030\001*\025Delete a label schema" +
-      "\022\232\001\n\rcreateDataset\022\025.mlflow.CreateDatase" +
-      "t\032\036.mlflow.CreateDataset.Response\"R\362\206\031N\n" +
-      "%\n\004POST\022\027/mlflow/datasets/create\032\004\010\003\020\000\020\003" +
-      "\030\350\007\030\356\007\030\014\030\001*\031Create Evaluation Dataset\022\221\001" +
-      "\n\ngetDataset\022\022.mlflow.GetDataset\032\033.mlflo" +
-      "w.GetDataset.Response\"R\362\206\031N\n*\n\003GET\022\035/mlf" +
-      "low/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
-      "\001*\026Get Evaluation Dataset\022\240\001\n\rdeleteData" +
-      "set\022\025.mlflow.DeleteDataset\032\036.mlflow.Dele" +
-      "teDataset.Response\"X\362\206\031T\n-\n\006DELETE\022\035/mlf" +
-      "low/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
-      "\001*\031Delete Evaluation Dataset\022\335\001\n\030searchE" +
-      "valuationDatasets\022 .mlflow.SearchEvaluat" +
-      "ionDatasets\032).mlflow.SearchEvaluationDat" +
-      "asets.Response\"t\362\206\031p\n%\n\004POST\022\027/mlflow/da" +
-      "tasets/search\032\004\010\003\020\000\n$\n\003GET\022\027/mlflow/data" +
-      "sets/search\032\004\010\003\020\000\020\003\030\350\007\030\001*\032Search Evaluat" +
-      "ion Datasets\022\251\001\n\016setDatasetTags\022\026.mlflow" +
-      ".SetDatasetTags\032\037.mlflow.SetDatasetTags." +
-      "Response\"^\362\206\031Z\n1\n\005PATCH\022\"/mlflow/dataset" +
-      "s/{dataset_id}/tags\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Set" +
-      " Evaluation Dataset Tags\022\270\001\n\020deleteDatas" +
-      "etTag\022\030.mlflow.DeleteDatasetTag\032!.mlflow" +
-      ".DeleteDatasetTag.Response\"g\362\206\031c\n8\n\006DELE" +
-      "TE\022(/mlflow/datasets/{dataset_id}/tags/{" +
-      "key}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\035Delete Evaluation " +
-      "Dataset Tag\022\303\001\n\024upsertDatasetRecords\022\034.m" +
-      "lflow.UpsertDatasetRecords\032%.mlflow.Upse" +
-      "rtDatasetRecords.Response\"f\362\206\031b\n3\n\004POST\022" +
-      "%/mlflow/datasets/{dataset_id}/records\032\004" +
-      "\010\003\020\000\020\003\030\350\007\030\272\027\030\001*!Upsert Evaluation Datase" +
-      "t Records\022\326\001\n\027getDatasetExperimentIds\022\037." +
-      "mlflow.GetDatasetExperimentIds\032(.mlflow." +
-      "GetDatasetExperimentIds.Response\"p\362\206\031l\n9" +
-      "\n\003GET\022,/mlflow/datasets/{dataset_id}/exp" +
-      "eriment-ids\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*%Get Evaluat" +
-      "ion Dataset Experiment IDs\022\212\001\n\016registerS" +
-      "corer\022\026.mlflow.RegisterScorer\032\037.mlflow.R" +
-      "egisterScorer.Response\"?\362\206\031;\n&\n\004POST\022\030/m" +
-      "lflow/scorers/register\032\004\010\003\020\000\020\001*\017Register" +
-      " Scorer\022y\n\013listScorers\022\023.mlflow.ListScor" +
-      "ers\032\034.mlflow.ListScorers.Response\"7\362\206\0313\n" +
-      "!\n\003GET\022\024/mlflow/scorers/list\032\004\010\003\020\000\020\001*\014Li" +
-      "st Scorers\022\232\001\n\022listScorerVersions\022\032.mlfl" +
-      "ow.ListScorerVersions\032#.mlflow.ListScore" +
-      "rVersions.Response\"C\362\206\031?\n%\n\003GET\022\030/mlflow" +
-      "/scorers/versions\032\004\010\003\020\000\020\001*\024List Scorer V" +
-      "ersions\022p\n\tgetScorer\022\021.mlflow.GetScorer\032" +
-      "\032.mlflow.GetScorer.Response\"4\362\206\0310\n \n\003GET" +
-      "\022\023/mlflow/scorers/get\032\004\010\003\020\000\020\001*\nGet Score" +
-      "r\022\202\001\n\014deleteScorer\022\024.mlflow.DeleteScorer" +
-      "\032\035.mlflow.DeleteScorer.Response\"=\362\206\0319\n&\n" +
-      "\006DELETE\022\026/mlflow/scorers/delete\032\004\010\003\020\000\020\001*" +
-      "\rDelete Scorer\022\266\001\n\021getDatasetRecords\022\031.m" +
-      "lflow.GetDatasetRecords\032\".mlflow.GetData" +
-      "setRecords.Response\"b\362\206\031^\n2\n\003GET\022%/mlflo" +
-      "w/datasets/{dataset_id}/records\032\004\010\003\020\000\020\003\030" +
-      "\350\007\030\272\027\030\001*\036Get Evaluation Dataset Records\022" +
-      "\305\001\n\024deleteDatasetRecords\022\034.mlflow.Delete" +
-      "DatasetRecords\032%.mlflow.DeleteDatasetRec" +
-      "ords.Response\"h\362\206\031d\n5\n\006DELETE\022%/mlflow/d" +
-      "atasets/{dataset_id}/records\032\004\010\003\020\000\020\003\030\350\007\030" +
-      "\272\027\030\001*!Delete Evaluation Dataset Records\022" +
-      "\315\001\n\027addDatasetToExperiments\022\037.mlflow.Add" +
-      "DatasetToExperiments\032(.mlflow.AddDataset" +
-      "ToExperiments.Response\"g\362\206\031c\n;\n\004POST\022-/m" +
-      "lflow/datasets/{dataset_id}/add-experime" +
-      "nts\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Add Dataset to Expe" +
-      "riments\022\344\001\n\034removeDatasetFromExperiments" +
-      "\022$.mlflow.RemoveDatasetFromExperiments\032-" +
-      ".mlflow.RemoveDatasetFromExperiments.Res" +
-      "ponse\"o\362\206\031k\n>\n\004POST\0220/mlflow/datasets/{d" +
-      "ataset_id}/remove-experiments\032\004\010\003\020\000\020\003\030\350\007" +
-      "\030\272\027\030\001*\037Remove Dataset from Experiments\022\245" +
-      "\001\n\023createGatewaySecret\022\033.mlflow.CreateGa" +
-      "tewaySecret\032$.mlflow.CreateGatewaySecret",
-      ".Response\"K\362\206\031G\n,\n\004POST\022\036/mlflow/gateway" +
-      "/secrets/create\032\004\010\003\020\000\020\001*\025Create Gateway " +
-      "Secret\022\246\001\n\024getGatewaySecretInfo\022\034.mlflow" +
-      ".GetGatewaySecretInfo\032%.mlflow.GetGatewa" +
-      "ySecretInfo.Response\"I\362\206\031E\n(\n\003GET\022\033/mlfl" +
-      "ow/gateway/secrets/get\032\004\010\003\020\000\020\001*\027Get Gate" +
-      "way Secret Info\022\245\001\n\023updateGatewaySecret\022" +
-      "\033.mlflow.UpdateGatewaySecret\032$.mlflow.Up" +
-      "dateGatewaySecret.Response\"K\362\206\031G\n,\n\004POST" +
-      "\022\036/mlflow/gateway/secrets/update\032\004\010\003\020\000\020\001" +
-      "*\025Update Gateway Secret\022\247\001\n\023deleteGatewa" +
-      "ySecret\022\033.mlflow.DeleteGatewaySecret\032$.m" +
-      "lflow.DeleteGatewaySecret.Response\"M\362\206\031I" +
-      "\n.\n\006DELETE\022\036/mlflow/gateway/secrets/dele" +
-      "te\032\004\010\003\020\000\020\001*\025Delete Gateway Secret\022\252\001\n\026li" +
-      "stGatewaySecretInfos\022\036.mlflow.ListGatewa" +
-      "ySecretInfos\032\'.mlflow.ListGatewaySecretI" +
-      "nfos.Response\"G\362\206\031C\n)\n\003GET\022\034/mlflow/gate" +
-      "way/secrets/list\032\004\010\003\020\000\020\001*\024List Gateway S" +
-      "ecrets\022\257\001\n\025createGatewayEndpoint\022\035.mlflo" +
-      "w.CreateGatewayEndpoint\032&.mlflow.CreateG" +
-      "atewayEndpoint.Response\"O\362\206\031K\n.\n\004POST\022 /" +
-      "mlflow/gateway/endpoints/create\032\004\010\003\020\000\020\001*" +
-      "\027Create Gateway Endpoint\022\237\001\n\022getGatewayE" +
-      "ndpoint\022\032.mlflow.GetGatewayEndpoint\032#.ml" +
-      "flow.GetGatewayEndpoint.Response\"H\362\206\031D\n*" +
-      "\n\003GET\022\035/mlflow/gateway/endpoints/get\032\004\010\003" +
-      "\020\000\020\001*\024Get Gateway Endpoint\022\257\001\n\025updateGat" +
-      "ewayEndpoint\022\035.mlflow.UpdateGatewayEndpo" +
-      "int\032&.mlflow.UpdateGatewayEndpoint.Respo" +
-      "nse\"O\362\206\031K\n.\n\004POST\022 /mlflow/gateway/endpo" +
-      "ints/update\032\004\010\003\020\000\020\001*\027Update Gateway Endp" +
-      "oint\022\261\001\n\025deleteGatewayEndpoint\022\035.mlflow." +
-      "DeleteGatewayEndpoint\032&.mlflow.DeleteGat" +
-      "ewayEndpoint.Response\"Q\362\206\031M\n0\n\006DELETE\022 /" +
-      "mlflow/gateway/endpoints/delete\032\004\010\003\020\000\020\001*" +
-      "\027Delete Gateway Endpoint\022\250\001\n\024listGateway" +
-      "Endpoints\022\034.mlflow.ListGatewayEndpoints\032" +
-      "%.mlflow.ListGatewayEndpoints.Response\"K" +
-      "\362\206\031G\n+\n\003GET\022\036/mlflow/gateway/endpoints/l" +
-      "ist\032\004\010\003\020\000\020\001*\026List Gateway Endpoints\022\324\001\n\034" +
-      "createGatewayModelDefinition\022$.mlflow.Cr" +
-      "eateGatewayModelDefinition\032-.mlflow.Crea" +
-      "teGatewayModelDefinition.Response\"_\362\206\031[\n" +
-      "6\n\004POST\022(/mlflow/gateway/model-definitio" +
-      "ns/create\032\004\010\003\020\000\020\001*\037Create Gateway Model " +
-      "Definition\022\304\001\n\031getGatewayModelDefinition" +
-      "\022!.mlflow.GetGatewayModelDefinition\032*.ml" +
-      "flow.GetGatewayModelDefinition.Response\"" +
-      "X\362\206\031T\n2\n\003GET\022%/mlflow/gateway/model-defi" +
-      "nitions/get\032\004\010\003\020\000\020\001*\034Get Gateway Model D" +
-      "efinition\022\315\001\n\033listGatewayModelDefinition" +
-      "s\022#.mlflow.ListGatewayModelDefinitions\032," +
-      ".mlflow.ListGatewayModelDefinitions.Resp" +
-      "onse\"[\362\206\031W\n3\n\003GET\022&/mlflow/gateway/model" +
-      "-definitions/list\032\004\010\003\020\000\020\001*\036List Gateway " +
-      "Model Definitions\022\324\001\n\034updateGatewayModel" +
-      "Definition\022$.mlflow.UpdateGatewayModelDe" +
-      "finition\032-.mlflow.UpdateGatewayModelDefi" +
-      "nition.Response\"_\362\206\031[\n6\n\004POST\022(/mlflow/g" +
-      "ateway/model-definitions/update\032\004\010\003\020\000\020\001*" +
-      "\037Update Gateway Model Definition\022\326\001\n\034del" +
-      "eteGatewayModelDefinition\022$.mlflow.Delet" +
-      "eGatewayModelDefinition\032-.mlflow.DeleteG" +
-      "atewayModelDefinition.Response\"a\362\206\031]\n8\n\006" +
-      "DELETE\022(/mlflow/gateway/model-definition" +
-      "s/delete\032\004\010\003\020\000\020\001*\037Delete Gateway Model D" +
-      "efinition\022\305\001\n\025attachModelToEndpoint\022$.ml" +
-      "flow.AttachModelToGatewayEndpoint\032-.mlfl" +
-      "ow.AttachModelToGatewayEndpoint.Response" +
-      "\"W\362\206\031S\n5\n\004POST\022\'/mlflow/gateway/endpoint" +
-      "s/models/attach\032\004\010\003\020\000\020\001*\030Attach Model to" +
-      " Endpoint\022\315\001\n\027detachModelFromEndpoint\022&." +
-      "mlflow.DetachModelFromGatewayEndpoint\032/." +
-      "mlflow.DetachModelFromGatewayEndpoint.Re" +
-      "sponse\"Y\362\206\031U\n5\n\004POST\022\'/mlflow/gateway/en" +
-      "dpoints/models/detach\032\004\010\003\020\000\020\001*\032Detach Mo" +
-      "del from Endpoint\022\306\001\n\025createEndpointBind" +
-      "ing\022$.mlflow.CreateGatewayEndpointBindin" +
-      "g\032-.mlflow.CreateGatewayEndpointBinding." +
-      "Response\"X\362\206\031T\n7\n\004POST\022)/mlflow/gateway/" +
-      "endpoints/bindings/create\032\004\010\003\020\000\020\001*\027Creat" +
-      "e Endpoint Binding\022\310\001\n\025deleteEndpointBin" +
-      "ding\022$.mlflow.DeleteGatewayEndpointBindi" +
-      "ng\032-.mlflow.DeleteGatewayEndpointBinding" +
-      ".Response\"Z\362\206\031V\n9\n\006DELETE\022)/mlflow/gatew" +
-      "ay/endpoints/bindings/delete\032\004\010\003\020\000\020\001*\027De" +
-      "lete Endpoint Binding\022\277\001\n\024listEndpointBi" +
-      "ndings\022#.mlflow.ListGatewayEndpointBindi" +
-      "ngs\032,.mlflow.ListGatewayEndpointBindings" +
-      ".Response\"T\362\206\031P\n4\n\003GET\022\'/mlflow/gateway/" +
-      "endpoints/bindings/list\032\004\010\003\020\000\020\001*\026List En" +
-      "dpoint Bindings\022\261\001\n\025setGatewayEndpointTa" +
-      "g\022\035.mlflow.SetGatewayEndpointTag\032&.mlflo" +
-      "w.SetGatewayEndpointTag.Response\"Q\362\206\031M\n/" +
-      "\n\004POST\022!/mlflow/gateway/endpoints/set-ta" +
-      "g\032\004\010\003\020\000\020\001*\030Gateway Set Endpoint Tag\022\302\001\n\030" +
-      "deleteGatewayEndpointTag\022 .mlflow.Delete" +
-      "GatewayEndpointTag\032).mlflow.DeleteGatewa" +
-      "yEndpointTag.Response\"Y\362\206\031U\n4\n\006DELETE\022$/" +
-      "mlflow/gateway/endpoints/delete-tag\032\004\010\003\020" +
-      "\000\020\001*\033Gateway Delete Endpoint Tag\022\257\001\n\022cre" +
-      "ateBudgetPolicy\022!.mlflow.CreateGatewayBu" +
-      "dgetPolicy\032*.mlflow.CreateGatewayBudgetP" +
-      "olicy.Response\"J\362\206\031F\n,\n\004POST\022\036/mlflow/ga" +
-      "teway/budgets/create\032\004\010\003\020\000\020\001*\024Create Bud" +
-      "get Policy\022\237\001\n\017getBudgetPolicy\022\036.mlflow." +
-      "GetGatewayBudgetPolicy\032\'.mlflow.GetGatew" +
-      "ayBudgetPolicy.Response\"C\362\206\031?\n(\n\003GET\022\033/m" +
-      "lflow/gateway/budgets/get\032\004\010\003\020\000\020\001*\021Get B" +
-      "udget Policy\022\257\001\n\022updateBudgetPolicy\022!.ml" +
-      "flow.UpdateGatewayBudgetPolicy\032*.mlflow." +
-      "UpdateGatewayBudgetPolicy.Response\"J\362\206\031F" +
-      "\n,\n\004POST\022\036/mlflow/gateway/budgets/update" +
-      "\032\004\010\003\020\000\020\001*\024Update Budget Policy\022\261\001\n\022delet" +
-      "eBudgetPolicy\022!.mlflow.DeleteGatewayBudg" +
-      "etPolicy\032*.mlflow.DeleteGatewayBudgetPol" +
-      "icy.Response\"L\362\206\031H\n.\n\006DELETE\022\036/mlflow/ga" +
-      "teway/budgets/delete\032\004\010\003\020\000\020\001*\024Delete Bud" +
-      "get Policy\022\254\001\n\022listBudgetPolicies\022!.mlfl" +
-      "ow.ListGatewayBudgetPolicies\032*.mlflow.Li" +
-      "stGatewayBudgetPolicies.Response\"G\362\206\031C\n)" +
-      "\n\003GET\022\034/mlflow/gateway/budgets/list\032\004\010\003\020" +
-      "\000\020\001*\024List Budget Policies\022\253\001\n\021listBudget" +
-      "Windows\022 .mlflow.ListGatewayBudgetWindow" +
-      "s\032).mlflow.ListGatewayBudgetWindows.Resp" +
-      "onse\"I\362\206\031E\n,\n\003GET\022\037/mlflow/gateway/budge" +
-      "ts/windows\032\004\010\003\020\000\020\001*\023List Budget Windows\022" +
-      "\254\001\n\026createGatewayGuardrail\022\036.mlflow.Crea" +
-      "teGatewayGuardrail\032\'.mlflow.CreateGatewa" +
-      "yGuardrail.Response\"I\362\206\031E\n/\n\004POST\022!/mlfl" +
-      "ow/gateway/guardrails/create\032\004\010\003\020\000\020\001*\020Cr" +
-      "eate Guardrail\022\234\001\n\023getGatewayGuardrail\022\033" +
-      ".mlflow.GetGatewayGuardrail\032$.mlflow.Get" +
-      "GatewayGuardrail.Response\"B\362\206\031>\n+\n\003GET\022\036" +
-      "/mlflow/gateway/guardrails/get\032\004\010\003\020\000\020\001*\r" +
-      "Get Guardrail\022\256\001\n\026deleteGatewayGuardrail" +
-      "\022\036.mlflow.DeleteGatewayGuardrail\032\'.mlflo" +
-      "w.DeleteGatewayGuardrail.Response\"K\362\206\031G\n" +
-      "1\n\006DELETE\022!/mlflow/gateway/guardrails/de" +
-      "lete\032\004\010\003\020\000\020\001*\020Delete Guardrail\022\245\001\n\025listG" +
-      "atewayGuardrails\022\035.mlflow.ListGatewayGua" +
-      "rdrails\032&.mlflow.ListGatewayGuardrails.R" +
-      "esponse\"E\362\206\031A\n,\n\003GET\022\037/mlflow/gateway/gu" +
-      "ardrails/list\032\004\010\003\020\000\020\001*\017List Guardrails\022\276" +
-      "\001\n\026addGuardrailToEndpoint\022\036.mlflow.AddGu" +
-      "ardrailToEndpoint\032\'.mlflow.AddGuardrailT" +
-      "oEndpoint.Response\"[\362\206\031W\n8\n\004POST\022*/mlflo" +
-      "w/gateway/guardrails/add-to-endpoint\032\004\010\003" +
-      "\020\000\020\001*\031Add Guardrail to Endpoint\022\331\001\n\033remo" +
-      "veGuardrailFromEndpoint\022#.mlflow.RemoveG" +
-      "uardrailFromEndpoint\032,.mlflow.RemoveGuar" +
-      "drailFromEndpoint.Response\"g\362\206\031c\n?\n\006DELE" +
-      "TE\022//mlflow/gateway/guardrails/remove-fr" +
-      "om-endpoint\032\004\010\003\020\000\020\001*\036Remove Guardrail fr" +
-      "om Endpoint\022\327\001\n\034listEndpointGuardrailCon" +
-      "figs\022$.mlflow.ListEndpointGuardrailConfi" +
-      "gs\032-.mlflow.ListEndpointGuardrailConfigs" +
-      ".Response\"b\362\206\031^\n9\n\003GET\022,/mlflow/gateway/" +
-      "guardrails/list-for-endpoint\032\004\010\003\020\000\020\001*\037Li" +
-      "st Endpoint Guardrail Configs\022\331\001\n\035update" +
-      "EndpointGuardrailConfig\022%.mlflow.UpdateE" +
-      "ndpointGuardrailConfig\032..mlflow.UpdateEn" +
-      "dpointGuardrailConfig.Response\"a\362\206\031]\n7\n\005" +
-      "PATCH\022(/mlflow/gateway/guardrails/update" +
-      "-config\032\004\010\003\020\000\020\001* Update Endpoint Guardra" +
-      "il Config\022\320\001\n\033createPromptOptimizationJo" +
-      "b\022#.mlflow.CreatePromptOptimizationJob\032," +
-      ".mlflow.CreatePromptOptimizationJob.Resp" +
-      "onse\"^\362\206\031Z\n.\n\004POST\022 /mlflow/prompt-optim" +
-      "ization/jobs\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\036Create Pro" +
-      "mpt Optimization Job\022\314\001\n\030getPromptOptimi" +
-      "zationJob\022 .mlflow.GetPromptOptimization" +
-      "Job\032).mlflow.GetPromptOptimizationJob.Re" +
-      "sponse\"c\362\206\031_\n6\n\003GET\022)/mlflow/prompt-opti" +
-      "mization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\033" +
-      "Get Prompt Optimization Job\022\220\002\n\034searchPr" +
-      "omptOptimizationJobs\022$.mlflow.SearchProm" +
-      "ptOptimizationJobs\032-.mlflow.SearchPrompt" +
-      "OptimizationJobs.Response\"\232\001\362\206\031\225\001\n5\n\004POS" +
-      "T\022\'/mlflow/prompt-optimization/jobs/sear" +
-      "ch\032\004\010\003\020\000\n4\n\003GET\022\'/mlflow/prompt-optimiza" +
-      "tion/jobs/search\032\004\010\003\020\000\020\001\030\350\007\030\001*\037Search Pr" +
-      "ompt Optimization Jobs\022\343\001\n\033cancelPromptO" +
-      "ptimizationJob\022#.mlflow.CancelPromptOpti" +
-      "mizationJob\032,.mlflow.CancelPromptOptimiz" +
-      "ationJob.Response\"q\362\206\031m\n>\n\004POST\0220/mlflow" +
-      "/prompt-optimization/jobs/{job_id}/cance" +
-      "l\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prompt Opti" +
-      "mization Job\022\333\001\n\033deletePromptOptimizatio" +
-      "nJob\022#.mlflow.DeletePromptOptimizationJo" +
-      "b\032,.mlflow.DeletePromptOptimizationJob.R" +
-      "esponse\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/prompt-" +
-      "optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272\027" +
-      "\030\001*\036Delete Prompt Optimization Job\022\304\001\n\021c" +
-      "reateReviewQueue\022\'.mlflow.review_queues." +
-      "CreateReviewQueue\0320.mlflow.review_queues" +
-      ".CreateReviewQueue.Response\"T\362\206\031P\n*\n\004POS" +
-      "T\022\034/mlflow/review-queues/create\032\004\010\003\020\000\020\003\030" +
-      "\350\007\030\272\027\030\271\027\030\001*\025Create a review queue\022\345\001\n\024ge" +
-      "tOrCreateUserQueue\022*.mlflow.review_queue" +
-      "s.GetOrCreateUserQueue\0323.mlflow.review_q" +
-      "ueues.GetOrCreateUserQueue.Response\"l\362\206\031" +
-      "h\n6\n\004POST\022(/mlflow/review-queues/get-or-" +
-      "create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!Get or c" +
-      "reate a user review queue\022\261\001\n\016getReviewQ" +
-      "ueue\022$.mlflow.review_queues.GetReviewQue" +
-      "ue\032-.mlflow.review_queues.GetReviewQueue" +
-      ".Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/review-q" +
-      "ueues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a review " +
-      "queue\022\323\001\n\024getReviewQueueByName\022*.mlflow." +
-      "review_queues.GetReviewQueueByName\0323.mlf" +
-      "low.review_queues.GetReviewQueueByName.R" +
-      "esponse\"Z\362\206\031V\n.\n\003GET\022!/mlflow/review-que" +
-      "ues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a r" +
-      "eview queue by name\022\270\001\n\020listReviewQueues" +
-      "\022&.mlflow.review_queues.ListReviewQueues" +
-      "\032/.mlflow.review_queues.ListReviewQueues" +
-      ".Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/review-q" +
-      "ueues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List review " +
-      "queues\022\301\001\n\021updateReviewQueue\022\'.mlflow.re" +
-      "view_queues.UpdateReviewQueue\0320.mlflow.r" +
-      "eview_queues.UpdateReviewQueue.Response\"" +
-      "Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/upd" +
-      "ate\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a review que" +
-      "ue\022\301\001\n\021deleteReviewQueue\022\'.mlflow.review" +
-      "_queues.DeleteReviewQueue\0320.mlflow.revie" +
-      "w_queues.DeleteReviewQueue.Response\"Q\362\206\031" +
-      "M\n*\n\004POST\022\034/mlflow/review-queues/delete\032" +
-      "\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review queue\022\326" +
-      "\001\n\025addItemsToReviewQueue\022+.mlflow.review" +
-      "_queues.AddItemsToReviewQueue\0324.mlflow.r" +
-      "eview_queues.AddItemsToReviewQueue.Respo" +
-      "nse\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review-queues" +
-      "/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add items to" +
-      " a review queue\022\355\001\n\032removeItemsFromRevie" +
-      "wQueue\0220.mlflow.review_queues.RemoveItem" +
-      "sFromReviewQueue\0329.mlflow.review_queues." +
-      "RemoveItemsFromReviewQueue.Response\"b\362\206\031" +
-      "^\n0\n\004POST\022\"/mlflow/review-queues/items/r" +
-      "emove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove items from" +
-      " a review queue\022\317\001\n\024listReviewQueueItems" +
-      "\022*.mlflow.review_queues.ListReviewQueueI" +
-      "tems\0323.mlflow.review_queues.ListReviewQu" +
-      "eueItems.Response\"V\362\206\031R\n-\n\003GET\022 /mlflow/" +
-      "review-queues/items/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001" +
-      "*\027List review queue items\022\347\001\n\030setReviewQ" +
-      "ueueItemStatus\022..mlflow.review_queues.Se" +
-      "tReviewQueueItemStatus\0327.mlflow.review_q" +
-      "ueues.SetReviewQueueItemStatus.Response\"" +
-      "b\362\206\031^\n4\n\004POST\022&/mlflow/review-queues/ite" +
-      "ms/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Set revie" +
-      "w queue item statusB\036\n\024org.mlflow.api.pr" +
-      "oto\220\001\001\342?\002\020\001"
+      "\"\201\001\n\033RemoveGuardrailFromEndpoint\022\023\n\013endp" +
+      "oint_id\030\001 \001(\t\022\024\n\014guardrail_id\030\002 \001(\t\032\n\n\010R" +
+      "esponse:+\342?(\n&com.databricks.rpc.RPC[$th" +
+      "is.Response]\"\235\001\n\034ListEndpointGuardrailCo" +
+      "nfigs\022\023\n\013endpoint_id\030\001 \001(\t\032;\n\010Response\022/" +
+      "\n\007configs\030\001 \003(\0132\036.mlflow.GatewayGuardrai" +
+      "lConfig:+\342?(\n&com.databricks.rpc.RPC[$th" +
+      "is.Response]\"\314\001\n\035UpdateEndpointGuardrail" +
+      "Config\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014guardrail" +
+      "_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(\003\032:\n\010Re" +
+      "sponse\022.\n\006config\030\001 \001(\0132\036.mlflow.GatewayG" +
+      "uardrailConfig:+\342?(\n&com.databricks.rpc." +
+      "RPC[$this.Response]\"9\n\020GetSecretsConfig\032" +
+      "%\n\010Response\022\031\n\021secrets_available\030\001 \001(\010\"\354" +
+      "\001\n\033CreatePromptOptimizationJob\022\025\n\rexperi" +
+      "ment_id\030\001 \001(\t\022\031\n\021source_prompt_uri\030\002 \001(\t" +
+      "\0223\n\006config\030\003 \001(\0132#.mlflow.PromptOptimiza" +
+      "tionJobConfig\022.\n\004tags\030\004 \003(\0132 .mlflow.Pro" +
+      "mptOptimizationJobTag\0326\n\010Response\022*\n\003job" +
+      "\030\001 \001(\0132\035.mlflow.PromptOptimizationJob\"b\n" +
+      "\030GetPromptOptimizationJob\022\016\n\006job_id\030\001 \001(" +
+      "\t\0326\n\010Response\022*\n\003job\030\001 \001(\0132\035.mlflow.Prom" +
+      "ptOptimizationJob\"n\n\034SearchPromptOptimiz" +
+      "ationJobs\022\025\n\rexperiment_id\030\001 \001(\t\0327\n\010Resp" +
+      "onse\022+\n\004jobs\030\001 \003(\0132\035.mlflow.PromptOptimi" +
+      "zationJob\"e\n\033CancelPromptOptimizationJob" +
+      "\022\016\n\006job_id\030\001 \001(\t\0326\n\010Response\022*\n\003job\030\001 \001(" +
+      "\0132\035.mlflow.PromptOptimizationJob\"9\n\033Dele" +
+      "tePromptOptimizationJob\022\016\n\006job_id\030\001 \001(\t\032" +
+      "\n\n\010Response\":\n\023TraceArchivalConfig\022\020\n\010lo" +
+      "cation\030\001 \001(\t\022\021\n\tretention\030\002 \001(\t\"\217\001\n\tWork" +
+      "space\022\022\n\004name\030\001 \001(\tB\004\370\206\031\001\022\023\n\013description" +
+      "\030\002 \001(\t\022\035\n\025default_artifact_root\030\003 \001(\t\022:\n" +
+      "\025trace_archival_config\030\004 \001(\0132\033.mlflow.Tr" +
+      "aceArchivalConfig\"p\n\016ListWorkspaces\0321\n\010R" +
+      "esponse\022%\n\nworkspaces\030\001 \003(\0132\021.mlflow.Wor" +
+      "kspace:+\342?(\n&com.databricks.rpc.RPC[$thi" +
+      "s.Response]\"\364\001\n\017CreateWorkspace\022\022\n\004name\030" +
+      "\001 \001(\tB\004\370\206\031\001\022\023\n\013description\030\002 \001(\t\022\035\n\025defa" +
+      "ult_artifact_root\030\003 \001(\t\022:\n\025trace_archiva" +
+      "l_config\030\004 \001(\0132\033.mlflow.TraceArchivalCon" +
+      "fig\0320\n\010Response\022$\n\tworkspace\030\001 \001(\0132\021.mlf" +
+      "low.Workspace:+\342?(\n&com.databricks.rpc.R" +
+      "PC[$this.Response]\"\213\001\n\014GetWorkspace\022\034\n\016w" +
+      "orkspace_name\030\001 \001(\tB\004\370\206\031\001\0320\n\010Response\022$\n" +
+      "\tworkspace\030\001 \001(\0132\021.mlflow.Workspace:+\342?(" +
+      "\n&com.databricks.rpc.RPC[$this.Response]" +
+      "\"\376\001\n\017UpdateWorkspace\022\034\n\016workspace_name\030\001" +
+      " \001(\tB\004\370\206\031\001\022\023\n\013description\030\002 \001(\t\022\035\n\025defau" +
+      "lt_artifact_root\030\003 \001(\t\022:\n\025trace_archival" +
+      "_config\030\004 \001(\0132\033.mlflow.TraceArchivalConf" +
+      "ig\0320\n\010Response\022$\n\tworkspace\030\001 \001(\0132\021.mlfl" +
+      "ow.Workspace:+\342?(\n&com.databricks.rpc.RP" +
+      "C[$this.Response]\"h\n\017DeleteWorkspace\022\034\n\016" +
+      "workspace_name\030\001 \001(\tB\004\370\206\031\001\032\n\n\010Response:+" +
+      "\342?(\n&com.databricks.rpc.RPC[$this.Respon" +
+      "se]*6\n\010ViewType\022\017\n\013ACTIVE_ONLY\020\001\022\020\n\014DELE" +
+      "TED_ONLY\020\002\022\007\n\003ALL\020\003*I\n\nSourceType\022\014\n\010NOT" +
+      "EBOOK\020\001\022\007\n\003JOB\020\002\022\013\n\007PROJECT\020\003\022\t\n\005LOCAL\020\004" +
+      "\022\014\n\007UNKNOWN\020\350\007*M\n\tRunStatus\022\013\n\007RUNNING\020\001" +
+      "\022\r\n\tSCHEDULED\020\002\022\014\n\010FINISHED\020\003\022\n\n\006FAILED\020" +
+      "\004\022\n\n\006KILLED\020\005*O\n\013TraceStatus\022\034\n\030TRACE_ST" +
+      "ATUS_UNSPECIFIED\020\000\022\006\n\002OK\020\001\022\t\n\005ERROR\020\002\022\017\n" +
+      "\013IN_PROGRESS\020\003*8\n\016MetricViewType\022\n\n\006TRAC" +
+      "ES\020\001\022\t\n\005SPANS\020\002\022\017\n\013ASSESSMENTS\020\003*P\n\017Aggr" +
+      "egationType\022\t\n\005COUNT\020\001\022\007\n\003SUM\020\002\022\007\n\003AVG\020\003" +
+      "\022\016\n\nPERCENTILE\020\004\022\007\n\003MIN\020\005\022\007\n\003MAX\020\006*\212\001\n\021L" +
+      "oggedModelStatus\022#\n\037LOGGED_MODEL_STATUS_" +
+      "UNSPECIFIED\020\000\022\030\n\024LOGGED_MODEL_PENDING\020\001\022" +
+      "\026\n\022LOGGED_MODEL_READY\020\002\022\036\n\032LOGGED_MODEL_" +
+      "UPLOAD_FAILED\020\003*S\n\014RateLimitKey\022$\n\032RATE_" +
+      "LIMIT_KEY_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007SERVICE" +
+      "\020\001\022\020\n\014USER_DEFAULT\020\002*_\n\026RateLimitRenewal" +
+      "Period\022/\n%RATE_LIMIT_RENEWAL_PERIOD_UNSP" +
+      "ECIFIED\020\000\032\004\360\206\031\003\022\n\n\006MINUTE\020\001\022\010\n\004HOUR\020\002*Z\n",
+      "\017RoutingStrategy\022&\n\034ROUTING_STRATEGY_UNS" +
+      "PECIFIED\020\000\032\004\360\206\031\003\022\037\n\033REQUEST_BASED_TRAFFI" +
+      "C_SPLIT\020\001*K\n\020FallbackStrategy\022\'\n\035FALLBAC" +
+      "K_STRATEGY_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nSEQUEN" +
+      "TIAL\020\001*X\n\027GatewayModelLinkageType\022\"\n\030LIN" +
+      "KAGE_TYPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007PRIMARY" +
+      "\020\001\022\014\n\010FALLBACK\020\002*r\n\022BudgetDurationUnit\022#" +
+      "\n\031DURATION_UNIT_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007M" +
+      "INUTES\020\001\022\t\n\005HOURS\020\002\022\010\n\004DAYS\020\003\022\t\n\005WEEKS\020\004" +
+      "\022\n\n\006MONTHS\020\005*j\n\021BudgetTargetScope\022\"\n\030TAR" +
+      "GET_SCOPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006GLOBAL\020" +
+      "\001\022\r\n\tWORKSPACE\020\002\022\014\n\010ENDPOINT\020\003\022\010\n\004USER\020\004" +
+      "*J\n\014BudgetAction\022#\n\031BUDGET_ACTION_UNSPEC" +
+      "IFIED\020\000\032\004\360\206\031\003\022\t\n\005ALERT\020\001\022\n\n\006REJECT\020\002*8\n\n" +
+      "BudgetUnit\022!\n\027BUDGET_UNIT_UNSPECIFIED\020\000\032" +
+      "\004\360\206\031\003\022\007\n\003USD\020\001*N\n\016GuardrailStage\022%\n\033GUAR" +
+      "DRAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006BEFOR" +
+      "E\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n\034GUA" +
+      "RDRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nVAL" +
+      "IDATION\020\001\022\020\n\014SANITIZATION\020\0022\215\312\001\n\rMlflowS" +
+      "ervice\022\246\001\n\023getExperimentByName\022\033.mlflow." +
+      "GetExperimentByName\032$.mlflow.GetExperime" +
+      "ntByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlflow/" +
+      "experiments/get-by-name\032\004\010\002\020\000\020\001*\026Get Exp" +
+      "eriment By Name\022\224\001\n\020createExperiment\022\030.m" +
+      "lflow.CreateExperiment\032!.mlflow.CreateEx" +
+      "periment.Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow" +
+      "/experiments/create\032\004\010\002\020\000\020\001*\021Create Expe" +
+      "riment\022\301\001\n\021searchExperiments\022\031.mlflow.Se" +
+      "archExperiments\032\".mlflow.SearchExperimen" +
+      "ts.Response\"m\362\206\031i\n(\n\004POST\022\032/mlflow/exper" +
+      "iments/search\032\004\010\002\020\000\n\'\n\003GET\022\032/mlflow/expe" +
+      "riments/search\032\004\010\002\020\000\020\001*\022Search Experimen" +
+      "ts\022\210\001\n\rgetExperiment\022\025.mlflow.GetExperim" +
+      "ent\032\036.mlflow.GetExperiment.Response\"@\362\206\031" +
+      "8\n$\n\003GET\022\027/mlflow/experiments/get\032\004\010\002\020\000\020" +
+      "\001*\016Get Experiment\272\214\031\000\022\224\001\n\020deleteExperime" +
+      "nt\022\030.mlflow.DeleteExperiment\032!.mlflow.De" +
+      "leteExperiment.Response\"C\362\206\031?\n(\n\004POST\022\032/" +
+      "mlflow/experiments/delete\032\004\010\002\020\000\020\001*\021Delet" +
+      "e Experiment\022\231\001\n\021restoreExperiment\022\031.mlf" +
+      "low.RestoreExperiment\032\".mlflow.RestoreEx" +
+      "periment.Response\"E\362\206\031A\n)\n\004POST\022\033/mlflow" +
+      "/experiments/restore\032\004\010\002\020\000\020\001*\022Restore Ex" +
+      "periment\022\224\001\n\020updateExperiment\022\030.mlflow.U" +
+      "pdateExperiment\032!.mlflow.UpdateExperimen" +
+      "t.Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow/experi" +
+      "ments/update\032\004\010\002\020\000\020\001*\021Update Experiment\022" +
+      "q\n\tcreateRun\022\021.mlflow.CreateRun\032\032.mlflow" +
+      ".CreateRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlfl" +
+      "ow/runs/create\032\004\010\002\020\000\020\001*\nCreate Run\022q\n\tup" +
+      "dateRun\022\021.mlflow.UpdateRun\032\032.mlflow.Upda" +
+      "teRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlflow/ru" +
+      "ns/update\032\004\010\002\020\000\020\001*\nUpdate Run\022q\n\tdeleteR" +
+      "un\022\021.mlflow.DeleteRun\032\032.mlflow.DeleteRun" +
+      ".Response\"5\362\206\0311\n!\n\004POST\022\023/mlflow/runs/de" +
+      "lete\032\004\010\002\020\000\020\001*\nDelete Run\022v\n\nrestoreRun\022\022" +
+      ".mlflow.RestoreRun\032\033.mlflow.RestoreRun.R" +
+      "esponse\"7\362\206\0313\n\"\n\004POST\022\024/mlflow/runs/rest" +
+      "ore\032\004\010\002\020\000\020\001*\013Restore Run\022u\n\tlogMetric\022\021." +
+      "mlflow.LogMetric\032\032.mlflow.LogMetric.Resp" +
+      "onse\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/log-met" +
+      "ric\032\004\010\002\020\000\020\001*\nLog Metric\022t\n\010logParam\022\020.ml" +
+      "flow.LogParam\032\031.mlflow.LogParam.Response" +
+      "\";\362\206\0317\n(\n\004POST\022\032/mlflow/runs/log-paramet" +
+      "er\032\004\010\002\020\000\020\001*\tLog Param\022\241\001\n\020setExperimentT" +
+      "ag\022\030.mlflow.SetExperimentTag\032!.mlflow.Se" +
+      "tExperimentTag.Response\"P\362\206\031L\n4\n\004POST\022&/" +
+      "mlflow/experiments/set-experiment-tag\032\004\010" +
+      "\002\020\000\020\001*\022Set Experiment Tag\022\260\001\n\023deleteExpe" +
+      "rimentTag\022\033.mlflow.DeleteExperimentTag\032$" +
+      ".mlflow.DeleteExperimentTag.Response\"V\362\206" +
+      "\031R\n7\n\004POST\022)/mlflow/experiments/delete-e" +
+      "xperiment-tag\032\004\010\002\020\000\020\001*\025Delete Experiment" +
+      " Tag\022f\n\006setTag\022\016.mlflow.SetTag\032\027.mlflow." +
+      "SetTag.Response\"3\362\206\031/\n\"\n\004POST\022\024/mlflow/r" +
+      "uns/set-tag\032\004\010\002\020\000\020\001*\007Set Tag\022\210\001\n\013setTrac" +
+      "eTag\022\023.mlflow.SetTraceTag\032\034.mlflow.SetTr" +
+      "aceTag.Response\"F\362\206\031B\n/\n\005PATCH\022 /mlflow/" +
+      "traces/{request_id}/tags\032\004\010\002\020\000\020\003*\rSet Tr" +
+      "ace Tag\022\217\001\n\rsetTraceTagV3\022\025.mlflow.SetTr" +
+      "aceTagV3\032\036.mlflow.SetTraceTagV3.Response" +
+      "\"G\362\206\031C\n-\n\005PATCH\022\036/mlflow/traces/{trace_i" +
+      "d}/tags\032\004\010\003\020\000\020\003*\020Set Trace Tag V3\022\225\001\n\016de" +
+      "leteTraceTag\022\026.mlflow.DeleteTraceTag\032\037.m" +
+      "lflow.DeleteTraceTag.Response\"J\362\206\031F\n0\n\006D" +
+      "ELETE\022 /mlflow/traces/{request_id}/tags\032" +
+      "\004\010\002\020\000\020\003*\020Delete Trace Tag\022\234\001\n\020deleteTrac" +
+      "eTagV3\022\030.mlflow.DeleteTraceTagV3\032!.mlflo" +
+      "w.DeleteTraceTagV3.Response\"K\362\206\031G\n.\n\006DEL" +
+      "ETE\022\036/mlflow/traces/{trace_id}/tags\032\004\010\003\020" +
+      "\000\020\003*\023Delete Trace Tag V3\022u\n\tdeleteTag\022\021." +
+      "mlflow.DeleteTag\032\032.mlflow.DeleteTag.Resp" +
+      "onse\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/delete-" +
+      "tag\032\004\010\002\020\000\020\001*\nDelete Tag\022e\n\006getRun\022\016.mlfl" +
+      "ow.GetRun\032\027.mlflow.GetRun.Response\"2\362\206\031*" +
+      "\n\035\n\003GET\022\020/mlflow/runs/get\032\004\010\002\020\000\020\001*\007Get R" +
+      "un\272\214\031\000\022y\n\nsearchRuns\022\022.mlflow.SearchRuns" +
+      "\032\033.mlflow.SearchRuns.Response\":\362\206\0312\n!\n\004P" +
+      "OST\022\023/mlflow/runs/search\032\004\010\002\020\000\020\001*\013Search" +
+      " Runs\272\214\031\000\022\207\001\n\rlistArtifacts\022\025.mlflow.Lis" +
+      "tArtifacts\032\036.mlflow.ListArtifacts.Respon" +
+      "se\"?\362\206\0317\n#\n\003GET\022\026/mlflow/artifacts/list\032" +
+      "\004\010\002\020\000\020\001*\016List Artifacts\272\214\031\000\022\302\001\n\030createPr" +
+      "esignedUploadUrl\022 .mlflow.CreatePresigne" +
+      "dUploadUrl\032).mlflow.CreatePresignedUploa" +
+      "dUrl.Response\"Y\362\206\031U\n4\n\004POST\022&/mlflow/art" +
+      "ifacts/presigned-upload-url\032\004\010\002\020\000\020\001*\033Cre" +
+      "ate Presigned Upload URL\022\314\001\n\032createPresi" +
+      "gnedDownloadUrl\022\".mlflow.CreatePresigned" +
+      "DownloadUrl\032+.mlflow.CreatePresignedDown" +
+      "loadUrl.Response\"]\362\206\031Y\n6\n\004POST\022(/mlflow/" +
+      "artifacts/presigned-download-url\032\004\010\002\020\000\020\001" +
+      "*\035Create Presigned Download URL\022\225\001\n\020getM" +
+      "etricHistory\022\030.mlflow.GetMetricHistory\032!" +
+      ".mlflow.GetMetricHistory.Response\"D\362\206\031@\n" +
+      "(\n\003GET\022\033/mlflow/metrics/get-history\032\004\010\002\020" +
+      "\000\020\001*\022Get Metric History\022\267\001\n\034getMetricHis" +
+      "toryBulkInterval\022$.mlflow.GetMetricHisto" +
+      "ryBulkInterval\032-.mlflow.GetMetricHistory" +
+      "BulkInterval.Response\"B\362\206\031:\n6\n\003GET\022)/mlf" +
+      "low/metrics/get-history-bulk-interval\032\004\010" +
+      "\002\020\013\020\003\272\214\031\000\022p\n\010logBatch\022\020.mlflow.LogBatch\032" +
+      "\031.mlflow.LogBatch.Response\"7\362\206\0313\n$\n\004POST" +
+      "\022\026/mlflow/runs/log-batch\032\004\010\002\020\000\020\001*\tLog Ba" +
+      "tch\022p\n\010logModel\022\020.mlflow.LogModel\032\031.mlfl" +
+      "ow.LogModel.Response\"7\362\206\0313\n$\n\004POST\022\026/mlf" +
+      "low/runs/log-model\032\004\010\002\020\000\020\001*\tLog Model\022u\n" +
+      "\tlogInputs\022\021.mlflow.LogInputs\032\032.mlflow.L" +
+      "ogInputs.Response\"9\362\206\0315\n%\n\004POST\022\027/mlflow" +
+      "/runs/log-inputs\032\004\010\002\020\000\020\001*\nLog Inputs\022v\n\n" +
+      "logOutputs\022\022.mlflow.LogOutputs\032\033.mlflow." +
+      "LogOutputs.Response\"7\362\206\0313\n\"\n\004POST\022\024/mlfl" +
+      "ow/runs/outputs\032\004\010\002\020\000\020\003*\013Log Outputs\022\207\001\n" +
+      "\016searchDatasets\022\026.mlflow.SearchDatasets\032" +
+      "\037.mlflow.SearchDatasets.Response\"<\362\206\0314\n0" +
+      "\n\004POST\022\"mlflow/experiments/search-datase" +
+      "ts\032\004\010\002\020\000\020\003\272\214\031\000\022p\n\nstartTrace\022\022.mlflow.St" +
+      "artTrace\032\033.mlflow.StartTrace.Response\"1\362" +
+      "\206\031-\n\034\n\004POST\022\016/mlflow/traces\032\004\010\002\020\000\020\003*\013Sta" +
+      "rt Trace\022v\n\010endTrace\022\020.mlflow.EndTrace\032\031" +
+      ".mlflow.EndTrace.Response\"=\362\206\0319\n*\n\005PATCH" +
+      "\022\033/mlflow/traces/{request_id}\032\004\010\002\020\000\020\003*\tE" +
+      "nd Trace\022\211\001\n\014getTraceInfo\022\024.mlflow.GetTr" +
+      "aceInfo\032\035.mlflow.GetTraceInfo.Response\"D" +
+      "\362\206\031@\n-\n\003GET\022 /mlflow/traces/{request_id}" +
+      "/info\032\004\010\002\020\000\020\003*\rGet TraceInfo\022\213\001\n\016getTrac" +
+      "eInfoV3\022\026.mlflow.GetTraceInfoV3\032\037.mlflow" +
+      ".GetTraceInfoV3.Response\"@\362\206\031<\n&\n\003GET\022\031/" +
+      "mlflow/traces/{trace_id}\032\004\010\003\020\000\020\003*\020Get Tr" +
+      "aceInfo v3\022n\n\010getTrace\022\020.mlflow.GetTrace" +
+      "\032\031.mlflow.GetTrace.Response\"5\362\206\0311\n\037\n\003GET" +
+      "\022\022/mlflow/traces/get\032\004\010\003\020\000\020\003*\014Get Trace " +
+      "v3\022\203\001\n\016batchGetTraces\022\026.mlflow.BatchGetT" +
+      "races\032\037.mlflow.BatchGetTraces.Response\"8" +
+      "\362\206\0314\n$\n\003GET\022\027/mlflow/traces/batchGet\032\004\010\003" +
+      "\020\000\020\003*\nGet Traces\022\240\001\n\022batchGetTraceInfos\022" +
+      "\032.mlflow.BatchGetTraceInfos\032#.mlflow.Bat" +
+      "chGetTraceInfos.Response\"I\362\206\031E\n*\n\004POST\022\034" +
+      "/mlflow/traces/batchGetInfos\032\004\010\003\020\000\020\003*\025Ba" +
+      "tch Get Trace Infos\022w\n\014searchTraces\022\024.ml" +
+      "flow.SearchTraces\032\035.mlflow.SearchTraces." +
+      "Response\"2\362\206\031.\n\033\n\003GET\022\016/mlflow/traces\032\004\010" +
+      "\002\020\000\020\003*\rSearch Traces\022\210\001\n\016searchTracesV3\022" +
+      "\026.mlflow.SearchTracesV3\032\037.mlflow.SearchT" +
+      "racesV3.Response\"=\362\206\0319\n#\n\004POST\022\025/mlflow/" +
+      "traces/search\032\004\010\003\020\000\020\003*\020Search Traces V3\022" +
+      "i\n\014startTraceV3\022\024.mlflow.StartTraceV3\032\035." +
+      "mlflow.StartTraceV3.Response\"$\362\206\031 \n\034\n\004PO" +
+      "ST\022\016/mlflow/traces\032\004\010\003\020\000\020\003\022\222\001\n\017linkTrace" +
+      "sToRun\022\027.mlflow.LinkTracesToRun\032 .mlflow" +
+      ".LinkTracesToRun.Response\"D\362\206\031@\n(\n\004POST\022" +
+      "\032/mlflow/traces/link-to-run\032\004\010\002\020\000\020\003*\022Lin" +
+      "k Traces to Run\022\237\001\n\022linkPromptsToTrace\022\032" +
+      ".mlflow.LinkPromptsToTrace\032#.mlflow.Link" +
+      "PromptsToTrace.Response\"H\362\206\031D\n)\n\004POST\022\033/" +
+      "mlflow/traces/link-prompts\032\004\010\002\020\000\020\003*\025Link" +
+      " Prompts to Trace\022\242\001\n\031searchUnifiedTrace" +
+      "Handler\022\033.mlflow.SearchUnifiedTraces\032$.m" +
+      "lflow.SearchUnifiedTraces.Response\"B\362\206\031>" +
+      "\n#\n\003GET\022\026/mlflow/unified-traces\032\004\010\002\020\000\020\003*" +
+      "\025Search Unified Traces\022\257\001\n\025getOnlineTrac" +
+      "eDetails\022\035.mlflow.GetOnlineTraceDetails\032" +
+      "&.mlflow.GetOnlineTraceDetails.Response\"" +
+      "O\362\206\031K\n-\n\003GET\022 /mlflow/get-online-trace-d" +
+      "etails\032\004\010\002\020\000\020\003*\030Get Online Trace Details" +
+      "\022\206\001\n\014deleteTraces\022\024.mlflow.DeleteTraces\032" +
+      "\035.mlflow.DeleteTraces.Response\"A\362\206\031=\n*\n\004" +
+      "POST\022\034/mlflow/traces/delete-traces\032\004\010\002\020\000" +
+      "\020\003*\rDelete Traces\022\217\001\n\016deleteTracesV3\022\026.m" +
+      "lflow.DeleteTracesV3\032\037.mlflow.DeleteTrac" +
+      "esV3.Response\"D\362\206\031@\n*\n\004POST\022\034/mlflow/tra" +
+      "ces/delete-traces\032\004\010\003\020\000\020\003*\020Delete Traces" +
+      " V3\022\343\001\n\037calculateTraceFilterCorrelation\022" +
+      "\'.mlflow.CalculateTraceFilterCorrelation" +
+      "\0320.mlflow.CalculateTraceFilterCorrelatio" +
+      "n.Response\"e\362\206\031a\n9\n\004POST\022+/mlflow/traces" +
+      "/calculate-filter-correlation\032\004\010\003\020\000\020\003*\"C" +
+      "alculate Trace Filter Correlation\022\225\001\n\021qu" +
+      "eryTraceMetrics\022\031.mlflow.QueryTraceMetri" +
+      "cs\032\".mlflow.QueryTraceMetrics.Response\"A" +
+      "\362\206\031=\n$\n\004POST\022\026/mlflow/traces/metrics\032\004\010\003" +
+      "\020\000\020\003*\023Query Trace Metrics\022\203\001\n\016listWorksp" +
+      "aces\022\026.mlflow.ListWorkspaces\032\037.mlflow.Li" +
+      "stWorkspaces.Response\"8\362\206\0314\n\037\n\003GET\022\022/mlf" +
+      "low/workspaces\032\004\010\003\020\000\020\003*\017List Workspaces\022" +
+      "\210\001\n\017createWorkspace\022\027.mlflow.CreateWorks" +
+      "pace\032 .mlflow.CreateWorkspace.Response\":" +
+      "\362\206\0316\n \n\004POST\022\022/mlflow/workspaces\032\004\010\003\020\000\020\003" +
+      "*\020Create Workspace\022\214\001\n\014getWorkspace\022\024.ml" +
+      "flow.GetWorkspace\032\035.mlflow.GetWorkspace." +
+      "Response\"G\362\206\031C\n0\n\003GET\022#/mlflow/workspace" +
+      "s/{workspace_name}\032\004\010\003\020\000\020\003*\rGet Workspac" +
+      "e\022\232\001\n\017updateWorkspace\022\027.mlflow.UpdateWor" +
+      "kspace\032 .mlflow.UpdateWorkspace.Response" +
+      "\"L\362\206\031H\n2\n\005PATCH\022#/mlflow/workspaces/{wor" +
+      "kspace_name}\032\004\010\003\020\000\020\003*\020Update Workspace\022\233" +
+      "\001\n\017deleteWorkspace\022\027.mlflow.DeleteWorksp" +
+      "ace\032 .mlflow.DeleteWorkspace.Response\"M\362" +
+      "\206\031I\n3\n\006DELETE\022#/mlflow/workspaces/{works" +
+      "pace_name}\032\004\010\003\020\000\020\003*\020Delete Workspace\022\224\001\n" +
+      "\021createLoggedModel\022\031.mlflow.CreateLogged" +
+      "Model\032\".mlflow.CreateLoggedModel.Respons" +
+      "e\"@\362\206\031<\n#\n\004POST\022\025/mlflow/logged-models\032\004" +
+      "\010\002\020\000\020\003*\023Create Logged Model\022\250\001\n\023finalize" +
+      "LoggedModel\022\033.mlflow.FinalizeLoggedModel" +
+      "\032$.mlflow.FinalizeLoggedModel.Response\"N" +
+      "\362\206\031J\n/\n\005PATCH\022 /mlflow/logged-models/{mo" +
+      "del_id}\032\004\010\002\020\000\020\003*\025Finalize Logged Model\022\222" +
+      "\001\n\016getLoggedModel\022\026.mlflow.GetLoggedMode" +
+      "l\032\037.mlflow.GetLoggedModel.Response\"G\362\206\031C" +
+      "\n-\n\003GET\022 /mlflow/logged-models/{model_id" +
+      "}\032\004\010\002\020\000\020\003*\020Get Logged Model\022\243\001\n\021deleteLo" +
+      "ggedModel\022\031.mlflow.DeleteLoggedModel\032\".m" +
+      "lflow.DeleteLoggedModel.Response\"O\362\206\031K\n0" +
+      "\n\006DELETE\022 /mlflow/logged-models/{model_i" +
+      "d}\032\004\010\002\020\000\020\003*\025Delete a Logged Model\022\236\001\n\022se" +
+      "archLoggedModels\022\032.mlflow.SearchLoggedMo" +
+      "dels\032#.mlflow.SearchLoggedModels.Respons" +
+      "e\"G\362\206\031C\n*\n\004POST\022\034/mlflow/logged-models/s" +
+      "earch\032\004\010\002\020\000\020\003*\023Search LoggedModels\022\251\001\n\022s" +
+      "etLoggedModelTags\022\032.mlflow.SetLoggedMode" +
+      "lTags\032#.mlflow.SetLoggedModelTags.Respon" +
+      "se\"R\362\206\031N\n4\n\005PATCH\022%/mlflow/logged-models" +
+      "/{model_id}/tags\032\004\010\002\020\000\020\003*\024Set Logged Mod" +
+      "el Tag\022\275\001\n\024deleteLoggedModelTag\022\034.mlflow" +
+      ".DeleteLoggedModelTag\032%.mlflow.DeleteLog" +
+      "gedModelTag.Response\"`\362\206\031\\\n?\n\006DELETE\022//m" +
+      "lflow/logged-models/{model_id}/tags/{tag" +
+      "_key}\032\004\010\002\020\000\020\003*\027Delete Logged Model Tag\022\326" +
+      "\001\n\030listLoggedModelArtifacts\022 .mlflow.Lis" +
+      "tLoggedModelArtifacts\032).mlflow.ListLogge" +
+      "dModelArtifacts.Response\"m\362\206\031i\nC\n\003GET\0226/" +
+      "mlflow/logged-models/{model_id}/artifact" +
+      "s/directories\032\004\010\002\020\000\020\003* List Artifacts fo" +
+      "r Logged Models\022\301\001\n\024LogLoggedModelParams" +
+      "\022#.mlflow.LogLoggedModelParamsRequest\032,." +
+      "mlflow.LogLoggedModelParamsRequest.Respo" +
+      "nse\"V\362\206\031R\n5\n\004POST\022\'/mlflow/logged-models" +
+      "/{model_id}/params\032\004\010\002\020\000\020\003*\027Log Logged M" +
+      "odel Params\022\260\001\n\rGetAssessment\022\034.mlflow.G" +
+      "etAssessmentRequest\032%.mlflow.GetAssessme" +
+      "ntRequest.Response\"Z\362\206\031V\nB\n\003GET\0225/mlflow" +
+      "/traces/{trace_id}/assessments/{assessme" +
+      "nt_id}\032\004\010\003\020\000\020\003*\016Get Assessment\022\337\001\n\020creat" +
+      "eAssessment\022\030.mlflow.CreateAssessment\032!." +
+      "mlflow.CreateAssessment.Response\"\215\001\362\206\031\210\001" +
+      "\n>\n\004POST\0220/mlflow/traces/{assessment.tra" +
+      "ce_id}/assessments\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001*:Cr" +
+      "eate an assessment of a trace or a span " +
+      "within the trace\022\320\001\n\020updateAssessment\022\030." +
+      "mlflow.UpdateAssessment\032!.mlflow.UpdateA" +
+      "ssessment.Response\"\177\362\206\031{\nD\n\005PATCH\0225/mlfl" +
+      "ow/traces/{trace_id}/assessments/{assess" +
+      "ment_id}\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\001*)Update an exis" +
+      "ting assessment on a trace.\022\261\001\n\020deleteAs" +
+      "sessment\022\030.mlflow.DeleteAssessment\032!.mlf" +
+      "low.DeleteAssessment.Response\"`\362\206\031\\\nE\n\006D" +
+      "ELETE\0225/mlflow/traces/{trace_id}/assessm" +
+      "ents/{assessment_id}\032\004\010\003\020\000\020\003*\021Delete Ass" +
+      "essment\022\205\001\n\013createIssue\022\032.mlflow.issues." +
+      "CreateIssue\032#.mlflow.issues.CreateIssue." +
+      "Response\"5\362\206\0311\n\034\n\004POST\022\016/mlflow/issues\032\004" +
+      "\010\003\020\000\020\003*\017Create an issue\022\232\001\n\013updateIssue\022" +
+      "\032.mlflow.issues.UpdateIssue\032#.mlflow.iss" +
+      "ues.UpdateIssue.Response\"J\362\206\031F\n(\n\005PATCH\022" +
+      "\031/mlflow/issues/{issue_id}\032\004\010\003\020\000\020\003*\030Upda" +
+      "te an existing issue\022\211\001\n\010getIssue\022\027.mlfl" +
+      "ow.issues.GetIssue\032 .mlflow.issues.GetIs" +
+      "sue.Response\"B\362\206\031>\n&\n\003GET\022\031/mlflow/issue" +
+      "s/{issue_id}\032\004\010\003\020\000\020\003*\022Get an issue by ID" +
+      "\022\215\001\n\014searchIssues\022\033.mlflow.issues.Search" +
+      "Issues\032$.mlflow.issues.SearchIssues.Resp" +
+      "onse\":\362\206\0316\n#\n\004POST\022\025/mlflow/issues/searc" +
+      "h\032\004\010\003\020\000\020\003*\rSearch issues\022\215\001\n\014detectIssue" +
+      "s\022\033.mlflow.issues.DetectIssues\032$.mlflow." +
+      "issues.DetectIssues.Response\":\362\206\0316\n#\n\004PO" +
+      "ST\022\025/mlflow/issues/detect\032\004\010\003\020\000\020\003*\rDetec" +
+      "t issues\022\302\001\n\024getIssueDetectionRun\022#.mlfl" +
+      "ow.issues.GetIssueDetectionRun\032,.mlflow." +
+      "issues.GetIssueDetectionRun.Response\"W\362\206" +
+      "\031S\n3\n\003GET\022&/mlflow/issues/detection-runs" +
+      "/{run_id}\032\004\010\003\020\000\020\003*\032Get an issue detectio" +
+      "n run\022\326\001\n\027cancelIssueDetectionRun\022&.mlfl" +
+      "ow.issues.CancelIssueDetectionRun\032/.mlfl" +
+      "ow.issues.CancelIssueDetectionRun.Respon" +
+      "se\"b\362\206\031^\n;\n\004POST\022-/mlflow/issues/detecti" +
+      "on-runs/{run_id}/cancel\032\004\010\003\020\000\020\003*\035Cancel " +
+      "an issue detection run\022\303\001\n\021createLabelSc" +
+      "hema\022\'.mlflow.label_schemas.CreateLabelS" +
+      "chema\0320.mlflow.label_schemas.CreateLabel" +
+      "Schema.Response\"S\362\206\031O\n*\n\004POST\022\034/mlflow/l" +
+      "abel-schemas/create\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025C" +
+      "reate a label schema\022\267\001\n\016getLabelSchema\022" +
+      "$.mlflow.label_schemas.GetLabelSchema\032-." +
+      "mlflow.label_schemas.GetLabelSchema.Resp" +
+      "onse\"P\362\206\031L\n&\n\003GET\022\031/mlflow/label-schemas" +
+      "/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\030Get a label schema" +
+      " by ID\022\323\001\n\024getLabelSchemaByName\022*.mlflow" +
+      ".label_schemas.GetLabelSchemaByName\0323.ml" +
+      "flow.label_schemas.GetLabelSchemaByName." +
+      "Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/label-sch" +
+      "emas/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a " +
+      "label schema by name\022\270\001\n\020listLabelSchema" +
+      "s\022&.mlflow.label_schemas.ListLabelSchema" +
+      "s\032/.mlflow.label_schemas.ListLabelSchema" +
+      "s.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/label-s" +
+      "chemas/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List label " +
+      "schemas\022\304\001\n\021updateLabelSchema\022\'.mlflow.l" +
+      "abel_schemas.UpdateLabelSchema\0320.mlflow." +
+      "label_schemas.UpdateLabelSchema.Response" +
+      "\"T\362\206\031P\n+\n\005PATCH\022\034/mlflow/label-schemas/u" +
+      "pdate\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Update a label " +
+      "schema\022\300\001\n\021deleteLabelSchema\022\'.mlflow.la" +
+      "bel_schemas.DeleteLabelSchema\0320.mlflow.l" +
+      "abel_schemas.DeleteLabelSchema.Response\"" +
+      "P\362\206\031L\n,\n\006DELETE\022\034/mlflow/label-schemas/d" +
+      "elete\032\004\010\003\020\000\020\003\030\350\007\030\001*\025Delete a label schem" +
+      "a\022\232\001\n\rcreateDataset\022\025.mlflow.CreateDatas" +
+      "et\032\036.mlflow.CreateDataset.Response\"R\362\206\031N" +
+      "\n%\n\004POST\022\027/mlflow/datasets/create\032\004\010\003\020\000\020" +
+      "\003\030\350\007\030\356\007\030\014\030\001*\031Create Evaluation Dataset\022\221" +
+      "\001\n\ngetDataset\022\022.mlflow.GetDataset\032\033.mlfl" +
+      "ow.GetDataset.Response\"R\362\206\031N\n*\n\003GET\022\035/ml" +
+      "flow/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350\007\030\272\027" +
+      "\030\001*\026Get Evaluation Dataset\022\240\001\n\rdeleteDat" +
+      "aset\022\025.mlflow.DeleteDataset\032\036.mlflow.Del" +
+      "eteDataset.Response\"X\362\206\031T\n-\n\006DELETE\022\035/ml" +
+      "flow/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350\007\030\272\027" +
+      "\030\001*\031Delete Evaluation Dataset\022\335\001\n\030search" +
+      "EvaluationDatasets\022 .mlflow.SearchEvalua" +
+      "tionDatasets\032).mlflow.SearchEvaluationDa" +
+      "tasets.Response\"t\362\206\031p\n%\n\004POST\022\027/mlflow/d" +
+      "atasets/search\032\004\010\003\020\000\n$\n\003GET\022\027/mlflow/dat" +
+      "asets/search\032\004\010\003\020\000\020\003\030\350\007\030\001*\032Search Evalua" +
+      "tion Datasets\022\251\001\n\016setDatasetTags\022\026.mlflo" +
+      "w.SetDatasetTags\032\037.mlflow.SetDatasetTags" +
+      ".Response\"^\362\206\031Z\n1\n\005PATCH\022\"/mlflow/datase" +
+      "ts/{dataset_id}/tags\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Se" +
+      "t Evaluation Dataset Tags\022\270\001\n\020deleteData" +
+      "setTag\022\030.mlflow.DeleteDatasetTag\032!.mlflo" +
+      "w.DeleteDatasetTag.Response\"g\362\206\031c\n8\n\006DEL" +
+      "ETE\022(/mlflow/datasets/{dataset_id}/tags/" +
+      "{key}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\035Delete Evaluation" +
+      " Dataset Tag\022\303\001\n\024upsertDatasetRecords\022\034." +
+      "mlflow.UpsertDatasetRecords\032%.mlflow.Ups" +
+      "ertDatasetRecords.Response\"f\362\206\031b\n3\n\004POST" +
+      "\022%/mlflow/datasets/{dataset_id}/records\032" +
+      "\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*!Upsert Evaluation Datas" +
+      "et Records\022\326\001\n\027getDatasetExperimentIds\022\037" +
+      ".mlflow.GetDatasetExperimentIds\032(.mlflow" +
+      ".GetDatasetExperimentIds.Response\"p\362\206\031l\n" +
+      "9\n\003GET\022,/mlflow/datasets/{dataset_id}/ex" +
+      "periment-ids\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*%Get Evalua" +
+      "tion Dataset Experiment IDs\022\212\001\n\016register" +
+      "Scorer\022\026.mlflow.RegisterScorer\032\037.mlflow." +
+      "RegisterScorer.Response\"?\362\206\031;\n&\n\004POST\022\030/" +
+      "mlflow/scorers/register\032\004\010\003\020\000\020\001*\017Registe" +
+      "r Scorer\022y\n\013listScorers\022\023.mlflow.ListSco" +
+      "rers\032\034.mlflow.ListScorers.Response\"7\362\206\0313" +
+      "\n!\n\003GET\022\024/mlflow/scorers/list\032\004\010\003\020\000\020\001*\014L" +
+      "ist Scorers\022\232\001\n\022listScorerVersions\022\032.mlf" +
+      "low.ListScorerVersions\032#.mlflow.ListScor" +
+      "erVersions.Response\"C\362\206\031?\n%\n\003GET\022\030/mlflo" +
+      "w/scorers/versions\032\004\010\003\020\000\020\001*\024List Scorer " +
+      "Versions\022p\n\tgetScorer\022\021.mlflow.GetScorer" +
+      "\032\032.mlflow.GetScorer.Response\"4\362\206\0310\n \n\003GE" +
+      "T\022\023/mlflow/scorers/get\032\004\010\003\020\000\020\001*\nGet Scor" +
+      "er\022\202\001\n\014deleteScorer\022\024.mlflow.DeleteScore" +
+      "r\032\035.mlflow.DeleteScorer.Response\"=\362\206\0319\n&" +
+      "\n\006DELETE\022\026/mlflow/scorers/delete\032\004\010\003\020\000\020\001" +
+      "*\rDelete Scorer\022\266\001\n\021getDatasetRecords\022\031." +
+      "mlflow.GetDatasetRecords\032\".mlflow.GetDat" +
+      "asetRecords.Response\"b\362\206\031^\n2\n\003GET\022%/mlfl" +
+      "ow/datasets/{dataset_id}/records\032\004\010\003\020\000\020\003" +
+      "\030\350\007\030\272\027\030\001*\036Get Evaluation Dataset Records" +
+      "\022\305\001\n\024deleteDatasetRecords\022\034.mlflow.Delet" +
+      "eDatasetRecords\032%.mlflow.DeleteDatasetRe" +
+      "cords.Response\"h\362\206\031d\n5\n\006DELETE\022%/mlflow/" +
+      "datasets/{dataset_id}/records\032\004\010\003\020\000\020\003\030\350\007",
+      "\030\272\027\030\001*!Delete Evaluation Dataset Records" +
+      "\022\315\001\n\027addDatasetToExperiments\022\037.mlflow.Ad" +
+      "dDatasetToExperiments\032(.mlflow.AddDatase" +
+      "tToExperiments.Response\"g\362\206\031c\n;\n\004POST\022-/" +
+      "mlflow/datasets/{dataset_id}/add-experim" +
+      "ents\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Add Dataset to Exp" +
+      "eriments\022\344\001\n\034removeDatasetFromExperiment" +
+      "s\022$.mlflow.RemoveDatasetFromExperiments\032" +
+      "-.mlflow.RemoveDatasetFromExperiments.Re" +
+      "sponse\"o\362\206\031k\n>\n\004POST\0220/mlflow/datasets/{" +
+      "dataset_id}/remove-experiments\032\004\010\003\020\000\020\003\030\350" +
+      "\007\030\272\027\030\001*\037Remove Dataset from Experiments\022" +
+      "\245\001\n\023createGatewaySecret\022\033.mlflow.CreateG" +
+      "atewaySecret\032$.mlflow.CreateGatewaySecre" +
+      "t.Response\"K\362\206\031G\n,\n\004POST\022\036/mlflow/gatewa" +
+      "y/secrets/create\032\004\010\003\020\000\020\001*\025Create Gateway" +
+      " Secret\022\246\001\n\024getGatewaySecretInfo\022\034.mlflo" +
+      "w.GetGatewaySecretInfo\032%.mlflow.GetGatew" +
+      "aySecretInfo.Response\"I\362\206\031E\n(\n\003GET\022\033/mlf" +
+      "low/gateway/secrets/get\032\004\010\003\020\000\020\001*\027Get Gat" +
+      "eway Secret Info\022\245\001\n\023updateGatewaySecret" +
+      "\022\033.mlflow.UpdateGatewaySecret\032$.mlflow.U" +
+      "pdateGatewaySecret.Response\"K\362\206\031G\n,\n\004POS" +
+      "T\022\036/mlflow/gateway/secrets/update\032\004\010\003\020\000\020" +
+      "\001*\025Update Gateway Secret\022\247\001\n\023deleteGatew" +
+      "aySecret\022\033.mlflow.DeleteGatewaySecret\032$." +
+      "mlflow.DeleteGatewaySecret.Response\"M\362\206\031" +
+      "I\n.\n\006DELETE\022\036/mlflow/gateway/secrets/del" +
+      "ete\032\004\010\003\020\000\020\001*\025Delete Gateway Secret\022\252\001\n\026l" +
+      "istGatewaySecretInfos\022\036.mlflow.ListGatew" +
+      "aySecretInfos\032\'.mlflow.ListGatewaySecret" +
+      "Infos.Response\"G\362\206\031C\n)\n\003GET\022\034/mlflow/gat" +
+      "eway/secrets/list\032\004\010\003\020\000\020\001*\024List Gateway " +
+      "Secrets\022\257\001\n\025createGatewayEndpoint\022\035.mlfl" +
+      "ow.CreateGatewayEndpoint\032&.mlflow.Create" +
+      "GatewayEndpoint.Response\"O\362\206\031K\n.\n\004POST\022 " +
+      "/mlflow/gateway/endpoints/create\032\004\010\003\020\000\020\001" +
+      "*\027Create Gateway Endpoint\022\237\001\n\022getGateway" +
+      "Endpoint\022\032.mlflow.GetGatewayEndpoint\032#.m" +
+      "lflow.GetGatewayEndpoint.Response\"H\362\206\031D\n" +
+      "*\n\003GET\022\035/mlflow/gateway/endpoints/get\032\004\010" +
+      "\003\020\000\020\001*\024Get Gateway Endpoint\022\257\001\n\025updateGa" +
+      "tewayEndpoint\022\035.mlflow.UpdateGatewayEndp" +
+      "oint\032&.mlflow.UpdateGatewayEndpoint.Resp" +
+      "onse\"O\362\206\031K\n.\n\004POST\022 /mlflow/gateway/endp" +
+      "oints/update\032\004\010\003\020\000\020\001*\027Update Gateway End" +
+      "point\022\261\001\n\025deleteGatewayEndpoint\022\035.mlflow" +
+      ".DeleteGatewayEndpoint\032&.mlflow.DeleteGa" +
+      "tewayEndpoint.Response\"Q\362\206\031M\n0\n\006DELETE\022 " +
+      "/mlflow/gateway/endpoints/delete\032\004\010\003\020\000\020\001" +
+      "*\027Delete Gateway Endpoint\022\250\001\n\024listGatewa" +
+      "yEndpoints\022\034.mlflow.ListGatewayEndpoints" +
+      "\032%.mlflow.ListGatewayEndpoints.Response\"" +
+      "K\362\206\031G\n+\n\003GET\022\036/mlflow/gateway/endpoints/" +
+      "list\032\004\010\003\020\000\020\001*\026List Gateway Endpoints\022\324\001\n" +
+      "\034createGatewayModelDefinition\022$.mlflow.C" +
+      "reateGatewayModelDefinition\032-.mlflow.Cre" +
+      "ateGatewayModelDefinition.Response\"_\362\206\031[" +
+      "\n6\n\004POST\022(/mlflow/gateway/model-definiti" +
+      "ons/create\032\004\010\003\020\000\020\001*\037Create Gateway Model" +
+      " Definition\022\304\001\n\031getGatewayModelDefinitio" +
+      "n\022!.mlflow.GetGatewayModelDefinition\032*.m" +
+      "lflow.GetGatewayModelDefinition.Response" +
+      "\"X\362\206\031T\n2\n\003GET\022%/mlflow/gateway/model-def" +
+      "initions/get\032\004\010\003\020\000\020\001*\034Get Gateway Model " +
+      "Definition\022\315\001\n\033listGatewayModelDefinitio" +
+      "ns\022#.mlflow.ListGatewayModelDefinitions\032" +
+      ",.mlflow.ListGatewayModelDefinitions.Res" +
+      "ponse\"[\362\206\031W\n3\n\003GET\022&/mlflow/gateway/mode" +
+      "l-definitions/list\032\004\010\003\020\000\020\001*\036List Gateway" +
+      " Model Definitions\022\324\001\n\034updateGatewayMode" +
+      "lDefinition\022$.mlflow.UpdateGatewayModelD" +
+      "efinition\032-.mlflow.UpdateGatewayModelDef" +
+      "inition.Response\"_\362\206\031[\n6\n\004POST\022(/mlflow/" +
+      "gateway/model-definitions/update\032\004\010\003\020\000\020\001" +
+      "*\037Update Gateway Model Definition\022\326\001\n\034de" +
+      "leteGatewayModelDefinition\022$.mlflow.Dele" +
+      "teGatewayModelDefinition\032-.mlflow.Delete" +
+      "GatewayModelDefinition.Response\"a\362\206\031]\n8\n" +
+      "\006DELETE\022(/mlflow/gateway/model-definitio" +
+      "ns/delete\032\004\010\003\020\000\020\001*\037Delete Gateway Model " +
+      "Definition\022\305\001\n\025attachModelToEndpoint\022$.m" +
+      "lflow.AttachModelToGatewayEndpoint\032-.mlf" +
+      "low.AttachModelToGatewayEndpoint.Respons" +
+      "e\"W\362\206\031S\n5\n\004POST\022\'/mlflow/gateway/endpoin" +
+      "ts/models/attach\032\004\010\003\020\000\020\001*\030Attach Model t" +
+      "o Endpoint\022\315\001\n\027detachModelFromEndpoint\022&" +
+      ".mlflow.DetachModelFromGatewayEndpoint\032/" +
+      ".mlflow.DetachModelFromGatewayEndpoint.R" +
+      "esponse\"Y\362\206\031U\n5\n\004POST\022\'/mlflow/gateway/e" +
+      "ndpoints/models/detach\032\004\010\003\020\000\020\001*\032Detach M" +
+      "odel from Endpoint\022\306\001\n\025createEndpointBin" +
+      "ding\022$.mlflow.CreateGatewayEndpointBindi" +
+      "ng\032-.mlflow.CreateGatewayEndpointBinding" +
+      ".Response\"X\362\206\031T\n7\n\004POST\022)/mlflow/gateway" +
+      "/endpoints/bindings/create\032\004\010\003\020\000\020\001*\027Crea" +
+      "te Endpoint Binding\022\310\001\n\025deleteEndpointBi" +
+      "nding\022$.mlflow.DeleteGatewayEndpointBind" +
+      "ing\032-.mlflow.DeleteGatewayEndpointBindin" +
+      "g.Response\"Z\362\206\031V\n9\n\006DELETE\022)/mlflow/gate" +
+      "way/endpoints/bindings/delete\032\004\010\003\020\000\020\001*\027D" +
+      "elete Endpoint Binding\022\277\001\n\024listEndpointB" +
+      "indings\022#.mlflow.ListGatewayEndpointBind" +
+      "ings\032,.mlflow.ListGatewayEndpointBinding" +
+      "s.Response\"T\362\206\031P\n4\n\003GET\022\'/mlflow/gateway" +
+      "/endpoints/bindings/list\032\004\010\003\020\000\020\001*\026List E" +
+      "ndpoint Bindings\022\261\001\n\025setGatewayEndpointT" +
+      "ag\022\035.mlflow.SetGatewayEndpointTag\032&.mlfl" +
+      "ow.SetGatewayEndpointTag.Response\"Q\362\206\031M\n" +
+      "/\n\004POST\022!/mlflow/gateway/endpoints/set-t" +
+      "ag\032\004\010\003\020\000\020\001*\030Gateway Set Endpoint Tag\022\302\001\n" +
+      "\030deleteGatewayEndpointTag\022 .mlflow.Delet" +
+      "eGatewayEndpointTag\032).mlflow.DeleteGatew" +
+      "ayEndpointTag.Response\"Y\362\206\031U\n4\n\006DELETE\022$" +
+      "/mlflow/gateway/endpoints/delete-tag\032\004\010\003" +
+      "\020\000\020\001*\033Gateway Delete Endpoint Tag\022\257\001\n\022cr" +
+      "eateBudgetPolicy\022!.mlflow.CreateGatewayB" +
+      "udgetPolicy\032*.mlflow.CreateGatewayBudget" +
+      "Policy.Response\"J\362\206\031F\n,\n\004POST\022\036/mlflow/g" +
+      "ateway/budgets/create\032\004\010\003\020\000\020\001*\024Create Bu" +
+      "dget Policy\022\237\001\n\017getBudgetPolicy\022\036.mlflow" +
+      ".GetGatewayBudgetPolicy\032\'.mlflow.GetGate" +
+      "wayBudgetPolicy.Response\"C\362\206\031?\n(\n\003GET\022\033/" +
+      "mlflow/gateway/budgets/get\032\004\010\003\020\000\020\001*\021Get " +
+      "Budget Policy\022\257\001\n\022updateBudgetPolicy\022!.m" +
+      "lflow.UpdateGatewayBudgetPolicy\032*.mlflow" +
+      ".UpdateGatewayBudgetPolicy.Response\"J\362\206\031" +
+      "F\n,\n\004POST\022\036/mlflow/gateway/budgets/updat" +
+      "e\032\004\010\003\020\000\020\001*\024Update Budget Policy\022\261\001\n\022dele" +
+      "teBudgetPolicy\022!.mlflow.DeleteGatewayBud" +
+      "getPolicy\032*.mlflow.DeleteGatewayBudgetPo" +
+      "licy.Response\"L\362\206\031H\n.\n\006DELETE\022\036/mlflow/g" +
+      "ateway/budgets/delete\032\004\010\003\020\000\020\001*\024Delete Bu" +
+      "dget Policy\022\254\001\n\022listBudgetPolicies\022!.mlf" +
+      "low.ListGatewayBudgetPolicies\032*.mlflow.L" +
+      "istGatewayBudgetPolicies.Response\"G\362\206\031C\n" +
+      ")\n\003GET\022\034/mlflow/gateway/budgets/list\032\004\010\003" +
+      "\020\000\020\001*\024List Budget Policies\022\253\001\n\021listBudge" +
+      "tWindows\022 .mlflow.ListGatewayBudgetWindo" +
+      "ws\032).mlflow.ListGatewayBudgetWindows.Res" +
+      "ponse\"I\362\206\031E\n,\n\003GET\022\037/mlflow/gateway/budg" +
+      "ets/windows\032\004\010\003\020\000\020\001*\023List Budget Windows" +
+      "\022\254\001\n\026createGatewayGuardrail\022\036.mlflow.Cre" +
+      "ateGatewayGuardrail\032\'.mlflow.CreateGatew" +
+      "ayGuardrail.Response\"I\362\206\031E\n/\n\004POST\022!/mlf" +
+      "low/gateway/guardrails/create\032\004\010\003\020\000\020\001*\020C" +
+      "reate Guardrail\022\234\001\n\023getGatewayGuardrail\022" +
+      "\033.mlflow.GetGatewayGuardrail\032$.mlflow.Ge" +
+      "tGatewayGuardrail.Response\"B\362\206\031>\n+\n\003GET\022" +
+      "\036/mlflow/gateway/guardrails/get\032\004\010\003\020\000\020\001*" +
+      "\rGet Guardrail\022\256\001\n\026deleteGatewayGuardrai" +
+      "l\022\036.mlflow.DeleteGatewayGuardrail\032\'.mlfl" +
+      "ow.DeleteGatewayGuardrail.Response\"K\362\206\031G" +
+      "\n1\n\006DELETE\022!/mlflow/gateway/guardrails/d" +
+      "elete\032\004\010\003\020\000\020\001*\020Delete Guardrail\022\245\001\n\025list" +
+      "GatewayGuardrails\022\035.mlflow.ListGatewayGu" +
+      "ardrails\032&.mlflow.ListGatewayGuardrails." +
+      "Response\"E\362\206\031A\n,\n\003GET\022\037/mlflow/gateway/g" +
+      "uardrails/list\032\004\010\003\020\000\020\001*\017List Guardrails\022" +
+      "\276\001\n\026addGuardrailToEndpoint\022\036.mlflow.AddG" +
+      "uardrailToEndpoint\032\'.mlflow.AddGuardrail" +
+      "ToEndpoint.Response\"[\362\206\031W\n8\n\004POST\022*/mlfl" +
+      "ow/gateway/guardrails/add-to-endpoint\032\004\010" +
+      "\003\020\000\020\001*\031Add Guardrail to Endpoint\022\331\001\n\033rem" +
+      "oveGuardrailFromEndpoint\022#.mlflow.Remove" +
+      "GuardrailFromEndpoint\032,.mlflow.RemoveGua" +
+      "rdrailFromEndpoint.Response\"g\362\206\031c\n?\n\006DEL" +
+      "ETE\022//mlflow/gateway/guardrails/remove-f" +
+      "rom-endpoint\032\004\010\003\020\000\020\001*\036Remove Guardrail f" +
+      "rom Endpoint\022\327\001\n\034listEndpointGuardrailCo" +
+      "nfigs\022$.mlflow.ListEndpointGuardrailConf" +
+      "igs\032-.mlflow.ListEndpointGuardrailConfig" +
+      "s.Response\"b\362\206\031^\n9\n\003GET\022,/mlflow/gateway" +
+      "/guardrails/list-for-endpoint\032\004\010\003\020\000\020\001*\037L" +
+      "ist Endpoint Guardrail Configs\022\331\001\n\035updat" +
+      "eEndpointGuardrailConfig\022%.mlflow.Update" +
+      "EndpointGuardrailConfig\032..mlflow.UpdateE" +
+      "ndpointGuardrailConfig.Response\"a\362\206\031]\n7\n" +
+      "\005PATCH\022(/mlflow/gateway/guardrails/updat" +
+      "e-config\032\004\010\003\020\000\020\001* Update Endpoint Guardr" +
+      "ail Config\022\320\001\n\033createPromptOptimizationJ" +
+      "ob\022#.mlflow.CreatePromptOptimizationJob\032" +
+      ",.mlflow.CreatePromptOptimizationJob.Res" +
+      "ponse\"^\362\206\031Z\n.\n\004POST\022 /mlflow/prompt-opti" +
+      "mization/jobs\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\036Create Pr" +
+      "ompt Optimization Job\022\314\001\n\030getPromptOptim" +
+      "izationJob\022 .mlflow.GetPromptOptimizatio" +
+      "nJob\032).mlflow.GetPromptOptimizationJob.R" +
+      "esponse\"c\362\206\031_\n6\n\003GET\022)/mlflow/prompt-opt" +
+      "imization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*" +
+      "\033Get Prompt Optimization Job\022\220\002\n\034searchP" +
+      "romptOptimizationJobs\022$.mlflow.SearchPro" +
+      "mptOptimizationJobs\032-.mlflow.SearchPromp" +
+      "tOptimizationJobs.Response\"\232\001\362\206\031\225\001\n5\n\004PO" +
+      "ST\022\'/mlflow/prompt-optimization/jobs/sea" +
+      "rch\032\004\010\003\020\000\n4\n\003GET\022\'/mlflow/prompt-optimiz" +
+      "ation/jobs/search\032\004\010\003\020\000\020\001\030\350\007\030\001*\037Search P" +
+      "rompt Optimization Jobs\022\343\001\n\033cancelPrompt" +
+      "OptimizationJob\022#.mlflow.CancelPromptOpt" +
+      "imizationJob\032,.mlflow.CancelPromptOptimi" +
+      "zationJob.Response\"q\362\206\031m\n>\n\004POST\0220/mlflo" +
+      "w/prompt-optimization/jobs/{job_id}/canc" +
+      "el\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prompt Opt" +
+      "imization Job\022\333\001\n\033deletePromptOptimizati" +
+      "onJob\022#.mlflow.DeletePromptOptimizationJ" +
+      "ob\032,.mlflow.DeletePromptOptimizationJob." +
+      "Response\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/prompt" +
+      "-optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272" +
+      "\027\030\001*\036Delete Prompt Optimization Job\022\304\001\n\021" +
+      "createReviewQueue\022\'.mlflow.review_queues" +
+      ".CreateReviewQueue\0320.mlflow.review_queue" +
+      "s.CreateReviewQueue.Response\"T\362\206\031P\n*\n\004PO" +
+      "ST\022\034/mlflow/review-queues/create\032\004\010\003\020\000\020\003" +
+      "\030\350\007\030\272\027\030\271\027\030\001*\025Create a review queue\022\345\001\n\024g" +
+      "etOrCreateUserQueue\022*.mlflow.review_queu" +
+      "es.GetOrCreateUserQueue\0323.mlflow.review_" +
+      "queues.GetOrCreateUserQueue.Response\"l\362\206" +
+      "\031h\n6\n\004POST\022(/mlflow/review-queues/get-or" +
+      "-create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!Get or " +
+      "create a user review queue\022\261\001\n\016getReview" +
+      "Queue\022$.mlflow.review_queues.GetReviewQu" +
+      "eue\032-.mlflow.review_queues.GetReviewQueu" +
+      "e.Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/review-" +
+      "queues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a review" +
+      " queue\022\323\001\n\024getReviewQueueByName\022*.mlflow" +
+      ".review_queues.GetReviewQueueByName\0323.ml" +
+      "flow.review_queues.GetReviewQueueByName." +
+      "Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/review-qu" +
+      "eues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a " +
+      "review queue by name\022\270\001\n\020listReviewQueue" +
+      "s\022&.mlflow.review_queues.ListReviewQueue" +
+      "s\032/.mlflow.review_queues.ListReviewQueue" +
+      "s.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/review-" +
+      "queues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List review" +
+      " queues\022\301\001\n\021updateReviewQueue\022\'.mlflow.r" +
+      "eview_queues.UpdateReviewQueue\0320.mlflow." +
+      "review_queues.UpdateReviewQueue.Response" +
+      "\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/up" +
+      "date\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a review qu" +
+      "eue\022\301\001\n\021deleteReviewQueue\022\'.mlflow.revie" +
+      "w_queues.DeleteReviewQueue\0320.mlflow.revi" +
+      "ew_queues.DeleteReviewQueue.Response\"Q\362\206" +
+      "\031M\n*\n\004POST\022\034/mlflow/review-queues/delete" +
+      "\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review queue\022" +
+      "\326\001\n\025addItemsToReviewQueue\022+.mlflow.revie" +
+      "w_queues.AddItemsToReviewQueue\0324.mlflow." +
+      "review_queues.AddItemsToReviewQueue.Resp" +
+      "onse\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review-queue" +
+      "s/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add items t" +
+      "o a review queue\022\355\001\n\032removeItemsFromRevi" +
+      "ewQueue\0220.mlflow.review_queues.RemoveIte" +
+      "msFromReviewQueue\0329.mlflow.review_queues" +
+      ".RemoveItemsFromReviewQueue.Response\"b\362\206" +
+      "\031^\n0\n\004POST\022\"/mlflow/review-queues/items/" +
+      "remove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove items fro" +
+      "m a review queue\022\317\001\n\024listReviewQueueItem" +
+      "s\022*.mlflow.review_queues.ListReviewQueue" +
+      "Items\0323.mlflow.review_queues.ListReviewQ" +
+      "ueueItems.Response\"V\362\206\031R\n-\n\003GET\022 /mlflow" +
+      "/review-queues/items/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
+      "\001*\027List review queue items\022\347\001\n\030setReview" +
+      "QueueItemStatus\022..mlflow.review_queues.S" +
+      "etReviewQueueItemStatus\0327.mlflow.review_" +
+      "queues.SetReviewQueueItemStatus.Response" +
+      "\"b\362\206\031^\n4\n\004POST\022&/mlflow/review-queues/it" +
+      "ems/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Set revi" +
+      "ew queue item statusB\036\n\024org.mlflow.api.p" +
+      "roto\220\001\001\342?\002\020\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -313685,26 +316420,38 @@ public final class Service {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayEndpointModelMapping_descriptor,
         new java.lang.String[] { "MappingId", "EndpointId", "ModelDefinitionId", "ModelDefinition", "Weight", "CreatedAt", "CreatedBy", "LinkageType", "FallbackOrder", });
-    internal_static_mlflow_GatewayEndpoint_descriptor =
+    internal_static_mlflow_GatewayRateLimit_descriptor =
       getDescriptor().getMessageTypes().get(117);
+    internal_static_mlflow_GatewayRateLimit_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_GatewayRateLimit_descriptor,
+        new java.lang.String[] { "Key", "RenewalPeriod", "Requests", });
+    internal_static_mlflow_GatewayRateLimitConfig_descriptor =
+      getDescriptor().getMessageTypes().get(118);
+    internal_static_mlflow_GatewayRateLimitConfig_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_mlflow_GatewayRateLimitConfig_descriptor,
+        new java.lang.String[] { "RateLimits", });
+    internal_static_mlflow_GatewayEndpoint_descriptor =
+      getDescriptor().getMessageTypes().get(119);
     internal_static_mlflow_GatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayEndpoint_descriptor,
-        new java.lang.String[] { "EndpointId", "Name", "CreatedAt", "LastUpdatedAt", "ModelMappings", "CreatedBy", "LastUpdatedBy", "Tags", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", });
+        new java.lang.String[] { "EndpointId", "Name", "CreatedAt", "LastUpdatedAt", "ModelMappings", "CreatedBy", "LastUpdatedBy", "Tags", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", "RateLimitConfig", });
     internal_static_mlflow_GatewayEndpointTag_descriptor =
-      getDescriptor().getMessageTypes().get(118);
+      getDescriptor().getMessageTypes().get(120);
     internal_static_mlflow_GatewayEndpointTag_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayEndpointTag_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_mlflow_GatewayEndpointBinding_descriptor =
-      getDescriptor().getMessageTypes().get(119);
+      getDescriptor().getMessageTypes().get(121);
     internal_static_mlflow_GatewayEndpointBinding_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayEndpointBinding_descriptor,
         new java.lang.String[] { "EndpointId", "ResourceType", "ResourceId", "CreatedAt", "LastUpdatedAt", "CreatedBy", "LastUpdatedBy", "DisplayName", });
     internal_static_mlflow_CreateGatewaySecret_descriptor =
-      getDescriptor().getMessageTypes().get(120);
+      getDescriptor().getMessageTypes().get(122);
     internal_static_mlflow_CreateGatewaySecret_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewaySecret_descriptor,
@@ -313728,7 +316475,7 @@ public final class Service {
         internal_static_mlflow_CreateGatewaySecret_Response_descriptor,
         new java.lang.String[] { "Secret", });
     internal_static_mlflow_GetGatewaySecretInfo_descriptor =
-      getDescriptor().getMessageTypes().get(121);
+      getDescriptor().getMessageTypes().get(123);
     internal_static_mlflow_GetGatewaySecretInfo_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetGatewaySecretInfo_descriptor,
@@ -313740,7 +316487,7 @@ public final class Service {
         internal_static_mlflow_GetGatewaySecretInfo_Response_descriptor,
         new java.lang.String[] { "Secret", });
     internal_static_mlflow_UpdateGatewaySecret_descriptor =
-      getDescriptor().getMessageTypes().get(122);
+      getDescriptor().getMessageTypes().get(124);
     internal_static_mlflow_UpdateGatewaySecret_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateGatewaySecret_descriptor,
@@ -313764,7 +316511,7 @@ public final class Service {
         internal_static_mlflow_UpdateGatewaySecret_Response_descriptor,
         new java.lang.String[] { "Secret", });
     internal_static_mlflow_DeleteGatewaySecret_descriptor =
-      getDescriptor().getMessageTypes().get(123);
+      getDescriptor().getMessageTypes().get(125);
     internal_static_mlflow_DeleteGatewaySecret_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewaySecret_descriptor,
@@ -313776,7 +316523,7 @@ public final class Service {
         internal_static_mlflow_DeleteGatewaySecret_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_ListGatewaySecretInfos_descriptor =
-      getDescriptor().getMessageTypes().get(124);
+      getDescriptor().getMessageTypes().get(126);
     internal_static_mlflow_ListGatewaySecretInfos_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewaySecretInfos_descriptor,
@@ -313788,7 +316535,7 @@ public final class Service {
         internal_static_mlflow_ListGatewaySecretInfos_Response_descriptor,
         new java.lang.String[] { "Secrets", });
     internal_static_mlflow_CreateGatewayModelDefinition_descriptor =
-      getDescriptor().getMessageTypes().get(125);
+      getDescriptor().getMessageTypes().get(127);
     internal_static_mlflow_CreateGatewayModelDefinition_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewayModelDefinition_descriptor,
@@ -313800,7 +316547,7 @@ public final class Service {
         internal_static_mlflow_CreateGatewayModelDefinition_Response_descriptor,
         new java.lang.String[] { "ModelDefinition", });
     internal_static_mlflow_GetGatewayModelDefinition_descriptor =
-      getDescriptor().getMessageTypes().get(126);
+      getDescriptor().getMessageTypes().get(128);
     internal_static_mlflow_GetGatewayModelDefinition_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetGatewayModelDefinition_descriptor,
@@ -313812,7 +316559,7 @@ public final class Service {
         internal_static_mlflow_GetGatewayModelDefinition_Response_descriptor,
         new java.lang.String[] { "ModelDefinition", });
     internal_static_mlflow_ListGatewayModelDefinitions_descriptor =
-      getDescriptor().getMessageTypes().get(127);
+      getDescriptor().getMessageTypes().get(129);
     internal_static_mlflow_ListGatewayModelDefinitions_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewayModelDefinitions_descriptor,
@@ -313824,7 +316571,7 @@ public final class Service {
         internal_static_mlflow_ListGatewayModelDefinitions_Response_descriptor,
         new java.lang.String[] { "ModelDefinitions", });
     internal_static_mlflow_UpdateGatewayModelDefinition_descriptor =
-      getDescriptor().getMessageTypes().get(128);
+      getDescriptor().getMessageTypes().get(130);
     internal_static_mlflow_UpdateGatewayModelDefinition_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateGatewayModelDefinition_descriptor,
@@ -313836,7 +316583,7 @@ public final class Service {
         internal_static_mlflow_UpdateGatewayModelDefinition_Response_descriptor,
         new java.lang.String[] { "ModelDefinition", });
     internal_static_mlflow_DeleteGatewayModelDefinition_descriptor =
-      getDescriptor().getMessageTypes().get(129);
+      getDescriptor().getMessageTypes().get(131);
     internal_static_mlflow_DeleteGatewayModelDefinition_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewayModelDefinition_descriptor,
@@ -313848,29 +316595,29 @@ public final class Service {
         internal_static_mlflow_DeleteGatewayModelDefinition_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_BudgetDuration_descriptor =
-      getDescriptor().getMessageTypes().get(130);
+      getDescriptor().getMessageTypes().get(132);
     internal_static_mlflow_BudgetDuration_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_BudgetDuration_descriptor,
         new java.lang.String[] { "Unit", "Value", });
     internal_static_mlflow_FallbackConfig_descriptor =
-      getDescriptor().getMessageTypes().get(131);
+      getDescriptor().getMessageTypes().get(133);
     internal_static_mlflow_FallbackConfig_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_FallbackConfig_descriptor,
         new java.lang.String[] { "Strategy", "MaxAttempts", });
     internal_static_mlflow_GatewayEndpointModelConfig_descriptor =
-      getDescriptor().getMessageTypes().get(132);
+      getDescriptor().getMessageTypes().get(134);
     internal_static_mlflow_GatewayEndpointModelConfig_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayEndpointModelConfig_descriptor,
         new java.lang.String[] { "ModelDefinitionId", "LinkageType", "Weight", "FallbackOrder", });
     internal_static_mlflow_CreateGatewayEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(133);
+      getDescriptor().getMessageTypes().get(135);
     internal_static_mlflow_CreateGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewayEndpoint_descriptor,
-        new java.lang.String[] { "Name", "ModelConfigs", "CreatedBy", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", });
+        new java.lang.String[] { "Name", "ModelConfigs", "CreatedBy", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", "RateLimitConfig", });
     internal_static_mlflow_CreateGatewayEndpoint_Response_descriptor =
       internal_static_mlflow_CreateGatewayEndpoint_descriptor.getNestedTypes().get(0);
     internal_static_mlflow_CreateGatewayEndpoint_Response_fieldAccessorTable = new
@@ -313878,7 +316625,7 @@ public final class Service {
         internal_static_mlflow_CreateGatewayEndpoint_Response_descriptor,
         new java.lang.String[] { "Endpoint", });
     internal_static_mlflow_GetGatewayEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(134);
+      getDescriptor().getMessageTypes().get(136);
     internal_static_mlflow_GetGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetGatewayEndpoint_descriptor,
@@ -313890,11 +316637,11 @@ public final class Service {
         internal_static_mlflow_GetGatewayEndpoint_Response_descriptor,
         new java.lang.String[] { "Endpoint", });
     internal_static_mlflow_UpdateGatewayEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(135);
+      getDescriptor().getMessageTypes().get(137);
     internal_static_mlflow_UpdateGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateGatewayEndpoint_descriptor,
-        new java.lang.String[] { "EndpointId", "Name", "UpdatedBy", "ModelConfigs", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", });
+        new java.lang.String[] { "EndpointId", "Name", "UpdatedBy", "ModelConfigs", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", "RateLimitConfig", });
     internal_static_mlflow_UpdateGatewayEndpoint_Response_descriptor =
       internal_static_mlflow_UpdateGatewayEndpoint_descriptor.getNestedTypes().get(0);
     internal_static_mlflow_UpdateGatewayEndpoint_Response_fieldAccessorTable = new
@@ -313902,7 +316649,7 @@ public final class Service {
         internal_static_mlflow_UpdateGatewayEndpoint_Response_descriptor,
         new java.lang.String[] { "Endpoint", });
     internal_static_mlflow_DeleteGatewayEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(136);
+      getDescriptor().getMessageTypes().get(138);
     internal_static_mlflow_DeleteGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewayEndpoint_descriptor,
@@ -313914,7 +316661,7 @@ public final class Service {
         internal_static_mlflow_DeleteGatewayEndpoint_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_ListGatewayEndpoints_descriptor =
-      getDescriptor().getMessageTypes().get(137);
+      getDescriptor().getMessageTypes().get(139);
     internal_static_mlflow_ListGatewayEndpoints_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewayEndpoints_descriptor,
@@ -313926,7 +316673,7 @@ public final class Service {
         internal_static_mlflow_ListGatewayEndpoints_Response_descriptor,
         new java.lang.String[] { "Endpoints", });
     internal_static_mlflow_AttachModelToGatewayEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(138);
+      getDescriptor().getMessageTypes().get(140);
     internal_static_mlflow_AttachModelToGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_AttachModelToGatewayEndpoint_descriptor,
@@ -313938,7 +316685,7 @@ public final class Service {
         internal_static_mlflow_AttachModelToGatewayEndpoint_Response_descriptor,
         new java.lang.String[] { "Mapping", });
     internal_static_mlflow_DetachModelFromGatewayEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(139);
+      getDescriptor().getMessageTypes().get(141);
     internal_static_mlflow_DetachModelFromGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DetachModelFromGatewayEndpoint_descriptor,
@@ -313950,7 +316697,7 @@ public final class Service {
         internal_static_mlflow_DetachModelFromGatewayEndpoint_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_CreateGatewayEndpointBinding_descriptor =
-      getDescriptor().getMessageTypes().get(140);
+      getDescriptor().getMessageTypes().get(142);
     internal_static_mlflow_CreateGatewayEndpointBinding_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewayEndpointBinding_descriptor,
@@ -313962,7 +316709,7 @@ public final class Service {
         internal_static_mlflow_CreateGatewayEndpointBinding_Response_descriptor,
         new java.lang.String[] { "Binding", });
     internal_static_mlflow_DeleteGatewayEndpointBinding_descriptor =
-      getDescriptor().getMessageTypes().get(141);
+      getDescriptor().getMessageTypes().get(143);
     internal_static_mlflow_DeleteGatewayEndpointBinding_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewayEndpointBinding_descriptor,
@@ -313974,7 +316721,7 @@ public final class Service {
         internal_static_mlflow_DeleteGatewayEndpointBinding_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_ListGatewayEndpointBindings_descriptor =
-      getDescriptor().getMessageTypes().get(142);
+      getDescriptor().getMessageTypes().get(144);
     internal_static_mlflow_ListGatewayEndpointBindings_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewayEndpointBindings_descriptor,
@@ -313986,7 +316733,7 @@ public final class Service {
         internal_static_mlflow_ListGatewayEndpointBindings_Response_descriptor,
         new java.lang.String[] { "Bindings", });
     internal_static_mlflow_SetGatewayEndpointTag_descriptor =
-      getDescriptor().getMessageTypes().get(143);
+      getDescriptor().getMessageTypes().get(145);
     internal_static_mlflow_SetGatewayEndpointTag_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_SetGatewayEndpointTag_descriptor,
@@ -313998,7 +316745,7 @@ public final class Service {
         internal_static_mlflow_SetGatewayEndpointTag_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_DeleteGatewayEndpointTag_descriptor =
-      getDescriptor().getMessageTypes().get(144);
+      getDescriptor().getMessageTypes().get(146);
     internal_static_mlflow_DeleteGatewayEndpointTag_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewayEndpointTag_descriptor,
@@ -314010,13 +316757,13 @@ public final class Service {
         internal_static_mlflow_DeleteGatewayEndpointTag_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_GatewayBudgetPolicy_descriptor =
-      getDescriptor().getMessageTypes().get(145);
+      getDescriptor().getMessageTypes().get(147);
     internal_static_mlflow_GatewayBudgetPolicy_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayBudgetPolicy_descriptor,
         new java.lang.String[] { "BudgetPolicyId", "BudgetUnit", "BudgetAmount", "Duration", "TargetScope", "BudgetAction", "CreatedBy", "CreatedAt", "LastUpdatedBy", "LastUpdatedAt", "TargetValue", });
     internal_static_mlflow_CreateGatewayBudgetPolicy_descriptor =
-      getDescriptor().getMessageTypes().get(146);
+      getDescriptor().getMessageTypes().get(148);
     internal_static_mlflow_CreateGatewayBudgetPolicy_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewayBudgetPolicy_descriptor,
@@ -314028,7 +316775,7 @@ public final class Service {
         internal_static_mlflow_CreateGatewayBudgetPolicy_Response_descriptor,
         new java.lang.String[] { "BudgetPolicy", });
     internal_static_mlflow_GetGatewayBudgetPolicy_descriptor =
-      getDescriptor().getMessageTypes().get(147);
+      getDescriptor().getMessageTypes().get(149);
     internal_static_mlflow_GetGatewayBudgetPolicy_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetGatewayBudgetPolicy_descriptor,
@@ -314040,7 +316787,7 @@ public final class Service {
         internal_static_mlflow_GetGatewayBudgetPolicy_Response_descriptor,
         new java.lang.String[] { "BudgetPolicy", });
     internal_static_mlflow_UpdateGatewayBudgetPolicy_descriptor =
-      getDescriptor().getMessageTypes().get(148);
+      getDescriptor().getMessageTypes().get(150);
     internal_static_mlflow_UpdateGatewayBudgetPolicy_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateGatewayBudgetPolicy_descriptor,
@@ -314052,7 +316799,7 @@ public final class Service {
         internal_static_mlflow_UpdateGatewayBudgetPolicy_Response_descriptor,
         new java.lang.String[] { "BudgetPolicy", });
     internal_static_mlflow_DeleteGatewayBudgetPolicy_descriptor =
-      getDescriptor().getMessageTypes().get(149);
+      getDescriptor().getMessageTypes().get(151);
     internal_static_mlflow_DeleteGatewayBudgetPolicy_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewayBudgetPolicy_descriptor,
@@ -314064,7 +316811,7 @@ public final class Service {
         internal_static_mlflow_DeleteGatewayBudgetPolicy_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_ListGatewayBudgetPolicies_descriptor =
-      getDescriptor().getMessageTypes().get(150);
+      getDescriptor().getMessageTypes().get(152);
     internal_static_mlflow_ListGatewayBudgetPolicies_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewayBudgetPolicies_descriptor,
@@ -314076,7 +316823,7 @@ public final class Service {
         internal_static_mlflow_ListGatewayBudgetPolicies_Response_descriptor,
         new java.lang.String[] { "BudgetPolicies", "NextPageToken", });
     internal_static_mlflow_ListGatewayBudgetWindows_descriptor =
-      getDescriptor().getMessageTypes().get(151);
+      getDescriptor().getMessageTypes().get(153);
     internal_static_mlflow_ListGatewayBudgetWindows_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewayBudgetWindows_descriptor,
@@ -314094,19 +316841,19 @@ public final class Service {
         internal_static_mlflow_ListGatewayBudgetWindows_Response_descriptor,
         new java.lang.String[] { "Windows", });
     internal_static_mlflow_GatewayGuardrail_descriptor =
-      getDescriptor().getMessageTypes().get(152);
+      getDescriptor().getMessageTypes().get(154);
     internal_static_mlflow_GatewayGuardrail_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayGuardrail_descriptor,
         new java.lang.String[] { "GuardrailId", "Name", "Scorer", "Stage", "Action", "ActionEndpointId", "CreatedBy", "CreatedAt", "LastUpdatedBy", "LastUpdatedAt", });
     internal_static_mlflow_GatewayGuardrailConfig_descriptor =
-      getDescriptor().getMessageTypes().get(153);
+      getDescriptor().getMessageTypes().get(155);
     internal_static_mlflow_GatewayGuardrailConfig_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayGuardrailConfig_descriptor,
         new java.lang.String[] { "EndpointId", "GuardrailId", "ExecutionOrder", "CreatedBy", "CreatedAt", "Guardrail", });
     internal_static_mlflow_CreateGatewayGuardrail_descriptor =
-      getDescriptor().getMessageTypes().get(154);
+      getDescriptor().getMessageTypes().get(156);
     internal_static_mlflow_CreateGatewayGuardrail_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewayGuardrail_descriptor,
@@ -314118,7 +316865,7 @@ public final class Service {
         internal_static_mlflow_CreateGatewayGuardrail_Response_descriptor,
         new java.lang.String[] { "Guardrail", });
     internal_static_mlflow_GetGatewayGuardrail_descriptor =
-      getDescriptor().getMessageTypes().get(155);
+      getDescriptor().getMessageTypes().get(157);
     internal_static_mlflow_GetGatewayGuardrail_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetGatewayGuardrail_descriptor,
@@ -314130,7 +316877,7 @@ public final class Service {
         internal_static_mlflow_GetGatewayGuardrail_Response_descriptor,
         new java.lang.String[] { "Guardrail", });
     internal_static_mlflow_DeleteGatewayGuardrail_descriptor =
-      getDescriptor().getMessageTypes().get(156);
+      getDescriptor().getMessageTypes().get(158);
     internal_static_mlflow_DeleteGatewayGuardrail_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteGatewayGuardrail_descriptor,
@@ -314142,7 +316889,7 @@ public final class Service {
         internal_static_mlflow_DeleteGatewayGuardrail_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_ListGatewayGuardrails_descriptor =
-      getDescriptor().getMessageTypes().get(157);
+      getDescriptor().getMessageTypes().get(159);
     internal_static_mlflow_ListGatewayGuardrails_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListGatewayGuardrails_descriptor,
@@ -314154,7 +316901,7 @@ public final class Service {
         internal_static_mlflow_ListGatewayGuardrails_Response_descriptor,
         new java.lang.String[] { "Guardrails", "NextPageToken", });
     internal_static_mlflow_AddGuardrailToEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(158);
+      getDescriptor().getMessageTypes().get(160);
     internal_static_mlflow_AddGuardrailToEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_AddGuardrailToEndpoint_descriptor,
@@ -314166,7 +316913,7 @@ public final class Service {
         internal_static_mlflow_AddGuardrailToEndpoint_Response_descriptor,
         new java.lang.String[] { "Config", });
     internal_static_mlflow_RemoveGuardrailFromEndpoint_descriptor =
-      getDescriptor().getMessageTypes().get(159);
+      getDescriptor().getMessageTypes().get(161);
     internal_static_mlflow_RemoveGuardrailFromEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_RemoveGuardrailFromEndpoint_descriptor,
@@ -314178,7 +316925,7 @@ public final class Service {
         internal_static_mlflow_RemoveGuardrailFromEndpoint_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_ListEndpointGuardrailConfigs_descriptor =
-      getDescriptor().getMessageTypes().get(160);
+      getDescriptor().getMessageTypes().get(162);
     internal_static_mlflow_ListEndpointGuardrailConfigs_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListEndpointGuardrailConfigs_descriptor,
@@ -314190,7 +316937,7 @@ public final class Service {
         internal_static_mlflow_ListEndpointGuardrailConfigs_Response_descriptor,
         new java.lang.String[] { "Configs", });
     internal_static_mlflow_UpdateEndpointGuardrailConfig_descriptor =
-      getDescriptor().getMessageTypes().get(161);
+      getDescriptor().getMessageTypes().get(163);
     internal_static_mlflow_UpdateEndpointGuardrailConfig_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateEndpointGuardrailConfig_descriptor,
@@ -314202,7 +316949,7 @@ public final class Service {
         internal_static_mlflow_UpdateEndpointGuardrailConfig_Response_descriptor,
         new java.lang.String[] { "Config", });
     internal_static_mlflow_GetSecretsConfig_descriptor =
-      getDescriptor().getMessageTypes().get(162);
+      getDescriptor().getMessageTypes().get(164);
     internal_static_mlflow_GetSecretsConfig_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetSecretsConfig_descriptor,
@@ -314214,7 +316961,7 @@ public final class Service {
         internal_static_mlflow_GetSecretsConfig_Response_descriptor,
         new java.lang.String[] { "SecretsAvailable", });
     internal_static_mlflow_CreatePromptOptimizationJob_descriptor =
-      getDescriptor().getMessageTypes().get(163);
+      getDescriptor().getMessageTypes().get(165);
     internal_static_mlflow_CreatePromptOptimizationJob_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreatePromptOptimizationJob_descriptor,
@@ -314226,7 +316973,7 @@ public final class Service {
         internal_static_mlflow_CreatePromptOptimizationJob_Response_descriptor,
         new java.lang.String[] { "Job", });
     internal_static_mlflow_GetPromptOptimizationJob_descriptor =
-      getDescriptor().getMessageTypes().get(164);
+      getDescriptor().getMessageTypes().get(166);
     internal_static_mlflow_GetPromptOptimizationJob_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetPromptOptimizationJob_descriptor,
@@ -314238,7 +316985,7 @@ public final class Service {
         internal_static_mlflow_GetPromptOptimizationJob_Response_descriptor,
         new java.lang.String[] { "Job", });
     internal_static_mlflow_SearchPromptOptimizationJobs_descriptor =
-      getDescriptor().getMessageTypes().get(165);
+      getDescriptor().getMessageTypes().get(167);
     internal_static_mlflow_SearchPromptOptimizationJobs_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_SearchPromptOptimizationJobs_descriptor,
@@ -314250,7 +316997,7 @@ public final class Service {
         internal_static_mlflow_SearchPromptOptimizationJobs_Response_descriptor,
         new java.lang.String[] { "Jobs", });
     internal_static_mlflow_CancelPromptOptimizationJob_descriptor =
-      getDescriptor().getMessageTypes().get(166);
+      getDescriptor().getMessageTypes().get(168);
     internal_static_mlflow_CancelPromptOptimizationJob_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CancelPromptOptimizationJob_descriptor,
@@ -314262,7 +317009,7 @@ public final class Service {
         internal_static_mlflow_CancelPromptOptimizationJob_Response_descriptor,
         new java.lang.String[] { "Job", });
     internal_static_mlflow_DeletePromptOptimizationJob_descriptor =
-      getDescriptor().getMessageTypes().get(167);
+      getDescriptor().getMessageTypes().get(169);
     internal_static_mlflow_DeletePromptOptimizationJob_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeletePromptOptimizationJob_descriptor,
@@ -314274,19 +317021,19 @@ public final class Service {
         internal_static_mlflow_DeletePromptOptimizationJob_Response_descriptor,
         new java.lang.String[] { });
     internal_static_mlflow_TraceArchivalConfig_descriptor =
-      getDescriptor().getMessageTypes().get(168);
+      getDescriptor().getMessageTypes().get(170);
     internal_static_mlflow_TraceArchivalConfig_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_TraceArchivalConfig_descriptor,
         new java.lang.String[] { "Location", "Retention", });
     internal_static_mlflow_Workspace_descriptor =
-      getDescriptor().getMessageTypes().get(169);
+      getDescriptor().getMessageTypes().get(171);
     internal_static_mlflow_Workspace_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_Workspace_descriptor,
         new java.lang.String[] { "Name", "Description", "DefaultArtifactRoot", "TraceArchivalConfig", });
     internal_static_mlflow_ListWorkspaces_descriptor =
-      getDescriptor().getMessageTypes().get(170);
+      getDescriptor().getMessageTypes().get(172);
     internal_static_mlflow_ListWorkspaces_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_ListWorkspaces_descriptor,
@@ -314298,7 +317045,7 @@ public final class Service {
         internal_static_mlflow_ListWorkspaces_Response_descriptor,
         new java.lang.String[] { "Workspaces", });
     internal_static_mlflow_CreateWorkspace_descriptor =
-      getDescriptor().getMessageTypes().get(171);
+      getDescriptor().getMessageTypes().get(173);
     internal_static_mlflow_CreateWorkspace_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateWorkspace_descriptor,
@@ -314310,7 +317057,7 @@ public final class Service {
         internal_static_mlflow_CreateWorkspace_Response_descriptor,
         new java.lang.String[] { "Workspace", });
     internal_static_mlflow_GetWorkspace_descriptor =
-      getDescriptor().getMessageTypes().get(172);
+      getDescriptor().getMessageTypes().get(174);
     internal_static_mlflow_GetWorkspace_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GetWorkspace_descriptor,
@@ -314322,7 +317069,7 @@ public final class Service {
         internal_static_mlflow_GetWorkspace_Response_descriptor,
         new java.lang.String[] { "Workspace", });
     internal_static_mlflow_UpdateWorkspace_descriptor =
-      getDescriptor().getMessageTypes().get(173);
+      getDescriptor().getMessageTypes().get(175);
     internal_static_mlflow_UpdateWorkspace_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateWorkspace_descriptor,
@@ -314334,7 +317081,7 @@ public final class Service {
         internal_static_mlflow_UpdateWorkspace_Response_descriptor,
         new java.lang.String[] { "Workspace", });
     internal_static_mlflow_DeleteWorkspace_descriptor =
-      getDescriptor().getMessageTypes().get(174);
+      getDescriptor().getMessageTypes().get(176);
     internal_static_mlflow_DeleteWorkspace_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_DeleteWorkspace_descriptor,

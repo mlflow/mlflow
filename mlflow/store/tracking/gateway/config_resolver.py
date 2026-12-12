@@ -144,6 +144,9 @@ def get_resource_endpoint_configs(
                     models=model_configs,
                     routing_strategy=endpoint_entity.routing_strategy,
                     fallback_config=endpoint_entity.fallback_config,
+                    rate_limits=endpoint_entity.rate_limit_config.rate_limits
+                    if endpoint_entity.rate_limit_config
+                    else [],
                 )
             )
 
@@ -289,6 +292,9 @@ def get_endpoint_config(
             models=model_configs,
             routing_strategy=endpoint_entity.routing_strategy,
             fallback_config=endpoint_entity.fallback_config,
+            rate_limits=endpoint_entity.rate_limit_config.rate_limits
+            if endpoint_entity.rate_limit_config
+            else [],
             **_tracing_settings(
                 name=sql_endpoint.name,
                 usage_tracking=sql_endpoint.usage_tracking,

@@ -18,6 +18,8 @@ from mlflow.entities import (
     Feedback,
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
+    GatewayRateLimit,
+    GatewayRateLimitConfig,
     GatewayResourceType,
     GuardrailAction,
     GuardrailStage,
@@ -28,6 +30,8 @@ from mlflow.entities import (
     LoggedModelTag,
     Metric,
     Param,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
     RunStatus,
     RunTag,
     TraceInfo,
@@ -2477,6 +2481,76 @@ def test_endpoint_exclude_content_is_workspace_scoped(gateway_workspace_store):
             endpoint_id=endpoint_a.endpoint_id, exclude_content=False
         )
         assert updated.exclude_content is False
+
+
+def test_endpoint_rate_limits_are_workspace_scoped(gateway_workspace_store):
+    limits_a = [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 100)]
+    limits_b = [GatewayRateLimit(RateLimitKey.USER_DEFAULT, RateLimitRenewalPeriod.HOUR, 50)]
+
+    with WorkspaceContext("team-rl-a"):
+        secret_a = gateway_workspace_store.create_gateway_secret(
+            secret_name="rl-secret-a", secret_value={"api_key": "val-a"}
+        )
+        def_a = gateway_workspace_store.create_gateway_model_definition(
+            name="rl-def-a",
+            secret_id=secret_a.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        endpoint_a = gateway_workspace_store.create_gateway_endpoint(
+            name="shared-rl-name",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=def_a.model_definition_id,
+                    weight=1.0,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                )
+            ],
+            rate_limits=limits_a,
+        )
+        assert endpoint_a.rate_limit_config == GatewayRateLimitConfig(rate_limits=limits_a)
+        assert get_endpoint_config("shared-rl-name", store=gateway_workspace_store).rate_limits == (
+            limits_a
+        )
+
+    with WorkspaceContext("team-rl-b"):
+        secret_b = gateway_workspace_store.create_gateway_secret(
+            secret_name="rl-secret-b", secret_value={"api_key": "val-b"}
+        )
+        def_b = gateway_workspace_store.create_gateway_model_definition(
+            name="rl-def-b",
+            secret_id=secret_b.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        endpoint_b = gateway_workspace_store.create_gateway_endpoint(
+            name="shared-rl-name",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=def_b.model_definition_id,
+                    weight=1.0,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                )
+            ],
+            rate_limits=limits_b,
+        )
+        assert endpoint_b.rate_limit_config == GatewayRateLimitConfig(rate_limits=limits_b)
+        assert get_endpoint_config("shared-rl-name", store=gateway_workspace_store).rate_limits == (
+            limits_b
+        )
+
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.update_gateway_endpoint(
+                endpoint_id=endpoint_a.endpoint_id,
+                rate_limits=[],
+            )
+
+    with WorkspaceContext("team-rl-a"):
+        fetched_a = gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+        assert fetched_a.rate_limit_config == GatewayRateLimitConfig(rate_limits=limits_a)
+        assert get_endpoint_config("shared-rl-name", store=gateway_workspace_store).rate_limits == (
+            limits_a
+        )
 
 
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):

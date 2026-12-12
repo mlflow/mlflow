@@ -5,6 +5,9 @@ from mlflow.entities.gateway_endpoint import (
     FallbackConfig,
     FallbackStrategy,
     GatewayModelLinkageType,
+    GatewayRateLimit,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
     RoutingStrategy,
 )
 
@@ -71,6 +74,7 @@ class GatewayEndpointConfig:
         usage_tracking: Whether usage tracking (tracing) is enabled for this endpoint.
         exclude_content: Whether request/response content is redacted from traces
             while usage metadata (token counts, latency, status) is kept.
+        rate_limits: Configured request rate limits for this endpoint.
     """
 
     endpoint_id: str
@@ -81,6 +85,7 @@ class GatewayEndpointConfig:
     experiment_id: str | None = None
     usage_tracking: bool = False
     exclude_content: bool = False
+    rate_limits: list[GatewayRateLimit] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -95,6 +100,14 @@ class GatewayEndpointConfig:
             if fc_data.get("strategy"):
                 fc_data["strategy"] = FallbackStrategy(fc_data["strategy"])
         fallback = FallbackConfig(**fc_data) if fc_data else None
+        rate_limits = [
+            GatewayRateLimit(
+                key=RateLimitKey(rl["key"]),
+                renewal_period=RateLimitRenewalPeriod(rl["renewal_period"]),
+                requests=rl["requests"],
+            )
+            for rl in data.pop("rate_limits", [])
+        ]
         if data.get("routing_strategy"):
             data["routing_strategy"] = RoutingStrategy(data["routing_strategy"])
-        return cls(**data, models=models, fallback_config=fallback)
+        return cls(**data, models=models, fallback_config=fallback, rate_limits=rate_limits)

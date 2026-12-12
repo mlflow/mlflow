@@ -49,6 +49,7 @@ from mlflow.entities import (
     GatewayEndpointModelConfig,
     GatewayEndpointTag,
     GatewayModelLinkageType,
+    GatewayRateLimitConfig,
     GatewayResourceType,
     InputTag,
     IssueSeverity,
@@ -73,6 +74,7 @@ from mlflow.entities.gateway_budget_policy import (
     BudgetTargetScope,
     BudgetUnit,
 )
+from mlflow.entities.gateway_endpoint import validate_rate_limits
 from mlflow.entities.logged_model import LoggedModel
 from mlflow.entities.logged_model_input import LoggedModelInput
 from mlflow.entities.logged_model_output import LoggedModelOutput
@@ -7457,6 +7459,14 @@ def _assert_linkage_type_specified(model_config, index: int | None = None) -> No
     )
 
 
+def _parse_rate_limit_config(request_message):
+    if not request_message.HasField("rate_limit_config"):
+        return None
+    rate_limits = GatewayRateLimitConfig.from_proto(request_message.rate_limit_config).rate_limits
+    validate_rate_limits(rate_limits)
+    return rate_limits
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7497,6 +7507,8 @@ def _create_gateway_endpoint():
         request_message.usage_tracking if request_message.HasField("usage_tracking") else True
     )
 
+    rate_limits = _parse_rate_limit_config(request_message)
+
     endpoint = _get_tracking_store().create_gateway_endpoint(
         name=request_message.name or None,
         model_configs=model_configs,
@@ -7510,6 +7522,7 @@ def _create_gateway_endpoint():
         # Passed only when enabled (False is the default), so stores that predate the
         # parameter, e.g. plugin stores, keep working for requests that don't use it.
         **({"exclude_content": True} if request_message.exclude_content else {}),
+        **({"rate_limits": rate_limits} if rate_limits else {}),
     )
     response_message = CreateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
@@ -7580,6 +7593,8 @@ def _update_gateway_endpoint():
         request_message.usage_tracking if request_message.HasField("usage_tracking") else None
     )
 
+    rate_limits = _parse_rate_limit_config(request_message)
+
     endpoint = _get_tracking_store().update_gateway_endpoint(
         endpoint_id=request_message.endpoint_id,
         name=request_message.name or None,
@@ -7597,6 +7612,7 @@ def _update_gateway_endpoint():
             if request_message.HasField("exclude_content")
             else {}
         ),
+        **({"rate_limits": rate_limits} if rate_limits is not None else {}),
     )
     response_message = UpdateGatewayEndpoint.Response()
     response_message.endpoint.CopyFrom(endpoint.to_proto())
