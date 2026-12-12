@@ -86,7 +86,7 @@ export const RunViewLoggedModelsTable = ({
         css={{
           padding: theme.spacing.sm,
           border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
           display: 'flex',
           flexDirection: 'column',
           flex: 1,
@@ -136,7 +136,7 @@ const getTableTheme = (theme: Theme) => ({
     '--ag-background-color': 'transparent',
     '--ag-odd-row-background-color': 'transparent',
     '--ag-row-hover-color': theme.colors.actionDefaultBackgroundHover,
-    '--ag-selected-row-background-color': theme.colors.actionDefaultBackgroundPress,
+    '--ag-selected-row-background-color': theme.colors.actionTertiaryBackgroundHover,
     '--ag-header-foreground-color': theme.colors.textPrimary,
     '--ag-header-background-color': theme.colors.backgroundPrimary,
     '--ag-modal-overlay-background-color': theme.colors.overlayOverlay,
