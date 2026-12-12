@@ -100,4 +100,65 @@ describe('useCreateEndpointForm', () => {
     act(() => result.current.form.setValue('name', 'corrected'));
     expect(result.current.complete).toBe(true);
   });
+
+  test('validates rate limits and includes rate_limit_config on submit when configured', async () => {
+    const createModelDef = jest.fn().mockResolvedValue({
+      model_definition: { model_definition_id: 'md-1' },
+    } as never);
+    const createEndpoint = jest.fn().mockResolvedValue({
+      endpoint: { endpoint_id: 'ep-1', name: 'my-ep' },
+    } as never);
+    jest.mocked(useCreateModelDefinitionMutation).mockReturnValue({
+      mutateAsync: createModelDef,
+      error: null,
+      isLoading: false,
+      reset: jest.fn(),
+    } as any);
+    jest.mocked(useCreateEndpointMutation).mockReturnValue({
+      mutateAsync: createEndpoint,
+      error: null,
+      isLoading: false,
+      reset: jest.fn(),
+    } as any);
+
+    const { result } = renderHook(() => {
+      const state = useCreateEndpointForm({ defaultProvider: 'openai', defaultModel: 'gpt-4o' });
+      return { ...state, complete: useCreateEndpointFormComplete(state.form.control) };
+    });
+
+    act(() => {
+      result.current.form.setValue('name', 'my-ep');
+      result.current.form.setValue('secretMode', 'existing');
+      result.current.form.setValue('existingSecretId', 'sec-1');
+      result.current.form.setValue('rateLimits', [
+        { key: 'SERVICE', requests: '60', renewal_period: 'MINUTE' },
+        { key: 'SERVICE', requests: '120', renewal_period: 'MINUTE' },
+      ]);
+    });
+    expect(result.current.complete).toBe(false);
+
+    act(() => {
+      result.current.form.setValue('rateLimits', [
+        { key: 'SERVICE', requests: '60', renewal_period: 'MINUTE' },
+        { key: 'USER_DEFAULT', requests: '0', renewal_period: 'HOUR' },
+      ]);
+    });
+    expect(result.current.complete).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSubmit(result.current.form.getValues());
+    });
+
+    expect(createEndpoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'my-ep',
+        rate_limit_config: {
+          rate_limits: [
+            { key: 'SERVICE', requests: 60, renewal_period: 'MINUTE' },
+            { key: 'USER_DEFAULT', requests: 0, renewal_period: 'HOUR' },
+          ],
+        },
+      }),
+    );
+  });
 });

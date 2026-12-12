@@ -69,13 +69,19 @@ export function useTryIt({ tryItRequestUrl, options }: UseTryItParams) {
         const rawText = isNetworkError ? (await err.response?.text()) || '' : undefined;
         const responseBody = rawText !== undefined ? formatResponseText(rawText) : undefined;
 
-        // Show HTTP status when the server returns a JSON detail (e.g. budget limit exceeded)
+        // Show HTTP status and structured detail message when returned by the gateway (e.g. 429 rate limit or budget)
         if (rawText && isNetworkError && err.status) {
           try {
             const parsed = JSON.parse(rawText);
+            const statusText = err.response?.statusText || `Error ${err.status}`;
             if (typeof parsed.detail === 'string') {
-              const statusText = err.response?.statusText || `Error ${err.status}`;
               message = `${err.status} ${statusText}`;
+            } else if (
+              parsed.detail &&
+              typeof parsed.detail === 'object' &&
+              typeof parsed.detail.message === 'string'
+            ) {
+              message = `${err.status} ${statusText}: ${parsed.detail.message}`;
             }
           } catch {
             // ignore parse failures, keep original message

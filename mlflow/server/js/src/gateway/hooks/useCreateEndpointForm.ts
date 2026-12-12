@@ -9,6 +9,11 @@ import { useProviderConfigQuery } from './useProviderConfigQuery';
 import { useSecretsQuery } from './useSecretsQuery';
 import type { Endpoint, CodingAgentType } from '../types';
 import type { SecretMode } from '../components/model-configuration/types';
+import {
+  type RateLimitFormRow,
+  toGatewayRateLimitConfig,
+  validateRateLimitRows,
+} from '../components/edit-endpoint/RateLimitsConfigurator';
 import { isValidEndpointName } from '../utils/gatewayUtils';
 import { hasNonAsciiApiKey } from '../utils/secretUtils';
 import { telemetryClient } from '../../telemetry/TelemetryClient';
@@ -47,6 +52,7 @@ export interface CreateEndpointFormData {
   };
   usageTracking: boolean;
   experimentId: string;
+  rateLimits: RateLimitFormRow[];
 }
 
 export interface UseCreateEndpointFormOptions {
@@ -101,6 +107,7 @@ export function useCreateEndpointForm({
       },
       usageTracking: true,
       experimentId: '',
+      rateLimits: [],
     },
   });
 
@@ -193,6 +200,7 @@ export function useCreateEndpointForm({
           },
         ],
         usage_tracking: values.usageTracking,
+        ...(values.rateLimits.length > 0 ? { rate_limit_config: toGatewayRateLimitConfig(values.rateLimits) } : {}),
       });
 
       if (codingAgent) {
@@ -295,19 +303,28 @@ export function useCreateEndpointForm({
 // Pass the same codingAgent used by useCreateEndpointForm.
 export function useCreateEndpointFormComplete(control: Control<CreateEndpointFormData>, codingAgent?: CodingAgentType) {
   const name = useWatch({ control, name: 'name', disabled: !codingAgent });
-  const [provider, modelName, secretMode, existingSecretId, newSecretName, newSecretAuthMode, newSecretFields] =
-    useWatch({
-      control,
-      name: [
-        'provider',
-        'modelName',
-        'secretMode',
-        'existingSecretId',
-        'newSecret.name',
-        'newSecret.authMode',
-        'newSecret.secretFields',
-      ],
-    });
+  const [
+    provider,
+    modelName,
+    secretMode,
+    existingSecretId,
+    newSecretName,
+    newSecretAuthMode,
+    newSecretFields,
+    rateLimits,
+  ] = useWatch({
+    control,
+    name: [
+      'provider',
+      'modelName',
+      'secretMode',
+      'existingSecretId',
+      'newSecret.name',
+      'newSecret.authMode',
+      'newSecret.secretFields',
+      'rateLimits',
+    ],
+  });
   const { data: providerConfig } = useProviderConfigQuery({ provider: provider || '' });
   const selectedAuthMode = useMemo(
     () => providerConfig?.auth_modes?.find((m) => m.mode === newSecretAuthMode),
@@ -321,8 +338,10 @@ export function useCreateEndpointFormComplete(control: Control<CreateEndpointFor
     secretMode === 'existing'
       ? Boolean(existingSecretId)
       : Boolean(newSecretName) && Boolean(newSecretAuthMode) && hasValidSecretFieldValues;
+  const areRateLimitsValid = validateRateLimitRows(rateLimits ?? []).isValid;
   // Coding agent endpoints pre-fill all required fields; only the name must be non-empty.
-  const isFormComplete = codingAgent ? Boolean(name) : Boolean(provider) && Boolean(modelName) && isSecretConfigured;
+  const isFormComplete =
+    areRateLimitsValid && (codingAgent ? Boolean(name) : Boolean(provider) && Boolean(modelName) && isSecretConfigured);
 
   return isFormComplete;
 }

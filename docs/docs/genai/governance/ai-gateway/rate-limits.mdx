@@ -49,6 +49,17 @@ Rate limits run on every provider-facing AI Gateway route (invocations, chat com
 
 Non-provider discovery routes such as `GET /gateway/mlflow/v1/models` are not rate limited.
 
+## Configuring Rate Limits in the UI
+
+You can configure request rate limits directly from the MLflow UI:
+
+1. Open **AI Gateway > Endpoints** and either click **Create endpoint** or select an existing endpoint.
+2. In the **Rate Limits** section, click **Add rate limit** and choose a scope (**All callers** for `SERVICE`, or **Per caller** for `USER_DEFAULT`), a non-negative request count, and a renewal period (**Per minute** or **Per hour**).
+3. Add up to four rules (one per scope and renewal period pair), then click **Create** or **Save changes**.
+4. To remove all rate limits from an endpoint, remove every row in the **Rate Limits** section and click **Save changes**.
+
+Configured limits also appear in the endpoint's **Gateway Endpoint Details** sidebar, and duplicating an endpoint preserves its rate limit configuration.
+
 ## Configuring Rate Limits via the REST API
 
 Rate limits are stored as `rate_limit_config.rate_limits` on gateway endpoints and follow the same authentication and endpoint `UPDATE` permissions as other endpoint configuration changes.

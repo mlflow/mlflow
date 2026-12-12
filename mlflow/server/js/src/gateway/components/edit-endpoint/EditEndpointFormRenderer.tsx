@@ -24,6 +24,7 @@ import { LongFormSummary } from '../../../common/components/long-form/LongFormSu
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import { TrafficSplitConfigurator } from './TrafficSplitConfigurator';
 import { FallbackModelsConfigurator } from './FallbackModelsConfigurator';
+import { RateLimitsConfigurator } from './RateLimitsConfigurator';
 import { CodingAgentStarterCard, StarterCodeCard } from './StarterCodeCard';
 import { CODING_AGENT_TAG_KEY, VALID_CODING_AGENTS } from '../../hooks/useCreateEndpointForm';
 import type { CodingAgentType } from '../../types';
@@ -457,6 +458,37 @@ export const EditEndpointFormRenderer = ({
                         </div>
                       )}
 
+                      {/* Rate Limits card */}
+                      <div
+                        css={{
+                          padding: theme.spacing.md,
+                          border: `1px solid ${theme.colors.border}`,
+                          borderRadius: theme.borders.borderRadiusMd,
+                          backgroundColor: theme.colors.backgroundSecondary,
+                        }}
+                      >
+                        <Typography.Title level={3} css={{ margin: 0 }}>
+                          <FormattedMessage
+                            defaultMessage="Rate Limits"
+                            description="Gateway > Endpoint details > Section title for rate limits configuration card"
+                          />
+                        </Typography.Title>
+                        <div css={{ marginTop: theme.spacing.md }}>
+                          <Controller
+                            control={form.control}
+                            name="rateLimits"
+                            render={({ field }) => (
+                              <RateLimitsConfigurator
+                                value={field.value ?? []}
+                                onChange={field.onChange}
+                                componentId="mlflow.gateway.edit-endpoint.rate-limits"
+                                disabled={isSubmitting}
+                              />
+                            )}
+                          />
+                        </div>
+                      </div>
+
                       {endpoint &&
                         (codingAgent ? (
                           <CodingAgentStarterCard endpointName={endpoint.name} codingAgent={codingAgent} />
@@ -567,6 +599,54 @@ export const EditEndpointFormRenderer = ({
                       ))}
                     </div>
                   )}
+
+                  <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+                    <Typography.Text bold color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+                      <FormattedMessage
+                        defaultMessage="Rate limits"
+                        description="Label for configured rate limits in endpoint details sidebar"
+                      />
+                    </Typography.Text>
+                    {endpoint.rate_limit_config?.rate_limits?.length ? (
+                      endpoint.rate_limit_config.rate_limits.map((limit) => (
+                        <Typography.Text
+                          key={`${limit.key}-${limit.renewal_period}`}
+                          css={{ fontSize: theme.typography.fontSizeSm }}
+                        >
+                          {intl.formatMessage(
+                            {
+                              defaultMessage: '{requests} / {period} ({scope})',
+                              description: 'Sidebar summary row for an endpoint rate limit',
+                            },
+                            {
+                              requests: limit.requests,
+                              period:
+                                limit.renewal_period === 'MINUTE'
+                                  ? intl.formatMessage({ defaultMessage: 'min', description: 'Short label for minute' })
+                                  : intl.formatMessage({ defaultMessage: 'hr', description: 'Short label for hour' }),
+                              scope:
+                                limit.key === 'SERVICE'
+                                  ? intl.formatMessage({
+                                      defaultMessage: 'All callers',
+                                      description: 'Sidebar label for SERVICE rate limit scope',
+                                    })
+                                  : intl.formatMessage({
+                                      defaultMessage: 'Per caller',
+                                      description: 'Sidebar label for USER_DEFAULT rate limit scope',
+                                    }),
+                            },
+                          )}
+                        </Typography.Text>
+                      ))
+                    ) : (
+                      <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+                        <FormattedMessage
+                          defaultMessage="Unlimited"
+                          description="Label shown in endpoint details sidebar when no rate limits are configured"
+                        />
+                      </Typography.Text>
+                    )}
+                  </div>
 
                   <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
                     <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
