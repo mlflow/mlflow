@@ -6,6 +6,7 @@ import pytest
 import mlflow
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.discovery.clustering import recluster_singletons
 from mlflow.genai.discovery.constants import (
@@ -31,6 +32,7 @@ from mlflow.genai.discovery.utils import get_session_id, verify_scorer
 from mlflow.genai.evaluation.context import NoneContext, _set_context
 from mlflow.genai.evaluation.entities import EvaluationResult
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
 from mlflow.utils.mlflow_tags import MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_ISSUE_DETECTION
 
 from tests.genai.discovery.conftest import _TestScorer
@@ -543,6 +545,32 @@ def test_annotate_traces_log_issue_failure_handled_gracefully():
         )
 
     # No error raised — failure handled gracefully
+
+
+def test_annotate_traces_permission_denial_fails_the_run():
+    issue = _make_issue(name="Error [db]", severity="low")
+
+    with (
+        patch(
+            "mlflow.genai.discovery.pipeline._call_llm",
+            return_value=_make_litellm_response("Annotation."),
+        ),
+        patch(
+            "mlflow.genai.discovery.pipeline.mlflow.log_issue",
+            side_effect=MlflowException("No write access", error_code=PERMISSION_DENIED),
+        ) as mock_log_issue,
+        patch("mlflow.genai.discovery.pipeline.MLFLOW_GENAI_EVAL_MAX_WORKERS.get", return_value=1),
+        pytest.raises(MlflowException, match="No write access"),
+    ):
+        _annotate_issue_traces(
+            [issue],
+            {issue.issue_id: ["t1", "t2", "t3"]},
+            {"t1": "rationale", "t2": "rationale", "t3": "rationale"},
+            {},
+            "openai:/gpt-5-mini",
+        )
+
+    assert mock_log_issue.call_count == 1
 
 
 def test_annotate_traces_multiple_issues_annotated_independently():
