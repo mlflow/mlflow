@@ -1464,7 +1464,10 @@ def _load_model(
             base_model_path=base_model_path,
         )
     elif FlavorKey.MODEL_REVISION not in flavor_config:
-        _check_transformers_config_remote_code_allowed(path)
+        # `model_binary` comes from the saved model and can point outside the artifact.
+        _check_transformers_config_remote_code_allowed(
+            path, pathlib.Path(path).joinpath(flavor_config.get(FlavorKey.MODEL_BINARY, "pipeline"))
+        )
         model_and_components = load_model_and_components_from_local(
             path=pathlib.Path(path),
             flavor_conf=flavor_config,

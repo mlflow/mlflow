@@ -1,16 +1,17 @@
 import contextlib
+import importlib.util
 import json
 import logging
 import os
 import shutil
 import sys
 import warnings
-from collections.abc import Container
+from collections.abc import Container, Iterator
 from pathlib import Path
 from typing import Any
 
 import yaml
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from mlflow.environment_variables import (
     MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
@@ -437,7 +438,18 @@ def _transformers_config_can_enable_remote_code() -> bool:
     # the repository that configuration names. The `trust_remote_code` argument passed to
     # `from_pretrained` does not override it, so a model with a built-in class can still run code.
     version = get_installed_version("transformers")
-    return version is not None and Version("4.54.0") <= version < Version("5.5.0")
+    if version is None:
+        # transformers can be importable without distribution metadata, such as from a source
+        # tree. Use the module's version then, and assume an affected version if it is unknown.
+        if importlib.util.find_spec("transformers") is None:
+            return False
+        import transformers
+
+        try:
+            version = Version(transformers.__version__)
+        except (AttributeError, TypeError, InvalidVersion):
+            return True
+    return Version("4.54.0") <= version < Version("5.5.0")
 
 
 def _registered_transformers_model_types() -> Container[str]:
@@ -467,6 +479,21 @@ def _remote_code_reason(content: Any, registered_model_types: Container[str]) ->
     return None
 
 
+def _iter_json_files(root: str | os.PathLike[str]) -> Iterator[Path]:
+    # transformers follows symlinked directories, which `Path.rglob` does not descend into, so
+    # walk them as well and skip directories already visited to avoid symlink cycles.
+    visited = set()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        real_dirpath = os.path.realpath(dirpath)
+        if real_dirpath in visited:
+            dirnames.clear()
+            continue
+        visited.add(real_dirpath)
+        for filename in filenames:
+            if filename.endswith(".json"):
+                yield Path(dirpath, filename)
+
+
 def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLike[str]) -> None:
     """
     Refuses a model whose configuration files can enable remote code, on the transformers
@@ -476,7 +503,7 @@ def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLi
         return
     registered_model_types = _registered_transformers_model_types()
     for model_path in model_paths:
-        for json_path in Path(model_path).rglob("*.json"):
+        for json_path in _iter_json_files(model_path):
             try:
                 content = json.loads(json_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):

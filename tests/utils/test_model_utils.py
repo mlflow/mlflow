@@ -1,7 +1,9 @@
 import importlib.metadata
+import importlib.util
 import json
 import os
 import sys
+import types
 from unittest import mock
 
 import pytest
@@ -287,7 +289,27 @@ def test_transformers_config_can_enable_remote_code_without_transformers(monkeyp
         raise importlib.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
     assert mlflow_model_utils._transformers_config_can_enable_remote_code() is False
+
+
+@pytest.mark.parametrize(
+    ("module_version", "expected"),
+    [("4.57.6", True), ("5.5.0", False), ("not-a-version", True), (None, True)],
+)
+def test_transformers_config_can_enable_remote_code_without_distribution_metadata(
+    monkeypatch, module_version, expected
+):
+    def version(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    transformers = types.ModuleType("transformers")
+    if module_version is not None:
+        transformers.__version__ = module_version
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is expected
 
 
 @pytest.mark.parametrize(
@@ -337,6 +359,24 @@ def test_check_transformers_config_remote_code_allows_config(tmp_path, monkeypat
     (tmp_path / "config.json").write_text(json.dumps(config))
     (tmp_path / "broken.json").write_text("{not json")
     mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
+
+
+def test_check_transformers_config_remote_code_scans_symlinked_directories(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
+    )
+    monkeypatch.setattr(mlflow_model_utils, "_registered_transformers_model_types", lambda: {})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    (artifact / "model").symlink_to(outside, target_is_directory=True)
+    # A symlink cycle must not make the scan loop forever.
+    (outside / "loop").symlink_to(artifact, target_is_directory=True)
+    with pytest.raises(MlflowException, match="sets 'trust_remote_code'"):
+        mlflow_model_utils._check_transformers_config_remote_code_allowed(artifact)
 
 
 @pytest.mark.parametrize(

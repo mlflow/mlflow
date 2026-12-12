@@ -749,15 +749,17 @@ def test_load_pipeline_saved_base_model_when_model_code_execution_disallowed(
 
     with (
         patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
-        patch("mlflow.diffusers._detect_device", return_value="cpu"),
+        patch("mlflow.diffusers._detect_device", return_value="cpu") as mock_device,
     ):
         if refused:
             with pytest.raises(MlflowException, match=refused):
                 model.load_pipeline()
             mock_fp.assert_not_called()
+            mock_device.assert_not_called()
         else:
             model.load_pipeline()
-            mock_fp.assert_called_once()
+            mock_fp.assert_called_once_with(BASE_MODEL_ID, torch_dtype="auto")
+            mock_device.assert_called_once_with(None)
 
 
 def test_load_pipeline_base_model_override_when_model_code_execution_disallowed(monkeypatch):
@@ -771,10 +773,11 @@ def test_load_pipeline_base_model_override_when_model_code_execution_disallowed(
 
     with (
         patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
-        patch("mlflow.diffusers._detect_device", return_value="cpu"),
+        patch("mlflow.diffusers._detect_device", return_value="cpu") as mock_device,
     ):
         model.load_pipeline(base_model="other-org/other-model")
-        mock_fp.assert_called_once()
+        mock_fp.assert_called_once_with("other-org/other-model", torch_dtype="auto")
+        mock_device.assert_called_once_with(None)
 
 
 def test_load_pipeline_empty_base_model_override_when_model_code_execution_disallowed(

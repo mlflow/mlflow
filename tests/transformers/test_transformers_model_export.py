@@ -4014,6 +4014,27 @@ def test_load_model_refuses_hub_local_base_model_path_when_model_code_execution_
     load_from_local_base.assert_not_called()
 
 
+def test_load_model_scans_model_binary_outside_artifact_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        "mlflow.utils.model_utils._transformers_config_can_enable_remote_code", lambda: True
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    flavor_config = {FlavorKey.TASK: "text-generation", FlavorKey.MODEL_BINARY: str(outside)}
+    with (
+        mock.patch("mlflow.transformers.load_model_and_components_from_local") as load_from_local,
+        pytest.raises(MlflowException, match="sets 'trust_remote_code'"),
+    ):
+        mlflow.transformers._load_model(str(artifact), flavor_config, "pipeline")
+    load_from_local.assert_not_called()
+
+
 def test_load_component_refuses_custom_component_when_model_code_execution_is_disallowed(
     monkeypatch,
 ):
