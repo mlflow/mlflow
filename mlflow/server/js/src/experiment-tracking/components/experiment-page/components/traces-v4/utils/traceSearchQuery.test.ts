@@ -323,4 +323,44 @@ describe('text-only progressive completions', () => {
     const parsed = parseTraceSearchQuery(`${namespace}.score != 'pass'`, enabledFields, enabledSearchFields);
     expect(compileFilterModel([parsed.clause!])).toEqual([`${namespace}.\`score\` != 'pass'`]);
   });
+
+  test('parses and compiles API pattern, null, and field-alias syntax', () => {
+    const patternOps = [FilterOp.EQUALS, FilterOp.LIKE, FilterOp.ILIKE, FilterOp.RLIKE];
+    const apiFields: FilterFieldDef[] = [
+      ...fieldsWithSpanAttributes,
+      {
+        id: 'metadata',
+        label: 'Metadata',
+        operators: [...patternOps, FilterOp.IS_NULL, FilterOp.IS_NOT_NULL],
+        valueInput: 'text',
+        requiresKey: true,
+      },
+      { id: 'span_type', label: 'Span type', operators: patternOps, valueInput: 'text' },
+      { id: 'input', label: 'Input', operators: [FilterOp.CONTAINS, FilterOp.LIKE], valueInput: 'text' },
+    ];
+    const apiSearchFields = buildTraceSearchFields(apiFields, traces);
+
+    for (const [query, compiled] of [
+      ["metadata.`mlflow.trace.user` LIKE '%3'", "request_metadata.mlflow.trace.user LIKE '%3'"],
+      ["metadata.`mlflow.trace.user` ilike '%203%'", "request_metadata.mlflow.trace.user ILIKE '%203%'"],
+      ["span.type RLIKE '^LLM'", "span.type RLIKE '^LLM'"],
+      ["attributes.status = 'ERROR'", "attributes.status = 'ERROR'"],
+      ["trace.text LIKE '%story'", "span.content LIKE '%story'"],
+      ['metadata.`mlflow.trace.user` IS NULL', 'request_metadata.mlflow.trace.user IS NULL'],
+      ['metadata.`mlflow.trace.user` is not null', 'request_metadata.mlflow.trace.user IS NOT NULL'],
+    ]) {
+      const parsed = parseTraceSearchQuery(query, apiFields, apiSearchFields);
+      expect(parsed.status).toBe('complete');
+      expect(compileFilterModel([parsed.clause!])).toEqual([compiled]);
+    }
+
+    expect(parseTraceSearchQuery('what is the weather', apiFields, apiSearchFields)).toMatchObject({
+      structured: false,
+      recognized: false,
+    });
+    expect(parseTraceSearchQuery("metadata.user IS NULL 'extra'", apiFields, apiSearchFields)).toMatchObject({
+      status: 'invalid',
+      stage: 'value',
+    });
+  });
 });

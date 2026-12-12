@@ -1,3 +1,4 @@
+import { escapeRegExp } from 'lodash';
 import {
   getAssessmentValue,
   isExpectationAssessment,
@@ -51,6 +52,25 @@ const latestAssessment = (trace: ModelTraceInfoV3, clause: FilterClause): Assess
       Assessment | undefined
     >((latest, assessment) => (latest && (latest.create_time ?? '') >= (assessment.create_time ?? '') ? latest : assessment), undefined);
 
+export const matchesSqlLike = (value: string, pattern: string, caseInsensitive: boolean): boolean => {
+  let regexSource = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\' && i + 1 < pattern.length) {
+      regexSource += escapeRegExp(pattern[i + 1]);
+      i += 1;
+    } else if (ch === '%') {
+      regexSource += '.*';
+    } else if (ch === '_') {
+      regexSource += '.';
+    } else {
+      regexSource += escapeRegExp(ch);
+    }
+  }
+  regexSource += '$';
+  return new RegExp(regexSource, caseInsensitive ? 'si' : 's').test(value);
+};
+
 /** Whether a run-scoped trace matches one feedback or expectation clause, on its latest such assessment. */
 export const matchesEvalRunAssessmentFilter = (trace: ModelTraceInfoV3, clause: FilterClause): boolean => {
   const assessment = latestAssessment(trace, clause);
@@ -60,6 +80,22 @@ export const matchesEvalRunAssessmentFilter = (trace: ModelTraceInfoV3, clause: 
       return valueMatches(value, clause.value);
     case FilterOp.NOT_EQUALS:
       return value !== null && value !== undefined && !valueMatches(value, clause.value);
+    case FilterOp.LIKE:
+      return value !== null && value !== undefined && matchesSqlLike(String(value), clause.value, false);
+    case FilterOp.ILIKE:
+      return value !== null && value !== undefined && matchesSqlLike(String(value), clause.value, true);
+    case FilterOp.RLIKE: {
+      if (value === null || value === undefined) return false;
+      try {
+        return new RegExp(clause.value, 'u').test(String(value));
+      } catch {
+        return false;
+      }
+    }
+    case FilterOp.IS_NULL:
+      return value === null || value === undefined;
+    case FilterOp.IS_NOT_NULL:
+      return value !== null && value !== undefined;
     default:
       return true;
   }
