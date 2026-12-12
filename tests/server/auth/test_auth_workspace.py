@@ -318,6 +318,8 @@ class _TrackingStore:
         return SimpleNamespace(info=SimpleNamespace(experiment_id=self._run_experiments[run_id]))
 
     def get_trace_info(self, request_id: str):
+        if request_id not in self._trace_experiments:
+            raise MlflowException(f"Trace {request_id!r} not found", RESOURCE_DOES_NOT_EXIST)
         return SimpleNamespace(experiment_id=self._trace_experiments[request_id])
 
     def get_logged_model(self, model_id: str):
@@ -9508,6 +9510,47 @@ def test_start_trace_v3_inline_assessments_still_inherit_from_the_experiment(
     _grant(store, username, "team-a", [("experiment", "*", EDIT.name)])
 
     assert _run_start_trace_v3(_AN_ASSESSMENT) is True
+
+
+def _run_start_trace_v3_with_id(trace_id):
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/traces",
+        method="POST",
+        json={
+            "trace": {
+                "trace_info": {"trace_id": trace_id, "trace_location": _snake_location("exp-1")}
+            }
+        },
+    ):
+        return auth_module.validate_can_start_trace_v3()
+
+
+def test_start_trace_v3_into_an_existing_trace_requires_update_on_the_trace_tier(
+    workspace_permission_setup,
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(
+        store,
+        username,
+        "team-a",
+        [("experiment", "*", EDIT.name), (auth_module.RESOURCE_TYPE_TRACE, "*", READ.name)],
+    )
+
+    assert _run_start_trace_v3_with_id("trace-1") is False
+    assert _run_start_trace_v3_with_id("trace-new") is True
+
+
+def test_start_trace_v3_into_an_existing_trace_inherits_from_the_experiment(
+    workspace_permission_setup,
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "*", EDIT.name)])
+
+    assert _run_start_trace_v3_with_id("trace-1") is True
 
 
 _PROMPT_TAGS = [{"key": "mlflow.prompt.is_prompt", "value": "true"}]

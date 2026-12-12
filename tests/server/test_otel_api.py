@@ -8,7 +8,7 @@ from unittest import mock
 from unittest.mock import patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
@@ -16,7 +16,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from prometheus_client import REGISTRY
 
 from mlflow.entities import Workspace
-from mlflow.entities.span import create_mlflow_span
+from mlflow.entities.span import Span, create_mlflow_span
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_OTLP_MAX_SPANS_PER_REQUEST,
@@ -28,7 +28,12 @@ from mlflow.server.fastapi_app import (
     add_registry_exception_handlers,
     create_fastapi_app,
 )
-from mlflow.server.otel_api import is_missing_experiment_id_header_error, otel_router
+from mlflow.server.otel_api import (
+    get_otlp_request_trace_ids,
+    is_missing_experiment_id_header_error,
+    otel_router,
+    parse_otlp_export_request,
+)
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import TraceTagKey
@@ -427,6 +432,79 @@ def test_otlp_accepts_request_at_span_limit(monkeypatch):
     mock_warning.assert_not_called()
     mock_store.log_spans_async.assert_awaited_once()
     assert len(mock_store.log_spans_async.call_args.args[1]) == 3
+
+
+def _build_otlp_trace_id_request():
+    request = ExportTraceServiceRequest()
+    for i, trace_id in enumerate([b"\x01" * 16, b"\x02" * 16, b"\x01" * 16, b""]):
+        span = request.resource_spans.add().scope_spans.add().spans.add()
+        span.trace_id = trace_id
+        span.span_id = (i + 1).to_bytes(8, "big")
+        span.name = f"span-{i}"
+    return request
+
+
+def _to_otlp_json(request):
+    spans = [
+        {"traceId": span.trace_id.hex(), "spanId": span.span_id.hex(), "name": span.name}
+        for resource_span in request.resource_spans
+        for scope_span in resource_span.scope_spans
+        for span in scope_span.spans
+    ]
+    return json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}).encode()
+
+
+@pytest.mark.parametrize("media_type", ["application/x-protobuf", "application/json"])
+@pytest.mark.parametrize("content_encoding", [None, "gzip"])
+def test_get_otlp_request_trace_ids(media_type, content_encoding):
+    request = _build_otlp_trace_id_request()
+    body = (
+        _to_otlp_json(request) if media_type == "application/json" else request.SerializeToString()
+    )
+    if content_encoding:
+        body = gzip.compress(body)
+
+    trace_ids = get_otlp_request_trace_ids(
+        parse_otlp_export_request(body, media_type, content_encoding)
+    )
+
+    expected = {
+        Span.from_otel_proto(span).trace_id
+        for resource_span in request.resource_spans
+        for scope_span in resource_span.scope_spans
+        for span in scope_span.spans
+        if span.trace_id
+    }
+    assert trace_ids == expected == {"tr-" + "01" * 16, "tr-" + "02" * 16}
+
+
+@pytest.mark.parametrize(
+    ("body", "media_type", "content_encoding", "detail"),
+    [
+        (b"not a protobuf", "application/x-protobuf", None, "Invalid OpenTelemetry format"),
+        (b"{not json", "application/json", None, "Invalid OpenTelemetry format"),
+        (b"not gzip", "application/x-protobuf", "gzip", "Failed to decompress"),
+        (
+            ExportTraceServiceRequest().SerializeToString(),
+            "application/x-protobuf",
+            None,
+            "no spans found",
+        ),
+    ],
+)
+def test_parse_otlp_export_request_rejects_invalid_body(body, media_type, content_encoding, detail):
+    with pytest.raises(HTTPException, match=detail) as exc_info:
+        parse_otlp_export_request(body, media_type, content_encoding)
+    assert exc_info.value.status_code == 400
+
+
+def test_parse_otlp_export_request_enforces_span_limit(monkeypatch):
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name, "2")
+    body = _build_otlp_trace_id_request().SerializeToString()
+
+    with pytest.raises(HTTPException, match=MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name) as exc_info:
+        parse_otlp_export_request(body, "application/x-protobuf", None)
+    assert exc_info.value.status_code == 413
 
 
 def test_otlp_conversion_error(monkeypatch):
