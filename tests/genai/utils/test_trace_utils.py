@@ -24,6 +24,7 @@ from mlflow.genai.scorers.base import scorer
 from mlflow.genai.utils.trace_utils import (
     _does_store_support_trace_linking,
     _extract_tool_name_from_span,
+    _get_assessment_values,
     _parse_chunk,
     _should_keep_trace,
     _try_extract_available_tools_with_llm,
@@ -1978,3 +1979,33 @@ def test_evaluate_with_trace_column_preserves_traces():
     remaining_traces = get_traces()
     remaining_trace_ids = {t.info.trace_id for t in remaining_traces}
     assert original_trace_id in remaining_trace_ids
+
+
+@pytest.mark.parametrize(
+    ("assessments", "expected"),
+    [
+        (
+            [
+                {"assessment_name": "a", "feedback": {"value": False}},
+                {"assessment_name": "a", "expectation": {"value": True}},
+            ],
+            {"a/value": False},
+        ),
+        (
+            [
+                {"assessment_name": "a", "expectation": {"value": True}},
+                {"assessment_name": "a", "feedback": {"value": False}},
+            ],
+            {"a/value": False},
+        ),
+        (
+            [
+                {"assessment_name": "a", "expectation": {"value": "first"}},
+                {"assessment_name": "a", "expectation": {"value": "last"}},
+            ],
+            {"a/value": "last"},
+        ),
+    ],
+)
+def test_get_assessment_values_same_name_precedence(assessments, expected):
+    assert _get_assessment_values(assessments, run_id="run") == expected
