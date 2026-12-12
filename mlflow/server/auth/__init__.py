@@ -7097,11 +7097,14 @@ def rename_registered_model_permission(resp: Response):
 def set_can_manage_scorer_permission(resp: Response):
     response_message = RegisterScorer.Response()
     parse_dict(resp.json, response_message)
+    # Only the request that created the scorer makes the caller its owner. Experiment editors
+    # may add versions to scorers they cannot read, and a later version must neither grant
+    # them MANAGE nor overwrite a narrower grant an administrator gave them.
+    if response_message.version != 1:
+        return
     experiment_id = response_message.experiment_id
     name = response_message.name
     username = authenticate_request().username
-    # ``grant_user_permission`` is upsert, so re-registration is a no-op
-    # rather than an error — no try/except needed.
     pattern = store._scorer_pattern(experiment_id, name)
     store.grant_user_permission(username, "scorer", pattern, MANAGE.name)
 
@@ -7110,9 +7113,15 @@ def delete_scorer_permissions_cascade(resp: Response):
     data = _get_delete_request_args()
     experiment_id = data.get("experiment_id")
     name = data.get("name")
-    if experiment_id and name:
-        pattern = store._scorer_pattern(experiment_id, name)
-        store.delete_grants_for_resource("scorer", pattern)
+    if not (experiment_id and name):
+        return
+    # Deleting a version, even the last one, leaves the scorer row in place, so its grants
+    # (including the owner's MANAGE, which a later version would not restore) must survive.
+    # ``validate_can_delete_scorer`` only requires the parent's delete when no version is named.
+    if _get_request_message(DeleteScorer()).HasField("version"):
+        return
+    pattern = store._scorer_pattern(experiment_id, name)
+    store.delete_grants_for_resource("scorer", pattern)
 
 
 def set_can_manage_gateway_secret_permission(resp: Response):
