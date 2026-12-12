@@ -21,8 +21,6 @@ const QUERY = `
           number
           url
           createdAt
-          author { login __typename }
-          authorAssociation
           timelineItems(
             last: 10
             itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, REOPENED_EVENT]
@@ -78,18 +76,6 @@ const isStale = (lastActivityDate) => {
   return (Date.now() - lastActivityDate) / MS_PER_DAY > STALE_DAYS;
 };
 
-const shouldProcessPR = (pr) => {
-  // Skip PRs not authored by members or bots
-  const memberAssociations = ["MEMBER", "OWNER", "COLLABORATOR"];
-  const isMember = memberAssociations.includes(pr.authorAssociation);
-  const isBotAuthor = pr.author?.__typename === "Bot";
-  if (!isMember && !isBotAuthor) {
-    return false;
-  }
-
-  return true;
-};
-
 module.exports = async ({ context, github }) => {
   const { owner, repo } = context.repo;
   let closeCount = 0;
@@ -111,10 +97,6 @@ module.exports = async ({ context, github }) => {
         if (closeCount >= MAX_CLOSES) {
           console.log(`Reached close limit (${MAX_CLOSES}). Stopping.`);
           return;
-        }
-
-        if (!shouldProcessPR(pr)) {
-          continue;
         }
 
         const lastActivity = getLastHumanActivity(pr);
