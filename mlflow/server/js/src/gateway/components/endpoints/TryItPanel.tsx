@@ -97,7 +97,7 @@ export const TryItPanel = ({
               disabled={isLoading}
               rows={TEXTAREA_ROWS}
               css={{
-                fontFamily: 'monospace',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                 fontSize: theme.typography.fontSizeSm,
                 minHeight: TEXTAREA_MIN_HEIGHT_PX,
               }}
@@ -135,7 +135,7 @@ export const TryItPanel = ({
                   sendError ? undefined : isLoading ? undefined : 'Click "Send request" to see the response here.'
                 }
                 css={{
-                  fontFamily: 'monospace',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                   fontSize: theme.typography.fontSizeSm,
                   backgroundColor: theme.colors.backgroundSecondary,
                   minHeight: TEXTAREA_MIN_HEIGHT_PX,

@@ -40,11 +40,11 @@ const getStyles = (theme: Theme) => ({
   cardStyle: {
     padding: theme.spacing.md,
     border: `1px solid ${theme.colors.borderDecorative}`,
-    borderRadius: theme.general.borderRadiusBase,
+    borderRadius: theme.borders.borderRadiusMd,
     backgroundColor: theme.colors.backgroundSecondary,
   } as const,
   monoStyle: {
-    fontFamily: 'monospace',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
     wordBreak: 'break-all',
   } as const,
 });

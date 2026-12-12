@@ -64,7 +64,9 @@ export const ProviderFilterButton = ({
           componentId={`${componentId}.filter-button`}
           endIcon={<ChevronDownIcon />}
           css={{
-            border: hasActiveFilters ? `1px solid ${theme.colors.actionDefaultBorderFocus} !important` : '',
+            border: hasActiveFilters
+              ? `1px solid ${theme.isDarkMode ? '#4299e0' : theme.colors.actionDefaultBorderFocus} !important`
+              : '',
             backgroundColor: hasActiveFilters ? `${theme.colors.actionDefaultBackgroundHover} !important` : '',
           }}
         >
@@ -82,8 +84,8 @@ export const ProviderFilterButton = ({
                 css={{
                   fontSize: 12,
                   cursor: 'pointer',
-                  color: theme.colors.grey400,
-                  '&:hover': { color: theme.colors.grey600 },
+                  color: theme.isDarkMode ? '#92a4b3' : '#6f6f6f',
+                  '&:hover': { color: theme.colors.textPrimary },
                 }}
                 onClick={handleClearFilters}
               />

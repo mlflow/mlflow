@@ -16,7 +16,6 @@ export const TrafficSplitConfigurator = ({
   componentId = 'mlflow.gateway.traffic-split',
 }: TrafficSplitConfiguratorProps) => {
   const { theme } = useDesignSystemTheme();
-
   const handleAddModel = useCallback(() => {
     onChange([
       ...value,
@@ -84,7 +83,7 @@ export const TrafficSplitConfigurator = ({
           <Button componentId={`${componentId}.add`} onClick={handleAddModel} css={{ alignSelf: 'flex-start' }}>
             <FormattedMessage defaultMessage="Add model" description="Button to add model for traffic split" />
           </Button>
-          <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+          <Typography.Text color="secondary">
             <FormattedMessage
               defaultMessage="Use multiple models for load balancing by splitting traffic with weights"
               description="Gateway > Endpoint details > Description for adding more primary models"

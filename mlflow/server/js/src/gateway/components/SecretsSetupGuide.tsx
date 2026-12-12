@@ -99,7 +99,7 @@ export const GatewaySetupGuide = () => {
           borderRadius: theme.borders.borderRadiusLg,
           padding: theme.spacing.lg,
           backgroundColor: theme.colors.backgroundPrimary,
-          boxShadow: theme.shadows.xs,
+          boxShadow: theme.shadows.sm,
         }}
       >
         <section css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>

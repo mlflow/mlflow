@@ -141,7 +141,9 @@ export const FallbackModelItem = ({
             size="small"
           />
           {!isExpanded && hasModelInfo && (
-            <Typography.Text css={{ fontFamily: 'monospace', color: theme.colors.textSecondary }}>
+            <Typography.Text
+              css={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: theme.colors.textSecondary }}
+            >
               {formatProviderName(model.provider)} / {model.modelName}
             </Typography.Text>
           )}
