@@ -1293,6 +1293,51 @@ def test_workspace_permission_max_merges_legacy_and_role(workspace_permission_se
         assert auth_module.validate_can_create_experiment()
 
 
+@pytest.mark.parametrize(
+    ("permission", "allowed"),
+    [(MANAGE.name, True), (USE.name, True), (NO_PERMISSIONS.name, False)],
+)
+def test_demo_generate_requires_create_in_request_workspace(
+    workspace_permission_setup, permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, permission)
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+def test_demo_generate_denied_in_workspace_without_grant(workspace_permission_setup):
+    with workspace_context.WorkspaceContext("team-b"):
+        assert not auth_module.validate_can_generate_demo()
+
+
+def test_demo_generate_allowed_when_workspaces_disabled(workspace_permission_setup, monkeypatch):
+    _set_workspace_permission(
+        workspace_permission_setup["store"],
+        workspace_permission_setup["username"],
+        NO_PERMISSIONS.name,
+    )
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+
+    assert auth_module.validate_can_generate_demo()
+
+
+@pytest.mark.parametrize(
+    "resource_type", [auth_module.RESOURCE_TYPE_EXPERIMENT, auth_module.RESOURCE_TYPE_PROMPT]
+)
+def test_demo_generate_honors_create_veto(workspace_permission_setup, monkeypatch, resource_type):
+    monkeypatch.setattr(
+        auth_module,
+        "_workspace_create_not_denied",
+        lambda created_type: created_type != resource_type,
+    )
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert not auth_module.validate_can_generate_demo()
+
+
 def test_use_workspace_permission_allows_create_but_blocks_reads_and_writes_on_others(
     workspace_permission_setup,
 ):

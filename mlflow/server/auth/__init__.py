@@ -2957,6 +2957,16 @@ def validate_can_create_experiment() -> bool:
     return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
 
 
+def validate_can_generate_demo() -> bool:
+    # Demo generation creates an experiment and prompts in the request workspace with server
+    # privileges, so it takes the same create checks as creating either one directly.
+    return (
+        _user_can_create_in_workspace()
+        and _workspace_create_not_denied(RESOURCE_TYPE_EXPERIMENT)
+        and _workspace_create_not_denied(RESOURCE_TYPE_PROMPT)
+    )
+
+
 def validate_can_create_registered_model() -> bool:
     """The created type's veto, on whichever family the request is creating.
 
@@ -3189,7 +3199,7 @@ def sender_is_admin():
 
 
 def _allow_authenticated():
-    # For routes open to any logged-in user (no tenant-scoped data): discovery, demo.
+    # For routes open to any logged-in user (no tenant-scoped data), such as discovery.
     return True
 
 
@@ -5748,8 +5758,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
     (INVOKE_GENAI_EVALUATE, "POST"): validate_can_invoke_genai_evaluate,
-    # Demo: generate is open to any authenticated user; delete is admin-only.
-    (DEMO_GENERATE, "POST"): _allow_authenticated,
+    # Demo: generate needs create rights in the request workspace; delete is admin-only.
+    (DEMO_GENERATE, "POST"): validate_can_generate_demo,
     (DEMO_DELETE, "POST"): sender_is_admin,
     # Discovery + config back the gateway UI for any signed-in user: static capability
     # lists and provider/secret setup shapes, with no tenant-scoped secret material.

@@ -3,7 +3,8 @@ import pytest
 from mlflow.demo.base import DEMO_PROMPT_PREFIX, DemoFeature, DemoResult
 from mlflow.demo.data import DEMO_PROMPTS
 from mlflow.demo.generators.prompts import PromptsDemoGenerator
-from mlflow.genai.prompts import load_prompt, search_prompts
+from mlflow.genai.prompts import load_prompt, register_prompt, search_prompts
+from mlflow.tracking.client import MlflowClient
 
 
 @pytest.fixture
@@ -90,6 +91,30 @@ def test_delete_demo_removes_prompts():
     generator.delete_demo()
 
     assert generator._data_exists() is False
+
+
+def test_delete_demo_keeps_other_prompts_with_demo_prefix():
+    other_name = f"{DEMO_PROMPT_PREFIX}.team-notes"
+    register_prompt(name=other_name, template="Hello {{name}}")
+    generator = PromptsDemoGenerator()
+    assert generator._data_exists() is False
+
+    generator.generate()
+    generator.delete_demo()
+
+    assert generator._data_exists() is False
+    assert load_prompt(other_name, version=1).template == "Hello {{name}}"
+
+
+def test_stale_version_cleanup_keeps_other_prompts_with_demo_prefix(prompts_generator):
+    other_name = f"{DEMO_PROMPT_PREFIX}.team-notes"
+    register_prompt(name=other_name, template="Hello {{name}}")
+    prompts_generator.generate()
+
+    assert prompts_generator.is_generated() is False
+
+    assert load_prompt(other_name, version=1).template == "Hello {{name}}"
+    assert all(MlflowClient().get_prompt(p.name) is None for p in DEMO_PROMPTS)
 
 
 def test_prompts_have_demo_tag():
