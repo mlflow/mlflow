@@ -12,8 +12,9 @@ updates:
       - "/"
       - "/.github/actions/*"
     schedule:
-      interval: cron
-      cronjob: "0 9 1,15 * *"
+      interval: weekly
+      day: monday
+      time: "09:00"
       timezone: Asia/Tokyo
     labels:
       - dependencies
