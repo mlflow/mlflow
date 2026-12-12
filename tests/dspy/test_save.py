@@ -3,11 +3,13 @@ from unittest import mock
 
 import dspy
 import dspy.teleprompt
+import pandas as pd
 import pytest
 from dspy.utils.dummies import DummyLM, dummy_rm
 from packaging.version import Version
 
 import mlflow
+from mlflow.dspy.wrapper import DspyModelWrapper
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelSignature
 from mlflow.types.schema import ColSpec, Schema
@@ -363,6 +365,102 @@ def test_log_model_multi_inputs(dummy_model):
     assert "answer" in json_response["predictions"]
 
 
+class KwargsCoT(dspy.Module):
+    def __init__(self):
+        super().__init__()
+        self.prog = dspy.ChainOfThought("question -> answer")
+
+    def forward(self, topic=None, **kwargs):
+        return self.prog(question=topic or kwargs["question"])
+
+
+@pytest.mark.parametrize(
+    ("dspy_model", "inputs", "expected_keys"),
+    [
+        (dspy.ChainOfThought("question -> answer"), {"question": "What is 2 + 2?"}, {"question"}),
+        (
+            dspy.Predict("question, hint -> answer"),
+            {"question": "q", "hint": "h"},
+            {"question", "hint"},
+        ),
+        (KwargsCoT(), {"topic": "What is 2 + 2?"}, {"question"}),
+        (KwargsCoT(), {"question": "What is 2 + 2?"}, {"question"}),
+    ],
+)
+def test_predict_ignores_keys_that_are_not_program_inputs(
+    dummy_model, dspy_model, inputs, expected_keys
+):
+    dspy.settings.configure(lm=dummy_model)
+    model_info = mlflow.dspy.log_model(dspy_model, name="model")
+    assert model_info.signature is None
+    loaded_model = mlflow.pyfunc.load_model(model_info.model_uri)
+
+    request = pd.DataFrame([
+        {
+            **inputs,
+            "config": {"api_base": "http://example.com/v1"},
+            "signature": "question -> other",
+            "demos": [],
+            "_trace": False,
+            "unknown": "value",
+        }
+    ])
+    with mock.patch.object(
+        dspy.Predict, "forward", autospec=True, side_effect=dspy.Predict.forward
+    ) as mock_forward:
+        result = loaded_model.predict(request)
+
+    assert "answer" in result
+    assert "other" not in result
+    mock_forward.assert_called_once()
+    assert mock_forward.call_args.kwargs.keys() == expected_keys
+
+
+def test_predict_passes_all_keys_to_forward_with_named_parameters(dummy_model):
+    class NamedParamsModule(dspy.Module):
+        def __init__(self):
+            super().__init__()
+            self.prog = dspy.ChainOfThought("question -> answer")
+
+        def forward(self, question, config):
+            assert config == {"temperature": 0}
+            return self.prog(question=question)
+
+    dspy.settings.configure(lm=dummy_model)
+    model_info = mlflow.dspy.log_model(NamedParamsModule(), name="model")
+    loaded_model = mlflow.pyfunc.load_model(model_info.model_uri)
+
+    result = loaded_model.predict({"question": "What is 2 + 2?", "config": {"temperature": 0}})
+    assert "answer" in result
+
+
+def test_serving_ignores_keys_that_are_not_program_inputs(dummy_model):
+    dspy.settings.configure(lm=dummy_model)
+    with mlflow.start_run():
+        model_info = mlflow.dspy.log_model(dspy.ChainOfThought("question -> answer"), name="model")
+    dspy.settings.configure(lm=None)
+
+    response = pyfunc_serve_and_score_model(
+        model_uri=model_info.model_uri,
+        data=json.dumps({
+            "dataframe_records": [
+                {
+                    "question": "What is 2 + 2?",
+                    "config": {"api_base": "http://example.com/v1"},
+                    "signature": "question -> other",
+                }
+            ]
+        }),
+        content_type="application/json",
+        extra_args=["--env-manager", "local"],
+    )
+
+    expect_status_code(response, 200)
+    predictions = json.loads(response.content)["predictions"]
+    assert "answer" in predictions
+    assert "other" not in predictions
+
+
 def test_save_chat_model_with_string_output(dummy_model):
     class CoT(dspy.Module):
         def __init__(self):
@@ -562,6 +660,19 @@ def test_predict_stream_success(dummy_model):
         "chunk": "reason",
         **extra_kwargs,
     }
+
+
+@skip_if_2_6_23_or_older
+def test_predict_stream_ignores_keys_that_are_not_program_inputs(dummy_model):
+    # Call the wrapper directly so that no input schema drops the extra key first.
+    model = DspyModelWrapper(dspy.ChainOfThought("question -> answer"), {"lm": dummy_model})
+    model.output_schema = Schema([ColSpec("string", "answer")])
+
+    stream_model = mock.Mock(return_value=iter([]))
+    with mock.patch("dspy.streamify", return_value=stream_model):
+        list(model.predict_stream({"question": "What is 2 + 2?", "config": {"n": 2}}))
+
+    stream_model.assert_called_once_with(question="What is 2 + 2?")
 
 
 def test_predict_output(dummy_model):
