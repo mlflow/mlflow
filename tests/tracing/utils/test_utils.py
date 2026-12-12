@@ -1,6 +1,8 @@
 import json
 import logging
+import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from unittest.mock import Mock, patch
 
@@ -1304,6 +1306,33 @@ def test_litellm_provider_list_printed_when_debug_logging(capsys):
     captured = capsys.readouterr()
     assert "Provider List" in captured.out
     assert litellm.suppress_debug_info is True
+
+
+def test_litellm_debug_info_stays_suppressed_during_concurrent_cost_calculation(monkeypatch):
+    monkeypatch.setattr(litellm, "suppress_debug_info", False)
+    suppressed = []
+
+    def cost_per_token(**kwargs):
+        time.sleep(0.001)
+        suppressed.append(litellm.suppress_debug_info)
+        return (0.1, 0.2)
+
+    def calculate_costs():
+        for _ in range(20):
+            calculate_cost_by_model_and_token_usage(
+                model_name="unknown-model",
+                usage={TokenUsageKey.INPUT_TOKENS: 10, TokenUsageKey.OUTPUT_TOKENS: 5},
+            )
+
+    with mock.patch("litellm.cost_per_token", side_effect=cost_per_token) as mock_cost:
+        with ThreadPoolExecutor(max_workers=6, thread_name_prefix="test-cost") as executor:
+            futures = [executor.submit(calculate_costs) for _ in range(6)]
+        for future in futures:
+            future.result()
+
+    assert mock_cost.call_count == 120
+    assert all(suppressed)
+    assert litellm.suppress_debug_info is False
 
 
 def test_dump_span_attribute_value_handles_circular_reference():

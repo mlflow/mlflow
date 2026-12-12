@@ -5,11 +5,13 @@ import inspect
 import json
 import logging
 import sys
+import threading
 import uuid
 from collections import defaultdict
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, fields, is_dataclass, replace
 from functools import lru_cache
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Generator
 
 import pydantic
@@ -407,6 +409,31 @@ def _warn_model_catalog_error(uri: str) -> None:
     )
 
 
+_LITELLM_DEBUG_INFO_LOCK = threading.Lock()
+
+
+@contextmanager
+def _suppress_litellm_debug_info(litellm: ModuleType | None) -> Generator[None, None, None]:
+    """
+    Suppress litellm debug messages unless MLflow's logger is set to DEBUG level.
+
+    ``litellm.suppress_debug_info`` is a module-level flag and costs are calculated on several
+    trace logging threads at once. Without the lock, one thread restores the flag while another
+    is still calling litellm, which prints the message and can leave the flag changed.
+    """
+    if litellm is None:
+        yield
+        return
+
+    with _LITELLM_DEBUG_INFO_LOCK:
+        original_suppress = litellm.suppress_debug_info
+        litellm.suppress_debug_info = not _logger.isEnabledFor(logging.DEBUG)
+        try:
+            yield
+        finally:
+            litellm.suppress_debug_info = original_suppress
+
+
 def calculate_cost_by_model_and_token_usage(
     model_name: str | None,
     usage: dict[str, int] | None,
@@ -490,15 +517,7 @@ def calculate_cost_by_model_and_token_usage(
                 break
 
     priced_by_litellm = litellm is not None and result is None
-    if litellm is not None:
-        original_suppress = getattr(litellm, "suppress_debug_info")
-
-    try:
-        if litellm is not None:
-            # Suppress litellm debug messages (e.g. "Provider List: ...") unless
-            # MLflow's logger is set to DEBUG level.
-            litellm.suppress_debug_info = not _logger.isEnabledFor(logging.DEBUG)
-
+    with _suppress_litellm_debug_info(litellm):
         # When provider is known, try it first — this is a fast single-provider lookup
         # and avoids the slower all-provider scan.
         if result is None and model_provider:
@@ -525,9 +544,6 @@ def calculate_cost_by_model_and_token_usage(
                 )
             except Exception:
                 pass
-    finally:
-        if litellm is not None:
-            litellm.suppress_debug_info = original_suppress
 
     # Keep LiteLLM's tier/modality-aware base price on every version, including versions
     # without vertex_location. Apply the catalog uplift ourselves, exactly once.
