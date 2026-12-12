@@ -1067,13 +1067,17 @@ jobs:
               max_results: 100,
               sql_warehouse_id: $warehouse
             }')
-          # Spans can take a few minutes to be ingested after the agent exits.
+          # Give span ingestion up to a minute, including time spent on search requests.
+          deadline=$((SECONDS + 60))
           ids='[]'
-          for _ in $(seq 1 20); do
-            ids=$(curl -sS --fail-with-body --max-time 30 --oauth2-bearer "$TOKEN" \
+          while (( (remaining = deadline - SECONDS) > 0 )); do
+            ids=$(curl -sS --fail-with-body --max-time "$((remaining < 30 ? remaining : 30))" \
+              --oauth2-bearer "$TOKEN" \
               -H "Content-Type: application/json" --data-binary "$search" \
               "$DATABRICKS_HOST/api/4.0/mlflow/traces/search" | jq -c '[.trace_infos[]?.trace_id]') || ids='[]'
-            [ "$ids" != '[]' ] && break
+            if [[ "$ids" != '[]' ]] || (( SECONDS + 15 >= deadline )); then
+              break
+            fi
             sleep 15
           done
           if [ "$ids" = '[]' ]; then
