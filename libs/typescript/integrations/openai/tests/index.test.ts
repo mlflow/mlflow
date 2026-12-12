@@ -576,4 +576,92 @@ describe('tracedOpenAI', () => {
       expect(spanTokenUsage[mlflow.TokenUsageKey.TOTAL_TOKENS]).toBe(response.usage.total_tokens);
     });
   });
+
+  describe('cached token usage', () => {
+    it('records cached tokens for chat.completions', async () => {
+      class Completions {
+        create(_input: unknown) {
+          return Promise.resolve({
+            choices: [],
+            usage: {
+              prompt_tokens: 100,
+              completion_tokens: 5,
+              total_tokens: 105,
+              prompt_tokens_details: { cached_tokens: 64 },
+            },
+          });
+        }
+      }
+
+      await tracedOpenAI({ completions: new Completions() }).completions.create({ messages: [] });
+
+      const trace = await getLastActiveTrace();
+      expect(trace.data.spans[0].attributes[mlflow.SpanAttributeKey.TOKEN_USAGE]).toEqual({
+        input_tokens: 100,
+        output_tokens: 5,
+        total_tokens: 105,
+        cache_read_input_tokens: 64,
+      });
+    });
+
+    it('records cached tokens for streamed chat.completions', async () => {
+      class Completions {
+        create(_input: unknown) {
+          return Promise.resolve({
+            async *[Symbol.asyncIterator]() {
+              yield await Promise.resolve({
+                choices: [],
+                usage: {
+                  prompt_tokens: 100,
+                  completion_tokens: 5,
+                  total_tokens: 105,
+                  prompt_tokens_details: { cached_tokens: 64 },
+                },
+              });
+            },
+          });
+        }
+      }
+
+      const client = tracedOpenAI({ completions: new Completions() });
+      const stream = await client.completions.create({ messages: [], stream: true });
+      for await (const _chunk of stream) {
+        // drain the stream so the span ends
+      }
+
+      const trace = await getLastActiveTrace();
+      expect(trace.data.spans[0].attributes[mlflow.SpanAttributeKey.TOKEN_USAGE]).toEqual({
+        input_tokens: 100,
+        output_tokens: 5,
+        total_tokens: 105,
+        cache_read_input_tokens: 64,
+      });
+    });
+
+    it('records cached tokens for responses.create()', async () => {
+      class Responses {
+        create(_input: unknown) {
+          return Promise.resolve({
+            output: [],
+            usage: {
+              input_tokens: 100,
+              input_tokens_details: { cached_tokens: 64 },
+              output_tokens: 5,
+              total_tokens: 105,
+            },
+          });
+        }
+      }
+
+      await tracedOpenAI({ responses: new Responses() }).responses.create({ input: 'Hi' });
+
+      const trace = await getLastActiveTrace();
+      expect(trace.data.spans[0].attributes[mlflow.SpanAttributeKey.TOKEN_USAGE]).toEqual({
+        input_tokens: 100,
+        output_tokens: 5,
+        total_tokens: 105,
+        cache_read_input_tokens: 64,
+      });
+    });
+  });
 });
