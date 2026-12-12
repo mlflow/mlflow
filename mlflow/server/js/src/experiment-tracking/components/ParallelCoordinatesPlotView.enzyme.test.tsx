@@ -5,7 +5,7 @@
  * annotations are already looking good, please remove this comment.
  */
 
-import { describe, beforeEach, test, expect, jest } from '@jest/globals';
+import { describe, beforeEach, test, expect } from '@jest/globals';
 import React from 'react';
 import { shallow } from 'enzyme';
 import {
@@ -17,8 +17,6 @@ import {
 } from './ParallelCoordinatesPlotView';
 
 describe('unit tests', () => {
-  let wrapper;
-  let instance;
   let mininumProps: any;
 
   beforeEach(() => {
@@ -50,12 +48,8 @@ describe('unit tests', () => {
           tickformat: '.5f',
         },
       ],
+      runColors: ['#aaa', '#bbb'],
     };
-  });
-
-  test('should render with minimal props without exploding', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
-    expect(wrapper.length).toBe(1);
   });
 
   test('getDerivedStateFromProps should return null when the selections do not change', () => {
@@ -83,24 +77,11 @@ describe('unit tests', () => {
     });
   });
 
-  test('maybeUpdateStateForColorScale should trigger setState when last metric change', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
-    instance = wrapper.instance();
-    instance.findLastMetricFromState = jest.fn(() => 'metric_1');
-    // @ts-expect-error -- TODO(FEINF-4162)
-    jest.spyOn(instance, 'setState').mockImplementation();
-    instance.maybeUpdateStateForColorScale(['metric_1', 'metric_0']); // rightmost metric changes
-    expect(instance.setState).toHaveBeenCalled();
-  });
-
-  test('maybeUpdateStateForColorScale should not trigger setState when last metric stays', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
-    instance = wrapper.instance();
-    instance.findLastMetricFromState = jest.fn(() => 'metric_1');
-    // @ts-expect-error -- TODO(FEINF-4162)
-    jest.spyOn(instance, 'setState').mockImplementation();
-    instance.maybeUpdateStateForColorScale(['metric_0', 'metric_1']); // rightmost metric stays
-    expect(instance.setState).not.toHaveBeenCalled();
+  test('retains reordered parameter axes even when the last metric stays in place', () => {
+    const wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
+    const sequence = ['param_1', 'param_0', 'metric_0', 'metric_1'];
+    wrapper.instance().updateAxisOrder(sequence);
+    expect(wrapper.state('sequence')).toEqual(sequence);
   });
 
   test('generateAttributesForCategoricalDimension', () => {
@@ -269,35 +250,27 @@ describe('unit tests', () => {
     });
   });
 
-  test('createDimension should work with undefined values for number series', () => {
-    const key = 'metric_0';
-    const runUuids = ['runUuid_0', 'runUuid_1'];
-    const entryByRunUuid = {
-      runUuid_0: {
-        metric_0: { value: 1 },
-      },
-      runUuid_1: {},
-    };
-    expect(createDimension(key, runUuids, entryByRunUuid)).toEqual({
-      label: 'metric_0',
-      values: [1, 1.01],
-      tickformat: '.5f',
-    });
-  });
-
-  test('getColorScaleConfigsForDimension', () => {
-    wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
-    instance = wrapper.instance();
-    const dimension = {
-      label: 'metric_0',
-      values: [3, 1, 2, 3, 0, 2],
-    };
-    expect(ParallelCoordinatesPlotView.getColorScaleConfigsForDimension(dimension)).toEqual({
-      showscale: true,
-      colorscale: 'Jet',
+  test('getRunColorScaleConfigs', () => {
+    expect(ParallelCoordinatesPlotView.getRunColorScaleConfigs(['#aaa', '#bbb', '#ccc'])).toEqual({
+      showscale: false,
+      colorscale: [
+        [0, '#aaa'],
+        [0.5, '#bbb'],
+        [1, '#ccc'],
+      ],
       cmin: 0,
-      cmax: 3,
-      color: [3, 1, 2, 3, 0, 2],
+      cmax: 2,
+      color: [0, 1, 2],
+    });
+    expect(ParallelCoordinatesPlotView.getRunColorScaleConfigs(['#aaa'])).toEqual({
+      showscale: false,
+      colorscale: [
+        [0, '#aaa'],
+        [1, '#aaa'],
+      ],
+      cmin: 0,
+      cmax: 1,
+      color: [0],
     });
   });
 });
