@@ -4,6 +4,7 @@ import type { RunsChartsImageCardConfig, RunsChartsCardConfig } from '../../runs
 import type { RunsChartsRunData } from '../RunsCharts.common';
 import { EmptyImageGridPlot, ImagePlotWithHistory, ImageGridRunHeader } from './ImageGridPlot.common';
 import type { ImageEntity } from '@mlflow/mlflow/src/experiment-tracking/types';
+import { useImageChartShowRunParams } from '../../hooks/useImageChartShowRunParams';
 import { FormattedMessage } from 'react-intl';
 
 const LABEL_COLUMN_WIDTH = 160;
@@ -19,6 +20,7 @@ export const ImageGridMultipleKeyPlot = ({
   setCardConfig?: (setter: (current: RunsChartsCardConfig) => RunsChartsImageCardConfig) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
+  const showRunParams = useImageChartShowRunParams(cardConfig);
   // We can't use useDynamicPlotSize or useResizeObserver directly on the table
   // container because cellSize changes feed back into the table layout, creating
   // a resize loop. Instead we observe a zero-height measurement div and use a
@@ -84,7 +86,7 @@ export const ImageGridMultipleKeyPlot = ({
                   color={run.color}
                   params={run.params}
                   maxParamsWidth={cellSize}
-                  showParams={cardConfig.showRunParams !== false}
+                  showParams={showRunParams}
                 />
               </TableHeader>
             );

@@ -3,6 +3,7 @@ import type { RunsChartsImageCardConfig, RunsChartsCardConfig } from '../../runs
 import type { RunsChartsRunData } from '../RunsCharts.common';
 import { EmptyImageGridPlot, ImagePlotWithHistory, ImageGridRunHeader } from './ImageGridPlot.common';
 import type { ImageEntity } from '@mlflow/mlflow/src/experiment-tracking/types';
+import { useImageChartShowRunParams } from '../../hooks/useImageChartShowRunParams';
 
 export const ImageGridSingleKeyPlot = ({
   previewData,
@@ -14,6 +15,7 @@ export const ImageGridSingleKeyPlot = ({
   setCardConfig?: (setter: (current: RunsChartsCardConfig) => RunsChartsImageCardConfig) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
+  const showRunParams = useImageChartShowRunParams(cardConfig);
 
   const displayRuns = previewData.filter((run: RunsChartsRunData) => {
     const imageMetadata = run.images[cardConfig.imageKeys[0]];
@@ -53,7 +55,7 @@ export const ImageGridSingleKeyPlot = ({
               displayName={run.displayName}
               color={run.color}
               params={run.params}
-              showParams={cardConfig.showRunParams !== false}
+              showParams={showRunParams}
             />
             <ImagePlotWithHistory
               key={run.uuid}

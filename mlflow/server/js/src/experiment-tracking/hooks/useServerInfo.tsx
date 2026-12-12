@@ -28,6 +28,8 @@ interface ServerInfoResponse {
   model_artifact_presigned_downloads_supported?: boolean;
   logged_model_artifact_read_credentials_supported?: boolean;
   artifacts_presigned_only?: boolean;
+  /** Whether Image Grid charts show run parameters by default. Absent on servers that predate it. */
+  image_chart_show_run_params?: boolean;
   features_enabled?: Record<FeatureKey, boolean>;
 }
 

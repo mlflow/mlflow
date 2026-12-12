@@ -1,19 +1,28 @@
 import { Button, CheckIcon, DropdownMenu, GearIcon, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
-import type { RunsChartsGlobalLineChartConfig } from '../../experiment-page/models/ExperimentPageUIState';
+import type {
+  RunsChartsGlobalImageChartConfig,
+  RunsChartsGlobalLineChartConfig,
+} from '../../experiment-page/models/ExperimentPageUIState';
 import { isUndefined } from 'lodash';
 import { RunsChartsLineChartXAxisType } from './RunsCharts.common';
 import { useCallback } from 'react';
 import { LineSmoothSlider } from '../../LineSmoothSlider';
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { RunsChartsUIConfigurationSetter } from '../hooks/useRunsChartsUIConfiguration';
+import {
+  getGlobalImageChartShowRunParams,
+  useDefaultImageChartShowRunParams,
+} from '../hooks/useImageChartShowRunParams';
 
 export const RunsChartsGlobalChartSettingsDropdown = ({
   globalLineChartConfig,
+  globalImageChartConfig,
   metricKeyList,
   updateUIState,
 }: {
   metricKeyList: string[];
   globalLineChartConfig?: RunsChartsGlobalLineChartConfig;
+  globalImageChartConfig?: RunsChartsGlobalImageChartConfig;
   updateUIState: (stateSetter: RunsChartsUIConfigurationSetter) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
@@ -31,6 +40,21 @@ export const RunsChartsGlobalChartSettingsDropdown = ({
       })),
     [updateUIState],
   );
+
+  const updateGlobalImageChartSettings = useCallback(
+    (newSettings: Partial<RunsChartsGlobalImageChartConfig>) =>
+      updateUIState((state) => ({
+        ...state,
+        globalImageChartConfig: {
+          ...state.globalImageChartConfig,
+          ...newSettings,
+        },
+      })),
+    [updateUIState],
+  );
+
+  const defaultShowRunParams = useDefaultImageChartShowRunParams();
+  const showRunParams = getGlobalImageChartShowRunParams(globalImageChartConfig, defaultShowRunParams);
 
   const isUsingGlobalMetricXaxis = xAxisKey === RunsChartsLineChartXAxisType.METRIC;
 
@@ -163,6 +187,31 @@ export const RunsChartsGlobalChartSettingsDropdown = ({
               value={lineSmoothness ? lineSmoothness : 0}
             />
           </div>
+        </DropdownMenu.Group>
+        <DropdownMenu.Group
+          role="region"
+          aria-label={intl.formatMessage({
+            defaultMessage: 'Image charts',
+            description: 'Experiment page > view controls > global settings for image charts > section label',
+          })}
+        >
+          <DropdownMenu.Label>
+            <FormattedMessage
+              defaultMessage="Image charts"
+              description="Experiment page > view controls > global settings for image charts > section label"
+            />
+          </DropdownMenu.Label>
+          <DropdownMenu.CheckboxItem
+            componentId="mlflow.charts.controls.global_chart_setup_dropdown.show_run_params"
+            checked={showRunParams}
+            onClick={() => updateGlobalImageChartSettings({ showRunParams: !showRunParams })}
+          >
+            <DropdownMenu.ItemIndicator />
+            <FormattedMessage
+              defaultMessage="Show run parameters"
+              description="Experiment page > view controls > global settings for image charts > setting to show run params above the images in all image charts"
+            />
+          </DropdownMenu.CheckboxItem>
         </DropdownMenu.Group>
       </DropdownMenu.Content>
     </DropdownMenu.Root>

@@ -23,6 +23,7 @@ import {
   useRemoveRunsChartFn,
   useReorderRunsChartsFn,
 } from '../runs-charts/hooks/useRunsChartsUIConfiguration';
+import { RunsChartsGlobalImageChartConfigProvider } from '../runs-charts/hooks/useImageChartShowRunParams';
 import {
   LOG_IMAGE_TAG_INDICATOR,
   MLFLOW_MODEL_METRIC_NAME,
@@ -271,6 +272,7 @@ const RunViewMetricChartsImpl = ({
         <RunsChartsGlobalChartSettingsDropdown
           metricKeyList={metricKeys}
           globalLineChartConfig={chartUIState.globalLineChartConfig}
+          globalImageChartConfig={chartUIState.globalImageChartConfig}
           updateUIState={updateChartsUIState}
         />
         {availableNodesConfig && (
@@ -378,7 +380,9 @@ export const RunViewMetricCharts = (props: RunViewMetricChartsProps) => {
 
   return (
     <RunsChartsUIConfigurationContextProvider updateChartsUIState={updateChartsUIState}>
-      <RunViewMetricChartsImpl {...props} chartUIState={chartUIState} updateChartsUIState={updateChartsUIState} />
+      <RunsChartsGlobalImageChartConfigProvider value={chartUIState.globalImageChartConfig}>
+        <RunViewMetricChartsImpl {...props} chartUIState={chartUIState} updateChartsUIState={updateChartsUIState} />
+      </RunsChartsGlobalImageChartConfigProvider>
     </RunsChartsUIConfigurationContextProvider>
   );
 };

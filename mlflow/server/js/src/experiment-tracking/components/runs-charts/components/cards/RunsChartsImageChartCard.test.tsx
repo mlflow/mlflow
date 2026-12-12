@@ -1,4 +1,4 @@
-import { describe, expect, test } from '@jest/globals';
+import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -13,7 +13,15 @@ import {
   useConfirmChartCardConfigurationFn,
 } from '../../hooks/useRunsChartsUIConfiguration';
 import { RunsChartsImageCardConfig } from '../../runs-charts.types';
+import { RunsChartsGlobalImageChartConfigProvider } from '../../hooks/useImageChartShowRunParams';
+import { RunsChartsGlobalChartSettingsDropdown } from '../RunsChartsGlobalChartSettingsDropdown';
 import { LOG_IMAGE_TAG_INDICATOR } from '@mlflow/mlflow/src/experiment-tracking/constants';
+
+// Server-info as the server reports it; tests change the default it advertises.
+const mockServerInfo: { data?: { image_chart_show_run_params?: boolean } } = {};
+jest.mock('../../../../hooks/useServerInfo', () => ({
+  useServerInfo: () => mockServerInfo,
+}));
 
 const IMAGE_KEY = 'sample_output';
 
@@ -37,32 +45,43 @@ const buildRunData = (): RunsChartsRunData =>
   }) as unknown as RunsChartsRunData;
 
 describe('RunsChartsImageChartCard', () => {
+  beforeEach(() => {
+    mockServerInfo.data = undefined;
+  });
+
   // Renders the card the way it appears on the runs page, alongside a helper button that
   // flips `showRunParams` through the same global-config path the configuration modal uses.
-  const renderCard = () => {
+  const renderCard = (cardConfig: Partial<RunsChartsImageCardConfig> = buildImageCardConfig()) => {
     const TestComponent = () => {
       const [uiState, setUIState] = useState<ExperimentRunsChartsUIConfiguration>({
         ...createExperimentPageUIState(),
-        compareRunCharts: [buildImageCardConfig()],
+        compareRunCharts: [cardConfig as RunsChartsImageCardConfig],
       });
 
       const config = uiState.compareRunCharts?.[0] as RunsChartsImageCardConfig;
 
       return (
         <RunsChartsUIConfigurationContextProvider updateChartsUIState={setUIState}>
-          <RunsChartsImageChartCard
-            config={config}
-            chartRunData={[buildRunData()]}
-            onDelete={() => {}}
-            onEdit={() => {}}
-            groupBy={null}
-            onReorderWith={() => {}}
-            canMoveUp={false}
-            canMoveDown={false}
-            canMoveToTop={false}
-            canMoveToBottom={false}
-          />
-          <HideRunParamsButton config={config} />
+          <RunsChartsGlobalImageChartConfigProvider value={uiState.globalImageChartConfig}>
+            <RunsChartsGlobalChartSettingsDropdown
+              metricKeyList={[]}
+              globalImageChartConfig={uiState.globalImageChartConfig}
+              updateUIState={setUIState}
+            />
+            <RunsChartsImageChartCard
+              config={config}
+              chartRunData={[buildRunData()]}
+              onDelete={() => {}}
+              onEdit={() => {}}
+              groupBy={null}
+              onReorderWith={() => {}}
+              canMoveUp={false}
+              canMoveDown={false}
+              canMoveToTop={false}
+              canMoveToBottom={false}
+            />
+            <HideRunParamsButton config={config} />
+          </RunsChartsGlobalImageChartConfigProvider>
         </RunsChartsUIConfigurationContextProvider>
       );
     };
@@ -94,6 +113,64 @@ describe('RunsChartsImageChartCard', () => {
     });
     expect(screen.getByText('training-run')).toBeInTheDocument();
   });
+
+  const toggleGlobalShowRunParams = async () => {
+    await userEvent.click(screen.getByLabelText('Configure charts'));
+    await userEvent.click(screen.getByText('Show run parameters'));
+  };
+
+  test('hides run params when they are turned off for all image charts', async () => {
+    renderCard();
+    expect(await screen.findByText('lr=0.1')).toBeInTheDocument();
+
+    await toggleGlobalShowRunParams();
+
+    await waitFor(() => {
+      expect(screen.queryByText('lr=0.1')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('training-run')).toBeInTheDocument();
+  });
+
+  test('applies the global setting to charts saved before it existed', async () => {
+    const { useGlobalShowRunParams, ...savedConfig } = buildImageCardConfig();
+    renderCard(savedConfig);
+    expect(await screen.findByText('lr=0.1')).toBeInTheDocument();
+
+    await toggleGlobalShowRunParams();
+
+    await waitFor(() => {
+      expect(screen.queryByText('lr=0.1')).not.toBeInTheDocument();
+    });
+  });
+
+  test('keeps the setting of a chart that has its own', async () => {
+    renderCard({ ...buildImageCardConfig(), useGlobalShowRunParams: false, showRunParams: true });
+    expect(await screen.findByText('lr=0.1')).toBeInTheDocument();
+
+    await toggleGlobalShowRunParams();
+
+    expect(screen.getByText('lr=0.1')).toBeInTheDocument();
+  });
+
+  test('keeps run params hidden on a saved chart where they were turned off', async () => {
+    const { useGlobalShowRunParams, ...savedConfig } = buildImageCardConfig();
+    renderCard({ ...savedConfig, showRunParams: false });
+
+    expect(await screen.findByText('training-run')).toBeInTheDocument();
+    expect(screen.queryByText('lr=0.1')).not.toBeInTheDocument();
+  });
+
+  test('hides run params when the server turns them off by default', async () => {
+    mockServerInfo.data = { image_chart_show_run_params: false };
+    renderCard();
+
+    expect(await screen.findByText('training-run')).toBeInTheDocument();
+    expect(screen.queryByText('lr=0.1')).not.toBeInTheDocument();
+
+    await toggleGlobalShowRunParams();
+
+    expect(await screen.findByText('lr=0.1')).toBeInTheDocument();
+  });
 });
 
 const HideRunParamsButton = ({ config }: { config: RunsChartsImageCardConfig }) => {
@@ -101,7 +178,13 @@ const HideRunParamsButton = ({ config }: { config: RunsChartsImageCardConfig }) 
   return (
     <button
       type="button"
-      onClick={() => confirmChartCardConfiguration({ ...config, showRunParams: false } as RunsChartsImageCardConfig)}
+      onClick={() =>
+        confirmChartCardConfiguration({
+          ...config,
+          useGlobalShowRunParams: false,
+          showRunParams: false,
+        } as RunsChartsImageCardConfig)
+      }
     >
       Hide run params
     </button>

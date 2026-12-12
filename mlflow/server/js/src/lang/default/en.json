@@ -595,6 +595,10 @@
     "defaultMessage": "Create webhook",
     "description": "Create webhook modal title"
   },
+  "/xCMEY": {
+    "defaultMessage": "Show run parameters",
+    "description": "Experiment page > view controls > global settings for image charts > setting to show run params above the images in all image charts"
+  },
   "/xdz9/": {
     "defaultMessage": "Register one skill from a folder that directly contains SKILL.md. Clients fetch it with their own credentials.",
     "description": "Guidance for registering a single externally hosted skill"
@@ -1726,6 +1730,10 @@
   "3h0Wuc": {
     "defaultMessage": "{count, plural, one {# comparison row} other {# comparison rows}}",
     "description": "Number of matched input rows in the run comparison"
+  },
+  "3hEcrU": {
+    "defaultMessage": "Custom",
+    "description": "Runs charts > components > config > RunsChartsConfigureImageGrid > Option to set showing run params for this chart only"
   },
   "3hpe6y": {
     "defaultMessage": "Watch a short clip of what tracing looks like",
@@ -7323,6 +7331,10 @@
     "defaultMessage": "Transport type",
     "description": "Remote transport type label"
   },
+  "L5Su3q": {
+    "defaultMessage": "Use workspace settings",
+    "description": "Runs charts > components > config > RunsChartsConfigureImageGrid > Option to follow the global setting for showing run params"
+  },
   "L71uzj": {
     "defaultMessage": "Provider",
     "description": "Dimension toggle option for provider"
@@ -12910,6 +12922,10 @@
   "cbj8bg": {
     "defaultMessage": "{count, plural, one {# custom queue} other {# custom queues}}",
     "description": "Manage review questions: count of custom queues using the question being deleted"
+  },
+  "cc0Um0": {
+    "defaultMessage": "Image charts",
+    "description": "Experiment page > view controls > global settings for image charts > section label"
   },
   "cfzQMh": {
     "defaultMessage": "baseline run",

@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import type { MetricEntitiesByName } from '../../types';
 import type { KeyValueEntity } from '../../../common/types';
 import { DesignSystemProvider } from '@databricks/design-system';
+import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
 import { MlflowService } from '../../sdk/MlflowService';
 import { LOG_IMAGE_TAG_INDICATOR } from '../../constants';
 
@@ -93,9 +94,11 @@ describe('RunViewMetricCharts', () => {
       {
         wrapper: ({ children }) => (
           <DesignSystemProvider>
-            <MockedReduxStoreProvider state={{ entities: { sampledMetricsByRunUuid: {}, imagesByRunUuid: {} } }}>
-              <IntlProvider locale="en">{children}</IntlProvider>
-            </MockedReduxStoreProvider>
+            <QueryClientProvider client={new QueryClient()}>
+              <MockedReduxStoreProvider state={{ entities: { sampledMetricsByRunUuid: {}, imagesByRunUuid: {} } }}>
+                <IntlProvider locale="en">{children}</IntlProvider>
+              </MockedReduxStoreProvider>
+            </QueryClientProvider>
           </DesignSystemProvider>
         ),
       },
