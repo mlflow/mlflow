@@ -1387,6 +1387,73 @@ def test_validate_third_party_scorer_data_accepts_benign_payloads(serialized_sco
     _validate_third_party_scorer_data(serialized_scorer)
 
 
+@pytest.mark.parametrize(
+    "serialized_scorer",
+    [
+        _trulens_scorer({"completion_kwargs": {"mock_response": "os.environ/HOME"}}),
+        _trulens_scorer({"model_engine": "oidc/env_path/MY_PATH"}),
+        _trulens_scorer({"completion_kwargs": {"metadata": [["tag", "os.environ/MY_SECRET"]]}}),
+        {
+            "name": "ensemble",
+            "ensemble_scorer_data": {
+                "ensemble_fn": "majority_vote",
+                "scorers": [_trulens_scorer({"completion_kwargs": {"user": "os.environ/X"}})],
+            },
+        },
+    ],
+)
+def test_validate_third_party_scorer_data_rejects_litellm_secret_references(serialized_scorer):
+    with pytest.raises(
+        MlflowException,
+        match="third_party_scorer_data.kwargs must not contain values starting with 'os.environ/'",
+    ) as exc:
+        _validate_third_party_scorer_data(serialized_scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "os.environ:/MY_SECRET",
+        "oidc:/env/MY_SECRET",
+        "litellm:/os.environ/MY_SECRET",
+        "litellm:///oidc/env/MY_SECRET",
+        "os.environ/MY_SECRET",
+    ],
+)
+def test_validate_third_party_scorer_data_rejects_litellm_secret_reference_models(model):
+    scorer = _trulens_scorer({})
+    scorer["third_party_scorer_data"]["model"] = model
+    with pytest.raises(
+        MlflowException,
+        match="third_party_scorer_data.model must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_third_party_scorer_data(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("model", ["os.environ:/MY_SECRET", "litellm:/os.environ/MY_SECRET"])
+def test_validate_third_party_scorer_data_rejects_litellm_secret_reference_kwargs_model(model):
+    # Deserialization falls back to `kwargs.model` when the top-level model is null.
+    scorer = _trulens_scorer({"model": model})
+    scorer["third_party_scorer_data"]["model"] = None
+    with pytest.raises(
+        MlflowException,
+        match="third_party_scorer_data.model must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_third_party_scorer_data(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "model", ["openai:/gpt-4o", "litellm:/openai/gpt-4o", "databricks", "gateway:/os.environ", None]
+)
+def test_validate_third_party_scorer_data_accepts_plain_models(model):
+    scorer = _trulens_scorer({})
+    scorer["third_party_scorer_data"]["model"] = model
+    _validate_third_party_scorer_data(scorer)
+
+
 def _instructions_judge(inference_params):
     return {
         "name": "judge",
@@ -1495,6 +1562,79 @@ def test_validate_judge_inference_params_rejects_non_object_params():
             _instructions_judge([["api_base", "http://localhost:8000/v1"]])
         )
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (_instructions_judge, "instructions_judge_pydantic_data"),
+        (_builtin_judge, "builtin_scorer_pydantic_data"),
+    ],
+)
+@pytest.mark.parametrize(
+    "inference_params",
+    [
+        {"mock_response": "os.environ/MY_SECRET"},
+        {"mock_response": "os.environ/oidc/file//etc/hostname"},
+        {"model": "oidc/env_path/MY_PATH"},
+        {"extra_body": {"user": "os.environ/MY_SECRET"}},
+        {"metadata": [["tag", "os.environ/MY_SECRET"]]},
+    ],
+)
+def test_validate_judge_inference_params_rejects_litellm_secret_references(
+    make_scorer, field, inference_params
+):
+    with pytest.raises(
+        MlflowException,
+        match=f"{field}.inference_params must not contain values starting with 'os.environ/'",
+    ) as exc:
+        _validate_judge_inference_params(make_scorer(inference_params))
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "inference_params",
+    [
+        {"temperature": 0.0, "max_tokens": 128, "stop": ["\n"]},
+        {"user": "my os.environ/ value"},
+        {"extra_body": {"tags": ["oidc"]}},
+    ],
+)
+def test_validate_judge_inference_params_accepts_plain_values(inference_params):
+    _validate_judge_inference_params(_instructions_judge(inference_params))
+
+
+@pytest.mark.parametrize(
+    ("make_scorer", "field"),
+    [
+        (_instructions_judge, "instructions_judge_pydantic_data"),
+        (_builtin_judge, "builtin_scorer_pydantic_data"),
+    ],
+)
+@pytest.mark.parametrize(
+    "model",
+    ["os.environ:/MY_SECRET", "os.environ:///MY_SECRET", "oidc:/env/MY_SECRET", "os.environ/X"],
+)
+def test_validate_judge_inference_params_rejects_litellm_secret_reference_models(
+    make_scorer, field, model
+):
+    scorer = make_scorer({})
+    scorer[field]["model"] = model
+    with pytest.raises(
+        MlflowException,
+        match=f"{field}.model must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_judge_inference_params(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize(
+    "model", ["openai:/gpt-4.1-mini", "databricks", "gateway:/os.environ", None]
+)
+def test_validate_judge_inference_params_accepts_plain_models(model):
+    scorer = _instructions_judge({})
+    scorer["instructions_judge_pydantic_data"]["model"] = model
+    _validate_judge_inference_params(scorer)
 
 
 def test_validate_judge_inference_params_names_every_offending_key():
@@ -1626,6 +1766,44 @@ def test_validate_scorer_destination_options_can_leave_out_rejected_values(
     with pytest.raises(MlflowException, match=f"{field} must contain only") as exc:
         _validate_scorer_destination_options(serialized_scorer, show_value=False)
     assert "us-east-1.example.com" not in exc.value.message
+
+
+def _memalign_judge(**models):
+    return {
+        "name": "memalign",
+        "memory_augmented_judge_data": {
+            "base_judge": _instructions_judge({}),
+            "semantic_memory": [],
+            **models,
+        },
+    }
+
+
+@pytest.mark.parametrize("key", ["embedding_model", "reflection_lm"])
+@pytest.mark.parametrize("model", ["os.environ:/MY_SECRET", "oidc:/env/MY_SECRET", "os.environ/X"])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_validate_scorer_destination_options_rejects_memalign_secret_reference_models(
+    key, model, wrapped
+):
+    scorer = _memalign_judge(**{key: model})
+    if wrapped:
+        scorer = {
+            "name": "ensemble",
+            "ensemble_scorer_data": {"ensemble_fn": "majority_vote", "scorers": [scorer]},
+        }
+    with pytest.raises(
+        MlflowException,
+        match=f"memory_augmented_judge_data.{key} must not be a model URI that LiteLLM resolves",
+    ) as exc:
+        _validate_scorer_destination_options(scorer)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("model", ["openai:/text-embedding-3-small", "gateway:/os.environ", None])
+def test_validate_scorer_destination_options_accepts_plain_memalign_models(model):
+    _validate_scorer_destination_options(
+        _memalign_judge(embedding_model=model, reflection_lm=model)
+    )
 
 
 def test_validate_gateway_secret_auth_config_rejects_private_api_base():
