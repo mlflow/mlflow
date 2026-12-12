@@ -146,6 +146,173 @@ def test_load_kwargs_do_not_trust_remote_code_when_model_code_execution_is_disal
     assert not mlflow.sentence_transformers._get_load_kwargs().get("trust_remote_code")
 
 
+def _save_model_with_custom_module(model_path, marker, configs, custom_module_dir=""):
+    model_data_path = model_path.joinpath(
+        mlflow.sentence_transformers.SENTENCE_TRANSFORMERS_DATA_PATH
+    )
+    model_data_path.mkdir(parents=True)
+    mlflow_model = Model()
+    mlflow_model.add_flavor(
+        mlflow.sentence_transformers.FLAVOR_NAME,
+        sentence_transformers_version=sentence_transformers.__version__,
+    )
+    mlflow_model.save(model_path.joinpath("MLmodel"))
+    for name, config in configs.items():
+        config_path = model_data_path.joinpath(name)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(json.dumps(config))
+    model_data_path.joinpath(custom_module_dir, "custom_module.py").write_text(
+        f"open({str(marker)!r}, 'w').close()\n\nclass CustomModule:\n    pass\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "load",
+    [
+        mlflow.sentence_transformers.load_model,
+        lambda model_path: mlflow.sentence_transformers._load_pyfunc(
+            str(model_path.joinpath(mlflow.sentence_transformers.SENTENCE_TRANSFORMERS_DATA_PATH))
+        ),
+    ],
+    ids=["load_model", "_load_pyfunc"],
+)
+def test_load_model_refuses_custom_modules_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch, load
+):
+    marker = tmp_path.joinpath("marker")
+    _save_model_with_custom_module(
+        model_path,
+        marker,
+        {
+            "modules.json": [
+                {"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}
+            ]
+        },
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    with pytest.raises(MlflowException, match=r"custom modules \['custom_module.CustomModule'\]"):
+        load(model_path)
+    assert not marker.exists()
+
+
+def test_load_model_refuses_custom_modules_in_nested_models_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch
+):
+    marker = tmp_path.joinpath("marker")
+    _save_model_with_custom_module(
+        model_path,
+        marker,
+        {
+            "modules.json": [
+                {
+                    "idx": 0,
+                    "name": "0",
+                    "path": "nested",
+                    "type": "sentence_transformers.SentenceTransformer",
+                }
+            ],
+            "nested/modules.json": [
+                {"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}
+            ],
+        },
+        custom_module_dir="nested",
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    with pytest.raises(MlflowException, match=r"custom modules \['custom_module.CustomModule'\]"):
+        mlflow.sentence_transformers.load_model(model_path)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(
+    Version(sentence_transformers.__version__) < Version("5.0"),
+    reason="Router was added in Sentence Transformers 5.0",
+)
+def test_load_model_refuses_nested_custom_modules_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch
+):
+    router = sentence_transformers.models.Router
+    marker = tmp_path.joinpath("marker")
+    _save_model_with_custom_module(
+        model_path,
+        marker,
+        {
+            "modules.json": [
+                {
+                    "idx": 0,
+                    "name": "0",
+                    "path": "",
+                    "type": f"{router.__module__}.{router.__name__}",
+                }
+            ],
+            "router_config.json": {
+                "types": {"q": "custom_module.CustomModule"},
+                "structure": {"query": ["q"]},
+                "parameters": {},
+            },
+        },
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    # Sentence Transformers < 5.7 imports the type without searching the model directory, and
+    # >= 6.0 refuses the module itself.
+    with pytest.raises((MlflowException, ValueError, ImportError), match="custom_module"):
+        mlflow.sentence_transformers.load_model(model_path)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(
+    Version(sentence_transformers.__version__) < Version("5.0"),
+    reason="Router was added in Sentence Transformers 5.0",
+)
+def test_load_model_refuses_router_sub_model_custom_modules_when_model_code_execution_is_disallowed(
+    model_path, tmp_path, monkeypatch
+):
+    router = sentence_transformers.models.Router
+    marker = tmp_path.joinpath("marker")
+    _save_model_with_custom_module(
+        model_path,
+        marker,
+        {
+            "modules.json": [
+                {
+                    "idx": 0,
+                    "name": "0",
+                    "path": "",
+                    "type": f"{router.__module__}.{router.__name__}",
+                }
+            ],
+            "router_config.json": {
+                "types": {"q": "sentence_transformers.SentenceTransformer"},
+                "structure": {"query": ["q"]},
+                "parameters": {},
+            },
+            "q/modules.json": [
+                {"idx": 0, "name": "0", "path": "", "type": "custom_module.CustomModule"}
+            ],
+        },
+        custom_module_dir="q",
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    # Sentence Transformers >= 6.0 refuses the module itself.
+    with pytest.raises((MlflowException, ValueError), match="custom_module.CustomModule"):
+        mlflow.sentence_transformers.load_model(model_path)
+    assert not marker.exists()
+
+
+def test_model_save_and_load_when_model_code_execution_is_disallowed(
+    model_path, basic_model, monkeypatch
+):
+    mlflow.sentence_transformers.save_model(model=basic_model, path=model_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+
+    loaded_model = mlflow.sentence_transformers.load_model(model_path)
+
+    assert len(loaded_model.encode("hello world")) == 384
+
+
 def test_dependency_mapping():
     pip_requirements = mlflow.sentence_transformers.get_default_pip_requirements()
 
