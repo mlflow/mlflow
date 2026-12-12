@@ -244,9 +244,14 @@ def save_model(
     if conda_env is None:
         if pip_requirements is None:
             default_reqs = get_default_pip_requirements()
+            fallback_reqs = default_reqs
+            if save_exported_model:
+                # Inference refuses to load exported models when model code execution is
+                # disallowed, so make sure the fallback still includes TensorFlow.
+                fallback_reqs = [*default_reqs, _get_pinned_requirement("tensorflow")]
             # To ensure `_load_pyfunc` can successfully load the model during the dependency
             # inference, `mlflow_model.save` must be called beforehand to save an MLmodel file.
-            inferred_reqs = infer_pip_requirements(path, FLAVOR_NAME, fallback=default_reqs)
+            inferred_reqs = infer_pip_requirements(path, FLAVOR_NAME, fallback=fallback_reqs)
             default_reqs = sorted(set(inferred_reqs).union(default_reqs))
         else:
             default_reqs = None
