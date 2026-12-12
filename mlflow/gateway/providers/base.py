@@ -728,7 +728,7 @@ class TrafficRouteProvider(BaseProvider):
     def __init__(
         self,
         configs: list[EndpointConfig],
-        traffic_splits: list[int],
+        traffic_splits: list[float],
         routing_strategy: str,
         enable_tracing: bool = False,
     ):
@@ -744,12 +744,24 @@ class TrafficRouteProvider(BaseProvider):
                 "'routing_strategy' must be 'TRAFFIC_SPLIT'."
             )
 
+        weights = np.array(traffic_splits, dtype=np.float64)
+        if (
+            weights.size == 0
+            or not np.isfinite(weights).all()
+            or (weights < 0).any()
+            or not (weights > 0).any()
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "'traffic_splits' must contain finite, non-negative weights with a positive total."
+            )
+
+        # Scale before summing to avoid overflow for large finite weights.
+        weights /= weights.max()
+        self._weights = weights / weights.sum()
         self._providers = [
             get_provider(config.model.provider)(config, enable_tracing=enable_tracing)
             for config in configs
         ]
-        # Normalize the weights to sum to 1
-        self._weights = np.array(traffic_splits, dtype=np.float32) / np.sum(traffic_splits)
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
