@@ -440,6 +440,19 @@ def test_infer_requirements_error_handling(env_var, fallbacks, should_raise, mon
         (["torch==2.7.1+cu128", "torch==2.7.1"], ["torch==2.7.1"]),
         # Both have the same local label - should deduplicate normally
         (["torch==2.7.1+cu128", "torch==2.7.1+cu128"], ["torch==2.7.1+cu128"]),
+        # A direct reference can't have a version specifier, so the URL is kept
+        (
+            ["packageA==1.0", "packageA @ git+https://github.com/org/packageA@v1"],
+            ["packageA @ git+https://github.com/org/packageA@v1"],
+        ),
+        (
+            ["packageA @ https://example.com/packageA-1.0.tar.gz", "packageA>=1.0"],
+            ["packageA @ https://example.com/packageA-1.0.tar.gz"],
+        ),
+        (
+            ["packageA[extra1] @ https://example.com/packageA-1.0.tar.gz", "packageA[extra2]"],
+            ["packageA[extra1,extra2] @ https://example.com/packageA-1.0.tar.gz"],
+        ),
     ],
 )
 def test_deduplicate_requirements_resolve_correctly(input_requirements, expected):

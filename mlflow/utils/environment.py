@@ -815,6 +815,8 @@ def _deduplicate_requirements(requirements):
 
     Note:
         - Non-standard requirements (like URLs or file paths) are included as-is.
+        - A direct reference (e.g. ``packageA @ https://...``) replaces the version constraints
+          of other requirements for the same package.
         - If a requirement appears multiple times with different sets of extras, they are merged.
         - The function uses `_validate_version_constraints` to check for incompatible version
           constraints by doing a dry-run pip install of a requirements collection.
@@ -830,6 +832,13 @@ def _deduplicate_requirements(requirements):
             existing_req = deduped_reqs.get(key)
 
             if not existing_req:
+                deduped_reqs[key] = parsed_req
+            elif existing_req.url or parsed_req.url:
+                # A direct reference (`pkg @ url`) can't have a version specifier, so keep the
+                # URL and drop the version constraints of the other requirement.
+                parsed_req.url = parsed_req.url or existing_req.url
+                parsed_req.specifier = SpecifierSet()
+                parsed_req.extras = sorted(set(existing_req.extras).union(parsed_req.extras))
                 deduped_reqs[key] = parsed_req
             else:
                 # Verify that there are not unresolvable constraints applied if set and combine
