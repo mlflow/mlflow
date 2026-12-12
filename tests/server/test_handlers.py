@@ -11941,6 +11941,22 @@ def test_detect_issues_handler_rejects_traces_from_another_experiment(
             "`idempotency_token` must not contain control characters",
             id="idempotency_token_with_a_control_character",
         ),
+        pytest.param(
+            {"experiment_id": "exp-123", "model": "oobabooga:/http://127.0.0.1:8080/v1"},
+            {},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "`model` must be a model name, not a URL",
+            id="url_model",
+        ),
+        pytest.param(
+            {"experiment_id": "exp-123", "model": "openai:/https://example.com/v1"},
+            {"OPENAI_API_KEY": "server-key"},
+            {},
+            "INVALID_PARAMETER_VALUE",
+            "`model` must be a model name, not a URL",
+            id="url_model_for_an_allowed_provider",
+        ),
     ],
 )
 def test_detect_issues_handler_rejects_before_creating_a_run(
