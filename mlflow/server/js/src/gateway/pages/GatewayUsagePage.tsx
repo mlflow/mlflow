@@ -17,6 +17,7 @@ import { useEndpointsQuery } from '../hooks/useEndpointsQuery';
 import { useUsersQuery } from '../hooks/useUsersQuery';
 import { GatewayChartsPanel } from '../components/GatewayChartsPanel';
 import { getGatewayFeatureFilterOption } from '../utils/gatewayFeatures';
+import { getEndpointUsageTrackingMode } from '../utils/gatewayUtils';
 import GatewayRoutes from '../routes';
 import { TracesV3Logs } from '../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs';
 import { MonitoringConfigProvider } from '../../experiment-tracking/hooks/useMonitoringConfig';
@@ -127,7 +128,7 @@ export const GatewayUsagePage = () => {
   const { data: users, isLoading: isLoadingUsers, error: usersError } = useUsersQuery();
 
   const endpointsWithExperiments = useMemo(
-    () => endpoints.filter((ep) => ep.usage_tracking && ep.experiment_id),
+    () => endpoints.filter((ep) => getEndpointUsageTrackingMode(ep) !== 'off' && ep.experiment_id),
     [endpoints],
   );
 

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { GatewayApi } from '../api';
+import { GatewayQueryKeys } from './queryKeys';
 
 export const useUpdateModelDefinitionMutation = () => {
   const queryClient = useQueryClient();
@@ -12,9 +13,9 @@ export const useUpdateModelDefinitionMutation = () => {
         model_name: data.modelName,
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries(['gateway_endpoints']);
-      queryClient.invalidateQueries(['gateway_endpoint']);
-      queryClient.invalidateQueries(['gateway_model_definitions']);
+      queryClient.invalidateQueries(GatewayQueryKeys.endpoints);
+      queryClient.invalidateQueries(GatewayQueryKeys.endpointDetails);
+      queryClient.invalidateQueries(GatewayQueryKeys.modelDefinitions);
     },
   });
 };

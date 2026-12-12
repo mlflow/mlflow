@@ -79,10 +79,6 @@
     "defaultMessage": "On",
     "description": "Telemetry enabled label"
   },
-  "+CHJSV": {
-    "defaultMessage": "Enable usage tracking",
-    "description": "Label for usage tracking toggle"
-  },
   "+Cr7Gu": {
     "defaultMessage": "Search metrics",
     "description": "Placeholder text for the search input in the logged model details metrics table"
@@ -915,6 +911,10 @@
     "defaultMessage": "View Examples",
     "description": "Experiment page > new run modal > prompt examples button"
   },
+  "14SO8A": {
+    "defaultMessage": "Keep usage metadata, but exclude prompts, messages, and model responses from traces. Changes apply to future requests only.",
+    "description": "Description of the message content redaction setting"
+  },
   "16BvfJ": {
     "defaultMessage": "{timeSince, plural, =1 {1 year} other {# years}} ago",
     "description": "Text for time in years since given date for MLflow views"
@@ -1582,10 +1582,6 @@
   "36g3aR": {
     "defaultMessage": "Edit",
     "description": "Text for the edit button next to the description section title on\n             the model view page"
-  },
-  "37ReeZ": {
-    "defaultMessage": "On",
-    "description": "Usage tracking enabled state"
   },
   "38muiU": {
     "defaultMessage": "Select visible columns",
@@ -4475,6 +4471,10 @@
     "defaultMessage": "Description",
     "description": "Workspaces table description column header"
   },
+  "BtQYl7": {
+    "defaultMessage": "Usage tracking",
+    "description": "Label for usage tracking control in sidebar"
+  },
   "BuykLs": {
     "defaultMessage": "Delete judge",
     "description": "Title for the delete judge confirmation modal"
@@ -5083,10 +5083,6 @@
     "defaultMessage": "Show less",
     "description": "Show less packages button"
   },
-  "Dz/+6s": {
-    "defaultMessage": "Usage tracking",
-    "description": "Label for usage tracking toggle in sidebar"
-  },
   "Dz6oRN": {
     "defaultMessage": "The request failed. Please try again.",
     "description": "Fallback error message shown inside an input modal when submission fails without details"
@@ -5487,10 +5483,6 @@
     "defaultMessage": "Agent",
     "description": "Heading for the evaluated agent section in the evaluation run sidebar"
   },
-  "FZL3HX": {
-    "defaultMessage": "When enabled, all requests to this endpoint will be logged as traces. This allows you to monitor usage, debug issues, and analyze performance.",
-    "description": "Tooltip explaining what usage tracking does"
-  },
   "FZPIHc": {
     "defaultMessage": "Minute",
     "description": "Experiment issues tab > Schedule modal label for the minute a run starts at"
@@ -5562,6 +5554,10 @@
   "FijsAB": {
     "defaultMessage": "Endpoint URL:",
     "description": "MCP registry endpoint modal endpoint label"
+  },
+  "FimRbi": {
+    "defaultMessage": "Redact message content",
+    "description": "Usage tracking mode: message content redacted"
   },
   "Fj1MKc": {
     "defaultMessage": "{provider} needs an API key. Paste it once and MLflow saves it securely in AI Gateway for all future runs.",
@@ -7203,6 +7199,10 @@
     "defaultMessage": "Evaluation",
     "description": "Run type filter value"
   },
+  "KlfKtx": {
+    "defaultMessage": "Controls whether requests to this endpoint are logged as traces, and whether those traces include prompts, messages, and model responses or only usage metadata such as token consumption, latency, and status. Changes apply to requests made afterwards; existing traces are not modified.",
+    "description": "Tooltip explaining the usage tracking modes"
+  },
   "KmZ5PI": {
     "defaultMessage": "Turn {turnNumber}",
     "description": "Sequential turn number for a trace within an expanded session"
@@ -7654,6 +7654,10 @@
   "MGjmVz": {
     "defaultMessage": "Select a custom view",
     "description": "Empty-state title prompting the user to pick a saved custom view"
+  },
+  "MH93WT": {
+    "defaultMessage": "Advanced settings",
+    "description": "Expand advanced usage tracking settings"
   },
   "MHWark": {
     "defaultMessage": "Year",
@@ -11199,10 +11203,6 @@
     "defaultMessage": "Couldn't load this dataset",
     "description": "Heading shown when the V2 evaluation dataset detail page fails to fetch its dataset"
   },
-  "X3Uuiw": {
-    "defaultMessage": "Off",
-    "description": "Usage tracking disabled state"
-  },
   "X6/fKP": {
     "defaultMessage": "Unable to save the experiment name: {reason}",
     "description": "Inline error shown when the server refuses an experiment rename, with its reason, such as Permission denied"
@@ -12463,6 +12463,10 @@
     "defaultMessage": "Custom judge",
     "description": "Sub-label for a custom LLM-as-a-judge row in the run evaluation modal"
   },
+  "bHahIN": {
+    "defaultMessage": "Log requests as traces to monitor token consumption, latency, and status.",
+    "description": "Description of endpoint usage tracking"
+  },
   "bHczHw": {
     "defaultMessage": "{count, plural, one {# run} other {# runs}}",
     "description": "Number of populated runs in a session comparison group"
@@ -13358,6 +13362,10 @@
   "e2ls2b": {
     "defaultMessage": "Edit question",
     "description": "Edit review question modal title"
+  },
+  "e5/TLM": {
+    "defaultMessage": "Usage tracking",
+    "description": "Accessible name for the usage tracking mode control"
   },
   "e515YD": {
     "defaultMessage": "Grounded",
@@ -15766,10 +15774,6 @@
   "kmtWGf": {
     "defaultMessage": "{count, plural, one { # trace } other { # traces }} will be deleted.",
     "description": "Experiment page > traces view controls > Delete traces modal > Confirmation message title"
-  },
-  "knEhQp": {
-    "defaultMessage": "When enabled, all requests to this endpoint will be logged as traces. This allows you to monitor usage, debug issues, and analyze performance.",
-    "description": "Usage tracking description"
   },
   "knJfuf": {
     "defaultMessage": "Learn more about the AI Gateway in the {gatewayDocs}.",

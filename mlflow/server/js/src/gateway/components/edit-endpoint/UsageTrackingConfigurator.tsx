@@ -1,41 +1,86 @@
-import { Switch, Typography, useDesignSystemTheme } from '@databricks/design-system';
-import { FormattedMessage } from 'react-intl';
+import {
+  Button,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  Switch,
+  Typography,
+  useDesignSystemTheme,
+} from '@databricks/design-system';
+import { useState } from 'react';
+import { FormattedMessage, useIntl } from 'react-intl';
+import type { UsageTrackingMode } from '../../utils/gatewayUtils';
 
-type ComponentIds = 'mlflow.gateway.edit-endpoint.usage-tracking' | 'mlflow.gateway.create-endpoint.usage-tracking';
-
-export interface UsageTrackingConfiguratorProps {
-  value: boolean;
-  onChange: (value: boolean) => void;
-  componentId?: ComponentIds;
+export interface UsageTrackingModeControlProps {
+  mode: UsageTrackingMode;
+  onChange: (mode: UsageTrackingMode) => void;
+  disabled?: boolean;
+  compact?: boolean;
 }
 
-export const UsageTrackingConfigurator = ({
-  value,
-  onChange,
-  componentId = 'mlflow.gateway.edit-endpoint.usage-tracking',
-}: UsageTrackingConfiguratorProps) => {
+export const UsageTrackingConfigurator = ({ mode, onChange, disabled, compact }: UsageTrackingModeControlProps) => {
   const { theme } = useDesignSystemTheme();
+  const intl = useIntl();
+  const [advancedOpen, setAdvancedOpen] = useState(mode === 'metadata_only');
+  const enabled = mode !== 'off';
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
-      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
-        <Switch
-          componentId={`${componentId}.toggle`}
-          checked={value}
-          onChange={(checked) => onChange(checked)}
-          aria-label="Enable usage tracking"
-        />
-        <Typography.Text>
-          <FormattedMessage defaultMessage="Enable usage tracking" description="Label for usage tracking toggle" />
+    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+      <Switch
+        componentId="mlflow.gateway.usage-tracking.enabled"
+        css={{ alignSelf: 'flex-start' }}
+        aria-label={intl.formatMessage({
+          defaultMessage: 'Usage tracking',
+          description: 'Accessible name for the usage tracking mode control',
+        })}
+        checked={enabled}
+        onChange={(checked) => onChange(checked ? 'full' : 'off')}
+        disabled={disabled}
+      />
+      {!compact && (
+        <Typography.Text color="secondary">
+          <FormattedMessage
+            defaultMessage="Log requests as traces to monitor token consumption, latency, and status."
+            description="Description of endpoint usage tracking"
+          />
         </Typography.Text>
-      </div>
-
-      <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
-        <FormattedMessage
-          defaultMessage="When enabled, all requests to this endpoint will be logged as traces. This allows you to monitor usage, debug issues, and analyze performance."
-          description="Usage tracking description"
-        />
-      </Typography.Text>
+      )}
+      {enabled && (
+        <div css={{ paddingLeft: theme.spacing.md, borderLeft: `1px solid ${theme.colors.border}` }}>
+          <Button
+            componentId="mlflow.gateway.usage-tracking.advanced"
+            type="tertiary"
+            size="small"
+            icon={advancedOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((open) => !open)}
+          >
+            <FormattedMessage
+              defaultMessage="Advanced settings"
+              description="Expand advanced usage tracking settings"
+            />
+          </Button>
+          {advancedOpen && (
+            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs, marginTop: theme.spacing.sm }}>
+              <Switch
+                componentId="mlflow.gateway.usage-tracking.redact-content"
+                label={intl.formatMessage({
+                  defaultMessage: 'Redact message content',
+                  description: 'Usage tracking mode: message content redacted',
+                })}
+                checked={mode === 'metadata_only'}
+                onChange={(checked) => onChange(checked ? 'metadata_only' : 'full')}
+                disabled={disabled}
+              />
+              <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+                <FormattedMessage
+                  defaultMessage="Keep usage metadata, but exclude prompts, messages, and model responses from traces. Changes apply to future requests only."
+                  description="Description of the message content redaction setting"
+                />
+              </Typography.Text>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
