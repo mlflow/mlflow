@@ -22,6 +22,7 @@ jest.mock('./useCreateSecret');
 const mockMutation = () => ({ mutateAsync: jest.fn(), error: null, isLoading: false, reset: jest.fn() }) as any;
 
 const buildModel = (apiKey: string): TrafficSplitModel => ({
+  clientId: 'model-1',
   modelDefinitionName: 'model-def',
   provider: 'openai',
   modelName: 'gpt-4o',
