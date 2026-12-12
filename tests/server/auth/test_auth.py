@@ -79,6 +79,7 @@ from mlflow.server.mcp_server_api import (
     search_mcp_servers,
 )
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore as SqlAlchemyTrackingStore
 from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
     ASSISTANT_DELEGATION_HEADER,
 )
@@ -9236,6 +9237,51 @@ def test_mcp_server_search_paginates_over_request_scoped_results(
             assert len(page) == 2
 
     assert {s["name"] for s in all_readable} == set(readable)
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_experiment_reusing_a_hard_deleted_id_does_not_inherit_its_grants(client, tmp_path):
+    base = client.tracking_uri
+    first_auth = create_user(base)
+    second_auth = create_user(base)
+
+    def create_experiment(auth, name):
+        response = requests.post(
+            f"{base}/api/2.0/mlflow/experiments/create", json={"name": name}, auth=auth
+        )
+        assert response.status_code == 200
+        return response.json()["experiment_id"]
+
+    def get_experiment(auth, experiment_id):
+        return requests.get(
+            f"{base}/api/2.0/mlflow/experiments/get",
+            params={"experiment_id": experiment_id},
+            auth=auth,
+        )
+
+    experiment_id = create_experiment(first_auth, "first")
+    response = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/delete",
+        json={"experiment_id": experiment_id},
+        auth=first_auth,
+    )
+    assert response.status_code == 200
+    tracking_store = SqlAlchemyTrackingStore(
+        f"sqlite:///{tmp_path / 'sqlalchemy.db'}", tmp_path.joinpath("artifacts").as_uri()
+    )
+    try:
+        tracking_store._hard_delete_experiment(experiment_id)
+    finally:
+        tracking_store.engine.dispose()
+
+    # SQLite hands the freed id to the next experiment.
+    assert create_experiment(second_auth, "second") == experiment_id
+    assert get_experiment(second_auth, experiment_id).status_code == 200
+    assert get_experiment(first_auth, experiment_id).status_code == 403
 
 
 @pytest.mark.parametrize(
