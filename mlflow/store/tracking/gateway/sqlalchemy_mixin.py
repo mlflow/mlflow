@@ -1078,8 +1078,8 @@ class SqlAlchemyGatewayStoreMixin:
             if linkage_type:
                 query = query.filter(SqlGatewayEndpointModelMapping.linkage_type == linkage_type)
 
-            sql_mapping = query.first()
-            if not sql_mapping:
+            sql_mappings = query.all()
+            if not sql_mappings:
                 sql_endpoint = (
                     self
                     ._get_query(session, SqlGatewayEndpoint)
@@ -1098,7 +1098,8 @@ class SqlAlchemyGatewayStoreMixin:
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
 
-            session.delete(sql_mapping)
+            for sql_mapping in sql_mappings:
+                session.delete(sql_mapping)
             self._invalidate_secret_cache()
 
     def create_endpoint_binding(

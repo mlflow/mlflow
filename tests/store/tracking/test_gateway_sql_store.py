@@ -1343,6 +1343,113 @@ def test_detach_nonexistent_mapping_raises(store: SqlAlchemyStore):
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
 
+@pytest.mark.parametrize(
+    ("linkage_type", "expected_linkages"),
+    [
+        (None, set()),
+        ("PRIMARY", {GatewayModelLinkageType.FALLBACK}),
+        ("FALLBACK", {GatewayModelLinkageType.PRIMARY}),
+    ],
+    ids=["all-linkages", "primary-only", "fallback-only"],
+)
+def test_detach_model_with_multiple_linkages(
+    store: SqlAlchemyStore, workspaces_enabled, linkage_type, expected_linkages
+):
+    secret = store.create_gateway_secret(
+        secret_name="multi-link-key", secret_value={"api_key": "value"}
+    )
+    model = store.create_gateway_model_definition(
+        name="multi-link-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4o"
+    )
+    other_model = store.create_gateway_model_definition(
+        name="other-link-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o-mini",
+    )
+    primary_config = GatewayEndpointModelConfig(
+        model_definition_id=model.model_definition_id,
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+        weight=1.0,
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="multi-link-endpoint",
+        model_configs=[
+            primary_config,
+            GatewayEndpointModelConfig(
+                model_definition_id=model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                fallback_order=1,
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=other_model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+    other_endpoint = store.create_gateway_endpoint(
+        name="other-link-endpoint", model_configs=[primary_config]
+    )
+
+    if workspaces_enabled:
+        with WorkspaceContext(f"other-workspace-{uuid.uuid4().hex}"):
+            with pytest.raises(MlflowException, match="GatewayEndpoint not found") as exc:
+                store.detach_model_from_endpoint(
+                    endpoint_id=endpoint.endpoint_id,
+                    model_definition_id=model.model_definition_id,
+                    linkage_type=linkage_type,
+                )
+            assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+    store.detach_model_from_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        model_definition_id=model.model_definition_id,
+        linkage_type=linkage_type,
+    )
+
+    remaining = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).model_mappings
+    assert {
+        mapping.linkage_type
+        for mapping in remaining
+        if mapping.model_definition_id == model.model_definition_id
+    } == expected_linkages
+    assert [
+        mapping.model_definition_id
+        for mapping in remaining
+        if mapping.model_definition_id != model.model_definition_id
+    ] == [other_model.model_definition_id]
+    other_mappings = store.get_gateway_endpoint(
+        endpoint_id=other_endpoint.endpoint_id
+    ).model_mappings
+    assert [mapping.model_definition_id for mapping in other_mappings] == [
+        model.model_definition_id
+    ]
+    assert (
+        store.get_gateway_model_definition(model.model_definition_id).model_definition_id
+        == model.model_definition_id
+    )
+
+    with pytest.raises(MlflowException, match="not attached") as exc:
+        store.detach_model_from_endpoint(
+            endpoint_id=endpoint.endpoint_id,
+            model_definition_id=model.model_definition_id,
+            linkage_type=linkage_type,
+        )
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+@pytest.mark.parametrize("linkage_type", [None, "PRIMARY"])
+def test_detach_model_from_missing_endpoint_raises(store: SqlAlchemyStore, linkage_type):
+    with pytest.raises(MlflowException, match="GatewayEndpoint not found") as exc:
+        store.detach_model_from_endpoint(
+            endpoint_id="missing-endpoint",
+            model_definition_id="missing-model",
+            linkage_type=linkage_type,
+        )
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
 # =============================================================================
 # Binding Operations
 # =============================================================================
