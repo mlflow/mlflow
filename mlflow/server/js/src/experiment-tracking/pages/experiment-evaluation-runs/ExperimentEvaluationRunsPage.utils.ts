@@ -3,6 +3,8 @@ import type { RunsGroupByConfig } from '../../components/experiment-page/utils/e
 import type { RunGroupByGroupingValue } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { RunGroupingMode } from '../../components/experiment-page/utils/experimentPage.row-types';
 import { getParentRunTagName } from '../../actions';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
+import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
 import { getEvalRunLineageGroupValue } from '../eval-run-details/evalRunLineage';
 
 export type ExperimentEvaluationRunsGroupData = {
@@ -33,10 +35,11 @@ const getGroupValues = (run: RunEntity, groupBy: RunsGroupByConfig): RunGroupByG
         values.push({
           mode: RunGroupingMode.Dataset,
           groupByData: 'dataset',
-          // in genai evaluate, it's not possible to have multiple dataset inputs,
-          // so we can just use the first one. however, this logic will need
-          // to be updated if we support multiple dataset inputs in the future
-          value: run.inputs?.datasetInputs?.[0]?.dataset?.digest ?? null,
+          value:
+            (shouldEnableNewEvalRunsUi()
+              ? getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)
+              : run.inputs?.datasetInputs?.[0]
+            )?.dataset?.digest ?? null,
         });
         break;
       case RunGroupingMode.Param:
