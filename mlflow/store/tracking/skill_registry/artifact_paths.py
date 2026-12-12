@@ -159,10 +159,12 @@ def registry_upload_root(
         prefix = None
     try:
         uri = urlsplit(source)
-        if uri.netloc or uri.query:
+        if uri.netloc:
             return None
         path = _decode(uri.path).strip("/")
         parts = path.split("/") if path else []
+        if prefix:
+            parts.extend(_decode(prefix).split("/"))
         # Named workspaces expose their upload tree through either spelling. The default
         # workspace serves unprefixed uploads at the legacy root.
         if (
@@ -172,8 +174,6 @@ def registry_upload_root(
             and parts[1] == workspace
         ):
             parts = parts[2:]
-        if prefix:
-            parts.extend(_decode(prefix).split("/"))
     except ValueError:
         return None
     if len(parts) < 3 or (root := parts.pop(0)) not in (

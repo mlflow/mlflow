@@ -207,16 +207,18 @@ def test_nested_reimport_with_encoded_uri_retains_upload(store, artifact_root, p
     assert not (artifact_root / path).exists()
 
 
-@pytest.mark.parametrize("fragment", ["", "#bookmark"], ids=["plain-source", "source-fragment"])
+@pytest.mark.parametrize(
+    "suffix", ["", "#bookmark", "?revision=1"], ids=["plain", "fragment", "query"]
+)
 def test_soft_deleted_skill_retains_package_after_plugin_and_metadata_are_gone(
-    store, artifact_root, package, fragment
+    store, artifact_root, package, suffix
 ):
     uri = store_agent_plugin_tree(package, "tools", "acme")
     parent, token = uri.rsplit("/", 1)
     store.create_skill_version(
         "lint",
         source_type="mlflow",
-        source=parent + fragment,
+        source=parent + suffix,
         subpath=f"{token}/skills/lint",
         status="draft",
     )
@@ -239,7 +241,7 @@ def test_soft_deleted_skill_retains_package_after_plugin_and_metadata_are_gone(
     delete_skill("lint")
     assert not tree.exists()
     with pytest.raises(MlflowException, match="retired"):
-        store.create_skill_version("lint", source_type="mlflow", source=uri + fragment)
+        store.create_skill_version("lint", source_type="mlflow", source=uri + suffix)
 
 
 def test_failed_cascade_restores_flushed_plugin_and_preserves_content(

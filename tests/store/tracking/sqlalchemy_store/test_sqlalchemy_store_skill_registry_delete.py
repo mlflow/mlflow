@@ -516,20 +516,28 @@ def test_package_ownership_and_references_are_isolated_between_workspaces(
         assert store.delete_agent_plugin_and_collect_artifacts("tools") == []
 
 
-def test_prefixed_plugin_reference_retains_upload_in_its_named_workspace(store, workspaces_enabled):
+@pytest.mark.parametrize("split_source", [False, True], ids=["full-uri", "split-workspace"])
+def test_prefixed_plugin_reference_retains_upload_in_its_named_workspace(
+    store, workspaces_enabled, split_source
+):
     if not workspaces_enabled:
         pytest.skip("workspace prefixes only alias the upload root in a named workspace")
     with WorkspaceContext("team-a"):
         path = new_agent_plugin_upload_path("tools")
-        source = to_artifact_uri(f"workspaces/team-a/{path}")
+        if split_source:
+            source = to_artifact_uri("workspaces")
+            subpath = f"team-a/{path}"
+        else:
+            source = to_artifact_uri(f"workspaces/team-a/{path}")
+            subpath = None
         store.record_agent_plugin_upload(path)
         for name in ("tools", "importer"):
             store.create_agent_plugin(name)
         _package_version(store, "tools", to_artifact_uri(path))
-        _package_version(store, "importer", source)
+        _package_version(store, "importer", source, subpath)
 
         assert store.delete_agent_plugin_and_collect_artifacts("tools") == []
         assert store.delete_agent_plugin_and_collect_artifacts("importer") == [path]
         store.create_agent_plugin("importer")
         with pytest.raises(MlflowException, match="retired"):
-            _package_version(store, "importer", source)
+            _package_version(store, "importer", source, subpath)
