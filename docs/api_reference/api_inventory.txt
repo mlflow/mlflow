@@ -1989,6 +1989,7 @@ mlflow.server.auth.entities.WorkspacePermission.from_json
 mlflow.server.auth.entities.WorkspacePermission.to_json
 mlflow.server.get_app_client
 mlflow.set_active_model
+mlflow.set_agent
 mlflow.set_experiment
 mlflow.set_experiment_tag
 mlflow.set_experiment_tags
