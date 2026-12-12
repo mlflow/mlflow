@@ -343,6 +343,7 @@ from mlflow.utils.rest_utils import MlflowHostCreds
 from mlflow.utils.server_info import (
     SERVER_INFO_ARTIFACT_SERVING_ENABLED,
     SERVER_INFO_ARTIFACTS_PRESIGNED_ONLY,
+    SERVER_INFO_IMAGE_CHART_SHOW_RUN_PARAMS,
     SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED,
     SERVER_INFO_MULTIPART_DOWNLOADS_ENABLED,
     SERVER_INFO_MULTIPART_UPLOADS_ENABLED,
@@ -630,6 +631,24 @@ def test_server_info_advertises_presigned_only_mode(monkeypatch):
 
     assert response.status_code == 200
     assert response.get_json()[SERVER_INFO_ARTIFACTS_PRESIGNED_ONLY] is True
+
+
+def test_server_info_image_chart_show_run_params_defaults_to_true(monkeypatch):
+    monkeypatch.delenv("MLFLOW_UI_IMAGE_CHART_SHOW_RUN_PARAMS", raising=False)
+
+    with app.test_client() as c:
+        response = c.get("/api/3.0/mlflow/server-info")
+
+    assert response.get_json()[SERVER_INFO_IMAGE_CHART_SHOW_RUN_PARAMS] is True
+
+
+def test_server_info_advertises_image_chart_show_run_params(monkeypatch):
+    monkeypatch.setenv("MLFLOW_UI_IMAGE_CHART_SHOW_RUN_PARAMS", "false")
+
+    with app.test_client() as c:
+        response = c.get("/api/3.0/mlflow/server-info")
+
+    assert response.get_json()[SERVER_INFO_IMAGE_CHART_SHOW_RUN_PARAMS] is False
 
 
 def test_server_info_artifacts_only_skips_tracking_store_and_advertises_artifact_capabilities(
