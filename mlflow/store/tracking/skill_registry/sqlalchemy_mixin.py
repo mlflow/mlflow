@@ -1643,20 +1643,25 @@ class SqlAlchemySkillRegistryMixin:
             skills = [parent] if model is SqlSkill else []
             if cascade:
                 member = SqlAgentPluginVersionMember
-                members = (
-                    session
-                    .query(member.member_organization, member.member_name)
-                    .filter_by(
-                        plugin_workspace=plugin.workspace,
-                        plugin_organization=organization,
-                        plugin_name=name,
-                    )
-                    .all()
+                member_query = session.query(
+                    member.member_organization, member.member_name
+                ).filter_by(
+                    plugin_workspace=plugin.workspace,
+                    plugin_organization=organization,
+                    plugin_name=name,
                 )
+                members = set(member_query.all())
                 skills = [
                     self._lock_registry_parent(session, SqlSkill, member_name, member_org)
-                    for member_org, member_name in sorted(set(members))
+                    for member_org, member_name in sorted(members)
                 ]
+                # A Skill can be deleted and its name reused while we wait for the locks.
+                if set(member_query.all()) != members:
+                    raise MlflowException(
+                        f"Skill membership changed while deleting agent plugin '{name}'. "
+                        "Retry the deletion.",
+                        RESOURCE_CONFLICT,
+                    )
 
             # Check all incoming references before removing any memberships.
             stale = self._preflight_skill_deletions(session, skills, plugin)
