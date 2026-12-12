@@ -929,6 +929,22 @@ class SqlAlchemyStore(AbstractStore):
             )
         return tags[0]
 
+    def _validate_tag_key_matches_stored_key(self, session, name, key):
+        # With a case-insensitive, accent-insensitive, or trailing-space-padded tag-key collation
+        # (e.g. MySQL or SQL Server), a key such as `MLFLOW.PROMPT.IS_PROMPT ` matches the stored
+        # prompt marker, so writing or deleting it would change whether the entity is a prompt.
+        existing_tag = self._get_registered_model_tag(session, name, key)
+        if (
+            existing_tag is not None
+            and existing_tag.key != key
+            and existing_tag.key == IS_PROMPT_TAG_KEY
+        ):
+            raise MlflowException.invalid_parameter_value(
+                f"Tag '{key}' matches the stored tag '{existing_tag.key}', which marks an entity "
+                "as a prompt or a model and cannot be modified or deleted."
+            )
+        return existing_tag
+
     def set_registered_model_tag(self, name, tag):
         """
         Set a tag for the registered model.
@@ -945,6 +961,7 @@ class SqlAlchemyStore(AbstractStore):
         with self.ManagedSessionMaker(read_only=False) as session:
             # check if registered model exists
             sql_registered_model = self._get_registered_model(session, name)
+            self._validate_tag_key_matches_stored_key(session, name, tag.key)
             session.merge(
                 SqlRegisteredModelTag(
                     workspace=sql_registered_model.workspace,
@@ -970,7 +987,7 @@ class SqlAlchemyStore(AbstractStore):
         with self.ManagedSessionMaker(read_only=False) as session:
             # check if registered model exists
             self._get_registered_model(session, name)
-            existing_tag = self._get_registered_model_tag(session, name, key)
+            existing_tag = self._validate_tag_key_matches_stored_key(session, name, key)
             if existing_tag is not None:
                 session.delete(existing_tag)
 
