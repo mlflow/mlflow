@@ -30,7 +30,6 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayGuardrail,
     SqlGatewayGuardrailConfig,
     SqlGatewayModelDefinition,
-    SqlGatewaySecret,
     SqlIssue,
     SqlLabelSchema,
     SqlLoggedModel,
@@ -47,6 +46,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlReviewQueueUser,
     SqlRun,
     SqlScorer,
+    SqlSecret,
     SqlSkill,
     SqlSkillAlias,
     SqlSkillTag,
@@ -162,7 +162,7 @@ class WorkspaceAwareSqlAlchemyStore(WorkspaceAwareMixin, SqlAlchemyStore):
             )
 
         if model in (
-            SqlGatewaySecret,
+            SqlSecret,
             SqlGatewayEndpoint,
             SqlGatewayModelDefinition,
             SqlGatewayBudgetPolicy,
