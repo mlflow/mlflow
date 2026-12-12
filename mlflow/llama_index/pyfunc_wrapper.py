@@ -5,10 +5,14 @@ import uuid
 import weakref
 from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
+
+import numpy as np
 
 if TYPE_CHECKING:
     from llama_index.core import QueryBundle
 
+from mlflow.exceptions import MlflowException
 from mlflow.models.utils import _convert_llm_input_data
 
 CHAT_ENGINE_NAME = "chat"
@@ -37,6 +41,35 @@ def _run_event_loop(loop: asyncio.AbstractEventLoop) -> None:
         loop.run_forever()
     finally:
         loop.close()
+
+
+def _validate_no_content_block_resource_reference(data: Any) -> None:
+    """
+    Refuse LlamaIndex content blocks in prediction input that point at a local file or a remote
+    URL. LlamaIndex resolves a block's ``path`` or ``url`` by reading the file or fetching the URL
+    in the process that runs the model, so input data must carry the content inline instead.
+    ``data:`` URLs are decoded in place and remain accepted.
+    """
+    if isinstance(data, dict):
+        # LlamaIndex selects the content block class by the ``block_type`` discriminator, so a
+        # dict without it is never turned into a block.
+        if "block_type" in data:
+            if data.get("path") is not None:
+                raise MlflowException.invalid_parameter_value(
+                    "Content blocks in the input must not set 'path'. Pass the content inline "
+                    "instead, e.g. as base64-encoded data or a 'data:' URL."
+                )
+            url = data.get("url")
+            if url is not None and urlparse(str(url)).scheme != "data":
+                raise MlflowException.invalid_parameter_value(
+                    "Content blocks in the input must not set 'url' other than a 'data:' URL. "
+                    "Pass the content inline instead, e.g. as base64-encoded data."
+                )
+        for value in data.values():
+            _validate_no_content_block_resource_reference(value)
+    elif isinstance(data, (list, tuple, np.ndarray)):
+        for item in data:
+            _validate_no_content_block_resource_reference(item)
 
 
 def _convert_llm_input_data_with_unwrapping(data):
@@ -135,6 +168,7 @@ class ChatEngineWrapper(_LlamaIndexModelWrapperBase):
     ) -> dict[str, Any]:
         from llama_index.core.llms import ChatMessage
 
+        _validate_no_content_block_resource_reference(data)
         if chat_message_history := data.get(_CHAT_MESSAGE_HISTORY_PARAMETER_NAME):
             if isinstance(chat_message_history, list):
                 if all(isinstance(message, dict) for message in chat_message_history):
@@ -242,6 +276,7 @@ class WorkflowWrapper(_LlamaIndexModelWrapperBase):
     async def _predict_single(self, x: dict[str, Any]) -> Any:
         if not isinstance(x, dict):
             raise ValueError(f"Unsupported input type: {type(x)}. It must be a dictionary.")
+        _validate_no_content_block_resource_reference(x)
         handler = self._llama_model.run(**x)
         result = asyncio.ensure_future(handler)
         try:
