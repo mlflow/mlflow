@@ -12,6 +12,9 @@ _logger = logging.getLogger(__name__)
 DEMO_EXPERIMENT_NAME = "MLflow Demo"
 DEMO_PROMPT_PREFIX = "mlflow-demo"
 DEMO_VERSION_TAG_PREFIX = "mlflow.demo.version."
+# Set when the demo creates its experiment, so the experiment counts as demo-owned before the
+# first generator stores its version tag (e.g. if that generator fails partway through).
+DEMO_OWNER_TAG = "mlflow.demo.owner"
 
 
 def validate_demo_experiment(experiment) -> None:
@@ -22,12 +25,34 @@ def validate_demo_experiment(experiment) -> None:
     """
     if experiment is None:
         return
-    if not any(key.startswith(DEMO_VERSION_TAG_PREFIX) for key in experiment.tags):
+    if DEMO_OWNER_TAG not in experiment.tags and not any(
+        key.startswith(DEMO_VERSION_TAG_PREFIX) for key in experiment.tags
+    ):
         raise MlflowException(
             f"An experiment named '{DEMO_EXPERIMENT_NAME}' already exists and was not created "
             "by the MLflow demo. Rename or delete it to generate the demo.",
             error_code=RESOURCE_ALREADY_EXISTS,
         )
+
+
+def ensure_demo_experiment() -> None:
+    """Create the demo experiment with the owner tag, or validate the existing one."""
+    from mlflow.entities import ExperimentTag
+
+    store = _get_store()
+    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+    if experiment is None:
+        try:
+            store.create_experiment(
+                DEMO_EXPERIMENT_NAME, tags=[ExperimentTag(DEMO_OWNER_TAG, "true")]
+            )
+            return
+        except MlflowException as e:
+            if e.error_code != "RESOURCE_ALREADY_EXISTS":
+                raise
+            # Created concurrently by another process; validate that one instead.
+            experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+    validate_demo_experiment(experiment)
 
 
 class DemoFeature(str, Enum):

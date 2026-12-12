@@ -5,7 +5,13 @@ import pytest
 
 import mlflow
 from mlflow.demo import generate_all_demos
-from mlflow.demo.base import BaseDemoGenerator, DemoFeature, DemoResult
+from mlflow.demo.base import (
+    DEMO_EXPERIMENT_NAME,
+    DEMO_OWNER_TAG,
+    BaseDemoGenerator,
+    DemoFeature,
+    DemoResult,
+)
 from mlflow.environment_variables import MLFLOW_WORKSPACE
 from mlflow.exceptions import MlflowException
 from mlflow.utils.workspace_context import (
@@ -56,6 +62,36 @@ def test_generate_all_demos_refuses_same_name_experiment_not_created_by_demo(stu
 
     assert not stub_generator.delete_demo_called
     assert not stub_generator.generate_called
+
+
+def test_generate_all_demos_creates_experiment_with_owner_tag(stub_generator):
+    with mock.patch("mlflow.demo.demo_registry") as mock_registry:
+        mock_registry.list_generators.return_value = ["stub"]
+        mock_registry.get.return_value = lambda: stub_generator
+
+        generate_all_demos()
+
+    experiment = mlflow.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+    assert experiment.tags[DEMO_OWNER_TAG] == "true"
+
+
+def test_generate_all_demos_retry_succeeds_after_generator_fails(stub_generator):
+    def failing_generate():
+        mlflow.set_experiment(DEMO_EXPERIMENT_NAME)
+        raise RuntimeError("generation interrupted")
+
+    with mock.patch("mlflow.demo.demo_registry") as mock_registry:
+        mock_registry.list_generators.return_value = ["stub"]
+        mock_registry.get.return_value = lambda: stub_generator
+
+        with mock.patch.object(stub_generator, "generate", side_effect=failing_generate):
+            with pytest.raises(RuntimeError, match="generation interrupted"):
+                generate_all_demos()
+
+        results = generate_all_demos()
+
+    assert len(results) == 1
+    assert stub_generator.generate_called
 
 
 def test_generate_all_demos_empty_registry():
