@@ -1072,7 +1072,9 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
         elif expectation := a.get("expectation"):
-            result[f"{name}/value"] = expectation.get("value")
+            # Don't let a same-name expectation overwrite a feedback verdict that was
+            # already processed; feedback above always takes precedence.
+            result.setdefault(f"{name}/value", expectation.get("value"))
 
     return result
 
