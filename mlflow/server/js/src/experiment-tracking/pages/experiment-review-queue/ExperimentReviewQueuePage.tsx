@@ -1,4 +1,4 @@
-import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, Modal, PlusIcon, TableSkeleton } from '@databricks/design-system';
 import {
@@ -20,23 +20,31 @@ import { FocusedReview } from './FocusedReview';
 import { ManageQuestionsModal } from './ManageQuestionsModal';
 import { QueueSettingsModal } from './QueueSettingsModal';
 import { ReviewQueueEmptyState } from './ReviewQueueEmptyState';
-import { ReviewQueueList } from './ReviewQueueList';
+import { ReviewQueueList, ReviewSourceFilter, type ReviewSourceFilterProps } from './ReviewQueueList';
 import { ReviewQueueSidebar } from './ReviewQueueSidebar';
 import { useCanEditReviews, useCanManageReviews } from './hooks/useCanManageReviews';
 import { useDeleteReviewQueueMutation } from './hooks/useDeleteReviewQueueMutation';
 import { useGetOrCreateUserQueueMutation } from './hooks/useGetOrCreateUserQueueMutation';
 import { useListReviewQueueItemsQuery } from './hooks/useListReviewQueueItemsQuery';
 import { useListReviewQueuesQuery } from './hooks/useListReviewQueuesQuery';
-import { getReviewQueuePageRoute, useReviewQueueSearchParams } from './hooks/useReviewQueueSearchParams';
+import { getPersonalReviewItemKey, usePersonalReviewItems } from './hooks/usePersonalReviewItems';
+import {
+  ALL_REVIEW_SOURCES,
+  getReviewQueuePageRoute,
+  useReviewQueueSearchParams,
+} from './hooks/useReviewQueueSearchParams';
 import { useUpdateReviewQueueMutation } from './hooks/useUpdateReviewQueueMutation';
 import { useRemoveItemsFromReviewQueueMutation } from './hooks/useRemoveItemsFromReviewQueueMutation';
 import { DEFAULT_REVIEWER, displayUser, useIsReviewerResolved, useReviewer } from './hooks/useReviewer';
 import { useSetReviewQueueItemStatusMutation } from './hooks/useSetReviewQueueItemStatusMutation';
-import { canDeleteQueue, canManageQueue, canRemoveQueueItems, sameUser } from './queuePermissions';
+import { canDeleteQueue, canManageQueue, canRemoveQueueItems, isQueueMember, sameUser } from './queuePermissions';
 import { getReviewQueueCreateCustomViewUrl } from './reviewQueueCustomViewNavigation';
 import { useHeaderVisibility } from '../experiment-page-tabs/ExperimentPageHeaderVisibilityContext';
 import type { ReviewQueueItem, ReviewStatus } from './types';
 import { useSetExperimentBreadcrumbTitle } from '../experiment-page-tabs/ExperimentPageRevampContext';
+
+const isInPersonalReviewSource = (item: ReviewQueueItem, source: string) =>
+  source === ALL_REVIEW_SOURCES || item.queue_id === source;
 
 // Custom views pull in @a2ui (ESM-only); keep them off the review page's static module graph.
 const LazyExperimentCustomViewDefinitionProvider = lazy(() =>
@@ -72,8 +80,18 @@ const ExperimentReviewQueuePage = () => {
 
   // Queue selection and the trace open in focused review (null = show the
   // queue's trace table) live in the URL, so both are shareable links.
-  const { selectedQueueId, openItemId, startReviewRequested, selectQueue, setOpenItemId, consumeStartReview } =
-    useReviewQueueSearchParams();
+  const {
+    selectedQueueId,
+    myReviewsRequested,
+    openItemId,
+    startReviewRequested,
+    reviewSource,
+    selectQueue,
+    selectMyReviews,
+    setReviewSource,
+    setOpenItemId,
+    consumeStartReview,
+  } = useReviewQueueSearchParams();
   const [manageOpen, setManageOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   // The queue open in "Manage queue" (questions + members), from the right-pane gear.
@@ -134,12 +152,33 @@ const ExperimentReviewQueuePage = () => {
     () => reviewQueues.find((q) => q.queue_id === selectedQueueId) ?? null,
     [reviewQueues, selectedQueueId],
   );
+  const ownUserQueue = reviewQueues.find((queue) => queue.queue_type === 'USER' && sameUser(queue.name, reviewer));
+  const personalQueues = useMemo(
+    () =>
+      ownUserQueue
+        ? []
+        : reviewQueues.filter((queue) => queue.queue_type === 'CUSTOM' && isQueueMember(queue, reviewer)),
+    [ownUserQueue, reviewQueues, reviewer],
+  );
+  const myReviewsSelected = myReviewsRequested && !ownUserQueue && personalQueues.length > 0;
+  const personalReview = usePersonalReviewItems({
+    queues: personalQueues,
+    reviewer,
+    enabled: myReviewsSelected,
+  });
+  useEffect(() => {
+    if (myReviewsRequested && ownUserQueue) {
+      selectQueue(ownUserQueue.queue_id, { preserveStartReview: true });
+    }
+  }, [myReviewsRequested, ownUserQueue, selectQueue]);
   useSetExperimentBreadcrumbTitle(
-    selectedQueue
-      ? selectedQueue.queue_type === 'USER'
-        ? displayUser(selectedQueue.name, intl)
-        : selectedQueue.name
-      : undefined,
+    myReviewsSelected
+      ? displayUser(reviewer, intl)
+      : selectedQueue
+        ? selectedQueue.queue_type === 'USER'
+          ? displayUser(selectedQueue.name, intl)
+          : selectedQueue.name
+        : undefined,
   );
   const editingQueue = useMemo(
     () => (editingQueueId ? (reviewQueues.find((q) => q.queue_id === editingQueueId) ?? null) : null),
@@ -197,10 +236,27 @@ const ExperimentReviewQueuePage = () => {
     queueId: selectedQueueId ?? '',
     enabled: Boolean(selectedQueueId),
   });
+  const effectiveReviewSource = personalReview.sourceQueues.some((queue) => queue.queue_id === reviewSource)
+    ? reviewSource
+    : ALL_REVIEW_SOURCES;
+  const personalRows = useMemo(
+    () =>
+      effectiveReviewSource === ALL_REVIEW_SOURCES
+        ? personalReview.rows
+        : personalReview.rows.filter((row) => isInPersonalReviewSource(row.item, effectiveReviewSource)),
+    [effectiveReviewSource, personalReview.rows],
+  );
+  const personalOpenRow = useMemo(
+    () => personalRows.find((row) => row.key === openItemId || row.item.item_id === openItemId),
+    [openItemId, personalRows],
+  );
+  const activeTraces = myReviewsSelected ? personalRows.map((row) => row.item) : traces;
+  const orderingTraces = myReviewsSelected ? personalReview.rows.map((row) => row.item) : activeTraces;
+  const activeItemsLoading = myReviewsSelected ? personalReview.isLoading : itemsLoading;
   // Each trace's own creation time, to order the queue by when traces were
   // produced (not when they were added to the queue). Shares the cache with the
   // trace-list preview fetch.
-  const { data: orderingTraceData } = useGetTracesById(traces.map((t) => t.item_id));
+  const { data: orderingTraceData } = useGetTracesById(orderingTraces.map((t) => t.item_id));
   const traceCreatedMsById = useMemo(() => {
     const map = new Map<string, number>();
     (orderingTraceData ?? []).forEach((t) => {
@@ -212,33 +268,48 @@ const ExperimentReviewQueuePage = () => {
     });
     return map;
   }, [orderingTraceData]);
+  const byTraceNewest = useCallback(
+    (a: ReviewQueueItem, b: ReviewQueueItem) =>
+      (traceCreatedMsById.get(b.item_id) ?? 0) - (traceCreatedMsById.get(a.item_id) ?? 0),
+    [traceCreatedMsById],
+  );
   // Queue order for review: completed (terminal) traces first, then the to-do
   // (pending) traces, each by trace creation time (newest first). This puts the
   // to-do traces contiguous at the end so "Start review" lands on the first
   // to-do and Next walks the rest through to the end. The same order drives both
   // the list display and the focused view's prev/next.
   const orderedTraces = useMemo(() => {
-    const byTraceNewest = (a: ReviewQueueItem, b: ReviewQueueItem) =>
-      (traceCreatedMsById.get(b.item_id) ?? 0) - (traceCreatedMsById.get(a.item_id) ?? 0);
-    const done = traces.filter((t) => t.status !== 'PENDING').sort(byTraceNewest);
-    const todo = traces.filter((t) => t.status === 'PENDING').sort(byTraceNewest);
+    const done = activeTraces.filter((t) => t.status !== 'PENDING').sort(byTraceNewest);
+    const todo = activeTraces.filter((t) => t.status === 'PENDING').sort(byTraceNewest);
     return [...done, ...todo];
-  }, [traces, traceCreatedMsById]);
+  }, [activeTraces, byTraceNewest]);
 
   // A `?startReview=true` deep link mirrors the "Start review" button: once
   // the selected queue's items are in, jump to the first to-do trace (or stay
   // on the list when there's none) and drop the one-shot intent param.
   useEffect(() => {
-    if (!startReviewRequested || !selectedQueue || itemsLoading) {
+    if (!startReviewRequested || (!selectedQueue && !myReviewsSelected) || activeItemsLoading) {
       return;
     }
     const firstToDo = orderedTraces.find((t) => t.status === 'PENDING');
-    consumeStartReview(firstToDo?.item_id ?? null);
-  }, [startReviewRequested, selectedQueue, itemsLoading, orderedTraces, consumeStartReview]);
+    consumeStartReview(
+      firstToDo ? (myReviewsSelected ? getPersonalReviewItemKey(firstToDo) : firstToDo.item_id) : null,
+    );
+  }, [startReviewRequested, selectedQueue, myReviewsSelected, activeItemsLoading, orderedTraces, consumeStartReview]);
 
   // A user queue inherits all of the experiment's schemas; a custom queue uses
   // its explicit subset.
   const questionSchemas = useMemo(() => {
+    if (myReviewsSelected) {
+      const openQueue = personalOpenRow?.queue;
+      const sourceQueues = openQueue
+        ? [openQueue]
+        : effectiveReviewSource === ALL_REVIEW_SOURCES
+          ? personalReview.sourceQueues
+          : personalReview.sourceQueues.filter((queue) => queue.queue_id === effectiveReviewSource);
+      const schemaIds = new Set(sourceQueues.flatMap((queue) => queue.schema_ids ?? []));
+      return labelSchemas.filter((schema) => schemaIds.has(schema.schema_id));
+    }
     if (!selectedQueue) {
       return [];
     }
@@ -247,10 +318,37 @@ const ExperimentReviewQueuePage = () => {
     }
     const ids = new Set(selectedQueue.schema_ids ?? []);
     return labelSchemas.filter((s) => ids.has(s.schema_id));
-  }, [selectedQueue, labelSchemas]);
+  }, [
+    effectiveReviewSource,
+    labelSchemas,
+    myReviewsSelected,
+    personalOpenRow,
+    personalReview.sourceQueues,
+    selectedQueue,
+  ]);
   const latestQuestionCreatedAtMs = questionSchemas.reduce((max, s) => Math.max(max, s.created_at ?? 0), 0);
+  const latestQuestionCreatedAtMsByQueueId = useMemo(
+    () =>
+      new Map(
+        personalReview.sourceQueues.map((queue) => {
+          const schemaIds = new Set(queue.schema_ids ?? []);
+          return [
+            queue.queue_id,
+            labelSchemas.reduce(
+              (max, schema) => (schemaIds.has(schema.schema_id) ? Math.max(max, schema.created_at ?? 0) : max),
+              0,
+            ),
+          ] as const;
+        }),
+      ),
+    [labelSchemas, personalReview.sourceQueues],
+  );
 
-  const openItem = useMemo(() => traces.find((t) => t.item_id === openItemId) ?? null, [traces, openItemId]);
+  const openItem = useMemo(
+    () =>
+      myReviewsSelected ? (personalOpenRow?.item ?? null) : (traces.find((t) => t.item_id === openItemId) ?? null),
+    [myReviewsSelected, openItemId, personalOpenRow, traces],
+  );
   const nowMs = Date.now();
 
   // Focus mode (a trace open) dedicates the full page to the review: the queue
@@ -333,16 +431,55 @@ const ExperimentReviewQueuePage = () => {
   };
 
   const setOpenStatus = async (status: ReviewStatus) => {
-    if (!selectedQueueId || !openItem) {
+    const queueId = myReviewsSelected ? openItem?.queue_id : selectedQueueId;
+    if (!queueId || !openItem) {
       return;
     }
     await setReviewQueueItemStatusAsync({
-      queue_id: selectedQueueId,
+      queue_id: queueId,
       item_id: openItem.item_id,
       status,
       // Attribution only applies to the terminal states; reopen clears it.
       completed_by: status === 'PENDING' ? undefined : reviewer,
     });
+  };
+
+  const changePersonalSource = (source: string) => {
+    if (!personalOpenRow) {
+      setReviewSource(source, { openItemId: null });
+      return;
+    }
+    if (isInPersonalReviewSource(personalOpenRow.item, source)) {
+      setReviewSource(source);
+      return;
+    }
+    const rows = personalReview.rows
+      .filter((row) => isInPersonalReviewSource(row.item, source))
+      .sort((a, b) => byTraceNewest(a.item, b.item));
+    const first = rows.find((row) => row.item.status === 'PENDING') ?? rows[0];
+    setReviewSource(source, { openItemId: first?.key ?? null });
+  };
+  const personalSourceFilter: ReviewSourceFilterProps = {
+    value: effectiveReviewSource,
+    options: [
+      {
+        value: ALL_REVIEW_SOURCES,
+        label: intl.formatMessage({
+          defaultMessage: 'All queues',
+          description: 'Personal review source filter: option for showing reviews from every queue',
+        }),
+      },
+      ...personalReview.sourceQueues.map((queue) => ({ value: queue.queue_id, label: queue.name })),
+    ],
+    onChange: changePersonalSource,
+  };
+  const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
+    const latestRows = await personalReview.refetchRows();
+    const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
+    const next = candidates.find(
+      (candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING',
+    );
+    return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
   };
 
   let rightContent: React.ReactNode;
@@ -378,7 +515,7 @@ const ExperimentReviewQueuePage = () => {
         }
       />
     );
-  } else if (!selectedQueue) {
+  } else if (!selectedQueue && !myReviewsSelected) {
     rightContent = (
       <ReviewQueueEmptyState
         title={
@@ -413,7 +550,7 @@ const ExperimentReviewQueuePage = () => {
         <LazyExperimentCustomViewDefinitionProvider experimentId={experimentId}>
           <FocusedReview
             // Remount per trace so answer state never bleeds across traces.
-            key={openItem.item_id}
+            key={myReviewsSelected ? getPersonalReviewItemKey(openItem) : openItem.item_id}
             item={openItem}
             items={orderedTraces}
             schemas={questionSchemas}
@@ -421,35 +558,54 @@ const ExperimentReviewQueuePage = () => {
             // Treat an unresolved reviewer like an in-flight write so the complete /
             // decline controls stay disabled until `completed_by` is trustworthy.
             isSettingStatus={isSettingStatus || !reviewerResolved}
-            canReview={canReviewSelectedQueue}
+            canReview={myReviewsSelected ? !authAvailable || canEdit : canReviewSelectedQueue}
             traceViewDisplayMode={traceViewDisplayMode}
             onTraceViewDisplayModeChange={setTraceViewDisplayMode}
             onCreateCustomView={openCustomViewCreation}
-            onAssignSelf={handleAssignSelf}
+            onAssignSelf={myReviewsSelected ? undefined : handleAssignSelf}
             isAssigningSelf={isUpdatingQueue}
             onBack={() => setOpenItemId(null)}
             onSelect={(itemId) => setOpenItemId(itemId)}
             onSetStatus={setOpenStatus}
+            getItemKey={myReviewsSelected ? getPersonalReviewItemKey : undefined}
+            headerAccessory={myReviewsSelected ? <ReviewSourceFilter {...personalSourceFilter} /> : undefined}
+            allReviewedMessage={
+              myReviewsSelected && effectiveReviewSource === ALL_REVIEW_SOURCES
+                ? intl.formatMessage({
+                    defaultMessage: 'All your review items have been reviewed!',
+                    description: 'Personal review completion message across every source queue',
+                  })
+                : undefined
+            }
+            resolveNextPendingItem={myReviewsSelected ? resolveNextPersonalItem : undefined}
           />
         </LazyExperimentCustomViewDefinitionProvider>
       </React.Suspense>
     );
-  } else if (itemsLoading) {
+  } else if (activeItemsLoading) {
     rightContent = <TableSkeleton lines={5} />;
   } else {
     rightContent = (
       <ReviewQueueList
         // Remount per queue so the trace selection (and expanded/collapsed
         // groups) reset instead of leaking stale target ids across queues.
-        key={selectedQueue.queue_id}
-        title={selectedQueue.queue_type === 'USER' ? displayUser(selectedQueue.name, intl) : selectedQueue.name}
+        key={myReviewsSelected ? 'my-reviews' : selectedQueue?.queue_id}
+        title={
+          myReviewsSelected
+            ? displayUser(reviewer, intl)
+            : selectedQueue?.queue_type === 'USER'
+              ? displayUser(selectedQueue.name, intl)
+              : selectedQueue?.name
+        }
         questionCount={questionSchemas.length}
         items={orderedTraces}
-        onOpen={(item) => setOpenItemId(item.item_id)}
+        onOpen={(item) => setOpenItemId(myReviewsSelected ? getPersonalReviewItemKey(item) : item.item_id)}
         nowMs={nowMs}
         latestQuestionCreatedAtMs={latestQuestionCreatedAtMs}
+        latestQuestionCreatedAtMsByQueueId={myReviewsSelected ? latestQuestionCreatedAtMsByQueueId : undefined}
+        unavailableSourceNames={myReviewsSelected ? personalReview.failedSourceNames : undefined}
         onRemoveItems={
-          canRemoveItemsFromSelectedQueue
+          selectedQueue && canRemoveItemsFromSelectedQueue
             ? async (itemIds) => {
                 try {
                   await removeItemsFromReviewQueueAsync({ queue_id: selectedQueue.queue_id, item_ids: itemIds });
@@ -473,11 +629,15 @@ const ExperimentReviewQueuePage = () => {
         // Gear menu: "Manage queue" (settings) only for editable CUSTOM queues;
         // "Delete queue" is separate — a manager can delete a USER queue too.
         // Copying a share link is permission-free.
-        onCopyLink={copyQueueLink}
-        onManageQueue={canManageSelectedQueue ? () => setEditingQueueId(selectedQueue.queue_id) : undefined}
-        onDeleteQueue={canDeleteSelectedQueue ? () => setConfirmDeleteQueueId(selectedQueue.queue_id) : undefined}
+        onCopyLink={selectedQueue ? copyQueueLink : undefined}
+        onManageQueue={
+          selectedQueue && canManageSelectedQueue ? () => setEditingQueueId(selectedQueue.queue_id) : undefined
+        }
+        onDeleteQueue={
+          selectedQueue && canDeleteSelectedQueue ? () => setConfirmDeleteQueueId(selectedQueue.queue_id) : undefined
+        }
         onGoToTraces={
-          experimentId
+          selectedQueue && experimentId
             ? () =>
                 window.open(
                   `/#${Routes.getExperimentPageTracesTabRoute(experimentId)}`,
@@ -486,6 +646,13 @@ const ExperimentReviewQueuePage = () => {
                 )
             : undefined
         }
+        getItemKey={myReviewsSelected ? getPersonalReviewItemKey : undefined}
+        getSourceLabel={
+          myReviewsSelected
+            ? (item) => personalReview.sourceQueues.find((queue) => queue.queue_id === item.queue_id)?.name
+            : undefined
+        }
+        sourceFilter={myReviewsSelected ? personalSourceFilter : undefined}
       />
     );
   }
@@ -532,6 +699,8 @@ const ExperimentReviewQueuePage = () => {
                   canCreateQueue={canEdit}
                   reviewer={reviewer}
                   onSelect={selectQueue}
+                  myReviewsSelected={myReviewsSelected}
+                  onSelectMyReviews={selectMyReviews}
                   onNewQueue={() => setCreateOpen(true)}
                   onManageQuestions={() => setManageOpen(true)}
                 />

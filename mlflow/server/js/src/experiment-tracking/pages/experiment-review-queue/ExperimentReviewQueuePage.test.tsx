@@ -8,7 +8,9 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 import type { ModelTraceExplorerDisplayMode } from '@databricks/web-shared/model-trace-explorer';
 
+import type { LabelSchema } from '../../components/label-schemas';
 import ExperimentReviewQueuePage from './ExperimentReviewQueuePage';
+import type { PersonalReviewItem } from './hooks/usePersonalReviewItems';
 import type { ReviewQueue, ReviewQueueItem } from './types';
 
 const queue: ReviewQueue = {
@@ -16,12 +18,19 @@ const queue: ReviewQueue = {
   experiment_id: 'exp-1',
   name: 'Team queue',
   queue_type: 'CUSTOM',
+  schema_ids: ['schema-1'],
   creation_time_ms: 1,
   last_update_time_ms: 1,
   users: ['alice'],
 };
-const makeItem = (itemId: string): ReviewQueueItem => ({
-  queue_id: 'rq-1',
+const secondQueue: ReviewQueue = {
+  ...queue,
+  queue_id: 'rq-2',
+  name: 'Safety review',
+  schema_ids: ['schema-2'],
+};
+const makeItem = (itemId: string, queueId = 'rq-1'): ReviewQueueItem => ({
+  queue_id: queueId,
   item_type: 'TRACE',
   item_id: itemId,
   status: 'PENDING',
@@ -29,15 +38,27 @@ const makeItem = (itemId: string): ReviewQueueItem => ({
   last_update_time_ms: 1,
 });
 
+let mockReviewQueues = [queue];
+let mockLabelSchemas: LabelSchema[] = [];
+let mockPersonalReview: {
+  sourceQueues: ReviewQueue[];
+  rows: PersonalReviewItem[];
+  isLoading: boolean;
+  failedSourceNames: string[];
+} = { sourceQueues: [], rows: [], isLoading: false, failedSourceNames: [] };
 jest.mock('./hooks/useListReviewQueuesQuery', () => ({
-  useListReviewQueuesQuery: () => ({ reviewQueues: [queue], isLoading: false }),
+  useListReviewQueuesQuery: () => ({ reviewQueues: mockReviewQueues, isLoading: false }),
 }));
 jest.mock('./hooks/useListReviewQueueItemsQuery', () => ({
   useListReviewQueueItemsQuery: () => ({ items: [makeItem('tr-1'), makeItem('tr-2')], isLoading: false }),
 }));
 jest.mock('../../components/label-schemas', () => ({
   ...jest.requireActual<typeof import('../../components/label-schemas')>('../../components/label-schemas'),
-  useListLabelSchemasQuery: () => ({ labelSchemas: [] }),
+  useListLabelSchemasQuery: () => ({ labelSchemas: mockLabelSchemas }),
+}));
+jest.mock('./hooks/usePersonalReviewItems', () => ({
+  ...jest.requireActual<typeof import('./hooks/usePersonalReviewItems')>('./hooks/usePersonalReviewItems'),
+  usePersonalReviewItems: () => mockPersonalReview,
 }));
 jest.mock('./hooks/useSetReviewQueueItemStatusMutation', () => ({
   useSetReviewQueueItemStatusMutation: () => ({ setReviewQueueItemStatusAsync: jest.fn(), isSettingStatus: false }),
@@ -132,11 +153,14 @@ const renderPage = (search = '?selectedQueueId=rq-1&selectedItemId=tr-1') =>
     </IntlProvider>,
   );
 
-describe('ExperimentReviewQueuePage saved custom views', () => {
+describe('ExperimentReviewQueuePage', () => {
   const windowOpen = jest.spyOn(window, 'open').mockImplementation(() => null);
 
   beforeEach(() => {
     mockCanEdit = true;
+    mockReviewQueues = [queue];
+    mockLabelSchemas = [];
+    mockPersonalReview = { sourceQueues: [], rows: [], isLoading: false, failedSourceNames: [] };
     windowOpen.mockClear();
     mockProviderMounts.mockClear();
   });
@@ -206,5 +230,27 @@ describe('ExperimentReviewQueuePage saved custom views', () => {
 
     expect(await screen.findByText('focused tr-1 in default mode')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create custom view' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the personal source questions and focused item isolated', async () => {
+    mockReviewQueues = [queue, secondQueue];
+    mockLabelSchemas = [
+      { schema_id: 'schema-1', experiment_id: 'exp-1', name: 'Quality', type: 'FEEDBACK', input: {}, created_at: 1 },
+      { schema_id: 'schema-2', experiment_id: 'exp-1', name: 'Safety', type: 'FEEDBACK', input: {}, created_at: 1 },
+    ];
+    mockPersonalReview = {
+      sourceQueues: [queue, secondQueue],
+      rows: [
+        { key: 'rq-1/tr-1', item: makeItem('tr-1'), queue },
+        { key: 'rq-2/tr-2', item: makeItem('tr-2', 'rq-2'), queue: secondQueue },
+      ],
+      isLoading: false,
+      failedSourceNames: [],
+    };
+
+    renderPage('?reviewView=my-reviews&reviewSource=rq-1&selectedItemId=rq-2%2Ftr-2');
+
+    expect(await screen.findByText('1 question')).toBeInTheDocument();
+    expect(screen.queryByText(/focused tr-2/)).not.toBeInTheDocument();
   });
 });
