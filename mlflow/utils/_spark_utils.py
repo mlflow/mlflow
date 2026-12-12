@@ -2,8 +2,19 @@ import contextlib
 import multiprocessing
 import os
 import shutil
+import sys
 import tempfile
 import zipfile
+
+
+def _is_in_spark_python_worker() -> bool:
+    # A Spark Python worker always has pyspark imported, so skip the import cost elsewhere.
+    if "pyspark" not in sys.modules:
+        return False
+
+    from pyspark import TaskContext
+
+    return TaskContext.get() is not None
 
 
 def _get_active_spark_session():

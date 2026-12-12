@@ -280,6 +280,77 @@ def _make_exporter():
     return exporter
 
 
+@pytest.mark.parametrize(
+    ("is_worker", "is_notebook", "async_setting", "expected_async"),
+    [
+        (True, False, None, False),
+        (True, False, "true", True),
+        (True, False, "false", False),
+        (False, False, None, True),
+        (False, True, None, True),
+    ],
+    ids=["worker-default", "worker-opt-in", "worker-opt-out", "driver", "notebook"],
+)
+def test_async_logging_in_spark_python_worker(
+    monkeypatch, is_worker, is_notebook, async_setting, expected_async
+):
+    monkeypatch.delenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", raising=False)
+    if async_setting is not None:
+        monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", async_setting)
+
+    with (
+        mock.patch(
+            "mlflow.tracing.export.uc_table._is_in_spark_python_worker",
+            return_value=is_worker,
+        ) as mock_is_in_worker,
+        mock.patch(
+            "mlflow.tracing.export.mlflow_v3.is_in_databricks_notebook",
+            return_value=is_notebook,
+        ) as mock_is_in_notebook,
+    ):
+        exporter = _make_exporter()
+        try:
+            assert exporter._is_async_enabled is expected_async
+            assert hasattr(exporter, "_async_queue") is expected_async
+            assert hasattr(exporter, "_span_batcher") is expected_async
+            if async_setting is None:
+                mock_is_in_worker.assert_called_once_with()
+            else:
+                mock_is_in_worker.assert_not_called()
+            mock_is_in_notebook.assert_not_called()
+        finally:
+            exporter.flush(terminate=True)
+
+
+def test_export_spans_synchronously_in_spark_python_worker(monkeypatch):
+    monkeypatch.delenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", raising=False)
+    otel_span = create_mock_otel_span(trace_id=12345, span_id=1, parent_id=2)
+    location = "catalog.schema.spans"
+
+    with (
+        mock.patch(
+            "mlflow.tracing.export.uc_table._is_in_spark_python_worker", return_value=True
+        ) as mock_is_in_worker,
+        mock.patch(
+            "mlflow.tracing.export.uc_table.get_active_spans_table_name",
+            return_value=location,
+        ) as mock_get_location,
+    ):
+        exporter = _make_exporter()
+        try:
+            exporter.export([otel_span])
+
+            exporter._client.log_spans.assert_called_once()
+            logged_location, logged_spans = exporter._client.log_spans.call_args.args
+            assert logged_location == location
+            assert len(logged_spans) == 1
+            assert logged_spans[0].to_dict() == Span(otel_span).to_dict()
+            mock_is_in_worker.assert_called_once_with()
+            mock_get_location.assert_called_once_with()
+        finally:
+            exporter.flush(terminate=True)
+
+
 def test_flush_trace_async_logging_drains_span_batcher(monkeypatch):
     # A long interval means the batcher's own timer will not fire during the test, so
     # anything exported here was exported because the flush drained the batcher.
