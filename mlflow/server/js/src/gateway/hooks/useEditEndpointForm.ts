@@ -1,6 +1,6 @@
 import { useForm } from 'react-hook-form';
 import { useNavigate } from '../../common/utils/RoutingUtils';
-import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { useQueries, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { useEffect, useCallback, useMemo } from 'react';
 import { useEndpointsQuery } from './useEndpointsQuery';
 import { useEndpointQuery } from './useEndpointQuery';
@@ -12,7 +12,8 @@ import { getReadableErrorMessage } from '../utils/errorUtils';
 import GatewayRoutes from '../routes';
 import type { Endpoint } from '../types';
 import { hasMixedTypeSafeProviders } from '../utils/gatewayUtils';
-import { hasNonAsciiApiKey } from '../utils/secretUtils';
+import { isNewSecretComplete } from '../utils/secretUtils';
+import { getProviderConfigQueryOptions } from './useProviderConfigQuery';
 
 export { getReadableErrorMessage };
 
@@ -167,7 +168,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
             secret_name: model.newSecret.name,
             secret_value: model.newSecret.secretFields,
             provider: model.provider,
-            auth_config: model.newSecret.configFields,
+            auth_config: { ...model.newSecret.configFields, auth_mode: model.newSecret.authMode },
           });
 
           return secretResponse.secret.secret_id;
@@ -322,6 +323,20 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
 
   const trafficSplitModels = form.watch('trafficSplitModels');
   const fallbackModels = form.watch('fallbackModels');
+  const providers = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [...trafficSplitModels, ...fallbackModels]
+            .filter((model) => model.secretMode === 'new' && model.provider)
+            .map((model) => model.provider),
+        ),
+      ),
+    [trafficSplitModels, fallbackModels],
+  );
+  const providerConfigs = useQueries({
+    queries: providers.map((provider) => getProviderConfigQueryOptions({ provider })),
+  });
 
   const isFormComplete = useMemo(() => {
     if (trafficSplitModels.length === 0) return false;
@@ -335,25 +350,16 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
 
       if (m.secretMode === 'existing') {
         return Boolean(m.existingSecretId);
-      } else {
-        if (!m.newSecret) return false;
-
-        const hasRequiredNewSecretFields = Boolean(m.newSecret.name && m.newSecret.authMode);
-        const hasAtLeastOneSecretFieldValue = m.newSecret.secretFields
-          ? Object.values(m.newSecret.secretFields).some((value) => value)
-          : false;
-
-        return (
-          hasRequiredNewSecretFields && hasAtLeastOneSecretFieldValue && !hasNonAsciiApiKey(m.newSecret.secretFields)
-        );
       }
+
+      return isNewSecretComplete(m.newSecret, providerConfigs[providers.indexOf(m.provider)]?.data);
     };
 
     const allTrafficSplitComplete = trafficSplitModels.every(isModelComplete);
     const allFallbackComplete = fallbackModels.every(isModelComplete);
 
     return allTrafficSplitComplete && allFallbackComplete;
-  }, [trafficSplitModels, fallbackModels]);
+  }, [trafficSplitModels, fallbackModels, providers, providerConfigs]);
 
   const name = form.watch('name');
   const hasChanges = useMemo(() => {

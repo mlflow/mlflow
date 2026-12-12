@@ -1,4 +1,5 @@
-import type { SecretInfo } from '../types';
+import type { ProviderConfig, SecretInfo } from '../types';
+import type { SecretFormData } from '../components/secrets/types';
 
 export function parseAuthConfig(secret: SecretInfo | undefined | null): Record<string, string> | null {
   if (!secret) return null;
@@ -26,5 +27,20 @@ export function containsNonAsciiCharacters(value: string): boolean {
 export function hasNonAsciiApiKey(secretFields: Record<string, string> | undefined): boolean {
   return Object.entries(secretFields ?? {}).some(
     ([fieldName, value]) => isApiKeySecretField(fieldName) && containsNonAsciiCharacters(value),
+  );
+}
+
+export function isNewSecretComplete(
+  secret: SecretFormData | undefined,
+  providerConfig: ProviderConfig | undefined,
+): boolean {
+  if (!secret?.name?.trim() || !secret.authMode || hasNonAsciiApiKey(secret.secretFields)) return false;
+
+  const authMode = providerConfig?.auth_modes.find((mode) => mode.mode === secret.authMode);
+  if (!authMode) return false;
+
+  return (
+    authMode.secret_fields.every((field) => !field.required || Boolean(secret.secretFields?.[field.name]?.trim())) &&
+    authMode.config_fields.every((field) => !field.required || Boolean(secret.configFields?.[field.name]?.trim()))
   );
 }
