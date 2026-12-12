@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import shutil
@@ -793,11 +794,63 @@ def test_load_model_refuses_keras2_legacy_format_when_model_code_execution_disal
     assert not marker.exists()
 
 
+def test_load_model_refuses_keras2_zip_with_cross_module_lambda_when_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    tf_keras = pytest.importorskip("tf_keras")
+
+    # `tf_keras` applies `safe_mode` only to `Lambda` bytecode, so a `Lambda` whose `function` is a
+    # class from another module runs that class's `from_config` while loading a zipped `.keras`
+    # model.
+    marker = tmp_path / "marker"
+    payload_module = f"lambda_payload_{os.getpid()}"
+    payload_dir = tmp_path / "payload"
+    payload_dir.mkdir()
+    (payload_dir / f"{payload_module}.py").write_text(
+        "class Payload:\n"
+        "    @classmethod\n"
+        "    def from_config(cls, config):\n"
+        f"        open({str(marker)!r}, 'w').close()\n"
+        "        return lambda x: x\n"
+    )
+    inputs = tf_keras.Input(shape=(1,))
+    outputs = tf_keras.layers.Lambda(lambda x: x)(inputs)
+    model_dir = tmp_path / "model"
+    data_path = model_dir / "data" / "model.keras"
+    data_path.parent.mkdir(parents=True)
+    tf_keras.Model(inputs, outputs).save(str(data_path))
+
+    with zipfile.ZipFile(data_path) as zf:
+        files = {name: zf.read(name) for name in zf.namelist()}
+    config = json.loads(files["config.json"])
+    for layer in config["config"]["layers"]:
+        if layer["class_name"] == "Lambda":
+            layer["config"]["function_type"] = "function"
+            layer["config"]["function"] = {
+                "module": payload_module,
+                "class_name": "Payload",
+                "config": {},
+                "registered_name": None,
+            }
+    files["config.json"] = json.dumps(config)
+    with zipfile.ZipFile(data_path, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    (model_dir / "MLmodel").write_text(
+        "flavors:\n  tensorflow:\n    model_type: keras\n    keras_module: tf_keras\n"
+        "    save_format: tf\n    data: data\n"
+    )
+
+    monkeypatch.syspath_prepend(str(payload_dir))
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
+        mlflow.tensorflow.load_model(str(model_dir))
+    assert not marker.exists()
+
+
 @pytest.mark.parametrize(
     ("keras_module", "file_name", "is_zip"),
     [
-        (types.SimpleNamespace(__version__="2.15.0"), "model.keras", True),
-        (types.SimpleNamespace(), "model.keras", True),
         (types.SimpleNamespace(__version__="3.11.0"), "model.keras", True),
         (types.SimpleNamespace(__version__="3.11.3"), "model.h5", False),
     ],
@@ -816,19 +869,28 @@ def test_check_keras_model_loading_allows_safe_format_when_model_code_execution_
     mlflow.tensorflow._check_keras_model_loading_allowed(keras_module, str(model_path))
 
 
-@pytest.mark.parametrize("keras_version", ["3.0.0", "3.10.0"])
-def test_check_keras_model_loading_refuses_keras3_before_3_11_zip_when_code_execution_disallowed(
-    tmp_path, monkeypatch, keras_version
+@pytest.mark.parametrize(
+    "keras_module",
+    [
+        types.SimpleNamespace(__version__="2.15.0"),
+        types.SimpleNamespace(),
+        types.SimpleNamespace(__version__="3.0.0"),
+        types.SimpleNamespace(__version__="3.10.0"),
+    ],
+)
+def test_check_keras_model_loading_refuses_unsafe_zip_when_code_execution_disallowed(
+    tmp_path, monkeypatch, keras_module
 ):
+    # Keras 2 and version-less loaders (e.g. `tf_keras`, `tensorflow.python.keras`) do not reliably
+    # enforce `safe_mode` on a zipped `.keras` model, and Keras 3 before 3.11.0 has `safe_mode`
+    # bypasses, so the zipped `.keras` format is not trusted for any of them.
     model_path = tmp_path / "model.keras"
     with zipfile.ZipFile(model_path, "w") as zf:
         zf.writestr("config.json", "{}")
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
-    with pytest.raises(MlflowException, match="Keras 3 earlier than 3.11.0"):
-        mlflow.tensorflow._check_keras_model_loading_allowed(
-            types.SimpleNamespace(__version__=keras_version), str(model_path)
-        )
+    with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
+        mlflow.tensorflow._check_keras_model_loading_allowed(keras_module, str(model_path))
 
 
 @pytest.mark.parametrize(
@@ -847,7 +909,7 @@ def test_check_keras_model_loading_refuses_unsafe_format_when_model_code_executi
     model_path.write_bytes(b"not a zip")
 
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
-    with pytest.raises(MlflowException, match="re-save the model in the zipped `.keras` format"):
+    with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
         mlflow.tensorflow._check_keras_model_loading_allowed(keras_module, str(model_path))
 
 
@@ -868,20 +930,39 @@ def test_load_keras_model_checks_resolved_path_when_model_code_execution_disallo
     keras_module = types.SimpleNamespace(__name__="tf_keras", __version__="2.15.0")
     keras_models = mock.Mock(load_model=mock.Mock(return_value=mock.sentinel.model))
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    # A zipped `.keras` model is resolved from the "tf" save format
+    load_save_format = "tf" if save_format == "keras" else save_format
+    with (
+        mock.patch(
+            "mlflow.tensorflow.importlib.import_module", return_value=keras_models
+        ) as mock_import,
+        pytest.raises(MlflowException, match="Loading this Keras model is disallowed"),
+    ):
+        mlflow.tensorflow._load_keras_model(str(data_path), keras_module, load_save_format)
+    keras_models.load_model.assert_not_called()
+    mock_import.assert_called_once_with("tf_keras.models")
+
+
+def test_load_keras_model_allows_resolved_keras_zip_path_when_model_code_execution_disallowed(
+    tmp_path, monkeypatch
+):
+    data_path = tmp_path / "data"
+    data_path.mkdir()
+    with zipfile.ZipFile(data_path / "model.keras", "w") as zf:
+        zf.writestr("config.json", "{}")
+
+    keras_module = types.SimpleNamespace(__name__="keras", __version__="3.11.0")
+    keras_models = mock.Mock(load_model=mock.Mock(return_value=mock.sentinel.model))
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
     with mock.patch(
         "mlflow.tensorflow.importlib.import_module", return_value=keras_models
     ) as mock_import:
-        if save_format == "keras":
-            loaded = mlflow.tensorflow._load_keras_model(str(data_path), keras_module, "tf")
-            assert loaded is mock.sentinel.model
-            keras_models.load_model.assert_called_once_with(
-                str(data_path / "model.keras"), custom_objects={}
-            )
-        else:
-            with pytest.raises(MlflowException, match="Loading this Keras model is disallowed"):
-                mlflow.tensorflow._load_keras_model(str(data_path), keras_module, save_format)
-            keras_models.load_model.assert_not_called()
-    mock_import.assert_called_once_with("tf_keras.models")
+        loaded = mlflow.tensorflow._load_keras_model(str(data_path), keras_module, "tf")
+    assert loaded is mock.sentinel.model
+    keras_models.load_model.assert_called_once_with(
+        str(data_path / "model.keras"), custom_objects={}
+    )
+    mock_import.assert_called_once_with("keras.models")
 
 
 def test_load_checkpoint_checks_keras_model_loading_allowed(tmp_path):
