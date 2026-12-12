@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import warnings
+from collections.abc import Container
 from pathlib import Path
 from typing import Any
 
@@ -439,26 +440,41 @@ def _transformers_config_can_enable_remote_code() -> bool:
     return version is not None and Version("4.54.0") <= version < Version("5.5.0")
 
 
-def _sets_trust_remote_code(content: Any) -> bool:
+def _registered_transformers_model_types() -> Container[str]:
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+    return CONFIG_MAPPING
+
+
+def _remote_code_reason(content: Any, registered_model_types: Container[str]) -> str | None:
     stack = [content]
     while stack:
         match stack.pop():
             case dict() as mapping:
                 if mapping.get("trust_remote_code"):
-                    return True
+                    return "sets 'trust_remote_code'"
+                # `LightGlueConfig` downloads the keypoint detector configuration from the
+                # repository named by `_name_or_path` when its `model_type` is not registered,
+                # and that configuration can set `trust_remote_code` itself.
+                keypoint_config = mapping.get("keypoint_detector_config")
+                if isinstance(keypoint_config, dict):
+                    model_type = keypoint_config.get("model_type", "superpoint")
+                    if not isinstance(model_type, str) or model_type not in registered_model_types:
+                        return "names a keypoint detector configuration that is downloaded"
                 stack.extend(mapping.values())
             case list() as items:
                 stack.extend(items)
-    return False
+    return None
 
 
 def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLike[str]) -> None:
     """
-    Refuses a model whose configuration files enable remote code, on the transformers versions
-    that honor that setting from a model's configuration.
+    Refuses a model whose configuration files can enable remote code, on the transformers
+    versions that honor that setting from a model's configuration.
     """
     if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
         return
+    registered_model_types = _registered_transformers_model_types()
     for model_path in model_paths:
         for json_path in Path(model_path).rglob("*.json"):
             try:
@@ -467,13 +483,12 @@ def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLi
                 # transformers reads configuration files the same way, so it cannot load a file
                 # that fails to parse here either.
                 continue
-            if _sets_trust_remote_code(content):
+            if reason := _remote_code_reason(content, registered_model_types):
                 raise MlflowException(
                     f"Loading this model is disallowed because its configuration file "
-                    f"'{json_path.name}' sets 'trust_remote_code', which the installed "
-                    "`transformers` version uses to download and run code. If you trust this "
-                    "model, set environment variable "
-                    f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
+                    f"'{json_path.name}' {reason}, which the installed `transformers` version "
+                    "can use to download and run code. If you trust this model, set environment "
+                    f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
                     "Otherwise, upgrade to `transformers` >= 5.5.0."
                 )
 

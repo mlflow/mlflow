@@ -304,6 +304,9 @@ def test_check_transformers_config_remote_code_refuses_config(tmp_path, monkeypa
     monkeypatch.setattr(
         mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
     )
+    monkeypatch.setattr(
+        mlflow_model_utils, "_registered_transformers_model_types", lambda: {"bert", "superpoint"}
+    )
     (tmp_path / "components" / "processor").mkdir(parents=True)
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "config.json").write_text(json.dumps({"model_type": "bert"}))
@@ -318,6 +321,9 @@ def test_check_transformers_config_remote_code_refuses_config(tmp_path, monkeypa
         {"model_type": "bert"},
         {"trust_remote_code": False},
         {"trust_remote_code": None, "text_config": {"trust_remote_code": False}},
+        {"model_type": "lightglue", "keypoint_detector_config": {"model_type": "superpoint"}},
+        {"model_type": "lightglue", "keypoint_detector_config": {"_name_or_path": "org/repo"}},
+        {"model_type": "lightglue", "keypoint_detector_config": None},
     ],
 )
 def test_check_transformers_config_remote_code_allows_config(tmp_path, monkeypatch, config):
@@ -325,9 +331,36 @@ def test_check_transformers_config_remote_code_allows_config(tmp_path, monkeypat
     monkeypatch.setattr(
         mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
     )
+    monkeypatch.setattr(
+        mlflow_model_utils, "_registered_transformers_model_types", lambda: {"bert", "superpoint"}
+    )
     (tmp_path / "config.json").write_text(json.dumps(config))
     (tmp_path / "broken.json").write_text("{not json")
     mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "keypoint_detector_config",
+    [
+        {"model_type": "not_registered", "_name_or_path": "attacker-org/stage2"},
+        {"model_type": ["superpoint"], "_name_or_path": "attacker-org/stage2"},
+    ],
+)
+def test_check_transformers_config_remote_code_refuses_downloaded_keypoint_detector_config(
+    tmp_path, monkeypatch, keypoint_detector_config
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
+    )
+    monkeypatch.setattr(
+        mlflow_model_utils, "_registered_transformers_model_types", lambda: {"superpoint"}
+    )
+    # No `trust_remote_code` here: the downloaded keypoint detector configuration can set it.
+    config = {"model_type": "lightglue", "keypoint_detector_config": keypoint_detector_config}
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    with pytest.raises(MlflowException, match="names a keypoint detector configuration"):
+        mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
 
 
 @pytest.mark.parametrize(

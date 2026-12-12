@@ -1452,9 +1452,10 @@ def _load_model(
     # 2. MODEL_REVISION: Model saved with save_pretrained=False (HuggingFace Hub reference)
     # 3. Otherwise: Model saved locally in the MLflow artifact
     if flavor_config.get(FlavorKey.MODEL_LOCAL_BASE):
-        _check_transformers_config_remote_code_allowed(
-            path, base_model_path or flavor_config[FlavorKey.MODEL_LOCAL_BASE]
-        )
+        local_base = base_model_path or flavor_config[FlavorKey.MODEL_LOCAL_BASE]
+        if not os.path.isdir(local_base):
+            _check_transformers_hub_config_allowed()
+        _check_transformers_config_remote_code_allowed(path, local_base)
         model_and_components = load_model_and_components_from_local_base_path(
             path=pathlib.Path(path),
             flavor_conf=flavor_config,
