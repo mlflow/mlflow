@@ -10846,7 +10846,7 @@ def _get_sqlalchemy_filter_clauses(parsed, session, dialect):
         value = sql_statement.get("value")
         comparator = sql_statement.get("comparator").upper()
 
-        key_name = SearchUtils.translate_key_alias(key_name)
+        key_name = SearchUtils.translate_key_alias(key_name, key_type=key_type)
 
         if SearchUtils.is_string_attribute(
             key_type, key_name, comparator
@@ -10961,7 +10961,7 @@ def _get_orderby_clauses(order_by_list, session):
         for order_by_clause in order_by_list:
             clause_id += 1
             (key_type, key, ascending) = SearchUtils.parse_order_by_for_search_runs(order_by_clause)
-            key = SearchUtils.translate_key_alias(key)
+            key = SearchUtils.translate_key_alias(key, key_type=key_type)
             if SearchUtils.is_string_attribute(
                 key_type, key, "="
             ) or SearchUtils.is_numeric_attribute(key_type, key, "="):

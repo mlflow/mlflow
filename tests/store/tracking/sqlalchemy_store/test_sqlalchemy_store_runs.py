@@ -2030,6 +2030,29 @@ def test_search_runs_start_time_alias(store: SqlAlchemyStore):
     assert result == []
 
 
+def test_search_runs_preserves_metric_keys_that_match_attribute_aliases(store: SqlAlchemyStore):
+    exp_id = _create_experiments(store, "metric_key_aliases")
+    run1 = _run_factory(store, dict(_get_run_configs(exp_id), start_time=2))
+    run2 = _run_factory(store, dict(_get_run_configs(exp_id), start_time=1))
+    run_id1, run_id2 = run1.info.run_id, run2.info.run_id
+    for run_id, value in [(run_id1, 1.0), (run_id2, -1.0)]:
+        store.log_metric(run_id, Metric("created", value, 1, 0))
+        store.log_metric(run_id, Metric("start_time", -value, 1, 0))
+
+    filtered = store.search_runs(
+        [exp_id], filter_string="metrics.created > 0", run_view_type=ViewType.ACTIVE_ONLY
+    )
+    assert [run.info.run_id for run in filtered] == [run_id1]
+
+    ordered = store.search_runs(
+        [exp_id],
+        filter_string="",
+        run_view_type=ViewType.ACTIVE_ONLY,
+        order_by=["metrics.created ASC"],
+    )
+    assert [run.info.run_id for run in ordered] == [run_id2, run_id1]
+
+
 def test_search_runs_datasets(store: SqlAlchemyStore):
     exp_id = _create_experiments(store, "test_search_runs_datasets")
     # Set start_time to ensure the search result is deterministic
