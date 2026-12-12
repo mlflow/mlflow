@@ -2,6 +2,11 @@ import datetime
 import os
 import random
 import re
+import sys
+import types
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -718,3 +723,144 @@ def test_load_model_code_path_without_set_model(tmp_path, monkeypatch):
         MlflowException, match=rf"within the code file {re.escape(str(code_path))}\.$"
     ):
         _load_model_code_path(str(code_path), None)
+
+
+def test_load_model_code_path_requires_registration_for_each_load(tmp_path):
+    valid_path = tmp_path / "valid_model.py"
+    valid_path.write_text("import mlflow\nmlflow.models.set_model(lambda data: data)\n")
+    invalid_path = tmp_path / "invalid_model.py"
+    invalid_path.write_text("model = lambda data: data\n")
+
+    first_model = _load_model_code_path(str(valid_path), None)
+    assert first_model([1]) == [1]
+    with pytest.raises(MlflowException, match="ensure the model is set"):
+        _load_model_code_path(str(invalid_path), None)
+    second_model = _load_model_code_path(str(valid_path), None)
+    assert second_model([2]) == [2]
+    assert second_model is not first_model
+
+
+@pytest.mark.parametrize("register_in_code", [True, False])
+def test_load_model_code_path_with_cached_helper(tmp_path, monkeypatch, register_in_code):
+    helper_name = f"registration_helper_{uuid.uuid4().hex}"
+    (tmp_path / f"{helper_name}.py").write_text(
+        "import mlflow\nmodel = lambda data: data\nmlflow.models.set_model(model)\n"
+    )
+    code_path = tmp_path / "model.py"
+    code_path.write_text(
+        f"import mlflow\nfrom {helper_name} import model\n"
+        + ("mlflow.models.set_model(model)\n" if register_in_code else "")
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    try:
+        first_model = _load_model_code_path(str(code_path), None)
+        if register_in_code:
+            assert _load_model_code_path(str(code_path), None) is first_model
+        else:
+            with pytest.raises(MlflowException, match="ensure the model is set"):
+                _load_model_code_path(str(code_path), None)
+    finally:
+        sys.modules.pop(helper_name, None)
+
+
+@pytest.mark.parametrize("register_first", [True, False])
+def test_load_model_code_path_concurrent_registration(tmp_path, monkeypatch, register_first):
+    coordination = types.ModuleType(f"model_loading_{uuid.uuid4().hex}")
+    coordination.first_registered = Event()
+    coordination.second_loaded = Event()
+    monkeypatch.setitem(sys.modules, coordination.__name__, coordination)
+    first_path = tmp_path / "first.py"
+    first_path.write_text(
+        f"import mlflow\nimport {coordination.__name__} as coordination\n"
+        + ("mlflow.models.set_model(lambda data: 'first')\n" if register_first else "")
+        + "coordination.first_registered.set()\n"
+        "assert coordination.second_loaded.wait(timeout=10)\n"
+    )
+    second_path = tmp_path / "second.py"
+    second_path.write_text("import mlflow\nmlflow.models.set_model(lambda data: 'second')\n")
+
+    def load_second():
+        assert coordination.first_registered.wait(timeout=10)
+        try:
+            return _load_model_code_path(str(second_path), None)
+        finally:
+            coordination.second_loaded.set()
+
+    with ThreadPoolExecutor(
+        max_workers=2, thread_name_prefix="model-code-registration"
+    ) as executor:
+        first = executor.submit(_load_model_code_path, str(first_path), None)
+        second = executor.submit(load_second)
+        assert second.result(timeout=15)(None) == "second"
+        if register_first:
+            assert first.result(timeout=15)(None) == "first"
+        else:
+            with pytest.raises(MlflowException, match="ensure the model is set"):
+                first.result(timeout=15)
+
+
+@pytest.mark.parametrize("register_outer", [True, False])
+def test_load_model_code_path_nested_registration(tmp_path, register_outer):
+    inner_path = tmp_path / "inner.py"
+    inner_path.write_text("import mlflow\nmlflow.models.set_model(lambda data: 'inner')\n")
+    outer_path = tmp_path / "outer.py"
+    outer_path.write_text(
+        "import mlflow\n"
+        "from mlflow.models.utils import _load_model_code_path\n"
+        + ("mlflow.models.set_model(lambda data: 'outer')\n" if register_outer else "")
+        + f"inner = _load_model_code_path({str(inner_path)!r}, None)\n"
+        "assert inner(None) == 'inner'\n"
+    )
+
+    if register_outer:
+        assert _load_model_code_path(str(outer_path), None)(None) == "outer"
+    else:
+        with pytest.raises(MlflowException, match="ensure the model is set"):
+            _load_model_code_path(str(outer_path), None)
+
+
+@pytest.mark.parametrize("error", ["ImportError", "ValueError"])
+def test_load_model_code_path_failed_registration_does_not_leak(tmp_path, error):
+    failed_path = tmp_path / "failed.py"
+    failed_path.write_text(
+        "import mlflow\nmlflow.models.set_model(lambda data: data)\n"
+        f"raise {error}('failed model')\n"
+    )
+    invalid_path = tmp_path / "invalid.py"
+    invalid_path.write_text("value = 1\n")
+
+    with pytest.raises(MlflowException, match="failed model"):
+        _load_model_code_path(str(failed_path), None)
+    with pytest.raises(MlflowException, match="ensure the model is set"):
+        _load_model_code_path(str(invalid_path), None)
+
+
+@pytest.mark.parametrize("operation", ["save", "load"])
+def test_model_code_requires_registration_after_valid_save(tmp_path, operation):
+    valid_path = tmp_path / "valid.py"
+    valid_path.write_text(
+        "import mlflow\n"
+        "class Model(mlflow.pyfunc.PythonModel):\n"
+        "    def predict(self, context, model_input, params=None):\n"
+        "        return ['valid'] * len(model_input)\n"
+        "mlflow.models.set_model(Model())\n"
+    )
+    invalid_path = tmp_path / "invalid.py"
+    invalid_path.write_text("value = 1\n")
+
+    model_path = str(tmp_path / "saved_model")
+    mlflow.pyfunc.save_model(model_path, python_model=str(valid_path), pip_requirements=[])
+    valid_model = mlflow.pyfunc.load_model(model_path)
+    if operation == "save":
+        with pytest.raises(MlflowException, match="ensure the model is set"):
+            mlflow.pyfunc.save_model(
+                str(tmp_path / "invalid_model"),
+                python_model=str(invalid_path),
+                pip_requirements=[],
+            )
+    else:
+        (tmp_path / "saved_model" / valid_path.name).write_text(invalid_path.read_text())
+        with pytest.raises(MlflowException, match="ensure the model is set"):
+            mlflow.pyfunc.load_model(model_path)
+    assert valid_model.predict([1]) == ["valid"]

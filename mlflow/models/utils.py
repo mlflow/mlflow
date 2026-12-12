@@ -24,6 +24,7 @@ from mlflow.entities import LoggedModel
 from mlflow.environment_variables import MLFLOW_DISABLE_SCHEMA_DETAILS
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.models import Model
+from mlflow.models.model import _model_from_code
 from mlflow.models.model_config import _set_model_config
 from mlflow.store.artifact.utils.models import get_model_name_and_version
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
@@ -1965,32 +1966,36 @@ def _mock_dbutils(globals_dict):
 # dynamically generated module name. This bypasses the caching mechanism, as each import is
 # considered a separate module by the Python interpreter.
 def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | None):
-    with _config_context(model_config):
-        try:
-            new_module_name = f"code_model_{uuid.uuid4().hex}"
-            spec = importlib.util.spec_from_file_location(new_module_name, code_path)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[new_module_name] = module
-            # Since dbutils will only work in databricks environment, we need to mock it
-            with _mock_dbutils(module.__dict__):
-                spec.loader.exec_module(module)
-        except ImportError as e:
-            raise MlflowException(
-                f"Failed to import code model from {code_path}. Error: {e!s}"
-            ) from e
-        except Exception as e:
-            raise MlflowException(
-                f"Failed to run user code from {code_path}. "
-                f"Error: {e!s}. "
-                "Review the stack trace for more information."
-            ) from e
+    token = _model_from_code.set(None)
+    try:
+        with _config_context(model_config):
+            try:
+                new_module_name = f"code_model_{uuid.uuid4().hex}"
+                spec = importlib.util.spec_from_file_location(new_module_name, code_path)
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[new_module_name] = module
+                # Since dbutils will only work in databricks environment, we need to mock it
+                with _mock_dbutils(module.__dict__):
+                    spec.loader.exec_module(module)
+            except ImportError as e:
+                raise MlflowException(
+                    f"Failed to import code model from {code_path}. Error: {e!s}"
+                ) from e
+            except Exception as e:
+                raise MlflowException(
+                    f"Failed to run user code from {code_path}. "
+                    f"Error: {e!s}. "
+                    "Review the stack trace for more information."
+                ) from e
 
-    if mlflow.models.model.__mlflow_model__ is None:
-        raise MlflowException(
-            "If the model is logged as code, ensure the model is set using "
-            f"mlflow.models.set_model() within the code file {code_path}."
-        )
-    return mlflow.models.model.__mlflow_model__
+        if (model := _model_from_code.get()) is None:
+            raise MlflowException(
+                "If the model is logged as code, ensure the model is set using "
+                f"mlflow.models.set_model() within the code file {code_path}."
+            )
+        return model
+    finally:
+        _model_from_code.reset(token)
 
 
 def _flatten_nested_params(
