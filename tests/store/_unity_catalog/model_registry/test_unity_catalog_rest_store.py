@@ -1758,6 +1758,70 @@ def test_create_model_version_aws(store, local_model_dir):
         )
 
 
+def test_create_model_version_deletes_version_when_artifact_upload_fails(store, local_model_dir):
+    access_key_id = "fake-key"
+    secret_access_key = "secret-key"
+    session_token = "session-token"
+    aws_temp_creds = TemporaryCredentials(
+        aws_temp_credentials=AwsCredentials(
+            access_key_id=access_key_id,
+            secret_access_key=secret_access_key,
+            session_token=session_token,
+        )
+    )
+    storage_location = "s3://blah"
+    source = str(local_model_dir)
+    model_name = "model_1"
+    version = "1"
+
+    inner_request_mock = get_request_mock(
+        name=model_name,
+        version=version,
+        temp_credentials=aws_temp_creds,
+        storage_location=storage_location,
+        source=source,
+    )
+
+    def request_mock_with_delete(**kwargs):
+        if kwargs.get("endpoint", "").endswith("/model-versions/delete"):
+            delete_response = mock.MagicMock()
+            delete_response.status_code = 200
+            delete_response.text = "{}"
+            delete_response.headers = {}
+            return delete_response
+        return inner_request_mock(**kwargs)
+
+    mock_artifact_repo = mock.MagicMock(autospec=OptimizedS3ArtifactRepository)
+    mock_artifact_repo.log_artifacts.side_effect = MlflowException("upload failed")
+    with (
+        mock.patch(
+            "mlflow.utils.rest_utils.http_request",
+            side_effect=request_mock_with_delete,
+        ) as request_mock,
+        mock.patch(
+            "mlflow.store.artifact.optimized_s3_artifact_repo.OptimizedS3ArtifactRepository",
+            return_value=mock_artifact_repo,
+        ),
+        mock.patch.dict("sys.modules", {"boto3": {}}),
+    ):
+        with pytest.raises(MlflowException, match="upload failed"):
+            store.create_model_version(name=model_name, source=source)
+
+    delete_calls = [
+        call
+        for call in request_mock.call_args_list
+        if call.kwargs.get("endpoint", "").endswith("/model-versions/delete")
+    ]
+    assert len(delete_calls) == 1
+    assert delete_calls[0].kwargs["method"] == "DELETE"
+    assert delete_calls[0].kwargs["json"] == {"name": model_name, "version": version}
+    assert not [
+        call
+        for call in request_mock.call_args_list
+        if call.kwargs.get("endpoint", "").endswith("/model-versions/finalize")
+    ]
+
+
 def test_create_model_version_local_model_path(store, local_model_dir):
     access_key_id = "fake-key"
     secret_access_key = "secret-key"
