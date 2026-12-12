@@ -130,6 +130,12 @@ def fn_wrapper(command: click.Command) -> Callable[..., str]:
                 ):
                     kwargs[param.name] = param.type.convert(kwargs[param.name], param, None)
 
+            # MCP buffers output and merges stderr, so JSON Lines exports must stay CLI-only.
+            if command is traces_cli.commands["search"] and (
+                kwargs.get("all_pages") or kwargs.get("output") == "jsonl"
+            ):
+                raise click.UsageError("JSON Lines export is only supported by the CLI")
+
             command.callback(**kwargs)  # type: ignore[misc]
         return string_io.getvalue().strip()
 
@@ -157,11 +163,22 @@ def cmd_to_function_tool(cmd: click.Command) -> "FunctionTool | None":
     if tool_name is None:
         return None
 
+    parameters = get_input_schema(cmd.params)
+    description = (cmd.help or "").strip()
+    if cmd is traces_cli.commands["search"]:
+        parameters["properties"].pop("all_pages", None)
+        parameters["properties"]["output"]["enum"].remove("jsonl")
+        parameters["properties"]["output"]["description"] = "Output format: 'table' or 'json'."
+        parameters["properties"]["max_results"]["description"] = (
+            "Maximum number of traces to return."
+        )
+        description += "\nJSON Lines output and automatic pagination are available only in the CLI."
+
     return FunctionTool(
         fn=fn_wrapper(cmd),
         name=tool_name,
-        description=(cmd.help or "").strip(),
-        parameters=get_input_schema(cmd.params),
+        description=description,
+        parameters=parameters,
     )
 
 

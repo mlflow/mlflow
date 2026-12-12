@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import logging
 from unittest import mock
@@ -252,3 +254,166 @@ def test_field_validation_error_verbose_mode(runner):
         assert "info.state" in result.output
         assert "info.request_time" in result.output
         assert "Tip: Use --verbose" not in result.output
+
+
+@pytest.fixture
+def search_trace():
+    return Trace(
+        info=TraceInfo(
+            trace_id="tr-jsonl",
+            state=TraceState.OK,
+            request_time=1700000000000,
+            execution_duration=1234,
+            trace_location=TraceLocation.from_experiment_id("1"),
+        ),
+        data=TraceData(spans=[]),
+    )
+
+
+@pytest.mark.parametrize("extract_fields", [None, "info.trace_id, info.state"])
+def test_search_jsonl_all_pages(search_trace, extract_fields):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+
+        def search(**kwargs):
+            # A page is emitted before the next request, including across an empty page.
+            expected_lines = {"resume": 0, "second": 1, "third": 1}[kwargs["page_token"]]
+            assert len(runner_stream.getvalue().splitlines()) == expected_lines
+            return {
+                "resume": PagedList([search_trace], "second"),
+                "second": PagedList([], "third"),
+                "third": PagedList([search_trace], None),
+            }[kwargs["page_token"]]
+
+        runner_stream = io.StringIO()
+        client.return_value.search_traces.side_effect = search
+        with contextlib.redirect_stdout(runner_stream):
+            # Invoke the callback directly to observe writes between requests.
+            commands.commands["search"].callback(
+                experiment_id="1",
+                output="jsonl",
+                all_pages=True,
+                max_results=2,
+                page_token="resume",
+                filter_string="status = 'OK'",
+                order_by="timestamp_ms DESC, status",
+                run_id="run-1",
+                model_id="model-1",
+                include_spans=False,
+                extract_fields=extract_fields,
+            )
+        records = [json.loads(line) for line in runner_stream.getvalue().splitlines()]
+        expected = (
+            {"info": {"trace_id": "tr-jsonl", "state": "OK"}}
+            if extract_fields
+            else search_trace.to_dict()
+        )
+        assert records == [expected, expected]
+        for call, token in zip(
+            client.return_value.search_traces.call_args_list,
+            ["resume", "second", "third"],
+            strict=True,
+        ):
+            assert call.kwargs == {
+                "locations": ["1"],
+                "filter_string": "status = 'OK'",
+                "max_results": 2,
+                "order_by": ["timestamp_ms DESC", "status"],
+                "page_token": token,
+                "run_id": "run-1",
+                "include_spans": False,
+                "model_id": "model-1",
+            }
+
+
+def test_search_jsonl_single_page(runner, search_trace):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.return_value = PagedList([search_trace], "next")
+        result = runner.invoke(commands, ["search", "--experiment-id", "1", "--output", "jsonl"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == search_trace.to_dict()
+    assert result.stderr == "Next page token: next\n"
+    client.return_value.search_traces.assert_called_once()
+
+
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_search_all_pages_requires_jsonl(runner, output):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--output",
+                output,
+                "--all-pages",
+            ],
+        )
+    assert result.exit_code == 2
+    assert "--all-pages requires --output jsonl" in result.stderr
+    client.assert_not_called()
+
+
+@pytest.mark.parametrize("empty_first_page", [False, True])
+def test_search_jsonl_validates_fields(runner, search_trace, empty_first_page):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.side_effect = (
+            [PagedList([], "next")] if empty_first_page else []
+        ) + [PagedList([search_trace], None)]
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--output",
+                "jsonl",
+                "--all-pages",
+                "--extract-fields",
+                "invalid.field",
+            ],
+        )
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "Invalid field path" in result.stderr
+
+
+def test_search_jsonl_empty(runner):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.return_value = PagedList([], None)
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--output",
+                "jsonl",
+                "--all-pages",
+            ],
+        )
+    assert result.exit_code == 0
+    assert result.output == ""
+
+
+@pytest.mark.parametrize("max_results", ["0", "-1"])
+def test_search_all_pages_requires_positive_page_size(runner, max_results):
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--output",
+                "jsonl",
+                "--all-pages",
+                "--max-results",
+                max_results,
+                "--page-token",
+                "resume",
+            ],
+        )
+    assert result.exit_code == 2
+    assert "--max-results must be positive" in result.stderr
+    client.assert_not_called()

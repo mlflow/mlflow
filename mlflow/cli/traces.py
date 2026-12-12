@@ -3,7 +3,7 @@ Comprehensive MLflow Traces CLI for managing trace data, assessments, and metada
 
 This module provides a complete command-line interface for working with MLflow traces,
 including search, retrieval, deletion, tagging, and assessment management. It supports
-both table and JSON output formats with flexible field selection capabilities.
+table, JSON, and JSON Lines output formats with flexible field selection capabilities.
 
 AVAILABLE COMMANDS:
     search              Search traces with filtering, sorting, and field selection
@@ -194,7 +194,7 @@ Available fields:
     "--max-results",
     type=click.INT,
     default=100,
-    help="Maximum number of traces to return (default: 100)",
+    help="Maximum number of traces to return, or page size with --all-pages (default: 100)",
 )
 @click.option(
     "--order-by",
@@ -224,9 +224,14 @@ Available fields:
 )
 @click.option(
     "--output",
-    type=click.Choice(["table", "json"]),
+    type=click.Choice(["table", "json", "jsonl"]),
     default="table",
-    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+    help="Output format: 'table' (default), 'json', or 'jsonl' (one trace per line)",
+)
+@click.option(
+    "--all-pages",
+    is_flag=True,
+    help="Follow all continuation tokens. Requires --output jsonl; --max-results is the page size.",
 )
 @click.option(
     "--extract-fields",
@@ -235,7 +240,7 @@ Available fields:
     'Examples: "info.trace_id", "info.assessments.*", "data.spans.*.name". '
     'For field names with dots, use backticks: "info.tags.`mlflow.traceName`". '
     "Comma-separated for multiple fields. "
-    "Defaults to standard columns for table mode, all fields for JSON mode.",
+    "Defaults to standard columns for table mode, all fields for JSON and JSON Lines modes.",
 )
 @click.option(
     "--verbose",
@@ -253,6 +258,7 @@ def search_traces(
     model_id: str | None = None,
     sql_warehouse_id: str | None = None,
     output: str = "table",
+    all_pages: bool = False,
     extract_fields: str | None = None,
     verbose: bool = False,
 ) -> None:
@@ -287,9 +293,19 @@ def search_traces(
         --page-token <token_from_previous>
 
     \b
+    # Export all matching traces as JSON Lines, fetching 100 traces per page
+    mlflow traces search --experiment-id 1 --output jsonl --all-pages > traces.jsonl
+
+    \b
     # Search without span data (faster for metadata-only queries)
     mlflow traces search --experiment-id 1 --no-include-spans
     """
+    if all_pages and output != "jsonl":
+        raise click.UsageError("--all-pages requires --output jsonl")
+
+    if all_pages and max_results <= 0:
+        raise click.UsageError("--max-results must be positive with --all-pages")
+
     client = TracingClient()
     order_by_list = [o.strip() for o in order_by.split(",")] if order_by else None
 
@@ -322,7 +338,7 @@ def search_traces(
                 validate_field_paths(field_list, traces[0].to_dict(), verbose=verbose)
             except ValueError as e:
                 raise click.UsageError(str(e))
-    elif output == "json":
+    elif output in ("json", "jsonl"):
         # JSON mode defaults to all fields (full trace data)
         field_list = None  # Will output full JSON
     else:
@@ -335,6 +351,35 @@ def search_traces(
             "info.request_preview",
             "info.response_preview",
         ]
+
+    if output == "jsonl":
+        fields_validated = bool(traces)
+        while True:
+            if field_list and traces and not fields_validated:
+                try:
+                    validate_field_paths(field_list, traces[0].to_dict(), verbose=verbose)
+                except ValueError as e:
+                    raise click.UsageError(str(e))
+                fields_validated = True
+            for trace in traces:
+                trace_dict = trace.to_dict()
+                if field_list:
+                    trace_dict = filter_json_by_fields(trace_dict, field_list)
+                click.echo(json.dumps(trace_dict))
+            if not all_pages or not traces.token:
+                if traces.token:
+                    click.echo(f"Next page token: {traces.token}", err=True)
+                return
+            traces = client.search_traces(
+                locations=[experiment_id],
+                filter_string=filter_string,
+                max_results=max_results,
+                order_by=order_by_list,
+                page_token=traces.token,
+                run_id=run_id,
+                include_spans=include_spans,
+                model_id=model_id,
+            )
 
     if output == "json":
         if field_list is None:
