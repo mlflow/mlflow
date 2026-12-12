@@ -220,3 +220,5 @@ export enum ExperimentKind {
 }
 
 export const CREATE_NEW_VERSION_QUERY_PARAM = 'create_new_version';
+
+export const MLFLOW_RUN_ERROR_TAG = 'mlflow.runError';

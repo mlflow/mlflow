@@ -3611,6 +3611,10 @@
     "defaultMessage": "Manage",
     "description": "Workspaces table column header for the per-row admin entry point"
   },
+  "9K5lX/": {
+    "defaultMessage": "Failure reason",
+    "description": "Run page > Overview > Failure reason"
+  },
   "9KLNi5": {
     "defaultMessage": "Delete",
     "description": "Experiments page list, delete bulk experiments modal primary button"
