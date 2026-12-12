@@ -1668,6 +1668,11 @@ MLFLOW_WEBHOOK_REQUEST_MAX_RETRIES = _EnvironmentVariable(
 #: (default: ``60``)
 MLFLOW_WEBHOOK_CACHE_TTL = _EnvironmentVariable("MLFLOW_WEBHOOK_CACHE_TTL", int, 60)
 
+#: Whether to include the authenticated request username as a top-level ``user``
+#: field in webhook delivery payloads.
+#: (default: ``False``)
+MLFLOW_WEBHOOK_INCLUDE_USER = _BooleanEnvironmentVariable("MLFLOW_WEBHOOK_INCLUDE_USER", False)
+
 #: Whether to allow webhook URLs that resolve to private/internal IP addresses.
 #: When set to ``true``, SSRF protection is disabled and webhooks can target
 #: localhost, private IPs, and cloud metadata endpoints.

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from flask import Flask, g
 from urllib3.util.retry import Retry
 
 from mlflow.entities.webhook import Webhook, WebhookAction, WebhookEntity, WebhookEvent
@@ -11,6 +12,7 @@ from mlflow.environment_variables import (
     _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_WEBHOOK_CACHE_TTL,
+    MLFLOW_WEBHOOK_INCLUDE_USER,
 )
 from mlflow.store.model_registry.file_store import FileStore
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore
@@ -265,3 +267,104 @@ def test_deliver_webhook_cache_is_workspace_scoped(
         ("team-b", "https://team-b.example.com/hook"),
         ("team-a", "https://team-a.example.com/hook"),
     ]
+
+
+@pytest.mark.parametrize("user", ["alice", None])
+def test_send_webhook_request_user_field(
+    webhook: Webhook,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+    user: str | None,
+) -> None:
+    session = Mock()
+    session.post.return_value = Mock(status_code=200, text="ok")
+
+    with patch("mlflow.webhooks.delivery._validate_webhook_url"):
+        _send_webhook_request(webhook, webhook_payload, webhook_event, session, user=user)
+
+    actual_payload = json.loads(session.post.call_args.kwargs["data"].decode("utf-8"))
+    if user is not None:
+        assert actual_payload["user"] == user
+    else:
+        assert "user" not in actual_payload
+
+
+def test_deliver_webhook_omits_user_by_default(
+    sql_store: SqlAlchemyStore,
+    monkeypatch: pytest.MonkeyPatch,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+) -> None:
+    monkeypatch.delenv(MLFLOW_WEBHOOK_INCLUDE_USER.name, raising=False)
+    monkeypatch.setenv(_MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.name, "true")
+    monkeypatch.setattr("mlflow.webhooks.delivery._webhook_cache", None)
+    sql_store.create_webhook(
+        name="user-hook", url="https://example.com/hook", events=[webhook_event]
+    )
+
+    app = Flask(__name__)
+    with (
+        patch("mlflow.webhooks.delivery._webhook_delivery_executor") as mock_executor,
+        app.test_request_context(),
+    ):
+        g.mlflow_authenticated_user = "alice"
+        deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+
+    assert [c.args[5] for c in mock_executor.submit.call_args_list] == [None]
+
+
+def test_deliver_webhook_captures_authenticated_request_user_when_enabled(
+    sql_store: SqlAlchemyStore,
+    monkeypatch: pytest.MonkeyPatch,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+) -> None:
+    monkeypatch.setenv(MLFLOW_WEBHOOK_INCLUDE_USER.name, "true")
+    monkeypatch.setenv(_MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.name, "true")
+    monkeypatch.setattr("mlflow.webhooks.delivery._webhook_cache", None)
+    sql_store.create_webhook(
+        name="user-hook", url="https://example.com/hook", events=[webhook_event]
+    )
+
+    app = Flask(__name__)
+    with patch("mlflow.webhooks.delivery._webhook_delivery_executor") as mock_executor:
+        with app.test_request_context():
+            g.mlflow_authenticated_user = "alice"
+            deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+        with app.test_request_context():
+            deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+        deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+        monkeypatch.setenv(MLFLOW_WEBHOOK_INCLUDE_USER.name, "false")
+        with app.test_request_context():
+            g.mlflow_authenticated_user = "alice"
+            deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+
+    submitted_users = [c.args[5] for c in mock_executor.submit.call_args_list]
+    assert submitted_users == ["alice", None, None, None]
+
+
+@pytest.mark.parametrize(("include_user", "expected_user"), [("false", None), ("true", "alice")])
+def test_test_webhook_respects_include_user_flag(
+    monkeypatch: pytest.MonkeyPatch,
+    webhook: Webhook,
+    include_user: str,
+    expected_user: str | None,
+) -> None:
+    monkeypatch.setenv(MLFLOW_WEBHOOK_INCLUDE_USER.name, include_user)
+    session = Mock()
+    session.post.return_value = Mock(status_code=200, text="ok")
+    app = Flask(__name__)
+
+    with (
+        patch("mlflow.webhooks.delivery._get_or_create_webhook_session", return_value=session),
+        patch("mlflow.webhooks.delivery._validate_webhook_url"),
+        app.test_request_context(),
+    ):
+        g.mlflow_authenticated_user = "alice"
+        result = send_test_webhook(webhook)
+
+    assert result.success is True
+    actual_payload = json.loads(session.post.call_args.kwargs["data"].decode("utf-8"))
+    assert actual_payload.get("user") == expected_user
+    if expected_user is None:
+        assert "user" not in actual_payload
