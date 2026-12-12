@@ -88,6 +88,7 @@ from mlflow.entities.trace_metrics import MetricAggregation, MetricViewType
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent, WebhookStatus
 from mlflow.environment_variables import (
+    MLFLOW_ALLOWED_ARTIFACT_LOCATIONS,
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX,
     MLFLOW_DEPLOYMENTS_TARGET,
@@ -375,6 +376,7 @@ from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
 )
+from mlflow.server.constants import ARTIFACT_ROOT_ENV_VAR, ARTIFACTS_DESTINATION_ENV_VAR
 from mlflow.server.validation import _validate_content_type
 from mlflow.server.workspace_helpers import (
     _get_workspace_store,
@@ -1602,6 +1604,77 @@ def _validate_artifact_uri_scheme(uri: str, field_name: str) -> None:
         )
 
 
+# Object-store schemes whose repositories write to the bucket or container named in the URI with
+# the tracking server's own credentials.
+_BUCKET_ADDRESSED_ARTIFACT_SCHEMES = frozenset({"s3", "gs", "wasbs", "abfss", "r2", "b2"})
+
+
+def _is_location_under_root(uri: str, root: str) -> bool:
+    if "://" not in root:
+        return get_uri_scheme(uri) == root.lower()
+    parsed = urllib.parse.urlparse(uri)
+    parsed_root = urllib.parse.urlparse(root)
+    if (parsed.scheme.lower(), parsed.netloc) != (parsed_root.scheme.lower(), parsed_root.netloc):
+        return False
+    path = parsed.path
+    root_path = parsed_root.path
+    if parsed.scheme.lower() == "abfss":
+        # The ADLS repository percent-decodes the path before writing (see `_parse_abfss_uri`),
+        # so encoded dots and slashes must be decoded before checking containment.
+        path = "/" + urllib.parse.unquote(path).lstrip("/")
+        root_path = "/" + urllib.parse.unquote(root_path).lstrip("/")
+    # Dot segments can be resolved away when the object URL is requested, so the key that is
+    # written would no longer be under the root.
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return False
+    root_path = root_path.rstrip("/")
+    return path == root_path or path.startswith(root_path + "/")
+
+
+def _get_trusted_artifact_roots() -> list[str]:
+    default_root = getattr(_get_tracking_store(), "artifact_root_uri", None)
+    roots = [
+        os.environ.get(ARTIFACT_ROOT_ENV_VAR),
+        os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR),
+        default_root,
+    ]
+    if MLFLOW_ENABLE_WORKSPACES.get() and (workspace := workspace_context.get_request_workspace()):
+        workspace_root, _ = _get_workspace_store().resolve_artifact_root(default_root, workspace)
+        roots.append(workspace_root)
+    # Only an explicit allowlist entry may grant a whole scheme; a scheme-less configured root
+    # (such as a local directory named "s3") is a local path, not permission for every bucket.
+    roots = [root for root in roots if root and "://" in root]
+    roots.extend(root for root in MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.get() if root)
+    return roots
+
+
+def _validate_server_object_store_location(uri: str) -> None:
+    """
+    Refuse an object-store location outside the server's configured artifact roots, where the
+    server would write objects with its own credentials to a bucket the client chose.
+
+    Only write paths (experiment creation, uploads and presigned upload URLs) call this, so
+    existing artifacts at such a location can still be listed and downloaded.
+    """
+    scheme = get_uri_scheme(uri)
+    # A runs:/ alias resolves to another run's stored location, which may be outside the roots.
+    if scheme == "runs":
+        raise MlflowException.invalid_parameter_value(
+            f"Artifact location cannot be a runs:/ URI. Given: '{uri}'"
+        )
+    if scheme not in _BUCKET_ADDRESSED_ARTIFACT_SCHEMES:
+        return
+    if any(_is_location_under_root(uri, root) for root in _get_trusted_artifact_roots()):
+        return
+    raise MlflowException.invalid_parameter_value(
+        f"Artifact location '{uri}' is outside the tracking server's configured artifact storage "
+        "(--default-artifact-root, --artifacts-destination or the workspace's "
+        "default_artifact_root), so the server does not write to it with its own credentials. "
+        f"Set the {MLFLOW_ALLOWED_ARTIFACT_LOCATIONS.name} environment variable on the server "
+        "to allow it."
+    )
+
+
 def _get_artifact_repository_for_uri(artifact_uri: str) -> ArtifactRepository:
     """
     Build the artifact repository for a stored location the server did not configure itself,
@@ -1960,6 +2033,7 @@ def _create_experiment():
 
     if request_message.artifact_location:
         _validate_storage_location_uri(request_message.artifact_location, "artifact_location")
+        _validate_server_object_store_location(request_message.artifact_location)
     experiment_id = _get_tracking_store().create_experiment(
         request_message.name, request_message.artifact_location, tags
     )
@@ -2863,6 +2937,7 @@ def upload_artifact_handler():
             )
             path_to_log = _get_workspace_scoped_repo_path_if_enabled(path_to_log)
         else:
+            _validate_server_object_store_location(artifact_dir)
             artifact_repo = _get_artifact_repository_for_uri(artifact_dir)
             path_to_log = dirname
 
@@ -4396,6 +4471,7 @@ def _create_presigned_upload_url():
             "This endpoint requires a direct cloud storage artifact URI.",
             error_code=INVALID_PARAMETER_VALUE,
         )
+    _validate_server_object_store_location(artifact_uri)
     artifact_repo = (
         _get_artifact_repo(run) if run_id else _get_artifact_repository_for_uri(artifact_uri)
     )
