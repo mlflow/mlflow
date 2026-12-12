@@ -111,7 +111,7 @@ def test_crate_model_refused_when_model_code_execution_disallowed(monkeypatch, m
 
 
 @pytest.mark.parametrize("parent_value", [None, "true"])
-@pytest.mark.parametrize("override", ["false", "0", "FALSE"])
+@pytest.mark.parametrize("override", ["false", "0", "FALSE", ""])
 def test_crate_model_predict_refused_when_extra_envs_disallow(monkeypatch, parent_value, override):
     if parent_value is None:
         monkeypatch.delenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", raising=False)
@@ -130,6 +130,29 @@ def test_crate_model_predict_refused_when_extra_envs_disallow(monkeypatch, paren
         backend.predict(
             **_BACKEND_METHOD_ARGS["predict"],
             extra_envs={"MLFLOW_ALLOW_MODEL_CODE_EXECUTION": override},
+        )
+
+    mock_managed_environment.assert_called_once_with()
+    mock_download.assert_not_called()
+    mock_execute.assert_not_called()
+
+
+def test_crate_model_predict_refused_when_lowercase_extra_envs_disallow_on_windows(monkeypatch):
+    monkeypatch.delenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", raising=False)
+    monkeypatch.setattr("mlflow.utils.model_utils.os.name", "nt")
+    backend = RFuncBackend(config={})
+
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_environment,
+        mock.patch("mlflow.rfunc.backend._download_artifact_from_uri") as mock_download,
+        mock.patch("mlflow.rfunc.backend._execute") as mock_execute,
+        pytest.raises(MlflowException, match="Loading an R crate model is disallowed"),
+    ):
+        backend.predict(
+            **_BACKEND_METHOD_ARGS["predict"],
+            extra_envs={"mlflow_allow_model_code_execution": "false"},
         )
 
     mock_managed_environment.assert_called_once_with()

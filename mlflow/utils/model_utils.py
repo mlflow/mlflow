@@ -420,8 +420,12 @@ def _is_model_code_loading_allowed(extra_envs: dict[str, str] | None = None) -> 
     allowed = MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get()
     # `extra_envs` are passed to a child process that may not check the variable itself, so a
     # value there can only restrict, never relax, the current process's setting.
-    if extra_envs and (override := extra_envs.get(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name)):
-        allowed = allowed and str(override).lower() in ("true", "1")
+    # An empty or invalid value also restricts. Environment variable names are case-insensitive
+    # on Windows, so match keys case-insensitively there.
+    name = MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name
+    for key, value in (extra_envs or {}).items():
+        if key == name or (os.name == "nt" and key.upper() == name):
+            allowed = allowed and str(value).lower() in ("true", "1")
     return allowed or _is_in_databricks_managed_environment()
 
 
