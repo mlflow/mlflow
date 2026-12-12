@@ -7,6 +7,7 @@ import sys
 from mlflow.exceptions import MlflowException
 from mlflow.models import FlavorBackend
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
+from mlflow.utils.model_utils import _check_model_code_loading_allowed
 
 _logger = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ class RFuncBackend(FlavorBackend):
         """
         if pip_requirements_override is not None:
             raise MlflowException("pip_requirements_override is not supported in the R backend.")
+        # A crate model is an R function that the MLflow R package deserializes and calls.
+        _check_model_code_loading_allowed("an R crate model")
         model_path = _download_artifact_from_uri(model_uri)
         str_cmd = (
             "mlflow:::mlflow_rfunc_predict(model_path = {0}, input_path = {1}, "
@@ -91,6 +94,7 @@ class RFuncBackend(FlavorBackend):
         if stdout is not None or stderr is not None:
             raise Exception("RBackend does not support redirect stdout/stderr.")
 
+        _check_model_code_loading_allowed("an R crate model")
         model_path = _download_artifact_from_uri(model_uri)
         command = "mlflow::mlflow_rfunc_serve({}, port = {}, host = {})".format(
             _r_quote(model_path), port, _r_quote(host)

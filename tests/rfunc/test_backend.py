@@ -2,6 +2,7 @@ from unittest import mock
 
 import pytest
 
+from mlflow.exceptions import MlflowException
 from mlflow.rfunc.backend import RFuncBackend, _r_quote
 
 
@@ -76,3 +77,50 @@ def test_serve_benign_host():
     mock_execute.assert_called_once_with(
         "mlflow::mlflow_rfunc_serve('/tmp/model', port = 5000, host = '127.0.0.1')"
     )
+
+
+_BACKEND_METHOD_ARGS = {
+    "predict": {
+        "model_uri": "models:/foo/1",
+        "input_path": None,
+        "output_path": None,
+        "content_type": "json",
+    },
+    "serve": {"model_uri": "models:/foo/1", "port": 5000, "host": "127.0.0.1", "timeout": None},
+}
+
+
+@pytest.mark.parametrize("method", ["predict", "serve"])
+def test_crate_model_refused_when_model_code_execution_disallowed(monkeypatch, method):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    backend = RFuncBackend(config={})
+
+    with (
+        mock.patch("mlflow.rfunc.backend._download_artifact_from_uri") as mock_download,
+        mock.patch("mlflow.rfunc.backend._execute") as mock_execute,
+        pytest.raises(MlflowException, match="Loading an R crate model is disallowed"),
+    ):
+        getattr(backend, method)(**_BACKEND_METHOD_ARGS[method])
+
+    mock_download.assert_not_called()
+    mock_execute.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["predict", "serve"])
+def test_crate_model_allowed_in_databricks_managed_environment(monkeypatch, method):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    backend = RFuncBackend(config={})
+
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=True
+        ),
+        mock.patch(
+            "mlflow.rfunc.backend._download_artifact_from_uri", return_value="/tmp/model"
+        ) as mock_download,
+        mock.patch("mlflow.rfunc.backend._execute") as mock_execute,
+    ):
+        getattr(backend, method)(**_BACKEND_METHOD_ARGS[method])
+
+    mock_download.assert_called_once_with("models:/foo/1")
+    mock_execute.assert_called_once()
