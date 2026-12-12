@@ -116,9 +116,11 @@ def _scrub_span_events(span: LiveSpan) -> None:
 
 def _clear_error_description(span: LiveSpan) -> None:
     # The status description carries the error message, which can echo content too;
-    # the ERROR code itself is kept.
+    # the ERROR code itself is kept. Assign the OpenTelemetry status directly: since
+    # opentelemetry-sdk 1.46.0, `set_status` ignores a same-code update that drops the
+    # description (https://github.com/open-telemetry/opentelemetry-python/issues/5661).
     if span.status.status_code == SpanStatusCode.ERROR and span.status.description:
-        span.set_status(SpanStatusCode.ERROR)
+        span._span._status = SpanStatus(SpanStatusCode.ERROR).to_otel_status()
 
 
 _SCRUB_STEPS = (
