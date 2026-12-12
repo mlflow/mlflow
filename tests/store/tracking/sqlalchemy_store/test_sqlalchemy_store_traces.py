@@ -6785,6 +6785,49 @@ def test_batch_get_trace_infos_basic(store: SqlAlchemyStore) -> None:
     assert ti2.trace_metadata.get(TraceMetadataKey.TRACE_SESSION) == session_id
 
 
+def test_batch_get_trace_infos_query_count_does_not_grow_with_traces(
+    store: SqlAlchemyStore,
+) -> None:
+    experiment_id = store.create_experiment("test_batch_get_trace_infos_query_count")
+
+    def make_traces(count: int) -> list[str]:
+        trace_ids = []
+        for i in range(count):
+            trace_id = f"tr-{uuid.uuid4().hex}"
+            store.start_trace(
+                TraceInfo(
+                    trace_id=trace_id,
+                    trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+                    request_time=get_current_time_millis(),
+                    execution_duration=100,
+                    state=TraceState.OK,
+                    tags={"tag": str(i)},
+                    trace_metadata={"key": str(i)},
+                )
+            )
+            trace_ids.append(trace_id)
+        return trace_ids
+
+    def count_selects(trace_ids: list[str]) -> int:
+        statements = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture)
+        try:
+            trace_infos = store.batch_get_trace_infos(trace_ids)
+        finally:
+            sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture)
+        assert len(trace_infos) == len(trace_ids)
+        assert all(ti.tags.get("tag") is not None for ti in trace_infos)
+        assert all(ti.trace_metadata.get("key") is not None for ti in trace_infos)
+        return len(statements)
+
+    assert count_selects(make_traces(5)) == count_selects(make_traces(1))
+
+
 def test_batch_get_trace_infos_empty(store: SqlAlchemyStore) -> None:
     trace_id = f"tr-{uuid.uuid4().hex}"
     trace_infos = store.batch_get_trace_infos([trace_id])
