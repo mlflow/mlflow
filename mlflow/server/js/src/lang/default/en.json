@@ -19223,6 +19223,10 @@
     "defaultMessage": "Rationale",
     "description": "Label for the rationale of an issue assessment"
   },
+  "vwrSo9": {
+    "defaultMessage": "This endpoint has logged traces that reference its current name, so it cannot be renamed.",
+    "description": "Tooltip explaining why the endpoint name cannot be edited"
+  },
   "vxY1CI": {
     "defaultMessage": "Status",
     "description": "Run page > Overview > Run status section label"
