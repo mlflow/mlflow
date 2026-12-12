@@ -6,6 +6,7 @@ import logging
 import os
 import threading
 
+from cachetools.func import ttl_cache
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -14,15 +15,26 @@ from mlflow.entities.gateway_endpoint import (
     RateLimitKey,
     RateLimitRenewalPeriod,
 )
-from mlflow.environment_variables import _MLFLOW_SERVER_WORKERS, MLFLOW_GATEWAY_BUDGET_REDIS_URL
-from mlflow.gateway.rate_limit_tracker import RateLimitTracker, get_rate_limit_tracker
+from mlflow.environment_variables import (
+    _MLFLOW_SERVER_WORKERS,
+    MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED,
+)
+from mlflow.exceptions import MlflowException
+from mlflow.gateway.rate_limit_tracker import (
+    RateLimitTracker,
+    RateLimitTrackerUnavailable,
+    get_rate_limit_redis_url,
+    get_rate_limit_tracker,
+)
 from mlflow.gateway.rate_limit_tracker.in_memory import InMemoryRateLimitTracker
-from mlflow.protos.databricks_pb2 import RESOURCE_EXHAUSTED, ErrorCode
+from mlflow.protos.databricks_pb2 import RESOURCE_EXHAUSTED, TEMPORARILY_UNAVAILABLE, ErrorCode
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 
 _logger = logging.getLogger(__name__)
 _warn_lock = threading.Lock()
 _warned_multi_worker = False
+_failure_lock = threading.Lock()
+_failure_count = 0
 
 
 def resolve_caller_identity(request: Request) -> str:
@@ -76,10 +88,38 @@ def _reset_multi_worker_warning() -> None:
         _warned_multi_worker = False
 
 
+def get_rate_limit_failure_count() -> int:
+    """Return the number of tracker failures observed in this worker process."""
+    with _failure_lock:
+        return _failure_count
+
+
+def _increment_failure_count() -> None:
+    global _failure_count
+    with _failure_lock:
+        _failure_count += 1
+
+
+def _reset_failure_count() -> None:
+    global _failure_count
+    with _failure_lock:
+        _failure_count = 0
+
+
+@ttl_cache(maxsize=2, ttl=60)
+def _warn_rate_limit_unavailable(fail_closed: bool) -> None:
+    _logger.warning(
+        "Redis is unavailable for gateway rate limit checks. %s requests "
+        "(MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED=%s).",
+        "Rejecting" if fail_closed else "Allowing",
+        fail_closed,
+    )
+
+
 def warn_if_multi_worker_rate_limits_at_startup() -> None:
     """Warn once at server startup when multiple workers run without Redis and limits exist."""
     workers = _configured_worker_count()
-    if workers <= 1 or MLFLOW_GATEWAY_BUDGET_REDIS_URL.get():
+    if workers <= 1 or get_rate_limit_redis_url():
         return
 
     from mlflow.server.handlers import _get_tracking_store
@@ -135,12 +175,23 @@ async def check_rate_limit(
     _warn_if_multi_worker_in_memory(tracker)
     caller = resolve_caller_identity(request)
 
-    decision = await run_in_threadpool(
-        tracker.try_acquire,
-        endpoint_config.endpoint_id,
-        caller,
-        endpoint_config.rate_limits,
-    )
+    try:
+        decision = await run_in_threadpool(
+            tracker.try_acquire,
+            endpoint_config.endpoint_id,
+            caller,
+            endpoint_config.rate_limits,
+        )
+    except RateLimitTrackerUnavailable as e:
+        _increment_failure_count()
+        fail_closed = MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED.get()
+        _warn_rate_limit_unavailable(fail_closed)
+        if fail_closed:
+            raise MlflowException(
+                "Gateway rate limit check is temporarily unavailable. Please retry later.",
+                error_code=TEMPORARILY_UNAVAILABLE,
+            ) from e
+        return
     if not decision.allowed:
         violated = decision.violated
         retry_after = max(1, decision.retry_after_seconds or 1)
