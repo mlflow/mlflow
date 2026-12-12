@@ -861,7 +861,7 @@ async def test_otlp_export_offloads_store_io_from_event_loop(monkeypatch):
     )
 
     async def _wait_for_store_call():
-        while not started.is_set():
+        while not started.is_set():  # noqa: ASYNC110  # `started` is a threading.Event
             await asyncio.sleep(0.01)
 
     # If log_spans_async ran log_spans on the event loop, this wait would time

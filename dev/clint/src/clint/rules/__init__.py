@@ -40,6 +40,7 @@ from clint.rules.prefer_dict_union import PreferDictUnion
 from clint.rules.prefer_next import PreferNext
 from clint.rules.prefer_os_environ import PreferOsEnviron
 from clint.rules.pytest_mark_repeat import PytestMarkRepeat
+from clint.rules.redundant_lazy_import import RedundantLazyImport
 from clint.rules.redundant_mock_return_value import RedundantMockReturnValue
 from clint.rules.redundant_test_docstring import RedundantTestDocstring
 from clint.rules.subprocess_check_call import SubprocessCheckCall
@@ -101,6 +102,7 @@ __all__ = [
     "PreferNext",
     "PreferOsEnviron",
     "PytestMarkRepeat",
+    "RedundantLazyImport",
     "RedundantMockReturnValue",
     "RedundantTestDocstring",
     "SubprocessCheckCall",

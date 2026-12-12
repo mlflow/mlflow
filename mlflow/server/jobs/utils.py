@@ -227,7 +227,7 @@ def _start_huey_consumer_proc(
     max_job_parallelism: int,
 ):
     from mlflow.server.constants import MLFLOW_HUEY_INSTANCE_KEY
-    from mlflow.utils.process import _exec_cmd
+    from mlflow.utils.process import _exec_cmd  # clint: disable=redundant-lazy-import
 
     cmd = [
         sys.executable,

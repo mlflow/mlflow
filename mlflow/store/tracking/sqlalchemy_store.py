@@ -8935,7 +8935,6 @@ class SqlAlchemyStore(
         """
         Add a dataset to additional experiments.
         """
-        from mlflow.entities.entity_type import EntityAssociationType
 
         with self.ManagedSessionMaker(read_only=False) as session:
             dataset = self._dataset_query(session).filter_by(dataset_id=dataset_id).first()
@@ -9024,7 +9023,6 @@ class SqlAlchemyStore(
         """
         Remove a dataset from experiments (idempotent).
         """
-        from mlflow.entities.entity_type import EntityAssociationType
 
         with self.ManagedSessionMaker(read_only=False) as session:
             dataset = self._dataset_query(session).filter_by(dataset_id=dataset_id).first()

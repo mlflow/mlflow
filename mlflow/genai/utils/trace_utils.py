@@ -962,8 +962,6 @@ def clean_up_extra_traces(
                 f"Found {len(extra_trace_ids)} extra traces generated during evaluation run. "
                 "Deleting them."
             )
-            # Import MlflowClient locally to avoid issues with tracing-only SDK
-            from mlflow.tracking.client import MlflowClient
 
             MlflowClient().delete_traces(experiment_id=experiment_id, trace_ids=extra_trace_ids)
             for trace_id in extra_trace_ids:
