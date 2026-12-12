@@ -213,7 +213,10 @@ def detect_issues(
         import mlflow
         from mlflow.entities import IssueDetectionRunStatus
 
-        run = mlflow.genai.detect_issues(filter_string="trace.status = 'ERROR'")
+        # On Databricks, leave `model` out: Databricks chooses the model.
+        run = mlflow.genai.detect_issues(
+            filter_string="trace.status = 'ERROR'", model="openai:/gpt-5-mini"
+        )
 
         # The run works in the background, so a single read can still return it running.
         while not run.status.is_terminal:
@@ -239,8 +242,9 @@ def detect_issues(
             at most 100 traces stored in Unity Catalog, as returned by
             :py:func:`mlflow.search_traces` or as bare trace IDs.
         model: The model to analyze traces with, as ``"<provider>:/<model>"`` or
-            ``"gateway:/<endpoint>"``. Defaults to the model saved in the experiment's issue
-            detection schedule. The run calls the model from the MLflow server, so a
+            ``"gateway:/<endpoint>"``. Required on an MLflow tracking server: a run doesn't use
+            the model or the API key saved in the experiment's issue detection schedule, which
+            are for its scheduled runs. The run calls the model from the MLflow server, so a
             ``"<provider>:/<model>"`` model needs the provider's API key, such as
             ``OPENAI_API_KEY``, in the server's environment rather than the caller's. A
             ``"gateway:/<endpoint>"`` model uses the key saved with the AI Gateway endpoint. Not

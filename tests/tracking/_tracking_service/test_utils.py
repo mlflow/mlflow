@@ -26,7 +26,10 @@ from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestSto
 from mlflow.store.tracking.file_store import FileStore
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import TrackingStoreRegistry
+from mlflow.tracking._tracking_service.registry import (
+    TrackingStoreRegistry,
+    UnsupportedTrackingStoreURIException,
+)
 from mlflow.tracking._tracking_service.utils import (
     _get_store,
     _get_tracking_scheme,
@@ -37,7 +40,6 @@ from mlflow.tracking._tracking_service.utils import (
     get_tracking_uri,
     set_tracking_uri,
 )
-from mlflow.tracking.registry import UnsupportedModelRegistryStoreURIException
 from mlflow.utils.file_utils import path_to_local_file_uri
 from mlflow.utils.os import is_windows
 
@@ -488,10 +490,12 @@ def test_get_store_for_unregistered_scheme():
     tracking_store = TrackingStoreRegistry()
 
     with pytest.raises(
-        UnsupportedModelRegistryStoreURIException,
-        match="Model registry functionality is unavailable",
-    ):
+        UnsupportedTrackingStoreURIException,
+        match="Tracking functionality is unavailable; got unsupported URI 'unknown-scheme://'",
+    ) as exc:
         tracking_store.get_store("unknown-scheme://")
+    assert "Model registry" not in str(exc.value)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
 def test_resolve_tracking_uri_with_param():

@@ -1,6 +1,6 @@
 import importlib
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Callable
 
 from mlflow.exceptions import MlflowException
@@ -87,6 +87,8 @@ def validate_scorers(scorers: list[Any]) -> list[Scorer]:
                 f"{hint}"
             )
 
+    _validate_unique_scorer_names(valid_scorers)
+
     if legacy_metrics:
         legacy_metric_names = [metric.name for metric in legacy_metrics]
         _logger.warning(
@@ -96,6 +98,28 @@ def validate_scorers(scorers: list[Any]) -> list[Scorer]:
         )
 
     return valid_scorers
+
+
+def _validate_unique_scorer_names(scorers: list[Any]) -> None:
+    # A scorer's name becomes the assessment name, which is used as the column key in the
+    # results table and as the metric key in the aggregated metrics. Scorers that share a name
+    # at the same session level are therefore merged into one column and one metric, so reject
+    # the configuration before the run starts rather than logging misleading results.
+    # Same-named scorers at different session levels stay supported, since their counts are
+    # reported per level.
+    counts = Counter(
+        (scorer.name, scorer.session_level) for scorer in scorers if isinstance(scorer, Scorer)
+    )
+    duplicates = sorted({name for (name, _), count in counts.items() if count > 1})
+    if not duplicates:
+        return
+
+    names = ", ".join(f"`{name}`" for name in duplicates)
+    raise MlflowException.invalid_parameter_value(
+        f"Duplicate scorer names found in `scorers`: {names}. Scorer names must be unique "
+        "in the single evaluation run. Give each scorer a unique name, "
+        'e.g. `Correctness(name="correctness_gpt4o")` or `@scorer(name="my_scorer")`.'
+    )
 
 
 def valid_data_for_builtin_scorers(

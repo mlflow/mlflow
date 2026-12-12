@@ -6,7 +6,9 @@ disable-model-invocation: false
 
 # Python Style Guide
 
-This guide documents Python coding conventions that go beyond what [ruff](https://docs.astral.sh/ruff/) and [clint](../../../dev/clint/) can enforce. The practices below require human judgment to implement correctly and improve code readability, maintainability, and testability across the MLflow codebase.
+This guide covers Python conventions that require judgment beyond the checks in [Ruff](https://docs.astral.sh/ruff/) and [clint](../../../dev/clint/).
+
+When fixing a recurring issue or introducing a convention, check whether an existing [Ruff rule](https://docs.astral.sh/ruff/rules/) covers it. If so, consider enabling it in `pyproject.toml` so CI catches future violations.
 
 ## Avoid Redundant Docstrings
 

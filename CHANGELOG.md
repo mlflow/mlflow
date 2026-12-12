@@ -1,5 +1,85 @@
 # CHANGELOG
 
+## 3.12.1 (2026-12-10)
+
+MLflow 3.12.1 is a patch release that includes bug fixes for Databricks runtime version parsing and `spark_udf` environment packaging.
+
+Bug fixes:
+
+- [Scoring] Fix `mlflow.pyfunc.spark_udf` raising `InvalidVersion` on Databricks Serverless `{major}.x` runtime image strings (#28614, @joshuawong-db)
+- [Scoring] Handle uncut `{major}.x` minor versions in `DatabricksRuntimeVersion.parse` (#28616, @joshuawong-db)
+- [Scoring] Convert absolute symlinks to relative symlinks in `spark_udf` environment archives (#27315, @B-Step62)
+
+Small bug fixes and documentation updates:
+
+#28635, #28637, @joshuawong-db
+
+## 3.8.2 (2026-12-10)
+
+MLflow 3.8.2 is a patch release that includes bug fixes for Databricks runtime version parsing and `spark_udf` environment packaging.
+
+Bug fixes:
+
+- [Scoring] Fix `mlflow.pyfunc.spark_udf` raising `InvalidVersion` on Databricks Serverless `{major}.x` runtime image strings (#28613, @joshuawong-db)
+- [Scoring] Handle uncut `{major}.x` minor versions in `DatabricksRuntimeVersion.parse` (#28615, @joshuawong-db)
+- [Scoring] Convert absolute symlinks to relative symlinks in `spark_udf` environment archives (#27314, @B-Step62)
+
+Small bug fixes and documentation updates:
+
+#28627, @joshuawong-db
+
+## 3.18.1 (2026-12-09)
+
+MLflow 3.18.1 is a patch release that contains a minor feature enhancement, security and dependency compatibility fixes, and bug fixes.
+
+Features:
+
+- [Docs / Models] Add experimental `inference` argument to `log_model` to record whether a model can be batched (`inference.batchable`) (#28415, @shutingwang-db)
+
+Bug fixes:
+
+- [UI] Bump probe-image-size to 7.5.0 to fix CVE-2026-134164 (#28514, @hbelmiro)
+- [UI] Bump papaparse to ^5.7.1 to fix CVE-2026-127056 (#28513, @hbelmiro)
+- [Gateway / Scoring] Disable FastAPI native log telemetry in the pyfunc scoring server to fix 500s with `opentelemetry-api` 1.46.0 (#28445, @mlflow-app)
+- [Tracing] Insert new traces in `request_id` order in `log_spans()` to avoid `trace_info_pk` deadlocks (#28426, @mlflow-app)
+- [Gateway] Apply cross-origin request blocking to AI Gateway routes (#28388, @mlflow-app)
+- [Server-infra] Keep the Assistant session directory private to the server user (#28411, @mlflow-app)
+- [Evaluation / Gateway / Tracking] Improve gateway parsing and error-redaction efficiency (#28305, @HumairAK)
+- [Evaluation / Tracking] Refuse trace DENY on the `issues/invoke` and `genai/evaluate/invoke` endpoints (#28291, @mlflow-app)
+- [Scoring] Run `conda env create` without a shell when installing container model dependencies (#28286, @mlflow-app)
+- [Tracing] Fix OTLP export dropping tagged root spans with opentelemetry-sdk >= 1.43 (#28166, @mlflow-app)
+- [Model Registry] Reject backslashes in the host part of webhook URLs (#28150, @mlflow-app)
+- [Docs / Evaluation] Validate serialized scorers in job API `submit_job` like the scorer invoke handlers (#28156, @mlflow-app)
+- [Models / Scoring] Fix `_enforce_array` truncating strings with `None` elements on pandas 3 (#28114, @mlflow-app)
+- [Tracking] Require experiment READ permission to attach an experiment's project directory in the Assistant `/message` route (#28071, @mlflow-app)
+- [Tracing] Cap decompressed size of OTLP `/v1/traces` request bodies (#28060, @mlflow-app)
+- [Gateway / Tracing] Resolve `mlflow-artifacts:` trace artifact URIs inside the tracking server (#27993, @mlflow-app)
+- [Evaluation] Fix MemAlign embeddings on DSPy 3.5 by passing a LiteLLM-backed callable to `dspy.Embedder` (#27927, @smoorjani)
+- [Models] Handle string pipeline `impl` in `build_flavor_config_from_local_checkpoint` for transformers 5.23 (#28001, @mlflow-app)
+- [Models] Refuse Keras 2 H5/SavedModel models in `mlflow.tensorflow.load_model` when model code execution is disallowed (#27980, @mlflow-app)
+- [UI] Only link http(s) URLs for git run sources in `Utils.getGitRepoUrl` / `getGitCommitUrl` (#27903, @mlflow-app)
+- [Models] Honor `MLFLOW_ALLOW_MODEL_CODE_EXECUTION` when `mlflow.johnsnowlabs.load_model` starts a Spark session (#27907, @mlflow-app)
+- [Tracing / Tracking] Require run `update` permission for `X-Mlflow-Run-Id` on `/v1/traces` in basic-auth (#27853, @mlflow-app)
+- [Tracing] Fix negative trace cost for disjoint (Anthropic-style) cache token counts (#27820, @mlflow-app)
+- [Gateway] Include `sagemaker_base_url` in gateway destination validation (#27780, @aaronteo-db)
+- [Evaluation / Tracking] Validate region keys in third-party scorer `kwargs` (#27778, @aaronteo-db)
+- [Evaluation / Tracking] Validate judge `inference_params` in serialized scorer payloads (#27763, @aaronteo-db)
+- [Tracking] Require `USE` on the gateway secret an issue-detection schedule names (#27648, @tanghaoji)
+- [Tracking] Fix `search_issues` trace count failing on SQL Server (error 8120) (#27698, @mlflow-app)
+- [Tracking] Reject ambiguous Windows artifact paths in local storage (#27557, @B-Step62)
+- [Tracking] Redact credentials in unsupported store URI errors (#27656, @B-Step62)
+- [Gateway] Include `gigachat_auth_url` in gateway destination validation (#27558, @B-Step62)
+- [Models / Scoring] Enforce `MLFLOW_ALLOW_MODEL_CODE_EXECUTION` before environment preparation (#27556, @B-Step62)
+- [Gateway] Require workspace visibility for gateway budget policy reads (#27406, @joelrobin18)
+- [Gateway] Validate region and endpoint settings in AI Gateway provider configs (#27508, @kriscon-db)
+- [Docs / Tracking] Pin `paramiko<4` for SFTP artifact support (#27502, @copilot-swe-agent)
+- [Docs / Model Registry / Prompts] Reject registered model/prompt delete while a named role has an exact-name allow grant on it (#27381, @kriscon-db)
+- [Evaluation] Recognize the tracking server under any WSGI/ASGI server when confining custom scorers (#27473, @kriscon-db)
+
+Small bug fixes and documentation updates:
+
+#28475, @linda-luo-db; #27655, @HumairAK; #27657, @B-Step62; #27677, @mlflow-app
+
 ## 3.18.0 (2026-11-02)
 
 MLflow 3.18.0 helps you reuse agent expertise, find regressions before shipping, and monitor quality in production.

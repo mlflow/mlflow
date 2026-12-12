@@ -1110,7 +1110,8 @@ class TracingClient:
         Args:
             experiment_id: The experiment whose traces to analyze.
             filter_string: Restricts the run to traces matching this ``search_traces`` filter.
-            model: The model to analyze traces with. Not supported on Databricks.
+            model: The model to analyze traces with. Required on an MLflow tracking server and
+                not supported on Databricks.
             trace_ids: The IDs of the traces to analyze.
             idempotency_token: Makes the request safe to retry: a request with the same token
                 as the caller's earlier one returns the run that request started.

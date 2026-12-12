@@ -5770,6 +5770,26 @@
       },
       "last_updated_at": "2026-11-19"
     },
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.075,
+        "output_per_million_tokens": 0.3,
+        "cache_read_per_million_tokens": 0.0015
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
     "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot": {
       "mode": "chat",
       "context_window": {
@@ -5837,6 +5857,26 @@
       },
       "last_updated_at": "2026-11-22"
     },
+    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.225,
+        "output_per_million_tokens": 0.9,
+        "cache_read_per_million_tokens": 0.0045
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
     "accounts/fireworks/routers/deepseek-v4p1-flash-spot": {
       "mode": "chat",
       "context_window": {
@@ -5883,6 +5923,45 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.225,
+        "output_per_million_tokens": 0.9,
+        "cache_read_per_million_tokens": 0.0045
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/ember-1-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.15
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "accounts/fireworks/routers/firerouter": {
       "mode": "chat",
@@ -5999,6 +6078,46 @@
       },
       "last_updated_at": "2026-11-26"
     },
+    "accounts/fireworks/routers/glm-5p3-flash-flex-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.0375,
+        "output_per_million_tokens": 0.125,
+        "cache_read_per_million_tokens": 0.0075
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/glm-5p3-flash-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.075,
+        "output_per_million_tokens": 0.25,
+        "cache_read_per_million_tokens": 0.015
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
     "accounts/fireworks/routers/glm-5p3-flash-us": {
       "mode": "chat",
       "context_window": {
@@ -6027,6 +6146,26 @@
       "deprecation_date": "2026-11-07",
       "last_updated_at": "2026-10-27"
     },
+    "accounts/fireworks/routers/glm-5p3-flash-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.1125,
+        "output_per_million_tokens": 0.375,
+        "cache_read_per_million_tokens": 0.0225
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
     "accounts/fireworks/routers/glm-5p3-flex": {
       "mode": "chat",
       "context_window": {
@@ -6046,6 +6185,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-26"
+    },
+    "accounts/fireworks/routers/glm-5p3-flex-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.35,
+        "output_per_million_tokens": 1.1,
+        "cache_read_per_million_tokens": 0.065
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "accounts/fireworks/routers/glm-5p3-spot": {
       "mode": "chat",
@@ -6093,6 +6252,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-10-27"
+    },
+    "accounts/fireworks/routers/glm-5p3-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.05,
+        "output_per_million_tokens": 3.3,
+        "cache_read_per_million_tokens": 0.195
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
     },
     "accounts/fireworks/routers/glm-fast-latest": {
       "mode": "chat",
@@ -6167,6 +6346,44 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-11"
+    },
+    "accounts/fireworks/routers/hy4-flash-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 524288
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.035,
+        "output_per_million_tokens": 0.1405,
+        "cache_read_per_million_tokens": 0.0015
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/inkling-2-mini-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.075,
+        "output_per_million_tokens": 0.25,
+        "cache_read_per_million_tokens": 0.0075
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
     },
     "accounts/fireworks/routers/kimi-fast-latest": {
       "mode": "chat",
@@ -6297,6 +6514,46 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "accounts/fireworks/routers/kimi-k3-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.25,
+        "output_per_million_tokens": 11.25,
+        "cache_read_per_million_tokens": 0.225
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/kimi-k3p1-pro-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 0.1
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
     "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast": {
       "mode": "chat",
       "context_window": {
@@ -6343,6 +6600,26 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-22"
+    },
+    "accounts/fireworks/routers/kimi-k3p1-pro-us-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.25,
+        "output_per_million_tokens": 6.25,
+        "cache_read_per_million_tokens": 0.125
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "accounts/fireworks/routers/kimi-latest": {
       "mode": "chat",
@@ -6398,6 +6675,65 @@
       },
       "last_updated_at": "2026-11-11"
     },
+    "accounts/fireworks/routers/muse-spark-open-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.625,
+        "output_per_million_tokens": 2.125,
+        "cache_read_per_million_tokens": 0.075
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 262144,
+        "max_output": 32768
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.06
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
+    "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 262144,
+        "max_output": 32768
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.025,
+        "output_per_million_tokens": 0.1,
+        "cache_read_per_million_tokens": 0.005
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
+    },
     "accounts/fireworks/routers/qwen-max-latest": {
       "mode": "chat",
       "context_window": {
@@ -6423,6 +6759,25 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-11"
+    },
+    "accounts/fireworks/routers/qwen4-max-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.75,
+        "output_per_million_tokens": 2.25,
+        "cache_read_per_million_tokens": 0.0375
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-11"
     },
     "deepseek-v4-flash": {
       "mode": "chat",

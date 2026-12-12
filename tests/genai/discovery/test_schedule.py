@@ -17,6 +17,7 @@ from mlflow.genai.discovery.schedule import (
     SCHEDULE_VERSION,
     DetectionCadence,
     DetectionSchedule,
+    DetectionScheduleOwner,
     DetectionScheduleState,
     ScheduleModel,
     ScheduleTraceFilter,
@@ -26,19 +27,26 @@ from mlflow.genai.discovery.schedule import (
     claim_occurrence,
     due_occurrence_ms,
     next_fire_time_ms,
+    only_pauses_detection_schedule,
     parse_detection_schedule,
+    parse_detection_schedule_owner,
     parse_detection_schedule_state,
     parse_trace_filters,
     read_detection_schedule,
+    read_detection_schedule_owner,
     read_detection_schedule_state,
     reanchor_timing,
     scheduled_detection_available,
+    scheduled_detection_endpoint_name,
     scheduled_detection_secret_id,
+    scheduled_run_username,
     write_detection_schedule,
+    write_detection_schedule_owner,
     write_detection_schedule_state,
 )
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
 )
@@ -1052,6 +1060,128 @@ _DIRECT_WITH_SECRET = {"provider": "openai", "model": "gpt-5", "secretId": "s-ab
 )
 def test_the_secret_a_stored_schedule_would_decrypt(raw_value, expected_secret_id):
     assert scheduled_detection_secret_id(raw_value) == expected_secret_id
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_endpoint_name"),
+    [
+        (
+            DetectionSchedule(
+                cadence=DetectionCadence.DAILY, model=ScheduleModel(endpoint_name="judge")
+            ).to_json(),
+            "judge",
+        ),
+        (
+            DetectionSchedule(
+                cadence=DetectionCadence.DAILY,
+                model=ScheduleModel(provider="openai", model="gpt-5", secret_id="s-1"),
+            ).to_json(),
+            "",
+        ),
+        (DetectionSchedule(cadence=DetectionCadence.DAILY).to_json(), ""),
+        ("not json", ""),
+        (None, ""),
+    ],
+)
+def test_the_endpoint_a_stored_schedule_would_call(raw_value, expected_endpoint_name):
+    assert scheduled_detection_endpoint_name(raw_value) == expected_endpoint_name
+
+
+_ON_ENDPOINT = DetectionSchedule(
+    cadence=DetectionCadence.DAILY, model=ScheduleModel(endpoint_name="judge")
+)
+
+
+@pytest.mark.parametrize(
+    ("stored", "new", "expected"),
+    [
+        (_ON_ENDPOINT, replace(_ON_ENDPOINT, paused=True), True),
+        # Saving an already paused schedule unchanged starts nothing either.
+        (replace(_ON_ENDPOINT, paused=True), replace(_ON_ENDPOINT, paused=True), True),
+        # Resuming is what starts runs again.
+        (replace(_ON_ENDPOINT, paused=True), _ON_ENDPOINT, False),
+        (_ON_ENDPOINT, _ON_ENDPOINT, False),
+        # Paused, but it would resume as a different schedule.
+        (
+            _ON_ENDPOINT,
+            replace(_ON_ENDPOINT, paused=True, model=ScheduleModel(endpoint_name="other")),
+            False,
+        ),
+        (_ON_ENDPOINT, replace(_ON_ENDPOINT, paused=True, cadence=DetectionCadence.HOURLY), False),
+        (_ON_ENDPOINT, replace(_ON_ENDPOINT, paused=True, fire_time="03:00"), False),
+        # Nothing stored to pause: this is a new schedule that happens to start paused.
+        (None, replace(_ON_ENDPOINT, paused=True), False),
+    ],
+)
+def test_only_pausing_a_schedule_changes_nothing_but_the_paused_flag(stored, new, expected):
+    stored_value = stored.to_json() if stored else None
+    assert only_pauses_detection_schedule(stored_value, new.to_json()) is expected
+
+
+def test_only_pausing_ignores_what_no_run_acts_on():
+    stored = json.loads(_ON_ENDPOINT.to_json())
+    new = stored | {"paused": True, "note": "not something the dispatcher reads"}
+    assert only_pauses_detection_schedule(json.dumps(stored), json.dumps(new)) is True
+    assert only_pauses_detection_schedule(json.dumps(stored), "not json") is False
+
+
+def test_schedule_owner_round_trips_through_its_tag():
+    owner = DetectionScheduleOwner(username="alice", endpoint_name="judge")
+    experiment = _experiment({MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER: owner.to_json()})
+    assert read_detection_schedule_owner(experiment) == owner
+    assert read_detection_schedule_owner(_experiment({})) is None
+
+    store = mock.MagicMock()
+    write_detection_schedule_owner(store, "1", owner)
+    experiment_id, tag = store.set_experiment_tag.call_args.args
+    assert (experiment_id, tag.key) == ("1", MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER)
+    assert parse_detection_schedule_owner(tag.value) == owner
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        None,
+        "",
+        "not json",
+        json.dumps({"version": SCHEDULE_VERSION + 1, "username": "alice", "endpointName": "judge"}),
+        json.dumps({"version": SCHEDULE_VERSION, "username": "alice"}),
+        json.dumps({"version": SCHEDULE_VERSION, "endpointName": "judge"}),
+        json.dumps({"version": SCHEDULE_VERSION, "username": "", "endpointName": "judge"}),
+        json.dumps({"version": SCHEDULE_VERSION, "username": 7, "endpointName": "judge"}),
+    ],
+)
+def test_an_unusable_schedule_owner_reads_as_no_owner(raw_value):
+    assert parse_detection_schedule_owner(raw_value) is None
+
+
+@pytest.mark.parametrize(
+    ("schedule", "owner", "expected_username"),
+    [
+        (_ON_ENDPOINT, DetectionScheduleOwner(username="alice", endpoint_name="judge"), "alice"),
+        (_ON_ENDPOINT, DetectionScheduleOwner(username="alice", endpoint_name="other"), None),
+        (_ON_ENDPOINT, None, None),
+        (
+            DetectionSchedule(
+                cadence=DetectionCadence.DAILY, model=ScheduleModel(provider="openai", model="m")
+            ),
+            DetectionScheduleOwner(username="alice", endpoint_name="judge"),
+            None,
+        ),
+        (
+            DetectionSchedule(cadence=DetectionCadence.DAILY),
+            DetectionScheduleOwner(username="alice", endpoint_name="judge"),
+            None,
+        ),
+    ],
+)
+def test_a_run_is_made_as_the_owner_recorded_for_the_endpoint_it_calls(
+    schedule, owner, expected_username
+):
+    experiment = _experiment(
+        {MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER: owner.to_json()} if owner else {}
+    )
+    assert scheduled_run_username(experiment, schedule) == expected_username
 
 
 def test_a_model_naming_neither_an_endpoint_nor_a_provider_and_model_is_rejected():

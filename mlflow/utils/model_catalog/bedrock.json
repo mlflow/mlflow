@@ -2198,7 +2198,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -2227,7 +2228,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -2256,7 +2258,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -2446,7 +2449,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -2973,7 +2977,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -3669,7 +3674,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -3698,7 +3704,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -3727,7 +3734,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -3968,7 +3976,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -4499,7 +4508,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -5041,7 +5051,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -5236,7 +5247,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/deepseek.v3-v1:0": {
       "mode": "chat",
@@ -5443,7 +5455,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -5765,7 +5778,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-4/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -7310,6 +7324,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           }
         },
@@ -7328,7 +7343,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-fable-5-1": {
       "mode": "chat",
@@ -7346,6 +7361,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.125
           }
         },
@@ -7364,7 +7380,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-fable-5-2": {
       "mode": "chat",
@@ -7382,6 +7398,7 @@
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -7400,7 +7417,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-10"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-haiku-4-5": {
       "mode": "chat",
@@ -7418,6 +7435,7 @@
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
         }
@@ -7429,7 +7447,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-haiku-5-5": {
       "mode": "chat",
@@ -7447,6 +7465,7 @@
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -7474,7 +7493,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-5": {
       "mode": "chat",
@@ -7492,6 +7511,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7511,7 +7531,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-22",
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-6": {
       "mode": "chat",
@@ -7529,6 +7549,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7547,7 +7568,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-7": {
       "mode": "chat",
@@ -7565,6 +7586,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7583,7 +7605,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-8": {
       "mode": "chat",
@@ -7601,6 +7623,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7619,7 +7642,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-5": {
       "mode": "chat",
@@ -7637,6 +7660,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7655,7 +7679,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-5-5": {
       "mode": "chat",
@@ -7673,6 +7697,7 @@
           "batch": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -7691,7 +7716,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-sonnet-4-5": {
       "mode": "chat",
@@ -7746,6 +7771,7 @@
           "batch": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.875,
             "cache_read_per_million_tokens": 0.15
           }
         },
@@ -7764,7 +7790,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-sonnet-5": {
       "mode": "chat",
@@ -7782,6 +7808,7 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -7800,7 +7827,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-sonnet-5-5": {
       "mode": "chat",
@@ -7818,6 +7845,7 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -7836,7 +7864,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "cohere.command-light-text-v14": {
       "mode": "chat",
@@ -8493,7 +8521,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-central-1/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -8785,7 +8814,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -9194,7 +9224,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -9370,7 +9401,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -9912,7 +9944,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -9941,7 +9974,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -9970,7 +10004,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -10059,7 +10094,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -10527,7 +10563,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-2/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -11363,7 +11400,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -11392,7 +11430,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -11421,7 +11460,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -11569,7 +11609,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -12037,7 +12078,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -12511,7 +12553,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -12540,7 +12583,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -12569,7 +12613,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -12725,7 +12770,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -13260,7 +13306,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-3/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -15265,11 +15312,13 @@
           "flex": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.875,
             "cache_read_per_million_tokens": 0.15
           },
           "priority": {
             "input_per_million_tokens": 5.25,
             "output_per_million_tokens": 26.25,
+            "cache_write_per_million_tokens": 6.5625,
             "cache_read_per_million_tokens": 0.525
           }
         }
@@ -15281,7 +15330,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "global.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -15298,11 +15347,13 @@
           "flex": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 7.0,
             "output_per_million_tokens": 35.0,
+            "cache_write_per_million_tokens": 8.75,
             "cache_read_per_million_tokens": 0.35
           }
         }
@@ -15314,7 +15365,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "global.openai.gpt-5.4": {
       "mode": "chat",
@@ -15935,16 +15986,19 @@
           "batch": {
             "input_per_million_tokens": 0.84,
             "output_per_million_tokens": 2.64,
+            "cache_write_per_million_tokens": 1.05,
             "cache_read_per_million_tokens": 0.156
           },
           "flex": {
             "input_per_million_tokens": 0.84,
             "output_per_million_tokens": 2.64,
+            "cache_write_per_million_tokens": 1.05,
             "cache_read_per_million_tokens": 0.156
           },
           "priority": {
             "input_per_million_tokens": 2.94,
             "output_per_million_tokens": 9.24,
+            "cache_write_per_million_tokens": 3.675,
             "cache_read_per_million_tokens": 0.546
           }
         }
@@ -15956,7 +16010,48 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
+    },
+    "global.zai.glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 872000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26,
+        "cache_write_per_million_tokens": 1.75,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.7,
+            "output_per_million_tokens": 2.2,
+            "cache_write_per_million_tokens": 0.875,
+            "cache_read_per_million_tokens": 0.13
+          },
+          "flex": {
+            "input_per_million_tokens": 0.7,
+            "output_per_million_tokens": 2.2,
+            "cache_write_per_million_tokens": 0.875,
+            "cache_read_per_million_tokens": 0.13
+          },
+          "priority": {
+            "input_per_million_tokens": 2.45,
+            "output_per_million_tokens": 7.7,
+            "cache_write_per_million_tokens": 3.0625,
+            "cache_read_per_million_tokens": 0.455
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "google.gemma-3-12b-it": {
       "mode": "chat",
@@ -16278,11 +16373,13 @@
           "flex": {
             "input_per_million_tokens": 1.65,
             "output_per_million_tokens": 8.25,
+            "cache_write_per_million_tokens": 2.0625,
             "cache_read_per_million_tokens": 0.165
           },
           "priority": {
             "input_per_million_tokens": 5.775,
             "output_per_million_tokens": 28.875,
+            "cache_write_per_million_tokens": 7.21875,
             "cache_read_per_million_tokens": 0.5775
           }
         }
@@ -16294,7 +16391,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "in.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -16311,11 +16408,13 @@
           "flex": {
             "input_per_million_tokens": 2.2,
             "output_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 2.75,
             "cache_read_per_million_tokens": 0.11
           },
           "priority": {
             "input_per_million_tokens": 7.7,
             "output_per_million_tokens": 38.5,
+            "cache_write_per_million_tokens": 9.625,
             "cache_read_per_million_tokens": 0.385
           }
         }
@@ -16327,7 +16426,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "in.openai.gpt-5.6-luna": {
       "mode": "responses",
@@ -17702,7 +17801,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -17735,7 +17835,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -17768,7 +17869,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -18084,7 +18186,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "moonshotai.kimi-k3": {
       "mode": "chat",
@@ -18101,11 +18204,13 @@
           "flex": {
             "input_per_million_tokens": 1.65,
             "output_per_million_tokens": 8.25,
+            "cache_write_per_million_tokens": 2.0625,
             "cache_read_per_million_tokens": 0.165
           },
           "priority": {
             "input_per_million_tokens": 5.775,
             "output_per_million_tokens": 28.875,
+            "cache_write_per_million_tokens": 7.21875,
             "cache_read_per_million_tokens": 0.5775
           }
         }
@@ -18117,7 +18222,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -18134,11 +18239,13 @@
           "flex": {
             "input_per_million_tokens": 2.2,
             "output_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 2.75,
             "cache_read_per_million_tokens": 0.11
           },
           "priority": {
             "input_per_million_tokens": 7.7,
             "output_per_million_tokens": 38.5,
+            "cache_write_per_million_tokens": 9.625,
             "cache_read_per_million_tokens": 0.385
           }
         }
@@ -18150,7 +18257,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -19140,7 +19247,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -19169,7 +19277,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -19198,7 +19307,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -19439,7 +19549,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -19907,7 +20018,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "stability.sd3-5-large-v1:0": {
       "mode": "image_generation",
@@ -20602,7 +20714,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-east-1/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -20668,7 +20781,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-east-2/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -20939,7 +21053,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-east-2/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -21491,11 +21606,13 @@
           "flex": {
             "input_per_million_tokens": 1.98,
             "output_per_million_tokens": 9.9,
+            "cache_write_per_million_tokens": 2.475,
             "cache_read_per_million_tokens": 0.198
           },
           "priority": {
             "input_per_million_tokens": 6.93,
             "output_per_million_tokens": 34.65,
+            "cache_write_per_million_tokens": 8.6625,
             "cache_read_per_million_tokens": 0.693
           }
         }
@@ -21507,7 +21624,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-east-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -22333,11 +22450,13 @@
           "flex": {
             "input_per_million_tokens": 1.98,
             "output_per_million_tokens": 9.9,
+            "cache_write_per_million_tokens": 2.475,
             "cache_read_per_million_tokens": 0.198
           },
           "priority": {
             "input_per_million_tokens": 6.93,
             "output_per_million_tokens": 34.65,
+            "cache_write_per_million_tokens": 8.6625,
             "cache_read_per_million_tokens": 0.693
           }
         }
@@ -22349,7 +22468,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-west-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -23875,7 +23994,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-west-2/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -23937,7 +24057,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us.amazon.ergo-1.0": {
       "mode": "chat",
@@ -25305,11 +25426,13 @@
           "flex": {
             "input_per_million_tokens": 1.65,
             "output_per_million_tokens": 8.25,
+            "cache_write_per_million_tokens": 2.0625,
             "cache_read_per_million_tokens": 0.165
           },
           "priority": {
             "input_per_million_tokens": 5.775,
             "output_per_million_tokens": 28.875,
+            "cache_write_per_million_tokens": 7.21875,
             "cache_read_per_million_tokens": 0.5775
           }
         }
@@ -25321,7 +25444,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "us.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -25338,11 +25461,13 @@
           "flex": {
             "input_per_million_tokens": 2.2,
             "output_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 2.75,
             "cache_read_per_million_tokens": 0.11
           },
           "priority": {
             "input_per_million_tokens": 7.7,
             "output_per_million_tokens": 38.5,
+            "cache_write_per_million_tokens": 9.625,
             "cache_read_per_million_tokens": 0.385
           }
         }
@@ -25354,7 +25479,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "us.openai.gpt-5.4": {
       "mode": "chat",
@@ -26066,16 +26191,19 @@
           "batch": {
             "input_per_million_tokens": 0.924,
             "output_per_million_tokens": 2.904,
+            "cache_write_per_million_tokens": 1.155,
             "cache_read_per_million_tokens": 0.1716
           },
           "flex": {
             "input_per_million_tokens": 0.924,
             "output_per_million_tokens": 2.904,
+            "cache_write_per_million_tokens": 1.155,
             "cache_read_per_million_tokens": 0.1716
           },
           "priority": {
             "input_per_million_tokens": 3.234,
             "output_per_million_tokens": 10.164,
+            "cache_write_per_million_tokens": 4.0425,
             "cache_read_per_million_tokens": 0.6006
           }
         }
@@ -26087,7 +26215,48 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
+    },
+    "us.zai.glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 872000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.54,
+        "output_per_million_tokens": 4.84,
+        "cache_read_per_million_tokens": 0.286,
+        "cache_write_per_million_tokens": 1.925,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.77,
+            "output_per_million_tokens": 2.42,
+            "cache_write_per_million_tokens": 0.9625,
+            "cache_read_per_million_tokens": 0.143
+          },
+          "flex": {
+            "input_per_million_tokens": 0.77,
+            "output_per_million_tokens": 2.42,
+            "cache_write_per_million_tokens": 0.9625,
+            "cache_read_per_million_tokens": 0.143
+          },
+          "priority": {
+            "input_per_million_tokens": 2.695,
+            "output_per_million_tokens": 8.47,
+            "cache_write_per_million_tokens": 3.36875,
+            "cache_read_per_million_tokens": 0.5005
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -26294,7 +26463,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     }
   }
 }

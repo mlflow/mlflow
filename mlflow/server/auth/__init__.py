@@ -52,6 +52,7 @@ from starlette.routing import BaseRoute, Match, Mount
 from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
+from mlflow.entities.experiment import Experiment
 from mlflow.entities.model_registry import RegisteredModel
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
@@ -67,7 +68,14 @@ from mlflow.environment_variables import (
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
 )
-from mlflow.genai.discovery.schedule import read_detection_schedule, scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import (
+    DetectionScheduleOwner,
+    only_pauses_detection_schedule,
+    read_detection_schedule_owner,
+    scheduled_detection_endpoint_name,
+    scheduled_detection_secret_id,
+    write_detection_schedule_owner,
+)
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
@@ -93,6 +101,9 @@ from mlflow.protos.label_schemas_pb2 import (
     GetLabelSchemaByName,
     ListLabelSchemas,
     UpdateLabelSchema,
+)
+from mlflow.protos.mlflow_artifacts_pb2 import (
+    ListArtifacts as ListArtifactsMlflowArtifacts,
 )
 from mlflow.protos.model_registry_pb2 import (
     CreateModelVersion,
@@ -407,7 +418,6 @@ from mlflow.server.auth.routes import (
     GRANT_USER_PERMISSION,
     HOME,
     INVOKE_GENAI_EVALUATE,
-    INVOKE_ISSUE_DETECTION,
     INVOKE_SCORER,
     JOB_CANCEL,
     JOB_GET,
@@ -454,7 +464,6 @@ from mlflow.server.handlers import (
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
-    _remember_authorized_detection_model,
     catch_mlflow_exception,
     get_endpoints,
     get_service_endpoints,
@@ -518,7 +527,11 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+)
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
 from mlflow.utils.search_utils import (
@@ -1419,7 +1432,12 @@ def _authorize_flask_artifact_proxy(action: str) -> bool:
 
 def _artifact_proxy_path() -> "str | None":
     # ``view_args`` is None when no route matched, so guard it rather than assuming a match.
-    return (request.view_args or {}).get("artifact_path") or request.args.get("path")
+    if artifact_path := (request.view_args or {}).get("artifact_path"):
+        return artifact_path
+    # The listing handler reads ``path`` from the query string, or from the JSON body when the
+    # query string is empty. Parse it the same way so auth judges the directory that is listed.
+    message = _get_request_message(ListArtifactsMlflowArtifacts())
+    return message.path if message.HasField("path") else None
 
 
 def _parse_skill_upload_path_for_auth(artifact_path: str) -> SkillArtifactIdentity | None:
@@ -2062,24 +2080,74 @@ def validate_can_update_experiment():
     return _get_permission_from_experiment_id().can_update
 
 
-def _can_use_secret_named_by_experiment_tag(key: str, value: str) -> bool:
-    """USE on the gateway secret an issue-detection schedule tag names, if it names one.
+def _user_can_use_gateway_endpoint(username: str, endpoint_name: str) -> bool:
+    """Whether the gateway would let ``username`` call ``endpoint_name`` as things stand.
 
-    The dispatcher decrypts that secret later with no request to authorize, so the tag write is
-    the only place the caller can be checked.
+    The gateway skips its USE check for an admin, so this does too. A user who no longer exists
+    is refused, where the permission lookup alone would hand them the server's default.
     """
+    if not store.has_user(username):
+        return False
+    if store.get_user(username).is_admin:
+        return True
+    return _validate_gateway_use_permission(endpoint_name, username)
+
+
+# What the server records about a schedule for itself, which no client may write or delete. The
+# owner names the user whose access a scheduled run calls its endpoint with, and the state says
+# when the next run fires. Whoever could write either could start runs on a model they have no
+# access to: as somebody who does, or sooner and more often than the schedule they could not have
+# saved themselves allows.
+_SERVER_WRITTEN_SCHEDULE_TAGS = frozenset({
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+})
+
+
+def _can_write_issue_detection_tag(key: str, value: str, experiment_id: str | None = None) -> bool:
+    """What writing an experiment tag takes beyond EDIT, when issue detection acts on the tag.
+
+    A schedule needs USE on the gateway secret and the gateway endpoint it names. The dispatcher
+    decrypts that secret and calls that endpoint later with no request to authorize, so the tag
+    write is where the caller is checked. Pausing a schedule is the exception: a paused schedule
+    starts no runs, so stopping one takes no access to the model it names.
+
+    What the server records about a schedule is refused outright: see
+    ``_SERVER_WRITTEN_SCHEDULE_TAGS``.
+
+    ``experiment_id`` is the experiment whose stored schedule the write replaces, or ``None``
+    when the tag arrives with a new experiment.
+    """
+    if key in _SERVER_WRITTEN_SCHEDULE_TAGS:
+        return False
     if key != MLFLOW_ISSUE_DETECTION_SCHEDULE:
         return True
-    if not (secret_id := scheduled_detection_secret_id(value)):
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
+    if experiment_id:
+        stored = _get_tracking_store().get_experiment(experiment_id).tags
+        if only_pauses_detection_schedule(stored.get(MLFLOW_ISSUE_DETECTION_SCHEDULE), value):
+            return True
+    if (secret_id := scheduled_detection_secret_id(value)) and not (
+        _get_gateway_secret_permission(secret_id).can_use
+    ):
+        return False
+    if endpoint_name := scheduled_detection_endpoint_name(value):
+        return _validate_gateway_use_permission(endpoint_name, authenticate_request().username)
+    return True
 
 
 def validate_can_set_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
     msg = _get_request_message(SetExperimentTag())
-    return _can_use_secret_named_by_experiment_tag(msg.key, msg.value)
+    return _can_write_issue_detection_tag(msg.key, msg.value, msg.experiment_id)
+
+
+def validate_can_delete_experiment_tag():
+    if not _get_permission_from_experiment_id().can_update:
+        return False
+    # Deleting either would only delay or stop a schedule's runs, but they are the server's
+    # records, and a client has no more reason to remove one than to write it.
+    return _get_request_param("key") not in _SERVER_WRITTEN_SCHEDULE_TAGS
 
 
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
@@ -2886,7 +2954,7 @@ def validate_can_create_experiment() -> bool:
         return True
     # An experiment can be created already carrying a schedule tag.
     msg = _get_request_message(CreateExperiment())
-    return all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags)
+    return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
 
 
 def validate_can_create_registered_model() -> bool:
@@ -3776,9 +3844,7 @@ def _is_supported_experiment_grant_id(value: str) -> bool:
 
 
 def _scope_experiment_search_query() -> None:
-    message = _get_request_message(
-        SearchExperiments(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
-    )
+    message = _get_request_message(SearchExperiments(), schema={"filter": [_assert_string]})
     # Validate before composing so caller comments cannot swallow the authorization clause.
     SearchExperimentsUtils.parse_search_filter(message.filter)
     scope = _get_resource_read_scope_for_user(
@@ -3804,9 +3870,7 @@ _MAX_SCOPED_SEARCH_NAMES = 900
 
 
 def _scope_registered_model_search_query() -> None:
-    message = _get_request_message(
-        SearchRegisteredModels(), schema={"filter": [_assert_string]}, raise_on_parse_error=True
-    )
+    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
     # Validate before composing so caller comments cannot swallow the authorization clause.
     parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
     # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
@@ -3896,7 +3960,6 @@ def _scope_batch_trace_query() -> None:
     message = _get_request_message(
         message,
         schema={"experiment_ids": [_assert_array, _assert_item_type_string]},
-        raise_on_parse_error=True,
     )
     scoped_ids = _scope_experiment_ids(message, allow_missing=True)
     if scoped_ids is None:
@@ -3913,7 +3976,6 @@ def _scope_logged_model_query() -> None:
     message = _get_request_message(
         SearchLoggedModels(),
         schema={"experiment_ids": [_assert_array, _assert_item_type_string, _assert_required]},
-        raise_on_parse_error=True,
     )
     experiment_ids = _scope_experiment_ids(message, allow_missing=False)
     if experiment_ids is None:
@@ -4150,28 +4212,6 @@ def validate_can_update_gateway_model_definition():
     return _get_gateway_secret_permission(secret_id).can_use
 
 
-def validate_can_invoke_issue_detection():
-    """
-    Issue detection creates a run in the request's experiment and, when ``secret_id`` is
-    given, decrypts that gateway secret into the job environment. Require UPDATE on the
-    experiment and USE on the secret, mirroring model-definition creation. The run it
-    creates puts this on the same create shape as ``validate_can_create_run``. Its job reads the
-    requested traces straight from the store, so a trace DENY refuses the request, as it does
-    for invoking a scorer.
-    """
-    trace = Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)
-    if not _authorize_create_in_experiment(
-        _get_request_param("experiment_id"), RESOURCE_TYPE_RUN, [trace]
-    ):
-        return False
-    body = request.get_json(silent=True)
-    secret_id = body.get("secret_id") if isinstance(body, dict) else None
-    # An absent or empty secret_id is also a no-op in the handler (no credentials fetched).
-    if not secret_id:
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
-
-
 def _registered_scorer_names_in_evaluate_request(body: dict[str, Any]) -> list[str] | None:
     """The scorer names a GenAI evaluate request loads from the store, read as the handler does.
 
@@ -4213,8 +4253,12 @@ def validate_can_invoke_genai_evaluate():
     # request, as for invoking a registered scorer. Unlike invoke, inline scorers get no
     # scorer-version check here: the UI sends only inline scorers, and adding that veto would
     # newly deny those requests. The job reads the requested traces straight from the store, so a
-    # trace DENY vetoes the request too.
-    extra = [Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)]
+    # trace DENY vetoes the request too. It also logs every scorer result to those traces as an
+    # assessment, so an assessment DENY vetoes it, as it does `CreateAssessment`.
+    extra = [
+        Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED),
+        Requirement(RESOURCE_TYPE_ASSESSMENT, "*", ACTION_NOT_DENIED),
+    ]
     for name in dict.fromkeys(names):
         scorer = (RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name))
         extra.append(Requirement(*scorer, ACTION_NOT_DENIED))
@@ -5394,7 +5438,7 @@ BEFORE_REQUEST_HANDLERS = {
     RestoreExperiment: validate_can_delete_experiment,
     UpdateExperiment: validate_can_update_experiment,
     SetExperimentTag: validate_can_set_experiment_tag,
-    DeleteExperimentTag: validate_can_update_experiment,
+    DeleteExperimentTag: validate_can_delete_experiment_tag,
     # Routes for runs
     CreateRun: validate_can_create_run,
     GetRun: validate_can_read_run,
@@ -5604,9 +5648,9 @@ BEFORE_REQUEST_VALIDATORS = {
     # validators for them are added in the update block below.
     if "/scorers/online-config" not in http_path
     # ``get_endpoints`` hardcodes the view function as the handler for explicitly
-    # defined endpoints (e.g. ``/mlflow/issues/invoke``), ignoring the selector we
+    # defined endpoints (e.g. ``/mlflow/genai/evaluate/invoke``), ignoring the selector we
     # pass. Keep only genuine auth validators so a view function like
-    # ``_invoke_issue_detection_handler`` isn't mistakenly invoked as a before-request
+    # ``_invoke_genai_evaluate_handler`` isn't mistakenly invoked as a before-request
     # validator (which would run the endpoint's side effects — creating runs and
     # submitting jobs — a second time, before the real handler runs).
     and handler in BEFORE_REQUEST_HANDLERS.values()
@@ -5700,8 +5744,6 @@ BEFORE_REQUEST_VALIDATORS.update({
     # INVOKE_SCORER applies a scorer to EXISTING traces and creates no run, despite what
     # the grouping below suggests; it reads traces and may write assessments.
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
-    # Issue detection may also consume a gateway secret -> additionally require USE on it.
-    (INVOKE_ISSUE_DETECTION, "POST"): validate_can_invoke_issue_detection,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -5853,11 +5895,10 @@ def validate_can_delete_dataset():
 
 
 def _experiment_ids_from_request(request_message) -> list[str]:
-    # Use the handler's request-source normalization; reject partial parses for authorization.
+    # Use the handler's request-source normalization.
     message = _get_request_message(
         request_message,
         schema={"experiment_ids": [_assert_array, _assert_item_type_string]},
-        raise_on_parse_error=True,
     )
     return list(message.experiment_ids)
 
@@ -6001,19 +6042,14 @@ def validate_can_detect_issues():
     Detection creates a run in the request's experiment, so this requires what creating a run
     does. Its job then searches and reads the experiment's traces with ``filter_string`` straight
     from the store, so it also requires what searching them with that filter does. That covers
-    ``trace_ids`` too, since the handler rejects a trace outside the experiment. Without an
-    explicit ``model``, the run uses the model saved in the experiment's detection schedule, and
-    when the run would decrypt a stored gateway secret for it the caller also needs USE on it, as
-    ``validate_can_invoke_issue_detection`` requires for a secret named in the request. So does a
-    ``secret_id`` in the request.
+    ``trace_ids`` too, since the handler rejects a trace outside the experiment. The run decrypts
+    a stored gateway secret only when the request names one in ``secret_id``, and then the caller
+    also needs USE on it. A run never uses the secret saved in the experiment's detection schedule,
+    so that one isn't checked here.
 
     The job also reads the traces' assessments and logs its own straight through the store, so an
     explicit DENY on assessments refuses the request. Absent an assessment grant the experiment
     governs, as it does for the assessments a trace read returns.
-
-    The handler runs on the schedule model checked here rather than reading the schedule again,
-    so a schedule edit landing between this check and the handler can't swap in a secret the
-    caller was never checked for.
     """
     message = _get_request_message(DetectIssues())
     if not message.experiment_id:
@@ -6029,25 +6065,9 @@ def validate_can_detect_issues():
     if not _authorize_trace_search([message.experiment_id], message.filter_string):
         return False
     if message.secret_id:
-        # The handler decrypts a secret named in the request, so it needs USE, as
-        # ``validate_can_invoke_issue_detection`` does.
+        # The handler decrypts a secret named in the request, so it needs USE.
         return _get_gateway_secret_permission(message.secret_id).can_use
-    if message.model:
-        return True
-    try:
-        experiment = _get_tracking_store().get_experiment(message.experiment_id)
-    except MlflowException as e:
-        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-            return False
-        raise
-    schedule = read_detection_schedule(experiment)
-    saved_model = schedule.model if schedule is not None else None
-    _remember_authorized_detection_model(message.experiment_id, saved_model)
-    if saved_model is None:
-        return True
-    if not (secret_id := saved_model.credential_secret_id):
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
+    return True
 
 
 def validate_can_cancel_issue_detection_run():
@@ -6309,7 +6329,7 @@ def _find_validator(req: Request) -> Callable[[], bool] | None:
         return route_validator if route_validator is not None else _deny_unmatched_route
 
     # Whole /mlflow/issues/ family; unknown paths fail closed, except the not-yet-gated
-    # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS (e.g. invoke), which fall through.
+    # routes tracked in _KNOWN_UNGATED_ROUTE_MARKERS, which fall through.
     if "/mlflow/issues/" in req.path:
         validator = next(
             (
@@ -6496,6 +6516,68 @@ def set_can_manage_experiment_permission(resp: Response):
     experiment_id = response_message.experiment_id
     username = authenticate_request().username
     store.grant_user_permission(username, "experiment", experiment_id, MANAGE.name)
+
+
+def _record_schedule_owner(experiment_id: str, schedule_value: str) -> None:
+    """Bring an experiment's schedule owner in line with the schedule that was just saved.
+
+    A scheduled run calls its AI Gateway endpoint as the owner, since no request is being made
+    when it fires. The owner is whoever chose the endpoint, and stays the owner through later
+    edits for as long as the gateway would still let them call it. Once it would not -- or there
+    is no owner yet, or the schedule now names a different endpoint -- whoever is saving takes
+    over, provided they can call it themselves. Every save but a pause has already required that.
+    """
+    tracking_store = _get_tracking_store()
+    experiment = tracking_store.get_experiment(experiment_id)
+    endpoint_name = scheduled_detection_endpoint_name(schedule_value)
+    if not endpoint_name:
+        _forget_schedule_owner(experiment)
+        return
+    owner = read_detection_schedule_owner(experiment)
+    if (
+        owner is not None
+        and owner.endpoint_name == endpoint_name
+        and _user_can_use_gateway_endpoint(owner.username, endpoint_name)
+    ):
+        return
+    username = authenticate_request().username
+    if _user_can_use_gateway_endpoint(username, endpoint_name):
+        write_detection_schedule_owner(
+            tracking_store,
+            experiment_id,
+            DetectionScheduleOwner(username=username, endpoint_name=endpoint_name),
+        )
+
+
+def _forget_schedule_owner(experiment: Experiment) -> None:
+    if MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER in experiment.tags:
+        _get_tracking_store().delete_experiment_tag(
+            experiment.experiment_id, MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+        )
+
+
+def record_schedule_owner(resp: Response):
+    msg = _get_request_message(SetExperimentTag())
+    if msg.key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        _record_schedule_owner(msg.experiment_id, msg.value)
+
+
+def forget_schedule_owner(resp: Response):
+    # The owner was recorded for the schedule that has just been deleted. Left behind, it would
+    # speak for the next schedule saved on the same endpoint, whoever saved it.
+    if _get_request_param("key") == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        experiment = _get_tracking_store().get_experiment(_get_request_param("experiment_id"))
+        _forget_schedule_owner(experiment)
+
+
+def set_up_created_experiment(resp: Response):
+    set_can_manage_experiment_permission(resp)
+    # An experiment can be created already carrying a schedule tag.
+    response_message = CreateExperiment.Response()
+    parse_dict(resp.json, response_message)
+    for tag in _get_request_message(CreateExperiment()).tags:
+        if tag.key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+            _record_schedule_owner(response_message.experiment_id, tag.value)
 
 
 def set_can_manage_registered_model_permission(resp: Response):
@@ -7877,7 +7959,9 @@ def filter_list_artifacts_proxy(resp: Response) -> None:
 
 
 AFTER_REQUEST_PATH_HANDLERS = {
-    CreateExperiment: set_can_manage_experiment_permission,
+    CreateExperiment: set_up_created_experiment,
+    SetExperimentTag: record_schedule_owner,
+    DeleteExperimentTag: forget_schedule_owner,
     CreateRegisteredModel: set_can_manage_registered_model_permission,
     SearchLoggedModels: redact_search_logged_model_run_ids,
     DeleteRegisteredModel: delete_can_manage_registered_model_permission,
@@ -8962,11 +9046,23 @@ def _authenticate_custom_for_fastapi(
             matching Flask ``_before_request`` failure semantics.
     """
     headers = dict(request.headers)
-    with app.test_request_context(
-        path=request.url.path,
-        method=request.method,
-        headers=headers,
-        query_string=request.url.query or "",
+    # Flask resolves the workspace before calling the auth function, but this bridge runs
+    # before the FastAPI middleware does, so bind it here for plugins that read it.
+    workspace = resolve_workspace_for_request_if_enabled(
+        get_routed_asgi_path(request), request.headers.get(WORKSPACE_HEADER_NAME)
+    )
+    with (
+        workspace_context.ServerWorkspaceContext(workspace.name if workspace else None),
+        app.test_request_context(
+            path=request.url.path,
+            method=request.method,
+            headers=headers,
+            query_string=request.url.query or "",
+            environ_overrides={
+                "wsgi.url_scheme": request.url.scheme,
+                **({"REMOTE_ADDR": request.client.host} if request.client else {}),
+            },
+        ),
     ):
         authorization = authenticate_request()
         if isinstance(authorization, Response):
@@ -9832,10 +9928,13 @@ def _find_fastapi_validator(
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
 
-    # `artifact_router` is not registered under `--static-prefix`, so this matches the
-    # raw path; prefixed artifact requests fall through to Flask, which owns their auth.
+    # `artifact_router` serves both the prefixed and the unprefixed paths under
+    # `--static-prefix`. Match the raw path first so an unprefixed request still
+    # resolves when the prefix overlaps the API path (e.g. `--static-prefix /api`).
     if _is_native_fastapi_proxy_artifact_path(path, method):
         return _get_fastapi_proxy_artifact_validator(path, method)
+    if _is_native_fastapi_proxy_artifact_path(unprefixed, method):
+        return _get_fastapi_proxy_artifact_validator(unprefixed, method)
 
     if is_mcp_server_api_path(path):
         return _get_mcp_server_validator(path)

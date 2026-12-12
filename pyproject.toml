@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlflow"
-version = "3.18.1.dev0"
+version = "3.18.2.dev0"
 description = "MLflow is an open source platform for the complete machine learning lifecycle"
 readme = "README.md"
 keywords = ["mlflow", "ai", "databricks"]
@@ -346,6 +346,7 @@ select = [
   "FURB167", # regex-flag-alias
   "FURB188", # slice-to-remove-prefix-or-suffix
   "FURB192", # sorted-min-max
+  "G010",    # logging-warn
   "C4",      # flake8-comprehensions
   "I",       # isort
   "ISC001",  # single-line-implicit-string-concatenation

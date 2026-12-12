@@ -3735,15 +3735,15 @@ class MlflowClient:
                     existing_predictions = self._read_from_file(downloaded_artifact_path)
                     if extra_columns is not None:
                         for column in extra_columns:
-                            if column in existing_predictions:
-                                column_name = f"{column}_"
+                            column_name = column
+                            if column_name in existing_predictions:
+                                while column_name in existing_predictions:
+                                    column_name += "_"
                                 _logger.warning(
                                     f"Column name {column} already exists in the table. "
-                                    "Resolving the conflict, by appending an underscore "
-                                    "to the column name."
+                                    f"Resolving the conflict by using {column_name!r} as "
+                                    "the column name."
                                 )
-                            else:
-                                column_name = column
                             existing_predictions[column_name] = run[column]
 
             else:

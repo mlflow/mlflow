@@ -6,8 +6,9 @@ from unittest import mock
 import pytest
 
 import mlflow
-from mlflow.entities import SpanStatus, SpanStatusCode, SpanType
+from mlflow.entities import SpanEvent, SpanStatus, SpanStatusCode, SpanType
 from mlflow.entities.trace_state import TraceState
+from mlflow.gateway import tracing_utils
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER
 from mlflow.gateway.schemas.chat import StreamResponsePayload
 from mlflow.gateway.tracing_utils import (
@@ -17,6 +18,7 @@ from mlflow.gateway.tracing_utils import (
     aggregate_chat_stream_chunks,
     aggregate_gemini_stream_generate_content_chunks,
     aggregate_openai_responses_stream_chunks,
+    build_gateway_trace_metadata,
     maybe_traced_gateway_call,
     openai_responses_stream_status,
 )
@@ -24,6 +26,8 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 from mlflow.tracing.distributed import get_tracing_context_headers_for_http_request
+from mlflow.tracing.trace_manager import InMemoryTraceManager
+from mlflow.tracing.utils import processor as processor_module
 from mlflow.tracking.fluent import _get_experiment_id
 from mlflow.types.chat import ChatChoiceDelta, ChatChunkChoice, ChatUsage, Function, ToolCallDelta
 
@@ -435,6 +439,424 @@ async def test_maybe_traced_gateway_call_with_payload_kwarg(endpoint_config):
 
     # Input should be unwrapped to just the payload dict
     assert gateway_span.inputs == {"messages": [{"role": "user", "content": "hi"}]}
+
+
+# ---------------------------------------------------------------------------
+# Tests for content exclusion
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def endpoint_config_exclude_content():
+    return GatewayEndpointConfig(
+        endpoint_id="test-endpoint-id",
+        endpoint_name="test-endpoint",
+        experiment_id=_get_experiment_id(),
+        usage_tracking=True,
+        exclude_content=True,
+        models=[],
+    )
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content(endpoint_config_exclude_content):
+    async def func_with_child_span(payload):
+        with mlflow.start_span("model/openai/gpt-4", span_type=SpanType.LLM) as child:
+            child.set_inputs({"messages": payload["messages"]})
+            child.set_attribute(
+                SpanAttributeKey.CHAT_USAGE,
+                {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+            )
+            child.set_outputs({"choices": [{"message": {"content": "SECRET ANSWER"}}]})
+        return {"choices": [{"message": {"content": "SECRET ANSWER"}}]}
+
+    traced_func = maybe_traced_gateway_call(func_with_child_span, endpoint_config_exclude_content)
+    result = await traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+
+    # The caller still receives the full response
+    assert result == {"choices": [{"message": {"content": "SECRET ANSWER"}}]}
+
+    traces = get_traces()
+    assert len(traces) == 1
+    trace = traces[0]
+
+    # No content should leak anywhere in the exported trace
+    assert "SECRET" not in trace.to_json()
+
+    span_name_to_span = {span.name: span for span in trace.data.spans}
+    gateway_span = span_name_to_span["gateway/test-endpoint"]
+    model_span = span_name_to_span["model/openai/gpt-4"]
+
+    # Content attributes are dropped entirely rather than replaced with a placeholder
+    for span in (gateway_span, model_span):
+        assert SpanAttributeKey.INPUTS not in span.attributes
+        assert SpanAttributeKey.OUTPUTS not in span.attributes
+        assert span.inputs is None
+        assert span.outputs is None
+
+    # Usage metadata and endpoint attributes are kept
+    assert model_span.get_attribute(SpanAttributeKey.CHAT_USAGE) == {
+        "prompt_tokens": 5,
+        "completion_tokens": 7,
+        "total_tokens": 12,
+    }
+    assert gateway_span.attributes.get("endpoint_id") == "test-endpoint-id"
+    assert gateway_span.attributes.get("endpoint_name") == "test-endpoint"
+    assert trace.info.status == "OK"
+    assert trace.info.execution_duration is not None
+
+    # Request/response previews on the trace info are redacted as well
+    assert "SECRET" not in (trace.info.request_preview or "")
+    assert "SECRET" not in (trace.info.response_preview or "")
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_streaming(
+    endpoint_config_exclude_content,
+):
+    async def mock_async_stream(payload):
+        yield _make_chunk(content="SECRET")
+        yield _make_chunk(content=" ANSWER")
+        yield _make_chunk(
+            content=None,
+            finish_reason="stop",
+            usage=ChatUsage(prompt_tokens=5, completion_tokens=2, total_tokens=7),
+        )
+
+    traced_func = maybe_traced_gateway_call(
+        mock_async_stream,
+        endpoint_config_exclude_content,
+        output_reducer=aggregate_chat_stream_chunks,
+    )
+
+    chunks = [
+        chunk
+        async for chunk in traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+    ]
+    assert len(chunks) == 3
+
+    traces = get_traces()
+    assert len(traces) == 1
+    trace = traces[0]
+
+    assert "SECRET" not in trace.to_json()
+
+    span_name_to_span = {span.name: span for span in trace.data.spans}
+    gateway_span = span_name_to_span["gateway/test-endpoint"]
+    assert SpanAttributeKey.INPUTS not in gateway_span.attributes
+    assert SpanAttributeKey.OUTPUTS not in gateway_span.attributes
+    # Streaming chunk events, which carry raw response content, are dropped too
+    assert gateway_span.events == []
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_scrubs_error_messages(
+    endpoint_config_exclude_content,
+):
+    # Error messages can echo the request (e.g. a guardrail rationale quoting the prompt),
+    # so only the exception type and the ERROR status code survive.
+    class GuardrailBlocked(Exception):
+        pass
+
+    async def failing_func(payload):
+        with mlflow.start_span(name="guardrail/pii-check", span_type=SpanType.GUARDRAIL):
+            raise GuardrailBlocked("blocked: request contains SECRET PROMPT")
+
+    traced_func = maybe_traced_gateway_call(failing_func, endpoint_config_exclude_content)
+    with pytest.raises(GuardrailBlocked, match="SECRET PROMPT"):
+        await traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    trace = traces[0]
+    assert "SECRET" not in trace.to_json()
+    assert trace.info.state == TraceState.ERROR
+
+    for span in trace.data.spans:
+        assert span.status.status_code == SpanStatusCode.ERROR
+        assert not span.status.description
+        [event] = [e for e in span.events if e.name == "exception"]
+        assert event.attributes["exception.type"] == "GuardrailBlocked"
+        assert "exception.message" not in event.attributes
+        assert "exception.stacktrace" not in event.attributes
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_drops_attachments(
+    endpoint_config_exclude_content,
+):
+    # Multimodal inputs are extracted into span attachments, which are uploaded
+    # separately from the span attributes, so they must be dropped too.
+    image = (
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+        "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    )
+    payload = {
+        "messages": [
+            {"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}}]}
+        ]
+    }
+    span_attachments = {}
+
+    def capture_attachments(span):
+        span_attachments[span.name] = dict(span._attachments)
+
+    async def func_with_child_span(payload):
+        with mlflow.start_span("model/openai/gpt-4", span_type=SpanType.LLM) as child:
+            child.set_inputs(payload)
+        return {"choices": []}
+
+    traced_func = maybe_traced_gateway_call(func_with_child_span, endpoint_config_exclude_content)
+    # User processors run after the internal redaction, so they observe the exported state.
+    with mlflow.tracing.configure(span_processors=[capture_attachments]):
+        await traced_func(payload)
+
+    assert set(span_attachments) == {"gateway/test-endpoint", "model/openai/gpt-4"}
+    assert all(attachments == {} for attachments in span_attachments.values())
+    [trace] = get_traces()
+    assert "iVBORw0KGgo" not in trace.to_json()
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_redacts_spans_left_open(
+    endpoint_config_exclude_content,
+):
+    # When the root ends with spans still open (e.g. a hung guardrail when the trace times
+    # out), the trace is exported once they end or on exporter shutdown, so the root end
+    # redacts them right away instead of relying on their own end.
+    open_spans = []
+
+    async def func_with_open_span(payload):
+        child = mlflow.start_span_no_context(
+            name="guardrail/hung-judge", parent_span=mlflow.get_current_active_span()
+        )
+        child.set_inputs(payload)
+        child.add_event(SpanEvent(name="mlflow.chunk.item.0", attributes={"c": "SECRET CHUNK"}))
+        open_spans.append(child)
+        return {"ok": True}
+
+    traced_func = maybe_traced_gateway_call(func_with_open_span, endpoint_config_exclude_content)
+    await traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+
+    [child] = open_spans
+    assert child.end_time_ns is None
+    assert child.inputs is None
+    assert child.events == []
+
+    child.end()
+    [trace] = get_traces()
+    assert "SECRET" not in trace.to_json()
+    assert {s.name for s in trace.data.spans} == {"gateway/test-endpoint", "guardrail/hung-judge"}
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_redacts_spans_ending_after_export(
+    endpoint_config_exclude_content,
+):
+    # With OTLP-only export the trace leaves InMemoryTraceManager as soon as the root ends,
+    # so a span that was still open then must be redacted at its own end without the flag.
+    open_spans = []
+
+    async def func_with_open_span(payload):
+        open_spans.append(
+            mlflow.start_span_no_context(
+                name="model/openai/gpt-4", parent_span=mlflow.get_current_active_span()
+            )
+        )
+        return {"ok": True}
+
+    traced_func = maybe_traced_gateway_call(func_with_open_span, endpoint_config_exclude_content)
+    await traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+
+    [child] = open_spans
+    InMemoryTraceManager.get_instance().pop_trace(child._span.context.trace_id)
+    child.set_outputs({"content": "SECRET ANSWER"})
+    child.add_event(SpanEvent(name="mlflow.chunk.item.0", attributes={"c": "SECRET CHUNK"}))
+    child.end()
+
+    assert child.inputs is None
+    assert child.outputs is None
+    assert child.events == []
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_keeps_only_known_metadata(
+    endpoint_config_exclude_content,
+):
+    # Unknown attributes and events may carry content in conventions the redaction doesn't
+    # know about (e.g. third-party GenAI instrumentation), so only known metadata is kept.
+    async def func_with_child_span(payload):
+        with mlflow.start_span("model/openai/gpt-4", span_type=SpanType.LLM) as child:
+            child.set_attributes({
+                "gen_ai.input.messages": "SECRET PROMPT",
+                "proxy_path": "v1/search?q=SECRET",
+                SpanAttributeKey.MODEL: "gpt-4",
+                "action": "chat",
+                "streaming": True,
+            })
+            child.add_event(SpanEvent(name="gen_ai.content.prompt", attributes={"p": "SECRET"}))
+        return {"ok": True}
+
+    traced_func = maybe_traced_gateway_call(func_with_child_span, endpoint_config_exclude_content)
+    await traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+
+    [trace] = get_traces()
+    assert "SECRET" not in trace.to_json()
+    spans = {s.name: s for s in trace.data.spans}
+    child = spans["model/openai/gpt-4"]
+    assert child.events == []
+    assert child.get_attribute(SpanAttributeKey.MODEL) == "gpt-4"
+    assert child.get_attribute("action") == "chat"
+    assert child.get_attribute("streaming") is True
+    assert child.span_type == SpanType.LLM
+    assert "gen_ai.input.messages" not in child.attributes
+    assert "proxy_path" not in child.attributes
+    gateway_span = spans["gateway/test-endpoint"]
+    assert gateway_span.get_attribute("endpoint_id") == "test-endpoint-id"
+
+
+def test_build_gateway_trace_metadata_registers_redaction_with_the_flag(
+    monkeypatch, endpoint_config, endpoint_config_exclude_content
+):
+    # The flag and the processor that honors it come from one place, so a flagged trace can't
+    # be exported without redaction.
+    monkeypatch.setattr(processor_module, "_internal_span_processors", [])
+
+    metadata = build_gateway_trace_metadata(endpoint_config)
+    assert TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT not in metadata
+    assert processor_module._internal_span_processors == []
+
+    metadata = build_gateway_trace_metadata(endpoint_config_exclude_content)
+    assert metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    assert processor_module._internal_span_processors == [
+        tracing_utils._exclude_content_span_processor
+    ]
+
+
+def test_exclude_content_scrub_steps_are_independent(monkeypatch):
+    def failing_step(span):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(tracing_utils, "_SCRUB_STEPS", (failing_step, *tracing_utils._SCRUB_STEPS))
+    with mock.patch.object(tracing_utils._logger, "warning") as mock_warning:
+        with mlflow.start_span("gateway/test-endpoint") as span:
+            span.set_inputs({"content": "SECRET PROMPT"})
+            tracing_utils._scrub_span_content(span)
+
+    assert span.inputs is None
+    mock_warning.assert_called_once()
+    assert "failing_step" in mock_warning.call_args.args
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_concurrent_streams(
+    endpoint_config, endpoint_config_exclude_content
+):
+    # Interleaved streams must not redact each other's traces or leak into each other.
+    async def stream(payload):
+        for word in payload["words"]:
+            await asyncio.sleep(0)
+            yield _make_chunk(content=word)
+
+    redacted = maybe_traced_gateway_call(
+        stream, endpoint_config_exclude_content, output_reducer=aggregate_chat_stream_chunks
+    )
+    full = maybe_traced_gateway_call(
+        stream, endpoint_config, output_reducer=aggregate_chat_stream_chunks
+    )
+
+    async def consume(traced, words):
+        return [chunk async for chunk in traced({"words": words})]
+
+    await asyncio.gather(
+        *(
+            consume(redacted, ["SECRET", "ANSWER"]) if i % 2 else consume(full, ["FULL", "ANSWER"])
+            for i in range(10)
+        )
+    )
+
+    traces = get_traces()
+    assert len(traces) == 10
+    for trace in traces:
+        [gateway_span] = [s for s in trace.data.spans if s.parent_id is None]
+        if trace.info.trace_metadata.get(TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT) == "true":
+            assert "SECRET" not in trace.to_json()
+            assert gateway_span.inputs is None
+            assert gateway_span.events == []
+        else:
+            assert gateway_span.inputs == {"words": ["FULL", "ANSWER"]}
+            assert gateway_span.events
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_survives_tracing_config_changes(
+    endpoint_config_exclude_content,
+):
+    user_processors = []
+
+    def user_processor(span):
+        user_processors.append((span.name, span.inputs))
+
+    traced_func = maybe_traced_gateway_call(mock_async_func, endpoint_config_exclude_content)
+    processors = [user_processor]
+    # Replacing the tracing config after the call is wrapped must neither drop redaction
+    # nor inject the gateway processor into the user's list.
+    with mlflow.tracing.configure(span_processors=processors):
+        await traced_func({"input": "SECRET PROMPT"})
+
+    [trace] = get_traces()
+    assert "SECRET" not in trace.to_json()
+    assert processors == [user_processor]
+    # User processors run after the redaction, so they never see the content
+    assert user_processors == [("gateway/test-endpoint", None)]
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_guardrail_spans(
+    endpoint_config_exclude_content,
+):
+    # Guardrail spans echo the content they flag, so they must be scrubbed too.
+    async def func_with_guardrail(payload):
+        # Mirrors the span shape produced by mlflow/gateway/guardrails.py: a
+        # guardrail span wrapping a nested judge span, both carrying the content.
+        with mlflow.start_span(name="guardrail/pii-check", span_type=SpanType.GUARDRAIL) as gspan:
+            gspan.set_inputs(payload)
+            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
+                jspan.set_inputs({"request": payload})
+                jspan.set_outputs({"passed": False, "rationale": "contains SECRET PROMPT"})
+            gspan.set_outputs({"passed": False, "flagged": "SECRET PROMPT"})
+        return {"choices": [{"message": {"content": "SECRET ANSWER"}}]}
+
+    traced_func = maybe_traced_gateway_call(func_with_guardrail, endpoint_config_exclude_content)
+    await traced_func({"messages": [{"role": "user", "content": "SECRET PROMPT"}]})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    trace = traces[0]
+
+    # No content leaks from the guardrail or judge spans anywhere in the trace
+    assert "SECRET" not in trace.to_json()
+
+    span_name_to_span = {span.name: span for span in trace.data.spans}
+    for name in ("gateway/test-endpoint", "guardrail/pii-check", "judge"):
+        span = span_name_to_span[name]
+        assert SpanAttributeKey.INPUTS not in span.attributes
+        assert SpanAttributeKey.OUTPUTS not in span.attributes
+
+
+@pytest.mark.asyncio
+async def test_maybe_traced_gateway_call_exclude_content_disabled_keeps_content(endpoint_config):
+    traced_func = maybe_traced_gateway_call(mock_async_func, endpoint_config)
+    await traced_func({"input": "visible"})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    trace = traces[0]
+
+    span_name_to_span = {span.name: span for span in trace.data.spans}
+    gateway_span = span_name_to_span["gateway/test-endpoint"]
+    assert gateway_span.inputs == {"input": "visible"}
+    assert gateway_span.outputs == {"result": "success", "payload": {"input": "visible"}}
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - dev/build_docs.py
+      - dev/remove_runllm.py
       - .github/workflows/build-docs.yml
       # `build_docs.py` mirrors the docs build steps, so re-verify it when they change
       - .github/workflows/docs.yml
@@ -84,6 +85,9 @@ jobs:
       - name: Test release-post
         run: |
           uv run dev/build_docs.py --dry-run release-post --website-dir website
+      - name: Test remove-runllm
+        run: |
+          python3 dev/remove_runllm.py docs
       - name: Test build-docs
         run: |
           uv run dev/build_docs.py --dry-run build-docs --website-dir legacy-website
@@ -165,6 +169,22 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           uv run dev/build_docs.py $DRY_RUN_FLAG release-post --website-dir website
+      # Release branches cut before #28475 still load RunLLM's chat widget. Remove it
+      # from this checkout, so docs built from any branch come out without it. The
+      # script comes from this workflow's commit, since older branches don't have it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: build-docs-tools
+          sparse-checkout: |
+            /dev/remove_runllm.py
+          sparse-checkout-cone-mode: false
+      - name: Remove RunLLM from the docs
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          python3 build-docs-tools/dev/remove_runllm.py --ref "$REF" docs
       - name: Build docs
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

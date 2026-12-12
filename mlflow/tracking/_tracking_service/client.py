@@ -185,7 +185,7 @@ class TrackingServiceClient:
         return self.store.create_run(
             experiment_id=experiment_id,
             user_id=user_id,
-            start_time=start_time or get_current_time_millis(),
+            start_time=start_time if start_time is not None else get_current_time_millis(),
             tags=[RunTag(key, value) for (key, value) in tags.items()],
             run_name=run_name,
         )
@@ -793,7 +793,7 @@ class TrackingServiceClient:
             status: A string value of :py:class:`mlflow.entities.RunStatus`. Defaults to "FINISHED".
             end_time: If not provided, defaults to the current time.
         """
-        end_time = end_time or get_current_time_millis()
+        end_time = end_time if end_time is not None else get_current_time_millis()
         status = status or RunStatus.to_string(RunStatus.FINISHED)
         # Tell the store to stop async logging: stop accepting new data and log already enqueued
         # data in the background. This call is making sure every async logging data has been

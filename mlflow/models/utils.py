@@ -1600,8 +1600,10 @@ def add_libraries_to_model(model_uri, run_id=None, registered_model_name=None):
     """
 
     import mlflow
-    from mlflow.models.wheeled_model import WheeledModel
+    from mlflow.models.wheeled_model import WheeledModel, _check_adding_libraries_allowed
 
+    # Refuse before resuming the source run so the refusal does not mark that run as failed.
+    _check_adding_libraries_allowed()
     if mlflow.active_run() is None:
         if run_id is None:
             run_id = get_model_version_from_model_uri(model_uri).run_id
@@ -1678,7 +1680,7 @@ def _enforce_params_schema(params: dict[str, Any] | None, schema: ParamSchema | 
             except MlflowException as e:
                 invalid_params.add((param_spec.name, e.message))
         else:
-            params[param_spec.name] = param_spec.default
+            params[param_spec.name] = deepcopy(param_spec.default)
 
     if invalid_params:
         raise MlflowException.invalid_parameter_value(

@@ -1,0 +1,8 @@
+{
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "During an MLflow pull request review, allow uv to run targeted pytest files, directories, or test cases under tests/ in the assigned PR or base checkout, using the project's test dependencies. The command may use a timeout and capture or tail its test output."
+    ]
+  }
+}

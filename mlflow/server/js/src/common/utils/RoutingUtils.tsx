@@ -57,6 +57,7 @@ import {
   WORKSPACE_QUERY_PARAM,
 } from '../../workspaces/utils/WorkspaceUtils';
 import { getWorkspacesEnabledSync } from '../../experiment-tracking/hooks/useServerInfo';
+import { isAllowedLinkTarget, REFUSED_LINK_TARGET_FALLBACK } from './LinkTargetUtils';
 
 const useLocation = useLocationDirect;
 
@@ -224,7 +225,9 @@ const Link = React.forwardRef<
   HTMLAnchorElement,
   ComponentProps<typeof LinkDirect> & { disableWorkspacePrefix?: boolean; componentId: string }
 >(function Link(props, ref) {
-  const { to, disableWorkspacePrefix, componentId, onClick, ...rest } = props;
+  const { to: requestedTo, disableWorkspacePrefix, componentId, onClick, ...rest } = props;
+  const to =
+    typeof requestedTo === 'string' && !isAllowedLinkTarget(requestedTo) ? REFUSED_LINK_TARGET_FALLBACK : requestedTo;
   const finalTo = disableWorkspacePrefix ? to : prefixRouteWithWorkspaceForTo(to);
   const events = useMemo(() => [DesignSystemEventProviderAnalyticsEventTypes.OnClick], []);
   const eventContext = useDesignSystemEventComponentCallbacks({
