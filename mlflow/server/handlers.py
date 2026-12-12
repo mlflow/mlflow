@@ -7321,10 +7321,14 @@ def _get_gateway_secret_info():
     request_message = _get_request_message(
         GetGatewaySecretInfo(),
         schema={
-            "secret_id": [_assert_required, _assert_string],
+            "secret_id": [_assert_string],
+            "secret_name": [_assert_string],
         },
     )
-    secret = _get_tracking_store().get_secret_info(request_message.secret_id)
+    secret = _get_tracking_store().get_secret_info(
+        secret_id=request_message.secret_id or None,
+        secret_name=request_message.secret_name or None,
+    )
     response_message = GetGatewaySecretInfo.Response()
     response_message.secret.CopyFrom(secret.to_proto())
     return _wrap_response(response_message)

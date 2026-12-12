@@ -4089,7 +4089,17 @@ def validate_can_delete_user():
 
 def validate_can_read_gateway_secret():
     msg = _get_request_message(GetGatewaySecretInfo())
-    return _get_gateway_secret_permission(msg.secret_id).can_read
+    secret_id = msg.secret_id
+    if msg.secret_name or not secret_id:
+        secret_id = (
+            _get_tracking_store()
+            .get_secret_info(
+                secret_id=secret_id or None,
+                secret_name=msg.secret_name or None,
+            )
+            .secret_id
+        )
+    return _get_gateway_secret_permission(secret_id).can_read
 
 
 def validate_can_update_gateway_secret():
