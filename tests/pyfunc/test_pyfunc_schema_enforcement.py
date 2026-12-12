@@ -1008,16 +1008,8 @@ def test_optional_integer_column_rejects_unsafe_floats(dtype, values):
         _enforce_schema(pd.DataFrame({"b": values}), schema)
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        [{"a": 1}, {"a": 2, "b": 3}],
-        [{"a": 1}],
-        [{"a": 2, "b": 3}],
-    ],
-    ids=["partially-missing", "omitted", "fully-populated"],
-)
-def test_optional_integer_column_in_saved_input_example(tmp_path, data):
+@pytest.fixture
+def optional_integer_model_path(tmp_path):
     class IdentityModel(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input):
             return model_input
@@ -1027,11 +1019,52 @@ def test_optional_integer_column_in_saved_input_example(tmp_path, data):
     mlflow.pyfunc.save_model(
         path=path, python_model=IdentityModel(), input_example=example, pip_requirements=[]
     )
-    model = mlflow.pyfunc.load_model(path)
+    return path
 
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [{"a": 1}, {"a": 2, "b": 3}],
+        [{"a": 1}],
+        [{"a": 2, "b": 3}],
+    ],
+    ids=["partially-missing", "omitted", "fully-populated"],
+)
+def test_optional_integer_column_in_saved_input_example(optional_integer_model_path, data):
+    model = mlflow.pyfunc.load_model(optional_integer_model_path)
     assert model.metadata.signature is not None
-    assert model.metadata.signature.inputs == infer_signature(example).inputs
+    assert model.metadata.signature.inputs == Schema([
+        ColSpec(DataType.long, "a"),
+        ColSpec(DataType.long, "b", required=False),
+    ])
     pd.testing.assert_frame_equal(model.predict(data), pd.DataFrame(data))
+
+
+@pytest.mark.parametrize("format_key", ["dataframe_records", "dataframe_split"])
+@pytest.mark.parametrize(("value", "status_code"), [(3, 200), (3.5, 400)])
+def test_optional_integer_column_in_dataframe_requests(
+    optional_integer_model_path, format_key, value, status_code
+):
+    if format_key == "dataframe_records":
+        data = [{"a": 1}, {"a": 2, "b": value}]
+    else:
+        data = {"columns": ["a", "b"], "data": [[1, None], [2, value]]}
+
+    response = score_model_in_process(
+        optional_integer_model_path,
+        data=json.dumps({format_key: data}),
+        content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
+    )
+
+    assert response.status_code == status_code, response.content
+    if status_code == 200:
+        pd.testing.assert_frame_equal(
+            pd.DataFrame(response.json()["predictions"]),
+            pd.DataFrame({"a": [1, 2], "b": [None, 3]}),
+        )
+    else:
+        assert "Incompatible input types for column b" in response.json()["message"]
 
 
 def test_schema_enforcement_for_list_inputs_back_compatibility_check():

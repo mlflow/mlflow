@@ -393,6 +393,16 @@ def cast_df_types_according_to_schema(pdf, schema):
                     )
                 elif isinstance(col_type_spec, AnyType):
                     pass
+                elif (
+                    not required
+                    and schema.has_input_names()
+                    and col_type_spec in (DataType.integer, DataType.long)
+                    and pdf[col_name].dtype == np.float64
+                    and pdf[col_name].hasnans
+                ):
+                    # NumPy integer dtypes cannot hold NaN. Keep the floats so schema
+                    # enforcement can validate the non-missing values before prediction.
+                    continue
                 elif col_type_spec == DataType.boolean and pdf[col_name].isna().any():
                     # `astype(bool)` turns None into False and NaN into True. Convert
                     # non-missing values only and keep missing values for schema enforcement.
