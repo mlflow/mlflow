@@ -8794,6 +8794,58 @@ def test_create_prompt_optimization_job_invalid_optimizer_config_json(mock_track
         assert "Invalid JSON in optimizer_config_json" in json_response["message"]
 
 
+@pytest.mark.parametrize(
+    ("optimizer_type", "optimizer_config", "message"),
+    [
+        (OPTIMIZER_TYPE_GEPA, {"gepa_kwargs": {"run_dir": "/tmp"}}, "Unsupported gepa_kwargs"),
+        (
+            OPTIMIZER_TYPE_GEPA,
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"api_base": "http://localhost:1234"}}},
+            "gepa_kwargs.reflection_lm_kwargs must not contain 'api_base'",
+        ),
+        (
+            OPTIMIZER_TYPE_GEPA,
+            {"gepa_kwargs": {"reflection_lm_kwargs": {"model": "openai/other-endpoint"}}},
+            "gepa_kwargs.reflection_lm_kwargs must not contain 'model'",
+        ),
+        (
+            OPTIMIZER_TYPE_METAPROMPT,
+            {"lm_kwargs": {"api_base": "http://localhost:1234"}},
+            "lm_kwargs must not contain 'api_base'",
+        ),
+        (OPTIMIZER_TYPE_GEPA, ["reflection_model"], "optimizer_config must be a JSON object"),
+    ],
+)
+def test_create_prompt_optimization_job_rejects_optimizer_config_before_creating_run(
+    mock_tracking_store, optimizer_type, optimizer_config, message
+):
+    with (
+        mock.patch("mlflow.server.jobs.submit_job") as mock_submit_job,
+        app.test_request_context(
+            method="POST",
+            json={
+                "experiment_id": "exp-123",
+                "source_prompt_uri": "prompts:/my-prompt/1",
+                "config": {
+                    "optimizer_type": optimizer_type,
+                    "dataset_id": "dataset-123",
+                    "scorers": ["Correctness"],
+                    "optimizer_config_json": json.dumps(optimizer_config),
+                },
+            },
+        ),
+    ):
+        response = _create_prompt_optimization_job()
+
+    assert response.status_code == 400
+    json_response = json.loads(response.get_data())
+    assert json_response["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert message in json_response["message"]
+    mock_tracking_store.create_run.assert_not_called()
+    mock_tracking_store.log_batch.assert_not_called()
+    mock_submit_job.assert_not_called()
+
+
 def test_create_prompt_optimization_job_missing_experiment_id(mock_tracking_store):
     with app.test_request_context(
         method="POST",

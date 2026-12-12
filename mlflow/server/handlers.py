@@ -9314,7 +9314,11 @@ def _parse_prompt_uri(prompt_uri: str) -> tuple[str, str]:
 def _create_prompt_optimization_job():
     # These imports must be local to avoid circular import with mlflow.server.jobs
     from mlflow.genai.datasets import get_dataset as get_genai_dataset
-    from mlflow.genai.optimize.job import OptimizerType, optimize_prompts_job
+    from mlflow.genai.optimize.job import (
+        OptimizerType,
+        _validate_job_optimizer_config,
+        optimize_prompts_job,
+    )
     from mlflow.server.jobs import submit_job
 
     request_message = _get_request_message(
@@ -9359,6 +9363,7 @@ def _create_prompt_optimization_job():
                 f"Invalid JSON in optimizer_config_json: {e}",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+    _validate_job_optimizer_config(optimizer_type, optimizer_config)
 
     # Create MLflow run upfront so run_id is immediately available
     # The job will resume this run when it starts executing
