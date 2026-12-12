@@ -159,6 +159,11 @@ class ChatEngineWrapper(_LlamaIndexModelWrapperBase):
     def engine_type(self):
         return CHAT_ENGINE_NAME
 
+    def predict(self, data, params: dict[str, Any] | None = None) -> list[str] | str:
+        # Params are passed to ``chat`` as keyword arguments, e.g. ``chat_history``.
+        _validate_no_content_block_resource_reference(params)
+        return super().predict(data, params)
+
     def _predict_single(self, *args, **kwargs) -> str:
         return self._llama_model.chat(*args, **kwargs).response
 
@@ -262,6 +267,8 @@ class WorkflowWrapper(_LlamaIndexModelWrapperBase):
         return [x | params for x in inputs]
 
     async def _run_predictions(self, inputs: list[dict[str, Any]]) -> list[Any]:
+        # Validate the whole batch first so no workflow run starts when a later input is refused.
+        _validate_no_content_block_resource_reference(inputs)
         tasks = [asyncio.ensure_future(self._predict_single(x)) for x in inputs]
         try:
             return await asyncio.gather(*tasks)
@@ -276,7 +283,6 @@ class WorkflowWrapper(_LlamaIndexModelWrapperBase):
     async def _predict_single(self, x: dict[str, Any]) -> Any:
         if not isinstance(x, dict):
             raise ValueError(f"Unsupported input type: {type(x)}. It must be a dictionary.")
-        _validate_no_content_block_resource_reference(x)
         handler = self._llama_model.run(**x)
         result = asyncio.ensure_future(handler)
         try:

@@ -182,6 +182,19 @@ def test_format_predict_input_message_history_chat_rejects_resource_reference(
         wrapped_model._format_predict_input(pd.DataFrame([payload]))
 
 
+def test_chat_predict_rejects_resource_reference_in_params(single_index):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    params = {
+        _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [
+            {"role": "user", "blocks": [{"block_type": "document", "path": "notes.txt"}]}
+        ]
+    }
+    with mock.patch.object(wrapped_model._llama_model, "chat") as mock_chat:
+        with pytest.raises(MlflowException, match="'path'"):
+            wrapped_model.predict("string", params=params)
+    mock_chat.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "block",
     [
@@ -469,6 +482,18 @@ async def test_wrap_workflow_raise_exception():
                 ],
             }),
             "'url'",
+        ),
+        (
+            [
+                {"user_msg": "hi"},
+                {
+                    "user_msg": "hi",
+                    "chat_history": [
+                        {"role": "user", "blocks": [{"block_type": "image", "path": "a.png"}]}
+                    ],
+                },
+            ],
+            "'path'",
         ),
     ],
 )
