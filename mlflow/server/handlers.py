@@ -7302,7 +7302,7 @@ def _create_gateway_secret():
     secret_value = dict(request_message.secret_value)
     _validate_gateway_secret_value(secret_value)
 
-    secret = _get_tracking_store().create_gateway_secret(
+    secret = _get_tracking_store().create_secret(
         secret_name=request_message.secret_name,
         secret_value=secret_value,
         provider=request_message.provider or None,
@@ -7350,7 +7350,7 @@ def _update_gateway_secret():
     secret_value = dict(request_message.secret_value) or None
     _validate_gateway_secret_value(secret_value)
 
-    secret = _get_tracking_store().update_gateway_secret(
+    secret = _get_tracking_store().update_secret(
         secret_id=request_message.secret_id,
         secret_value=secret_value,
         auth_config=auth_config,
@@ -7371,7 +7371,7 @@ def _delete_gateway_secret():
             "secret_id": [_assert_required, _assert_string],
         },
     )
-    _get_tracking_store().delete_gateway_secret(request_message.secret_id)
+    _get_tracking_store().delete_secret(request_message.secret_id)
     response_message = DeleteGatewaySecret.Response()
     return _wrap_response(response_message)
 
@@ -8732,12 +8732,40 @@ def get_endpoints(get_handler=get_handler):
             (_path, _get_server_info, ["GET"])
             for _path in _get_paths("/mlflow/server-info", version=3)
         ]
+        + get_secrets_endpoints(get_handler)
         + get_gateway_endpoints()
         + get_demo_endpoints()
         + get_issues_detection_endpoints()
         + get_genai_evaluate_endpoints()
         + get_job_endpoints()
     )
+
+
+# Secrets RPCs are declared in service.proto under ``/mlflow/gateway/secrets/*``, from when secrets
+# were scoped to the AI Gateway. These register the same RPCs under ``/mlflow/secrets/*``.
+_SECRETS_API_ROUTES = (
+    ("/mlflow/secrets/create", CreateGatewaySecret, "POST"),
+    ("/mlflow/secrets/get", GetGatewaySecretInfo, "GET"),
+    ("/mlflow/secrets/update", UpdateGatewaySecret, "POST"),
+    ("/mlflow/secrets/delete", DeleteGatewaySecret, "DELETE"),
+    ("/mlflow/secrets/list", ListGatewaySecretInfos, "GET"),
+)
+
+
+def get_secrets_endpoints(get_handler=get_handler):
+    """
+    Returns endpoint tuples for the secrets ("LLM connections") APIs at ``/mlflow/secrets/*``.
+
+    Handlers are resolved through ``get_handler`` from the proto request class, like proto-declared
+    routes, so selectors such as the basic-auth validators apply to these paths as well.
+    """
+    return [
+        (http_path, get_handler(request_class), [method])
+        for path, request_class, method in _SECRETS_API_ROUTES
+        for http_path in _get_paths(path, version=3)
+    ] + [
+        (_get_ajax_path("/mlflow/secrets/config", version=3), _get_secrets_config, ["GET"]),
+    ]
 
 
 def get_gateway_endpoints():

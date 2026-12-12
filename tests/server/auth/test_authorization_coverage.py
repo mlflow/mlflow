@@ -197,8 +197,8 @@ _SECRET_DECRYPTION_FUNCTIONS = frozenset({
 # Every function in ``mlflow/`` allowed to reference one, with the validators that check the
 # caller's permission on the secret. Empty for a pass-through layer, whose callers are listed too.
 _SECRET_DECRYPTION_CALL_SITES = {
-    ("mlflow/store/tracking/sqlalchemy_store.py", "<module>"): (),
-    ("mlflow/store/tracking/sqlalchemy_store.py", "_get_decrypted_secret"): (),
+    ("mlflow/store/tracking/secrets/sqlalchemy_mixin.py", "<module>"): (),
+    ("mlflow/store/tracking/secrets/sqlalchemy_mixin.py", "_get_decrypted_secret"): (),
     ("mlflow/genai/discovery/job.py", "_fetch_provider_credentials"): (),
     # ``secret_id`` from a DetectIssues request. A request never uses the schedule tag's.
     ("mlflow/server/handlers.py", "_stored_provider_credentials"): ("validate_can_detect_issues",),
@@ -429,6 +429,49 @@ def test_gateway_budget_policy_routes_resolve_validator(prefix, route, method, e
 def test_create_gateway_secret_requires_workspace_create_validator():
     v = a._find_validator(_Req("/api/3.0/mlflow/gateway/secrets/create", "POST"))
     assert v is a.validate_can_create_gateway_secret
+
+
+@pytest.mark.parametrize("prefix", ["/api/3.0", "/ajax-api/3.0"])
+@pytest.mark.parametrize(
+    ("route", "method", "validator", "after_request_handler"),
+    [
+        (
+            "create",
+            "POST",
+            a.validate_can_create_gateway_secret,
+            a.set_can_manage_gateway_secret_permission,
+        ),
+        ("get", "GET", a.validate_can_read_gateway_secret, None),
+        ("update", "POST", a.validate_can_update_gateway_secret, None),
+        (
+            "delete",
+            "DELETE",
+            a.validate_can_delete_gateway_secret,
+            a.delete_gateway_secret_permissions_cascade,
+        ),
+        ("list", "GET", None, a.filter_list_gateway_secrets),
+    ],
+)
+def test_secrets_routes_are_authorized_like_gateway_secrets_routes(
+    prefix, route, method, validator, after_request_handler
+):
+    secrets_path = f"{prefix}/mlflow/secrets/{route}"
+    gateway_path = f"{prefix}/mlflow/gateway/secrets/{route}"
+    for path in (secrets_path, gateway_path):
+        assert a._find_validator(_Req(path, method)) is validator
+        assert a.AFTER_REQUEST_HANDLERS.get((path, method)) is after_request_handler
+    assert a.REQUEST_SCOPE_HANDLERS.get((secrets_path, method)) is a.REQUEST_SCOPE_HANDLERS.get((
+        gateway_path,
+        method,
+    ))
+    if validator is None:
+        assert a._authorized_outside_before_request(_Req(secrets_path, method))
+
+
+def test_secrets_config_route_is_redacted_for_non_admins():
+    path = "/ajax-api/3.0/mlflow/secrets/config"
+    assert a._find_validator(_Req(path, "GET")) is a._allow_authenticated
+    assert a.AFTER_REQUEST_HANDLERS[(path, "GET")] is a.redact_secrets_config_for_non_admins
 
 
 def test_every_ownership_grant_route_has_a_before_request_validator():

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from typing import Any
 
@@ -17,7 +16,6 @@ from mlflow.entities import (
     GatewayEndpointModelMapping,
     GatewayEndpointTag,
     GatewayModelDefinition,
-    GatewaySecretInfo,
     RoutingStrategy,
 )
 from mlflow.entities.experiment_tag import ExperimentTag
@@ -45,13 +43,6 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
-from mlflow.store.tracking._secret_cache import (
-    _DEFAULT_CACHE_MAX_SIZE,
-    _DEFAULT_CACHE_TTL,
-    SECRETS_CACHE_MAX_SIZE_ENV_VAR,
-    SECRETS_CACHE_TTL_ENV_VAR,
-    SecretCache,
-)
 from mlflow.store.tracking.dbmodels.models import (
     SqlExperiment,
     SqlGatewayBudgetPolicy,
@@ -62,7 +53,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayGuardrail,
     SqlGatewayGuardrailConfig,
     SqlGatewayModelDefinition,
-    SqlGatewaySecret,
+    SqlSecret,
     SqlTraceInfo,
     SqlTraceMetadata,
 )
@@ -71,27 +62,18 @@ from mlflow.telemetry.events import (
     GatewayCreateEndpointEvent,
     GatewayCreateGuardrailEvent,
     GatewayCreateModelDefinitionEvent,
-    GatewayCreateSecretEvent,
     GatewayDeleteBudgetPolicyEvent,
     GatewayDeleteEndpointEvent,
     GatewayDeleteGuardrailEvent,
-    GatewayDeleteSecretEvent,
     GatewayGetEndpointEvent,
     GatewayListBudgetPoliciesEvent,
     GatewayListEndpointsEvent,
-    GatewayListSecretsEvent,
     GatewayUpdateBudgetPolicyEvent,
     GatewayUpdateEndpointEvent,
     GatewayUpdateGuardrailEvent,
-    GatewayUpdateSecretEvent,
 )
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracing.constant import TraceMetadataKey
-from mlflow.utils.crypto import (
-    KEKManager,
-    _encrypt_secret,
-    _mask_secret_value,
-)
 from mlflow.utils.mlflow_tags import (
     MLFLOW_EXPERIMENT_IS_GATEWAY,
     MLFLOW_EXPERIMENT_SOURCE_ID,
@@ -152,24 +134,15 @@ class SqlAlchemyGatewayStoreMixin:
     """Mixin class providing SQLAlchemy Gateway implementations for tracking stores.
 
     This mixin adds Gateway functionality to SQLAlchemy-based tracking stores,
-    enabling management of secrets, model definitions, endpoints, and bindings
-    for the MLflow AI Gateway.
+    enabling management of model definitions, endpoints, and bindings for the
+    MLflow AI Gateway. Model definitions reference secrets managed by
+    ``SqlAlchemySecretsStoreMixin``.
 
     Requires the base class to provide:
     - ManagedSessionMaker: Context manager for database sessions
     - _get_entity_or_raise: Helper method for fetching entities or raising if not found
+    - _invalidate_secret_cache: Clears cached endpoint configs (``SqlAlchemySecretsStoreMixin``)
     """
-
-    _secret_cache: SecretCache | None = None
-
-    @property
-    def secret_cache(self) -> SecretCache:
-        """Lazy-initialized secret cache for endpoint configurations."""
-        if self._secret_cache is None:
-            ttl = int(os.environ.get(SECRETS_CACHE_TTL_ENV_VAR, _DEFAULT_CACHE_TTL))
-            max_size = int(os.environ.get(SECRETS_CACHE_MAX_SIZE_ENV_VAR, _DEFAULT_CACHE_MAX_SIZE))
-            self._secret_cache = SecretCache(ttl_seconds=ttl, max_size=max_size)
-        return self._secret_cache
 
     def _get_or_create_experiment_id(self, experiment_name: str, tags=None) -> str:
         """Get an existing experiment ID or create a new experiment if it doesn't exist.
@@ -195,210 +168,6 @@ class SqlAlchemyGatewayStoreMixin:
         """Generate cache key for resource endpoint configs."""
         return f"{resource_type}:{resource_id}"
 
-    def _invalidate_secret_cache(self) -> None:
-        """Clear the secret cache on mutations."""
-        if self._secret_cache is not None:
-            self._secret_cache.clear()
-
-    @record_usage_event(GatewayCreateSecretEvent)
-    def create_gateway_secret(
-        self,
-        secret_name: str,
-        secret_value: dict[str, str],
-        provider: str | None = None,
-        auth_config: dict[str, Any] | None = None,
-        created_by: str | None = None,
-    ) -> GatewaySecretInfo:
-        """
-        Create a new encrypted secret using envelope encryption.
-
-        Args:
-            secret_name: Unique user-friendly name for the secret.
-            secret_value: The secret value(s) to encrypt as key-value pairs.
-                For simple API keys: {"api_key": "sk-xxx"}
-                For compound credentials: {"aws_access_key_id": "...",
-                  "aws_secret_access_key": "..."}
-            provider: Optional LLM provider (e.g., "openai", "anthropic").
-            auth_config: Optional provider-specific auth configuration dict.
-                Should include "auth_mode" for providers with multiple auth options.
-            created_by: Username of the creator.
-
-        Returns:
-            Secret entity with metadata (encrypted value not included).
-        """
-        with self.ManagedSessionMaker(read_only=False) as session:
-            secret_id = f"s-{uuid.uuid4().hex}"
-            current_time = get_current_time_millis()
-
-            value_to_encrypt = json.dumps(secret_value)
-            masked_value = _mask_secret_value(secret_value)
-
-            kek_manager = KEKManager()
-
-            encrypted = _encrypt_secret(
-                secret_value=value_to_encrypt,
-                kek_manager=kek_manager,
-                secret_id=secret_id,
-                secret_name=secret_name,
-            )
-
-            sql_secret = self._with_workspace_field(
-                SqlGatewaySecret(
-                    secret_id=secret_id,
-                    secret_name=secret_name,
-                    encrypted_value=encrypted.encrypted_value,
-                    wrapped_dek=encrypted.wrapped_dek,
-                    masked_value=json.dumps(masked_value),
-                    kek_version=encrypted.kek_version,
-                    provider=provider,
-                    auth_config=json.dumps(auth_config) if auth_config else None,
-                    created_at=current_time,
-                    last_updated_at=current_time,
-                    created_by=created_by,
-                    last_updated_by=created_by,
-                )
-            )
-
-            try:
-                session.add(sql_secret)
-                session.flush()
-            except IntegrityError as e:
-                raise MlflowException(
-                    f"Secret with name '{secret_name}' already exists",
-                    error_code=RESOURCE_ALREADY_EXISTS,
-                ) from e
-
-            return sql_secret.to_mlflow_entity()
-
-    def get_secret_info(
-        self, secret_id: str | None = None, secret_name: str | None = None
-    ) -> GatewaySecretInfo:
-        """
-        Retrieve secret metadata by ID or name (does not decrypt the value and only
-        returns the masked secret for the purposes of key identification for users).
-
-        Args:
-            secret_id: ID of the secret to retrieve.
-            secret_name: Name of the secret to retrieve.
-
-        Returns:
-            Secret entity with metadata (encrypted value not included).
-        """
-        _validate_one_of("secret_id", secret_id, "secret_name", secret_name)
-
-        with self.ManagedSessionMaker() as session:
-            if secret_id:
-                sql_secret = self._get_entity_or_raise(
-                    session, SqlGatewaySecret, {"secret_id": secret_id}, "GatewaySecret"
-                )
-            else:
-                sql_secret = self._get_entity_or_raise(
-                    session, SqlGatewaySecret, {"secret_name": secret_name}, "GatewaySecret"
-                )
-
-            return sql_secret.to_mlflow_entity()
-
-    @record_usage_event(GatewayUpdateSecretEvent)
-    def update_gateway_secret(
-        self,
-        secret_id: str,
-        secret_value: dict[str, str] | None = None,
-        auth_config: dict[str, Any] | None = None,
-        updated_by: str | None = None,
-    ) -> GatewaySecretInfo:
-        """
-        Update an existing secret's configuration.
-
-        Args:
-            secret_id: ID of the secret to update.
-            secret_value: Optional new secret value(s) for key rotation as key-value pairs,
-                or None to leave unchanged.
-                For simple API keys: {"api_key": "sk-xxx"}
-                For compound credentials: {"aws_access_key_id": "...",
-                  "aws_secret_access_key": "..."}
-            auth_config: Optional updated auth configuration. If provided, replaces existing
-                auth_config. If None, auth_config is unchanged. If empty dict, clears auth_config.
-            updated_by: Username of the updater.
-
-        Returns:
-            Updated Secret entity.
-        """
-        with self.ManagedSessionMaker(read_only=False) as session:
-            sql_secret = self._get_entity_or_raise(
-                session, SqlGatewaySecret, {"secret_id": secret_id}, "GatewaySecret"
-            )
-
-            if secret_value is not None:
-                value_to_encrypt = json.dumps(secret_value)
-                masked_value = _mask_secret_value(secret_value)
-
-                kek_manager = KEKManager()
-
-                encrypted = _encrypt_secret(
-                    secret_value=value_to_encrypt,
-                    kek_manager=kek_manager,
-                    secret_id=sql_secret.secret_id,
-                    secret_name=sql_secret.secret_name,
-                )
-
-                sql_secret.encrypted_value = encrypted.encrypted_value
-                sql_secret.wrapped_dek = encrypted.wrapped_dek
-                sql_secret.kek_version = encrypted.kek_version
-                sql_secret.masked_value = json.dumps(masked_value)
-
-            if auth_config is not None:
-                # Empty dict {} explicitly clears auth_config, non-empty dict replaces it
-                sql_secret.auth_config = json.dumps(auth_config) if auth_config else None
-
-            sql_secret.last_updated_by = updated_by
-            sql_secret.last_updated_at = get_current_time_millis()
-
-            session.flush()
-            session.refresh(sql_secret)
-
-            self._invalidate_secret_cache()
-            return sql_secret.to_mlflow_entity()
-
-    @record_usage_event(GatewayDeleteSecretEvent)
-    def delete_gateway_secret(self, secret_id: str) -> None:
-        """
-        Permanently delete a secret.
-
-        Model definitions that reference this secret will become orphaned (their
-        secret_id will be set to NULL). They can still be used but will need to
-        be updated with a new secret before they can be used for LLM calls.
-
-        Args:
-            secret_id: ID of the secret to delete.
-        """
-        with self.ManagedSessionMaker(read_only=False) as session:
-            sql_secret = self._get_entity_or_raise(
-                session, SqlGatewaySecret, {"secret_id": secret_id}, "GatewaySecret"
-            )
-
-            session.delete(sql_secret)
-            self._invalidate_secret_cache()
-
-    @record_usage_event(GatewayListSecretsEvent)
-    def list_secret_infos(self, provider: str | None = None) -> list[GatewaySecretInfo]:
-        """
-        List all secret metadata with optional filtering.
-
-        Args:
-            provider: Optional filter by LLM provider (e.g., "openai", "anthropic").
-
-        Returns:
-            List of Secret entities with metadata (encrypted values not included).
-        """
-        with self.ManagedSessionMaker() as session:
-            query = self._get_query(session, SqlGatewaySecret)
-
-            if provider is not None:
-                query = query.filter(SqlGatewaySecret.provider == provider)
-
-            sql_secrets = query.all()
-            return [secret.to_mlflow_entity() for secret in sql_secrets]
-
     @record_usage_event(GatewayCreateModelDefinitionEvent)
     def create_gateway_model_definition(
         self,
@@ -423,7 +192,7 @@ class SqlAlchemyGatewayStoreMixin:
         """
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_secret = self._get_entity_or_raise(
-                session, SqlGatewaySecret, {"secret_id": secret_id}, "GatewaySecret"
+                session, SqlSecret, {"secret_id": secret_id}, "GatewaySecret"
             )
 
             model_definition_id = f"d-{uuid.uuid4().hex}"
@@ -563,7 +332,7 @@ class SqlAlchemyGatewayStoreMixin:
                 sql_model_def.name = name
             if secret_id is not None:
                 self._get_entity_or_raise(
-                    session, SqlGatewaySecret, {"secret_id": secret_id}, "GatewaySecret"
+                    session, SqlSecret, {"secret_id": secret_id}, "GatewaySecret"
                 )
                 sql_model_def.secret_id = secret_id
             if model_name is not None:
