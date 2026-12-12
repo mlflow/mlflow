@@ -2087,6 +2087,15 @@ MLFLOW_SKIP_PIP_REQUIREMENTS_CHECK = _BooleanEnvironmentVariable(
     "MLFLOW_SKIP_PIP_REQUIREMENTS_CHECK", False
 )
 
+#: Turns off automatic batchability detection for every flavor that has it (today ONNX). When
+#: set to ``True``, MLflow does not run the graph analysis or the row-independence test, and does
+#: not write ``inference.batchable`` with ``source: detected`` to the MLmodel file. A value passed
+#: explicitly with ``inference={"batchable": ...}`` is always written.
+#: (default: ``False``)
+MLFLOW_DISABLE_BATCHABILITY_DETECTION = _BooleanEnvironmentVariable(
+    "MLFLOW_DISABLE_BATCHABILITY_DETECTION", False
+)
+
 #: Specifies a read-only backend store URI for reader/writer instance routing.
 #: When set, the MLflow tracking server will route read operations (e.g. search_runs,
 #: get_experiment) to this URI and write operations to the primary ``--backend-store-uri``.
