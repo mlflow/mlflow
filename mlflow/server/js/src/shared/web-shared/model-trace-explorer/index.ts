@@ -94,6 +94,7 @@ export {
   type DrawerComponentType,
 } from './ModelTraceExplorerContext';
 export type { ModelTraceExplorerDisplayMode } from './v2/ModelTraceExplorerContext';
+export type { SelectedSpanRequest } from './v2/ModelTraceExplorerViewStateContext';
 export { ModelTraceExplorerDrawer, type ModelTraceExplorerDrawerProps } from './ModelTraceExplorerDrawerEntrypoint';
 export { formatCostUSD, formatEstimatedCostUSD, ESTIMATED_COST_PREFIX } from './CostUtils';
 export { EstimatedCostValue, estimatedCostMessages, type EstimatedCostValueProps } from './EstimatedCostValue';

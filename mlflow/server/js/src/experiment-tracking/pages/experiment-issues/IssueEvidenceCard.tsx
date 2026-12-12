@@ -30,7 +30,7 @@ export interface IssueEvidenceCardProps {
   legacyDetail?: IssueEvidenceDetail;
   legacySpanId?: string;
   isLoadingDetail?: boolean;
-  onViewTrace: (spanId?: string) => void;
+  onViewTrace: (spanId?: string, step?: IssueEvidenceStep) => void;
   isExpanded: boolean;
   onToggleExpanded: () => void;
 }
@@ -287,7 +287,7 @@ const IssueEvidenceStep = ({
 }: {
   step: IssueEvidenceStep;
   spans: SpanIdentity[];
-  onViewTrace: (spanId?: string) => void;
+  onViewTrace: (spanId?: string, step?: IssueEvidenceStep) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
   const spanId = step.spanId;
@@ -366,7 +366,7 @@ const IssueEvidenceStep = ({
                 height: theme.typography.fontSizeSm,
               },
             }}
-            onClick={() => onViewTrace(spanId)}
+            onClick={() => onViewTrace(spanId, step)}
           >
             <FormattedMessage
               defaultMessage="View span"
@@ -406,7 +406,7 @@ const IssueEvidenceNarrative = ({
   summary?: string;
   steps: IssueEvidenceStep[];
   spans: SpanIdentity[];
-  onViewTrace: (spanId?: string) => void;
+  onViewTrace: (spanId?: string, step?: IssueEvidenceStep) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
 
@@ -617,7 +617,7 @@ export const IssueEvidenceCard = ({
             summary={issueReference?.rationale}
             steps={[legacyStep]}
             spans={spans}
-            onViewTrace={onViewTrace}
+            onViewTrace={(spanId) => onViewTrace(spanId)}
           />
         ) : issueReference?.rationale ? (
           // A reference that named no span explains itself with its rationale alone.
