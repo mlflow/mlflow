@@ -1992,10 +1992,11 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: cloudpickle artifacts, code directories logged with ``code_paths``, models from code, models
 #: on the Python path, Transformers custom code, LlamaIndex settings that name classes to
 #: construct, John Snow Labs models that start a Spark session with their own JARs and license,
-#: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
-#: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
-#: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), and all PyFunc models,
+#: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (models
+#: loaded with Keras 2 or a version-less module such as ``tf_keras`` in any format, H5 models
+#: loaded with Keras earlier than 3.11.3, and models loaded with Keras 3 earlier than 3.11.0,
+#: which can contain ``Lambda`` layer bytecode; ``mlflow.keras.load_model`` with Keras 3 is not
+#: checked), and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)
