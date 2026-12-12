@@ -77,11 +77,14 @@ class PromptsDemoGenerator(BaseDemoGenerator):
 
     def _data_exists(self) -> bool:
         client = MlflowClient()
-        try:
-            return any(client.get_prompt(prompt_def.name) for prompt_def in DEMO_PROMPTS)
-        except Exception:
-            _logger.debug("Failed to check if prompts demo exists", exc_info=True)
-            return False
+        # Check each name on its own so a failed lookup does not hide a later existing prompt.
+        for prompt_def in DEMO_PROMPTS:
+            try:
+                if client.get_prompt(prompt_def.name):
+                    return True
+            except Exception:
+                _logger.debug("Failed to check prompt %s", prompt_def.name, exc_info=True)
+        return False
 
     def delete_demo(self) -> None:
         all_aliases = set()

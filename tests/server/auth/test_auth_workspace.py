@@ -1325,14 +1325,28 @@ def test_demo_generate_allowed_when_workspaces_disabled(workspace_permission_set
 
 
 @pytest.mark.parametrize(
-    "resource_type", [auth_module.RESOURCE_TYPE_EXPERIMENT, auth_module.RESOURCE_TYPE_PROMPT]
+    ("resource_type", "pattern"),
+    [
+        ("experiment", "*"),
+        ("prompt", "*"),
+        ("prompt", "mlflow-demo.prompts.customer-support"),
+        ("prompt_version", "*"),
+        ("run", "*"),
+        ("trace", "*"),
+        ("assessment", "*"),
+        ("scorer", "*"),
+        ("scorer_version", "*"),
+        ("review_queue", "*"),
+    ],
 )
-def test_demo_generate_honors_create_veto(workspace_permission_setup, monkeypatch, resource_type):
-    monkeypatch.setattr(
-        auth_module,
-        "_workspace_create_not_denied",
-        lambda created_type: created_type != resource_type,
-    )
+def test_demo_generate_honors_create_deny(workspace_permission_setup, resource_type, pattern):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo()
+
+    _grant(store, username, "team-a", [(resource_type, pattern, DENY.name)])
 
     with workspace_context.WorkspaceContext("team-a"):
         assert not auth_module.validate_can_generate_demo()

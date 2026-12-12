@@ -2957,13 +2957,36 @@ def validate_can_create_experiment() -> bool:
     return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
 
 
+# Resource types the demo generators create in the request workspace besides the experiment
+# and the named prompts.
+_DEMO_GENERATED_SUB_RESOURCE_TYPES = (
+    RESOURCE_TYPE_PROMPT_VERSION,
+    RESOURCE_TYPE_RUN,
+    RESOURCE_TYPE_TRACE,
+    RESOURCE_TYPE_ASSESSMENT,
+    RESOURCE_TYPE_SCORER,
+    RESOURCE_TYPE_SCORER_VERSION,
+    RESOURCE_TYPE_REVIEW_QUEUE,
+)
+
+
 def validate_can_generate_demo() -> bool:
-    # Demo generation creates an experiment and prompts in the request workspace with server
-    # privileges, so it takes the same create checks as creating either one directly.
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    # Demo generation creates an experiment, prompts and their data in the request workspace
+    # with server privileges, so it takes the same create checks as creating each one directly.
     return (
         _user_can_create_in_workspace()
         and _workspace_create_not_denied(RESOURCE_TYPE_EXPERIMENT)
-        and _workspace_create_not_denied(RESOURCE_TYPE_PROMPT)
+        and all(
+            _workspace_create_not_denied(RESOURCE_TYPE_PROMPT, prompt_def.name)
+            for prompt_def in DEMO_PROMPTS
+        )
+        and all(
+            _workspace_create_not_denied(resource_type)
+            for resource_type in _DEMO_GENERATED_SUB_RESOURCE_TYPES
+        )
     )
 
 

@@ -3,7 +3,9 @@ import pytest
 from mlflow.demo.base import DEMO_PROMPT_PREFIX, DemoFeature, DemoResult
 from mlflow.demo.data import DEMO_PROMPTS
 from mlflow.demo.generators.prompts import PromptsDemoGenerator
+from mlflow.exceptions import MlflowException
 from mlflow.genai.prompts import load_prompt, register_prompt, search_prompts
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
 from mlflow.tracking.client import MlflowClient
 
 
@@ -79,6 +81,21 @@ def test_data_exists_true_after_generate():
     assert generator._data_exists() is False
 
     generator.generate()
+
+    assert generator._data_exists() is True
+
+
+def test_data_exists_checks_later_prompts_after_lookup_failure(monkeypatch):
+    generator = PromptsDemoGenerator()
+    generator.generate()
+    original_get_prompt = MlflowClient.get_prompt
+
+    def get_prompt(self, name, *args, **kwargs):
+        if name == DEMO_PROMPTS[0].name:
+            raise MlflowException("Permission denied", error_code=PERMISSION_DENIED)
+        return original_get_prompt(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(MlflowClient, "get_prompt", get_prompt)
 
     assert generator._data_exists() is True
 
