@@ -4,6 +4,7 @@
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const STALE_DAYS = 30;
 const MAX_CLOSES = 50;
+const INTERNAL_REPO_MENTION = /(?<![\w-])mlflow\/internal(?:\.git)?(?![\w-]|\.[\w-])/i;
 const closeMessage = (days) =>
   `Closing due to inactivity (no activity for ${days} days). Feel free to reopen if still relevant.`;
 
@@ -20,6 +21,8 @@ const QUERY = `
         nodes {
           number
           url
+          title
+          body
           createdAt
           timelineItems(
             last: 10
@@ -97,6 +100,10 @@ module.exports = async ({ context, github }) => {
         if (closeCount >= MAX_CLOSES) {
           console.log(`Reached close limit (${MAX_CLOSES}). Stopping.`);
           return;
+        }
+
+        if (INTERNAL_REPO_MENTION.test(pr.title) || INTERNAL_REPO_MENTION.test(pr.body)) {
+          continue;
         }
 
         const lastActivity = getLastHumanActivity(pr);
