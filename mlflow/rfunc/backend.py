@@ -58,7 +58,7 @@ class RFuncBackend(FlavorBackend):
         if pip_requirements_override is not None:
             raise MlflowException("pip_requirements_override is not supported in the R backend.")
         # A crate model is an R function that the MLflow R package deserializes and calls.
-        _check_model_code_loading_allowed("an R crate model")
+        _check_model_code_loading_allowed("an R crate model", extra_envs=extra_envs)
         model_path = _download_artifact_from_uri(model_uri)
         str_cmd = (
             "mlflow:::mlflow_rfunc_predict(model_path = {0}, input_path = {1}, "
