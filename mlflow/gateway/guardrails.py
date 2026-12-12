@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import dataclasses
 import json
 import logging
 import urllib.parse
@@ -25,6 +26,7 @@ from mlflow.gateway.providers.utils import send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
+from mlflow.utils.validation import _validate_scorer_destination_options
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers import Scorer
@@ -84,13 +86,20 @@ class UnsupportedGuardrailScorerError(MlflowException):
     guardrail, so an endpoint never serves traffic without a guardrail it is configured to run.
     """
 
-    def __init__(self, guardrail_name: str) -> None:
-        super().__init__(
-            f"Guardrail '{guardrail_name}' uses a custom scorer defined with the @scorer "
-            "decorator, which gateway guardrails do not support. Replace it with a built-in "
-            "scorer or a judge created with make_judge, or remove it from this endpoint.",
-            error_code=INVALID_STATE,
-        )
+    def __init__(self, guardrail_name: str, reason: str | None = None) -> None:
+        if reason is None:
+            message = (
+                f"Guardrail '{guardrail_name}' uses a custom scorer defined with the @scorer "
+                "decorator, which gateway guardrails do not support. Replace it with a built-in "
+                "scorer or a judge created with make_judge, or remove it from this endpoint."
+            )
+        else:
+            message = (
+                f"Guardrail '{guardrail_name}' cannot run its scorer: {reason} Register a new "
+                "version of the scorer without these options, or remove the guardrail from this "
+                "endpoint."
+            )
+        super().__init__(message, error_code=INVALID_STATE)
 
 
 class Guardrail(abc.ABC):
@@ -520,11 +529,24 @@ class JudgeGuardrail(Guardrail):
         # A guardrail runs its scorer in the server process. Custom scorers defined with the
         # @scorer decorator would execute their stored source here, so they are not supported as
         # guardrails (this also covers one registered before guardrail creation rejected them).
-        if _serialized_scorer_is_custom_code(entity.scorer.serialized_scorer):
+        serialized_scorer = entity.scorer.serialized_scorer
+        if _serialized_scorer_is_custom_code(serialized_scorer):
             raise UnsupportedGuardrailScorerError(entity.name)
 
+        # Guardrails created before the server checked scorer destinations can still carry a URL
+        # model or destination options, so the stored form is checked before it is rebuilt.
+        serialized_data = (
+            dataclasses.asdict(serialized_scorer)
+            if dataclasses.is_dataclass(serialized_scorer)
+            else serialized_scorer
+        )
+        try:
+            _validate_scorer_destination_options(serialized_data, show_value=False)
+        except MlflowException as e:
+            raise UnsupportedGuardrailScorerError(entity.name, e.message) from None
+
         return cls(
-            scorer=Scorer.model_validate(entity.scorer.serialized_scorer),
+            scorer=Scorer.model_validate(serialized_scorer),
             stage=entity.stage,
             action=entity.action,
             name=entity.name,

@@ -41,6 +41,15 @@ upstream_ssrf_protection: ContextVar[bool] = ContextVar(
 )
 
 
+# Request-scoped like ``upstream_ssrf_protection``: set by mlflow.server.gateway_api for endpoints
+# built from the tracking store. Their model names come through the API, and rows stored before
+# model names were checked on write can still hold a URL. A standalone gateway's config file is
+# operator-owned, so it never sets this.
+stored_model_name_check: ContextVar[bool] = ContextVar(
+    "gateway_stored_model_name_check", default=False
+)
+
+
 def upstream_protection_enabled() -> bool:
     """Whether upstream connections made for the current request must target public IPs."""
     return upstream_ssrf_protection.get() and not MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS.get()

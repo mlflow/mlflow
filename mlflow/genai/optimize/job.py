@@ -29,8 +29,10 @@ from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
 from mlflow.utils.validation import (
-    _validate_judge_inference_params,
-    _validate_third_party_scorer_data,
+    _PROMPT_MODEL_CONFIG_REMEDY,
+    _validate_model_identifier,
+    _validate_prompt_optimizer_config,
+    _validate_scorer_destination_options,
 )
 
 _logger = logging.getLogger(__name__)
@@ -146,6 +148,9 @@ def _create_optimizer(
     """
     config = optimizer_config or {}
     optimizer_type_lower = optimizer_type.lower() if optimizer_type else ""
+    # The submit handler checks this too, but jobs queued before it did run with their stored
+    # config.
+    _validate_prompt_optimizer_config(config)
 
     if optimizer_type_lower == OptimizerType.GEPA:
         reflection_model = config.get("reflection_model")
@@ -226,8 +231,7 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
         # Scorers registered before the server checked scorer payloads can carry options the
         # server now rejects, so the same checks run on the stored form here.
         serialized = scorer.model_dump()
-        _validate_third_party_scorer_data(serialized)
-        _validate_judge_inference_params(serialized)
+        _validate_scorer_destination_options(serialized)
         scorers.append(scorer)
 
     return scorers
@@ -270,6 +274,11 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
         ) from e
 
     litellm_model = f"{provider}/{model_name}"
+    _validate_model_identifier(
+        litellm_model,
+        f"The model configuration of prompt {prompt_uri}",
+        _PROMPT_MODEL_CONFIG_REMEDY,
+    )
 
     def predict_fn(**kwargs: Any) -> Any:
         _validate_no_format_options(kwargs)
@@ -323,14 +332,15 @@ def optimize_prompts_job(
     """
     set_experiment(experiment_id=experiment_id)
 
-    dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
-    predict_fn = _build_predict_fn(prompt_uri)
-    optimizer = _create_optimizer(optimizer_type, optimizer_config)
-    loaded_scorers = _load_scorers(scorer_names, experiment_id)
-    source_prompt = load_prompt(prompt_uri)
-
-    # Resume the given run ID. Params have already been logged by the handler
+    # Resume the given run ID. Params have already been logged by the handler. Setup runs
+    # inside the run so that a failure, such as a rejected stored scorer, marks it FAILED.
     with start_run(run_id=run_id):
+        dataset = get_dataset(dataset_id=dataset_id) if dataset_id else None
+        predict_fn = _build_predict_fn(prompt_uri)
+        optimizer = _create_optimizer(optimizer_type, optimizer_config)
+        loaded_scorers = _load_scorers(scorer_names, experiment_id)
+        source_prompt = load_prompt(prompt_uri)
+
         # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
         # every record for MLflow-backed datasets. Doing it inside the run marks the run as
         # failed if loading or validation raises.

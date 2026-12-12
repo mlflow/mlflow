@@ -3415,6 +3415,26 @@ def test_create_gateway_guardrail_rejects_custom_code_scorer(store: SqlAlchemySt
         )
 
 
+def test_create_gateway_guardrail_rejects_url_model_scorer(store: SqlAlchemyStore):
+    # Scorer versions registered before the server checked model names can carry a URL model.
+    experiment_id = store.create_experiment(f"guardrail-url-{uuid.uuid4().hex[:8]}")
+    serialized_scorer = json.dumps({
+        "name": "judge",
+        "instructions_judge_pydantic_data": {"model": "oobabooga:/https://host/path"},
+    })
+    scorer = store.register_scorer(experiment_id, "url-model-scorer", serialized_scorer)
+
+    with pytest.raises(MlflowException, match="must be a model name, not a URL") as e:
+        store.create_gateway_guardrail(
+            name="url-guardrail",
+            scorer_id=scorer.scorer_id,
+            scorer_version=scorer.scorer_version,
+            stage=GuardrailStage.BEFORE,
+            action=GuardrailAction.VALIDATION,
+        )
+    assert "https://host/path" not in e.value.message
+
+
 def test_get_gateway_guardrail(store: SqlAlchemyStore):
     scorer = _create_scorer(store)
 
