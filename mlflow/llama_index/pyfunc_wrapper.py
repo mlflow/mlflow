@@ -43,6 +43,18 @@ def _run_event_loop(loop: asyncio.AbstractEventLoop) -> None:
         loop.close()
 
 
+# LlamaIndex content block types whose ``path`` or ``url`` field is resolved by reading the file
+# or fetching the URL.
+_RESOURCE_CONTENT_BLOCK_TYPES = {"image", "audio", "video", "document"}
+
+
+def _get_url_scheme(url: str) -> str | None:
+    try:
+        return urlparse(url).scheme
+    except ValueError:
+        return None
+
+
 def _validate_no_content_block_resource_reference(data: Any) -> None:
     """
     Refuse LlamaIndex content blocks in prediction input that point at a local file or a remote
@@ -52,15 +64,16 @@ def _validate_no_content_block_resource_reference(data: Any) -> None:
     """
     if isinstance(data, dict):
         # LlamaIndex selects the content block class by the ``block_type`` discriminator, so a
-        # dict without it is never turned into a block.
-        if "block_type" in data:
+        # dict without a resource-bearing block type is never turned into such a block.
+        block_type = data.get("block_type")
+        if isinstance(block_type, str) and block_type in _RESOURCE_CONTENT_BLOCK_TYPES:
             if data.get("path") is not None:
                 raise MlflowException.invalid_parameter_value(
                     "Content blocks in the input must not set 'path'. Pass the content inline "
                     "instead, e.g. as base64-encoded data or a 'data:' URL."
                 )
             url = data.get("url")
-            if url is not None and urlparse(str(url)).scheme != "data":
+            if url is not None and _get_url_scheme(str(url)) != "data":
                 raise MlflowException.invalid_parameter_value(
                     "Content blocks in the input must not set 'url' other than a 'data:' URL. "
                     "Pass the content inline instead, e.g. as base64-encoded data."

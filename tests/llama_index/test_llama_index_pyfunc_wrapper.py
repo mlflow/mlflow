@@ -157,6 +157,13 @@ _DATA_URL = "data:text/plain;base64,aGVsbG8="
         (
             {
                 "role": "user",
+                "blocks": [{"block_type": "image", "url": "https://[not-an-ip]/notes.txt"}],
+            },
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
                 "blocks": [
                     {
                         "block_type": "citable",
@@ -518,6 +525,7 @@ def test_wrap_workflow_rejects_resource_reference(data, match):
             {
                 "url": "https://example.com",
                 "path": "notes.txt",
+                "snippet": {"block_type": "code", "path": "src/main.py"},
                 "chat_history": [
                     {"role": "user", "blocks": [{"block_type": "text", "text": "hi"}]}
                 ],
