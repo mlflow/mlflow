@@ -6593,6 +6593,10 @@ def set_can_manage_registered_model_permission(resp: Response):
     resource_type = (
         "prompt" if _entity_is_prompt(response_message.registered_model) else "registered_model"
     )
+    # The create succeeded, so no entity held this name in the workspace. Grants left on it,
+    # e.g. by a resource moved to another workspace, would otherwise apply to the new entity.
+    store.delete_grants_for_resource("registered_model", name, workspace_scoped=True)
+    store.delete_grants_for_resource("prompt", name, workspace_scoped=True)
     username = authenticate_request().username
     store.grant_user_permission(username, resource_type, name, MANAGE.name)
 
@@ -9591,15 +9595,15 @@ def _get_mcp_server_validator(
 
 
 def _mcp_server_after_create(username: str, request: StarletteRequest) -> None:
-    user = store.get_user(username)
-    if user.is_admin:
-        return
-
+    is_admin = store.get_user(username).is_admin
     suffix = _mcp_server_suffix(get_routed_asgi_path(request))
     parts = suffix.split("/") if suffix else []
 
     if _is_mcp_server_version_create_path(parts):
-        if not getattr(request.state, "mcp_server_parent_auto_created", False):
+        if not (
+            getattr(request.state, "mcp_server_parent_auto_created", False)
+            or getattr(request.state, "mcp_server_parent_missing", False)
+        ):
             return
         name = f"{parts[0]}/{parts[1]}"
         try:
@@ -9607,6 +9611,11 @@ def _mcp_server_after_create(username: str, request: StarletteRequest) -> None:
         except MlflowException:
             return
         if server.created_by != username:
+            return
+        # Grants are keyed by name, so ones left on it, e.g. by a server moved to another
+        # workspace, would otherwise apply to the server this request created.
+        store.delete_grants_for_resource("mcp_server", name, workspace_scoped=True)
+        if is_admin:
             return
         try:
             store.grant_user_resource_permission(username, "mcp_server", name, MANAGE.name)
@@ -9630,7 +9639,20 @@ def _mcp_server_after_create(username: str, request: StarletteRequest) -> None:
     except (json.JSONDecodeError, AttributeError):
         return
     if name:
-        store.grant_user_permission(username, "mcp_server", name, MANAGE.name)
+        store.delete_grants_for_resource("mcp_server", name, workspace_scoped=True)
+        if not is_admin:
+            store.grant_user_permission(username, "mcp_server", name, MANAGE.name)
+
+
+def _note_mcp_server_parent_missing(path: str, request: StarletteRequest) -> None:
+    # Admins skip the validator that records this for ``_mcp_server_after_create``. Use a
+    # separate marker: ``mcp_server_parent_auto_created`` makes the handler commit the parent
+    # before validating the version, which admins must not do.
+    parts = _mcp_server_suffix(path).split("/")
+    if _is_mcp_server_version_create_path(parts):
+        name = f"{parts[0]}/{parts[1]}"
+        server = _fetch_or_none(_get_tracking_store().get_mcp_server, name)
+        request.state.mcp_server_parent_missing = server is None
 
 
 def _require_mcp_server_delete_spelling(path: str) -> None:
@@ -9654,9 +9676,12 @@ def _mcp_server_after_delete(username: str, request: StarletteRequest) -> None:
 
 
 def _skill_after_create(username: str, request: StarletteRequest) -> None:
-    candidates = getattr(request.state, "skill_created_parents", ())
-    if not candidates or store.get_user(username).is_admin:
+    candidates = getattr(request.state, "skill_created_parents", ()) or getattr(
+        request.state, "skill_missing_parents", ()
+    )
+    if not candidates:
         return
+    is_admin = store.get_user(username).is_admin
     names_by_organization: dict[str, set[str]] = {}
     for organization, name in candidates:
         names_by_organization.setdefault(organization, set()).add(name)
@@ -9667,7 +9692,34 @@ def _skill_after_create(username: str, request: StarletteRequest) -> None:
             include_skill_identities=[(organization, name) for name in sorted(names)],
         )
         owned_names = [parent.name for parent in parents if parent.created_by == username]
-        grant_manage_for_created_skills(username, organization, owned_names)
+        # Grants are keyed by name, so ones left on it, e.g. by a Skill moved to another
+        # workspace, would otherwise apply to the Skill this request created.
+        store.delete_grants_for_resources(
+            RESOURCE_TYPE_SKILL,
+            [_format_skill_registry_resource_key(organization, name) for name in owned_names],
+            workspace_scoped=True,
+        )
+        if not is_admin:
+            grant_manage_for_created_skills(username, organization, owned_names)
+
+
+async def _note_skill_parents_missing(path: str, request: StarletteRequest) -> None:
+    # Admins skip the validator that records which parents a registration creates, so record
+    # them here for ``_skill_after_create`` without passing them on to the store as a guard.
+    route, path_params = _match_skill_route(path, request)
+    if route is None or _SKILL_ROUTE_OPERATIONS.get(route.endpoint) != "register":
+        return
+    targets = await _skill_registration_targets(request, route.endpoint, path_params)
+    if not targets:
+        return
+    targets = sorted(set(targets))
+    parents = _get_tracking_store().search_skills(
+        max_results=len(targets), include_skill_identities=targets
+    )
+    existing = {(parent.organization, parent.name) for parent in parents}
+    request.state.skill_missing_parents = [
+        identity for identity in targets if identity not in existing
+    ]
 
 
 def _skill_after_delete(username: str, request: StarletteRequest) -> None:
@@ -10303,6 +10355,10 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
             try:
                 if after_handler is _mcp_server_after_delete:
                     _require_mcp_server_delete_spelling(path)
+                elif after_handler is _mcp_server_after_create:
+                    _note_mcp_server_parent_missing(path, request)
+                elif after_handler is _skill_after_create:
+                    await _note_skill_parents_missing(path, request)
             except MlflowException as e:
                 return PlainTextResponse(e.message, status_code=e.get_http_status_code())
             finally:
@@ -10310,7 +10366,12 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
 
         response = await call_next(request)
 
-        if after_handler is not None and response.status_code < 400:
+        # A version create commits an auto-created parent before validating the version, so
+        # the parent can exist even when the request fails. Its grants must still be reset.
+        parent_committed = after_handler is _mcp_server_after_create and getattr(
+            request.state, "mcp_server_parent_auto_created", False
+        )
+        if after_handler is not None and (response.status_code < 400 or parent_committed):
             # After-handlers such as ``_mcp_server_after_delete`` use
             # workspace-scoped grant sweeps; re-bind the workspace that was
             # cleared before ``call_next`` (inner middleware uses a copied

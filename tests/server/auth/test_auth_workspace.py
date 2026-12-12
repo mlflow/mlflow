@@ -2862,6 +2862,45 @@ def test_set_can_manage_registered_model_permission_grants_registered_model_for_
     assert ("prompt", "my-model", MANAGE.name) not in grants
 
 
+@pytest.mark.parametrize("is_prompt", [False, True])
+def test_set_can_manage_registered_model_permission_clears_grants_left_on_the_name(
+    workspace_permission_setup, is_prompt
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    previous = store.create_user("bob", "supersecurepassword", is_admin=False)
+    for resource_type in ("registered_model", "prompt"):
+        store.grant_user_permission(previous.username, resource_type, "reused", MANAGE.name)
+        with workspace_context.WorkspaceContext("team-b"):
+            store.grant_user_permission(previous.username, resource_type, "reused", MANAGE.name)
+
+    tags = [{"key": IS_PROMPT_TAG_KEY, "value": "true"}] if is_prompt else []
+    flask_resp = Response(
+        json.dumps({"registered_model": {"name": "reused", "tags": tags}}),
+        mimetype="application/json",
+    )
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/registered-models/create", method="POST", json={"name": "reused"}
+    ):
+        auth_module.set_can_manage_registered_model_permission(flask_resp)
+
+    created_type = "prompt" if is_prompt else "registered_model"
+    creator_id = store.get_user(username).id
+    for resource_type in ("registered_model", "prompt"):
+        assert (
+            store.get_role_permission_for_resource(previous.id, resource_type, "reused", "team-a")
+            is None
+        )
+        assert (
+            store.get_role_permission_for_resource(previous.id, resource_type, "reused", "team-b")
+            == MANAGE
+        )
+    assert (
+        store.get_role_permission_for_resource(creator_id, created_type, "reused", "team-a")
+        == MANAGE
+    )
+
+
 def test_filter_search_registered_models_classifies_refetched_rows(
     workspace_permission_setup, monkeypatch
 ):
@@ -8105,6 +8144,31 @@ def test_validate_can_get_user_permission_unknown_resource_denied(
         assert not auth_module.validate_can_get_user_permission()
 
 
+def test_delete_grants_for_resources_deletes_exact_patterns_in_batches(tmp_path, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setattr("mlflow.server.auth.sqlalchemy_store._IN_CLAUSE_BATCH_SIZE", 2)
+    auth_store = SqlAlchemyStore()
+    auth_store.init_db(f"sqlite:///{tmp_path / 'auth-batch.db'}")
+    users = [auth_store.create_user(f"user{i}", "supersecurepassword") for i in range(3)]
+    names = ["a", "b", "c", "keep"]
+    with workspace_context.WorkspaceContext("team-a"):
+        for user in users:
+            for name in names:
+                auth_store.grant_user_permission(user.username, "skill", name, MANAGE.name)
+        role = auth_store.create_role("reviewers", "team-a")
+        auth_store.add_role_permission(role.id, "skill", "a", MANAGE.name)
+
+        auth_store.delete_grants_for_resources("skill", ["a", "b", "c"], workspace_scoped=True)
+
+    for user in users:
+        for name in names:
+            assert auth_store.get_role_permission_for_resource(
+                user.id, "skill", name, "team-a"
+            ) == (MANAGE if name == "keep" else None)
+    assert [p.resource_pattern for p in auth_store.list_role_permissions(role.id)] == ["a"]
+    auth_store.engine.dispose()
+
+
 def test_mcp_server_delete_grants_workspace_isolated(tmp_path, monkeypatch):
     """Deleting grants for an MCP server in one workspace must not affect
     same-named servers in another workspace.
@@ -11921,6 +11985,109 @@ def test_mcp_server_delete_requires_stored_name_spelling(workspace_permission_se
     validator = auth_module._find_fastapi_validator(f"{prefix}/com.test/Srv", "DELETE")
     with pytest.raises(MlflowException, match="Use the exact name 'com.test/srv'"):
         asyncio.run(validator(username, request))
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+@pytest.mark.parametrize(
+    "create_path",
+    ["/api/3.0/mlflow/mcp-servers", "/api/3.0/mlflow/mcp-servers/com.test/srv/versions"],
+)
+def test_mcp_server_create_clears_grants_left_on_the_name(
+    workspace_permission_setup, monkeypatch, is_admin, create_path
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    if is_admin:
+        username = store.create_user("admin", "supersecurepassword", is_admin=True).username
+    creator = store.get_user(username)
+    previous = store.create_user("bob", "supersecurepassword", is_admin=False)
+    store.grant_user_permission(previous.username, "mcp_server", "com.test/srv", MANAGE.name)
+    monkeypatch.setattr(auth_module, "_authenticate_fastapi_request", lambda _: creator)
+    monkeypatch.setattr(
+        auth_module,
+        "resolve_workspace_for_request_if_enabled",
+        lambda *_: SimpleNamespace(name="team-a"),
+    )
+    servers = {}
+    handler_states = []
+
+    def get_mcp_server(name):
+        if name not in servers:
+            raise MlflowException("not found", RESOURCE_DOES_NOT_EXIST)
+        return servers[name]
+
+    def create_server(request: StarletteRequest):
+        handler_states.append(getattr(request.state, "mcp_server_parent_auto_created", False))
+        servers["com.test/srv"] = SimpleNamespace(
+            name="com.test/srv", workspace="team-a", created_by=username
+        )
+        return PlainTextResponse("created")
+
+    def create_version(name: str, request: StarletteRequest):
+        return create_server(request)
+
+    monkeypatch.setattr(auth_module._get_tracking_store(), "get_mcp_server", get_mcp_server)
+    app = FastAPI()
+    app.post("/api/3.0/mlflow/mcp-servers/{name:path}")(create_version)
+    app.post("/api/3.0/mlflow/mcp-servers")(create_server)
+    auth_module.add_fastapi_permission_middleware(app)
+
+    response = TestClient(app).post(create_path, json={"name": "com.test/srv"})
+
+    assert response.status_code == 200, response.text
+    # Only the validator, which admins skip, may ask the handler to commit the parent first.
+    assert handler_states == [create_path.endswith("/versions") and not is_admin]
+    assert (
+        store.get_role_permission_for_resource(previous.id, "mcp_server", "com.test/srv", "team-a")
+        is None
+    )
+    assert store.get_role_permission_for_resource(
+        creator.id, "mcp_server", "com.test/srv", "team-a"
+    ) == (None if is_admin else MANAGE)
+
+
+def test_failed_mcp_server_version_create_clears_grants_on_the_committed_parent(
+    workspace_permission_setup, monkeypatch
+):
+    store = workspace_permission_setup["store"]
+    creator = store.get_user(workspace_permission_setup["username"])
+    previous = store.create_user("bob", "supersecurepassword", is_admin=False)
+    store.grant_user_permission(previous.username, "mcp_server", "com.test/srv", MANAGE.name)
+    monkeypatch.setattr(auth_module, "_authenticate_fastapi_request", lambda _: creator)
+    monkeypatch.setattr(
+        auth_module,
+        "resolve_workspace_for_request_if_enabled",
+        lambda *_: SimpleNamespace(name="team-a"),
+    )
+    servers = {}
+
+    def get_mcp_server(name):
+        if name not in servers:
+            raise MlflowException("not found", RESOURCE_DOES_NOT_EXIST)
+        return servers[name]
+
+    def create_version(name: str, request: StarletteRequest):
+        # The handler commits the auto-created parent, then rejects the version.
+        assert request.state.mcp_server_parent_auto_created
+        servers[name] = SimpleNamespace(name=name, workspace="team-a", created_by=creator.username)
+        return PlainTextResponse("invalid status", status_code=400)
+
+    monkeypatch.setattr(auth_module._get_tracking_store(), "get_mcp_server", get_mcp_server)
+    app = FastAPI()
+    app.post("/api/3.0/mlflow/mcp-servers/{name:path}/versions")(create_version)
+    auth_module.add_fastapi_permission_middleware(app)
+
+    response = TestClient(app).post("/api/3.0/mlflow/mcp-servers/com.test/srv/versions", json={})
+
+    assert response.status_code == 400
+    assert (
+        store.get_role_permission_for_resource(previous.id, "mcp_server", "com.test/srv", "team-a")
+        is None
+    )
+    assert (
+        store.get_role_permission_for_resource(creator.id, "mcp_server", "com.test/srv", "team-a")
+        == MANAGE
+    )
 
 
 @pytest.mark.parametrize(
