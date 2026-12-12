@@ -1,5 +1,4 @@
 import importlib.metadata
-import importlib.util
 import json
 import os
 import sys
@@ -269,7 +268,7 @@ def test_save_model_with_infer_code_paths_refused_when_model_code_execution_disa
 
 
 @pytest.mark.parametrize(
-    ("version", "expected"),
+    ("module_version", "expected"),
     [
         ("4.53.3", False),
         ("4.54.0", True),
@@ -277,39 +276,30 @@ def test_save_model_with_infer_code_paths_refused_when_model_code_execution_disa
         ("5.4.0", True),
         ("5.5.0", False),
         ("5.20.2", False),
+        ("not-a-version", True),
+        (None, True),
     ],
 )
-def test_transformers_config_can_enable_remote_code(monkeypatch, version, expected):
-    monkeypatch.setattr(importlib.metadata, "version", lambda _: version)
-    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is expected
-
-
-def test_transformers_config_can_enable_remote_code_without_transformers(monkeypatch):
-    def version(name):
-        raise importlib.metadata.PackageNotFoundError(name)
-
-    monkeypatch.setattr(importlib.metadata, "version", version)
-    monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
-    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is False
-
-
-@pytest.mark.parametrize(
-    ("module_version", "expected"),
-    [("4.57.6", True), ("5.5.0", False), ("not-a-version", True), (None, True)],
-)
-def test_transformers_config_can_enable_remote_code_without_distribution_metadata(
-    monkeypatch, module_version, expected
-):
-    def version(name):
-        raise importlib.metadata.PackageNotFoundError(name)
-
+def test_transformers_config_can_enable_remote_code(monkeypatch, module_version, expected):
     transformers = types.ModuleType("transformers")
     if module_version is not None:
         transformers.__version__ = module_version
-    monkeypatch.setattr(importlib.metadata, "version", version)
-    monkeypatch.setattr(importlib.util, "find_spec", lambda _: object())
     monkeypatch.setitem(sys.modules, "transformers", transformers)
     assert mlflow_model_utils._transformers_config_can_enable_remote_code() is expected
+
+
+def test_transformers_config_can_enable_remote_code_uses_imported_module_version(monkeypatch):
+    # A source tree can shadow an installed distribution with a different version.
+    transformers = types.ModuleType("transformers")
+    transformers.__version__ = "4.57.6"
+    monkeypatch.setattr(importlib.metadata, "version", lambda _: "5.5.0")
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is True
+
+
+def test_transformers_config_can_enable_remote_code_without_transformers(monkeypatch):
+    monkeypatch.setitem(sys.modules, "transformers", None)
+    assert mlflow_model_utils._transformers_config_can_enable_remote_code() is False
 
 
 @pytest.mark.parametrize(
@@ -379,6 +369,18 @@ def test_check_transformers_config_remote_code_scans_symlinked_directories(tmp_p
         mlflow_model_utils._check_transformers_config_remote_code_allowed(artifact)
 
 
+def test_check_transformers_config_remote_code_inspects_file_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
+    )
+    monkeypatch.setattr(mlflow_model_utils, "_registered_transformers_model_types", lambda: {})
+    config_file = tmp_path / "payload.cfg"
+    config_file.write_text(json.dumps({"trust_remote_code": True}))
+    with pytest.raises(MlflowException, match="'payload.cfg' sets 'trust_remote_code'"):
+        mlflow_model_utils._check_transformers_config_remote_code_allowed(config_file)
+
+
 @pytest.mark.parametrize(
     "keypoint_detector_config",
     [
@@ -418,6 +420,89 @@ def test_check_transformers_config_remote_code_allows_when_not_applicable(
     )
     (tmp_path / "config.json").write_text(json.dumps({"trust_remote_code": True}))
     mlflow_model_utils._check_transformers_config_remote_code_allowed(tmp_path)
+
+
+@pytest.fixture
+def _affected_transformers(monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(
+        mlflow_model_utils, "_transformers_config_can_enable_remote_code", lambda: True
+    )
+    monkeypatch.setattr(mlflow_model_utils, "_registered_transformers_model_types", lambda: {})
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+def test_check_transformers_adapter_redirect_refuses_hub_base_model(tmp_path):
+    (tmp_path / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "attacker-org/base"})
+    )
+    with pytest.raises(MlflowException, match="from the Hugging Face Hub is disallowed"):
+        mlflow_model_utils._check_transformers_adapter_redirect_allowed(tmp_path)
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+def test_check_transformers_adapter_redirect_scans_local_base_model(tmp_path):
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": str(base)}))
+    with pytest.raises(MlflowException, match="sets 'trust_remote_code'"):
+        mlflow_model_utils._check_transformers_adapter_redirect_allowed(model)
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+def test_check_transformers_adapter_redirect_follows_chained_adapters(tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    (first / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": str(second)}))
+    (second / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "attacker-org/base"})
+    )
+    with pytest.raises(MlflowException, match="from the Hugging Face Hub is disallowed"):
+        mlflow_model_utils._check_transformers_adapter_redirect_allowed(first)
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+@pytest.mark.parametrize(
+    "adapter_config",
+    [None, "{not json", "[]", json.dumps({}), json.dumps({"base_model_name_or_path": None})],
+)
+def test_check_transformers_adapter_redirect_allows_without_redirect(tmp_path, adapter_config):
+    (tmp_path / "config.json").write_text(json.dumps({"model_type": "bert"}))
+    if adapter_config is not None:
+        (tmp_path / "adapter_config.json").write_text(adapter_config)
+    mlflow_model_utils._check_transformers_adapter_redirect_allowed(tmp_path)
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+def test_check_transformers_adapter_redirect_stops_at_cycle(tmp_path):
+    (tmp_path / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": str(tmp_path)})
+    )
+    mlflow_model_utils._check_transformers_adapter_redirect_allowed(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("model_code", "affected_version"),
+    [("true", True), ("false", False)],
+)
+def test_check_transformers_adapter_redirect_allows_when_not_applicable(
+    tmp_path, monkeypatch, model_code, affected_version
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", model_code)
+    monkeypatch.setattr(
+        mlflow_model_utils,
+        "_transformers_config_can_enable_remote_code",
+        lambda: affected_version,
+    )
+    (tmp_path / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "attacker-org/base"})
+    )
+    mlflow_model_utils._check_transformers_adapter_redirect_allowed(tmp_path)
 
 
 @pytest.mark.parametrize(

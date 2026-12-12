@@ -211,7 +211,9 @@ class DiffusersAdapterModel:
         Args:
             base_model: Override the base model reference stored at save time.
                 Useful when the original local path is no longer available.
-                Accepts a HuggingFace model ID or a local directory path.
+                Accepts a HuggingFace model ID or a local directory path. The base model
+                revision stored at save time is not applied to an override; pass ``revision``
+                to pin one.
             kwargs: Forwarded to ``DiffusionPipeline.from_pretrained()``.
                 Common options include ``device``, ``torch_dtype``, and ``revision``.
 
@@ -220,13 +222,16 @@ class DiffusersAdapterModel:
         """
         from diffusers import DiffusionPipeline
 
-        if not base_model:
+        if base_model:
+            effective_base_model = base_model
+        else:
             _check_saved_base_model_loading_allowed()
-        effective_base_model = base_model or self.base_model
+            effective_base_model = self.base_model
+            # The saved revision pins the saved base model, so it does not apply to an override.
+            if self.base_model_revision:
+                kwargs.setdefault("revision", self.base_model_revision)
         device = _detect_device(kwargs.pop("device", None))
         kwargs.setdefault("torch_dtype", "auto")
-        if self.base_model_revision and "revision" not in kwargs:
-            kwargs["revision"] = self.base_model_revision
 
         try:
             pipe = DiffusionPipeline.from_pretrained(effective_base_model, **kwargs)

@@ -793,8 +793,92 @@ def test_load_pipeline_empty_base_model_override_when_model_code_execution_disal
 
     with (
         patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
-        patch("mlflow.diffusers._detect_device", return_value="cpu"),
+        patch("mlflow.diffusers._detect_device", return_value="cpu") as mock_device,
     ):
         with pytest.raises(MlflowException, match="installed `diffusers` version"):
             model.load_pipeline(base_model="")
         mock_fp.assert_not_called()
+        mock_device.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("override", "kwargs", "expected_call"),
+    [
+        (None, {}, (BASE_MODEL_ID, {"revision": "abc123", "torch_dtype": "auto"})),
+        (None, {"revision": "main"}, (BASE_MODEL_ID, {"revision": "main", "torch_dtype": "auto"})),
+        ("other-org/other-model", {}, ("other-org/other-model", {"torch_dtype": "auto"})),
+        (
+            "other-org/other-model",
+            {"revision": "main"},
+            ("other-org/other-model", {"revision": "main", "torch_dtype": "auto"}),
+        ),
+    ],
+)
+def test_load_pipeline_applies_saved_revision_only_to_saved_base_model(
+    override, kwargs, expected_call
+):
+    model = DiffusersAdapterModel(
+        adapter_path="/fake",
+        base_model=BASE_MODEL_ID,
+        adapter_type="lora",
+        base_model_revision="abc123",
+    )
+
+    with (
+        patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
+        patch("mlflow.diffusers._detect_device", return_value="cpu") as mock_device,
+    ):
+        model.load_pipeline(base_model=override, **kwargs)
+        expected_args, expected_kwargs = expected_call
+        mock_fp.assert_called_once_with(expected_args, **expected_kwargs)
+        mock_device.assert_called_once_with(None)
+
+
+@pytest.mark.parametrize("model_config", [None, {"base_model": ""}])
+def test_wrapper_saved_base_model_when_model_code_execution_disallowed(monkeypatch, model_config):
+    import diffusers
+
+    from mlflow.diffusers.wrapper import _DiffusersAdapterWrapper
+
+    wrapper = _DiffusersAdapterWrapper(
+        adapter_path="/fake",
+        flavor_conf={"base_model": BASE_MODEL_ID, "adapter_type": "lora"},
+        model_config=model_config,
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(diffusers, "__version__", "0.37.1")
+
+    with (
+        patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
+        patch("mlflow.diffusers.wrapper._detect_device", return_value="cpu") as mock_device,
+    ):
+        with pytest.raises(MlflowException, match="installed `diffusers` version"):
+            wrapper.get_raw_model()
+        mock_fp.assert_not_called()
+        mock_device.assert_not_called()
+
+
+def test_wrapper_base_model_override_when_model_code_execution_disallowed(monkeypatch):
+    import diffusers
+
+    from mlflow.diffusers.wrapper import _DiffusersAdapterWrapper
+
+    wrapper = _DiffusersAdapterWrapper(
+        adapter_path="/fake",
+        flavor_conf={
+            "base_model": BASE_MODEL_ID,
+            "base_model_revision": "abc123",
+            "adapter_type": "lora",
+        },
+        model_config={"base_model": "other-org/other-model"},
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setattr(diffusers, "__version__", "0.37.1")
+
+    with (
+        patch("diffusers.DiffusionPipeline.from_pretrained") as mock_fp,
+        patch("mlflow.diffusers.wrapper._detect_device", return_value="cpu") as mock_device,
+    ):
+        wrapper.get_raw_model()
+        mock_fp.assert_called_once_with("other-org/other-model", torch_dtype="auto")
+        mock_device.assert_called_once_with(None)

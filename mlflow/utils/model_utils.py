@@ -1,5 +1,4 @@
 import contextlib
-import importlib.util
 import json
 import logging
 import os
@@ -29,7 +28,7 @@ from mlflow.store.artifact.artifact_repository_registry import get_artifact_repo
 from mlflow.store.artifact.models_artifact_repo import ModelsArtifactRepository
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
-from mlflow.utils import get_installed_version, get_parent_module
+from mlflow.utils import get_parent_module
 from mlflow.utils.databricks_utils import (
     is_in_databricks_model_serving_environment,
     is_in_databricks_runtime,
@@ -437,18 +436,18 @@ def _transformers_config_can_enable_remote_code() -> bool:
     # model's own configuration and uses it to load a nested configuration, with its code, from
     # the repository that configuration names. The `trust_remote_code` argument passed to
     # `from_pretrained` does not override it, so a model with a built-in class can still run code.
-    version = get_installed_version("transformers")
-    if version is None:
-        # transformers can be importable without distribution metadata, such as from a source
-        # tree. Use the module's version then, and assume an affected version if it is unknown.
-        if importlib.util.find_spec("transformers") is None:
-            return False
+    try:
         import transformers
+    except ImportError:
+        return False
 
-        try:
-            version = Version(transformers.__version__)
-        except (AttributeError, TypeError, InvalidVersion):
-            return True
+    # Use the version of the imported module, which loads the model. It can differ from the
+    # installed distribution's metadata, such as when a source tree shadows it. Assume an affected
+    # version if it is unknown.
+    try:
+        version = Version(transformers.__version__)
+    except (AttributeError, TypeError, InvalidVersion):
+        return True
     return Version("4.54.0") <= version < Version("5.5.0")
 
 
@@ -480,6 +479,11 @@ def _remote_code_reason(content: Any, registered_model_types: Container[str]) ->
 
 
 def _iter_json_files(root: str | os.PathLike[str]) -> Iterator[Path]:
+    # transformers reads a configuration file passed in place of a model directory whatever its
+    # suffix, so inspect a file root itself.
+    if os.path.isfile(root):
+        yield Path(root)
+        return
     # transformers follows symlinked directories, which `Path.rglob` does not descend into, so
     # walk them as well and skip directories already visited to avoid symlink cycles.
     visited = set()
@@ -518,6 +522,35 @@ def _check_transformers_config_remote_code_allowed(*model_paths: str | os.PathLi
                     f"variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. "
                     "Otherwise, upgrade to `transformers` >= 5.5.0."
                 )
+
+
+def _check_transformers_adapter_redirect_allowed(model_path: str | os.PathLike[str]) -> None:
+    """
+    Applies the remote code checks to the base model that a PEFT adapter configuration in the
+    model directory makes transformers load instead, on the transformers versions that honor
+    remote code settings from a model's configuration.
+    """
+    if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
+        return
+    visited = set()
+    while (adapter_config_path := Path(model_path, "adapter_config.json")).is_file():
+        real_model_path = os.path.realpath(model_path)
+        if real_model_path in visited:
+            return
+        visited.add(real_model_path)
+        try:
+            base_model = json.loads(adapter_config_path.read_text(encoding="utf-8")).get(
+                "base_model_name_or_path"
+            )
+        except (OSError, ValueError, AttributeError):
+            # transformers cannot read the base model from this file either.
+            return
+        if not base_model or not isinstance(base_model, str):
+            return
+        if not os.path.isdir(base_model):
+            _check_transformers_hub_config_allowed()
+        _check_transformers_config_remote_code_allowed(base_model)
+        model_path = base_model
 
 
 def _check_transformers_hub_config_allowed() -> None:

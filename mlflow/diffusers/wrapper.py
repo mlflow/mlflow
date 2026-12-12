@@ -6,7 +6,7 @@ from typing import Any
 
 import pandas as pd
 
-from mlflow.diffusers import _detect_device
+from mlflow.diffusers import _check_saved_base_model_loading_allowed, _detect_device
 from mlflow.exceptions import MlflowException
 
 _logger = logging.getLogger(__name__)
@@ -28,14 +28,15 @@ class _DiffusersAdapterWrapper:
     def _load_pipeline(self):
         from diffusers import DiffusionPipeline
 
-        base_model = self._model_config.get("base_model") or self._flavor_conf["base_model"]
-        base_model_revision = self._flavor_conf.get("base_model_revision")
+        load_kwargs = {"torch_dtype": self._model_config.get("torch_dtype", "auto")}
+        base_model = self._model_config.get("base_model")
+        if not base_model:
+            _check_saved_base_model_loading_allowed()
+            base_model = self._flavor_conf["base_model"]
+            # The saved revision pins the saved base model, so it does not apply to an override.
+            if base_model_revision := self._flavor_conf.get("base_model_revision"):
+                load_kwargs["revision"] = base_model_revision
         device = _detect_device(self._model_config.get("device"))
-        torch_dtype = self._model_config.get("torch_dtype", "auto")
-
-        load_kwargs = {"torch_dtype": torch_dtype}
-        if base_model_revision:
-            load_kwargs["revision"] = base_model_revision
 
         weight_name = self._flavor_conf.get("weight_name")
         lora_kwargs = {}
