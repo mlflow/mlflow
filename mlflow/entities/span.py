@@ -75,10 +75,13 @@ def _sdk_kind_to_otel_proto_kind(kind: OTelSpanKind) -> int:
 
 
 def _dump_otlp_attribute_value(value: Any) -> str:
-    # Equivalent to `strip_otlp_double_encoding({k: dump_span_attribute_value(value)})[k]`, but
-    # inspects an incoming string directly instead of encoding it and decoding it back. Only
-    # strings holding a JSON str/dict/list are kept verbatim; primitives such as "1" or "true"
-    # are still encoded so they stay strings.
+    # MLflow clients JSON-encode attribute values before export, so a string received over OTLP
+    # that holds a JSON str/dict/list is already in its stored form: keep it verbatim rather than
+    # encoding it a second time. Everything else is encoded, including strings holding a JSON
+    # primitive such as "1" or "true", so that they stay strings.
+    # A raw string from a third-party OTel client that happens to be JSON (e.g. '{"a": 1}') is
+    # kept verbatim too, so it is stored as a structured value. This is intended: the chat UI
+    # relies on it.
     if isinstance(value, str):
         try:
             if isinstance(json.loads(value), (str, dict, list)):
@@ -581,7 +584,9 @@ class Span:
 
         Set ``keep_json_string_attributes=True`` for spans received over OTLP: a string attribute
         that already holds a JSON string, object, or array is kept as-is instead of being
-        JSON-encoded again, which is what ``strip_otlp_double_encoding`` would otherwise undo.
+        JSON-encoded again, because MLflow clients JSON-encode attribute values before export.
+        Any other value is JSON-encoded, including a string holding a JSON primitive such as
+        ``"1"`` or ``"true"``, so that it stays a string.
         """
         # Validate required fields - empty bytes indicate missing trace_id or span_id
         if not otel_proto_span.trace_id:
