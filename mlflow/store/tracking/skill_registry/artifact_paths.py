@@ -161,7 +161,7 @@ def registry_upload_root(
         uri = urlsplit(source)
         if uri.netloc:
             return None
-        path = _decode(uri.path).strip("/")
+        path = _decode(re.sub(r"//+", "/", uri.path)).strip("/")
         parts = path.split("/") if path else []
         if prefix:
             parts.extend(_decode(prefix).split("/"))
