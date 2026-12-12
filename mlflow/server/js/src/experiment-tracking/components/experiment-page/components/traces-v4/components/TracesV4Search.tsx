@@ -7,8 +7,10 @@ import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explor
 import {
   FilterOp,
   isClauseComplete,
+  useTracesTableSearchDraftValue,
   type FilterClause,
   type FilterFieldDef,
+  type TracesTableSearchDraft,
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
 import { useMlflowTraceFilterFields } from '../utils/filterModel';
@@ -442,3 +444,10 @@ export const TracesV4Search = ({
     />
   );
 };
+
+export const TracesV4DraftSearch = ({
+  draft,
+  ...props
+}: Omit<TracesV4SearchProps, 'value'> & { draft: TracesTableSearchDraft }) => (
+  <TracesV4Search {...props} value={useTracesTableSearchDraftValue(draft)} />
+);

@@ -784,7 +784,7 @@ const TracesV4PageContentBody = ({
     sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
     onReorderColumn: columnOrder.reorderColumn,
     // Toolbar slots (built by useTracesV4ToolbarSlots) + banner slot
-    searchValue: searchInput.input,
+    searchDraft: searchInput.draft,
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
     onSearchSubmit: searchInput.submit,
