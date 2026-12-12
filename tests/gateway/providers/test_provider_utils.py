@@ -313,3 +313,57 @@ async def test_send_proxy_request_preserves_upstream_error_message():
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "model is not enabled in this region"
     mock_post.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../v1/chat/completions",
+        "v1/../../other/v1/chat/completions",
+        "%2e%2e/v1/chat/completions",
+        "v1/.%2E/x",
+        "./v1/chat/completions",
+        "v1/chat/..?alt=sse",
+        "..#x",
+        ".\t./x",
+        "..\r\n/x",
+        ".\n.#x",
+        "v1/..%2F..%2Fother",
+        "v1/%2e%2e%2fother",
+    ],
+)
+@pytest.mark.asyncio
+async def test_send_proxy_request_rejects_dot_segments(path):
+    with (
+        mock.patch("mlflow.gateway.providers.utils._aiohttp_post") as mock_post,
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await send_proxy_request({}, "https://api.example.com/tenant/v1", path, {}).__anext__()
+
+    assert exc_info.value.status_code == 400
+    mock_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "v1/chat/completions",
+        "v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+        "v1/files?after=../x",
+        "v1/..foo/.bar",
+    ],
+)
+@pytest.mark.asyncio
+async def test_send_proxy_request_allows_paths_without_dot_segments(path):
+    response = _FailingResponse(json_body={"message": "upstream reached"})
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            side_effect=lambda *args, **kwargs: _upstream(response),
+        ) as mock_post,
+        pytest.raises(HTTPException, match="upstream reached"),
+    ):
+        await send_proxy_request({}, "https://api.example.com", path, {}).__anext__()
+
+    mock_post.assert_called_once()
+    assert mock_post.call_args.args[2] == path

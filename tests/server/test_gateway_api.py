@@ -78,6 +78,7 @@ from mlflow.server.gateway_api import (
     openai_passthrough_embeddings,
     openai_passthrough_responses,
     openai_passthrough_responses_compact,
+    raw_proxy,
 )
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, GatewayModelConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
@@ -883,6 +884,38 @@ def test_upstream_ssrf_protection_not_enabled_for_provider_default_on_typed_rout
     assert upstream_ssrf_protection.get() is True
     with pytest.raises(Exception, match="not a public IP address"):
         assert_public_upstream_url("http://127.0.0.1:11434/v1")
+
+
+@pytest.mark.parametrize("path", ["../other/v1/chat/completions", "v1/..%2F..%2Fother"])
+@pytest.mark.asyncio
+async def test_raw_proxy_rejects_dot_segments_before_guardrails_and_provider(path):
+    with (
+        mock.patch("mlflow.server.gateway_api._create_provider_from_endpoint_name") as mock_create,
+        mock.patch("mlflow.server.gateway_api.run_pre_llm_guardrails") as mock_guardrails,
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await raw_proxy("my-endpoint", path, create_mock_request())
+
+    assert exc_info.value.status_code == 400
+    mock_create.assert_not_called()
+    mock_guardrails.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["%2e%2e/other", "%252e%252e/other", "v1/..%252F..%252Fother"])
+def test_raw_proxy_rejects_encoded_dot_segments_over_http(path):
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        mock.patch("mlflow.server.gateway_api._create_provider_from_endpoint_name") as mock_create,
+        mock.patch("mlflow.server.gateway_api.run_pre_llm_guardrails") as mock_guardrails,
+        TestClient(app) as client,
+    ):
+        response = client.post(f"/gateway/proxy/my-endpoint/{path}", json={})
+
+    assert response.status_code == 400
+    assert "segments are not allowed" in response.json()["detail"]
+    mock_create.assert_not_called()
+    mock_guardrails.assert_not_called()
 
 
 def test_create_provider_from_endpoint_name_litellm_ignores_api_base_in_secret_value(
