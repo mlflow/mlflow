@@ -37,17 +37,30 @@ const DesignTokenCompatibilityStyles = () => {
     <Global
       styles={{
         ':root': {
+          '--db-accent-surface': theme.isDarkMode ? '#4299E0' : '#2272B4',
+          '--db-accent-text': theme.isDarkMode ? '#4299E0' : '#2272B4',
+          '--db-text-on-accent-surface': theme.isDarkMode ? '#11171C' : '#FFFFFF',
+          '--db-caution-surface': theme.isDarkMode ? '#5f1b02' : '#fceaca',
           '--db-space-1': `${theme.spacing.xs}px`,
           '--db-space-2': `${theme.spacing.sm}px`,
           '--db-space-4': `${theme.spacing.md}px`,
           '--db-space-6': `${theme.spacing.lg}px`,
           '--db-border-base': theme.colors.border,
           '--db-shape-container-small': `${theme.borders.borderRadiusMd}px`,
+          '--db-font-size-xs': '11px',
           '--db-font-size-sm': `${theme.typography.fontSizeSm}px`,
+          '--db-font-size-lg': '18px',
+          '--db-line-height-base': '20px',
+          '--db-font-family': '"DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          '--db-mono-font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          '--db-font-weight-semibold': 600,
           '--db-surface-base': theme.colors.backgroundPrimary,
           '--db-surface-subtle': theme.colors.backgroundSecondary,
+          '--db-text-base': theme.isDarkMode ? '#E8ECF0' : '#161616',
           '--db-text-subtle': theme.colors.textSecondary,
+          '--db-text-disabled': theme.isDarkMode ? '#5F7281' : '#A2A2A2',
           '--db-negative-text': theme.colors.textValidationDanger,
+          '--db-elevation-low': '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
         },
       }}
     />

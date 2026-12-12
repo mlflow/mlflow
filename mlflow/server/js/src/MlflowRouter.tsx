@@ -110,7 +110,7 @@ const MlflowRootLayout = ({
                   backgroundColor: theme.colors.backgroundPrimary,
                   margin: theme.spacing.sm,
                   borderRadius: theme.borders.borderRadiusMd,
-                  boxShadow: theme.shadows.md,
+                  boxShadow: 'var(--db-elevation-low)',
                   overflowX: 'auto',
                 }}
               >
