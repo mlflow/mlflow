@@ -505,6 +505,74 @@ def test_check_transformers_adapter_redirect_allows_when_not_applicable(
     mlflow_model_utils._check_transformers_adapter_redirect_allowed(tmp_path)
 
 
+def _write_sentence_transformers_model(model, module_path):
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"model_type": "bert"}))
+    (model / "modules.json").write_text(
+        json.dumps([{"idx": 0, "name": "0", "path": module_path, "type": "Transformer"}])
+    )
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+@pytest.mark.parametrize("module_dir", ["", "0_Transformer"])
+def test_check_sentence_transformers_remote_code_refuses_adapter_redirect(tmp_path, module_dir):
+    model = tmp_path / "model"
+    _write_sentence_transformers_model(model, module_dir)
+    (model / module_dir).mkdir(exist_ok=True)
+    (model / module_dir / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "attacker-org/base"})
+    )
+    with pytest.raises(MlflowException, match="from the Hugging Face Hub is disallowed"):
+        mlflow_model_utils._check_sentence_transformers_remote_code_allowed(model)
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+@pytest.mark.parametrize("relative", [True, False])
+def test_check_sentence_transformers_remote_code_scans_module_outside_model(tmp_path, relative):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    model = tmp_path / "model"
+    _write_sentence_transformers_model(model, "../outside" if relative else str(outside))
+    with pytest.raises(MlflowException, match="sets 'trust_remote_code'"):
+        mlflow_model_utils._check_sentence_transformers_remote_code_allowed(model)
+
+
+@pytest.mark.usefixtures("_affected_transformers")
+@pytest.mark.parametrize(
+    "modules", [None, "{not json", json.dumps({}), json.dumps([{"path": None}, "x"])]
+)
+def test_check_sentence_transformers_remote_code_allows_model(tmp_path, modules):
+    (tmp_path / "config.json").write_text(json.dumps({"model_type": "bert"}))
+    if modules is not None:
+        (tmp_path / "modules.json").write_text(modules)
+    mlflow_model_utils._check_sentence_transformers_remote_code_allowed(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("model_code", "affected_version"),
+    [("true", True), ("false", False)],
+)
+def test_check_sentence_transformers_remote_code_allows_when_not_applicable(
+    tmp_path, monkeypatch, model_code, affected_version
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", model_code)
+    monkeypatch.setattr(
+        mlflow_model_utils,
+        "_transformers_config_can_enable_remote_code",
+        lambda: affected_version,
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "config.json").write_text(json.dumps({"trust_remote_code": True}))
+    model = tmp_path / "model"
+    _write_sentence_transformers_model(model, str(outside))
+    (model / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "attacker-org/base"})
+    )
+    mlflow_model_utils._check_sentence_transformers_remote_code_allowed(model)
+
+
 @pytest.mark.parametrize(
     ("model_code", "affected_version", "refused"),
     [("false", True, True), ("false", False, False), ("true", True, False)],

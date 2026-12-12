@@ -553,6 +553,34 @@ def _check_transformers_adapter_redirect_allowed(model_path: str | os.PathLike[s
         model_path = base_model
 
 
+def _check_sentence_transformers_remote_code_allowed(model_path: str | os.PathLike[str]) -> None:
+    """
+    Applies the remote code checks to a sentence-transformers model directory and to the module
+    directories that its ``modules.json`` makes sentence-transformers load.
+    """
+    if _is_model_code_loading_allowed() or not _transformers_config_can_enable_remote_code():
+        return
+    module_paths = [os.path.normpath(model_path)]
+    try:
+        modules = json.loads(Path(model_path, "modules.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # sentence-transformers loads the directory itself as a transformers model, or cannot
+        # read this file either.
+        modules = []
+    if isinstance(modules, list):
+        # Module paths come from the saved model, and an absolute or `..` path resolves outside
+        # the model directory.
+        module_paths.extend(
+            os.path.normpath(os.path.join(model_path, module["path"]))
+            for module in modules
+            if isinstance(module, dict) and isinstance(module.get("path"), str)
+        )
+    module_paths = list(dict.fromkeys(module_paths))
+    _check_transformers_config_remote_code_allowed(*module_paths)
+    for module_path in module_paths:
+        _check_transformers_adapter_redirect_allowed(module_path)
+
+
 def _check_transformers_hub_config_allowed() -> None:
     if not _is_model_code_loading_allowed() and _transformers_config_can_enable_remote_code():
         raise MlflowException(
