@@ -24,7 +24,6 @@ import {
   ModelVersionStatus,
   StageLabels,
   StageTagComponents,
-  ModelVersionStatusIcons,
   DefaultModelVersionStatusMessages,
   ACTIVE_STAGES,
   type ModelVersionActivity,
@@ -503,11 +502,10 @@ export class ModelVersionViewImpl extends React.Component<ModelVersionViewImplPr
       const type = status === ModelVersionStatus.FAILED_REGISTRATION ? 'error' : 'info';
       return (
         <Alert
+          componentId="mlflow.model_registry.version_view.status_alert"
           type={type}
-          className={`mlflow-status-alert mlflow-status-alert-${type}`}
           message={status_message || defaultMessage}
-          // @ts-expect-error TS(2322): Type '{ type: "error" | "info"; className: string;... Remove this comment to see the full error message
-          icon={ModelVersionStatusIcons[status]}
+          // shortcut: OSS's vendored Alert is AntD-only; remove banner when it exposes the native implementation.
           banner
         />
       );
