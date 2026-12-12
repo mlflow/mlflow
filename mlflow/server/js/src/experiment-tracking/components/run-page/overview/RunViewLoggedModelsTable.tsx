@@ -135,7 +135,7 @@ const getTableTheme = (theme: Theme) => ({
     '--ag-foreground-color': theme.colors.textPrimary,
     '--ag-background-color': 'transparent',
     '--ag-odd-row-background-color': 'transparent',
-    '--ag-row-hover-color': theme.colors.actionDefaultBackgroundHover,
+    '--ag-row-hover-color': theme.colors.tableBackgroundUnselectedHover,
     '--ag-selected-row-background-color': theme.colors.actionDefaultBackgroundHover,
     '--ag-header-foreground-color': theme.colors.textPrimary,
     '--ag-header-background-color': theme.colors.backgroundPrimary,
