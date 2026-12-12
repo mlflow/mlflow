@@ -2820,6 +2820,66 @@ def test_evaluate_counts_multi_feedback_scorer_errors_under_scorer_name():
     } == {"multi/error_count": 1}
 
 
+@pytest.mark.parametrize("session_level", [False, True], ids=["single-turn", "session"])
+def test_evaluate_reports_partial_multi_feedback_failures(session_level, caplog):
+    def feedbacks(case):
+        return [
+            Feedback(name="clarity", error=ValueError("clarity failed"))
+            if case == "all_errors"
+            else Feedback(name="clarity", value=True),
+            Feedback(name="safety", value=False)
+            if case == "healthy"
+            else Feedback(name="safety", error=ValueError("safety failed")),
+        ]
+
+    @scorer(name="quality")
+    def row_scorer(outputs):
+        return feedbacks(outputs)
+
+    @scorer(name="quality")
+    def session_scorer(session):
+        return feedbacks(session[0].info.trace_metadata["test.case"])
+
+    cases = ["all_errors", "mixed", "healthy"]
+    if session_level:
+
+        @mlflow.trace
+        def turn(case):
+            mlflow.update_current_trace(
+                metadata={TraceMetadataKey.TRACE_SESSION: case, "test.case": case}
+            )
+            return case
+
+        data = []
+        for case in cases:
+            for _ in range(2):
+                turn(case)
+                data.append(mlflow.get_trace(mlflow.get_last_active_trace_id()))
+        active_scorer = session_scorer
+    else:
+        data = [{"inputs": {"case": case}, "outputs": case} for case in cases]
+        active_scorer = row_scorer
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.genai.evaluation.harness"):
+        result = mlflow.genai.evaluate(data=data, scorers=[active_scorer])
+
+    assert result.metrics == {
+        "clarity/mean": 1.0,
+        "safety/mean": 0.0,
+        "quality/error_count": 2,
+    }
+    assert mlflow.get_run(result.run_id).data.metrics == result.metrics
+    assert "'quality': 2/3 failed" in caplog.text
+    assessments = [
+        assessment
+        for trace_id in result.result_df["trace_id"]
+        for assessment in mlflow.get_trace(trace_id).info.assessments
+        if isinstance(assessment, Feedback)
+    ]
+    assert len(assessments) == 6
+    assert sum(assessment.error is not None for assessment in assessments) == 3
+
+
 @pytest.mark.parametrize(
     ("name", "feedback_name", "expect_count"),
     [
