@@ -1783,6 +1783,10 @@
     "defaultMessage": "Unable to load detection history",
     "description": "Issues detection history read failure"
   },
+  "3x5dXo": {
+    "defaultMessage": "Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.",
+    "description": "Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links"
+  },
   "3yuDKB": {
     "defaultMessage": "Cancel",
     "description": "Alias editor > Cancel editing aliases"
@@ -4782,6 +4786,10 @@
   "CpLnGS": {
     "defaultMessage": "Metrics",
     "description": "Table title text for metrics table in the model comparison page"
+  },
+  "CpfNNE": {
+    "defaultMessage": "Skipped {skippedTraceCount, plural, one {# incomplete or unavailable trace} other {# incomplete or unavailable traces}}.",
+    "description": "Appended to the add-to-evaluation-datasets success toast when some selected traces produced no dataset record"
   },
   "CruI7o": {
     "defaultMessage": "Latest version",
@@ -10567,6 +10575,10 @@
     "defaultMessage": "This view is too large to save.",
     "description": "Error toast shown when a saved traces view exceeds the experiment-tag size limit"
   },
+  "VMBDPp": {
+    "defaultMessage": "None of the selected traces could be added because they are incomplete or unavailable.",
+    "description": "Error toast when none of the selected traces can be turned into evaluation dataset records"
+  },
   "VMHghH": {
     "defaultMessage": "Latest version:",
     "description": "Quick connect modal latest version label"
@@ -10742,6 +10754,10 @@
   "VmDLSS": {
     "defaultMessage": "Select a built-in judge or create a custom one.",
     "description": "Hint text for LLM judge selection"
+  },
+  "VmQ8Jc": {
+    "defaultMessage": "Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.",
+    "description": "Success toast after adding traces to evaluation datasets; datasets is a list of dataset links"
   },
   "VnnPrX": {
     "defaultMessage": "Enable Usage Tracking in the Overview tab to view usage metrics",

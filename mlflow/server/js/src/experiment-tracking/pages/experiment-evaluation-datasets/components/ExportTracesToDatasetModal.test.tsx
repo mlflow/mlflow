@@ -1,8 +1,9 @@
 import { describe, expect, jest, test, beforeEach } from '@jest/globals';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithDesignSystem } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 import Utils from '@mlflow/mlflow/src/common/utils/Utils';
+import { MemoryRouter } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { ExportTracesToDatasetModal } from './ExportTracesToDatasetModal';
 import { useFetchTraces } from '../hooks/useFetchTraces';
 import { useSearchEvaluationDatasets } from '../hooks/useSearchEvaluationDatasets';
@@ -115,6 +116,145 @@ describe('ExportTracesToDatasetModal', () => {
     });
   });
 
+  test.each([
+    {
+      datasets: [dataset],
+      rowCheckboxIndexes: [0],
+      okButtonName: 'Add to dataset',
+      selectedTraceCount: 1,
+      upsertResponse: { inserted_count: 1, updated_count: 0 },
+      expectedText: 'Added 1 trace to eval.',
+    },
+    {
+      datasets: [dataset, secondDataset],
+      rowCheckboxIndexes: [0, 1],
+      okButtonName: 'Add to 2 datasets',
+      selectedTraceCount: 1,
+      upsertResponse: { inserted_count: 1, updated_count: 0 },
+      expectedText: 'Added 1 trace to eval and eval-2.',
+    },
+    {
+      datasets: [dataset],
+      rowCheckboxIndexes: [0],
+      okButtonName: 'Add to dataset',
+      selectedTraceCount: 1,
+      upsertResponse: { inserted_count: 0, updated_count: 1 },
+      expectedText: 'Saved 1 trace to eval. Existing records with the same inputs were updated instead of duplicated.',
+    },
+    {
+      // Three selected traces but one exported row, so the toast must count what was exported.
+      datasets: [dataset],
+      rowCheckboxIndexes: [0],
+      okButtonName: 'Add to dataset',
+      selectedTraceCount: 3,
+      upsertResponse: { inserted_count: 1, updated_count: 0 },
+      expectedText: 'Added 1 trace to eval. Skipped 2 incomplete or unavailable traces.',
+    },
+  ])(
+    'shows a success toast linking to each dataset: $expectedText',
+    async ({ datasets, rowCheckboxIndexes, okButtonName, selectedTraceCount, upsertResponse, expectedText }) => {
+      const user = userEvent.setup();
+      const setVisible = jest.fn();
+      const infoSpy = jest.spyOn(Utils, 'displayGlobalInfoNotification').mockImplementation(() => {});
+      const rows = [{ inputs: { q: 'a' }, expectations: {} }];
+
+      jest.mocked(useSearchEvaluationDatasets).mockReturnValue({
+        data: datasets,
+        isLoading: false,
+        isFetching: false,
+        fetchNextPage: jest.fn(),
+        hasNextPage: false,
+      } as unknown as ReturnType<typeof useSearchEvaluationDatasets>);
+      jest.mocked(useFetchTraces).mockReturnValue({
+        data: rows,
+        isLoading: false,
+        refetch: jest.fn(async () => ({ data: rows })),
+      } as unknown as ReturnType<typeof useFetchTraces>);
+      jest.mocked(useUpsertDatasetRecordsMutation).mockReturnValue({
+        upsertDatasetRecordsMutationAsync: jest.fn(async () => upsertResponse),
+        invalidateAfterUpsert: jest.fn(),
+        isLoading: false,
+      } as unknown as ReturnType<typeof useUpsertDatasetRecordsMutation>);
+
+      renderWithDesignSystem(
+        <ExportTracesToDatasetModal
+          experimentId="exp-1"
+          visible
+          setVisible={setVisible}
+          selectedTraceInfos={Array.from(
+            { length: selectedTraceCount },
+            (_, index) => ({ trace_id: `tr-${index}`, trace_location: {} }) as any,
+          )}
+        />,
+      );
+
+      const rowCheckboxes = screen.getAllByRole('checkbox');
+      for (const index of rowCheckboxIndexes) {
+        await user.click(rowCheckboxes[index]);
+      }
+      await user.click(screen.getByRole('button', { name: okButtonName }));
+
+      await waitFor(() => expect(infoSpy).toHaveBeenCalledTimes(1));
+      expect(setVisible).toHaveBeenCalledWith(false);
+      const { container: toast } = renderWithDesignSystem(<MemoryRouter>{infoSpy.mock.calls[0][0]}</MemoryRouter>);
+      expect(toast.textContent).toBe(expectedText);
+      for (const { name, dataset_id } of datasets) {
+        expect(within(toast).getByRole('link', { name })).toHaveAttribute(
+          'href',
+          `/experiments/exp-1/datasets/${dataset_id}`,
+        );
+      }
+      infoSpy.mockRestore();
+    },
+  );
+
+  test('shows an error instead of upserting when no records can be built from the traces', async () => {
+    const user = userEvent.setup();
+    const errorSpy = jest.spyOn(Utils, 'displayGlobalErrorNotification').mockImplementation(() => {});
+    const infoSpy = jest.spyOn(Utils, 'displayGlobalInfoNotification').mockImplementation(() => {});
+    const setVisible = jest.fn();
+    const upsertAsync = jest.fn(async (_payload: { datasetId: string; records: string }) => ({
+      inserted_count: 0,
+      updated_count: 0,
+    }));
+
+    // getTrace resolves to undefined for traces it cannot fetch, so the refetch can yield no rows.
+    jest.mocked(useFetchTraces).mockReturnValue({
+      data: [],
+      isLoading: false,
+      refetch: jest.fn(async () => ({ data: [undefined] })),
+    } as unknown as ReturnType<typeof useFetchTraces>);
+    jest.mocked(useUpsertDatasetRecordsMutation).mockReturnValue({
+      upsertDatasetRecordsMutationAsync: upsertAsync,
+      invalidateAfterUpsert: jest.fn(),
+      isLoading: false,
+    } as unknown as ReturnType<typeof useUpsertDatasetRecordsMutation>);
+
+    renderWithDesignSystem(
+      <ExportTracesToDatasetModal
+        experimentId="exp-1"
+        visible
+        setVisible={setVisible}
+        selectedTraceInfos={[{ trace_id: 'tr-1', trace_location: {} } as any]}
+      />,
+    );
+
+    await user.click(screen.getAllByRole('checkbox')[0]);
+    await user.click(screen.getByRole('button', { name: 'Add to dataset' }));
+
+    await waitFor(() =>
+      expect(errorSpy).toHaveBeenCalledWith(
+        'None of the selected traces could be added because they are incomplete or unavailable.',
+      ),
+    );
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(upsertAsync).not.toHaveBeenCalled();
+    expect(infoSpy).not.toHaveBeenCalled();
+    expect(setVisible).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
   test('does not upsert when refetch fails', async () => {
     const user = userEvent.setup();
     const errorSpy = jest.spyOn(Utils, 'displayGlobalErrorNotification').mockImplementation(() => {});
@@ -164,6 +304,7 @@ describe('ExportTracesToDatasetModal', () => {
   test('waits for in-flight upserts before showing an error and re-enabling the confirm button', async () => {
     const user = userEvent.setup();
     const errorSpy = jest.spyOn(Utils, 'displayGlobalErrorNotification').mockImplementation(() => {});
+    const infoSpy = jest.spyOn(Utils, 'displayGlobalInfoNotification').mockImplementation(() => {});
     let resolveSlowUpsert: (value: { inserted_count: number; updated_count: number }) => void = () => {};
     const slowUpsert = new Promise<{ inserted_count: number; updated_count: number }>((resolve) => {
       resolveSlowUpsert = resolve;
@@ -225,6 +366,8 @@ describe('ExportTracesToDatasetModal', () => {
       expect(invalidateAfterUpsert).toHaveBeenCalledTimes(1);
       expect(invalidateAfterUpsert).toHaveBeenCalledWith(['ds-2']);
     });
+    expect(infoSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+    infoSpy.mockRestore();
   });
 });
