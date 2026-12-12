@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { TraceCostCell, TraceIdCell } from './TraceCell';
+import { TraceCostCell, TraceIdCell, TraceTokensCell } from './TraceCell';
 import { makeTrace } from './test-utils/mockTraces';
 import { renderWithProviders } from './test-utils/renderWithProviders';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
@@ -70,5 +70,25 @@ describe('TraceCostCell', () => {
 
     expect(screen.getByText('$0.003')).toBeVisible();
     expect(screen.queryByText('≈$0.003')).not.toBeInTheDocument();
+  });
+});
+
+describe('TraceTokensCell', () => {
+  test('renders a recorded zero token count instead of the empty placeholder', async () => {
+    const trace = makeTrace('zero-tokens', {
+      trace_metadata: {
+        'mlflow.trace.tokenUsage': JSON.stringify({ input_tokens: 0, output_tokens: 0, total_tokens: 0 }),
+      },
+    });
+    await renderWithProviders(<TraceTokensCell trace={trace} />);
+
+    expect(screen.getByText('0')).toBeVisible();
+    expect(screen.queryByText('-')).not.toBeInTheDocument();
+  });
+
+  test('renders the empty placeholder when no token usage is recorded', async () => {
+    await renderWithProviders(<TraceTokensCell trace={makeTrace('no-tokens', { trace_metadata: {} })} />);
+
+    expect(screen.getByText('-')).toBeVisible();
   });
 });
