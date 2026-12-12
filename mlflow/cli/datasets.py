@@ -43,8 +43,10 @@ def _format_datasets_as_table(datasets) -> tuple[list[list[str]], list[str]]:
     headers = ["Dataset ID", "Name", "Created", "Last Updated", "Created By"]
     rows = []
     for ds in datasets:
-        created = conv_longdate_to_str(ds.created_time) if ds.created_time else ""
-        updated = conv_longdate_to_str(ds.last_update_time) if ds.last_update_time else ""
+        created = conv_longdate_to_str(ds.created_time) if ds.created_time is not None else ""
+        updated = (
+            conv_longdate_to_str(ds.last_update_time) if ds.last_update_time is not None else ""
+        )
         rows.append([ds.dataset_id, ds.name, created, updated, ds.created_by or ""])
     return rows, headers
 
