@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 
 from mlflow.deployments import BaseDeploymentClient
 from mlflow.exceptions import MlflowException
@@ -91,7 +92,9 @@ class OpenAIDeploymentClient(BaseDeploymentClient):
 
         Args:
             deployment_name: Unused.
-            inputs: A dictionary containing the model inputs to query.
+            inputs: A dictionary containing chat completion inputs and generation options.
+                Streaming is not supported. The ``model`` field is overridden by ``endpoint``.
+                The ``model`` and ``stream`` fields must not be set through ``extra_body``.
             endpoint: The name of the endpoint to query.
 
         Returns:
@@ -99,6 +102,20 @@ class OpenAIDeploymentClient(BaseDeploymentClient):
 
         """
         _check_openai_key()
+
+        extra_body = inputs.get("extra_body")
+        if isinstance(extra_body, Mapping) and {"model", "stream"}.intersection(extra_body):
+            raise MlflowException(
+                "The 'model' and 'stream' fields must not be set through 'extra_body'. "
+                "Use 'endpoint' to select the model. Streaming is not supported.",
+                INVALID_PARAMETER_VALUE,
+            )
+
+        if inputs.get("stream"):
+            raise MlflowException(
+                "Streaming is not supported by OpenAIDeploymentClient.predict.",
+                INVALID_PARAMETER_VALUE,
+            )
 
         api_config = _get_api_config_without_openai_dep()
         api_token = _OAITokenHolder(api_config.api_type)
@@ -125,9 +142,7 @@ class OpenAIDeploymentClient(BaseDeploymentClient):
                 timeout=api_config.timeout,
             )
 
-        return client.chat.completions.create(
-            messages=inputs["messages"], model=endpoint
-        ).model_dump()
+        return client.chat.completions.create(**{**inputs, "model": endpoint}).model_dump()
 
     def create_endpoint(self, name, config=None):
         """
