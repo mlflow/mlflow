@@ -10,6 +10,7 @@ from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.models import Model
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
+from mlflow.utils.model_utils import _check_model_code_loading_allowed
 
 _MODEL_SAVE_PATH = "model"
 
@@ -54,6 +55,8 @@ def _load_keras_model(path, model_conf, custom_objects=None, **load_model_kwargs
     if os.path.isdir(model_path):
         model_path = os.path.join(model_path, _MODEL_SAVE_PATH)
     if save_exported_model:
+        # `tf.saved_model.load` runs the initializers and init ops stored in the SavedModel.
+        _check_model_code_loading_allowed("an exported Keras model")
         try:
             import tensorflow as tf
         except ImportError:

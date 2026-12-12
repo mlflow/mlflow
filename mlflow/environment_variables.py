@@ -1995,7 +1995,10 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), and all PyFunc models,
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), TensorFlow SavedModels
+#: loaded with ``mlflow.tensorflow.load_model`` or, for exported Keras 3 models,
+#: ``mlflow.keras.load_model`` (``tf.saved_model.load`` runs the model's initializer and init
+#: ops), and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)
