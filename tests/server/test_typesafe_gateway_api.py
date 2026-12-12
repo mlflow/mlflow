@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -7,9 +7,14 @@ from fastapi.testclient import TestClient
 
 import mlflow
 from mlflow.entities import GatewayEndpointModelConfig, GatewayModelLinkageType
-from mlflow.gateway.config import GatewayRequestType
+from mlflow.gateway.config import EndpointType, GatewayRequestType, Provider
 from mlflow.gateway.guardrails import GuardrailViolation
-from mlflow.server.gateway_api import gateway_router, typesafe_passthrough_system_one
+from mlflow.server.gateway_api import (
+    _create_provider_from_endpoint_name,
+    _supports_system_one,
+    gateway_router,
+    typesafe_passthrough_system_one,
+)
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, GatewayModelConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
@@ -86,7 +91,11 @@ def test_system_one_route_credentials_tracing_and_budgets(endpoint):
         patch("mlflow.gateway.providers.typesafe.send_request", return_value=_response()) as send,
         patch("mlflow.server.gateway_api.check_budget_limit") as budget,
     ):
-        response = client.post("/gateway/typesafe/v1/systemone", json=_request())
+        response = client.post(
+            "/gateway/typesafe/v1/systemone",
+            json=_request(),
+            headers={"X-MLflow-Gateway-Caller": "judge"},
+        )
 
     assert response.status_code == 200
     assert response.json() == _response()
@@ -96,7 +105,13 @@ def test_system_one_route_credentials_tracing_and_budgets(endpoint):
         path="systemone",
         payload={**_request(), "model": "jev-1.13.0"},
     )
-    assert budget.call_args.kwargs == {"workspace": endpoint.workspace, "username": None}
+    assert budget.call_args.kwargs == {
+        "workspace": endpoint.workspace,
+        "username": None,
+        "request_headers": ANY,
+        "metadata": {},
+    }
+    assert budget.call_args.kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert budget.call_args.args[1].endpoint_id == endpoint.endpoint.endpoint_id
 
     traces = TracingClient().search_traces(locations=[endpoint.experiment_id])
@@ -162,7 +177,12 @@ async def test_system_one_guardrails_and_user_budget(endpoint):
         assert await typesafe_passthrough_system_one(request) == _response()
 
     assert send.call_args.kwargs["payload"]["state"] == "Sanitized input"
-    assert budget.call_args.kwargs == {"workspace": endpoint.workspace, "username": "alice"}
+    assert budget.call_args.kwargs == {
+        "workspace": endpoint.workspace,
+        "username": "alice",
+        "request_headers": {"authorization": "Basic mlflow-auth"},
+        "metadata": {TraceMetadataKey.AUTH_USERNAME: "alice"},
+    }
     assert pre.call_args.args[0] == [pre_guardrail, post_guardrail]
     assert post.call_args.args == ([pre_guardrail, post_guardrail], modified_body, _response())
     assert post.call_args.kwargs["auth_headers"] == request.headers
@@ -196,6 +216,24 @@ async def test_system_one_stops_before_upstream_on_policy_failure(endpoint, fail
 
 
 @pytest.mark.parametrize(
+    ("provider", "model_name", "expected"),
+    [
+        (Provider.TYPESAFE, "jev-latest", True),
+        (Provider.TYPESAFE, "anything", True),
+        (Provider.OPENROUTER, "typesafe/jev-1.13", True),
+        (Provider.OPENROUTER, "~typesafe/jev-latest", True),
+        (Provider.OPENROUTER, "typesafe/jev-2.0.1", True),
+        (Provider.OPENROUTER, "typesafe/jev-router", False),
+        (Provider.OPENROUTER, "typesafe/jev-latest-preview", False),
+        (Provider.OPENROUTER, "openai/gpt-4o", False),
+        (Provider.OPENAI, "typesafe/jev-1.13", False),
+    ],
+)
+def test_supports_system_one(provider, model_name, expected):
+    assert _supports_system_one(provider, model_name) is expected
+
+
+@pytest.mark.parametrize(
     "linkage", [GatewayModelLinkageType.PRIMARY, GatewayModelLinkageType.FALLBACK]
 )
 @pytest.mark.asyncio
@@ -219,11 +257,12 @@ async def test_system_one_rejects_mixed_model_providers(linkage):
     with (
         patch("mlflow.server.gateway_api._validate_store"),
         patch(
-            "mlflow.server.gateway_api._create_provider_from_endpoint_name",
-            return_value=(provider, config),
+            "mlflow.server.gateway_api.get_endpoint_config",
+            return_value=config,
         ),
+        patch("mlflow.server.gateway_api._create_provider", return_value=provider),
     ):
-        with pytest.raises(HTTPException, match="requires all endpoint models") as exc:
+        with pytest.raises(HTTPException, match="cannot mix System One and chat") as exc:
             await typesafe_passthrough_system_one(request)
     assert exc.value.status_code == 400
     provider.passthrough.assert_not_called()
@@ -246,3 +285,17 @@ def test_system_one_disabled(monkeypatch):
     assert (
         TestClient(app).post("/gateway/typesafe/v1/systemone", json=_request()).status_code == 501
     )
+
+
+def test_chat_route_rejects_system_one_endpoint_before_provider_construction(endpoint):
+    with (
+        patch("mlflow.server.gateway_api._create_provider") as create_provider,
+        pytest.raises(HTTPException, match="only support structured evaluation"),
+    ):
+        _create_provider_from_endpoint_name(
+            endpoint.store,
+            endpoint.endpoint.name,
+            EndpointType.LLM_V1_CHAT,
+        )
+
+    create_provider.assert_not_called()

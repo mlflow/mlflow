@@ -38,8 +38,8 @@ from mlflow.entities.gateway_guardrail import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -109,6 +109,16 @@ def _validate_one_of(
     if (param1_value is None) == (param2_value is None):
         raise MlflowException(
             f"Exactly one of {param1_name} or {param2_name} must be provided",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
+def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool) -> None:
+    # Rejected rather than dropped: silently storing False would leave a caller who asked
+    # for exclusion logging full content once usage tracking is enabled.
+    if exclude_content and not usage_tracking:
+        raise MlflowException(
+            "exclude_content can only be enabled when usage_tracking is enabled",
             error_code=INVALID_PARAMETER_VALUE,
         )
 
@@ -590,7 +600,7 @@ class SqlAlchemyGatewayStoreMixin:
 
         Raises:
             MlflowException: If the model definition is not found (RESOURCE_DOES_NOT_EXIST),
-                or if it is currently in use by endpoints (INVALID_STATE).
+                or if it is currently in use by endpoints (RESOURCE_CONFLICT).
         """
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_model_def = self._get_entity_or_raise(
@@ -608,7 +618,7 @@ class SqlAlchemyGatewayStoreMixin:
                 raise MlflowException(
                     "Cannot delete model definition that is currently in use by endpoints. "
                     "Detach it from all endpoints first.",
-                    error_code=INVALID_STATE,
+                    error_code=RESOURCE_CONFLICT,
                 ) from e
 
     @record_usage_event(GatewayCreateEndpointEvent)
@@ -621,6 +631,7 @@ class SqlAlchemyGatewayStoreMixin:
         fallback_config: FallbackConfig | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool = True,
+        exclude_content: bool = False,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -638,19 +649,25 @@ class SqlAlchemyGatewayStoreMixin:
                           with name 'gateway/{endpoint_name}'.
             usage_tracking: Whether to enable usage tracking for this endpoint.
                            When True, traces will be logged for endpoint invocations.
+            exclude_content: Whether to exclude request/response content from traces.
+                            When True, prompts, messages, and model responses are dropped
+                            from traces while usage metadata (token counts, latency,
+                            status) is kept. Requires usage_tracking to be True.
 
         Returns:
             Endpoint entity with model_mappings populated.
 
         Raises:
-            MlflowException: If model_configs list is empty (INVALID_PARAMETER_VALUE),
-                or if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
+            MlflowException: If model_configs list is empty, or exclude_content is True
+                while usage_tracking is False (INVALID_PARAMETER_VALUE), or if any
+                referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
         """
         if not model_configs:
             raise MlflowException(
                 "Endpoint must have at least one model configuration",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        _validate_exclude_content(exclude_content, usage_tracking)
 
         with self.ManagedSessionMaker(read_only=False) as session:
             # Validate all model definitions exist
@@ -713,6 +730,7 @@ class SqlAlchemyGatewayStoreMixin:
                     if experiment_id is not None
                     else None,
                     usage_tracking=usage_tracking,
+                    exclude_content=bool(exclude_content),
                 )
             )
             session.add(sql_endpoint)
@@ -781,6 +799,7 @@ class SqlAlchemyGatewayStoreMixin:
         model_configs: list[GatewayEndpointModelConfig] | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
+        exclude_content: bool | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -794,6 +813,10 @@ class SqlAlchemyGatewayStoreMixin:
             model_configs: Optional new list of model configurations (replaces all linkages).
             experiment_id: Optional new experiment ID for tracing.
             usage_tracking: Optional flag to enable/disable usage tracking.
+            exclude_content: Optional flag to exclude request/response content from
+                            traces while keeping usage metadata. Can only be True when
+                            the endpoint ends up with usage tracking enabled; disabling
+                            usage tracking clears it.
 
         Returns:
             Updated Endpoint entity.
@@ -809,6 +832,14 @@ class SqlAlchemyGatewayStoreMixin:
             # Handle usage_tracking update
             if usage_tracking is not None:
                 sql_endpoint.usage_tracking = usage_tracking
+
+            _validate_exclude_content(exclude_content, sql_endpoint.usage_tracking)
+            if exclude_content is not None:
+                sql_endpoint.exclude_content = exclude_content
+            elif not sql_endpoint.usage_tracking:
+                # A stale flag would otherwise switch redaction back on, unasked, the next
+                # time usage tracking is enabled.
+                sql_endpoint.exclude_content = False
 
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
             if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:
@@ -1405,6 +1436,25 @@ class SqlAlchemyGatewayStoreMixin:
                 next_token = SearchUtils.create_page_token(offset + max_results)
             return PagedList(policies[:max_results], next_token)
 
+    def list_budget_policies_across_workspaces(self) -> list[GatewayBudgetPolicy]:
+        """Return every budget policy, ignoring the active workspace.
+
+        The budget tracker holds one process- or Redis-wide set of windows and decides
+        per request whether a policy applies, so it has to be refreshed from every
+        workspace's policies at once. ``list_budget_policies`` is workspace-scoped, and
+        refreshing from it makes each refresh treat the other workspaces' policies as
+        deleted. Server-internal: this is not exposed through the REST API, which stays
+        workspace-scoped.
+        """
+        with self.ManagedSessionMaker() as session:
+            return [
+                bp.to_mlflow_entity()
+                for bp in session
+                .query(SqlGatewayBudgetPolicy)
+                .order_by(SqlGatewayBudgetPolicy.budget_policy_id)
+                .all()
+            ]
+
     def sum_gateway_trace_cost(
         self,
         start_time_ms: int,
@@ -1465,9 +1515,20 @@ class SqlAlchemyGatewayStoreMixin:
         action_endpoint_id: str | None = None,
         created_by: str | None = None,
     ) -> GatewayGuardrail:
+        from mlflow.genai.scorers.base import _serialized_scorer_is_custom_code
+
         with self.ManagedSessionMaker(read_only=False) as session:
             # Ensure the scorer is valid and in the current workspace
-            self._get_scorer_version(session, scorer_id, scorer_version)
+            scorer_version_row = self._get_scorer_version(session, scorer_id, scorer_version)
+
+            # A guardrail runs its scorer in the server process, so custom scorers defined with the
+            # @scorer decorator (whose stored source would be executed there) are not allowed.
+            if _serialized_scorer_is_custom_code(scorer_version_row.serialized_scorer):
+                raise MlflowException(
+                    "Gateway guardrails do not support custom scorers defined with the @scorer "
+                    "decorator. Use a built-in scorer or a judge created with make_judge.",
+                    INVALID_PARAMETER_VALUE,
+                )
 
             guardrail_id = f"gr-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()

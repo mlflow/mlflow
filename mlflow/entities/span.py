@@ -1,5 +1,6 @@
 import ast
 import base64
+import copy
 import json
 import logging
 from functools import cached_property
@@ -13,6 +14,7 @@ from opentelemetry.sdk.trace import Event as OTelEvent
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 from opentelemetry.trace import Span as OTelSpan
+from opentelemetry.trace import SpanKind as OTelSpanKind
 from opentelemetry.trace import Status as OTelStatus
 from opentelemetry.trace import StatusCode as OTelStatusCode
 
@@ -24,7 +26,7 @@ from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.attachments import Attachment
-from mlflow.tracing.constant import TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
+from mlflow.tracing.constant import TRACE_ID_V4_PREFIX, TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
 from mlflow.tracing.utils import (
     build_otel_context,
     construct_trace_id_v4,
@@ -57,6 +59,19 @@ def _normalize_link_trace_id(link_trace_id: str, source_trace_id: str | None) ->
     if link_location:
         return link_trace_id if link_location == source_location else None
     return construct_trace_id_v4(source_location, trace_id) if source_location else link_trace_id
+
+
+def _otel_proto_kind_to_sdk_kind(proto_kind: int) -> OTelSpanKind:
+    # OTLP span kinds are the SDK span kinds plus one, with 0 reserved for SPAN_KIND_UNSPECIFIED.
+    # Unspecified and unknown values fall back to INTERNAL, the SDK default.
+    try:
+        return OTelSpanKind(proto_kind - 1)
+    except ValueError:
+        return OTelSpanKind.INTERNAL
+
+
+def _sdk_kind_to_otel_proto_kind(kind: OTelSpanKind) -> int:
+    return kind.value + 1
 
 
 def _link_from_otel_link(otel_link, source_trace_id: str | None) -> Link:
@@ -365,6 +380,7 @@ class Span:
             if self._span.parent
             else None,
             "name": self.name,
+            "kind": OTelProtoSpan.SpanKind.Name(_sdk_kind_to_otel_proto_kind(self._span.kind)),
             "start_time_unix_nano": self.start_time_ns,
             "end_time_unix_nano": self.end_time_ns,
             "events": [
@@ -385,6 +401,22 @@ class Span:
             "attributes": dict(self._span.attributes),
             "links": [link.to_dict() for link in self.links],
         }
+
+    def __reduce__(self):
+        return (_reconstruct_span, (self.to_dict(), self._attachments))
+
+    def __copy__(self) -> "Span":
+        # Shallow copies keep sharing the underlying OTel span, as they did
+        # before the copy protocol was defined.
+        new_span = type(self).__new__(type(self))
+        new_span.__dict__.update(self.__dict__)
+        return new_span
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "Span":
+        new_span = Span.from_dict(copy.deepcopy(self.to_dict(), memo))
+        new_span._attachments = copy.deepcopy(self._attachments, memo)
+        memo[id(self)] = new_span
+        return new_span
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Span":
@@ -432,10 +464,20 @@ class Span:
             end_time_ns = data.get("end_time_unix_nano")
             end_time_ns = int(end_time_ns) if end_time_ns else None
 
+            # Spans stored before the kind was serialized, and spans logged by the TypeScript
+            # SDK, have no "kind" key.
+            kind_name = data.get("kind")
+            kind = (
+                _otel_proto_kind_to_sdk_kind(OTelProtoSpan.SpanKind.Value(kind_name))
+                if kind_name
+                else OTelSpanKind.INTERNAL
+            )
+
             otel_span = OTelReadableSpan(
                 name=data["name"],
                 context=build_otel_context(otel_trace_id, span_id),
                 parent=build_otel_context(otel_trace_id, parent_id) if parent_id else None,
+                kind=kind,
                 start_time=int(data["start_time_unix_nano"]),
                 end_time=end_time_ns,
                 attributes=data["attributes"],
@@ -577,6 +619,7 @@ class Span:
             name=otel_proto_span.name,
             context=build_otel_context(trace_id, span_id),
             parent=build_otel_context(trace_id, parent_id) if parent_id else None,
+            kind=_otel_proto_kind_to_sdk_kind(otel_proto_span.kind),
             start_time=otel_proto_span.start_time_unix_nano,
             end_time=otel_proto_span.end_time_unix_nano,
             # we need to dump the attribute value to be consistent with span.set_attribute behavior
@@ -603,10 +646,16 @@ class Span:
         span._links = links
         return span
 
-    def to_otel_proto(self) -> OTelProtoSpan:
+    def to_otel_proto(self, *, serialize_strings: bool = False) -> OTelProtoSpan:
         """
         Convert to OpenTelemetry protobuf span format for OTLP export.
         This is an internal method used by the REST store for logging spans.
+
+        Args:
+            serialize_strings: If True, send string attributes in their serialized form, as the
+                OTel exporter does, so that the receiving server (which strips the extra encoding
+                layer from OTLP spans) does not parse a JSON-looking string into a dict or list.
+                Leave False for a round trip through `Span.from_otel_proto`.
 
         Returns:
             An OpenTelemetry protobuf Span message.
@@ -616,6 +665,7 @@ class Span:
         otel_span.span_id = bytes.fromhex(self.span_id)
 
         otel_span.name = self.name
+        otel_span.kind = _sdk_kind_to_otel_proto_kind(self._span.kind)
         otel_span.start_time_unix_nano = self.start_time_ns
         if self.end_time_ns:
             otel_span.end_time_unix_nano = self.end_time_ns
@@ -628,6 +678,8 @@ class Span:
         for key, value in self.attributes.items():
             attr = otel_span.attributes.add()
             attr.key = key
+            if serialize_strings and isinstance(value, str):
+                value = self._span.attributes[key]
             _set_otel_proto_anyvalue(attr.value, value)
 
         for event in self.events:
@@ -636,13 +688,21 @@ class Span:
 
         # Convert links to OTLP proto format
         for link in self.links:
-            proto_link = otel_span.links.add()
             # Convert MLflow trace ID (tr-xxx or trace:/loc/xxx) back to OTel bytes
             link_trace_id_hex = parse_trace_id_v4(link.trace_id)[1].removeprefix(
                 TRACE_REQUEST_ID_PREFIX
             )
-            proto_link.trace_id = decode_id(link_trace_id_hex).to_bytes(16, "big")
-            proto_link.span_id = decode_id(link.span_id).to_bytes(8, "big")
+            link_trace_id = decode_id(link_trace_id_hex)
+            link_span_id = decode_id(link.span_id)
+            # Some producers (e.g. Claude Code detailed beta tracing) emit IDs wider than the
+            # 16-byte trace / 8-byte span IDs OTLP allows. Drop such links rather than failing
+            # the whole trace.
+            if link_trace_id.bit_length() > 128 or link_span_id.bit_length() > 64:
+                _logger.debug("Skipping link with out-of-range IDs on span '%s'.", self.name)
+                continue
+            proto_link = otel_span.links.add()
+            proto_link.trace_id = link_trace_id.to_bytes(16, "big")
+            proto_link.span_id = link_span_id.to_bytes(8, "big")
 
             # Add link attributes
             if link.attributes:
@@ -727,6 +787,18 @@ class LiveSpan(Span):
         # and logs. As spans are logged, we incrementally add numeric suffixes (_1, _2, etc.) to
         # make each span uniquely identifiable within its trace
         self._original_name = otel_span.name
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(
+            f"'{type(self).__name__}' cannot be pickled while active. "
+            "Call `span.to_immutable_span()` to serialize finished span data."
+        )
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
+        raise TypeError(
+            f"'{type(self).__name__}' cannot be deepcopied while active. "
+            "Call `span.to_immutable_span()` to copy finished span data."
+        )
 
     def set_span_type(self, span_type: str):
         """Set the type of the span."""
@@ -826,15 +898,28 @@ class LiveSpan(Span):
             _logger.warning(msg)
             self.record_exception(msg)
             return f"[Attachment too large: {size_bytes} bytes exceeds {max_size} bytes limit]"
+        if self._is_uc_trace():
+            _logger.warning(
+                "Traces stored in Unity Catalog can't store attachments yet, so the "
+                f"{attachment.content_type} attachment is kept inline in the span as base64."
+            )
+            encoded = _encode_bytes_to_base64(attachment.content_bytes)
+            return f"data:{attachment.content_type};base64,{encoded}"
         ref = attachment.ref(self.trace_id)
         self._attachments[attachment.id] = attachment
         return ref
 
-    @staticmethod
-    def _should_extract_base64() -> bool:
+    def _is_uc_trace(self) -> bool:
+        # Only Unity Catalog trace locations produce V4 trace IDs.
+        trace_id = self.trace_id
+        return isinstance(trace_id, str) and trace_id.startswith(TRACE_ID_V4_PREFIX)
+
+    def _should_extract_base64(self) -> bool:
         from mlflow.environment_variables import MLFLOW_TRACE_EXTRACT_ATTACHMENTS
 
-        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get()
+        # Unity Catalog traces have nowhere to upload attachments yet, so extracting their
+        # media would drop it. Keep the base64 inline instead.
+        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get() and not self._is_uc_trace()
 
     def _try_convert_data_uri(self, value: str) -> str | None:
         if not value.startswith("data:") or ";base64," not in value:
@@ -1410,6 +1495,18 @@ class LazySpan(Span):
         except AttributeError:
             return super().__getattr__(name)
 
+    def __reduce__(self):
+        # Rebuild from the stored dict; the copy materializes on first access.
+        return (LazySpan, (self.__dict__["_span_dict"],))
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "LazySpan":
+        new_lazy = LazySpan(
+            copy.deepcopy(self.__dict__["_span_dict"], memo),
+            raw_json=self.__dict__["_raw_json"],
+        )
+        memo[id(self)] = new_lazy
+        return new_lazy
+
     def __repr__(self):
         if self.__dict__.get("_materialized"):
             return super().__repr__()
@@ -1428,6 +1525,12 @@ class LazySpan(Span):
             f"span_id={span_dict.get('span_id')!r}, "
             f"parent_id={span_dict.get('parent_span_id')!r})"
         )
+
+
+def _reconstruct_span(span_dict: dict[str, Any], attachments: dict[str, Any]) -> Span:
+    span = Span.from_dict(span_dict)
+    span._attachments = attachments
+    return span
 
 
 class NoOpSpan(Span):
@@ -1454,6 +1557,14 @@ class NoOpSpan(Span):
         self._span = otel_span or NonRecordingSpan(context=None)
         self._attributes = {}
         self._links = []
+
+    def __reduce__(self):
+        return (NoOpSpan, (self._span,))
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "NoOpSpan":
+        new_noop = NoOpSpan(copy.deepcopy(self._span, memo))
+        memo[id(self)] = new_noop
+        return new_noop
 
     @property
     def trace_id(self):

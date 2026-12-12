@@ -7,20 +7,176 @@ from collections.abc import Callable
 from typing import Any
 
 import pydantic
+from opentelemetry.sdk.trace import Event as OTelEvent
 
 import mlflow
-from mlflow.entities import SpanStatus, SpanType
+from mlflow.entities import LiveSpan, SpanStatus, SpanStatusCode, SpanType
 from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.gateway.config import GatewayRequestType
-from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER
+from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewaySpanAttributeKey
 from mlflow.gateway.schemas.chat import StreamResponsePayload
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 from mlflow.tracing.distributed import set_tracing_context_from_http_request_headers
 from mlflow.tracing.trace_manager import InMemoryTraceManager
+from mlflow.tracing.utils.processor import register_internal_span_processor
 
 _logger = logging.getLogger(__name__)
+
+# MLflow span attributes that carry raw request/response content. Every other
+# `mlflow.*` attribute is metadata (span type, token usage, cost, model, ...) and is kept.
+_MLFLOW_CONTENT_ATTRIBUTE_KEYS = frozenset({
+    SpanAttributeKey.INPUTS,
+    SpanAttributeKey.OUTPUTS,
+    SpanAttributeKey.CHAT_TOOLS,
+    SpanAttributeKey.INTERMEDIATE_OUTPUTS,
+})
+# Non-`mlflow.*` attributes known to be metadata: the gateway's own span attributes and the
+# user/session IDs copied onto root spans. Anything else (e.g. `gen_ai.input.messages`, which
+# MLflow would read back as span inputs, or `proxy_path`, which carries the caller's path and
+# query string) is dropped, so redaction fails closed for content it doesn't know about.
+_KEPT_NON_MLFLOW_ATTRIBUTE_KEYS = frozenset({
+    GatewaySpanAttributeKey.ENDPOINT_ID,
+    GatewaySpanAttributeKey.ENDPOINT_NAME,
+    GatewaySpanAttributeKey.SERVER_URL,
+    GatewaySpanAttributeKey.ACTION,
+    GatewaySpanAttributeKey.METHOD,
+    GatewaySpanAttributeKey.STREAMING,
+    SpanAttributeKey.USER_ID,
+    SpanAttributeKey.SESSION_ID,
+})
+
+# Only exception events are kept, reduced to these attributes: the message and stack trace
+# can echo request content (e.g. a guardrail rationale quoting the prompt). All other events
+# (e.g. streaming chunk events) are dropped.
+_EXCEPTION_EVENT_NAME = "exception"
+_KEPT_EXCEPTION_EVENT_ATTRIBUTES = ("exception.type", "exception.escaped")
+
+# Set on spans redacted by their root's end while still open. Their trace may be exported and
+# gone from InMemoryTraceManager by the time they end, so they are redacted again then without
+# looking up the flag. (No new spans can start under a trace once it is exported.)
+_REDACTED_WHILE_OPEN_MARKER = "_mlflow_gateway_redacted_while_open"
+
+
+def _is_kept_attribute(key: str) -> bool:
+    if key.startswith("mlflow."):
+        return key not in _MLFLOW_CONTENT_ATTRIBUTE_KEYS
+    return key in _KEPT_NON_MLFLOW_ATTRIBUTE_KEYS
+
+
+def _drop_content_attributes(span: LiveSpan) -> None:
+    # Drop the attributes outright rather than substituting a placeholder, matching how
+    # OTel GenAI instrumentations omit content when capture is disabled. There is no
+    # public API to remove a span attribute, so mutate the OpenTelemetry mapping, and
+    # fall back to blanking the values through the public API if that ever fails.
+    try:
+        attributes = span._span._attributes
+        # Snapshot the keys under the mapping's own lock: the root's end also redacts spans
+        # still open in other threads, which may be setting attributes concurrently.
+        with attributes._lock:
+            keys = list(attributes._dict)
+        for key in keys:
+            if not _is_kept_attribute(key):
+                attributes.pop(key, None)
+    except Exception:
+        _logger.debug("Falling back to blanking span attributes", exc_info=True)
+        for key in [key for key in span.attributes if not _is_kept_attribute(key)]:
+            span.set_attribute(key, None)
+
+
+def _drop_attachments(span: LiveSpan) -> None:
+    # Images, audio, and other binary payloads are pulled out of the inputs/outputs into
+    # attachments, which are uploaded separately from the span attributes.
+    span._attachments.clear()
+
+
+def _scrub_span_events(span: LiveSpan) -> None:
+    # There is no public API to remove or edit span events, so rewrite the underlying
+    # OpenTelemetry event list in place. The redaction tests exercise these internals, so an
+    # OpenTelemetry upgrade that changes them fails CI instead of leaking content.
+    events = span._span._events
+    with events._lock:
+        scrubbed = [
+            OTelEvent(
+                _EXCEPTION_EVENT_NAME,
+                attributes={
+                    key: value
+                    for key, value in (event.attributes or {}).items()
+                    if key in _KEPT_EXCEPTION_EVENT_ATTRIBUTES
+                },
+                timestamp=event.timestamp,
+            )
+            for event in events._dq
+            if event.name == _EXCEPTION_EVENT_NAME
+        ]
+        events._dq.clear()
+        events._dq.extend(scrubbed)
+
+
+def _clear_error_description(span: LiveSpan) -> None:
+    # The status description carries the error message, which can echo content too;
+    # the ERROR code itself is kept.
+    if span.status.status_code == SpanStatusCode.ERROR and span.status.description:
+        span.set_status(SpanStatusCode.ERROR)
+
+
+_SCRUB_STEPS = (
+    _drop_content_attributes,
+    _drop_attachments,
+    _scrub_span_events,
+    _clear_error_description,
+)
+
+
+def _scrub_span_content(span: LiveSpan) -> None:
+    # Steps are independent so one failing (e.g. an OpenTelemetry internals change)
+    # doesn't leave the others undone. Never raise: redaction must not fail the request.
+    for step in _SCRUB_STEPS:
+        try:
+            step(span)
+        except Exception:
+            _logger.warning(
+                "Failed to redact content from gateway span %s (%s); it may be exported "
+                "with request/response content.",
+                span.name,
+                step.__name__,
+                exc_info=True,
+            )
+
+
+def _exclude_content_span_processor(span: LiveSpan) -> None:
+    """Redact content from every span of a content-excluded gateway trace.
+
+    Runs at every span end, before any exporter sees the span, so it covers the gateway
+    span itself and the provider model, guardrail, and judge spans nested under it. The
+    flag lives in the trace's own metadata, so the decision shares the trace's lifetime
+    and never depends on which request's context happens to be active when a span ends.
+
+    Like every MLflow span processor, this only sees spans ended through MLflow's tracing
+    APIs; spans a third-party OpenTelemetry instrumentation ends directly bypass it.
+    """
+    if getattr(span, _REDACTED_WHILE_OPEN_MARKER, False):
+        _scrub_span_content(span)
+        return
+
+    with InMemoryTraceManager.get_instance().get_trace(span.trace_id) as trace:
+        if trace is None or (
+            trace.info.trace_metadata.get(TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT) != "true"
+        ):
+            return
+        # The trace is exported when its root span ends, or once spans still open then
+        # have ended (e.g. a hung guardrail when the trace times out), so the root also
+        # redacts those right away.
+        open_spans = (
+            [s for s in trace.span_dict.values() if s is not span and s.end_time_ns is None]
+            if span.parent_id is None
+            else []
+        )
+    for open_span in open_spans:
+        setattr(open_span, _REDACTED_WHILE_OPEN_MARKER, True)
+    for s in [span, *open_spans]:
+        _scrub_span_content(s)
 
 
 @dataclasses.dataclass
@@ -48,6 +204,31 @@ def _extract_caller(request_headers: dict[str, str] | None) -> str | None:
         if product := user_agent.split("/")[0].strip():
             return product
     return None
+
+
+def build_gateway_trace_metadata(
+    endpoint_config: GatewayEndpointConfig,
+    metadata: dict[str, Any] | None = None,
+    request_headers: dict[str, str] | None = None,
+    request_type: GatewayRequestType | None = None,
+) -> dict[str, Any]:
+    """Trace metadata recorded for a gateway request: the endpoint, request type and caller,
+    on top of ``metadata`` (e.g. auth user info), plus the content-exclusion flag that makes
+    the trace's spans be redacted before export.
+    """
+    combined_metadata = metadata.copy() if metadata else {}
+    combined_metadata[TraceMetadataKey.GATEWAY_ENDPOINT_ID] = endpoint_config.endpoint_id
+    if endpoint_config.exclude_content:
+        # Registered here, by the only code that sets the flag, so a flagged trace can never
+        # go out without the processor that redacts it. Done on first use rather than at
+        # import, so processes that never serve such an endpoint don't pay a per-span check.
+        register_internal_span_processor(_exclude_content_span_processor)
+        combined_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] = "true"
+    if request_type:
+        combined_metadata[TraceMetadataKey.GATEWAY_REQUEST_TYPE] = request_type
+    if caller := _extract_caller(request_headers):
+        combined_metadata[TraceMetadataKey.GATEWAY_CALLER] = caller
+    return combined_metadata
 
 
 def _dump_payload(value: Any) -> Any:
@@ -91,12 +272,12 @@ def _gateway_span_attributes(
     request_headers: dict[str, str] | None = None,
 ) -> dict[str, str]:
     attrs = {
-        "endpoint_id": endpoint_config.endpoint_id,
-        "endpoint_name": endpoint_config.endpoint_name,
+        GatewaySpanAttributeKey.ENDPOINT_ID: endpoint_config.endpoint_id,
+        GatewaySpanAttributeKey.ENDPOINT_NAME: endpoint_config.endpoint_name,
     }
     if request_headers:
         if host := request_headers.get("host") or request_headers.get("Host"):
-            attrs["server_url"] = host
+            attrs[GatewaySpanAttributeKey.SERVER_URL] = host
     return attrs
 
 
@@ -105,6 +286,7 @@ _MODEL_SPAN_ATTRIBUTE_KEYS = [
     SpanAttributeKey.LLM_COST,
     SpanAttributeKey.MODEL,
     SpanAttributeKey.MODEL_PROVIDER,
+    SpanAttributeKey.MODEL_REGION,
 ]
 
 
@@ -189,6 +371,19 @@ def _maybe_create_distributed_span(
         _logger.debug("Failed to create distributed trace span for gateway call", exc_info=True)
 
 
+def _maybe_set_stream_status(
+    stream_status_resolver: Callable[[list[Any]], SpanStatus | None],
+    chunks: list[Any],
+) -> None:
+    try:
+        if (status := stream_status_resolver(chunks)) and (
+            span := mlflow.get_current_active_span()
+        ):
+            span.set_status(status)
+    except Exception:
+        _logger.debug("Failed to resolve gateway stream status", exc_info=True)
+
+
 def maybe_traced_gateway_call(
     func: Callable[..., Any],
     endpoint_config: GatewayEndpointConfig,
@@ -198,9 +393,16 @@ def maybe_traced_gateway_call(
     request_type: GatewayRequestType | None = None,
     on_complete: Callable[[], None] | None = None,
     message_format: str | None = None,
+    stream_status_resolver: Callable[[list[Any]], SpanStatus | None] | None = None,
 ) -> Callable[..., Any]:
     """
     Wrap a gateway function with tracing.
+
+    When the endpoint is configured with ``exclude_content``, request/response
+    content (span inputs/outputs, chat tools, stream chunk events, and error messages)
+    is dropped from the gateway span and every span nested under it before export,
+    while usage metadata (token usage, cost, model, latency, status code, exception
+    type) is kept.
 
     Args:
         func: The function to trace.
@@ -215,6 +417,10 @@ def maybe_traced_gateway_call(
         message_format: Optional message format string (e.g. ``"anthropic"``,
             ``"gemini"``) stored as ``mlflow.message.format`` on the span so the
             UI can render the Chat tab for provider-native response shapes.
+        stream_status_resolver: For streaming calls, a function that receives all chunks
+            once the stream completes and returns a status to set on the gateway span, or
+            ``None`` to keep the default. Use it when a provider reports a failure inside
+            the stream rather than through an HTTP error, so nothing raises.
 
     Returns:
         A traced version of the function.
@@ -236,13 +442,9 @@ def maybe_traced_gateway_call(
         "trace_destination": MlflowExperimentLocation(endpoint_config.experiment_id),
     }
 
-    # Build combined metadata with gateway-specific fields
-    combined_metadata = metadata.copy() if metadata else {}
-    combined_metadata[TraceMetadataKey.GATEWAY_ENDPOINT_ID] = endpoint_config.endpoint_id
-    if request_type:
-        combined_metadata[TraceMetadataKey.GATEWAY_REQUEST_TYPE] = request_type
-    if caller := _extract_caller(request_headers):
-        combined_metadata[TraceMetadataKey.GATEWAY_CALLER] = caller
+    combined_metadata = build_gateway_trace_metadata(
+        endpoint_config, metadata, request_headers, request_type
+    )
 
     # Wrap function to set metadata inside the trace context
     if inspect.isasyncgenfunction(func):
@@ -251,9 +453,14 @@ def maybe_traced_gateway_call(
         async def wrapper(*args, **kwargs):
             mlflow.update_current_trace(metadata=combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
+            chunks = []
             try:
                 async for item in func(*args, **kwargs):
+                    if stream_status_resolver:
+                        chunks.append(item)
                     yield item
+                if stream_status_resolver:
+                    _maybe_set_stream_status(stream_status_resolver, chunks)
             finally:
                 if on_complete:
                     try:
@@ -394,8 +601,9 @@ def aggregate_anthropic_messages_stream_chunks(
 
     Processes the following Anthropic streaming event types:
     - ``message_start``: extracts id, model, role, and input token usage
-    - ``content_block_start``: initialises text or tool_use content blocks
-    - ``content_block_delta``: appends text deltas and tool input JSON deltas
+    - ``content_block_start``: initialises text, thinking, redacted_thinking, tool_use, or server
+      tool (e.g. ``server_tool_use``, ``web_search_tool_result``) content blocks
+    - ``content_block_delta``: appends text, thinking, signature, and tool input JSON deltas
     - ``message_delta``: extracts stop_reason, stop_sequence, and output token usage
 
     Returns a dict matching the Anthropic Messages API non-streaming response shape::
@@ -458,7 +666,9 @@ def aggregate_anthropic_messages_stream_chunks(
                         "_input_json": "",
                     }
                 else:
-                    content_blocks[index] = {"type": "text", "text": block.get("text", "")}
+                    # Copy the block as-is so text, thinking, and redacted_thinking blocks
+                    # keep their type and fields (e.g. redacted_thinking ``data``).
+                    content_blocks[index] = dict(block)
             case {
                 "type": "content_block_delta",
                 "index": int(index),
@@ -470,6 +680,10 @@ def aggregate_anthropic_messages_stream_chunks(
                 match delta.get("type"):
                     case "text_delta":
                         block["text"] = block.get("text", "") + delta.get("text", "")
+                    case "thinking_delta":
+                        block["thinking"] = block.get("thinking", "") + delta.get("thinking", "")
+                    case "signature_delta":
+                        block["signature"] = block.get("signature", "") + delta.get("signature", "")
                     case "input_json_delta":
                         block["_input_json"] = block.get("_input_json", "") + delta.get(
                             "partial_json", ""
@@ -487,8 +701,8 @@ def aggregate_anthropic_messages_stream_chunks(
     # Finalise content blocks: parse accumulated tool input JSON
     content: list[dict[str, Any]] = []
     for block in (content_blocks[i] for i in sorted(content_blocks)):
-        if block["type"] == "tool_use":
-            raw_json = block.pop("_input_json", "")
+        # tool_use and server tool blocks (e.g. server_tool_use) stream their input as JSON deltas.
+        if (raw_json := block.pop("_input_json", None)) is not None:
             try:
                 block["input"] = json.loads(raw_json) if raw_json else {}
             except json.JSONDecodeError:
@@ -603,14 +817,22 @@ def aggregate_gemini_stream_generate_content_chunks(
     return result
 
 
+_OPENAI_RESPONSES_TERMINAL_EVENT_TYPES = frozenset({
+    "response.completed",
+    "response.incomplete",
+    "response.failed",
+})
+
+
 def aggregate_openai_responses_stream_chunks(
     chunks: list[bytes],
 ) -> dict[str, Any] | None:
     """
     Aggregate raw OpenAI Responses API SSE streaming chunks into a single response object.
 
-    The OpenAI Responses streaming API emits a ``response.completed`` event that contains
-    the fully-assembled response object — including all output items, content parts, and
+    The OpenAI Responses streaming API ends with a terminal event (``response.completed``,
+    ``response.incomplete``, or ``response.failed``) that contains the fully-assembled
+    response object — including all output items, content parts, status details, and
     token usage. This function locates that event and returns its ``response`` field,
     giving the same shape as a non-streaming Responses API call::
 
@@ -629,7 +851,7 @@ def aggregate_openai_responses_stream_chunks(
             ...
         }
 
-    Returns ``None`` if *chunks* is empty or contains no ``response.completed`` event.
+    Returns ``None`` if *chunks* is empty or contains no terminal event.
     """
     if not chunks:
         return None
@@ -646,13 +868,29 @@ def aggregate_openai_responses_stream_chunks(
         leftover = lines[-1]
         complete = b"\n".join(lines[:-1]) + b"\n"
         for event in parse_sse_lines(complete):
-            if event.get("type") == "response.completed":
+            if event.get("type") in _OPENAI_RESPONSES_TERMINAL_EVENT_TYPES:
                 return event.get("response")
 
     # Flush any remaining bytes that were not followed by a newline.
     if leftover:
         for event in parse_sse_lines(leftover):
-            if event.get("type") == "response.completed":
+            if event.get("type") in _OPENAI_RESPONSES_TERMINAL_EVENT_TYPES:
                 return event.get("response")
 
     return None
+
+
+def openai_responses_stream_status(chunks: list[bytes]) -> SpanStatus | None:
+    """
+    Return an ERROR status if an OpenAI Responses API stream ended with ``response.failed``.
+
+    The upstream request still succeeds with HTTP 200 in that case, so the span would
+    otherwise be marked OK. ``response.incomplete`` (e.g. ``max_output_tokens``) is a normal
+    outcome, like ``finish_reason="length"`` in Chat Completions, and keeps the default status.
+    """
+    response = aggregate_openai_responses_stream_chunks(chunks)
+    if not response or response.get("status") != "failed":
+        return None
+    error = response.get("error") or {}
+    description = ": ".join(filter(None, (error.get("code"), error.get("message"))))
+    return SpanStatus(SpanStatusCode.ERROR, description=description)

@@ -41,7 +41,10 @@ from sklearn.preprocessing import FunctionTransformer
 import mlflow
 import mlflow.pyfunc
 import mlflow.sklearn
-from mlflow.environment_variables import MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT
+from mlflow.environment_variables import (
+    MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
+    MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.models import ModelSignature
 from mlflow.models.signature import infer_signature
@@ -161,6 +164,62 @@ def sklearn_model():
     logreg_model = LogisticRegression()
     logreg_model.fit(X, y)
     return ModelWithData(model=logreg_model, inference_data=X)
+
+
+def test_spark_udf_refused_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_env,
+        mock.patch("mlflow.pyfunc._download_artifact_from_uri") as mock_download,
+        mock.patch("mlflow.pyfunc._get_pip_requirements_from_model_path") as mock_requirements,
+        mock.patch("mlflow.pyfunc.warn_dependency_requirement_mismatches") as mock_check_fn,
+        pytest.raises(MlflowException, match="Loading PyFunc models is disallowed"),
+    ):
+        mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_managed_env.assert_called_once_with()
+    mock_download.assert_not_called()
+    mock_requirements.assert_not_called()
+    mock_check_fn.assert_not_called()
+
+
+def test_spark_udf_allowed_in_managed_environment_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with mock.patch(
+        "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=True
+    ) as mock_managed_env:
+        udf = mlflow.pyfunc.spark_udf(spark, model_path, result_type="double", env_manager="local")
+
+    mock_managed_env.assert_called_with()
+    assert callable(udf)
+
+
+def test_spark_udf_not_refused_for_databricks_connect_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    # A remote Databricks Connect client must pass `prebuilt_env_uri`, so reaching that check
+    # shows the setting did not refuse the model.
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ),
+        mock.patch("mlflow.pyfunc.is_databricks_connect", return_value=True) as mock_dbconnect,
+        pytest.raises(RuntimeError, match="'prebuilt_env_uri' param is required"),
+    ):
+        mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_dbconnect.assert_called_with(spark)
 
 
 def test_spark_udf(spark, model_path):
@@ -629,8 +688,11 @@ def test_spark_udf_autofills_no_arguments(spark):
         with pytest.raises(
             MlflowException,
             match=r"Cannot apply udf because no column names specified",
-        ):
+        ) as exc_info:
             good_data.withColumn("res", udf())
+        assert (
+            "types: [long (required), long (required), long (required)]" in exc_info.value.message
+        )
 
     with mlflow.start_run() as run:
         # model without signature

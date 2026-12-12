@@ -1,8 +1,10 @@
+import inspect
 import logging
 from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Callable
 
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.genai.datasets import get_dataset
 from mlflow.genai.optimize import optimize_prompts
@@ -12,8 +14,8 @@ from mlflow.genai.optimize.optimizers import (
     MetaPromptOptimizer,
 )
 from mlflow.genai.prompts import load_prompt
-from mlflow.genai.scorers import builtin_scorers
 from mlflow.genai.scorers.base import Scorer
+from mlflow.genai.scorers.builtin_scorers import _get_builtin_scorer_class
 from mlflow.genai.scorers.registry import get_scorer
 from mlflow.protos.prompt_optimization_pb2 import (
     OPTIMIZER_TYPE_GEPA,
@@ -26,10 +28,37 @@ from mlflow.telemetry.events import OptimizePromptsJobEvent
 from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import set_experiment, start_run
+from mlflow.utils.validation import (
+    _validate_judge_inference_params,
+    _validate_third_party_scorer_data,
+)
 
 _logger = logging.getLogger(__name__)
 
 _DEFAULT_OPTIMIZATION_JOB_MAX_WORKERS = 2
+
+# Keyword options of `PromptVersion.format`. Dataset inputs are template variables only and
+# must not be able to set these, e.g. turn off the Jinja2 sandbox.
+_PROMPT_FORMAT_OPTIONS = frozenset(
+    name
+    for name, param in inspect.signature(PromptVersion.format).parameters.items()
+    if name != "self" and param.kind is not inspect.Parameter.VAR_KEYWORD
+)
+
+
+def _validate_no_format_options(inputs: Any) -> None:
+    if isinstance(inputs, dict) and (reserved := _PROMPT_FORMAT_OPTIONS.intersection(inputs)):
+        raise MlflowException.invalid_parameter_value(
+            f"Dataset inputs cannot use the reserved names {sorted(reserved)} as prompt "
+            "template variables."
+        )
+
+
+def _validate_dataset_inputs(df: Any) -> None:
+    # Check every record up front: `optimize_prompts` turns predict_fn errors on individual
+    # records into scored output strings instead of failing the job.
+    for inputs in df.get("inputs", []):
+        _validate_no_format_options(inputs)
 
 
 class OptimizerType(str, Enum):
@@ -176,7 +205,7 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
 
     scorers = []
     for name in scorer_names:
-        scorer_class = getattr(builtin_scorers, name, None)
+        scorer_class = _get_builtin_scorer_class(name)
         if scorer_class is not None:
             try:
                 scorer = scorer_class()
@@ -188,13 +217,18 @@ def _load_scorers(scorer_names: list[str], experiment_id: str) -> list[Scorer]:
         # Load from the registered scorer store if not a built-in scorer
         try:
             scorer = get_scorer(name=name, experiment_id=experiment_id)
-            scorers.append(scorer)
         except Exception as e:
             raise MlflowException.invalid_parameter_value(
                 f"Scorer '{name}' not found. It is neither a built-in scorer "
                 f"(e.g., 'Correctness', 'Safety') nor a registered scorer in "
                 f"experiment '{experiment_id}'. Error: {e}"
             )
+        # Scorers registered before the server checked scorer payloads can carry options the
+        # server now rejects, so the same checks run on the stored form here.
+        serialized = scorer.model_dump()
+        _validate_third_party_scorer_data(serialized)
+        _validate_judge_inference_params(serialized)
+        scorers.append(scorer)
 
     return scorers
 
@@ -238,6 +272,7 @@ def _build_predict_fn(prompt_uri: str) -> Callable[..., Any]:
     litellm_model = f"{provider}/{model_name}"
 
     def predict_fn(**kwargs: Any) -> Any:
+        _validate_no_format_options(kwargs)
         response = litellm.completion(
             model=litellm_model,
             messages=[{"role": "user", "content": prompt.format(**kwargs)}],
@@ -296,12 +331,18 @@ def optimize_prompts_job(
 
     # Resume the given run ID. Params have already been logged by the handler
     with start_run(run_id=run_id):
+        # Convert once and pass the DataFrame as training data; `to_df()` loads and hashes
+        # every record for MLflow-backed datasets. Doing it inside the run marks the run as
+        # failed if loading or validation raises.
+        train_data = dataset.to_df() if dataset is not None else None
+        if train_data is not None:
+            _validate_dataset_inputs(train_data)
         # Link source prompt to run for lineage
         client = MlflowClient()
         client.link_prompt_version_to_run(run_id=run_id, prompt=source_prompt)
         result = optimize_prompts(
             predict_fn=predict_fn,
-            train_data=dataset,
+            train_data=train_data,
             prompt_uris=[prompt_uri],
             optimizer=optimizer,
             scorers=loaded_scorers,

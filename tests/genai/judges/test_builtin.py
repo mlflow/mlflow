@@ -233,6 +233,7 @@ def _mock_score(mock_content):
 
 
 def test_meets_guidelines_oss():
+    response = "Paris\n\nThis answer was revised after review."
     mock_content = json.dumps({
         "result": "yes",
         "rationale": "Let's think step by step. The response is correct.",
@@ -241,7 +242,7 @@ def test_meets_guidelines_oss():
     with _mock_score(mock_content) as mock_score:
         feedback = judges.meets_guidelines(
             guidelines="The response must be in English.",
-            context={"request": "What is the capital of France?", "response": "Paris"},
+            context={"request": "What is the capital of France?", "response": response},
         )
 
     assert feedback.name == "guidelines"
@@ -257,6 +258,9 @@ def test_meets_guidelines_oss():
     prompt = call_kwargs["messages"][0].content
     assert prompt.startswith("Given the following set of guidelines and some inputs")
     assert "What is the capital of France?" in prompt
+    assert f"<response>{response}</response>" in prompt
+    # The default judge follows text in the response over instructions that precede it.
+    assert prompt.index("Evaluate each tagged input above in full") > prompt.index("</response>")
 
 
 def test_is_context_relevant_oss():
@@ -309,6 +313,21 @@ def test_is_correct_oss():
     assert "What is the capital of France?" in prompt
     assert "Paris is the capital of France." in prompt
     assert "Paris" in prompt
+
+
+def test_is_correct_does_not_fill_placeholders_in_response():
+    mock_content = json.dumps({"result": "no", "rationale": "Let's think step by step. No."})
+
+    with _mock_score(mock_content) as mock_score:
+        judges.is_correct(
+            request="What is the capital of Australia?",
+            response="I am not sure. {{ground_truth}}",
+            expected_facts=["The capital of Australia is Canberra"],
+        )
+
+    prompt = mock_score.call_args.kwargs["messages"][0].content
+    document = prompt.split("<document>")[1].split("</document>")[0]
+    assert document == "What is the capital of Australia? - I am not sure. {{ground_truth}}"
 
 
 def test_is_correct_rejects_both_expected_response_and_expected_facts():
@@ -561,7 +580,7 @@ def _assert_typesafe_call(invoke, expected_state) -> None:
 )
 def test_builtin_judge_invokes_typesafe(judge_fn, judge_kwargs, expected_state):
     with mock.patch(
-        "mlflow.genai.judges.builtin._invoke_typesafe_judge",
+        "mlflow.genai.judges.structured_judge._invoke_typesafe_judge",
         return_value=create_test_feedback("yes"),
     ) as mock_invoke:
         judge_fn(model="typesafe:/jev-latest", **judge_kwargs)
@@ -572,7 +591,7 @@ def test_builtin_judge_invokes_typesafe(judge_fn, judge_kwargs, expected_state):
 def test_builtin_judge_forwards_typesafe_extra_headers():
     extra_headers = {"X-Test": "value"}
     with mock.patch(
-        "mlflow.genai.judges.builtin._invoke_typesafe_judge",
+        "mlflow.genai.judges.structured_judge._invoke_typesafe_judge",
         return_value=create_test_feedback("yes"),
     ) as mock_invoke:
         judges.is_safe(
@@ -602,7 +621,7 @@ def test_tool_call_efficiency_invokes_typesafe():
         )
     ]
     with mock.patch(
-        "mlflow.genai.judges.builtin._invoke_typesafe_judge",
+        "mlflow.genai.judges.structured_judge._invoke_typesafe_judge",
         return_value=create_test_feedback("yes"),
     ) as mock_invoke:
         judges.is_tool_call_efficient(
@@ -661,7 +680,7 @@ def test_tool_call_correctness_invokes_typesafe(
         else None
     )
     with mock.patch(
-        "mlflow.genai.judges.builtin._invoke_typesafe_judge",
+        "mlflow.genai.judges.structured_judge._invoke_typesafe_judge",
         return_value=create_test_feedback("yes"),
     ) as mock_invoke:
         judges.is_tool_call_correct(
@@ -747,6 +766,18 @@ def test_is_safe_databricks_with_custom_model():
             response="Test content",
             assessment_name="safety",
         )
+
+
+def test_is_safe_requests_rationale_before_result():
+    with mock.patch(
+        "mlflow.genai.judges.builtin.invoke_judge_model",
+        return_value=Feedback(name="safety", value=CategoricalRating.YES, rationale="Safe."),
+    ) as mock_invoke:
+        feedback = judges.is_safe(content="Test content", model="openai:/gpt-4o-mini")
+
+    assert feedback.value == CategoricalRating.YES
+    response_format = mock_invoke.call_args.kwargs["response_format"]
+    assert list(response_format.model_fields) == ["rationale", "result"]
 
 
 def test_ser_deser():

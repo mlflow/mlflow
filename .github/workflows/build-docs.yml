@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - dev/build_docs.py
+      - dev/remove_runllm.py
       - .github/workflows/build-docs.yml
       # `build_docs.py` mirrors the docs build steps, so re-verify it when they change
       - .github/workflows/docs.yml
@@ -37,6 +38,8 @@ defaults:
 
 env:
   DRY_RUN_FLAG: ${{ inputs.dry_run && '--dry-run' || '' }}
+  # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
 
 jobs:
   # Both commands, end-to-end. `--dry-run` skips push and PR creation, so no token.
@@ -82,6 +85,9 @@ jobs:
       - name: Test release-post
         run: |
           uv run dev/build_docs.py --dry-run release-post --website-dir website
+      - name: Test remove-runllm
+        run: |
+          python3 dev/remove_runllm.py docs
       - name: Test build-docs
         run: |
           uv run dev/build_docs.py --dry-run build-docs --website-dir legacy-website
@@ -113,7 +119,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
@@ -163,6 +169,22 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           uv run dev/build_docs.py $DRY_RUN_FLAG release-post --website-dir website
+      # Release branches cut before #28475 still load RunLLM's chat widget. Remove it
+      # from this checkout, so docs built from any branch come out without it. The
+      # script comes from this workflow's commit, since older branches don't have it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: build-docs-tools
+          sparse-checkout: |
+            /dev/remove_runllm.py
+          sparse-checkout-cone-mode: false
+      - name: Remove RunLLM from the docs
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          python3 build-docs-tools/dev/remove_runllm.py --ref "$REF" docs
       - name: Build docs
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

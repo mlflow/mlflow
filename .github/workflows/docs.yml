@@ -31,6 +31,10 @@ defaults:
     shell: bash
     working-directory: docs
 
+env:
+  # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+
 permissions: {}
 cache-mode: none
 
@@ -124,7 +128,7 @@ jobs:
           VERSION="$(uv version | cut -d' ' -f2)"
           echo "{\"versions\": [\"$VERSION\"]}" > /tmp/docs-build/docs/versions.json
       - name: Upload build artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-build-${{ github.run_id }}
           path: /tmp/docs-build

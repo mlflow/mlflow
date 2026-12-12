@@ -112,6 +112,11 @@ const sidebarsSelfHosting: SidebarsConfig = {
       label: 'Deploying MLflow on Kubernetes (Helm)',
     },
     {
+      type: 'doc',
+      id: 'docker-compose',
+      label: 'Deploying MLflow with Docker Compose',
+    },
+    {
       type: 'category',
       label: 'Deploying MLflow to cloud',
       items: [
@@ -136,6 +141,11 @@ const sidebarsSelfHosting: SidebarsConfig = {
       type: 'doc',
       id: 'webhooks/index',
       label: 'Webhooks',
+    },
+    {
+      type: 'doc',
+      id: 'job-containers',
+      label: 'Code-based Scorers in Job Containers (Experimental)',
     },
     {
       type: 'doc',

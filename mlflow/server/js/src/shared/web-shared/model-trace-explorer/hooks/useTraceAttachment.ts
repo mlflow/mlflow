@@ -32,7 +32,8 @@ export const useTraceAttachment = ({
   const skipFetch = size !== undefined && exceedsRenderSizeLimit(contentType, size);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: [TRACE_ATTACHMENT_QUERY_KEY, traceId, attachmentId],
+    // The cached object URL is typed with `contentType`, so it must be part of the key.
+    queryKey: [TRACE_ATTACHMENT_QUERY_KEY, traceId, attachmentId, contentType],
     queryFn: async () => {
       const url = getAjaxUrl(
         `ajax-api/2.0/mlflow/get-trace-artifact?request_id=${encodeURIComponent(traceId)}&path=${encodeURIComponent(attachmentId)}`,

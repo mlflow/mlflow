@@ -111,7 +111,7 @@ claude mcp add mlflow-mcp -e MLFLOW_TRACKING_URI=<MLFLOW_TRACKING_URI> \
   </TabItem>
 </Tabs>
 
-Replace `<MLFLOW_TRACKING_URI>` with your MLflow tracking server URL:
+Replace `<MLFLOW_TRACKING_URI>` with your MLflow server URL:
 
 - **Local server**: `http://localhost:5000`
 - **Remote server**: `https://your-mlflow-server.com`
@@ -248,7 +248,7 @@ Agent: Uses `delete_traces` with timestamp-based filtering
 
 The MCP server respects standard MLflow environment variables:
 
-- `MLFLOW_TRACKING_URI`: MLflow tracking server URL
+- `MLFLOW_TRACKING_URI`: MLflow server URL
 - `MLFLOW_EXPERIMENT_ID`: Default experiment ID
 - `MLFLOW_MCP_TOOLS`: Controls which tool categories are enabled (see below)
 - Authentication variables for cloud providers (AWS, Azure, GCP)

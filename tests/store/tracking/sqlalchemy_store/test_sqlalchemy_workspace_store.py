@@ -52,11 +52,17 @@ from mlflow.environment_variables import (
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai import scorer as scorer_decorator
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
 from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
     SqlEntityAssociation,
     SqlExperiment,
+    SqlSkill,
+    SqlSkillAlias,
+    SqlSkillTag,
+    SqlSkillVersion,
+    SqlSkillVersionTag,
     SqlSpanCostDailyRollup,
     SqlTraceInfo,
     SqlTraceMetricDailyRollup,
@@ -67,10 +73,16 @@ from mlflow.store.tracking.gateway.config_resolver import (
     get_endpoint_config,
     get_resource_endpoint_configs,
 )
+from mlflow.store.tracking.scorer_list_scope import ScorerListScope
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
-from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey, TraceMetricKey
+from mlflow.tracing.constant import (
+    SpanAttributeKey,
+    TraceMetadataKey,
+    TraceMetricDimensionKey,
+    TraceMetricKey,
+)
 from mlflow.tracing.utils import generate_request_id_v2
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
@@ -80,6 +92,7 @@ from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
+    IS_MSSQL,
     _create_trace,
     create_test_span,
 )
@@ -91,6 +104,34 @@ from tests.store.tracking.sqlalchemy_store.test_sqlalchemy_store_scorers import 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):
+    store = workspace_tracking_store
+    with WorkspaceContext("scope-a"):
+        a = store.create_experiment("same")
+        store.register_scorer(a, "same", "{}")
+    with WorkspaceContext("scope-b"):
+        b = store.create_experiment("same")
+        store.register_scorer(b, "same", "{}")
+        deleted = store.create_experiment("deleted")
+        store.register_scorer(deleted, "same", "{}")
+        store.delete_experiment(deleted)
+        scope = ScorerListScope(experiment_ids=None)
+        assert [
+            (s.experiment_id, s.scorer_name)
+            for s in store.list_scorers_across_experiments(
+                [a, b, deleted, "999999"], scorer_scope=scope
+            )
+        ] == [(b, "same")]
+        assert [s.experiment_id for s in store.list_scorers(b, scorer_scope=scope)] == [b]
+        with pytest.raises(MlflowException, match="No Experiment"):
+            store.list_scorers(a, scorer_scope=scope)
+    with WorkspaceContext("scope-a"):
+        assert [
+            s.experiment_id
+            for s in store.list_scorers_across_experiments([a, b], scorer_scope=scope)
+        ] == [a]
 
 
 def _create_run(
@@ -213,6 +254,33 @@ def test_trace_rollup_invalidation_is_workspace_scoped(workspace_tracking_store,
                     "trace_metric",
                     "assessment",
                 }
+
+
+def test_query_trace_metrics_by_gateway_caller_is_workspace_scoped(workspace_tracking_store):
+    experiment_ids = {}
+    for workspace, caller in (("team-gateway-a", "judge"), ("team-gateway-b", "simulator")):
+        with WorkspaceContext(workspace):
+            experiment_id = workspace_tracking_store.create_experiment(f"{workspace}-experiment")
+            experiment_ids[workspace] = experiment_id
+            _create_trace(
+                workspace_tracking_store,
+                f"trace-{workspace}",
+                experiment_id,
+                trace_metadata={TraceMetadataKey.GATEWAY_CALLER: caller},
+            )
+
+    for workspace, caller in (("team-gateway-a", "judge"), ("team-gateway-b", "simulator")):
+        with WorkspaceContext(workspace):
+            result = workspace_tracking_store.query_trace_metrics(
+                experiment_ids=list(experiment_ids.values()),
+                view_type=MetricViewType.TRACES,
+                metric_name=TraceMetricKey.TRACE_COUNT,
+                aggregations=[MetricAggregation(AggregationType.COUNT)],
+                dimensions=[TraceMetricDimensionKey.GATEWAY_CALLER],
+            )
+            assert [(dp.dimensions, dp.values) for dp in result] == [
+                ({TraceMetricDimensionKey.GATEWAY_CALLER: caller}, {"COUNT": 1})
+            ]
 
 
 def test_query_trace_metrics_serves_rollups_only_for_active_workspace(
@@ -476,6 +544,37 @@ def test_search_runs_datasets_in_clause_is_workspace_scoped(workspace_tracking_s
             run_view_type=ViewType.ACTIVE_ONLY,
         )
         assert result == []
+
+
+def test_search_evaluation_datasets_name_in_is_workspace_scoped(workspace_tracking_store):
+    datasets = {}
+    for workspace in ["team-a", "team-b"]:
+        with WorkspaceContext(workspace):
+            datasets[workspace] = workspace_tracking_store.create_dataset(name="shared-name")
+            workspace_tracking_store.create_dataset(name="other-name")
+
+    for workspace in ["team-a", "team-b"]:
+        with WorkspaceContext(workspace):
+            results = workspace_tracking_store.search_datasets(
+                filter_string="name IN ('shared-name', 'missing')", max_results=1
+            )
+            assert [dataset.dataset_id for dataset in results] == [datasets[workspace].dataset_id]
+            assert results.token is None
+
+
+@pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
+@pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
+def test_search_evaluation_datasets_name_list_requires_in(
+    workspace_tracking_store, comparator, names
+):
+    for workspace in ["team-a", "team-b"]:
+        with WorkspaceContext(workspace):
+            with pytest.raises(
+                MlflowException,
+                match="List values for 'name' are only supported with the IN comparator",
+                check=lambda e: e.error_code == "INVALID_PARAMETER_VALUE",
+            ):
+                workspace_tracking_store.search_datasets(filter_string=f"name {comparator} {names}")
 
 
 def test_search_datasets_public_api_is_workspace_scoped(workspace_tracking_store):
@@ -779,6 +878,20 @@ def test_custom_artifact_location_rejected_in_workspace(workspace_tracking_store
         assert excinfo.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
+def test_rename_experiment_name_conflict_is_workspace_scoped(workspace_tracking_store):
+    with WorkspaceContext("team-a"):
+        workspace_tracking_store.create_experiment("taken")
+        exp_a_id = workspace_tracking_store.create_experiment("other")
+        with pytest.raises(MlflowException, match=r"Experiment\(name=taken\) already exists") as e:
+            workspace_tracking_store.rename_experiment(exp_a_id, "taken")
+        assert e.value.error_code == "RESOURCE_ALREADY_EXISTS"
+
+    with WorkspaceContext("team-b"):
+        exp_b_id = workspace_tracking_store.create_experiment("other")
+        workspace_tracking_store.rename_experiment(exp_b_id, "taken")
+        assert workspace_tracking_store.get_experiment(exp_b_id).name == "taken"
+
+
 def test_experiment_lifecycle_operations_are_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-a"):
         exp_a_id = workspace_tracking_store.create_experiment("lifecycle-exp")
@@ -1031,6 +1144,25 @@ def test_artifact_operations_enforce_workspace_isolation(workspace_tracking_stor
             ) as excinfo:
                 call()
             assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
+def test_log_spans_rejects_experiment_in_another_workspace(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(trace_id=trace_id)
+
+    with WorkspaceContext("team-a"):
+        experiment_id = workspace_tracking_store.create_experiment("span-experiment-owner")
+
+    with WorkspaceContext("team-b"):
+        with pytest.raises(
+            MlflowException, match=f"No Experiment with id={experiment_id} exists"
+        ) as excinfo:
+            workspace_tracking_store.log_spans(experiment_id, [span])
+        assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+    with WorkspaceContext("team-a"):
+        with pytest.raises(MlflowException, match=f"Trace with ID '{trace_id}' not found"):
+            workspace_tracking_store.get_trace_info(trace_id)
 
 
 def test_get_trace_is_workspace_scoped(workspace_tracking_store):
@@ -1495,6 +1627,40 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.delete_logged_model_tag(model_a.model_id, "key")
 
 
+def test_search_logged_models_latest_metric_filter_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    exp_ids = {}
+    # The two workspaces log the same history in opposite order, so only "team-metric-b"
+    # has a latest loss below the threshold.
+    for workspace, losses in [("team-metric-a", [0.05, 5.0]), ("team-metric-b", [5.0, 0.05])]:
+        exp_id, run = _create_run(workspace_tracking_store, workspace, f"exp-{workspace}", "run")
+        exp_ids[workspace] = exp_id
+        with WorkspaceContext(workspace):
+            model = workspace_tracking_store.create_logged_model(exp_id, f"model-{workspace}")
+            workspace_tracking_store.log_batch(
+                run.info.run_id,
+                metrics=[
+                    Metric("loss", loss, 1000 + step, step, model_id=model.model_id)
+                    for step, loss in enumerate(losses)
+                ],
+                params=[],
+                tags=[],
+            )
+
+    for workspace, expected_names in [
+        ("team-metric-a", []),
+        ("team-metric-b", ["model-team-metric-b"]),
+    ]:
+        with WorkspaceContext(workspace):
+            models = workspace_tracking_store.search_logged_models(
+                experiment_ids=list(exp_ids.values()),
+                filter_string="metrics.loss < 0.1",
+                order_by=[{"field_name": "metrics.loss", "ascending": True}],
+            )
+        assert [m.name for m in models] == expected_names
+
+
 def test_trace_tag_operations_are_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-trace-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-trace-a")
@@ -1520,7 +1686,8 @@ def test_trace_tag_operations_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.delete_trace_tag(trace_id_a, "key")
 
 
-def test_search_traces_is_workspace_scoped(workspace_tracking_store):
+@pytest.mark.parametrize("order_by", [None, ["timestamp DESC"]])
+def test_search_traces_is_workspace_scoped(workspace_tracking_store, order_by):
     with WorkspaceContext("team-search-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-search-a")
         trace_id_a = generate_request_id_v2()
@@ -1550,11 +1717,11 @@ def test_search_traces_is_workspace_scoped(workspace_tracking_store):
             )
 
         # Cross-workspace search returns nothing
-        results, _ = workspace_tracking_store.search_traces(locations=[exp_a])
+        results, _ = workspace_tracking_store.search_traces(locations=[exp_a], order_by=order_by)
         assert results == []
 
         # Same-workspace search works
-        results, _ = workspace_tracking_store.search_traces(locations=[exp_b])
+        results, _ = workspace_tracking_store.search_traces(locations=[exp_b], order_by=order_by)
         assert len(results) == 1
         assert results[0].trace_id == trace_id_b
 
@@ -1651,6 +1818,50 @@ def test_search_traces_with_assessment_numeric_filters_is_workspace_scoped(
             workspace_tracking_store.search_traces(
                 locations=[exp_b], filter_string='feedback.score > "high"'
             )
+
+
+def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+
+    with WorkspaceContext("team-assessment-pattern-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-assessment-pattern-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a)
+        workspace_tracking_store.create_assessment(
+            Feedback(trace_id="trace-a", name="rating", value="good", source=source)
+        )
+
+    with WorkspaceContext("team-assessment-pattern-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-assessment-pattern-b")
+        for trace_id, value in [("trace-b1", "good"), ("trace-b2", "café"), ("trace-b3", 4)]:
+            _create_trace(workspace_tracking_store, trace_id, exp_b)
+            workspace_tracking_store.create_assessment(
+                Feedback(trace_id=trace_id, name="rating", value=value, source=source)
+            )
+        workspace_tracking_store.create_assessment(
+            Expectation(trace_id="trace-b1", name="label", value="success", source=source)
+        )
+
+        def search(filter_string):
+            traces, _ = workspace_tracking_store.search_traces(
+                locations=[exp_b], filter_string=filter_string
+            )
+            return {trace.trace_id for trace in traces}
+
+        assert search("feedback.rating LIKE 'go%'") == {"trace-b1"}
+        assert search("feedback.rating ILIKE 'GOOD'") == {"trace-b1"}
+        assert search("feedback.rating LIKE '%café%'") == {"trace-b2"}
+        assert search("feedback.rating LIKE '4'") == {"trace-b3"}
+        assert search("expectation.label LIKE 'succ%'") == {"trace-b1"}
+        if not IS_MSSQL:
+            assert search("feedback.rating RLIKE '^good$'") == {"trace-b1"}
+            assert search("expectation.label RLIKE '^success$'") == {"trace-b1"}
+
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a], filter_string="feedback.rating LIKE 'go%'"
+        )
+        assert traces == []
 
 
 @pytest.mark.parametrize(
@@ -2221,6 +2432,53 @@ def test_endpoints_are_workspace_scoped(gateway_workspace_store):
         assert endpoints[0].endpoint_id == endpoint_a.endpoint_id
 
 
+def test_endpoint_exclude_content_is_workspace_scoped(gateway_workspace_store):
+    with WorkspaceContext("team-excl-a"):
+        secret_a = gateway_workspace_store.create_gateway_secret(
+            secret_name="excl-secret-a", secret_value={"api_key": "val-a"}
+        )
+        def_a = gateway_workspace_store.create_gateway_model_definition(
+            name="excl-def-a",
+            secret_id=secret_a.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        endpoint_a = gateway_workspace_store.create_gateway_endpoint(
+            name="excl-endpoint",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=def_a.model_definition_id,
+                    weight=1.0,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                )
+            ],
+            usage_tracking=True,
+            exclude_content=True,
+        )
+        assert endpoint_a.exclude_content is True
+
+        fetched = gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+        assert fetched.exclude_content is True
+        assert fetched.workspace == "team-excl-a"
+
+    with WorkspaceContext("team-excl-b"):
+        # The endpoint (and its exclude_content flag) is not visible or
+        # updatable from another workspace
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.update_gateway_endpoint(
+                endpoint_id=endpoint_a.endpoint_id, exclude_content=False
+            )
+
+    with WorkspaceContext("team-excl-a"):
+        updated = gateway_workspace_store.update_gateway_endpoint(
+            endpoint_id=endpoint_a.endpoint_id, exclude_content=False
+        )
+        assert updated.exclude_content is False
+
+
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):
     store = gateway_workspace_store
     with WorkspaceContext("team-budget-a"):
@@ -2300,6 +2558,33 @@ def test_user_budget_policies_are_workspace_scoped_rows(gateway_workspace_store)
         policies = store.list_budget_policies()
         assert [p.budget_policy_id for p in policies] == [policy_a.budget_policy_id]
         assert policies[0].target_value == "alice"
+
+
+def test_list_budget_policies_across_workspaces_ignores_the_active_workspace(
+    gateway_workspace_store,
+):
+    # The budget tracker keeps one set of windows for the whole server, so it needs every
+    # workspace's policies. The REST-facing listing stays workspace-scoped.
+    store = gateway_workspace_store
+    created = {}
+    for workspace in ("team-all-budget-a", "team-all-budget-b"):
+        with WorkspaceContext(workspace):
+            created[workspace] = store.create_budget_policy(
+                budget_unit=BudgetUnit.USD,
+                budget_amount=100.0,
+                duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+                target_scope=BudgetTargetScope.WORKSPACE,
+                budget_action=BudgetAction.REJECT,
+            ).budget_policy_id
+
+    with WorkspaceContext("team-all-budget-a"):
+        assert [p.budget_policy_id for p in store.list_budget_policies()] == [
+            created["team-all-budget-a"]
+        ]
+        assert {p.budget_policy_id for p in store.list_budget_policies_across_workspaces()} == set(
+            created.values()
+        )
+        assert {p.workspace for p in store.list_budget_policies_across_workspaces()} == set(created)
 
 
 def test_model_definitions_are_workspace_scoped(gateway_workspace_store):
@@ -2599,6 +2884,74 @@ def test_get_active_online_scorers_workspace_scoped(workspace_tracking_store):
         assert active_scorers[0].online_config.experiment_id == exp_a
 
 
+def test_upsert_online_scoring_config_custom_scorer_workspace_scoped(
+    workspace_tracking_store, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+    monkeypatch.setenv("MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND", "docker")
+
+    @scorer_decorator
+    def output_length(outputs) -> int:
+        return len(str(outputs))
+
+    with WorkspaceContext("team-custom-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-custom-a")
+        workspace_tracking_store.register_scorer(
+            exp_a, "output_length", json.dumps(output_length.model_dump())
+        )
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_a, scorer_name="output_length", sample_rate=0.5
+        )
+
+    with WorkspaceContext("team-custom-b"):
+        assert workspace_tracking_store.get_active_online_scorers() == []
+
+    with WorkspaceContext("team-custom-a"):
+        active_scorers = workspace_tracking_store.get_active_online_scorers()
+        assert [s.name for s in active_scorers] == ["output_length"]
+        assert active_scorers[0].online_config.experiment_id == exp_a
+
+
+def test_upsert_online_scoring_config_destination_options_workspace_scoped(
+    workspace_tracking_store,
+):
+    steered_judge = json.dumps({
+        "instructions_judge_pydantic_data": {
+            "model": "gateway:/my-endpoint",
+            "inference_params": {"api_base": "http://127.0.0.1:9/"},
+        }
+    })
+    with WorkspaceContext("team-steered-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-steered-a")
+        with mock.patch.object(
+            workspace_tracking_store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+        ):
+            workspace_tracking_store.register_scorer(exp_a, "judge", steered_judge)
+        with pytest.raises(MlflowException, match="must not contain 'api_base'"):
+            workspace_tracking_store.upsert_online_scoring_config(
+                experiment_id=exp_a, scorer_name="judge", sample_rate=0.5
+            )
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_a, scorer_name="judge", sample_rate=0.0
+        )
+
+    # A scorer with the same name in another workspace is checked on its own payload.
+    with WorkspaceContext("team-steered-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-steered-b")
+        with mock.patch.object(
+            workspace_tracking_store, "get_gateway_endpoint", return_value=_mock_gateway_endpoint()
+        ):
+            workspace_tracking_store.register_scorer(exp_b, "judge", _gateway_model_scorer_json())
+        workspace_tracking_store.upsert_online_scoring_config(
+            experiment_id=exp_b, scorer_name="judge", sample_rate=0.5
+        )
+        active_scorers = workspace_tracking_store.get_active_online_scorers()
+        assert [s.online_config.experiment_id for s in active_scorers] == [exp_b]
+
+    with WorkspaceContext("team-steered-a"):
+        assert workspace_tracking_store.get_active_online_scorers() == []
+
+
 def test_find_completed_sessions_workspace_scoped(workspace_tracking_store):
     with WorkspaceContext("team-sessions-a"):
         exp_a = workspace_tracking_store.create_experiment("exp-sessions-a")
@@ -2730,13 +3083,22 @@ def test_delete_dataset_records_workspace_scoped(workspace_tracking_store):
         assert len(records) == 2
         record_ids = [r.dataset_record_id for r in records]
 
+        before = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+
         # Same-workspace delete should succeed
-        deleted = workspace_tracking_store.delete_dataset_records(
-            dataset_a.dataset_id, record_ids[:1]
-        )
+        with mock.patch(
+            "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+            return_value=before.last_update_time + 1000,
+        ) as mock_time:
+            deleted = workspace_tracking_store.delete_dataset_records(
+                dataset_a.dataset_id, record_ids[:1]
+            )
+        mock_time.assert_called_once()
         assert deleted == 1
         remaining, _ = workspace_tracking_store._load_dataset_records(dataset_a.dataset_id)
         assert len(remaining) == 1
+        updated = workspace_tracking_store.get_dataset(dataset_a.dataset_id)
+        assert updated.digest != before.digest
 
 
 def test_gateway_config_resolver_scopes_bindings(gateway_workspace_store):
@@ -3286,3 +3648,142 @@ def test_review_queue_question_lock_holds_in_workspace_store(workspace_tracking_
             workspace_tracking_store.update_review_queue(queue.queue_id, schema_ids=[ls1.schema_id])
         updated = workspace_tracking_store.update_review_queue(queue.queue_id, users=["alice"])
         assert updated.users == ["alice"]
+
+
+@pytest.mark.parametrize(
+    "order_by", [None, ["name ASC"], ["status ASC", "severity DESC", "last_seen_timestamp DESC"]]
+)
+def test_extended_issue_fields_and_paging_are_workspace_scoped(workspace_tracking_store, order_by):
+    store = workspace_tracking_store
+    with WorkspaceContext("team-a"):
+        experiment_id = store.create_experiment("extended-issues")
+        for index in range(2):
+            store.create_issue(
+                experiment_id,
+                f"Issue {index}",
+                "",
+                issue_id=f"iss-team-a-{index}",
+                categories=["Cost", " COST "],
+                metadata={"private": "value"},
+            )
+        page = store.search_issues(
+            categories=[" cOsT "], include_total_count=True, max_results=1, order_by=order_by
+        )
+        assert page.total_count == 2
+        assert page.token
+        run = store.create_run(experiment_id, "user", 1, [], "run")
+    with WorkspaceContext("team-b"):
+        other_experiment = store.create_experiment("extended-issues")
+        assert store.search_issues(categories=["cost"], include_total_count=True).total_count == 0
+        with pytest.raises(MlflowException, match="not found"):
+            store.update_issue("iss-team-a-0", metadata={"private": "changed"}, categories=[])
+        with pytest.raises(MlflowException, match="page token"):
+            store.search_issues(
+                categories=["cost"],
+                order_by=order_by,
+                include_total_count=True,
+                max_results=1,
+                page_token=page.token,
+            )
+        with pytest.raises(MlflowException, match="not found"):
+            store.create_issue(
+                other_experiment, "Foreign source", "", source_run_id=run.info.run_id
+            )
+    with WorkspaceContext("team-a"):
+        assert store.get_issue("iss-team-a-0").metadata == {"private": "value"}
+        second = store.search_issues(
+            categories=["COST"],
+            include_total_count=True,
+            max_results=1,
+            page_token=page.token,
+            order_by=order_by,
+        )
+        assert second.total_count == 2
+        assert second[0].issue_id != page[0].issue_id
+
+
+def _seed_skill_registry_graph(session, workspace):
+    """One row in every skill-registry table, all belonging to *workspace*."""
+    session.add(SqlSkill(workspace=workspace, organization="acme", name="code-review"))
+    session.add(
+        SqlSkillVersion(
+            workspace=workspace,
+            organization="acme",
+            name="code-review",
+            version=1,
+            source_type="git",
+            source="s.git",
+        )
+    )
+    session.add(
+        SqlSkillTag(
+            workspace=workspace, organization="acme", name="code-review", key="k", value="v"
+        )
+    )
+    session.add(
+        SqlSkillVersionTag(
+            workspace=workspace,
+            organization="acme",
+            name="code-review",
+            version=1,
+            key="k",
+            value="v",
+        )
+    )
+    session.add(
+        SqlSkillAlias(
+            workspace=workspace, organization="acme", name="code-review", alias="prod", version=1
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "workspace_attribute"),
+    [
+        (SqlSkill, "workspace"),
+        (SqlSkillVersion, "workspace"),
+        (SqlSkillTag, "workspace"),
+        (SqlSkillVersionTag, "workspace"),
+        (SqlSkillAlias, "workspace"),
+    ],
+)
+def test_get_query_scopes_skill_registry_models_to_active_workspace(
+    workspace_tracking_store, model, workspace_attribute
+):
+    # Identical rows in two workspaces: a query that forgot to filter returns both.
+    with workspace_tracking_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_skill_registry_graph(session, "team-a")
+        _seed_skill_registry_graph(session, "team-b")
+
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            with workspace_tracking_store.ManagedSessionMaker() as session:
+                rows = workspace_tracking_store._get_query(session, model).all()
+                assert [getattr(row, workspace_attribute) for row in rows] == [workspace]
+
+
+# ---------------------------------------------------------------------------
+# MCP access endpoint workspace isolation
+# ---------------------------------------------------------------------------
+
+
+def _mcp_server_json(name: str, version: str) -> dict[str, str]:
+    return {"name": name, "version": version, "title": f"Test {name}"}
+
+
+@pytest.mark.parametrize("workspaces_enabled", [True], indirect=True)
+def test_search_mcp_access_endpoints_is_workspace_scoped(store):
+    name = "io.github.test/workspace-endpoints"
+    with WorkspaceContext("team-a"):
+        store.create_mcp_server_version(_mcp_server_json(name, "1.0.0"))
+        store.create_mcp_access_endpoint(name, "https://team-a.example.com", server_version="1.0.0")
+
+    with WorkspaceContext("team-b"):
+        store.create_mcp_server_version(_mcp_server_json(name, "1.0.0"))
+        endpoint = store.create_mcp_access_endpoint(
+            name, "https://team-b.example.com", server_version="1.0.0"
+        )
+        endpoints = store.search_mcp_access_endpoints(server_name=name)
+
+    assert [e.id for e in endpoints] == [endpoint.id]
+    assert [e.url for e in endpoints] == ["https://team-b.example.com"]

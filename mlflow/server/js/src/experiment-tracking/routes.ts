@@ -2,6 +2,9 @@ import { createMLflowRoutePath, generatePath } from '../common/utils/RoutingUtil
 import { type ExperimentPageTabName, ExperimentPageTabName as TabName } from './constants';
 import { OverviewTab } from './pages/experiment-overview/hooks/useOverviewTab';
 
+// Shared by the links that open the playground and the playground page that reads it.
+export const PLAYGROUND_ENDPOINT_QUERY_PARAM = 'endpoint';
+
 /**
  * Page identifiers for MLflow experiment tracking pages.
  * Keys should correspond to route paths.
@@ -18,11 +21,16 @@ export enum PageId {
   experimentPage = 'mlflow.experiment.details',
   // Child routes for experiment page:
   experimentPageTabOverview = 'mlflow.experiment.tab.overview',
+  experimentPageTabJourneyOverview = 'mlflow.experiment.tab.journey-overview',
+  experimentPageTabDashboard = 'mlflow.experiment.tab.dashboard',
   experimentPageTabRuns = 'mlflow.experiment.tab.runs',
   experimentPageTabModels = 'mlflow.experiment.tab.models',
   experimentPageTabTraces = 'mlflow.experiment.tab.traces',
   experimentPageTabTraceDetail = 'mlflow.experiment.tab.trace-detail',
   experimentPageTabEvaluationRuns = 'mlflow.experiment.tab.evaluation-runs',
+  experimentPageTabIssues = 'mlflow.experiment.tab.issues',
+  experimentPageTabIssueDetectionRuns = 'mlflow.experiment.tab.issue-detection-runs',
+  experimentPageTabEvaluationRunDetails = 'mlflow.experiment.tab.evaluation-run-details',
   experimentPageTabDatasets = 'mlflow.experiment.tab.datasets',
   experimentPageTabDatasetDetail = 'mlflow.experiment.tab.dataset-detail',
   experimentPageTabChatSessions = 'mlflow.experiment.tab.chat-sessions',
@@ -30,6 +38,7 @@ export enum PageId {
   experimentPageTabScorers = 'mlflow.experiment.tab.scorers',
   experimentPageTabReviewQueue = 'mlflow.experiment.tab.review-queue',
   experimentPageTabPlayground = 'mlflow.experiment.tab.playground',
+  experimentPageTabSettings = 'mlflow.experiment.tab.settings',
   experimentPageTabPrompts = 'mlflow.experiment.prompts.list',
   experimentPageTabPromptDetails = 'mlflow.experiment.prompt.details',
   // Child routes for experiment page - end
@@ -58,6 +67,12 @@ export class RoutePaths {
   static get experimentPageTabOverview() {
     return createMLflowRoutePath('/experiments/:experimentId/overview/:overviewTab');
   }
+  static get experimentPageTabJourneyOverview() {
+    return createMLflowRoutePath('/experiments/:experimentId/overview');
+  }
+  static get experimentPageTabDashboard() {
+    return createMLflowRoutePath('/experiments/:experimentId/dashboard/:overviewTab');
+  }
   static get experimentPageTabRuns() {
     return createMLflowRoutePath('/experiments/:experimentId/runs');
   }
@@ -79,11 +94,14 @@ export class RoutePaths {
   static get experimentPageTabEvaluationRuns() {
     return createMLflowRoutePath('/experiments/:experimentId/evaluation-runs');
   }
-  static get experimentPageTabIssueDetectionRunDetails() {
-    return createMLflowRoutePath('/experiments/:experimentId/evaluation-runs/:runUuid');
+  static get experimentPageTabIssues() {
+    return createMLflowRoutePath('/experiments/:experimentId/issues');
   }
-  static get experimentPageTabIssueDetectionRunDetailsWithTab() {
-    return createMLflowRoutePath('/experiments/:experimentId/evaluation-runs/:runUuid/*');
+  static get experimentPageTabIssueDetectionRuns() {
+    return createMLflowRoutePath('/experiments/:experimentId/issues/runs');
+  }
+  static get experimentPageTabEvaluationRunDetails() {
+    return createMLflowRoutePath('/experiments/:experimentId/evaluation-runs/:runUuid/details');
   }
   static get experimentPageTabDatasets() {
     return createMLflowRoutePath('/experiments/:experimentId/datasets');
@@ -96,6 +114,9 @@ export class RoutePaths {
   }
   static get experimentPageTabReviewQueue() {
     return createMLflowRoutePath('/experiments/:experimentId/review-queue');
+  }
+  static get experimentPageTabSettings() {
+    return createMLflowRoutePath('/experiments/:experimentId/settings');
   }
   // Child routes for experiment page - end
   static get experimentLoggedModelDetailsPageTab() {
@@ -208,7 +229,10 @@ class Routes {
 
   static getExperimentPageTabRoute(experimentId: string, tabName: ExperimentPageTabName) {
     if (tabName === TabName.Overview) {
-      return generatePath(RoutePaths.experimentPageTabOverview, {
+      return generatePath(RoutePaths.experimentPageTabJourneyOverview, { experimentId });
+    }
+    if (tabName === TabName.Dashboard) {
+      return generatePath(RoutePaths.experimentPageTabDashboard, {
         experimentId,
         overviewTab: OverviewTab.Usage,
       });
@@ -216,12 +240,29 @@ class Routes {
     return generatePath(RoutePaths.experimentPageTabbed, { experimentId, tabName });
   }
 
+  static getIssueDetectionRunsRoute(experimentId: string) {
+    return generatePath(RoutePaths.experimentPageTabIssueDetectionRuns, { experimentId });
+  }
+
   static getExperimentPageTabSingleChatSessionRoute(experimentId: string, sessionId: string) {
-    return generatePath(RoutePaths.experimentPageTabSingleChatSession, { experimentId, sessionId });
+    // generatePath does not encode params; useParams decodes them, so encode here to keep `/`, `#`, `?`, `%` intact.
+    return generatePath(RoutePaths.experimentPageTabSingleChatSession, {
+      experimentId,
+      sessionId: encodeURIComponent(sessionId),
+    });
   }
 
   static getExperimentPageDatasetDetailRoute(experimentId: string, datasetId: string) {
     return generatePath(RoutePaths.experimentPageTabDatasetDetail, { experimentId, datasetId });
+  }
+
+  static getExperimentPagePlaygroundRoute(experimentId: string, { endpointName }: { endpointName?: string } = {}) {
+    const path = generatePath(RoutePaths.experimentPageTabPlayground, { experimentId });
+    if (!endpointName) {
+      return path;
+    }
+    const params = new URLSearchParams({ [PLAYGROUND_ENDPOINT_QUERY_PARAM]: endpointName });
+    return `${path}?${params.toString()}`;
   }
 
   static getExperimentLoggedModelDetailsPage(experimentId: string, loggedModelId: string) {
@@ -265,12 +306,8 @@ class Routes {
     });
   }
 
-  static getIssueDetectionRunDetailsRoute(experimentId: string, runUuid: string) {
-    return generatePath(RoutePaths.experimentPageTabIssueDetectionRunDetails, { experimentId, runUuid });
-  }
-
-  static getIssueDetectionRunDetailsTabRoute(experimentId: string, runUuid: string, tabName: string) {
-    return `${generatePath(RoutePaths.experimentPageTabIssueDetectionRunDetails, { experimentId, runUuid })}/${tabName}`;
+  static getEvaluationRunDetailsRoute(experimentId: string, runUuid: string) {
+    return generatePath(RoutePaths.experimentPageTabEvaluationRunDetails, { experimentId, runUuid });
   }
 
   /**

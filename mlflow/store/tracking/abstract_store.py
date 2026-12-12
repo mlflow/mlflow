@@ -9,6 +9,7 @@ from mlflow.entities import (
     DatasetInput,
     DatasetRecord,
     Issue,
+    IssueDetectionRun,
     IssueSeverity,
     IssueStatus,
     LifecycleStage,
@@ -26,6 +27,10 @@ from mlflow.entities.trace_metrics import (
     MetricAggregation,
     MetricDataPoint,
     MetricViewType,
+)
+from mlflow.store.tracking.scorer_list_scope import (
+    ScorerListScope,
+    reject_unsupported_scorer_scope,
 )
 
 if TYPE_CHECKING:
@@ -51,6 +56,7 @@ from mlflow.store.tracking import (
 )
 from mlflow.store.tracking.gateway import GatewayStoreMixin
 from mlflow.store.tracking.mcp_server_registry import MCPServerRegistryMixin
+from mlflow.store.tracking.skill_registry import SkillRegistryMixin
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.utils import mlflow_tags
@@ -58,9 +64,15 @@ from mlflow.utils.annotations import developer_stable, requires_sql_backend
 from mlflow.utils.async_logging.async_logging_queue import AsyncLoggingQueue
 from mlflow.utils.async_logging.run_operations import RunOperations
 
+# A detection run is a job on the tracking server, so a local store has nowhere to run one.
+_ISSUE_DETECTION_NEEDS_A_SERVER = (
+    "Issue detection runs on an MLflow tracking server with job execution enabled. Set the "
+    "tracking URI to such a server."
+)
+
 
 @developer_stable
-class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
+class AbstractStore(SkillRegistryMixin, MCPServerRegistryMixin, GatewayStoreMixin):
     """
     Abstract class for Backend Storage.
     This class defines the API interface for front ends to connect with various types of backends.
@@ -706,6 +718,10 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
         source_run_id: str | None = None,
         categories: list[str] | None = None,
         created_by: str | None = None,
+        *,
+        issue_id: str | None = None,
+        last_seen_timestamp: int | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> Issue:
         """
         Create a new issue.
@@ -720,6 +736,9 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
             source_run_id: Optional MLflow run ID that discovered this issue.
             categories: Optional list of categories for the issue.
             created_by: Optional identifier for who created this issue.
+            issue_id: Optional iss-* ID (at most 36 characters); reuse returns a conflict.
+            last_seen_timestamp: Latest observation in milliseconds; defaults to creation time.
+            metadata: String metadata map (at most 100 entries).
 
         Returns:
             The created Issue entity.
@@ -745,6 +764,12 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
         name: str | None = None,
         description: str | None = None,
         severity: IssueSeverity | None = None,
+        *,
+        categories: list[str] | None = None,
+        last_seen_timestamp: int | None = None,
+        last_updated_by: str | None = None,
+        metadata: dict[str, str] | None = None,
+        delete_metadata_keys: list[str] | None = None,
     ) -> Issue:
         """
         Update an existing issue.
@@ -755,6 +780,11 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
             name: Optional new name for the issue.
             description: Optional new description.
             severity: Optional new severity level.
+            categories: Replacement categories; [] clears them and None leaves them unchanged.
+            last_seen_timestamp: Latest observation in milliseconds; never moves backwards.
+            last_updated_by: Update actor, overridden by the authenticated HTTP user when available.
+            metadata: Entries to merge with existing metadata.
+            delete_metadata_keys: Metadata keys to remove; cannot overlap metadata updates.
 
         Returns:
             The updated Issue entity.
@@ -768,6 +798,14 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
         max_results: int | None = None,
         page_token: str | None = None,
         include_trace_count: bool = False,
+        *,
+        name: str | None = None,
+        statuses: list[str] | None = None,
+        severities: list[str] | None = None,
+        categories: list[str] | None = None,
+        order_by: list[str] | None = None,
+        include_total_count: bool = False,
+        view: Literal["basic", "full"] | None = None,
     ) -> PagedList[Issue]:
         """
         Search for issues matching the given filters.
@@ -778,11 +816,72 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
             max_results: Maximum number of results to return.
             page_token: Token for pagination.
             include_trace_count: Whether to include the count of traces impacted by each issue.
+            name: Case-insensitive literal substring of the name (not a wildcard pattern).
+            statuses: Accepted status values, ORed within the list.
+            severities: Accepted severity values, ORed within the list.
+            categories: Match any category, ignoring case and surrounding whitespace.
+                Different filter fields are ANDed.
+            order_by: Field and optional ASC/DESC; supports name, status, severity and timestamps.
+                Issue ID breaks ties. Omit to retain the legacy severity/count/creation ordering.
+            include_total_count: Return the matching count before pagination in total_count.
+            view: "basic" returns an empty description and omits root_causes and metadata.
+                The default is "full".
 
         Returns:
             A PagedList of Issue entities.
         """
         raise MlflowNotImplementedException()
+
+    def detect_issues(
+        self,
+        experiment_id: str,
+        *,
+        filter_string: str | None = None,
+        model: str | None = None,
+        trace_ids: list[str] | None = None,
+        idempotency_token: str | None = None,
+    ) -> IssueDetectionRun:
+        """
+        Start an issue detection run over an experiment's traces.
+
+        Args:
+            experiment_id: The experiment whose traces to analyze.
+            filter_string: Restricts the run to traces matching this ``search_traces`` filter.
+            model: The model to analyze traces with, as ``"<provider>:/<model>"`` or
+                ``"gateway:/<endpoint>"``.
+            trace_ids: The IDs of the traces to analyze. Cannot be combined with
+                ``filter_string``.
+            idempotency_token: Makes the request safe to retry: a request with the same token
+                as the caller's earlier one returns the run that request started.
+
+        Returns:
+            The run, which has just started.
+        """
+        raise MlflowNotImplementedException(_ISSUE_DETECTION_NEEDS_A_SERVER)
+
+    def get_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Get an issue detection run.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        raise MlflowNotImplementedException(_ISSUE_DETECTION_NEEDS_A_SERVER)
+
+    def cancel_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Cancel an issue detection run. Canceling a run that has ended returns it unchanged.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        raise MlflowNotImplementedException(_ISSUE_DETECTION_NEEDS_A_SERVER)
 
     def log_spans(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
         """
@@ -1679,26 +1778,60 @@ class AbstractStore(MCPServerRegistryMixin, GatewayStoreMixin):
         """
         raise NotImplementedError(self.__class__.__name__)
 
-    def list_scorers(self, experiment_id) -> list[ScorerVersion]:
+    @property
+    def supports_scorer_list_scope(self) -> bool:
+        """Whether both scorer listing methods enforce the complete scope before loading payloads.
+
+        Overrides of either listing method must preserve enforcement (including exclusions)
+        or disable this capability. Unsupported concrete scopes, including empty scopes, are
+        rejected rather than retried without authorization restrictions.
+        """
+        return False
+
+    def _filter_valid_scorer_experiment_ids(self, experiment_ids) -> list[str]:
+        """Filter only unrepresentable grant-derived IDs before metadata binding.
+
+        The handler calls this before active-experiment validation for open-ended
+        finite scopes. Pass-through is safe for backends accepting all supplied IDs;
+        this is not validation of caller selectors or permission to hide store errors.
+        """
+        return list(experiment_ids)
+
+    def _get_scorer_names_by_ids(self, scorer_ids: list[str]) -> dict[str, str] | None:
+        """Private auth lookup of raw names for scorers with surviving versions.
+
+        Ignore experiment lifecycle but retain workspace isolation. Return None to
+        use the legacy batch-listing lookup on backends without this metadata hook.
+        """
+        return None
+
+    def list_scorers(
+        self, experiment_id, *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         List all scorers for an experiment.
 
         Args:
             experiment_id: The experiment ID.
+            scorer_scope: Private authorization scope; unsupported concrete values reject.
 
         Returns:
             List of mlflow.entities.scorer.ScorerVersion objects
             (latest version for each scorer name).
         """
+        reject_unsupported_scorer_scope(scorer_scope)
         raise NotImplementedError(self.__class__.__name__)
 
-    def list_scorers_across_experiments(self, experiment_ids: list[str]) -> list[ScorerVersion]:
+    def list_scorers_across_experiments(
+        self, experiment_ids: list[str], *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         List all scorers across multiple experiments in one batch. The default
         impl just iterates ``list_scorers`` per experiment; ``SqlAlchemyStore``
         overrides with a single JOIN for admin pickers that need to enumerate
         scorers across hundreds of experiments without N+1 round trips.
         """
+        reject_unsupported_scorer_scope(scorer_scope)
         result: list[ScorerVersion] = []
         for exp_id in experiment_ids:
             result.extend(self.list_scorers(exp_id))

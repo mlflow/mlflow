@@ -15,6 +15,7 @@ from mlflow.gateway.providers.vertex_ai import VertexAIProvider, _get_vertex_ai_
 from mlflow.gateway.schemas import chat, completions
 
 from tests.gateway.tools import MockAsyncResponse, MockAsyncStreamingResponse, mock_http_client
+from tests.helper_functions import service_account_key
 
 
 def _mock_credentials():
@@ -265,6 +266,21 @@ async def test_chat_tool_calling_omits_function_call_id():
     assert function_call["args"] == {"location": "Singapore"}
 
 
+@pytest.mark.parametrize("tool_call_id", ["call_002", None])
+@pytest.mark.asyncio
+async def test_chat_tool_message_with_unmatched_tool_call_id_returns_422(tool_call_id):
+    provider = _make_provider()
+    payload = _tool_calling_second_turn_payload()
+    if tool_call_id is None:
+        del payload["messages"][2]["tool_call_id"]
+    else:
+        payload["messages"][2]["tool_call_id"] = tool_call_id
+
+    with pytest.raises(AIGatewayException, match="does not match any tool call") as exc_info:
+        await provider.chat(chat.RequestPayload(**payload))
+    assert exc_info.value.status_code == 422
+
+
 @pytest.mark.asyncio
 async def test_chat_tool_calling_preserves_thought_signature():
     provider = _make_provider()
@@ -338,6 +354,26 @@ async def test_chat_stream_tool_calling_omits_function_call_id():
     contents = mock_client.post.call_args[1]["json"]["contents"]
     assert "id" not in _find_part(contents, "functionCall")
     assert "id" not in _find_part(contents, "functionResponse")
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_raises_on_in_band_error():
+    provider = _make_provider()
+    stream_resp = [
+        b'data: {"candidates": [{"content": {"parts": [{"text": "a"}]}}]}\n\n',
+        b'data: {"error": {"code": 500, "message": "Internal error", "status": "INTERNAL"}}\n\n',
+    ]
+    mock_client = mock_http_client(MockAsyncStreamingResponse(stream_resp))
+    payload = {"messages": [{"role": "user", "content": "Hi"}], "stream": True}
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        stream = provider.chat_stream(chat.RequestPayload(**payload))
+        first = await anext(stream)
+        with pytest.raises(
+            AIGatewayException, match="Vertex AI returned INTERNAL while streaming: Internal error"
+        ):
+            await anext(stream)
+    assert first.choices[0].delta.content == "a"
 
 
 def test_adapter_class_matches_the_active_delegate():
@@ -449,6 +485,42 @@ def test_anthropic_betas_config(value, expected):
 def test_custom_location():
     config = VertexAIConfig(vertex_project="my-project", vertex_location="europe-west4")
     assert config.vertex_location == "europe-west4"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "",
+        "global",
+        "us",
+        "eu",
+        "us-central1",
+        "us-east5",
+        "europe-west4",
+        "asia-southeast1",
+    ],
+)
+def test_vertex_location_valid(location):
+    config = VertexAIConfig(vertex_project="my-project", vertex_location=location)
+    assert config.vertex_location == location
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "evil.example",
+        "evil.example/#",
+        "x.evil.example?",
+        "example.com",
+        "https://example.com",
+        "example/path",
+        "location@host",
+        "us-central1\n",
+    ],
+)
+def test_vertex_location_invalid(location):
+    with pytest.raises(ValidationError, match="vertex_location"):
+        VertexAIConfig(vertex_project="my-project", vertex_location=location)
 
 
 def test_global_endpoint_when_no_location():
@@ -1146,3 +1218,189 @@ def test_credentials_with_adc():
         headers = provider.headers
         mock_default.assert_called_once()
         assert headers == {"Authorization": "Bearer mock-access-token"}
+
+
+def _make_provider_with_credentials(vertex_credentials):
+    config = VertexAIConfig(vertex_project="my-project", vertex_credentials=vertex_credentials)
+    endpoint_config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={"provider": "vertex_ai", "name": "gemini-2.0-flash", "config": config.model_dump()},
+    )
+    return VertexAIProvider(endpoint_config)
+
+
+# Operator-owned configurations (the YAML gateway, client-side judges) may give a path. Stored
+# gateway secrets are validated in mlflow.server.gateway_api before they reach the provider.
+@pytest.mark.parametrize("from_file", [False, True])
+def test_credentials_with_service_account_key(from_file, tmp_path):
+    creds_json = service_account_key()
+    vertex_credentials = creds_json
+    if from_file:
+        vertex_credentials = tmp_path / "key.json"
+        vertex_credentials.write_text(creds_json)
+    provider = _make_provider_with_credentials(str(vertex_credentials))
+
+    with (
+        mock.patch(
+            "google.oauth2.service_account.Credentials.from_service_account_info",
+            return_value=_mock_credentials(),
+        ) as from_info,
+        mock.patch("google.auth.transport.requests.Request") as request,
+    ):
+        assert provider.headers == {"Authorization": "Bearer mock-access-token"}
+    request.assert_called_once()
+    from_info.assert_called_once_with(
+        json.loads(creds_json), scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+
+
+def _cache_control_messages():
+    return [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": "Rules", "cache_control": {"type": "ephemeral"}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Doc", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+            ],
+        },
+    ]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.asyncio
+async def test_claude_chat_sends_cache_control(stream):
+    provider = _make_claude_provider()
+    if stream:
+        mock_client = mock_http_client(MockAsyncStreamingResponse(_claude_stream_data()))
+    else:
+        mock_client = mock_http_client(MockAsyncResponse(_claude_chat_response()))
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        payload = chat.RequestPayload(messages=_cache_control_messages(), stream=stream)
+        if stream:
+            [chunk async for chunk in provider.chat_stream(payload)]
+        else:
+            await provider.chat(payload)
+
+    body = mock_client.post.call_args.kwargs["json"]
+    assert body["system"] == [
+        {"type": "text", "text": "Rules", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert body["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Doc", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+            ],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_maas_chat_does_not_send_cache_control():
+    provider = _make_maas_provider("meta/llama-3.1-405b-instruct-maas")
+    mock_client = mock_http_client(MockAsyncResponse(_maas_chat_response()))
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(messages=_cache_control_messages()))
+
+    assert mock_client.post.call_args.kwargs["json"]["messages"] == [
+        {"role": "system", "content": [{"type": "text", "text": "Rules"}]},
+        {"role": "user", "content": [{"type": "text", "text": "Doc"}]},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model_name", "expected"),
+    [
+        ("claude-sonnet-4-5@20251101", True),
+        ("gemini-2.0-flash", False),
+        ("meta/llama-3.1-405b-instruct-maas", False),
+    ],
+)
+def test_supports_cache_control_only_for_claude(model_name, expected):
+    endpoint_config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={
+            "provider": "vertex_ai",
+            "name": model_name,
+            "config": {"vertex_project": "my-gcp-project", "vertex_location": "us-central1"},
+        },
+    )
+    assert VertexAIProvider(endpoint_config)._supports_cache_control() is expected
+
+
+@pytest.mark.asyncio
+async def test_maas_chat_does_not_send_thought_signature():
+    provider = _make_maas_provider("meta/llama-3.1-405b-instruct-maas")
+    mock_client = mock_http_client(MockAsyncResponse(_maas_chat_response()))
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+    }
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.chat(
+            chat.RequestPayload(
+                messages=[
+                    {"role": "user", "content": "What's the weather in Paris?"},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [{**tool_call, "thought_signature": "sig_1"}],
+                    },
+                    {"role": "tool", "tool_call_id": "call_1", "content": '{"temperature": 20}'},
+                ]
+            )
+        )
+
+    assert mock_client.post.call_args.kwargs["json"]["messages"][1] == {
+        "role": "assistant",
+        "tool_calls": [tool_call],
+    }
+
+
+@pytest.mark.parametrize(
+    ("model_name", "expected"),
+    [
+        ("claude-sonnet-4-5@20251101", False),
+        ("gemini-2.0-flash", True),
+        ("meta/llama-3.1-405b-instruct-maas", False),
+    ],
+)
+def test_supports_thought_signatures_only_for_gemini(model_name, expected):
+    endpoint_config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={
+            "provider": "vertex_ai",
+            "name": model_name,
+            "config": {"vertex_project": "my-gcp-project", "vertex_location": "us-central1"},
+        },
+    )
+    assert VertexAIProvider(endpoint_config)._supports_thought_signatures() is expected
+
+
+@pytest.mark.parametrize("location", [None, "global", "eu", "europe-west4"])
+@pytest.mark.parametrize("model", ["gemini-3.5-flash", "claude-sonnet-4-5", "mistral-large"])
+def test_vertex_provider_attributes_include_effective_location(location, model):
+    config = EndpointConfig(
+        name="vertex-endpoint",
+        endpoint_type="llm/v1/chat",
+        model={
+            "provider": "vertex_ai",
+            "name": model,
+            "config": {"vertex_project": "test-project", "vertex_location": location},
+        },
+    )
+    provider = VertexAIProvider(config)
+    attributes = provider._get_provider_attributes()
+    assert attributes["mlflow.llm.provider"] == "vertex_ai"
+    assert attributes["mlflow.llm.region"] == (
+        location or ("us-central1" if model == "mistral-large" else "global")
+    )

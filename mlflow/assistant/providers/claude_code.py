@@ -22,13 +22,21 @@ from mlflow.assistant.custom_view import (
     is_custom_view_request,
     parse_custom_view_response,
 )
-from mlflow.assistant.providers._subprocess_stream import SubprocessLineStream
+from mlflow.assistant.providers._subprocess_stream import (
+    SubprocessLineStream,
+    assistant_subprocess_env,
+)
 from mlflow.assistant.providers.base import (
     AssistantProvider,
     CLINotInstalledError,
     NotAuthenticatedError,
     assistant_sandbox_enabled,
     load_config_or_default,
+)
+from mlflow.assistant.providers.tool_executor import (
+    apply_tool_workspace,
+    restrict_permissions_for_remote,
+    tool_workspace_env,
 )
 from mlflow.assistant.types import (
     ContentBlock,
@@ -396,9 +404,11 @@ class ClaudeCodeProvider(AssistantProvider):
 
     @property
     def allows_remote_access(self) -> bool:
-        # In local mode the CLI runs on the host, so it must stay localhost-only. In sandbox mode
-        # it runs isolated in a container, so it can safely serve remote clients.
-        return assistant_sandbox_enabled()
+        # Local-only. The Claude Code CLI authenticates with host-side credentials (an interactive
+        # login or ANTHROPIC_API_KEY on the server) that belong to the operator, not the remote
+        # caller. Even when sandboxed there is no per-user credential to run it as, so it must never
+        # serve remote clients; only the Gateway provider does.
+        return False
 
     def is_available(self) -> bool:
         # In sandbox mode the CLI runs inside the operator-provided image, not on the host, so
@@ -443,6 +453,7 @@ class ClaudeCodeProvider(AssistantProvider):
                 capture_output=True,
                 text=True,
                 timeout=30,
+                env=assistant_subprocess_env(),
             )
 
             if result.returncode == 0:
@@ -542,8 +553,9 @@ class ClaudeCodeProvider(AssistantProvider):
         if structured_custom_view:
             cmd.extend(["--json-schema", json.dumps(CUSTOM_VIEW_RESPONSE_SCHEMA)])
 
-        # Handle permission mode
-        if config.permissions.full_access:
+        # Handle permission mode. A remote caller is capped at the restricted profile, so its
+        # configured full_access does not unlock the CLI's bypass-permissions mode.
+        if restrict_permissions_for_remote(config.permissions).full_access:
             # Full access mode - bypass all permission checks
             cmd.extend(["--permission-mode", "bypassPermissions"])
         else:
@@ -582,7 +594,9 @@ class ClaudeCodeProvider(AssistantProvider):
                 cmd,
                 input_bytes=user_message.encode("utf-8"),
                 cwd=cwd,
-                env={**os.environ.copy(), "MLFLOW_TRACKING_URI": tracking_uri},
+                env=apply_tool_workspace(
+                    assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri)
+                ),
             )
 
             # Save PID for cancellation support
@@ -722,7 +736,9 @@ class ClaudeCodeProvider(AssistantProvider):
         ]
         if structured_custom_view:
             cmd.extend(["--json-schema", json.dumps(CUSTOM_VIEW_RESPONSE_SCHEMA)])
-        if config.permissions.full_access:
+        # A remote caller is capped at the restricted profile even inside the sandbox container, so
+        # its configured full_access does not unlock the CLI's bypass-permissions mode.
+        if restrict_permissions_for_remote(config.permissions).full_access:
             cmd.extend(["--permission-mode", "bypassPermissions"])
         else:
             allowed_tools = list(BASE_ALLOWED_TOOLS)
@@ -739,7 +755,7 @@ class ClaudeCodeProvider(AssistantProvider):
         cmd.extend(["--append-system-prompt-file", sandbox_input_path("system_prompt.txt")])
 
         input_files = {"system_prompt.txt": _build_system_prompt(tracking_uri)}
-        env = {"MLFLOW_TRACKING_URI": to_container_host_uri(tracking_uri)}
+        env = {"MLFLOW_TRACKING_URI": to_container_host_uri(tracking_uri), **tool_workspace_env()}
         # Mirror the Bash sandbox: forward the registry URI too so `mlflow` registry commands in
         # the container reach the same registry, credential-stripped and loopback-rewritten.
         registry_uri = os.environ.get("MLFLOW_REGISTRY_URI")

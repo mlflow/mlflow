@@ -1,10 +1,12 @@
 from unittest import mock
 
 import pytest
+import sqlalchemy
 
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPStatus, MCPTool
 from mlflow.entities.mcp_server_version import ConnectOptionSettings
 from mlflow.exceptions import MlflowException
+from mlflow.store.tracking.dbmodels.models import SqlMCPAccessEndpoint
 from mlflow.store.tracking.mcp_server_registry.abstract_mixin import NOT_SET
 
 pytestmark = pytest.mark.notrackingurimock
@@ -208,6 +210,18 @@ def test_search_mcp_servers_access_endpoints_include_resolved_versions(store):
     assert len(server.access_endpoints) == 1
     assert server.access_endpoints[0].resolved_version is not None
     assert server.access_endpoints[0].resolved_version.version == "1.0.0"
+
+
+def test_access_endpoint_to_mlflow_entity_without_eager_join_has_no_resolved_version(store):
+    store.create_mcp_server_version(
+        _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
+    )
+    endpoint = store.create_mcp_access_endpoint(
+        "io.github.test/server", "https://direct.example.com", server_version="1.0.0"
+    )
+    with store.ManagedSessionMaker() as session:
+        row = session.query(SqlMCPAccessEndpoint).filter_by(id=endpoint.id).one()
+        assert row.to_mlflow_entity().resolved_version is None
 
 
 def test_search_mcp_servers_empty(store):
@@ -1059,6 +1073,36 @@ def test_get_mcp_server_version_by_alias(store):
     assert sv.version == "1.0.0"
 
 
+def test_get_mcp_server_version_by_alias_holds_single_connection(store):
+    store.create_mcp_server_version(
+        _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
+    )
+    store.set_mcp_server_alias("io.github.test/server", "stable", "1.0.0")
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        sv = store.get_mcp_server_version_by_alias("io.github.test/server", "stable")
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert sv.version == "1.0.0"
+    assert active_connections == 0
+    assert peak_connections == 1
+
+
 def test_get_mcp_server_version_by_latest_alias(store):
     store.create_mcp_server_version(
         _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
@@ -1850,26 +1894,79 @@ def test_search_mcp_servers_filter_by_name_in(store):
     assert {s.name for s in result} == {"io.github.test/server2"}
 
 
-def test_search_mcp_access_endpoints_filter_by_server_name_in_is_currently_broken(store):
-    # Known bug (https://github.com/mlflow/mlflow/issues/25203): sqlparse's
-    # builtin keyword table includes the literal string "server_name" (matching
-    # a T-SQL/ODBC reserved word), so it tokenizes as a Keyword rather than an
-    # Identifier. `_join_in_comparison_tokens` in search_utils.py only joins
-    # `key IN (...)` when `key` is an Identifier, so this fails for *any*
-    # comparator, not just IN/NOT IN. This test pins the current (broken)
-    # behavior until that issue is fixed.
-    _setup_server(store, "io.github.test/server1")
-    store.create_mcp_access_endpoint(
-        "io.github.test/server1", "https://a.com", server_version="1.0.0"
+def test_search_mcp_access_endpoints_filter_by_server_name(store):
+    first_name = "Com.Example/MyServer"
+    second_name = "com.example/other"
+    for name, url, transport in (
+        (first_name, "https://a.com", MCPRemoteTransportType.SSE),
+        (second_name, "https://b.com", MCPRemoteTransportType.STREAMABLE_HTTP),
+    ):
+        _setup_server(store, name)
+        store.create_mcp_access_endpoint(
+            name, url, server_version="1.0.0", transport_type=transport
+        )
+
+    filters_and_urls = (
+        (f"server_name = '{first_name}'", {"https://a.com"}),
+        (f"server_name IN ('{first_name}')", {"https://a.com"}),
+        (f"server_name NOT IN ('{first_name}')", {"https://b.com"}),
+        (f"transport_type = 'sse' AND server_name = '{first_name}'", {"https://a.com"}),
+        (f"server_name = '{first_name}' AND transport_type = 'sse'", {"https://a.com"}),
     )
+    for filter_string, expected_urls in filters_and_urls:
+        result = store.search_mcp_access_endpoints(filter_string=filter_string)
+        assert {endpoint.url for endpoint in result} == expected_urls
 
-    with pytest.raises(MlflowException, match=r"Invalid clause\(s\) in filter string") as exc:
-        store.search_mcp_access_endpoints(filter_string="server_name IN ('io.github.test/server1')")
-    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
-    with pytest.raises(MlflowException, match=r"Invalid clause\(s\) in filter string") as exc:
-        store.search_mcp_access_endpoints(filter_string="server_name = 'io.github.test/server1'")
-    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name like '%alpha%'", {"io.github.test/alpha"}),
+        ("name ilike '%ALPHA%'", {"io.github.test/alpha"}),
+        ("status in ('active')", {"io.github.test/alpha"}),
+        ("tags.env like 'pr%'", {"io.github.test/alpha"}),
+        ("tags.env ilike 'PR%'", {"io.github.test/alpha"}),
+    ],
+)
+def test_search_mcp_servers_filter_lowercase_comparators(store, filter_string, expected_names):
+    _create_version(store, "io.github.test/alpha", "1.0.0", status=MCPStatus.ACTIVE)
+    _create_version(store, "io.github.test/beta", "1.0.0", status=MCPStatus.DRAFT)
+    store.set_mcp_server_tag("io.github.test/alpha", "env", "prod")
+    store.set_mcp_server_tag("io.github.test/beta", "env", "staging")
+    result = store.search_mcp_servers(filter_string=filter_string)
+    assert {s.name for s in result} == expected_names
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    ["status like 'act%'", "status ilike 'ACT%'", "status in ('active')"],
+)
+def test_search_mcp_server_versions_filter_lowercase_comparators(store, filter_string):
+    _create_version(store, "io.github.test/server", "1.0.0", status=MCPStatus.ACTIVE)
+    _create_version(store, "io.github.test/server", "2.0.0", status=MCPStatus.DRAFT)
+    result = store.search_mcp_server_versions("io.github.test/server", filter_string=filter_string)
+    assert {v.version for v in result} == {"1.0.0"}
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "transport_type like 'stream%'",
+        "transport_type ilike 'STREAM%'",
+        "server_name in ('io.github.test/server1')",
+    ],
+)
+def test_search_mcp_access_endpoints_filter_lowercase_comparators(store, filter_string):
+    for name, url, transport in (
+        ("io.github.test/server1", "https://a.com", MCPRemoteTransportType.STREAMABLE_HTTP),
+        ("io.github.test/server2", "https://b.com", MCPRemoteTransportType.SSE),
+    ):
+        _setup_server(store, name)
+        store.create_mcp_access_endpoint(
+            name, url, server_version="1.0.0", transport_type=transport
+        )
+    result = store.search_mcp_access_endpoints(filter_string=filter_string)
+    assert {endpoint.url for endpoint in result} == {"https://a.com"}
 
 
 def test_search_mcp_servers_filter_by_status(store):
@@ -2219,6 +2316,25 @@ def test_search_mcp_server_versions_order_by_version_ignores_build_metadata_prec
     versions = [v.version for v in result]
     assert versions[0] == "1.0.1"
     assert set(versions[1:]) == {"1.0.0+aaa", "1.0.0+zzz"}
+
+
+@pytest.mark.parametrize("name", ["com.example/versionLIKE", "com.example/versionILIKE"])
+@pytest.mark.parametrize(
+    ("filter_template", "expected_versions"),
+    [
+        ("name = '{name}'", {"1.0.0", "2.0.0"}),
+        ("name = '{name}' AND version = '1.0.0'", {"1.0.0"}),
+        ("version = '1.0.0' AND name = '{name}'", {"1.0.0"}),
+    ],
+)
+def test_search_mcp_server_versions_preserves_name_filter_values(
+    store, name, filter_template, expected_versions
+):
+    _setup_server(store, name, versions=("1.0.0", "2.0.0"))
+
+    result = store.search_mcp_server_versions(name, filter_string=filter_template.format(name=name))
+
+    assert {version.version for version in result} == expected_versions
 
 
 def test_search_mcp_server_versions_filter_by_version_equality_uses_exact_string_match(store):

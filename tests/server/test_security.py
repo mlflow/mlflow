@@ -358,13 +358,120 @@ def test_fastapi_health_exempt_from_host_validation_with_static_prefix(
         ("localhost", True),
         ("[::1]", True),
         ("192.168.1.1:8080", True),
+        ("10.0.0.5:5000", True),
+        ("172.31.255.255:443", True),
         ("[::1]:8080", True),
         ("evil.com", False),
+        ("172.15.0.1", False),
+        ("172.32.0.1", False),
+        ("10.example.com", False),
+        ("10.example.com:5000", False),
+        ("192.168.example.com", False),
+        ("172.16.example.com:8080", False),
+        ("172.31.foo.bar", False),
+        ("10.1", False),
+        ("10.0.0.1.", False),
+        ("fc00::1", True),
+        ("fd00:abcd::5", True),
+        ("fc00:evil.com", False),
+        ("fd00:evil.com:5000", False),
+        ("fc00::1%evil.com", False),
+        ("mlflow-mlflow.mlflow.svc.cluster.local", True),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:5000", True),
+        ("MLFLOW.DEFAULT.SVC.CLUSTER.LOCAL:443", True),
+        ("a.b.svc.cluster.local", True),
+        ("pod-0.mlflow.ns.svc.cluster.local", True),
+        ("pod-0.mlflow.ns.svc.cluster.local:5000", True),
+        ("svc.cluster.local", False),
+        (".svc.cluster.local", False),
+        ("mlflow..ns.svc.cluster.local", False),
+        ("mlflow.ns.svc.cluster.local:evil.com", False),
+        ("mlflow.ns.svc.cluster.local:", False),
+        ("mlflow.ns.svc.cluster.local.evil.com", False),
+        ("mlflow.ns.svc.cluster.local.", False),
+        ("-mlflow.ns.svc.cluster.local", False),
+        ("mlflow.-ns.svc.cluster.local", False),
     ],
 )
 def test_host_validation(hostname, expected_valid):
     hosts = security.get_allowed_hosts()
     assert is_allowed_host_header(hosts, hostname) == expected_valid
+
+
+@pytest.mark.parametrize(
+    ("host_header", "expected_valid"),
+    [
+        ("192.168.1.5", True),
+        ("192.168.1.5:8080", True),
+        ("192.168.example.com", False),
+        ("192.168.example.com:8080", False),
+        ("team.company.com", True),
+        ("mlflow.internal:5000", True),
+        ("mlflow.internal:5001", False),
+    ],
+)
+def test_host_validation_with_configured_patterns(host_header, expected_valid):
+    allowed_hosts = ["192.168.*", "*.company.com", "mlflow.internal:5000"]
+    assert is_allowed_host_header(allowed_hosts, host_header) == expected_valid
+
+
+@pytest.mark.parametrize(
+    ("pattern", "host_header", "expected_valid"),
+    [
+        ("10.0.0.*:5000", "10.0.0.5:5000", True),
+        ("10.0.0.*:5000", "10.0.0.example.com:5000", False),
+        ("192.168.*:*", "192.168.1.1:8080", True),
+        ("192.168.*:*", "192.168.example.com:8080", False),
+        ("192.168.*.*", "192.168.1.1", True),
+        ("192.168.*.*", "192.168.example.com", False),
+        ("192.168.*.nip.io", "192.168.1.5.nip.io", True),
+        ("10.*.svc.cluster.local", "10.mlflow.svc.cluster.local", True),
+        ("db:*", "db:5000", True),
+    ],
+)
+def test_host_validation_ip_shaped_patterns(pattern, host_header, expected_valid):
+    assert is_allowed_host_header([pattern], host_header) == expected_valid
+
+
+@pytest.mark.parametrize(
+    ("host_header", "expected_status"),
+    [
+        ("10.0.0.5:5000", 200),
+        ("10.example.com:5000", 403),
+        ("192.168.example.com", 403),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:5000", 200),
+        ("mlflow-mlflow.mlflow.svc.cluster.local.evil.com", 403),
+    ],
+)
+def test_flask_default_hosts_match_private_ranges_by_ip(test_app, host_header, expected_status):
+    security.init_security_middleware(test_app)
+
+    response = Client(test_app).get("/test", headers={"Host": host_header})
+    assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("host_header", "expected_status"),
+    [
+        ("10.0.0.5:5000", 200),
+        ("10.example.com:5000", 403),
+        ("192.168.example.com", 403),
+        ("fc00:evil.com", 403),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:5000", 200),
+        ("mlflow-mlflow.mlflow.svc.cluster.local:evil.com", 403),
+    ],
+)
+def test_fastapi_default_hosts_match_private_ranges_by_ip(host_header, expected_status):
+    app = FastAPI()
+
+    @app.get("/test")
+    async def endpoint():
+        return {"ok": True}
+
+    init_fastapi_security(app)
+
+    response = TestClient(app).get("/test", headers={"Host": host_header})
+    assert response.status_code == expected_status
 
 
 @pytest.mark.parametrize(
@@ -398,6 +505,10 @@ def test_environment_variable_configuration(
         ("/api/2.0/mlflow/experiments/list", True),
         ("/ajax-api/2.0/mlflow/experiments/list", True),
         ("/ajax-api/3.0/mlflow/runs/search", True),
+        ("/gateway/my-endpoint/mlflow/invocations", True),
+        ("/gateway/mlflow/v1/chat/completions", True),
+        ("/gateway/proxy/my-endpoint/v1/files", True),
+        ("/gatewayx/foo", False),
         ("/api/test", False),
         ("/test", False),
         ("/health", False),
@@ -416,6 +527,7 @@ def test_is_api_endpoint_handles_static_prefix(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("_MLFLOW_STATIC_PREFIX", "/myprefix")
     assert is_api_endpoint("/myprefix/api/2.0/mlflow/experiments/list")
     assert is_api_endpoint("/myprefix/ajax-api/3.0/jobs/search")
+    assert is_api_endpoint("/myprefix/gateway/my-endpoint/mlflow/invocations")
     # The prefixed path replaces the unprefixed one, which no longer matches.
     assert not is_api_endpoint("/api/2.0/mlflow/experiments/list")
     assert not is_api_endpoint("/myprefix/health")
@@ -510,3 +622,33 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
         headers={"Host": "localhost", "Origin": "http://evil.com"},
     )
     assert response.headers.get("access-control-allow-origin") is None
+
+
+@pytest.mark.parametrize("root_path", ["", "/proxy", "/proxy/"])
+@pytest.mark.parametrize(
+    ("origin", "expected_status"),
+    [
+        ("http://evil.com", 403),
+        ("http://localhost:3000", 200),
+        (None, 200),
+    ],
+)
+def test_fastapi_blocks_cross_origin_gateway_requests(root_path, origin, expected_status):
+    app = FastAPI()
+
+    @app.post("/gateway/{endpoint_name}/mlflow/invocations")
+    async def invocations(endpoint_name: str):
+        return {"ok": True}
+
+    init_fastapi_security(app)
+    client = TestClient(app, root_path=root_path, raise_server_exceptions=False)
+
+    headers = {"Host": "localhost", "Content-Type": "text/plain"}
+    if origin:
+        headers["Origin"] = origin
+    response = client.post(
+        f"{root_path}/gateway/my-endpoint/mlflow/invocations",
+        headers=headers,
+        content='{"messages": []}',
+    )
+    assert response.status_code == expected_status

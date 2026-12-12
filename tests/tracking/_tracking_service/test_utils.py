@@ -6,10 +6,9 @@ import uuid
 from importlib import reload
 from pathlib import Path
 from unittest import mock
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import pytest
+from sqlalchemy.engine import make_url
 
 import mlflow
 from mlflow.environment_variables import (
@@ -27,7 +26,10 @@ from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestSto
 from mlflow.store.tracking.file_store import FileStore
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
-from mlflow.tracking._tracking_service.registry import TrackingStoreRegistry
+from mlflow.tracking._tracking_service.registry import (
+    TrackingStoreRegistry,
+    UnsupportedTrackingStoreURIException,
+)
 from mlflow.tracking._tracking_service.utils import (
     _get_store,
     _get_tracking_scheme,
@@ -38,7 +40,6 @@ from mlflow.tracking._tracking_service.utils import (
     get_tracking_uri,
     set_tracking_uri,
 )
-from mlflow.tracking.registry import UnsupportedModelRegistryStoreURIException
 from mlflow.utils.file_utils import path_to_local_file_uri
 from mlflow.utils.os import is_windows
 
@@ -150,22 +151,18 @@ def test_get_store_with_mlruns_dir_but_no_meta_yaml(tmp_path, monkeypatch):
     assert isinstance(store, SqlAlchemyStore)
 
 
-def test_default_sqlite_tracking_uri_respects_cwd(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+@pytest.mark.parametrize("dirname", ["cwd", "a+b", "a%2Bb", "a#b", "a b"])
+def test_default_sqlite_tracking_uri_respects_cwd(tmp_path, monkeypatch, dirname):
+    cwd = tmp_path / dirname
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
     with _use_tracking_uri(None):
         store = _get_store()
 
     assert isinstance(store, SqlAlchemyStore)
-    sqlite_uri = store.db_uri
-    assert sqlite_uri.startswith("sqlite:")
-    parsed = urlparse(sqlite_uri)
-    path = parsed.path
-    if not parsed.netloc and path.startswith("//"):
-        path = path[1:]
-    if parsed.netloc:
-        path = f"//{parsed.netloc}{path}"
-    db_path = Path(url2pathname(path))
-    assert db_path.parent == tmp_path
+    db_path = Path(make_url(store.db_uri).database)
+    assert db_path.parent == cwd
+    assert db_path.exists()
 
 
 @pytest.mark.skip(reason="FileStore is no longer supported")
@@ -493,10 +490,12 @@ def test_get_store_for_unregistered_scheme():
     tracking_store = TrackingStoreRegistry()
 
     with pytest.raises(
-        UnsupportedModelRegistryStoreURIException,
-        match="Model registry functionality is unavailable",
-    ):
+        UnsupportedTrackingStoreURIException,
+        match="Tracking functionality is unavailable; got unsupported URI 'unknown-scheme://'",
+    ) as exc:
         tracking_store.get_store("unknown-scheme://")
+    assert "Model registry" not in str(exc.value)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
 def test_resolve_tracking_uri_with_param():

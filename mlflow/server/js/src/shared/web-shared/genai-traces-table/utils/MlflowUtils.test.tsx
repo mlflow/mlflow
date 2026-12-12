@@ -9,6 +9,21 @@ import { test, expect } from '@jest/globals';
 
 import MlflowUtils from './MlflowUtils';
 
+test('getExperimentChatSessionPageRoute encodes session IDs', () => {
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'plain-id')).toEqual(
+    '/experiments/1/chat-sessions/plain-id',
+  );
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'web/3f9c2a')).toEqual(
+    '/experiments/1/chat-sessions/web%2F3f9c2a',
+  );
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'order#1001')).toEqual(
+    '/experiments/1/chat-sessions/order%231001',
+  );
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'Zm9v+YmFy/cXV4==')).toEqual(
+    '/experiments/1/chat-sessions/Zm9v%2BYmFy%2FcXV4%3D%3D',
+  );
+});
+
 test('baseName', () => {
   expect(MlflowUtils.baseName('foo')).toEqual('foo');
   expect(MlflowUtils.baseName('foo/bar/baz')).toEqual('baz');
@@ -287,6 +302,17 @@ test('formatSource & renderSource', () => {
       mlflow-apps:entry
     </a>
   `);
+});
+
+test('getGitRepoUrl rejects non-http(s) URLs', () => {
+  expect(MlflowUtils.getGitRepoUrl('https://git.custom.in/repo/dir#file/dir')).toEqual(
+    'https://git.custom.in/repo/dir/tree/master/file/dir',
+  );
+
+  /* eslint-disable no-script-url */
+  expect(MlflowUtils.getGitRepoUrl('javascript:alert(1)//git/a')).toBeNull();
+  expect(MlflowUtils.getGitRepoUrl('JavaScript:alert(1)//git/a')).toBeNull();
+  /* eslint-enable no-script-url */
 });
 
 test('setQueryParams', () => {

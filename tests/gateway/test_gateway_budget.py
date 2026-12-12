@@ -1,3 +1,5 @@
+import dataclasses
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import fastapi
@@ -14,7 +16,9 @@ from mlflow.entities.gateway_budget_policy import (
     BudgetUnit,
     GatewayBudgetPolicy,
 )
+from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.gateway.budget import (
+    _compute_cost_from_child_spans,
     calculate_existing_cost_for_windows,
     check_budget_limit,
     fire_budget_exceeded_webhooks,
@@ -22,12 +26,15 @@ from mlflow.gateway.budget import (
     maybe_refresh_budget_policies,
 )
 from mlflow.gateway.budget_tracker import get_budget_tracker
-from mlflow.gateway.tracing_utils import maybe_traced_gateway_call
+from mlflow.gateway.tracing_utils import _ModelSpanInfo, maybe_traced_gateway_call
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
-from mlflow.tracing.constant import CostKey, SpanAttributeKey
+from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
+from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking.fluent import _get_experiment_id
+from mlflow.utils.workspace_context import WorkspaceContext
 
 _DELIVER_FUNC = "mlflow.gateway.budget.deliver_webhook"
+_REGISTRY_STORE_FUNC = "mlflow.server.handlers._get_model_registry_store"
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +84,7 @@ _NO_TRACE_CONFIG = GatewayEndpointConfig(
 
 def _make_store(policies=None):
     store = MagicMock()
-    store.list_budget_policies.return_value = policies or []
+    store.list_budget_policies_across_workspaces.return_value = policies or []
     store.sum_gateway_trace_cost.return_value = 0.0
     return store
 
@@ -268,14 +275,51 @@ def test_fire_budget_exceeded_webhooks_with_workspace():
 
 def test_maybe_refresh_budget_policies():
     store = MagicMock()
-    store.list_budget_policies.return_value = [_make_policy()]
+    store.list_budget_policies_across_workspaces.return_value = [_make_policy()]
     store.sum_gateway_trace_cost.return_value = 0.0
 
     maybe_refresh_budget_policies(store)
 
-    store.list_budget_policies.assert_called_once()
+    store.list_budget_policies_across_workspaces.assert_called_once()
     tracker = get_budget_tracker()
     assert tracker._get_window_info("bp-test") is not None
+
+
+def test_maybe_refresh_keeps_other_workspaces_windows(tmp_path, db_uri, monkeypatch):
+    # A refresh is triggered by whichever workspace happens to send a request. It must not
+    # drop the windows belonging to the other workspaces.
+    # https://github.com/mlflow/mlflow/issues/26052
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    store = tracking_utils._get_sqlalchemy_store(db_uri, artifact_dir.as_uri())
+
+    policy_ids = {}
+    for workspace in ("budget-refresh-a", "budget-refresh-b"):
+        with WorkspaceContext(workspace):
+            policy_ids[workspace] = store.create_budget_policy(
+                budget_unit=BudgetUnit.USD,
+                budget_amount=100.0,
+                duration=BudgetDuration(unit=BudgetDurationUnit.DAYS, value=1),
+                target_scope=BudgetTargetScope.WORKSPACE,
+                budget_action=BudgetAction.REJECT,
+            ).budget_policy_id
+
+    tracker = get_budget_tracker()
+    with WorkspaceContext("budget-refresh-a"):
+        maybe_refresh_budget_policies(store)
+    tracker.record_cost(150.0, workspace="budget-refresh-a")
+    assert tracker.should_reject_request(workspace="budget-refresh-a")[0]
+
+    # The refresh interval elapses and the next request happens to come from the other
+    # workspace.
+    tracker.invalidate()
+    with WorkspaceContext("budget-refresh-b"):
+        maybe_refresh_budget_policies(store)
+
+    assert tracker._get_window_info(policy_ids["budget-refresh-b"]) is not None
+    assert tracker._get_window_info(policy_ids["budget-refresh-a"]) is not None
+    assert tracker.should_reject_request(workspace="budget-refresh-a")[0]
 
 
 def test_maybe_refresh_skips_when_not_needed():
@@ -284,7 +328,7 @@ def test_maybe_refresh_skips_when_not_needed():
 
     store = MagicMock()
     maybe_refresh_budget_policies(store)
-    store.list_budget_policies.assert_not_called()
+    store.list_budget_policies_across_workspaces.assert_not_called()
 
 
 # --- calculate_existing_cost_for_windows tests ---
@@ -340,7 +384,7 @@ def test_calculate_existing_cost_zero_spend_excluded():
 
 def test_refresh_triggers_backfill():
     store = MagicMock()
-    store.list_budget_policies.return_value = [_make_policy(budget_amount=100.0)]
+    store.list_budget_policies_across_workspaces.return_value = [_make_policy(budget_amount=100.0)]
     store.sum_gateway_trace_cost.return_value = 25.0
 
     maybe_refresh_budget_policies(store)
@@ -348,6 +392,94 @@ def test_refresh_triggers_backfill():
     store.sum_gateway_trace_cost.assert_called_once()
     tracker = get_budget_tracker()
     assert tracker._get_window_info("bp-test").cumulative_spend == 25.0
+
+
+def test_refresh_fires_webhook_when_backfill_crosses_the_limit():
+    # The crossing is only ever visible in trace history: no single record_cost call
+    # makes the transition, so without alerting here the window is silently muted.
+    store = _make_store(policies=[_make_policy(budget_amount=100.0)])
+    store.sum_gateway_trace_cost.return_value = 150.0
+
+    with (
+        patch(_DELIVER_FUNC) as mock_deliver,
+        patch(_REGISTRY_STORE_FUNC),
+    ):
+        maybe_refresh_budget_policies(store)
+
+    mock_deliver.assert_called_once()
+    payload = mock_deliver.call_args.kwargs["payload"]
+    assert payload["budget_policy_id"] == "bp-test"
+    assert payload["budget_amount"] == 100.0
+    assert payload["current_spend"] == 150.0
+    assert get_budget_tracker()._get_window_info("bp-test").exceeded is True
+
+
+def test_refresh_does_not_refire_for_an_already_exceeded_window():
+    store = _make_store(policies=[_make_policy(budget_amount=100.0)])
+    store.sum_gateway_trace_cost.return_value = 150.0
+
+    with (
+        patch(_DELIVER_FUNC) as mock_deliver,
+        patch(_REGISTRY_STORE_FUNC),
+    ):
+        maybe_refresh_budget_policies(store)
+        tracker = get_budget_tracker()
+        tracker.invalidate()
+        store.sum_gateway_trace_cost.return_value = 400.0
+        maybe_refresh_budget_policies(store)
+
+    mock_deliver.assert_called_once()
+
+
+def test_refresh_does_not_fire_below_the_limit():
+    store = _make_store(policies=[_make_policy(budget_amount=100.0)])
+    store.sum_gateway_trace_cost.return_value = 25.0
+
+    with (
+        patch(_DELIVER_FUNC) as mock_deliver,
+        patch(_REGISTRY_STORE_FUNC),
+    ):
+        maybe_refresh_budget_policies(store)
+
+    mock_deliver.assert_not_called()
+
+
+def test_refresh_does_not_fire_for_a_reject_policy():
+    # fire_budget_exceeded_webhooks alerts on ALERT policies only, on this path too.
+    store = _make_store(
+        policies=[_make_policy(budget_amount=100.0, budget_action=BudgetAction.REJECT)]
+    )
+    store.sum_gateway_trace_cost.return_value = 150.0
+
+    with (
+        patch(_DELIVER_FUNC) as mock_deliver,
+        patch(_REGISTRY_STORE_FUNC),
+    ):
+        maybe_refresh_budget_policies(store)
+
+    mock_deliver.assert_not_called()
+    assert get_budget_tracker()._get_window_info("bp-test").exceeded is True
+
+
+def test_a_crossing_is_alerted_once_whether_backfill_or_record_cost_sees_it_first():
+    # Same window, opposite order: the live request crosses the limit first, so the
+    # later backfill must stay quiet rather than alert a second time.
+    store = _make_store(policies=[_make_policy(budget_amount=100.0)])
+
+    with (
+        patch(_DELIVER_FUNC) as mock_deliver,
+        patch(_REGISTRY_STORE_FUNC),
+    ):
+        maybe_refresh_budget_policies(store)
+        tracker = get_budget_tracker()
+        crossed = tracker.record_cost(150.0)
+        fire_budget_exceeded_webhooks(crossed, workspace=None, registry_store=MagicMock())
+
+        tracker.invalidate()
+        store.sum_gateway_trace_cost.return_value = 150.0
+        maybe_refresh_budget_policies(store)
+
+    mock_deliver.assert_called_once()
 
 
 # --- check_budget_limit tests ---
@@ -513,6 +645,27 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     assert root_span.status.status_code == SpanStatusCode.ERROR
     assert len(root_span.events) == 1
     assert root_span.events[0].name == "exception"
+
+
+def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
+    policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
+    store = _make_store(policies=[policy])
+    endpoint_config = dataclasses.replace(_make_endpoint_config(), exclude_content=True)
+
+    tracker = get_budget_tracker()
+    tracker.refresh_policies([policy])
+    tracker.record_cost(20.0)
+
+    with pytest.raises(fastapi.HTTPException, match="Request rejected"):
+        check_budget_limit(store, endpoint_config)
+
+    # Every trace of a content-excluded endpoint carries the flag, rejections included
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    [root_span] = trace.data.spans
+    assert root_span.status.status_code == SpanStatusCode.ERROR
+    [event] = root_span.events
+    assert event.attributes["exception.type"] == "HTTPException"
 
 
 def test_check_budget_limit_no_trace_without_experiment_id():
@@ -913,3 +1066,101 @@ async def test_user_budget_overshoots_crossing_request_then_rejects_next():
 
     # A different user is unaffected by alice's overspend.
     check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
+
+
+_JUDGE_HEADERS = {"X-MLflow-Gateway-Caller": "judge"}
+
+
+def test_check_budget_limit_rejected_request_trace_records_the_request():
+    policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
+    store = _make_store(policies=[policy])
+    endpoint_config = _make_endpoint_config()
+
+    tracker = get_budget_tracker()
+    tracker.refresh_policies([policy])
+    tracker.record_cost(20.0)
+
+    with pytest.raises(fastapi.HTTPException, match="Request rejected"):
+        check_budget_limit(
+            store,
+            endpoint_config,
+            username="alice",
+            request_headers=_JUDGE_HEADERS,
+            metadata={TraceMetadataKey.AUTH_USERNAME: "alice"},
+        )
+
+    # Usage by feature and by user count a rejected request like an accepted one.
+    metadata = mlflow.get_trace(mlflow.get_last_active_trace_id()).info.request_metadata
+    assert metadata[TraceMetadataKey.GATEWAY_CALLER] == "judge"
+    assert metadata[TraceMetadataKey.GATEWAY_ENDPOINT_ID] == "ep-test"
+    assert metadata[TraceMetadataKey.AUTH_USERNAME] == "alice"
+
+
+def test_refresh_does_not_seed_a_window_that_rolled_over_during_the_history_query():
+    policy = dataclasses.replace(
+        _make_policy(budget_amount=100.0),
+        duration=BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=1),
+    )
+    store = _make_store(policies=[policy])
+    tracker = get_budget_tracker()
+
+    def read_history(**kwargs):
+        # A request lands in the next window while trace history for this one is read.
+        next_window = datetime.fromtimestamp(kwargs["end_time_ms"] / 1000, tz=timezone.utc)
+
+        class _Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return next_window + timedelta(seconds=1)
+
+        with patch("mlflow.gateway.budget_tracker.in_memory.datetime", _Later):
+            tracker.record_cost(1.0)
+        return 50.0
+
+    store.sum_gateway_trace_cost.side_effect = read_history
+
+    maybe_refresh_budget_policies(store)
+
+    # The $50 belongs to the window that just ended, not the one the request rolled to.
+    assert tracker._get_window_info("bp-test").cumulative_spend == 1.0
+
+
+def test_budget_fallback_forwards_model_region():
+    usage = {"input_tokens": 1000}
+    info = _ModelSpanInfo(
+        name="provider/vertex_ai/gemini-test",
+        attributes={
+            SpanAttributeKey.MODEL: "gemini-test",
+            SpanAttributeKey.MODEL_PROVIDER: "vertex_ai",
+            SpanAttributeKey.MODEL_REGION: "eu",
+            SpanAttributeKey.CHAT_USAGE: usage,
+        },
+    )
+    with (
+        patch(
+            "mlflow.gateway.budget._get_model_span_info", return_value=[info]
+        ) as get_model_span_info,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.1},
+        ) as calculate_cost,
+    ):
+        assert _compute_cost_from_child_spans("trace-id") == 1.1
+    get_model_span_info.assert_called_once_with("trace-id")
+    calculate_cost.assert_called_once_with("gemini-test", usage, "vertex_ai", model_region="eu")
+
+
+@pytest.mark.parametrize(("model", "expected"), [("gpt-4o", 0.0075), ("no-such-model-xyz", 0.0)])
+def test_budget_fallback_handles_malformed_provider_and_region(model, expected, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    info = _ModelSpanInfo(
+        name="provider/model",
+        attributes={
+            SpanAttributeKey.MODEL: model,
+            SpanAttributeKey.MODEL_PROVIDER: 123,
+            SpanAttributeKey.MODEL_REGION: 123,
+            SpanAttributeKey.CHAT_USAGE: {"input_tokens": 1000, "output_tokens": 500},
+        },
+    )
+    with patch("mlflow.gateway.budget._get_model_span_info", return_value=[info]):
+        assert _compute_cost_from_child_spans("trace-id") == pytest.approx(expected)
