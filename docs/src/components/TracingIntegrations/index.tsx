@@ -427,6 +427,13 @@ const TRACING_INTEGRATIONS: TracingIntegration[] = [
     link: '/genai/tracing/integrations/listing/togetherai',
     category: 'Model Providers',
   },
+  {
+    id: 'inference',
+    name: 'Inference.net',
+    logoPath: '/images/logos/inference-net-logo.png',
+    link: '/genai/tracing/integrations/listing/inference',
+    category: 'Model Providers',
+  },
   // Coding Agents & Long-Running Agents
   {
     id: 'claude_code',
