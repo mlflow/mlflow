@@ -54,6 +54,7 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT, SEARCH_MAX_RESULTS_THRESHOLD
 from mlflow.telemetry.events import AutologgingEvent
 from mlflow.telemetry.track import _record_event
+from mlflow.tracing.databricks import get_default_trace_location
 from mlflow.tracing.provider import (
     _get_trace_exporter,
 )
@@ -61,6 +62,7 @@ from mlflow.tracking._tracking_service.client import TrackingServiceClient
 from mlflow.tracking._tracking_service.utils import _resolve_tracking_uri
 from mlflow.tracking._uc_upsell import show_existing_experiment_upsell, show_new_experiment_upsell
 from mlflow.utils import get_results_from_paginated_fn
+from mlflow.utils.annotations import experimental
 from mlflow.utils.async_logging.run_operations import RunOperations
 from mlflow.utils.autologging_utils import (
     AUTOLOGGING_CONF_KEY_IS_GLOBALLY_CONFIGURED,
@@ -81,12 +83,14 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
+    MLFLOW_EXPERIMENT_KIND,
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_GREATER_IS_BETTER,
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_NAME,
     MLFLOW_MODEL_IS_EXTERNAL,
     MLFLOW_PARENT_RUN_ID,
     MLFLOW_RUN_NAME,
     MLFLOW_RUN_NOTE,
+    ExperimentKind,
 )
 from mlflow.utils.thread_utils import ThreadLocalVariable
 from mlflow.utils.time import get_current_time_millis
@@ -360,6 +364,83 @@ def _resolve_experiment_to_trace_location(
         location=resolved,
     )
     return resolved
+
+
+@experimental(version="3.19.0")
+def set_agent(
+    *,
+    name: str | None = None,
+    experiment_id: str | None = None,
+    trace_location: UnityCatalog | None = None,
+    # Returns nothing for now, so that an object representing the agent can be returned later
+    # without breaking callers.
+) -> None:
+    """
+    Set the experiment of a GenAI agent or application as the active experiment. This works like
+    :py:func:`mlflow.set_experiment` and additionally:
+
+    - Marks the experiment as a GenAI experiment, so the MLflow UI opens it with the GenAI views.
+    - On Databricks, stores traces in Unity Catalog. If ``trace_location`` is not specified and
+      the experiment is not linked to a trace location yet, the experiment is linked to the
+      location returned by :py:func:`mlflow.tracing.get_default_trace_location`. If there is no
+      such location, traces are stored in the experiment.
+
+    Args:
+        name: Case sensitive name of the agent's experiment. If an experiment with this name does
+            not exist, a new experiment is created.
+        experiment_id: ID of the agent's experiment. Cannot be specified together with ``name``.
+        trace_location: Optional UC trace location to link to the experiment. Must be an instance
+            of ``mlflow.entities.trace_location.UnityCatalog(...)``. Only supported with a
+            Databricks tracking URI.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import mlflow
+
+        mlflow.set_agent(name="my-agent")
+
+
+        @mlflow.trace
+        def answer(question: str) -> str:
+            return f"You asked: {question}"
+
+
+        # The trace is logged to the "my-agent" experiment.
+        answer("What is MLflow?")
+    """
+    if (name is None) == (experiment_id is None):
+        raise MlflowException.invalid_parameter_value(
+            "Must specify exactly one of: `name` or `experiment_id`."
+        )
+
+    tracking_uri = _resolve_tracking_uri()
+    client = TrackingServiceClient(tracking_uri)
+
+    if trace_location is None and is_databricks_uri(tracking_uri):
+        existing = (
+            client.get_experiment_by_name(name)
+            if experiment_id is None
+            else client.get_experiment(experiment_id)
+        )
+        # An experiment that is already linked keeps its trace location, and passing a
+        # different one to `set_experiment` would fail.
+        if not (existing and MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH in existing.tags):
+            trace_location = get_default_trace_location()
+            if trace_location is None:
+                _logger.warning(
+                    "No default Unity Catalog trace location is available, so traces will be "
+                    "stored in the experiment. Specify `trace_location` to store them in "
+                    "Unity Catalog."
+                )
+
+    experiment = set_experiment(name, experiment_id, trace_location=trace_location)
+
+    if experiment.tags.get(MLFLOW_EXPERIMENT_KIND) != ExperimentKind.GENAI_DEVELOPMENT:
+        client.set_experiment_tag(
+            experiment.experiment_id, MLFLOW_EXPERIMENT_KIND, ExperimentKind.GENAI_DEVELOPMENT.value
+        )
 
 
 def _set_experiment_primary_metric(
