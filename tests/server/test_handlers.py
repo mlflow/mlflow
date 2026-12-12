@@ -13869,6 +13869,7 @@ def test_update_gateway_secret_accepts_public_api_base(
 ):
     auth_config = {"auth_mode": "api_key", "api_base": "https://my-resource.openai.azure.com"}
     mock_get_request_message.return_value = _update_gateway_secret_request(auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info(auth_config)
     mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
 
     with mock.patch(
@@ -13880,6 +13881,95 @@ def test_update_gateway_secret_accepts_public_api_base(
     assert response.status_code == 200
     _, kwargs = mock_tracking_store.update_gateway_secret.call_args
     assert kwargs["auth_config"] == auth_config
+
+
+@pytest.mark.parametrize(
+    ("stored_auth_config", "new_auth_config"),
+    [
+        (None, {"api_base": "https://api.example.com/v1"}),
+        ({"api_base": "https://api.example.com/v1"}, {"api_base": "https://other.example.com/v1"}),
+        ({"api_base": "https://api.example.com/v1"}, {"api_base": "https://api.example.com/v1/x"}),
+        (
+            {"auth_url": "https://auth.example.com/oauth/token"},
+            {"auth_url": "https://other.example.com/oauth/token"},
+        ),
+    ],
+)
+def test_update_gateway_secret_requires_secret_value_to_change_destination(
+    mock_get_request_message, mock_tracking_store, stored_auth_config, new_auth_config
+):
+    mock_get_request_message.return_value = _update_gateway_secret_request(new_auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info(stored_auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 400
+    body = json.loads(response.get_data())
+    assert body["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "requires secret_value" in body["message"]
+    mock_getaddrinfo.assert_called()
+    mock_tracking_store.get_secret_info.assert_called_once_with(secret_id="s-123")
+    mock_tracking_store.update_gateway_secret.assert_not_called()
+
+
+def test_update_gateway_secret_accepts_destination_change_with_secret_value(
+    mock_get_request_message, mock_tracking_store
+):
+    auth_config = {"api_base": "https://other.example.com/v1"}
+    mock_get_request_message.return_value = UpdateGatewaySecret(
+        secret_id="s-123", auth_config=auth_config, secret_value={"api_key": "sk-new"}
+    )
+    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 200
+    mock_getaddrinfo.assert_called()
+    mock_tracking_store.get_secret_info.assert_not_called()
+    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    assert kwargs["auth_config"] == auth_config
+    assert kwargs["secret_value"] == {"api_key": "sk-new"}
+
+
+@pytest.mark.parametrize(
+    ("new_auth_config", "reads_stored_secret"),
+    [
+        # Resending the stored destination, as the UI does on every save
+        ({"api_base": "https://api.example.com/v1", "api_version": "2024-06-01"}, True),
+        # Clearing it falls back to the provider's default host
+        ({"auth_mode": "api_key"}, False),
+    ],
+)
+def test_update_gateway_secret_accepts_unchanged_or_cleared_destination(
+    mock_get_request_message, mock_tracking_store, new_auth_config, reads_stored_secret
+):
+    mock_get_request_message.return_value = _update_gateway_secret_request(new_auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info({
+        "api_base": "https://api.example.com/v1",
+        "api_version": "2024-02-01",
+    })
+    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(new_auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 200
+    assert mock_getaddrinfo.called is reads_stored_secret
+    assert mock_tracking_store.get_secret_info.called is reads_stored_secret
+    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    assert kwargs["auth_config"] == new_auth_config
+    assert kwargs["secret_value"] is None
 
 
 def test_gateway_secret_handlers_skip_api_base_validation_when_unset(

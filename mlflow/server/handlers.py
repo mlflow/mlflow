@@ -7330,6 +7330,27 @@ def _get_gateway_secret_info():
     return _wrap_response(response_message)
 
 
+# ``auth_config`` keys that name the host a gateway secret's credential is sent to.
+_GATEWAY_SECRET_DESTINATION_KEYS = ("api_base", "auth_url")
+
+
+def _validate_gateway_secret_destination_unchanged(secret_id: str, auth_config: dict[str, Any]):
+    # The stored secret value is never returned by the API, so pointing an existing secret at a
+    # new host requires supplying the credential again. Otherwise anyone allowed to update the
+    # secret could have the gateway send it to a host they control.
+    new_destinations = {
+        key: value for key in _GATEWAY_SECRET_DESTINATION_KEYS if (value := auth_config.get(key))
+    }
+    if not new_destinations:
+        return
+    stored = _get_tracking_store().get_secret_info(secret_id=secret_id).auth_config or {}
+    if changed := [k for k, v in new_destinations.items() if v != stored.get(k)]:
+        raise MlflowException.invalid_parameter_value(
+            f"Changing {', '.join(map(repr, changed))} in auth_config requires secret_value: "
+            "provide the credential again in the same request to send it to a new destination."
+        )
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7349,6 +7370,8 @@ def _update_gateway_secret():
     # Empty map means no update to secret_value
     secret_value = dict(request_message.secret_value) or None
     _validate_gateway_secret_value(secret_value)
+    if secret_value is None and auth_config:
+        _validate_gateway_secret_destination_unchanged(request_message.secret_id, auth_config)
 
     secret = _get_tracking_store().update_gateway_secret(
         secret_id=request_message.secret_id,
