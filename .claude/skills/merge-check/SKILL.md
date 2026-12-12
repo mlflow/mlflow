@@ -1,7 +1,7 @@
 ---
 name: merge-check
 description: Assess whether a pull request can merge without human review once required checks pass. Write a merge verdict and rationale to verdict.json.
-disable-model-invocation: false
+disable-model-invocation: true
 argument-hint: "<pr_path>"
 arguments: [pr_path]
 ---

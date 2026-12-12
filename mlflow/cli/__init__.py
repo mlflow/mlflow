@@ -329,7 +329,6 @@ def _validate_server_args(
     using_flask_only = gunicorn_opts is not None or waitress_opts is not None
     # NB: Only check for security params that are explicitly passed via CLI (not env vars)
     # This allows Docker containers to set env vars while using gunicorn
-    from click.core import ParameterSource
 
     security_params_specified = False
     if ctx:
