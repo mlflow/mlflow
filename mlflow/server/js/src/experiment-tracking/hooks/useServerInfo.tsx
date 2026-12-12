@@ -28,7 +28,7 @@ interface ServerInfoResponse {
   model_artifact_presigned_downloads_supported?: boolean;
   logged_model_artifact_read_credentials_supported?: boolean;
   artifacts_presigned_only?: boolean;
-  features_enabled?: Record<FeatureKey, boolean>;
+  features_enabled?: Partial<Record<FeatureKey, boolean>>;
 }
 
 /**
@@ -38,6 +38,7 @@ interface ServerInfoResponse {
 export const SERVER_FEATURE_KEYS = {
   GATEWAY: 'gateway',
   SCHEDULED_ISSUE_DETECTION: 'scheduled_issue_detection',
+  TRACKING_MCP: 'tracking_mcp',
 } as const;
 
 export type FeatureKey = (typeof SERVER_FEATURE_KEYS)[keyof typeof SERVER_FEATURE_KEYS];

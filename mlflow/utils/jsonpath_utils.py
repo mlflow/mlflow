@@ -9,6 +9,7 @@ dot notation with wildcard support.
 The implementation supports:
 - Dot notation path traversal (e.g., "info.trace_id")
 - Wildcard expansion (e.g., "info.assessments.*")
+- Backtick quoting for literal keys containing dots or named `*`
 - Array/list navigation with numeric indices
 - Structure-preserving filtering
 - Path validation with helpful error messages
@@ -20,9 +21,9 @@ Note: This is NOT a complete JSONPath implementation. It's a custom solution
 tailored specifically for MLflow trace data structures.
 """
 
+from collections.abc import Sequence
+from copy import deepcopy
 from typing import Any
-
-_MISSING = object()
 
 
 def split_path_respecting_backticks(path: str) -> list[str]:
@@ -35,31 +36,28 @@ def split_path_respecting_backticks(path: str) -> list[str]:
     Returns:
         List of path segments, e.g., ['info', 'tags', 'mlflow.traceName']
     """
-    parts = []
-    i = 0
-    current = ""
+    return ["*" if part is None else part for part in _parse_path(path)]
 
-    while i < len(path):
-        if i < len(path) and path[i] == "`":
-            # Start of backticked segment - read until closing backtick
-            i += 1  # Skip opening backtick
-            while i < len(path) and path[i] != "`":
-                current += path[i]
-                i += 1
-            if i < len(path):
-                i += 1  # Skip closing backtick
-        elif path[i] == ".":
+
+def _parse_path(path: str) -> list[str | None]:
+    """Represent an unquoted wildcard as None, distinct from the literal key '*'."""
+    parts = []
+    current = ""
+    in_quotes = quoted = False
+    for char in path:
+        if char == "`":
+            in_quotes = not in_quotes
+            quoted = True
+        elif char == "." and not in_quotes:
             if current:
-                parts.append(current)
-                current = ""
-            i += 1
+                parts.append(None if current == "*" and not quoted else current)
+            current = ""
+            quoted = False
         else:
-            current += path[i]
-            i += 1
+            current += char
 
     if current:
-        parts.append(current)
-
+        parts.append(None if current == "*" and not quoted else current)
     return parts
 
 
@@ -88,37 +86,7 @@ def jsonpath_extract_values(obj: dict[str, Any], path: str) -> list[Any]:
         >>> jsonpath_extract_values(data, "tags.`mlflow.traceName`")
         ['test']
     """
-    parts = split_path_respecting_backticks(path)
-
-    def traverse(current, parts_remaining):
-        if not parts_remaining:
-            return [current]
-
-        part = parts_remaining[0]
-        rest = parts_remaining[1:]
-
-        if part == "*":
-            # Wildcard - expand all keys at this level
-            if isinstance(current, dict):
-                results = []
-                for key, value in current.items():
-                    results.extend(traverse(value, rest))
-                return results
-            elif isinstance(current, list):
-                results = []
-                for item in current:
-                    results.extend(traverse(item, rest))
-                return results
-            else:
-                return []
-        else:
-            # Regular key
-            if isinstance(current, dict) and part in current:
-                return traverse(current[part], rest)
-            else:
-                return []
-
-    return traverse(obj, parts)
+    return [value for _, value in _find_matches(obj, _parse_path(path))]
 
 
 def filter_json_by_fields(data: dict[str, Any], field_paths: list[str]) -> dict[str, Any]:
@@ -135,56 +103,38 @@ def filter_json_by_fields(data: dict[str, Any], field_paths: list[str]) -> dict[
     """
     result = {}
 
-    # Collect all actual paths by expanding wildcards. Paths are kept as tuples of
-    # segments so that keys containing dots (e.g. "mlflow.traceName") are not re-split.
-    expanded_paths: set[tuple[str, ...]] = set()
-    for field_path in field_paths:
-        if "*" in field_path:
-            # Find all actual paths that match this wildcard pattern
-            expanded_paths.update(find_matching_paths(data, field_path))
-        else:
-            # Direct path
-            expanded_paths.add(tuple(split_path_respecting_backticks(field_path)))
-
-    # Build the result by including only the specified paths
-    for path in expanded_paths:
-        parts = list(path)
-        value = get_nested_value_safe(data, parts, default=_MISSING)
-        if value is not _MISSING:
-            set_nested_value(result, parts, value)
+    # Keep path segments separate: a wildcard can match a key that contains a literal dot.
+    expanded_paths = {
+        parts
+        for field in field_paths
+        for parts, _ in _find_matches(data, _parse_path(field))
+        if parts
+    }
+    for parts in sorted(expanded_paths):
+        # A selected parent already includes all its children.
+        if not any(parts[:i] in expanded_paths for i in range(1, len(parts))):
+            _copy_selected_path(data, result, parts)
 
     return result
 
 
-def find_matching_paths(data: dict[str, Any], wildcard_path: str) -> list[tuple[str, ...]]:
-    """Find all actual paths in data that match a wildcard pattern, as tuples of segments."""
-    parts = split_path_respecting_backticks(wildcard_path)
-
-    def find_paths(current_data, current_parts, current_path=()):
-        if not current_parts:
-            return [current_path]
-
-        part = current_parts[0]
-        remaining = current_parts[1:]
-
-        if part == "*":
-            paths = []
-            if isinstance(current_data, dict):
-                for key in current_data.keys():
-                    paths.extend(find_paths(current_data[key], remaining, (*current_path, key)))
-            elif isinstance(current_data, list):
-                for i, item in enumerate(current_data):
-                    paths.extend(find_paths(item, remaining, (*current_path, str(i))))
-            return paths
-        else:
-            if isinstance(current_data, dict) and part in current_data:
-                return find_paths(current_data[part], remaining, (*current_path, part))
-            return []
-
-    return find_paths(data, parts)
+def _find_matches(data, parts, path=()):
+    if not parts:
+        yield path, data
+        return
+    part, *rest = parts
+    if part is None and isinstance(data, (dict, list)):
+        items = data.items() if isinstance(data, dict) else enumerate(data)
+        for key, value in items:
+            yield from _find_matches(value, rest, (*path, str(key)))
+    elif isinstance(data, dict) and part in data:
+        yield from _find_matches(data[part], rest, (*path, part))
+    elif isinstance(data, list) and part is not None and part.isdecimal():
+        if (index := int(part)) < len(data):
+            yield from _find_matches(data[index], rest, (*path, str(index)))
 
 
-def get_nested_value_safe(data: dict[str, Any], parts: list[str], default: Any = None) -> Any:
+def get_nested_value_safe(data: dict[str, Any], parts: Sequence[str], default: Any = None) -> Any:
     """Safely get nested value, returning `default` if path doesn't exist."""
     current = data
     for part in parts:
@@ -197,65 +147,52 @@ def get_nested_value_safe(data: dict[str, Any], parts: list[str], default: Any =
     return current
 
 
-def set_nested_value(data: dict[str, Any], parts: list[str], value: Any) -> None:
-    """Set a nested value in a dictionary, creating intermediate dicts/lists as needed."""
-    current = data
-    for i, part in enumerate(parts[:-1]):
-        if part.isdigit() and isinstance(current, list):
-            # Handle array index
-            idx = int(part)
-            while len(current) <= idx:
-                current.append({})
-            current = current[idx]
+def _copy_selected_path(source, target, parts: Sequence[str]) -> None:
+    """Copy an existing path, preserving the source containers even for numeric object keys."""
+    for i, part in enumerate(parts):
+        if isinstance(source, list):
+            key = int(part)
+            if key >= len(target):
+                target.extend([None] * (key + 1 - len(target)))
         else:
-            # Handle object key
-            if not isinstance(current, dict):
-                return  # Can't set object key on non-dict
-            if part not in current:
-                # Look ahead to see if next part is a number (array index)
-                next_part = parts[i + 1] if i + 1 < len(parts) else None
-                if next_part and next_part.isdigit():
-                    current[part] = []
-                else:
-                    current[part] = {}
-            current = current[part]
-
-    if parts:
-        final_part = parts[-1]
-        if final_part.isdigit() and isinstance(current, list):
-            # Extend list if needed
-            idx = int(final_part)
-            while len(current) <= idx:
-                current.append(None)
-            current[idx] = value
-        elif isinstance(current, dict):
-            current[final_part] = value
+            key = part
+        source = source[key]
+        if i == len(parts) - 1:
+            target[key] = deepcopy(source)
+        else:
+            if (isinstance(target, dict) and key not in target) or target[key] is None:
+                target[key] = [] if isinstance(source, list) else {}
+            target = target[key]
 
 
 def validate_field_paths(
-    field_paths: list[str], sample_data: dict[str, Any], verbose: bool = False
+    field_paths: list[str],
+    sample_data: dict[str, Any] | list[dict[str, Any]],
+    verbose: bool = False,
 ) -> None:
     """Validate that field paths exist in the data structure.
 
     Args:
         field_paths: List of field paths to validate
-        sample_data: Sample data to validate against
+        sample_data: One record or a page of records. A path may be present on only some records.
         verbose: If True, show all available fields instead of truncated list
     """
+    samples = sample_data if isinstance(sample_data, list) else [sample_data]
     invalid_paths = []
 
     for path in field_paths:
         # Skip validation for paths with wildcards - they'll be expanded later
-        if "*" in path:
+        parts = _parse_path(path)
+        if None in parts:
             continue
 
-        # Test if the path exists by trying to extract values
-        values = jsonpath_extract_values(sample_data, path)
-        if not values:  # Empty list means path doesn't exist
+        if not any(next(_find_matches(sample, parts), None) is not None for sample in samples):
             invalid_paths.append(path)
 
     if invalid_paths:
-        available_fields = get_available_field_suggestions(sample_data)
+        available_fields = sorted({
+            field for sample in samples for field in get_available_field_suggestions(sample)
+        })
 
         # Create a nice error message
         error_msg = "❌ Invalid field path(s):\n"
@@ -300,7 +237,7 @@ def validate_field_paths(
                         error_msg += f", ... (+{len(data_fields) - 5} more)"
                     error_msg += "\n"
 
-                error_msg += "\n💡 Tip: Use --verbose flag to see all available fields"
+                error_msg += "\n💡 Set verbose to true (--verbose on the CLI) for all suggestions."
 
         raise ValueError(error_msg)
 

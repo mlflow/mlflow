@@ -1,5 +1,6 @@
 import { describe, jest, test, expect } from '@jest/globals';
 import { act, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MlflowSidebar } from './MlflowSidebar';
 import { MemoryRouter, Outlet, Route, Routes, useNavigate } from '../utils/RoutingUtils';
 import type { NavigateFunction } from '../utils/RoutingUtils';
@@ -12,29 +13,50 @@ jest.mock('../../account/hooks', () => ({
   useIsBasicAuth: jest.fn(() => false),
 }));
 
-jest.mock('../../experiment-tracking/hooks/useServerInfo', () => ({
-  ...jest.requireActual<typeof import('../../experiment-tracking/hooks/useServerInfo')>(
-    '../../experiment-tracking/hooks/useServerInfo',
-  ),
-  useFeatureEnabled: jest.fn(() => false),
-}));
-
 jest.mock('./MlflowSidebarExperimentItems', () => ({
   MlflowSidebarExperimentItems: ({ experimentId }: { experimentId?: string }) => (
     <li>{`Experiment items for ${experimentId}`}</li>
   ),
 }));
 
-const renderSidebarAt = (path: string) =>
+const createSidebarClient = (features: { tracking_mcp?: boolean } = {}) => {
+  const client = new QueryClient();
+  client.setQueryData(['serverInfo'], { features_enabled: { gateway: false, ...features } });
+  return client;
+};
+
+const renderSidebarAt = (path: string, features: { tracking_mcp?: boolean } = {}, showSidebar = true) =>
   renderWithDesignSystem(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createSidebarClient(features)}>
       <MemoryRouter initialEntries={[path]}>
-        <MlflowSidebar showSidebar setShowSidebar={() => {}} />
+        <MlflowSidebar showSidebar={showSidebar} setShowSidebar={() => {}} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 
 describe('MlflowSidebar', () => {
+  test.each([{}, { tracking_mcp: false }])('hides MCP setup unless the server advertises it', (features) => {
+    renderSidebarAt('/experiments', features);
+    expect(screen.queryByRole('button', { name: 'Connect via MCP' })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    { path: '/experiments', expanded: true },
+    { path: '/settings/general', expanded: false },
+  ])('opens and dismisses MCP setup on $path (expanded: $expanded)', async ({ path, expanded }) => {
+    renderSidebarAt(path, { tracking_mcp: true }, expanded);
+    const setup = screen.getByRole('button', { name: 'Connect via MCP' });
+    if (expanded) {
+      const docs = screen.getByRole('link', { name: 'Docs' });
+      expect(setup.compareDocumentPosition(docs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+
+    await userEvent.click(setup);
+    expect(await screen.findByRole('dialog', { name: 'Connect via MCP' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   test('collapses the AI Registry section to a single link outside the registry pages', () => {
     renderSidebarAt('/experiments');
 
@@ -67,7 +89,7 @@ describe('MlflowSidebar', () => {
     );
 
     renderWithDesignSystem(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={createSidebarClient()}>
         <MemoryRouter initialEntries={['/experiments', '/experiments/123/traces']} initialIndex={1}>
           <Routes>
             <Route element={<Layout />}>

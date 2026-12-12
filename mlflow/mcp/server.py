@@ -1,10 +1,17 @@
 import contextlib
+import functools
+import inspect
 import io
 import os
-from typing import TYPE_CHECKING, Any, Callable
+import threading
+from collections.abc import Awaitable, Set
+from typing import TYPE_CHECKING, Annotated, Any, Callable
 
+import anyio
 import click
 from click.types import FLOAT, INT, STRING, UUID
+from google.protobuf.message import Message
+from pydantic import Field
 
 import mlflow.deployments.cli as deployments_cli
 import mlflow.experiments
@@ -14,6 +21,14 @@ from mlflow.ai_commands.ai_command_utils import get_command_body, list_commands
 from mlflow.cli.scorers import commands as scorers_cli
 from mlflow.cli.traces import commands as traces_cli
 from mlflow.mcp.decorator import get_mcp_tool_name
+from mlflow.mcp.request_context import (
+    stdio_supports_workspaces,
+    stdio_tool_context,
+    stdio_trace_archival_enabled,
+)
+from mlflow.mcp.tools import SHARED_TOOLS, SharedTool, ToolCapability
+from mlflow.mcp.tools._proto import response_schema
+from mlflow.utils.proto_json_utils import message_to_dict
 
 # Environment variable to control which tool categories are enabled
 # Supported values:
@@ -31,6 +46,13 @@ _ALL_TOOLS = _GENAI_TOOLS | _ML_TOOLS
 if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.tools import FunctionTool
+
+_SHARED_TOOL_NAMES = frozenset(tool.name for tool in SHARED_TOOLS)
+
+# Only the stdio-only tools that still run a CLI command capture its printed output.
+# ``contextlib.redirect_stdout`` swaps the process-wide ``sys.stdout``, so concurrent calls of
+# those tools would capture each other's output.
+_OUTPUT_CAPTURE_LOCK = threading.Lock()
 
 
 def param_type_to_json_schema_type(pt: click.ParamType) -> str:
@@ -97,6 +119,7 @@ def fn_wrapper(command: click.Command) -> Callable[..., str]:
         # Capture stdout and stderr
         string_io = io.StringIO()
         with (
+            _OUTPUT_CAPTURE_LOCK,
             contextlib.redirect_stdout(string_io),
             contextlib.redirect_stderr(string_io),
         ):
@@ -138,23 +161,19 @@ def fn_wrapper(command: click.Command) -> Callable[..., str]:
 
 def cmd_to_function_tool(cmd: click.Command) -> "FunctionTool | None":
     """
-    Converts a Click command to a FunctionTool.
+    Convert a stdio-only CLI command to a FunctionTool.
 
     Args:
         cmd: The Click command to convert.
 
     Returns:
         FunctionTool if the command has been decorated with @mlflow_mcp,
-        None if the command should be skipped (not decorated for MCP exposure).
+        None if the command is not exposed or already has a shared tool implementation.
     """
     from fastmcp.tools import FunctionTool
 
-    # Get the MCP tool name from the decorator
     tool_name = get_mcp_tool_name(cmd)
-
-    # Skip commands that don't have the @mlflow_mcp decorator
-    # This allows us to curate which commands are exposed as MCP tools
-    if tool_name is None:
+    if tool_name is None or tool_name in _SHARED_TOOL_NAMES:
         return None
 
     return FunctionTool(
@@ -205,50 +224,119 @@ def _is_tool_enabled(category: str) -> bool:
     return category.lower() in enabled_tools
 
 
-def _collect_tools(commands: dict[str, click.Command]) -> list["FunctionTool"]:
-    """Collect MCP tools from commands, filtering out undecorated commands."""
-    tools = []
-    for cmd in commands.values():
-        tool = cmd_to_function_tool(cmd)
-        if tool is not None:
-            tools.append(tool)
-    return tools
+async def _call_stdio_tool(fn, workspace, arguments):
+    def run():
+        with stdio_tool_context(workspace) as ctx:
+            return fn(ctx, **arguments)
+
+    return await anyio.to_thread.run_sync(run)
+
+
+def shared_function_tools(tools, *, workspaces_enabled, capabilities, call_tool):
+    return [
+        _shared_function_tool(
+            tool,
+            workspaces_enabled=workspaces_enabled,
+            capabilities=capabilities,
+            call_tool=call_tool,
+        )
+        for tool in tools
+        if tool.required_capability is None or tool.required_capability in capabilities
+    ]
+
+
+def _shared_function_tool(
+    tool: SharedTool,
+    *,
+    workspaces_enabled: bool,
+    capabilities: Set[ToolCapability],
+    call_tool: Callable[[Callable[..., Any], str | None, dict[str, Any]], Awaitable[Any]],
+) -> "FunctionTool":
+    from fastmcp.tools import FunctionTool
+    from mcp.types import ToolAnnotations
+
+    @functools.wraps(tool.fn)
+    async def entry(**kwargs):
+        workspace = kwargs.pop("workspace", None) if workspaces_enabled else None
+        result = await call_tool(tool.fn, workspace, kwargs)
+        return message_to_dict(result) if isinstance(result, Message) else result
+
+    # FastMCP uses the callable signature for both validation and tools/list.
+    # ctx gives the tool its tracking and tracing clients. The transport supplies it,
+    # so it isn't an argument the MCP caller can set.
+    signature = inspect.signature(tool.fn)
+    parameters = dict(signature.parameters)
+    del parameters["ctx"]
+    for name, capability in tool.parameter_capabilities.items():
+        if capability not in capabilities:
+            del parameters[name]
+    if workspaces_enabled:
+        annotation = Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Workspace name to use for this call only. If omitted, the call uses "
+                    "the client's configured workspace, or the tracking server's default "
+                    "if the client has no workspace set."
+                )
+            ),
+        ]
+        parameters["workspace"] = inspect.Parameter(
+            "workspace", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=annotation
+        )
+    return_type = signature.return_annotation
+    schema_kwargs = {}
+    if inspect.isclass(return_type) and issubclass(return_type, Message):
+        # FastMCP sees a JSON object; its fields come from the REST response descriptor.
+        schema_kwargs["output_schema"] = response_schema(return_type.DESCRIPTOR)
+        return_type = dict[str, Any]
+    entry.__signature__ = signature.replace(
+        parameters=parameters.values(), return_annotation=return_type
+    )
+    entry.__annotations__ = {
+        **{name: param.annotation for name, param in parameters.items()},
+        "return": return_type,
+    }
+    return FunctionTool.from_function(
+        entry,
+        name=tool.name,
+        **schema_kwargs,
+        annotations=ToolAnnotations(
+            readOnlyHint=tool.read_only,
+            destructiveHint=None if tool.read_only else tool.destructive,
+            openWorldHint=False,
+        ),
+    )
 
 
 def create_mcp() -> "FastMCP":
     from fastmcp import FastMCP
 
-    tools: list["FunctionTool"] = []
-
-    # Traces CLI tools (genai)
-    if _is_tool_enabled("traces"):
-        tools.extend(_collect_tools(traces_cli.commands))
-
-    # Scorers CLI tools (genai)
-    if _is_tool_enabled("scorers"):
-        tools.extend(_collect_tools(scorers_cli.commands))
-
-    # Experiment tracking tools (genai)
-    if _is_tool_enabled("experiments"):
-        tools.extend(_collect_tools(mlflow.experiments.commands.commands))
-
-    # Run management tools (genai)
-    if _is_tool_enabled("runs"):
-        tools.extend(_collect_tools(mlflow.runs.commands.commands))
-
-    # Model serving tools (ml)
-    if _is_tool_enabled("models"):
-        tools.extend(_collect_tools(models_cli.commands.commands))
-
-    # Deployment tools (ml)
-    if _is_tool_enabled("deployments"):
-        tools.extend(_collect_tools(deployments_cli.commands.commands))
-
-    mcp = FastMCP(
-        name="Mlflow MCP",
-        tools=tools,
+    shared_tools = [tool for tool in SHARED_TOOLS if _is_tool_enabled(tool.category)]
+    workspaces_enabled = bool(shared_tools) and stdio_supports_workspaces()
+    tools = shared_function_tools(
+        shared_tools,
+        workspaces_enabled=workspaces_enabled,
+        capabilities={"trace_archival"}
+        if _is_tool_enabled("experiments") and stdio_trace_archival_enabled()
+        else set(),
+        call_tool=_call_stdio_tool,
     )
 
+    for category, commands in {
+        "traces": traces_cli.commands,
+        "scorers": scorers_cli.commands,
+        "experiments": mlflow.experiments.commands.commands,
+        "runs": mlflow.runs.commands.commands,
+        "models": models_cli.commands.commands,
+        "deployments": deployments_cli.commands.commands,
+    }.items():
+        if _is_tool_enabled(category):
+            tools.extend(
+                tool for cmd in commands.values() if (tool := cmd_to_function_tool(cmd)) is not None
+            )
+
+    mcp = FastMCP(name="Mlflow MCP", tools=tools)
     register_prompts(mcp)
     return mcp
 
