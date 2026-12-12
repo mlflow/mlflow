@@ -12,6 +12,7 @@ from mlflow.gateway.providers.utils import (
     proxy_root_url,
     rename_payload_keys,
     send_proxy_request,
+    send_request,
     send_stream_request,
 )
 
@@ -200,6 +201,7 @@ class _FailingResponse:
         self, json_body=_UNREADABLE, text_body=_UNREADABLE, status=400, message="Bad Request"
     ):
         self.status = status
+        self.headers = {"Content-Type": "application/json"}
         self.message = message
         self._json_body = json_body
         self._text_body = text_body
@@ -221,6 +223,39 @@ class _FailingResponse:
 @contextlib.asynccontextmanager
 async def _upstream(response):
     yield response
+
+
+@pytest.mark.parametrize("status_code", [400, 429, 503])
+@pytest.mark.parametrize(
+    ("error_body", "expected_detail"),
+    [
+        ({"error": {"message": "quota exhausted"}}, "quota exhausted"),
+        # MosaicML's status translation reads the unwrapped error dictionary.
+        ({"message": "quota exhausted"}, {"message": "quota exhausted"}),
+        ({"error": None, "message": "quota exhausted"}, "quota exhausted"),
+        ({"error": "quota exhausted"}, "{'error': 'quota exhausted'}"),
+        ({"error": None}, "{'error': None}"),
+        ("quota exhausted", "quota exhausted"),
+        (None, "Bad Request"),
+        ({}, {}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_send_request_preserves_upstream_error_status(
+    status_code, error_body, expected_detail
+):
+    response = _FailingResponse(json_body=error_body, status=status_code)
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            side_effect=lambda *args, **kwargs: _upstream(response),
+        ),
+        pytest.raises(HTTPException, match=re.escape(str(expected_detail))) as exc_info,
+    ):
+        await send_request({}, "https://api.example.com", "chat", {})
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == expected_detail
 
 
 @pytest.mark.parametrize(
