@@ -3297,6 +3297,14 @@ def validate_can_manage_roles():
     return _is_workspace_admin(user.id, workspace)
 
 
+def _is_other_users_synthetic_role(role_name: str, user_id: int) -> bool:
+    # A synthetic ``__user_<id>__`` role holds one user's direct grants, which only super
+    # admins, workspace admins and that user may read, as in ``list_user_permissions``.
+    return SqlAlchemyStore._is_synthetic_role_name(
+        role_name
+    ) and role_name != SqlAlchemyStore._synthetic_user_role_name(user_id)
+
+
 def validate_can_view_roles():
     username = authenticate_request().username
     user = store.get_user(username)
@@ -3305,7 +3313,16 @@ def validate_can_view_roles():
     workspace = _get_role_workspace_from_request()
     if workspace is None:
         return False
-    return store.user_has_any_role_in_workspace(user.id, workspace)
+    if not store.user_has_any_role_in_workspace(user.id, workspace):
+        return False
+    # ``_get_role_workspace_from_request`` has already validated and resolved ``role_id``.
+    params = _request_params()
+    if "role_id" not in params:
+        return True
+    role = store.get_role(_coerce_int_param("role_id", params["role_id"]))
+    return not _is_other_users_synthetic_role(role.name, user.id) or _is_workspace_admin(
+        user.id, workspace
+    )
 
 
 def validate_can_list_roles():
@@ -6687,6 +6704,15 @@ def list_roles():
                 "Parameter 'workspace' must be a non-empty string when provided."
             )
     roles = store.list_roles(workspaces) if workspaces else store.list_roles()
+    user = store.get_user(authenticate_request().username)
+    if not user.is_admin:
+        admin_workspaces = store.list_workspace_admin_workspaces(user.id)
+        roles = [
+            r
+            for r in roles
+            if r.workspace in admin_workspaces
+            or not _is_other_users_synthetic_role(r.name, user.id)
+        ]
     return jsonify({"roles": [r.to_json() for r in roles]})
 
 
