@@ -34,6 +34,8 @@ from mlflow.server.auth.routes import (
     ADD_ROLE_PERMISSION,
     AJAX_ADD_ROLE_PERMISSION,
     AJAX_CREATE_ROLE,
+    AJAX_GET_ROLE,
+    AJAX_LIST_ROLE_PERMISSIONS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_UPDATE_ROLE_PERMISSION,
     CREATE_PROMPTLAB_RUN,
@@ -42,9 +44,11 @@ from mlflow.server.auth.routes import (
     GET_METRIC_HISTORY_BULK,
     GET_METRIC_HISTORY_BULK_INTERVAL,
     GET_MODEL_VERSION_ARTIFACT,
+    GET_ROLE,
     GET_TRACE_ARTIFACT,
     GET_TRACE_ARTIFACT_V3,
     INVOKE_GENAI_EVALUATE,
+    LIST_ROLE_PERMISSIONS,
     REMOVE_ROLE_PERMISSION,
     SEARCH_DATASETS,
     UPDATE_ROLE_PERMISSION,
@@ -5895,19 +5899,38 @@ def synthetic_role_ids(role_auth_setup):
         ("outsider", "outsider", True),
         ("ws_member_foo", "outsider", False),
         ("outsider", "ws_member_foo", False),
+        # A member of ``foo`` who administers only ``bar`` gets no admin exemption in ``foo``.
         ("ws_admin_bar", "ws_member_foo", False),
     ],
 )
-def test_validate_can_view_roles_synthetic_role(
-    role_auth_setup, synthetic_role_ids, actor, owner, expected
+@pytest.mark.parametrize(
+    ("path", "handler"),
+    [
+        (GET_ROLE, auth_module.get_role),
+        (AJAX_GET_ROLE, auth_module.get_role),
+        (LIST_ROLE_PERMISSIONS, auth_module.list_role_permissions),
+        (AJAX_LIST_ROLE_PERMISSIONS, auth_module.list_role_permissions),
+    ],
+)
+def test_role_read_endpoints_synthetic_role_authorization(
+    role_auth_setup, synthetic_role_ids, monkeypatch, actor, owner, expected, path, handler
 ):
-    role_auth_setup["login_as"](actor)
-    with auth_module.app.test_request_context(
-        "/api/3.0/mlflow/roles/permissions/list",
-        method="GET",
-        query_string={"role_id": str(synthetic_role_ids[owner])},
-    ):
-        assert auth_module.validate_can_view_roles() is expected
+    store = role_auth_setup["store"]
+    if actor == "ws_admin_bar":
+        member_role = store.get_role_by_name("foo", "member-foo")
+        store.assign_role_to_user(store.get_user(actor).id, member_role.id)
+    monkeypatch.setattr(
+        auth_module,
+        "authenticate_request",
+        lambda: Authorization("basic", {"username": actor, "password": "supersecurepassword"}),
+    )
+    app = Flask(__name__)
+    app.before_request(auth_module._before_request)
+    app.add_url_rule(path, view_func=handler, methods=["GET"])
+
+    response = app.test_client().get(path, query_string={"role_id": str(synthetic_role_ids[owner])})
+
+    assert response.status_code == (200 if expected else 403)
 
 
 def test_validate_can_view_roles_named_role_for_direct_grant_holder(

@@ -303,7 +303,7 @@ from mlflow.server._request_keys import (
 )
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
-from mlflow.server.auth.entities import GetUserPermissionResult, User
+from mlflow.server.auth.entities import GetUserPermissionResult, Role, User
 from mlflow.server.auth.logo import MLFLOW_LOGO
 from mlflow.server.auth.permissions import (
     DENY as DENY,
@@ -3224,8 +3224,14 @@ def _request_params() -> dict[str, object]:
 
 
 def _get_role_workspace_from_request() -> str | None:
+    return _resolve_role_request()[0]
+
+
+def _resolve_role_request() -> tuple[str | None, Role | None]:
     """
-    Resolve the workspace the request is targeting for role-authorization purposes.
+    Resolve the workspace the request is targeting for role-authorization purposes,
+    along with the role identified by ``role_id`` or ``role_permission_id`` (``None``
+    for a ``workspace``-only request or when the workspace resolves to ``None``).
 
     Requests identify a role either directly (``role_id``), indirectly via a role
     permission (``role_permission_id``), or by supplying ``workspace`` on create.
@@ -3269,21 +3275,21 @@ def _get_role_workspace_from_request() -> str | None:
         if role_permission_id is not None:
             role_ids.add(store.get_role_permission(role_permission_id).role_id)
         if len(role_ids) > 1:
-            return None
-        workspaces = {store.get_role(role_id).workspace for role_id in role_ids}
+            return None, None
+        role = store.get_role(role_ids.pop()) if role_ids else None
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
             # Fail closed as soon as any supplied identifier cannot be resolved, even
             # if another identifier (e.g. ``workspace``) could have resolved on its
             # own: the handler may act on the unresolved one, and falling back would
             # let the caller choose which identifier gets authorized.
-            return None
+            return None, None
         raise
-    if workspace is not None:
-        workspaces.add(workspace)
-    if len(workspaces) > 1:
-        return None
-    return workspaces.pop()
+    if role is None:
+        return workspace, None
+    if workspace is not None and workspace != role.workspace:
+        return None, None
+    return role.workspace, role
 
 
 def validate_can_manage_roles():
@@ -3310,16 +3316,13 @@ def validate_can_view_roles():
     user = store.get_user(username)
     if user.is_admin:
         return True
-    workspace = _get_role_workspace_from_request()
+    workspace, role = _resolve_role_request()
     if workspace is None:
         return False
     if not store.user_has_any_role_in_workspace(user.id, workspace):
         return False
-    # ``_get_role_workspace_from_request`` has already validated and resolved ``role_id``.
-    params = _request_params()
-    if "role_id" not in params:
+    if role is None:
         return True
-    role = store.get_role(_coerce_int_param("role_id", params["role_id"]))
     return not _is_other_users_synthetic_role(role.name, user.id) or _is_workspace_admin(
         user.id, workspace
     )
@@ -6704,7 +6707,8 @@ def list_roles():
                 "Parameter 'workspace' must be a non-empty string when provided."
             )
     roles = store.list_roles(workspaces) if workspaces else store.list_roles()
-    user = store.get_user(authenticate_request().username)
+    username = getattr(g, "mlflow_authenticated_user", None) or authenticate_request().username
+    user = store.get_user(username)
     if not user.is_admin:
         admin_workspaces = store.list_workspace_admin_workspaces(user.id)
         roles = [
