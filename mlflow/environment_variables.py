@@ -844,6 +844,13 @@ MLFLOW_GATEWAY_BUDGET_REFRESH_INTERVAL = _EnvironmentVariable(
 #: (default: ``None`` — uses in-memory tracker)
 MLFLOW_GATEWAY_BUDGET_REDIS_URL = _EnvironmentVariable("MLFLOW_GATEWAY_BUDGET_REDIS_URL", str, None)
 
+#: If True, reject gateway requests with HTTP 503 when Redis cannot check the budget.
+#: If False, allow requests to proceed without a budget check during a Redis outage.
+#: (default: ``True``)
+MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED = _BooleanEnvironmentVariable(
+    "MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED", True
+)
+
 #: Comma-separated list of provider names that are allowed in the AI Gateway.
 #: When set, only these providers will be available for endpoint creation and discovery.
 #: All other providers are rejected.

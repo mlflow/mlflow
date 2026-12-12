@@ -6,21 +6,27 @@ firing exceeded-budget webhooks, and creating on_complete callbacks for budget r
 
 import dataclasses
 import logging
+import threading
 
+from cachetools.func import ttl_cache
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 
 import mlflow
 from mlflow.entities import SpanType
 from mlflow.entities.gateway_budget_policy import BudgetAction, BudgetTargetScope
 from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
-from mlflow.gateway.budget_tracker import BudgetWindow, get_budget_tracker
+from mlflow.environment_variables import MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED
+from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget_tracker import BudgetTrackerUnavailable, BudgetWindow, get_budget_tracker
 from mlflow.gateway.tracing_utils import (
     _gateway_span_attributes,
     _gateway_span_name,
     _get_model_span_info,
     build_gateway_trace_metadata,
 )
+from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import CostKey, SpanAttributeKey
@@ -30,6 +36,7 @@ from mlflow.webhooks.delivery import deliver_webhook
 from mlflow.webhooks.types import BudgetPolicyExceededPayload
 
 _logger = logging.getLogger(__name__)
+_admission_refresh_lock = threading.Lock()
 
 
 def calculate_existing_cost_for_windows(
@@ -212,7 +219,30 @@ def _create_budget_error_trace(
         _logger.debug("Failed to create budget error trace", exc_info=True)
 
 
-def check_budget_limit(
+def _refresh_before_admission(store: SqlAlchemyStore) -> None:
+    # A refresh publishes the new windows before backfilling their spend. Concurrent
+    # requests must wait for that backfill, even if needs_refresh() is already false.
+    if not _admission_refresh_lock.acquire(blocking=False):
+        # Share the in-flight refresh instead of retrying a failed refresh for each waiter.
+        with _admission_refresh_lock:
+            return
+    try:
+        maybe_refresh_budget_policies(store)
+    finally:
+        _admission_refresh_lock.release()
+
+
+@ttl_cache(maxsize=1, ttl=60)
+def _warn_budget_unavailable(fail_closed: bool) -> None:
+    _logger.warning(
+        "Redis is unavailable for gateway budget checks. %s requests "
+        "(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED=%s).",
+        "Rejecting" if fail_closed else "Allowing",
+        fail_closed,
+    )
+
+
+async def check_budget_limit(
     store: SqlAlchemyStore,
     endpoint_config: GatewayEndpointConfig,
     workspace: str | None = None,
@@ -223,6 +253,7 @@ def check_budget_limit(
     """Check if any REJECT-capable budget policy is exceeded.
 
     Raises HTTPException(429) with an error trace if the budget limit is exceeded.
+    If Redis is unavailable, fail closed with HTTP 503 unless configured to fail open.
 
     Args:
         store: The tracking store holding the budget policies.
@@ -233,11 +264,25 @@ def check_budget_limit(
         metadata: Trace metadata for the request (e.g. auth user info), recorded on the
             error trace of a rejected request.
     """
-    maybe_refresh_budget_policies(store)
-    tracker = get_budget_tracker()
-    exceeded, window = tracker.should_reject_request(
-        workspace=workspace, endpoint_id=endpoint_config.endpoint_id, username=username
-    )
+
+    def refresh_and_check() -> tuple[bool, BudgetWindow | None]:
+        _refresh_before_admission(store)
+        return get_budget_tracker().should_reject_request(
+            workspace=workspace, endpoint_id=endpoint_config.endpoint_id, username=username
+        )
+
+    try:
+        exceeded, window = await run_in_threadpool(refresh_and_check)
+    except BudgetTrackerUnavailable as e:
+        fail_closed = MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.get()
+        _warn_budget_unavailable(fail_closed)
+        if fail_closed:
+            raise MlflowException(
+                "Gateway budget check is temporarily unavailable. Please retry later.",
+                error_code=TEMPORARILY_UNAVAILABLE,
+            ) from e
+        return
+
     if exceeded:
         policy = window.policy
         unit = policy.duration.unit.value.lower()

@@ -29,9 +29,11 @@ from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
 from mlflow.entities.trace_state import TraceState
 from mlflow.environment_variables import (
     _MLFLOW_SERVER_TLS_LISTENER,
+    MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED,
     MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
 from mlflow.gateway.config import (
     EndpointType,
     GatewayRequestType,
@@ -4823,7 +4825,7 @@ def test_invocations_passes_username_to_budget_enforcement(store: SqlAlchemyStor
         )
 
     assert response.status_code == 200
-    mock_check.assert_called_once()
+    mock_check.assert_awaited_once()
     assert mock_check.call_args.kwargs["username"] == "alice@example.com"
     mock_on_complete.assert_called()
     assert mock_on_complete.call_args.kwargs["username"] == "alice@example.com"
@@ -4889,6 +4891,33 @@ def _post_chat(client, caller=None):
     )
 
 
+@pytest.mark.parametrize("fail_closed", [None, False])
+def test_chat_budget_redis_outage_and_recovery(store, monkeypatch, fail_closed):
+    fakeredis = pytest.importorskip("fakeredis")
+    if fail_closed is None:
+        monkeypatch.delenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, raising=False)
+    else:
+        monkeypatch.setenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, str(fail_closed))
+
+    server = fakeredis.FakeServer()
+    tracker = RedisBudgetTracker(_client=fakeredis.FakeRedis(server=server, decode_responses=True))
+    endpoint = GatewayEndpointConfig(endpoint_id="test-endpoint-id", endpoint_name="my-endpoint")
+    with (
+        patch("mlflow.gateway.budget_tracker._budget_tracker", tracker),
+        _chat_completions_client(store, endpoint) as client,
+    ):
+        server.connected = False
+        response = _post_chat(client)
+        if fail_closed is None:
+            assert response.status_code == 503
+            assert response.json()["detail"]["error_code"] == "TEMPORARILY_UNAVAILABLE"
+        else:
+            assert response.status_code == 200
+
+        server.connected = True
+        assert _post_chat(client).status_code == 200
+
+
 def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     store: SqlAlchemyStore,
 ):
@@ -4902,6 +4931,7 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
         response = _post_chat(client, caller="judge")
 
     assert response.status_code == 200
+    mock_check.assert_awaited_once()
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"

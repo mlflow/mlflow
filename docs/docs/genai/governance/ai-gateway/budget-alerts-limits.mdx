@@ -119,14 +119,21 @@ mlflow server --host 0.0.0.0 --port 5000
 - Adds a small per-request latency for the Redis round-trip.
 - Requires an additional dependency: `pip install redis`.
 
-| Environment Variable              | Default | Description                                                                                                                                                                                     |
-| --------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MLFLOW_GATEWAY_BUDGET_REDIS_URL` | `None`  | Redis connection URL. Setting this variable activates the `redis` strategy. Examples: `redis://localhost:6379/0` (plain), `rediss://host:6380/0` (TLS), `redis://:password@host:6379/0` (auth). |
+| Environment Variable                | Default | Description                                                                                                                                                                                     |
+| ----------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MLFLOW_GATEWAY_BUDGET_REDIS_URL`   | `None`  | Redis connection URL. Setting this variable activates the `redis` strategy. Examples: `redis://localhost:6379/0` (plain), `rediss://host:6380/0` (TLS), `redis://:password@host:6379/0` (auth). |
+| `MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED` | `true`  | Reject requests with HTTP 503 if Redis cannot check the budget. Set to `false` to allow requests during an outage, even if they could exceed a budget.                                          |
 
 ```bash
 export MLFLOW_GATEWAY_BUDGET_REDIS_URL=redis://localhost:6379/0
 mlflow server --host 0.0.0.0 --port 5000
 ```
+
+The gateway checks Redis before it knows which policies apply. An outage can therefore affect every
+endpoint, including endpoints without a budget policy. Redis connections and reads each have a
+default timeout of 100 ms, with no automatic retries. A failed check now returns HTTP 503
+(`TEMPORARILY_UNAVAILABLE`) by default, replacing the previous HTTP 500. An exceeded budget with
+the `REJECT` action still returns HTTP 429.
 
 ## Policy Refresh Interval
 

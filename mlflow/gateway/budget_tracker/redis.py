@@ -22,6 +22,7 @@ from mlflow.entities.gateway_budget_policy import (
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.budget_tracker import (
     BudgetTracker,
+    BudgetTrackerUnavailable,
     BudgetWindow,
     _compute_window_end,
     _compute_window_start,
@@ -36,6 +37,7 @@ _logger = logging.getLogger(__name__)
 
 # Redis key prefix for all budget tracker keys
 _KEY_PREFIX = "mlflow:budget:"
+_REDIS_TIMEOUT_SECONDS = 0.1
 
 # Lua script: atomically initialize or roll a window only if the stored window
 # no longer describes the same budget period (or the key doesn't exist).
@@ -242,12 +244,20 @@ class RedisBudgetTracker(BudgetTracker):
         if self._client is None:
             try:
                 import redis
+                from redis.backoff import NoBackoff
+                from redis.retry import Retry
             except ImportError:
                 raise MlflowException(
                     "The `redis` package is required for RedisBudgetTracker. "
                     "Install it with: pip install redis"
                 )
-            self._client = redis.Redis.from_url(self._redis_url, decode_responses=True)
+            self._client = redis.Redis.from_url(
+                self._redis_url,
+                decode_responses=True,
+                socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+                socket_timeout=_REDIS_TIMEOUT_SECONDS,
+                retry=Retry(NoBackoff(), retries=0),
+            )
 
     def _ensure_window(
         self, policy: GatewayBudgetPolicy, now: datetime
@@ -408,6 +418,19 @@ class RedisBudgetTracker(BudgetTracker):
         workspace: str | None = None,
         endpoint_id: str | None = None,
         username: str | None = None,
+    ) -> tuple[bool, BudgetWindow | None]:
+        from redis import RedisError
+
+        try:
+            return self._should_reject_request(workspace, endpoint_id, username)
+        except RedisError as e:
+            raise BudgetTrackerUnavailable("Redis budget check failed") from e
+
+    def _should_reject_request(
+        self,
+        workspace: str | None,
+        endpoint_id: str | None,
+        username: str | None,
     ) -> tuple[bool, BudgetWindow | None]:
         now = datetime.now(timezone.utc)
 

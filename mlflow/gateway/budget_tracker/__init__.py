@@ -64,6 +64,10 @@ class BudgetWindow:
     exceeded: bool = False
 
 
+class BudgetTrackerUnavailable(Exception):
+    """The tracker could not determine whether a request is within budget."""
+
+
 class BudgetTracker(ABC):
     """Abstract base class for budget trackers.
 
