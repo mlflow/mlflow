@@ -6,6 +6,10 @@ import pytest
 
 from dev.remove_runllm import LOADER
 
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="RunLLM CLI output assertions expect POSIX path separators"
+)
+
 SCRIPT_PATH = "dev/remove_runllm.py"
 
 RUNLLM_LOADER = """\
