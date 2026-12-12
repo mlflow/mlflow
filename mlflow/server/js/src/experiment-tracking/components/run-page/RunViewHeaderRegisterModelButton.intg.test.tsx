@@ -109,7 +109,7 @@ describe('RunViewHeaderRegisterModelButton integration', () => {
     await userEvent.type(screen.getByRole('button', { name: 'Register model' }), '{arrowdown}');
 
     await userEvent.click(screen.getByRole('menuitem', { name: /^another_artifact_path/ }));
-    await userEvent.click(screen.getByText('Select a model'));
+    await userEvent.click(await screen.findByText('Select a model'));
 
     await userEvent.click(screen.getByText('Create New Model'));
 

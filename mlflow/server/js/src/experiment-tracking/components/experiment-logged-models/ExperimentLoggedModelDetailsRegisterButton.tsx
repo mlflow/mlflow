@@ -1,6 +1,6 @@
 import { FormattedMessage, useIntl } from 'react-intl';
 import type { LoggedModelProto } from '../../types';
-import { RegisterModel } from '../../../model-registry/components/RegisterModel';
+import { LazyRegisterModel } from '../../../model-registry/components/LazyRegisterModel';
 import { useCallback } from 'react';
 import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
@@ -96,7 +96,7 @@ export const ExperimentLoggedModelDetailsRegisterButton = ({
   }
 
   return (
-    <RegisterModel
+    <LazyRegisterModel
       modelPath={loggedModel.info.artifact_uri}
       modelRelativePath=""
       disabled={false}

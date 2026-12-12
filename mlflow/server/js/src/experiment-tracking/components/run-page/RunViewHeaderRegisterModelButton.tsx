@@ -13,7 +13,7 @@ import { FormattedMessage } from 'react-intl';
 import { useSelector } from 'react-redux';
 import { Link } from '../../../common/utils/RoutingUtils';
 import Utils from '../../../common/utils/Utils';
-import { RegisterModel } from '../../../model-registry/components/RegisterModel';
+import { LazyRegisterModel } from '../../../model-registry/components/LazyRegisterModel';
 import { ModelVersionStatusIcons } from '../../../model-registry/constants';
 import { ModelRegistryRoutes } from '../../../model-registry/routes';
 import Routes from '../../routes';
@@ -183,7 +183,7 @@ export const RunViewHeaderRegisterModelButton = ({
     return (
       <>
         {selectedModelToRegister && (
-          <RegisterModel
+          <LazyRegisterModel
             runUuid={runUuid}
             modelPath={selectedModelToRegister.absolutePath}
             modelRelativePath={selectedModelToRegister.path}
@@ -258,7 +258,7 @@ export const RunViewHeaderRegisterModelButton = ({
     );
   }
   return (
-    <RegisterModel
+    <LazyRegisterModel
       disabled={false}
       runUuid={runUuid}
       modelPath={singleModel.absolutePath}

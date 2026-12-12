@@ -35,7 +35,7 @@ import type { MetricEntitiesByName, RunDatasetWithTags } from '../../types';
 import type { KeyValueEntity } from '../../../common/types';
 import { type RunPageModelVersionSummary } from './hooks/useUnifiedRegisteredModelVersionsSummariesForRun';
 import { isEmpty, uniqBy } from 'lodash';
-import { RunViewLoggedModelsTable } from './overview/RunViewLoggedModelsTable';
+import { LazyRunViewLoggedModelsTable } from './overview/LazyRunViewLoggedModelsTable';
 import { DetailsPageLayout } from '../../../common/components/details-page-layout/DetailsPageLayout';
 import { useRunDetailsPageOverviewSectionsV2 } from './hooks/useRunDetailsPageOverviewSectionsV2';
 import { RunViewDetailsMetadataBox } from './overview/RunViewDetailsMetadataBox';
@@ -365,7 +365,7 @@ export const RunViewOverview = ({
         <>
           {!usingSidebarLayout && <Spacer />}
           <div css={{ minHeight: 360, maxHeight: 760, overflow: 'hidden', display: 'flex' }}>
-            <RunViewLoggedModelsTable
+            <LazyRunViewLoggedModelsTable
               loggedModelsV3={loggedModelsV3}
               isLoadingLoggedModels={isLoadingLoggedModels}
               inputs={runInputs}

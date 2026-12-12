@@ -2159,6 +2159,9 @@ module.exports = {
   // -- mlflow.quality_tab --
   "mlflow.quality_tab.empty_state.learn_more_link": "",
 
+  // -- mlflow.register_model --
+  "mlflow.register_model.lazy_placeholder_button": "",
+
   // -- mlflow.regression-test-detail --
   "mlflow.regression-test-detail.assertion-expand": "",
   "mlflow.regression-test-detail.col-assertion": "",
