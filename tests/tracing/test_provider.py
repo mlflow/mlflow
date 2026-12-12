@@ -44,6 +44,7 @@ from mlflow.tracing.provider import (
     _preload_httpx,
     detach_span_from_context,
     is_tracing_enabled,
+    set_destination,
     start_span_in_context,
     trace_disabled,
 )
@@ -554,6 +555,107 @@ def test_disable_enable_no_data_loss_on_retire(batch_span_processor):
     mlflow.tracing.disable()
     mlflow.tracing.enable()
     assert len(get_traces()) == 1
+
+
+@skip_when_testing_trace_sdk
+def test_context_local_set_destination_preserves_open_spans_on_other_threads(
+    batch_span_processor,
+):
+    original_exp = mlflow.create_experiment("original")
+    other_exp = mlflow.create_experiment("other")
+    set_destination(MlflowExperimentLocation(original_exp))
+
+    with mlflow.start_span("root"):
+        with mlflow.start_span("child"):
+            processor = _get_span_processor()
+            baseline = _count_batch_processor_threads()
+
+            def switch_and_trace():
+                set_destination(MlflowExperimentLocation(other_exp), context_local=True)
+                with mlflow.start_span("other_span"):
+                    pass
+
+            thread = threading.Thread(
+                name="test-context-local-set-destination", target=switch_and_trace
+            )
+            thread.start()
+            thread.join()
+
+            # Same processor chain: context_local switch reuses the active processor.
+            assert _get_span_processor() is processor
+            assert _count_batch_processor_threads() <= baseline
+
+    mlflow.flush_trace_async_logging(terminate=True)
+
+    original_traces = get_traces(original_exp)
+    assert len(original_traces) == 1
+    assert len(original_traces[0].data.spans) == 2
+
+    other_traces = get_traces(other_exp)
+    assert len(other_traces) == 1
+    assert [s.name for s in other_traces[0].data.spans] == ["other_span"]
+
+
+@skip_when_testing_trace_sdk
+def test_provider_reset_preserves_open_spans_without_leaking_batch_threads(
+    batch_span_processor,
+):
+    original_exp = mlflow.create_experiment("original")
+    set_destination(MlflowExperimentLocation(original_exp))
+
+    with mlflow.start_span("root"):
+        with mlflow.start_span("child"):
+            old_processor = _get_span_processor()
+            assert old_processor._batch_delegate is not None
+            baseline = _count_batch_processor_threads()
+
+            thread = threading.Thread(
+                name="test-provider-reset-open-spans", target=mlflow.tracing.reset
+            )
+            thread.start()
+            thread.join()
+
+            # Batch delegate thread stops immediately without waiting for open spans.
+            assert old_processor._batch_delegate is None
+            assert _count_batch_processor_threads() < baseline
+
+    # Lingering spans fall through to SimpleSpanProcessor and export synchronously.
+    traces = get_traces(original_exp)
+    assert len(traces) == 1
+    assert len(traces[0].data.spans) == 2
+
+    # Unended spans across repeated resets do not leak batch processor threads.
+    set_destination(MlflowExperimentLocation(original_exp))
+    start_span_no_context("prime").end()
+    baseline = _count_batch_processor_threads()
+    for _ in range(5):
+        start_span_no_context("never_ended")
+        mlflow.tracing.reset()
+        set_destination(MlflowExperimentLocation(original_exp))
+        start_span_no_context("reprime").end()
+
+    assert _count_batch_processor_threads() <= baseline
+
+
+@skip_when_testing_trace_sdk
+def test_set_destination_rebuilds_after_async_queue_terminated(monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+    monkeypatch.setenv("MLFLOW_USE_BATCH_SPAN_PROCESSOR", "false")
+    exp = mlflow.create_experiment("async_non_batch")
+    set_destination(MlflowExperimentLocation(exp))
+
+    with mlflow.start_span("before"):
+        pass
+    old_processor = _get_span_processor()
+    mlflow.flush_trace_async_logging(terminate=True)
+    assert old_processor.span_exporter._async_queue._stop_event.is_set()
+
+    # Terminated async queue must trigger a rebuild rather than falling back to sync exports.
+    set_destination(MlflowExperimentLocation(exp), context_local=True)
+    new_processor = _get_span_processor()
+    assert new_processor is not old_processor
+    assert not new_processor.span_exporter._async_queue._stop_event.is_set()
+    mlflow.flush_trace_async_logging(terminate=True)
 
 
 def test_nested_trace_disabled_restores_tracing(batch_span_processor):
