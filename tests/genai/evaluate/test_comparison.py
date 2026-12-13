@@ -400,7 +400,8 @@ def test_t_test_counts_floating_point_noise_as_ties():
     comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
 
     assert comparison.ties == 6
-    expected = stats.ttest_1samp(np.array([0.0] * 6 + [2e-9] * 4), popmean=0.0).pvalue
+    deltas = np.array([0.0] * 6 + [2e-9] * 4)
+    expected = stats.ttest_1samp(deltas, popmean=0.0).pvalue  # spellchecker: disable-line
     assert comparison.t_test_p_value == pytest.approx(expected, rel=1e-6)
     assert comparison.t_test_p_value != pytest.approx(
         stats.ttest_rel(candidate, baseline).pvalue, rel=1e-2

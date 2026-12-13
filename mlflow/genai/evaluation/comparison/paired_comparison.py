@@ -78,7 +78,8 @@ def _compare_paired_values(
             # zero, which is no evidence of a change.
             t_test_p_value = float("nan") if n_nonzero else 1.0
         else:
-            t_test_p_value = float(stats.ttest_1samp(deltas, popmean=0.0).pvalue)
+            t_test = stats.ttest_1samp(deltas, popmean=0.0)  # spellchecker: disable-line
+            t_test_p_value = float(t_test.pvalue)
         method, p_value = _wilcoxon(deltas)
 
     return ScorerComparison(
