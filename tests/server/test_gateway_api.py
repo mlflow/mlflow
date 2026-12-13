@@ -4905,3 +4905,21 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"
+
+
+def test_validate_store_accepts_custom_gateway_store_mixin_and_rejects_unimplemented():
+    from mlflow.server.gateway_api import _validate_store
+    from mlflow.store.tracking.abstract_store import AbstractStore
+
+    class CustomGatewayTrackingStore(AbstractStore):
+        def get_endpoint_config(self, endpoint_name: str) -> GatewayEndpointConfig:
+            return GatewayEndpointConfig(endpoint_id="ep-1", endpoint_name=endpoint_name, models=[])
+
+    class UnimplementedTrackingStore(AbstractStore):
+        pass
+
+    _validate_store(CustomGatewayTrackingStore())
+
+    with pytest.raises(HTTPException, match="UnimplementedTrackingStore") as exc_info:
+        _validate_store(UnimplementedTrackingStore())
+    assert exc_info.value.status_code == 500
