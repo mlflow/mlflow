@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from mlflow.exceptions import MlflowException
@@ -471,3 +473,51 @@ def test_grant_user_resource_permissions_if_ungranted_skips_with_wildcard_grant(
     assert granted == []
     stored = store.list_gateway_endpoint_permissions("alice")
     assert [(p.endpoint_id, p.permission) for p in stored] == [("*", READ.name)]
+
+
+def test_grant_user_resource_permissions_if_ungranted_blocks_concurrent_grants(store, monkeypatch):
+    _user_maker(store, "alice", "password1234567")
+    # The synthetic role already exists, so the conditional grant locks it without inserting.
+    store.grant_user_resource_permission("alice", "gateway_endpoint", "e0", READ.name)
+    get_or_create = store._get_or_create_synthetic_user_role
+    locked = threading.Event()
+    release = threading.Event()
+
+    def pause_after_lock(*args, **kwargs):
+        role = get_or_create(*args, **kwargs)
+        if threading.current_thread().name == "conditional-grant":
+            locked.set()
+            assert release.wait(timeout=30)
+        return role
+
+    monkeypatch.setattr(store, "_get_or_create_synthetic_user_role", pause_after_lock)
+    conditional_thread = threading.Thread(
+        name="conditional-grant",
+        target=store.grant_user_resource_permissions_if_ungranted,
+        args=("alice", "gateway_endpoint", ["e1"], USE.name),
+    )
+    wildcard_thread = threading.Thread(
+        name="wildcard-grant",
+        target=store.grant_user_resource_permission,
+        args=("alice", "gateway_endpoint", "*", READ.name),
+    )
+    conditional_thread.start()
+    try:
+        assert locked.wait(timeout=30)
+        wildcard_thread.start()
+        wildcard_thread.join(timeout=1)
+        # The wildcard grant waits on the role lock instead of landing between the check and
+        # the insert.
+        assert wildcard_thread.is_alive()
+    finally:
+        release.set()
+        conditional_thread.join(timeout=30)
+        if wildcard_thread.is_alive():
+            wildcard_thread.join(timeout=30)
+
+    stored = store.list_gateway_endpoint_permissions("alice")
+    assert sorted((p.endpoint_id, p.permission) for p in stored) == [
+        ("*", READ.name),
+        ("e0", READ.name),
+        ("e1", USE.name),
+    ]

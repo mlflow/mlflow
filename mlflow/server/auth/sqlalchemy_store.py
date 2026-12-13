@@ -60,6 +60,7 @@ from mlflow.server.auth.permissions import (
     matches,
     max_permission,
 )
+from mlflow.store.db import db_types
 from mlflow.store.db.utils import (
     _get_managed_session_maker,
     _get_routing_session_maker,
@@ -337,6 +338,21 @@ class SqlAlchemyStore:
                 "different name."
             )
 
+    @staticmethod
+    def _lock_role(session, role_id: int) -> SqlRole:
+        query = session.query(SqlRole).filter(SqlRole.id == role_id)
+        dialect = session.get_bind().dialect.name
+        if dialect == db_types.SQLITE:
+            # SQLite ignores SELECT FOR UPDATE, and its driver does not begin a transaction for
+            # SELECT. A no-op UPDATE starts a write transaction that holds the database writer
+            # lock until commit.
+            query.update({SqlRole.name: SqlRole.name}, synchronize_session=False)
+            return query.one()
+        if dialect == db_types.MSSQL:
+            # SQL Server ignores SELECT FOR UPDATE.
+            return query.with_hint(SqlRole, "WITH (UPDLOCK, HOLDLOCK)", dialect_name=dialect).one()
+        return query.with_for_update().one()
+
     def _get_or_create_synthetic_user_role(self, session, user_id: int, workspace: str) -> SqlRole:
         # Race-proof: two concurrent permission mutations for the same (user, workspace)
         # can both see "role doesn't exist yet" and both try to INSERT. Wrap the INSERT
@@ -346,13 +362,14 @@ class SqlAlchemyStore:
         #
         # The role row is locked so per-user grant writes for the same (user, workspace)
         # serialize; ``grant_user_resource_permissions_if_ungranted`` relies on this to check
-        # for a wildcard grant and insert without a concurrent grant landing in between.
+        # for a wildcard grant and insert without a concurrent grant landing in between. The
+        # lookup by name does not lock: on MySQL a locking read of a missing row takes a gap
+        # lock that concurrent first-time grants share, and their inserts then deadlock.
         name = self._synthetic_user_role_name(user_id)
         role = (
             session
             .query(SqlRole)
             .filter(SqlRole.workspace == workspace, SqlRole.name == name)
-            .with_for_update()
             .first()
         )
         if role is None:
@@ -370,10 +387,11 @@ class SqlAlchemyStore:
                     session
                     .query(SqlRole)
                     .filter(SqlRole.workspace == workspace, SqlRole.name == name)
-                    .with_for_update()
                     .one()
                 )
+                role = self._lock_role(session, role.id)
         else:
+            role = self._lock_role(session, role.id)
             # Defense-in-depth: if a role with this reserved synthetic name already
             # exists but has assignments for other users, we would leak grants
             # across accounts by attaching this user's grants to it. This shouldn't
@@ -606,10 +624,15 @@ class SqlAlchemyStore:
             _validate_resource_pattern(pattern, resource_type)
             patterns.append(self._validate_resource_pattern(resource_type, pattern))
         with self.ManagedSessionMaker(read_only=False) as session:
+            if self.db_type != db_types.SQLITE:
+                # The role lock serializes per-user grant writers, so a READ COMMITTED scan
+                # after it sees every committed grant. Under REPEATABLE READ the scan could read
+                # a snapshot taken before the lock, and on MySQL a locking scan would take gap
+                # locks that deadlock concurrent first grants for different users.
+                session.connection(execution_options={"isolation_level": "READ COMMITTED"})
             user = self._get_user(session, username=username)
             workspace_name = self._get_active_workspace_name()
             role = self._get_or_create_synthetic_user_role(session, user.id, workspace_name)
-            # A locking read sees the latest committed rows even under REPEATABLE READ.
             existing = {
                 p
                 for (p,) in session
@@ -618,7 +641,6 @@ class SqlAlchemyStore:
                     SqlRolePermission.role_id == role.id,
                     SqlRolePermission.resource_type == resource_type,
                 )
-                .with_for_update()
                 .all()
             }
             if "*" in existing:

@@ -262,8 +262,20 @@ def test_wildcard_read_on_primary_is_not_overridden_through_a_stale_replica(monk
     # The wildcard lands on the primary only, so the replica listing misses it.
     store.grant_user_resource_permission("alice", "gateway_endpoint", "*", READ.name)
     assert store.list_gateway_endpoint_permissions("alice") == []
+    completed_grants = []
+    grant = store.grant_user_resource_permissions_if_ungranted
+
+    def grant_and_record(*args, **kwargs):
+        result = grant(*args, **kwargs)
+        completed_grants.append(result)
+        return result
+
+    monkeypatch.setattr(store, "grant_user_resource_permissions_if_ungranted", grant_and_record)
 
     gp.ensure_assistant_gateway_use_permission("alice")
+
+    # The helper swallows store errors, so check the primary-side check ran and granted nothing.
+    assert completed_grants == [[]]
 
     primary = SqlAlchemyStore()
     primary.init_db(primary_uri)
