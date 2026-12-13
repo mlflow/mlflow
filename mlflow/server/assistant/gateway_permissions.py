@@ -26,8 +26,9 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
     No-op when the auth plugin is not active (there are no permissions to manage) or the caller
     is anonymous. Matches the exact set of names the Assistant creates (see
     ``managed_gateway_endpoint_names``), so an operator's own gateway endpoints are out of scope.
-    Only endpoints with no stored grant for the user are granted, and the grant is insert-only, so
-    a grant an administrator set (including DENY or READ) is never overwritten. A steady-state turn
+    Only endpoints with no stored grant for the user are granted (none when the user has a
+    wildcard grant), and the grant is insert-only, so a grant an administrator set (including
+    DENY or READ) is never overwritten or overridden. A steady-state turn
     performs no writes.
 
     Best-effort by design: any failure here (a store without gateway support, a workspace or
@@ -69,6 +70,10 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
         already_granted = {
             p.endpoint_id for p in auth_store.list_gateway_endpoint_permissions(username)
         }
+        # A wildcard grant already covers every endpoint, and grants fold to the strongest
+        # matching one, so a per-endpoint USE would override a wildcard READ.
+        if "*" in already_granted:
+            return
         for endpoint in managed:
             if endpoint.endpoint_id in already_granted:
                 continue

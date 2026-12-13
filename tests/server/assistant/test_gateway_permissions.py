@@ -160,6 +160,25 @@ def test_skips_endpoints_with_a_stored_grant(monkeypatch, auth_store, permission
     auth_store.grant_user_resource_permission.assert_not_called()
 
 
+def test_skips_all_endpoints_with_a_stored_wildcard_grant(monkeypatch, auth_store):
+    monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
+    auth_store.list_gateway_endpoint_permissions.return_value = [
+        SimpleNamespace(endpoint_id="*", permission="READ")
+    ]
+    _patch_endpoints(
+        monkeypatch,
+        [
+            _endpoint("mlflow-assistant-openai", "e1"),
+            _endpoint("mlflow-assistant-anthropic", "e2"),
+        ],
+    )
+
+    gp.ensure_assistant_gateway_use_permission("alice")
+
+    auth_store.list_gateway_endpoint_permissions.assert_called_once_with("alice")
+    auth_store.grant_user_resource_permission.assert_not_called()
+
+
 def test_grant_stored_concurrently_is_kept(monkeypatch, auth_store):
     monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
     auth_store.grant_user_resource_permission.side_effect = [
@@ -217,3 +236,12 @@ def test_missing_grant_is_created_in_auth_store(sqlite_auth_store):
 
     stored = sqlite_auth_store.get_gateway_endpoint_permission("e1", "alice")
     assert stored.permission == USE.name
+
+
+def test_wildcard_read_grant_is_not_overridden(sqlite_auth_store):
+    sqlite_auth_store.grant_user_resource_permission("alice", "gateway_endpoint", "*", READ.name)
+
+    gp.ensure_assistant_gateway_use_permission("alice")
+
+    stored = sqlite_auth_store.list_gateway_endpoint_permissions("alice")
+    assert [(p.endpoint_id, p.permission) for p in stored] == [("*", READ.name)]
