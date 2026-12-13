@@ -147,6 +147,20 @@ MLFLOW_ENABLE_ASSISTANT_SANDBOX = _BooleanEnvironmentVariable(
 )
 
 #: **Experimental** — subject to change or removal in a future release.
+#: Enables the tracking server's ``/mcp`` endpoint (``mlflow server --enable-mcp``).
+#: (default: ``False``)
+MLFLOW_SERVER_ENABLE_MCP = _BooleanEnvironmentVariable("MLFLOW_SERVER_ENABLE_MCP", False)
+
+#: Register only read-only tools on the tracking server's HTTP MCP endpoint (default: ``False``).
+MLFLOW_SERVER_MCP_READ_ONLY = _BooleanEnvironmentVariable("MLFLOW_SERVER_MCP_READ_ONLY", False)
+
+#: Additional request header names to forward from HTTP MCP calls to the tracking API,
+#: separated by commas. Authorization and X-MLFLOW-WORKSPACE are forwarded by default.
+MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS = _EnvironmentVariable(
+    "MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS", str, ""
+)
+
+#: **Experimental** — subject to change or removal in a future release.
 #: Docker image used for server-side sandboxed execution (e.g. the assistant ``Bash`` sandbox).
 #: The image must have Python and MLflow installed. If the image is not present locally, a
 #: minimal one is built on first use, with the server's Python version and MLflow version. MLflow
@@ -1995,7 +2009,8 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), and all PyFunc models,
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
+#: reads with Java deserialization, and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)

@@ -226,6 +226,27 @@ def test_structured_builtin_judge_non_gateway_uses_chat():
     assert result is chat_feedback
 
 
+@pytest.mark.parametrize("model_uri", ["openai:/gpt-4o-mini", "gemini:/gemini-decision-1"])
+def test_structured_builtin_judge_rejects_decisions_for_unsupported_provider(model_uri):
+    chat_invoker = mock.Mock()
+    with (
+        mock.patch("mlflow.genai.judges.structured_judge._invoke_typesafe_judge") as mock_ts,
+        pytest.raises(
+            MlflowException,
+            match=r"Built-in judges support model_api='decisions' only for typesafe:/",
+        ),
+    ):
+        _invoke_structured_builtin_judge(
+            model_uri,
+            chat_invoker=chat_invoker,
+            decision_invoke_params=_BUILTIN_JUDGE_KWARGS,
+            model_api="decisions",
+        )
+
+    mock_ts.assert_not_called()
+    chat_invoker.assert_not_called()
+
+
 def test_structured_builtin_judge_gateway_falls_back_to_system_one():
     chat_invoker = mock.Mock(side_effect=_system_one_chat_rejection())
     with (

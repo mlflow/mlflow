@@ -1,0 +1,134 @@
+---
+title: Docker Compose Deployment
+description: Run a self-hosted MLflow server with a PostgreSQL backend store and S3-compatible artifact storage using the Docker Compose bundle in the MLflow repository.
+sidebar_position: 4
+---
+
+# Docker Compose Deployment
+
+The MLflow repository ships a ready-to-run [Docker Compose](https://github.com/mlflow/mlflow/tree/master/docker-compose) bundle that starts a complete self-hosted stack on a single machine:
+
+- **MLflow server** — the REST API and UI at `http://localhost:5000`
+- **PostgreSQL** — the backend store for experiments, runs, parameters, metrics, and traces
+- **RustFS** — S3-compatible artifact storage for models and run artifacts
+
+It is the fastest way to get a persistent, database-backed MLflow server for development, testing, or a small team, without installing anything except Docker.
+
+For production at scale, see [Kubernetes Helm Deployment](/self-hosting/kubernetes-helm) or [Deploying MLflow to cloud](/self-hosting/deploy-to-cloud/).
+
+## Prerequisites
+
+- Git
+- Docker with the Compose plugin (Docker Desktop on macOS and Windows, or Docker Engine plus the compose plugin on Linux)
+
+Verify your installation:
+
+```bash
+docker --version
+docker compose version
+```
+
+## Get the Bundle
+
+```bash
+git clone https://github.com/mlflow/mlflow.git
+cd mlflow/docker-compose/
+```
+
+## Configure the Environment
+
+Copy the example environment file and adjust it to your needs:
+
+```bash
+cp .env.dev.example .env
+```
+
+The `.env` file controls the server port, database credentials, and artifact storage settings. The defaults look like this:
+
+| Variable                                              | Default               | Purpose                                         |
+| ----------------------------------------------------- | --------------------- | ----------------------------------------------- |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `mlflow`              | PostgreSQL credentials                          |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`         | `s3admin`             | Credentials for the S3-compatible store         |
+| `S3_BUCKET`                                           | `mlflow`              | Artifact bucket name                            |
+| `MLFLOW_VERSION`                                      | `latest`              | MLflow image version to run                     |
+| `MLFLOW_PORT`                                         | `5000`                | Port the MLflow UI and API are served on        |
+| `MLFLOW_BACKEND_STORE_URI`                            | `postgresql://...`    | Backend store; points at the `postgres` service |
+| `MLFLOW_ARTIFACTS_DESTINATION`                        | `s3://mlflow`         | Artifact store; points at the `storage` service |
+| `MLFLOW_S3_ENDPOINT_URL`                              | `http://storage:9000` | S3 endpoint, using the Compose service name     |
+
+The stack publishes PostgreSQL on port 5432 and the storage service and its console on ports 9000 and 9001, all with the default credentials from `.env` (`mlflow`/`mlflow` for PostgreSQL, `s3admin`/`s3admin` for storage). The bundle is intended for local use, and the MLflow server starts without authentication. Before exposing the stack to anything beyond your local machine, change the PostgreSQL and storage credentials in `.env` and enable authentication on the MLflow server (for example, [basic HTTP auth](/self-hosting/security/basic-http-auth)). Note that PostgreSQL applies credentials from `.env` only when its volume is first initialized; on a stack that has already run, reset the volumes with `docker compose down -v` to apply new credentials (this deletes all stored data).
+
+## Start the Stack
+
+From the `docker-compose/` directory:
+
+```bash
+docker compose up -d
+```
+
+This starts PostgreSQL and RustFS first, then the MLflow server, and creates the S3 bucket if it does not exist. Check the stack status:
+
+```bash
+docker compose ps
+```
+
+The `postgres`, `storage`, and `mlflow` services show as running. By default `docker compose ps` lists only running services, so the one-shot `create-bucket` service does not appear after it exits; `docker compose ps -a` shows it as `exited`, which is expected.
+
+Open [http://localhost:5000](http://localhost:5000) to use the MLflow UI.
+
+## Log Runs to the Server
+
+Point the MLflow client at the server and log as you would to any self-hosted instance:
+
+```python
+import mlflow
+
+mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_experiment("compose-demo")
+
+with mlflow.start_run():
+    mlflow.log_param("source", "docker-compose")
+    mlflow.log_metric("score", 0.9)
+    mlflow.log_text("logged from the Compose stack", "notes.txt")
+```
+
+Metadata goes to PostgreSQL and artifacts to the S3-compatible store, so your data survives container restarts.
+
+## Stop or Reset
+
+```bash
+# Stop the stack, keeping data
+docker compose down
+
+# Stop the stack and delete all volumes (full reset)
+docker compose down -v
+```
+
+## Troubleshooting
+
+**`InvalidBucketName` when creating the bucket.** S3 requests to a custom endpoint such as `http://storage:9000` use path-style addressing by default — boto3 switches to virtual-hosted addressing only for AWS endpoints, where the bucket name moves into the host name. If you create the bucket yourself with a different client, make sure that client also uses path-style addressing. `RUSTFS_SERVER_DOMAINS` is likewise set in `docker-compose.yml` and must match the storage service hostname (`storage:9000`).
+
+**Artifact upload failures.** These are server-side settings: the MLflow container runs with `--serve-artifacts`, so clients upload artifacts through the MLflow server on port 5000 and never talk to the storage service directly. Verify the three settings in the MLflow container work together: `MLFLOW_ARTIFACTS_DESTINATION` (the bucket), `MLFLOW_S3_ENDPOINT_URL` (the service name as visible from the MLflow container, such as `http://storage:9000`), and the AWS credentials in `.env`. You can confirm the store itself works from the host with the storage credentials from `.env` (defaults shown):
+
+```bash
+export AWS_ACCESS_KEY_ID=s3admin AWS_SECRET_ACCESS_KEY=s3admin
+aws --endpoint-url=http://localhost:9000 s3api list-buckets
+```
+
+**Port conflicts.** The stack publishes `MLFLOW_PORT` (default 5000) and `PGPORT` (default 5432, PostgreSQL) on the host; both are set in `.env`. The storage service and its console also use host ports 9000 and 9001, which are hard-coded in `docker-compose.yml`. If a port conflicts with a local service, change `MLFLOW_PORT` or `PGPORT` in `.env`, or edit the `ports` mapping of the `storage` service in `docker-compose.yml`, then restart with `docker compose down && docker compose up -d`.
+
+**Reading logs.**
+
+```bash
+docker compose logs -f mlflow     # MLflow server
+docker compose logs -f postgres   # database
+docker compose logs -f storage    # artifact store
+```
+
+For general server issues — including host validation and CORS errors when accessing the UI — see [Troubleshooting & FAQs](/self-hosting/troubleshooting).
+
+## Next Steps
+
+- Learn how the pieces fit together in [Architecture](/self-hosting/architecture/overview)
+- Secure the server with [username and password authentication](/self-hosting/security/basic-http-auth) or [SSO](/self-hosting/security/sso)
+- Move up to [Kubernetes Helm Deployment](/self-hosting/kubernetes-helm) or a [cloud deployment](/self-hosting/deploy-to-cloud/) when you outgrow a single machine

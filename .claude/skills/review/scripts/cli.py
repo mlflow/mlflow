@@ -110,7 +110,7 @@ def media_command(media_dir: Path) -> tuple[str | Path, ...]:
 
 
 def validate(args: argparse.Namespace) -> int:
-    # The diff stays on the verification runner, so the publisher skips the position check.
+    # The diff stays on the review runner, so the publisher skips the position check.
     diff_args = () if args.diff_path is None else ("--diff", args.diff_path)
     command(
         sys.executable,
@@ -158,21 +158,18 @@ def publish(args: argparse.Namespace) -> int:
         write_step_summary("PR closed; no review will be posted.")
         return 0
     payload = json.loads(args.payload_path.read_text())
+    event = payload["event"]
     notice = f"> [Review run]({args.run_url})."
-    # Verification can run long enough for a new push to land.
     if pr["head"]["sha"] != args.head_sha:
-        # Findings likely still apply, so they are worth posting. An approval is not: it is not
-        # dismissed on push, so it would count toward commits that were never reviewed.
-        if payload["event"] == "APPROVE":
-            write_step_summary("PR head changed during verification; run /review again.")
-            return 0
+        # Publish the review without approving commits the reviewer hasn't seen.
+        event = "COMMENT"
         notice += (
             f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
             " started. Run `/review` again to cover the latest changes."
         )
     review = {
         "commit_id": args.head_sha,
-        "event": payload["event"],
+        "event": event,
         "body": f"{notice}\n\n{payload['body']}",
     }
     comments = payload["comments"]
@@ -190,9 +187,9 @@ def publish(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify workflow commands")
+    parser = argparse.ArgumentParser(description="Review workflow commands")
     commands = parser.add_subparsers(dest="command", required=True)
-    collection = commands.add_parser("collect", help="Snapshot the PR for verification")
+    collection = commands.add_parser("collect", help="Snapshot the PR for review")
     collection.add_argument("--repo", required=True)
     collection.add_argument("--pr-number", required=True)
     collection.add_argument("--comment", required=True)
@@ -223,7 +220,7 @@ def main() -> int:
         sys.stderr.write((error.stdout or "") + (error.stderr or str(error)) + "\n")
         return 1
     except (RuntimeError, ValueError, KeyError, TypeError, OSError) as error:
-        sys.stderr.write(f"Verify failed: {error}\n")
+        sys.stderr.write(f"Review failed: {error}\n")
         return 1
 
 

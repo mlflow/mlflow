@@ -45,7 +45,6 @@ from mlflow.server.auth.routes import (
     GET_TRACE_ARTIFACT,
     GET_TRACE_ARTIFACT_V3,
     INVOKE_GENAI_EVALUATE,
-    INVOKE_ISSUE_DETECTION,
     REMOVE_ROLE_PERMISSION,
     SEARCH_DATASETS,
     UPDATE_ROLE_PERMISSION,
@@ -63,7 +62,11 @@ from mlflow.store.tracking.dbmodels.models import SqlSkill
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore as TrackingSqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.utils import workspace_context
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+)
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.helper_functions import random_str
@@ -283,6 +286,7 @@ class _TrackingStore:
         self._trace_experiments = trace_experiments
         self._experiment_names = experiment_names or {}
         self._logged_model_experiments = logged_model_experiments or {}
+        self._experiment_tags: dict[str, dict[str, str]] = {}
         self._gateway_secret_workspaces = gateway_secret_workspaces or {}
         self._gateway_endpoint_workspaces = gateway_endpoint_workspaces or {}
         self._gateway_model_def_workspaces = gateway_model_def_workspaces or {}
@@ -296,7 +300,10 @@ class _TrackingStore:
             raise MlflowException(
                 f"Experiment {experiment_id!r} not found", RESOURCE_DOES_NOT_EXIST
             )
-        return SimpleNamespace(workspace=self._experiment_workspaces[experiment_id])
+        return SimpleNamespace(
+            workspace=self._experiment_workspaces[experiment_id],
+            tags=self._experiment_tags.get(experiment_id, {}),
+        )
 
     def get_experiment_by_name(self, experiment_name: str):
         experiment_id = self._experiment_names.get(experiment_name)
@@ -3360,40 +3367,57 @@ def test_cross_workspace_gateway_secret_access_denied(workspace_permission_setup
         assert not auth_module.validate_can_delete_gateway_secret()
 
 
+_DIRECT_MODEL = {"provider": "openai", "model": "gpt-4o"}
+
+
 @pytest.mark.parametrize(
-    ("model", "secret_grant", "allowed"),
+    ("model", "grant", "allowed"),
     [
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-1"}, None, False),
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-1"}, READ.name, False),
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-1"}, USE.name, True),
+        (_DIRECT_MODEL | {"secretId": "secret-1"}, None, False),
+        (_DIRECT_MODEL | {"secretId": "secret-1"}, ("gateway_secret", READ.name), False),
+        (_DIRECT_MODEL | {"secretId": "secret-1"}, ("gateway_secret", USE.name), True),
         # The grant is in this workspace; the secret is in another.
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-other-ws"}, USE.name, False),
-        ({"provider": "openai", "model": "gpt-4o", "secretId": "secret-gone"}, USE.name, False),
-        # No secret to decrypt.
-        ({"provider": "openai", "model": "gpt-4o"}, None, True),
-        ({"endpointName": "endpoint-1", "secretId": "secret-1"}, None, True),
+        (_DIRECT_MODEL | {"secretId": "secret-other-ws"}, ("gateway_secret", USE.name), False),
+        (_DIRECT_MODEL | {"secretId": "secret-gone"}, ("gateway_secret", USE.name), False),
+        # No secret to decrypt and no endpoint to call.
+        (_DIRECT_MODEL, None, True),
+        # An endpoint selection decrypts no secret, but its runs call the endpoint.
+        ({"endpointName": "endpoint-1", "secretId": "secret-1"}, None, False),
+        ({"endpointName": "endpoint-1"}, ("gateway_endpoint", READ.name), False),
+        ({"endpointName": "endpoint-1"}, ("gateway_endpoint", USE.name), True),
+        # The grant is in this workspace; the endpoint is in another.
+        ({"endpointName": "endpoint-other-ws"}, ("gateway_endpoint", USE.name), False),
+        ({"endpointName": "endpoint-gone"}, ("gateway_endpoint", USE.name), False),
     ],
     ids=[
-        "no-grant",
-        "read-only",
-        "use",
-        "other-workspace",
+        "secret-no-grant",
+        "secret-read-only",
+        "secret-use",
+        "secret-other-workspace",
         "missing-secret",
         "no-secret",
-        "endpoint",
+        "endpoint-no-grant",
+        "endpoint-read-only",
+        "endpoint-use",
+        "endpoint-other-workspace",
+        "missing-endpoint",
     ],
 )
-def test_issue_detection_schedule_tag_requires_use_on_the_secret_it_names(
-    workspace_permission_setup, monkeypatch, model, secret_grant, allowed
+def test_issue_detection_schedule_tag_requires_use_on_what_it_names(
+    workspace_permission_setup, monkeypatch, model, grant, allowed
 ):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
-    auth_module._get_tracking_store()._gateway_secret_workspaces["secret-other-ws"] = "team-b"
+    tracking_store = auth_module._get_tracking_store()
+    tracking_store._gateway_secret_workspaces["secret-other-ws"] = "team-b"
+    tracking_store._gateway_endpoint_workspaces["endpoint-other-ws"] = "team-b"
     _set_workspace_permission(store, username, USE.name)
     rows = [("experiment", "*", EDIT.name)]
-    if secret_grant and (secret_id := model.get("secretId")):
-        rows.append(("gateway_secret", secret_id, secret_grant))
+    if grant:
+        resource_type, permission = grant
+        named = model["secretId"] if resource_type == "gateway_secret" else model["endpointName"]
+        rows.append((resource_type, named, permission))
     _grant(store, username, "team-a", rows)
     tag = {
         "key": MLFLOW_ISSUE_DETECTION_SCHEDULE,
@@ -3417,6 +3441,103 @@ def test_issue_detection_schedule_tag_requires_use_on_the_secret_it_names(
         json={"experiment_id": "exp-1", "key": "notes", "value": tag["value"]},
     ):
         assert auth_module.validate_can_set_experiment_tag() is True
+
+
+@pytest.mark.parametrize(
+    "model",
+    [_DIRECT_MODEL | {"secretId": "secret-1"}, {"endpointName": "endpoint-1"}],
+    ids=["secret", "endpoint"],
+)
+@pytest.mark.parametrize(
+    ("change", "allowed"),
+    [
+        ({"paused": True}, True),
+        # Paused, but it would resume as a different schedule.
+        ({"paused": True, "cadence": "hourly"}, False),
+        ({"paused": True, "model": {"endpointName": "endpoint-2"}}, False),
+        ({"cadence": "hourly"}, False),
+        ({}, False),
+    ],
+    ids=["pause", "pause-and-retime", "pause-and-repoint", "retime", "resave"],
+)
+def test_pausing_an_issue_detection_schedule_needs_no_use_on_what_it_names(
+    workspace_permission_setup, monkeypatch, model, change, allowed
+):
+    # A paused schedule starts no runs, so somebody who can edit the experiment can stop one
+    # whose secret or endpoint they could not have chosen themselves.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "*", EDIT.name)])
+    stored = {"version": 1, "cadence": "daily", "model": model}
+    auth_module._get_tracking_store()._experiment_tags["exp-1"] = {
+        MLFLOW_ISSUE_DETECTION_SCHEDULE: json.dumps(stored)
+    }
+    tag = {"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": json.dumps(stored | change)}
+
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/set-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", **tag},
+    ):
+        assert auth_module.validate_can_set_experiment_tag() is allowed
+    # An experiment born with the tag has no stored schedule to have paused.
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/create", method="POST", json={"name": "x", "tags": [tag]}
+    ):
+        assert auth_module.validate_can_create_experiment() is False
+
+
+@pytest.mark.parametrize("has_update", [True, False])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (
+            MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+            {"version": 1, "username": "alice", "endpointName": "endpoint-1"},
+        ),
+        # Says the last occurrence fired long ago, which would make the next one due at once.
+        (MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, {"version": 1, "lastFireTimeMs": 0}),
+    ],
+    ids=["owner", "state"],
+)
+def test_what_the_server_records_about_a_schedule_is_refused_from_a_client(
+    workspace_permission_setup, monkeypatch, key, value, has_update
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    rows = [("gateway_endpoint", "endpoint-1", USE.name)]
+    if has_update:
+        rows.append(("experiment", "*", EDIT.name))
+    _grant(store, username, "team-a", rows)
+    tag = {"key": key, "value": json.dumps(value)}
+
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/set-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", **tag},
+    ):
+        assert auth_module.validate_can_set_experiment_tag() is False
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/create", method="POST", json={"name": "x", "tags": [tag]}
+    ):
+        assert auth_module.validate_can_create_experiment() is False
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/delete-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", "key": key},
+    ):
+        assert auth_module.validate_can_delete_experiment_tag() is False
+    # Any other tag is deleted with UPDATE on the experiment, as before.
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow/experiments/delete-experiment-tag",
+        method="POST",
+        json={"experiment_id": "exp-1", "key": "notes"},
+    ):
+        assert auth_module.validate_can_delete_experiment_tag() is has_update
 
 
 def test_cross_workspace_gateway_endpoint_access_denied(workspace_permission_setup, monkeypatch):
@@ -3833,9 +3954,8 @@ def test_create_classification_folds_duplicate_prompt_tags_last_wins(
     ("path", "validator", "extra_body"),
     [
         (CREATE_PROMPTLAB_RUN, "validate_can_create_promptlab_run", {}),
-        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
         (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
-        # An explicit model, so the check is the run veto alone and not the schedule's secret.
+        # No `secret_id`, so the check is the run veto alone.
         ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
     ],
 )
@@ -3866,7 +3986,6 @@ def test_alternate_run_creation_paths_carry_the_run_veto(
     ("path", "validator", "extra_body"),
     [
         ("/api/3.0/mlflow/issues/detect", "validate_can_detect_issues", {"model": "gateway:/e"}),
-        (INVOKE_ISSUE_DETECTION, "validate_can_invoke_issue_detection", {}),
         (INVOKE_GENAI_EVALUATE, "validate_can_invoke_genai_evaluate", {}),
     ],
 )
@@ -4400,6 +4519,10 @@ def _run_artifact_proxy(validator, artifact_path, method="GET"):
         method=method,
         query_string={"path": artifact_path},
     ):
+        # Upload and delete are only served by the ``artifacts/<path:artifact_path>`` routes,
+        # so their path comes from ``view_args`` rather than the listing's ``path`` parameter.
+        if method != "GET":
+            request.view_args = {"artifact_path": artifact_path}
         return getattr(auth_module, validator)()
 
 
@@ -8281,11 +8404,17 @@ def test_scorer_point_routes_unchanged_without_a_version_grant(workspace_permiss
     assert _run_scorer_point_route("validate_can_delete_scorer", "1", "s1") is True
 
 
-def _run_online_config_routes(monkeypatch, scorer_name):
+def _run_online_config_routes(monkeypatch, scorer_name, metadata_lookup):
     """Run the online scoring config update and read rules for a scorer in experiment "1"."""
     scorers = {"id-blocked": "blocked", "id-allowed": "allowed"}
     scorer_id = next(i for i, name in scorers.items() if name == scorer_name)
     tracking_store = auth_module._get_tracking_store()
+    monkeypatch.setattr(
+        tracking_store,
+        "_get_scorer_names_by_ids",
+        lambda ids: {i: scorers[i] for i in ids} if metadata_lookup else None,
+        raising=False,
+    )
     monkeypatch.setattr(
         tracking_store,
         "get_online_scoring_configs",
@@ -8313,7 +8442,10 @@ def _run_online_config_routes(monkeypatch, scorer_name):
     return update, read
 
 
-def test_online_config_routes_honor_a_scorer_deny(workspace_permission_setup, monkeypatch):
+@pytest.mark.parametrize("metadata_lookup", [False, True])
+def test_online_config_routes_honor_a_scorer_deny(
+    workspace_permission_setup, monkeypatch, metadata_lookup
+):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     _set_workspace_permission(store, username, USE.name)
@@ -8324,11 +8456,14 @@ def test_online_config_routes_honor_a_scorer_deny(workspace_permission_setup, mo
         [("experiment", "*", EDIT.name), ("scorer", "1/blocked", DENY.name)],
     )
 
-    assert _run_online_config_routes(monkeypatch, "blocked") == (False, False)
-    assert _run_online_config_routes(monkeypatch, "allowed") == (True, True)
+    assert _run_online_config_routes(monkeypatch, "blocked", metadata_lookup) == (False, False)
+    assert _run_online_config_routes(monkeypatch, "allowed", metadata_lookup) == (True, True)
 
 
-def test_online_config_routes_honor_a_scorer_version_deny(workspace_permission_setup, monkeypatch):
+@pytest.mark.parametrize("metadata_lookup", [False, True])
+def test_online_config_routes_honor_a_scorer_version_deny(
+    workspace_permission_setup, monkeypatch, metadata_lookup
+):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     _set_workspace_permission(store, username, USE.name)
@@ -8339,7 +8474,7 @@ def test_online_config_routes_honor_a_scorer_version_deny(workspace_permission_s
         [("experiment", "*", EDIT.name), ("scorer_version", "*", DENY.name)],
     )
 
-    assert _run_online_config_routes(monkeypatch, "allowed") == (False, False)
+    assert _run_online_config_routes(monkeypatch, "allowed", metadata_lookup) == (False, False)
 
 
 def _run_queue_by_name(monkeypatch, experiment_id, queue_users):
@@ -8497,23 +8632,41 @@ def test_review_queue_list_filter_honors_a_queue_manage_grant(workspace_permissi
     assert _run_list_filter(rows) == ["q1", "q2"]
 
 
-def _run_scorer_list_filter(rows):
-    from mlflow.protos.service_pb2 import ListScorers
-    from mlflow.utils.proto_json_utils import message_to_json, parse_dict
-
-    message = ListScorers.Response()
-    parse_dict({"scorers": rows}, message)
-    resp = SimpleNamespace(json=json.loads(message_to_json(message)), data=None)
+def _run_scorer_list_scope(rows):
+    # Historical denial/version-veto vectors now exercise pre-query scope compilation.
     with auth_module.app.test_request_context("/api/2.0/mlflow/scorers/list"):
-        auth_module.filter_list_scorers(resp)
-    if resp.data is None:
-        return [r["scorer_name"] for r in rows]
-    out = ListScorers.Response()
-    parse_dict(json.loads(resp.data), out)
-    return [s.scorer_name for s in out.scorers]
+        scope = auth_module._compile_scorer_list_scope(
+            auth_module._scorer_listing_gate(auth_module.authenticate_request().username)
+        )
+    return [
+        r["scorer_name"]
+        for r in rows
+        if scope is None or scope.permits(str(r["experiment_id"]), r["scorer_name"])
+    ]
 
 
-def test_scorer_list_filter_honors_a_scorer_deny(workspace_permission_setup):
+@pytest.mark.parametrize("parent_grant", [False, True])
+def test_scorer_scope_preserves_workspace_use_list_point_divergence(
+    workspace_permission_setup, parent_grant
+):
+    store = workspace_permission_setup["store"]
+    user = workspace_permission_setup["username"]
+    _set_workspace_permission(store, user, USE.name)
+    if parent_grant:
+        _grant(store, user, "team-a", [("experiment", "1", READ.name)])
+    with auth_module.app.test_request_context("/?experiment_id=1&name=a"):
+        gate = auth_module._scorer_listing_gate(user)
+        scope = auth_module._compile_scorer_list_scope(gate)
+        assert scope is None or scope.permits("1", "a")
+        assert not auth_module._get_permission_from_scorer_name().can_read
+        assert auth_module.validate_can_read_scorer_list() is parent_grant
+    with auth_module.app.test_request_context("/?experiment_ids=1"):
+        assert auth_module.validate_can_read_scorer_list()
+    with auth_module.app.test_request_context("/"):
+        assert auth_module.validate_can_read_scorer_list()
+
+
+def test_scorer_list_scope_honors_a_scorer_deny(workspace_permission_setup):
     """The scorer tier is per-id grain, so a DENY can name ONE scorer. It must drop that row and
     leave its sibling, which the earlier predicate could not do -- it discarded DENY.
     """
@@ -8537,10 +8690,10 @@ def test_scorer_list_filter_honors_a_scorer_deny(workspace_permission_setup):
         {"experiment_id": 1, "scorer_name": "blocked"},
         {"experiment_id": 1, "scorer_name": "allowed"},
     ]
-    assert _run_scorer_list_filter(rows) == ["allowed"]
+    assert _run_scorer_list_scope(rows) == ["allowed"]
 
 
-def test_scorer_list_filter_honors_a_scorer_version_deny(workspace_permission_setup):
+def test_scorer_list_scope_honors_a_scorer_version_deny(workspace_permission_setup):
     """Every listed row is a ScorerVersion, so a version-tier DENY empties the list.
 
     The version tier is wildcard-only, so this is one constant decision for the whole response --
@@ -8564,10 +8717,10 @@ def test_scorer_list_filter_honors_a_scorer_version_deny(workspace_permission_se
         {"experiment_id": 1, "scorer_name": "s1"},
         {"experiment_id": 2, "scorer_name": "s2"},
     ]
-    assert _run_scorer_list_filter(rows) == []
+    assert _run_scorer_list_scope(rows) == []
 
 
-def test_scorer_list_filter_keeps_rows_without_a_scorer_version_grant(workspace_permission_setup):
+def test_scorer_list_scope_keeps_rows_without_a_scorer_version_grant(workspace_permission_setup):
     # No version grant: the veto passes, so the tiers above decide. The compatibility case.
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
@@ -8583,10 +8736,10 @@ def test_scorer_list_filter_keeps_rows_without_a_scorer_version_grant(workspace_
     )
 
     rows = [{"experiment_id": 1, "scorer_name": "s1"}]
-    assert _run_scorer_list_filter(rows) == ["s1"]
+    assert _run_scorer_list_scope(rows) == ["s1"]
 
 
-def test_scorer_list_filter_honors_an_experiment_deny(workspace_permission_setup):
+def test_scorer_list_scope_honors_an_experiment_deny(workspace_permission_setup):
     # The other tier: denying the experiment drops its scorers even with a scorer grant.
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
@@ -8606,7 +8759,7 @@ def test_scorer_list_filter_honors_an_experiment_deny(workspace_permission_setup
         {"experiment_id": 1, "scorer_name": "s1"},
         {"experiment_id": 2, "scorer_name": "s2"},
     ]
-    assert _run_scorer_list_filter(rows) == ["s2"]
+    assert _run_scorer_list_scope(rows) == ["s2"]
 
 
 # ==========================================================================================
@@ -10516,7 +10669,7 @@ def test_id_grain_types_honor_deny_in_response_filtering(
 
     `_role_based_read_predicate` is what `filter_search_experiments`,
     `filter_list_gateway_model_definitions`, `filter_list_gateway_endpoints`,
-    `filter_list_gateway_secrets`, `filter_search_registered_models`, `filter_list_scorers` and the
+    `filter_list_gateway_secrets`, `filter_search_registered_models` and the
     MCP filters all build their per-row decision from, so one assertion covers the response side
     for the whole family.
     """

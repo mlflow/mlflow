@@ -192,6 +192,7 @@ from mlflow.store.tracking.gateway.sqlalchemy_mixin import SqlAlchemyGatewayStor
 from mlflow.store.tracking.mcp_server_registry.sqlalchemy_mixin import (
     SqlAlchemyMCPServerRegistryMixin,
 )
+from mlflow.store.tracking.scorer_list_scope import ScorerListScope
 from mlflow.store.tracking.skill_registry.sqlalchemy_mixin import (
     SqlAlchemySkillRegistryMixin,
 )
@@ -385,6 +386,15 @@ def _get_search_traces_timeout_seconds() -> float | None:
     if timeout_seconds is None or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         return None
     return timeout_seconds
+
+
+def _stringify_trace_value(value: Any) -> str | None:
+    # Match `TraceInfo.to_proto()`, which stringifies tag and metadata values on the REST path.
+    # Pass `str` subclasses (e.g. `(str, Enum)` members) through as-is, because `str()` on them
+    # returns the member name (`Cls.MEMBER`) rather than the underlying value.
+    if value is None or isinstance(value, str):
+        return value
+    return str(value)
 
 
 class SqlAlchemyStore(
@@ -1249,6 +1259,27 @@ class SqlAlchemyStore(
             query = query.with_for_update()
         return query
 
+    def _stored_child_span_rows_query(
+        self, session, trace_ids: list[str], parent_span_ids: list[str]
+    ):
+        """
+        Fetch the stored spans of ``trace_ids`` whose parent is one of ``parent_span_ids``. Like
+        ``_stored_span_rows_query``, this is a locking read on MySQL so it sees spans committed by
+        a log_spans() call that held the trace row lock before us.
+        """
+        query = session.query(
+            SqlSpan.trace_id,
+            SqlSpan.span_id,
+            SqlSpan.parent_span_id,
+        ).filter(
+            SqlSpan.trace_id.in_(trace_ids),
+            SqlSpan.parent_span_id.in_(parent_span_ids),
+            SqlSpan.content != "",
+        )
+        if self.db_type == MYSQL:
+            query = query.with_for_update()
+        return query
+
     def _dataset_query(self, session):
         return self._get_query(session, SqlEvaluationDataset)
 
@@ -1321,22 +1352,23 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
-            if run_status is not None:
-                run.status = RunStatus.to_string(run_status)
-            if end_time is not None:
-                run.end_time = end_time
-            if run_name:
-                run.name = run_name
-                run_name_tag = self._try_get_run_tag(session, run_id, MLFLOW_RUN_NAME)
-                if run_name_tag is None:
-                    run.tags.append(SqlTag(key=MLFLOW_RUN_NAME, value=run_name))
-                else:
-                    run_name_tag.value = run_name
+            return self._update_run_info(session, run, run_status, end_time, run_name)
 
-            session.add(run)
-            run = run.to_mlflow_entity()
+    def _update_run_info(self, session, run, run_status, end_time, run_name):
+        if run_status is not None:
+            run.status = RunStatus.to_string(run_status)
+        if end_time is not None:
+            run.end_time = end_time
+        if run_name:
+            run.name = run_name
+            run_name_tag = self._try_get_run_tag(session, run.run_uuid, MLFLOW_RUN_NAME)
+            if run_name_tag is None:
+                run.tags.append(SqlTag(key=MLFLOW_RUN_NAME, value=run_name))
+            else:
+                run_name_tag.value = run_name
 
-            return run.info
+        session.add(run)
+        return run.to_mlflow_entity().info
 
     def _try_get_run_tag(self, session, run_id, tagKey, eager=False):
         query_options = self._get_eager_run_query_options() if eager else []
@@ -2268,8 +2300,7 @@ class SqlAlchemyStore(
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
             if tag.key == MLFLOW_RUN_NAME:
-                run_status = RunStatus.from_string(run.status)
-                self.update_run_info(run_id, run_status, run.end_time, tag.value)
+                self._update_run_info(session, run, None, None, tag.value)
             else:
                 # NB: Updating the run_info will set the tag. No need to do it twice.
                 session.merge(SqlTag(run_uuid=run_id, key=tag.key, value=tag.value))
@@ -2308,9 +2339,9 @@ class SqlAlchemyStore(
                     for tag in tags:
                         # NB: If the run name tag is explicitly set, update the run info attribute
                         # and do not resubmit the tag for overwrite as the tag will be set within
-                        # `set_tag()` with a call to `update_run_info()`
+                        # `_update_run_info()`
                         if tag.key == MLFLOW_RUN_NAME:
-                            self.set_tag(run_id, tag)
+                            self._update_run_info(session, run, None, None, tag.value)
                         else:
                             current_tag = current_tags.get(tag.key)
                             new_tag = new_tag_dict.get(tag.key)
@@ -2539,12 +2570,13 @@ class SqlAlchemyStore(
             run = self._get_run(run_uuid=run_id, session=session)
             experiment_id = run.experiment_id
             self._check_run_is_active(run)
-            try:
-                self._log_inputs_impl(experiment_id, run_id, datasets, models)
-            except MlflowException as e:
-                raise e
-            except Exception as e:
-                raise MlflowException(e, INTERNAL_ERROR)
+        # `_log_inputs_impl` owns its transaction, so release the validation connection first.
+        try:
+            self._log_inputs_impl(experiment_id, run_id, datasets, models)
+        except MlflowException as e:
+            raise e
+        except Exception as e:
+            raise MlflowException(e, INTERNAL_ERROR)
 
     def _log_inputs_impl(
         self,
@@ -2963,30 +2995,32 @@ class SqlAlchemyStore(
         # Validate scorer name
         validate_scorer_name(name)
 
+        # These lookups open their own sessions, so run them before the outer session
+        # checks out a connection; nesting them deadlocks a bounded connection pool.
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
+
+        # Parse serialized_scorer and validate its contents
+        serialized_data = json.loads(serialized_scorer)
+
+        # Validate model if present
+        model = extract_model_from_serialized_scorer(serialized_data)
+        validate_scorer_model(model)
+
+        endpoint_id = None
+        if is_gateway_model(model):
+            endpoint_name = extract_endpoint_ref(model)
+            # Resolve name to ID - raises MlflowException if endpoint doesn't exist
+            endpoint = self.get_gateway_endpoint(name=endpoint_name)
+            endpoint_id = endpoint.endpoint_id
+            # Update serialized scorer with endpoint ID instead of name
+            serialized_data = update_model_in_serialized_scorer(
+                serialized_data, build_gateway_model(endpoint.endpoint_id)
+            )
+            serialized_scorer = json.dumps(serialized_data)
+
         with self.ManagedSessionMaker(read_only=False) as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
-
-            # Parse serialized_scorer and validate its contents
-            serialized_data = json.loads(serialized_scorer)
-
-            # Validate model if present
-            model = extract_model_from_serialized_scorer(serialized_data)
-            validate_scorer_model(model)
-
-            endpoint_id = None
-            if is_gateway_model(model):
-                endpoint_name = extract_endpoint_ref(model)
-                # Resolve name to ID - raises MlflowException if endpoint doesn't exist
-                endpoint = self.get_gateway_endpoint(name=endpoint_name)
-                endpoint_id = endpoint.endpoint_id
-                # Update serialized scorer with endpoint ID instead of name
-                serialized_data = update_model_in_serialized_scorer(
-                    serialized_data, build_gateway_model(endpoint.endpoint_id)
-                )
-                serialized_scorer = json.dumps(serialized_data)
-
             scorer = self._find_sql_scorer_by_collation(
                 session, int(experiment.experiment_id), name
             )
@@ -3064,15 +3098,38 @@ class SqlAlchemyStore(
             session.flush()
 
             entity = sql_scorer_version.to_mlflow_entity()
-            # Resolve gateway endpoint ID to name before returning
-            return self.resolve_endpoint_in_scorer(entity)
 
-    def list_scorers(self, experiment_id) -> list[ScorerVersion]:
+        if endpoint_id is None:
+            return entity
+        # Reuse the endpoint fetched before the write. Looking it up again after the commit could
+        # fail and report an error for a version that is already registered, so a retry would
+        # create a duplicate version.
+        serialized_data = update_model_in_serialized_scorer(
+            serialized_data, build_gateway_model(endpoint.name)
+        )
+        return ScorerVersion(
+            experiment_id=entity.experiment_id,
+            scorer_id=entity.scorer_id,
+            scorer_version=entity.scorer_version,
+            scorer_name=entity.scorer_name,
+            serialized_scorer=json.dumps(serialized_data),
+            creation_time=entity.creation_time,
+        )
+
+    @property
+    def supports_scorer_list_scope(self) -> bool:
+        # Subclasses overriding listing must preserve enforcement or opt out.
+        return True
+
+    def list_scorers(
+        self, experiment_id, *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         List all scorers for an experiment.
 
         Args:
             experiment_id: The experiment ID.
+            scorer_scope: Private authorization scope; None adds no restriction.
 
         Returns:
             List of mlflow.entities.scorer.ScorerVersion objects
@@ -3083,7 +3140,8 @@ class SqlAlchemyStore(
         # ``scorer_name`` because every row shares the same ``experiment_id``.
         experiment = self.get_experiment(experiment_id)
         self._check_experiment_is_active(experiment)
-        return self.list_scorers_across_experiments([experiment.experiment_id])
+        kwargs = {} if scorer_scope is None else {"scorer_scope": scorer_scope}
+        return self.list_scorers_across_experiments([experiment.experiment_id], **kwargs)
 
     # SQLite caps bound parameters at 999 by default; pick a chunk size well
     # below that so callers passing large ID lists (e.g. the admin scorer
@@ -3098,14 +3156,103 @@ class SqlAlchemyStore(
     # bound-parameter cap so their combined bindings remain safe.
     _TRACE_BATCH_QUERY_ID_CHUNK_SIZE = 400
 
-    def list_scorers_across_experiments(self, experiment_ids: list[str]) -> list[ScorerVersion]:
+    _SCORER_METADATA_PAGE_SIZE = 500
+
+    def _filter_valid_scorer_experiment_ids(self, experiment_ids) -> list[str]:
+        # Grant-derived identities, not caller selectors. Bound length before int/binds.
+        maximum = 2**63 - 1 if self.engine.dialect.name == "sqlite" else 2**31 - 1
+        return [
+            e
+            for e in experiment_ids
+            if isinstance(e, str)
+            and 0 < len(e) <= len(str(maximum))
+            and e.isascii()
+            and e.isdecimal()
+            and 0 <= int(e) <= maximum
+        ]
+
+    def _get_scorer_names_by_ids(self, scorer_ids: list[str]) -> dict[str, str]:
+        # Auth must still enforce scorer vetoes after experiment soft deletion.
+        # A scorer with no versions left has no code to protect; omit only that case.
+        names = {}
+        with self.ManagedSessionMaker() as session:
+            for chunk in chunk_list(list(dict.fromkeys(scorer_ids)), min(self._ID_CHUNK_SIZE, 400)):
+                rows = (
+                    session
+                    .query(SqlScorer.scorer_id, SqlScorer.scorer_name)
+                    .join(SqlExperiment, SqlScorer.experiment_id == SqlExperiment.experiment_id)
+                    .filter(
+                        SqlScorer.scorer_id.in_(chunk),
+                        SqlScorer.scorer_versions.any(),
+                        *self._experiment_where_clauses(),
+                    )
+                    .all()
+                )
+                names.update(rows)
+        return names
+
+    def _scorer_identity_page(self, session, selector, after):
+        query = (
+            session
+            .query(SqlScorer.scorer_id, SqlScorer.experiment_id, SqlScorer.scorer_name)
+            .join(SqlExperiment, SqlScorer.experiment_id == SqlExperiment.experiment_id)
+            .filter(
+                selector,
+                SqlExperiment.lifecycle_stage == LifecycleStage.ACTIVE,
+                *self._experiment_where_clauses(),
+            )
+        )
+        if after is not None:
+            query = query.filter(SqlScorer.scorer_id > after)
+        # all() drains/closes each bounded page before the next statement, including MySQL.
+        return query.order_by(SqlScorer.scorer_id).limit(self._SCORER_METADATA_PAGE_SIZE).all()
+
+    def _selected_scorer_ids(self, session, experiment_ids, scope):
+        requested = set(experiment_ids)
+        whole = (
+            requested
+            if scope is None or scope.experiment_ids is None
+            else (
+                requested
+                & {int(e) for e in self._filter_valid_scorer_experiment_ids(scope.experiment_ids)}
+            )
+        )
+        pairs = []
+        if scope is not None:
+            valid = set(self._filter_valid_scorer_experiment_ids(e for e, _ in scope.scorer_pairs))
+            pairs = sorted(
+                (int(e), n)
+                for e, n in scope.scorer_pairs
+                if e in valid and int(e) in requested and int(e) not in whole
+            )
+        selected = set()
+        # Reserve ample room for workspace/lifecycle/continuation/limit/offset binds.
+        size = min(self._ID_CHUNK_SIZE, 400)
+        selectors = [
+            SqlScorer.experiment_id.in_(chunk) for chunk in chunk_list(sorted(whole), size)
+        ] + [
+            or_(*[and_(SqlScorer.experiment_id == e, SqlScorer.scorer_name == n) for e, n in chunk])
+            for chunk in chunk_list(pairs, max(1, size // 2))
+        ]
+        for selector in selectors:
+            after = None
+            while page := self._scorer_identity_page(session, selector, after):
+                for scorer_id, e, name in page:
+                    # SQL name equality is only coarse preselection under some collations.
+                    if scope is None or scope.permits(str(e), name):
+                        selected.add(scorer_id)
+                after = page[-1].scorer_id
+        return sorted(selected)
+
+    def list_scorers_across_experiments(
+        self, experiment_ids: list[str], *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         Batched ``list_scorers``: returns the latest-version scorer for every
         ``(experiment_id, scorer_name)`` pair across the given experiments in
-        a single query plan per chunk. Used by the RBAC admin scorer picker
-        to avoid N+1 round trips. ``experiment_id`` validation and
-        active-status checks are skipped — the caller is expected to have
-        already filtered.
+        bounded metadata pages followed by approved-ID latest payload SQL. Exact
+        membership applies all exclusions before any version or payload is loaded.
+        Workspace and active lifecycle constrain both stages, including direct calls.
         """
         if not experiment_ids:
             return []
@@ -3117,23 +3264,13 @@ class SqlAlchemyStore(
         # as ``_get_experiment``.
         experiment_ids = _parse_experiment_ids(experiment_ids)
         with self.ManagedSessionMaker() as session:
-            scorer_ids: list[str] = []
-            for chunk_start in range(0, len(experiment_ids), self._ID_CHUNK_SIZE):
-                chunk = experiment_ids[chunk_start : chunk_start + self._ID_CHUNK_SIZE]
-                scorer_ids.extend(
-                    row.scorer_id
-                    for row in session
-                    .query(SqlScorer.scorer_id)
-                    .filter(SqlScorer.experiment_id.in_(chunk))
-                    .all()
-                )
+            scorer_ids = self._selected_scorer_ids(session, experiment_ids, scorer_scope)
             if not scorer_ids:
                 return []
             # ``scorer_ids`` is also chunked for the same reason; build the
             # latest-version subquery + final query per chunk and concat.
-            sql_scorer_versions: list[SqlScorerVersion] = []
-            for chunk_start in range(0, len(scorer_ids), self._ID_CHUNK_SIZE):
-                chunk = scorer_ids[chunk_start : chunk_start + self._ID_CHUNK_SIZE]
+            sql_scorer_versions = []
+            for chunk in chunk_list(scorer_ids, min(self._ID_CHUNK_SIZE, 400)):
                 latest_versions = (
                     session
                     .query(
@@ -3146,35 +3283,38 @@ class SqlAlchemyStore(
                 )
                 sql_scorer_versions.extend(
                     session
-                    .query(SqlScorerVersion)
+                    .query(SqlScorerVersion, SqlScorer.experiment_id, SqlScorer.scorer_name)
                     .join(
                         latest_versions,
                         (SqlScorerVersion.scorer_id == latest_versions.c.scorer_id)
                         & (SqlScorerVersion.scorer_version == latest_versions.c.max_version),
                     )
                     .join(SqlScorer, SqlScorerVersion.scorer_id == SqlScorer.scorer_id)
+                    .join(SqlExperiment, SqlScorer.experiment_id == SqlExperiment.experiment_id)
+                    .filter(
+                        SqlExperiment.lifecycle_stage == LifecycleStage.ACTIVE,
+                        *self._experiment_where_clauses(),
+                    )
                     .order_by(SqlScorer.experiment_id, SqlScorer.scorer_name)
                     .all()
                 )
             # Per-chunk order_by isn't globally stable across chunks, so
             # restore deterministic (experiment_id, scorer_name) ordering.
-            sql_scorer_versions.sort(
-                key=lambda sv: (sv.scorer.experiment_id, sv.scorer.scorer_name)
-            )
-            resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                sv.serialized_scorer for sv in sql_scorer_versions
-            ])
-            return [
+            sql_scorer_versions.sort(key=lambda row: (row.experiment_id, row.scorer_name))
+            scorer_versions = [
                 ScorerVersion(
-                    experiment_id=str(sv.scorer.experiment_id),
+                    experiment_id=str(e),
                     scorer_id=sv.scorer_id,
                     scorer_version=sv.scorer_version,
-                    scorer_name=sv.scorer.scorer_name,
-                    serialized_scorer=resolved_scorers[i],
+                    scorer_name=name,
+                    serialized_scorer=sv.serialized_scorer,
                     creation_time=sv.creation_time,
                 )
-                for i, sv in enumerate(sql_scorer_versions)
+                for sv, e, name in sql_scorer_versions
             ]
+
+        # Resolve after the session closes; the lookup checks out its own connection.
+        return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
 
     def filter_active_experiment_ids(self, experiment_ids: list[str]) -> list[str]:
         if not experiment_ids:
@@ -3209,11 +3349,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker() as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker() as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3243,8 +3383,9 @@ class SqlAlchemyStore(
                 ) from e
 
             entity = sql_scorer_version.to_mlflow_entity()
-            # Resolve gateway endpoint ID to name before returning
-            return self.resolve_endpoint_in_scorer(entity)
+
+        # Resolve gateway endpoint ID to name before returning
+        return self.resolve_endpoint_in_scorer(entity)
 
     def _get_scorer_version(
         self,
@@ -3290,11 +3431,12 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker(read_only=False) as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # get_experiment opens its own session, so run it before the outer session checks out a
+        # connection; nesting them deadlocks a bounded connection pool.
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker(read_only=False) as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3357,11 +3499,11 @@ class SqlAlchemyStore(
         Raises:
             MlflowException: If scorer is not found.
         """
-        with self.ManagedSessionMaker() as session:
-            # Validate experiment exists and is active
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # Validate experiment exists and is active
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker() as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
 
             if scorer is None:
@@ -3385,21 +3527,10 @@ class SqlAlchemyStore(
                     RESOURCE_DOES_NOT_EXIST,
                 )
 
-            # Batch resolve gateway endpoint IDs to names
-            resolved_scorers = self._batch_resolve_endpoint_in_serialized_scorers([
-                sv.serialized_scorer for sv in sql_scorer_versions
-            ])
-            return [
-                ScorerVersion(
-                    experiment_id=str(sv.scorer.experiment_id),
-                    scorer_id=sv.scorer_id,
-                    scorer_version=sv.scorer_version,
-                    scorer_name=sv.scorer.scorer_name,
-                    serialized_scorer=resolved_scorers[i],
-                    creation_time=sv.creation_time,
-                )
-                for i, sv in enumerate(sql_scorer_versions)
-            ]
+            scorer_versions = [sv.to_mlflow_entity() for sv in sql_scorer_versions]
+
+        # Batch resolve gateway endpoint IDs to names
+        return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
 
     def get_online_scoring_configs(self, scorer_ids: list[str]) -> list[OnlineScoringConfig]:
         """
@@ -3580,10 +3711,12 @@ class SqlAlchemyStore(
             # Validate the filter string syntax before storing
             SearchTraceUtils.parse_search_filter_for_search_traces(filter_string)
 
-        with self.ManagedSessionMaker(read_only=False) as session:
-            experiment = self.get_experiment(experiment_id)
-            self._check_experiment_is_active(experiment)
+        # get_experiment opens its own session, so run it before the outer session checks out a
+        # connection; nesting them deadlocks a bounded connection pool.
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
 
+        with self.ManagedSessionMaker(read_only=False) as session:
             scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), scorer_name)
             if scorer is None:
                 raise MlflowException(
@@ -3706,18 +3839,23 @@ class SqlAlchemyStore(
                     else:
                         gateway_results.append((config, scorer, version))
 
-            # Resolve gateway endpoint IDs to names
-            return [
+            online_scorers = [
                 OnlineScorer(
                     name=scorer.scorer_name,
-                    serialized_scorer=self._resolve_endpoint_in_serialized_scorer(
-                        version.serialized_scorer
-                    ),
+                    serialized_scorer=version.serialized_scorer,
                     online_config=config.to_mlflow_entity(),
                     scorer_version=version.scorer_version,
                 )
                 for config, scorer, version in gateway_results
             ]
+
+        # Resolve gateway endpoint IDs to names after the session closes; each lookup checks
+        # out its own connection.
+        for online_scorer in online_scorers:
+            online_scorer.serialized_scorer = self._resolve_endpoint_in_serialized_scorer(
+                online_scorer.serialized_scorer
+            )
+        return online_scorers
 
     def _resolve_endpoint_in_serialized_scorer(self, serialized_scorer: str) -> str:
         """
@@ -3738,9 +3876,10 @@ class SqlAlchemyStore(
                 endpoint = self.get_gateway_endpoint(endpoint_id)
                 new_model = build_gateway_model(endpoint.name)
                 serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
-            except MlflowException:
+            except MlflowException as e:
+                if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                    raise
                 # Endpoint not found - keep original serialized scorer
-                pass
 
         return json.dumps(serialized_data)
 
@@ -4055,7 +4194,7 @@ class SqlAlchemyStore(
             )
 
             tags = [
-                SqlTraceTag(request_id=trace_id, key=k, value=v)
+                SqlTraceTag(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                 for k, v in trace_info.tags.items()
                 if k != TraceTagKey.TRACE_NAME
             ] + [self._get_trace_artifact_location_tag(experiment, trace_id)]
@@ -4064,9 +4203,8 @@ class SqlAlchemyStore(
             for key in PROMOTED_TRACE_METADATA_KEYS:
                 request_metadata.pop(key, None)
 
-            # Signal that start_trace() has finalized top-level trace fields. Optional analytics
-            # groups are authoritative only when supplied, so log_spans() may still fill missing
-            # session, token usage, or cost values.
+            # Signal that start_trace() has finalized top-level trace fields. log_spans() may still
+            # fill a missing session and always recomputes token usage and cost from the spans.
             request_metadata[TraceMetadataKey.TRACE_INFO_FINALIZED] = "true"
 
             # The caller may not always specify a trace_id on each assessment when
@@ -4095,7 +4233,7 @@ class SqlAlchemyStore(
                 # trace_request_metadata PK-index locks in a consistent order across
                 # transactions and cannot deadlock.
                 sql_trace_info.request_metadata = [
-                    SqlTraceMetadata(request_id=trace_id, key=k, value=v)
+                    SqlTraceMetadata(request_id=trace_id, key=k, value=_stringify_trace_value(v))
                     for k, v in sorted(request_metadata.items())
                 ]
                 session.add(sql_trace_info)
@@ -4251,7 +4389,11 @@ class SqlAlchemyStore(
                 # Merge in sorted key order to keep PK-index lock acquisition consistent
                 # across transactions and avoid deadlocks.
                 for k, v in sorted(request_metadata.items()):
-                    session.merge(SqlTraceMetadata(request_id=trace_id, key=k, value=v))
+                    session.merge(
+                        SqlTraceMetadata(
+                            request_id=trace_id, key=k, value=_stringify_trace_value(v)
+                        )
+                    )
                 session.query(SqlSpan).filter(SqlSpan.trace_id == trace_id).update(
                     {SqlSpan.experiment_id: int(trace_info.experiment_id)},
                     synchronize_session=False,
@@ -6189,7 +6331,9 @@ class SqlAlchemyStore(
                 # Reuse the write session instead of waiting for a second pooled connection.
                 experiment = self._get_experiment(session, location, ViewType.ALL)
                 for _attempt in range(_LOG_SPANS_MAX_TRACE_CREATE_RETRIES):
-                    pending = [tid for tid in all_trace_ids if tid not in existing_traces]
+                    # Insert in request_id order, matching Phase 1's lock order, so concurrent
+                    # calls creating the same new traces in a different order cannot deadlock.
+                    pending = sorted(tid for tid in all_trace_ids if tid not in existing_traces)
                     if not pending:
                         break
                     conflict = None
@@ -6292,8 +6436,8 @@ class SqlAlchemyStore(
                 tid for tid in all_trace_ids if trace_aggregates[tid].session_id
             }
 
-            # Traces where start_trace() has already written the authoritative values.
-            # log_spans() must not accumulate on top of those to avoid double-counting.
+            # Traces where start_trace() has already written the authoritative timestamp and
+            # duration, which log_spans() must not overwrite.
             finalized_trace_ids: set[str] = set()
             if trace_ids_with_token_usage or trace_ids_with_cost or trace_ids_with_session:
                 all_finalized_ids = sorted(
@@ -6310,23 +6454,6 @@ class SqlAlchemyStore(
                 )
                 finalized_trace_ids.update(row.request_id for row in rows)
 
-            authoritative_token_usage_ids = {
-                trace_id
-                for trace_id in trace_ids_with_token_usage & finalized_trace_ids
-                if any(
-                    getattr(existing_traces[trace_id], column) is not None
-                    for column in TOKEN_COLUMN_BY_KEY.values()
-                )
-            }
-            authoritative_cost_ids = {
-                trace_id
-                for trace_id in trace_ids_with_cost & finalized_trace_ids
-                if any(
-                    getattr(existing_traces[trace_id], column) is not None
-                    for column in COST_COLUMN_BY_KEY.values()
-                )
-            }
-
             # For traces that existed before this call, the batch-local aggregate is not
             # authoritative: a rollup parent and its children may arrive in separate
             # batches (e.g. BatchSpanProcessor exports of a distributed trace), and
@@ -6339,12 +6466,29 @@ class SqlAlchemyStore(
             # uncommitted spans, and keeps recompute_trace_ids a subset of the locked rows by
             # construction rather than by coincidence.
             preexisting_trace_id_set = set(preexisting_trace_ids)
-            recompute_token_usage_ids = (
-                trace_ids_with_token_usage & preexisting_trace_id_set
-            ) - authoritative_token_usage_ids
-            recompute_cost_ids = (
-                trace_ids_with_cost & preexisting_trace_id_set
-            ) - authoritative_cost_ids
+            recompute_token_usage_ids = trace_ids_with_token_usage & preexisting_trace_id_set
+            recompute_cost_ids = trace_ids_with_cost & preexisting_trace_id_set
+            # A batch span without usage/cost can still change the tree-aware aggregate when it
+            # is the parent of an already-stored span: it reconnects a stored subtree to its
+            # stored rollup ancestor, so a total that counted both must be recomputed.
+            if connect_candidate_ids := sorted(
+                preexisting_trace_id_set - (recompute_token_usage_ids & recompute_cost_ids)
+            ):
+                batch_span_ids = sorted({span_id for _, span_id in batch_span_keys})
+                connected_trace_ids = {
+                    row_trace_id
+                    for trace_id_batch in chunk_list(
+                        connect_candidate_ids, _TRACE_CHILD_QUERY_BATCH_SIZE
+                    )
+                    for span_id_batch in chunk_list(batch_span_ids, _TRACE_CHILD_QUERY_BATCH_SIZE)
+                    for row_trace_id, row_span_id, row_parent_span_id in (
+                        self._stored_child_span_rows_query(session, trace_id_batch, span_id_batch)
+                    )
+                    if (row_trace_id, row_parent_span_id) in batch_span_keys
+                    and (row_trace_id, row_span_id) not in batch_span_keys
+                }
+                recompute_token_usage_ids |= connected_trace_ids
+                recompute_cost_ids |= connected_trace_ids
             recompute_trace_ids = recompute_token_usage_ids | recompute_cost_ids
             stored_usage_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
             stored_cost_nodes: defaultdict[str, list[SpanAggregationNode]] = defaultdict(list)
@@ -6444,39 +6588,41 @@ class SqlAlchemyStore(
                 if TraceTagKey.TRACE_NAME in agg.trace_tags:
                     update_dict[SqlTraceInfo.trace_name] = agg.trace_tags[TraceTagKey.TRACE_NAME]
 
-                # start_trace() values take precedence over values inferred from spans.
-                if aggregated_token_usage := agg.aggregated_token_usage:
-                    if trace_id not in authoritative_token_usage_ids:
-                        if trace_id in created_trace_ids:
-                            trace_token_usage = aggregated_token_usage
-                        else:
-                            # Recompute over the full span tree (stored + batch) instead
-                            # of accumulating onto the stored value, so rollup parents
-                            # arriving in a different batch than their children are
-                            # de-duplicated. Spans logged by earlier calls are included
-                            # via stored_usage_nodes, so overwriting is lossless.
-                            trace_token_usage = aggregate_usage_from_span_nodes(
-                                agg.usage_nodes + stored_usage_nodes[trace_id]
-                            )
-                        if trace_token_usage:
-                            for key, column in TOKEN_COLUMN_BY_KEY.items():
-                                value = token_count_or_none(trace_token_usage.get(key))
-                                if value is not None:
-                                    update_dict[getattr(SqlTraceInfo, column)] = value
+                # Always recompute token usage and cost from the spans, even when start_trace()
+                # has already finalized the trace: with async trace logging, spans can be stored
+                # after start_trace(), and the trace-level values must still include them.
+                trace_token_usage = None
+                if trace_id in created_trace_ids:
+                    trace_token_usage = agg.aggregated_token_usage
+                elif trace_id in recompute_token_usage_ids:
+                    # Recompute over the full span tree (stored + batch) instead
+                    # of accumulating onto the stored value, so rollup parents
+                    # arriving in a different batch than their children are
+                    # de-duplicated. Spans logged by earlier calls are included
+                    # via stored_usage_nodes, so overwriting is lossless.
+                    trace_token_usage = aggregate_usage_from_span_nodes(
+                        agg.usage_nodes + stored_usage_nodes[trace_id]
+                    )
+                if trace_token_usage:
+                    for key, column in TOKEN_COLUMN_BY_KEY.items():
+                        value = token_count_or_none(trace_token_usage.get(key))
+                        # Clear optional (cache) keys absent from the recomputed aggregate, so a
+                        # counter written before a rollup parent covered its span doesn't linger.
+                        if value is not None or key not in trace_token_usage:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
-                if aggregated_cost := agg.aggregated_cost:
-                    if trace_id not in authoritative_cost_ids:
-                        if trace_id in created_trace_ids:
-                            recorded_cost = aggregated_cost
-                        else:
-                            recorded_cost = aggregate_cost_from_span_nodes(
-                                agg.cost_nodes + stored_cost_nodes[trace_id]
-                            )
-                        if recorded_cost:
-                            for key, column in COST_COLUMN_BY_KEY.items():
-                                value = finite_float_or_none(recorded_cost.get(key))
-                                if value is not None:
-                                    update_dict[getattr(SqlTraceInfo, column)] = value
+                recorded_cost = None
+                if trace_id in created_trace_ids:
+                    recorded_cost = agg.aggregated_cost
+                elif trace_id in recompute_cost_ids:
+                    recorded_cost = aggregate_cost_from_span_nodes(
+                        agg.cost_nodes + stored_cost_nodes[trace_id]
+                    )
+                if recorded_cost:
+                    for key, column in COST_COLUMN_BY_KEY.items():
+                        value = finite_float_or_none(recorded_cost.get(key))
+                        if value is not None:
+                            update_dict[getattr(SqlTraceInfo, column)] = value
 
                 if agg.session_id and sql_trace_info.session_id is None:
                     update_dict[SqlTraceInfo.session_id] = agg.session_id
@@ -8789,7 +8935,6 @@ class SqlAlchemyStore(
         """
         Add a dataset to additional experiments.
         """
-        from mlflow.entities.entity_type import EntityAssociationType
 
         with self.ManagedSessionMaker(read_only=False) as session:
             dataset = self._dataset_query(session).filter_by(dataset_id=dataset_id).first()
@@ -8878,7 +9023,6 @@ class SqlAlchemyStore(
         """
         Remove a dataset from experiments (idempotent).
         """
-        from mlflow.entities.entity_type import EntityAssociationType
 
         with self.ManagedSessionMaker(read_only=False) as session:
             dataset = self._dataset_query(session).filter_by(dataset_id=dataset_id).first()
@@ -9490,8 +9634,10 @@ class SqlAlchemyStore(
         try:
             endpoint = self.get_gateway_endpoint(endpoint_id=endpoint_ref)
             new_model = build_gateway_model(endpoint.name)
-        except MlflowException:
-            # Endpoint was deleted or invalid, set model to null
+        except MlflowException as e:
+            if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                raise
+            # Endpoint was deleted, set model to null
             new_model = None
 
         serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
@@ -9541,6 +9687,24 @@ class SqlAlchemyStore(
             resolved.append(json.dumps(serialized_data))
 
         return resolved
+
+    def _batch_resolve_endpoints_in_scorer_versions(
+        self, scorer_versions: list[ScorerVersion]
+    ) -> list[ScorerVersion]:
+        resolved = self._batch_resolve_endpoint_in_serialized_scorers([
+            sv._serialized_scorer for sv in scorer_versions
+        ])
+        return [
+            ScorerVersion(
+                experiment_id=sv.experiment_id,
+                scorer_id=sv.scorer_id,
+                scorer_version=sv.scorer_version,
+                scorer_name=sv.scorer_name,
+                serialized_scorer=serialized,
+                creation_time=sv.creation_time,
+            )
+            for sv, serialized in zip(scorer_versions, resolved, strict=True)
+        ]
 
     def _cleanup_endpoint_bindings(self, session, resource_type: str, resource_id: str):
         """

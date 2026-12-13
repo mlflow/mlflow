@@ -32,6 +32,7 @@ from mlflow.server.otel_api import is_missing_experiment_id_header_error, otel_r
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import TraceTagKey
+from mlflow.tracing.utils import dump_span_attribute_value
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, _set_otel_proto_anyvalue
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
@@ -657,6 +658,31 @@ def test_otlp_json_string_attributes(monkeypatch, db_uri, tmp_path, key, sent_va
     assert stored_span.get_attribute(key) == expected
 
 
+def test_otlp_json_string_attribute_is_not_reencoded(monkeypatch, db_uri, tmp_path):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    experiment_id = store.create_experiment("otlp-json-string-not-reencoded")
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
+
+    messages = json.dumps([{"role": "user", "content": "hello"}])
+    with mock.patch(
+        "mlflow.entities.span.dump_span_attribute_value", wraps=dump_span_attribute_value
+    ) as dump:
+        response = _make_test_client().post(
+            OTLP_TRACES_PATH,
+            content=_build_otlp_payload(span_attrs={"gen_ai.input.messages": messages}),
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-MLflow-Experiment-Id": experiment_id,
+            },
+        )
+
+    assert response.status_code == 200
+    assert mock.call(messages) not in dump.call_args_list
+    stored_span = store.get_trace(f"tr-{'0' * 32}").data.spans[0]
+    assert stored_span._span.attributes["gen_ai.input.messages"] == messages
+
+
 @pytest.mark.parametrize(
     "output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]", 2, True, None, {"a": 1}]
 )
@@ -861,7 +887,7 @@ async def test_otlp_export_offloads_store_io_from_event_loop(monkeypatch):
     )
 
     async def _wait_for_store_call():
-        while not started.is_set():
+        while not started.is_set():  # noqa: ASYNC110  # `started` is a threading.Event
             await asyncio.sleep(0.01)
 
     # If log_spans_async ran log_spans on the event loop, this wait would time

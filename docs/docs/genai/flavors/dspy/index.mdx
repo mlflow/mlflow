@@ -237,7 +237,7 @@ practice.
 ### What can be serialized by MLflow?
 
 When using <APILink fn="mlflow.dspy.log_model" /> or <APILink fn="mlflow.dspy.save_model" /> in MLflow, the
-DSPy program is serialized and saved to the tracking server as a `.pkl` file. This enables easy
+DSPy program is serialized and saved to the MLflow server as a `.pkl` file. This enables easy
 deployment. Under the hood, MLflow uses `cloudpickle` to serialize the DSPy object, but some
 DSPy artifacts are note serializable. Relevant examples are listed below.
 

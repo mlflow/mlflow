@@ -4,7 +4,7 @@
     "claude-fable-5": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 936000,
         "max_output": 64000
       },
       "pricing": {
@@ -21,12 +21,12 @@
         "response_schema": true
       },
       "deprecation_date": "2026-12-14",
-      "last_updated_at": "2026-11-16"
+      "last_updated_at": "2026-12-03"
     },
     "claude-fable-5.1": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 936000,
         "max_output": 64000
       },
       "pricing": {
@@ -42,13 +42,13 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "claude-fable-5.2": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
-        "max_output": 64000
+        "max_input": 1000000,
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 8.0,
@@ -63,7 +63,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-10"
+      "last_updated_at": "2026-12-03"
     },
     "claude-haiku-4.5": {
       "mode": "chat",
@@ -90,8 +90,8 @@
     "claude-haiku-5.5": {
       "mode": "chat",
       "context_window": {
-        "max_input": 128000,
-        "max_output": 16000
+        "max_input": 936000,
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 0.1,
@@ -115,7 +115,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "claude-opus-4.5": {
       "mode": "chat",
@@ -234,7 +234,7 @@
     "claude-opus-5.5": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 1000000,
         "max_output": 128000
       },
       "pricing": {
@@ -250,7 +250,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "claude-sonnet-4": {
       "mode": "chat",
@@ -293,7 +293,7 @@
     "claude-sonnet-5": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 936000,
         "max_output": 64000
       },
       "pricing": {
@@ -309,12 +309,12 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "claude-sonnet-5.5": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 936000,
         "max_output": 128000
       },
       "pricing": {
@@ -330,7 +330,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-2.5-pro": {
       "mode": "chat",
@@ -388,7 +388,7 @@
     "gemini-3.8-flash": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 983040,
         "max_output": 65536
       },
       "pricing": {
@@ -404,18 +404,18 @@
         "response_schema": false
       },
       "deprecation_date": "2026-12-14",
-      "last_updated_at": "2026-11-16"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-4-argon": {
       "mode": "chat",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 983040,
         "max_output": 65536
       },
       "pricing": {
-        "input_per_million_tokens": 2.0,
-        "output_per_million_tokens": 10.0,
-        "cache_read_per_million_tokens": 0.1
+        "input_per_million_tokens": 4.0,
+        "output_per_million_tokens": 20.0,
+        "cache_read_per_million_tokens": 0.2
       },
       "capabilities": {
         "function_calling": true,
@@ -425,7 +425,7 @@
         "response_schema": false
       },
       "deprecation_date": "2026-12-14",
-      "last_updated_at": "2026-11-16"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-4-carbon": {
       "mode": "chat",
@@ -902,7 +902,7 @@
     "gpt-5.6-luna": {
       "mode": "responses",
       "context_window": {
-        "max_input": 200000,
+        "max_input": 922000,
         "max_output": 128000
       },
       "pricing": {
@@ -927,12 +927,12 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "gpt-5.6-sol": {
       "mode": "responses",
       "context_window": {
-        "max_input": 272000,
+        "max_input": 922000,
         "max_output": 128000
       },
       "pricing": {
@@ -957,7 +957,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "gpt-5.6-terra": {
       "mode": "responses",
@@ -993,7 +993,7 @@
     "gpt-6-astra": {
       "mode": "responses",
       "context_window": {
-        "max_input": 922000,
+        "max_input": 1050000,
         "max_output": 128000
       },
       "pricing": {
@@ -1018,12 +1018,12 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "gpt-6-luna": {
       "mode": "responses",
       "context_window": {
-        "max_input": 922000,
+        "max_input": 872000,
         "max_output": 128000
       },
       "pricing": {
@@ -1048,12 +1048,12 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "gpt-6-sol": {
       "mode": "responses",
       "context_window": {
-        "max_input": 922000,
+        "max_input": 872000,
         "max_output": 128000
       },
       "pricing": {
@@ -1078,7 +1078,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "gpt-6.1-sol": {
       "mode": "responses",
@@ -1367,12 +1367,13 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-18",
+      "last_updated_at": "2026-12-04"
     },
     "mai-code-2": {
       "mode": "responses",
       "context_window": {
-        "max_input": 128000,
+        "max_input": 922000,
         "max_output": 128000
       },
       "pricing": {
@@ -1387,12 +1388,12 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2026-12-03"
     },
     "mai-code-2-flash": {
       "mode": "responses",
       "context_window": {
-        "max_input": 128000,
+        "max_input": 922000,
         "max_output": 128000
       },
       "pricing": {
@@ -1407,7 +1408,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2026-12-03"
     },
     "text-embedding-3-small": {
       "mode": "embedding",

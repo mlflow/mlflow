@@ -1,7 +1,8 @@
 build_dependencies:
   - pip
 dependencies:
-  - h2o
+  # h2o 3.48 refuses to start its server without a license
+  - h2o<3.48
   - mlflow>=1.0
   - numpy
   - pandas

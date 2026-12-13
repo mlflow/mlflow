@@ -31,6 +31,25 @@ import type { BudgetPolicy } from '../../types';
 
 const PAGE_SIZE = 10;
 
+// Window boundaries are in UTC but shown in local time, so even a daily or monthly window usually ends at a
+// time of day, sometimes on the previous date. The zone name makes it clear that the time is not UTC.
+const WINDOW_END_DATE_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+const WINDOW_END_TIME_FORMAT: Intl.DateTimeFormatOptions = {
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'short',
+};
+// Fields instead of `timeStyle: 'long'`, which adds seconds that are always :00 on a window boundary.
+const WINDOW_END_TOOLTIP_FORMAT: Intl.DateTimeFormatOptions = {
+  weekday: 'long',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'long',
+};
+
 interface BudgetsListProps {
   onEditClick?: (policy: BudgetPolicy) => void;
   onDeleteClick?: (policy: BudgetPolicy) => void;
@@ -210,7 +229,8 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
           <TableHeader componentId="mlflow.gateway.budgets-list.window-start-header" css={{ flex: 1 }}>
             <FormattedMessage defaultMessage="Window Start" description="Budget window start date column header" />
           </TableHeader>
-          <TableHeader componentId="mlflow.gateway.budgets-list.window-end-header" css={{ flex: 1 }}>
+          {/* Twice the width of the other columns, so the date, time, and zone fit on one line at common widths. */}
+          <TableHeader componentId="mlflow.gateway.budgets-list.window-end-header" css={{ flex: 2 }}>
             <FormattedMessage defaultMessage="Window End" description="Budget window end date column header" />
           </TableHeader>
           <TableHeader componentId="mlflow.gateway.budgets-list.current-spend-header" css={{ flex: 1 }}>
@@ -254,22 +274,21 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
                   <Typography.Text color="secondary">—</Typography.Text>
                 )}
               </TableCell>
-              <TableCell css={{ flex: 1 }}>
+              {/* Wraps instead of truncating, so a narrow column doesn't cut off the time of day. */}
+              <TableCell css={{ flex: 2 }} multiline>
                 {window ? (
                   <Tooltip
                     componentId="mlflow.gateway.budgets-list.window-end-tooltip"
-                    content={formatDate(window.window_end_ms, {
-                      dateStyle: 'full',
-                      timeStyle: 'short',
-                    })}
+                    content={formatDate(window.window_end_ms, WINDOW_END_TOOLTIP_FORMAT)}
                   >
                     <span>
                       <Typography.Text>
-                        {formatDate(window.window_end_ms, {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
+                        {/* The time moves to the next line as a whole when it doesn't fit after the date, and
+                            wraps inside only when the column is narrower than the time itself, so nothing is cut off. */}
+                        {formatDate(window.window_end_ms, WINDOW_END_DATE_FORMAT)}{' '}
+                        <span css={{ display: 'inline-block' }}>
+                          {formatDate(window.window_end_ms, WINDOW_END_TIME_FORMAT)}
+                        </span>
                       </Typography.Text>
                     </span>
                   </Tooltip>

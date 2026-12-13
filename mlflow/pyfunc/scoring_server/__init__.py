@@ -683,7 +683,9 @@ def init(model: PyFuncModel):
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
 
-    app = FastAPI()
+    from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
+
+    app = FastAPI(**fastapi_telemetry_kwargs(logs=False))
     input_schema = model.metadata.get_input_schema()
     # set the environment variable to indicate that we are in a serving environment
     os.environ[_MLFLOW_IS_IN_SERVING_ENVIRONMENT.name] = "true"

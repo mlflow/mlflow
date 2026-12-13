@@ -73,6 +73,7 @@ from mlflow.store.tracking.gateway.config_resolver import (
     get_endpoint_config,
     get_resource_endpoint_configs,
 )
+from mlflow.store.tracking.scorer_list_scope import ScorerListScope
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
@@ -103,6 +104,34 @@ from tests.store.tracking.sqlalchemy_store.test_sqlalchemy_store_scorers import 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):
+    store = workspace_tracking_store
+    with WorkspaceContext("scope-a"):
+        a = store.create_experiment("same")
+        store.register_scorer(a, "same", "{}")
+    with WorkspaceContext("scope-b"):
+        b = store.create_experiment("same")
+        store.register_scorer(b, "same", "{}")
+        deleted = store.create_experiment("deleted")
+        store.register_scorer(deleted, "same", "{}")
+        store.delete_experiment(deleted)
+        scope = ScorerListScope(experiment_ids=None)
+        assert [
+            (s.experiment_id, s.scorer_name)
+            for s in store.list_scorers_across_experiments(
+                [a, b, deleted, "999999"], scorer_scope=scope
+            )
+        ] == [(b, "same")]
+        assert [s.experiment_id for s in store.list_scorers(b, scorer_scope=scope)] == [b]
+        with pytest.raises(MlflowException, match="No Experiment"):
+            store.list_scorers(a, scorer_scope=scope)
+    with WorkspaceContext("scope-a"):
+        assert [
+            s.experiment_id
+            for s in store.list_scorers_across_experiments([a, b], scorer_scope=scope)
+        ] == [a]
 
 
 def _create_run(
@@ -2401,6 +2430,53 @@ def test_endpoints_are_workspace_scoped(gateway_workspace_store):
         endpoints = gateway_workspace_store.list_gateway_endpoints()
         assert len(endpoints) == 1
         assert endpoints[0].endpoint_id == endpoint_a.endpoint_id
+
+
+def test_endpoint_exclude_content_is_workspace_scoped(gateway_workspace_store):
+    with WorkspaceContext("team-excl-a"):
+        secret_a = gateway_workspace_store.create_gateway_secret(
+            secret_name="excl-secret-a", secret_value={"api_key": "val-a"}
+        )
+        def_a = gateway_workspace_store.create_gateway_model_definition(
+            name="excl-def-a",
+            secret_id=secret_a.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        endpoint_a = gateway_workspace_store.create_gateway_endpoint(
+            name="excl-endpoint",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=def_a.model_definition_id,
+                    weight=1.0,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                )
+            ],
+            usage_tracking=True,
+            exclude_content=True,
+        )
+        assert endpoint_a.exclude_content is True
+
+        fetched = gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+        assert fetched.exclude_content is True
+        assert fetched.workspace == "team-excl-a"
+
+    with WorkspaceContext("team-excl-b"):
+        # The endpoint (and its exclude_content flag) is not visible or
+        # updatable from another workspace
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.update_gateway_endpoint(
+                endpoint_id=endpoint_a.endpoint_id, exclude_content=False
+            )
+
+    with WorkspaceContext("team-excl-a"):
+        updated = gateway_workspace_store.update_gateway_endpoint(
+            endpoint_id=endpoint_a.endpoint_id, exclude_content=False
+        )
+        assert updated.exclude_content is False
 
 
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):

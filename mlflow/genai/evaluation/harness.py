@@ -757,6 +757,7 @@ def run(
         trace_id = result.eval_item.trace.info.trace_id
         for mt_result in multi_turn_eval_results.get(trace_id, []):
             result.assessments.extend(mt_result.assessments)
+            result.scorer_names_by_feedback.update(mt_result.scorer_names_by_feedback)
 
     # Link traces to the run if the backend support it
     batch_link_traces_to_run(run_id=run_id, eval_results=eval_results)
@@ -864,13 +865,20 @@ def run(
     # result_df also carries dataset expectations and feedback logged on the traces outside
     # this run, so tell EvaluationResult.passed which columns of each row are this run's scorer
     # verdicts. eval_results already includes the session-level feedback attached above.
+    # A scorer can name its feedback differently from itself (e.g. Feedback(name=...)), and
+    # result_df columns use the feedback name, so also record which scorer produced each
+    # feedback on each row to look up the right pass_if.
     scorer_feedback_names_by_trace: dict[str, set[str]] = {}
+    scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = {}
     for result in eval_results:
         if result is None or result.eval_item.trace is None:
             continue
         trace_id = result.eval_item.trace.info.trace_id
         scorer_feedback_names_by_trace.setdefault(trace_id, set()).update(
             assessment.name for assessment in result.assessments if isinstance(assessment, Feedback)
+        )
+        scorer_names_by_feedback_by_trace.setdefault(trace_id, {}).update(
+            result.scorer_names_by_feedback
         )
 
     return EvaluationResult(
@@ -880,6 +888,7 @@ def run(
         pass_criteria=pass_criteria,
         quality_criteria=quality_criteria or [],
         scorer_feedback_names_by_trace=scorer_feedback_names_by_trace,
+        scorer_names_by_feedback_by_trace=scorer_names_by_feedback_by_trace,
     )
 
 
@@ -1123,6 +1132,7 @@ def _compute_eval_scores(
             raise
 
     # Track scorer stats and collect assessments
+    scorer_names_by_feedback: dict[str, str] = {}
     scorer_stats: dict[str, ScorerStat] = {}
     assessments = []
     for scorer, feedbacks in results:
@@ -1131,8 +1141,15 @@ def _compute_eval_scores(
             scorer_stats[scorer_name] = ScorerStat()
         failed = len(feedbacks) == 1 and feedbacks[0].error is not None
         scorer_stats[scorer_name].record_invocation(failed=failed)
+        for feedback in feedbacks:
+            scorer_names_by_feedback[feedback.name] = scorer_name
         assessments.extend(feedbacks)
-    return EvalResult(eval_item=eval_item, assessments=assessments, scorer_stats=scorer_stats)
+    return EvalResult(
+        eval_item=eval_item,
+        assessments=assessments,
+        scorer_stats=scorer_stats,
+        scorer_names_by_feedback=scorer_names_by_feedback,
+    )
 
 
 def _get_new_expectations(eval_item: EvalItem) -> list[Expectation]:

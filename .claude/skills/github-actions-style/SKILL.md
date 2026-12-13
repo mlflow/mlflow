@@ -91,6 +91,33 @@ If the trigger event already carries the data, read it from the `github` context
 
 Only fetch when the data isn't in the payload (e.g., check runs, review threads, changed files on `issue_comment`).
 
+## Prefer Links to Specific Workflow Run Attempts
+
+When logging a workflow run URL or posting it in an issue or PR comment, prefer
+a link to the specific attempt. Reruns reuse the run ID, so a link without
+`/attempts/<number>` can point to different logs after a rerun.
+
+```yaml
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+```
+
+When linking to another run, use that run's `html_url` and `run_attempt`.
+Append `/attempts/<number>` before any query string or fragment.
+
+## `GITHUB_TOKEN`'s Rate Limit Is Not Infinite
+
+mlflow/mlflow is on GitHub Enterprise Cloud, so `GITHUB_TOKEN`'s hourly budget,
+shared by every workflow in the repository, is (check with `gh api rate_limit`):
+
+| API                                                                                                                                           | Limit per hour  |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| [REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-github_token-in-github-actions) | 15,000 requests |
+| [GraphQL](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#primary-rate-limit)                    | 10,000 points   |
+
+Before adding a workflow that calls the API in a loop or on a schedule, estimate
+its usage per hour and keep it to a small fraction of that budget.
+
 ## Prefer Job Conditions Over Shell Guards
 
 When a condition determines whether a job has any work and can be evaluated

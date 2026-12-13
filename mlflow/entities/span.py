@@ -26,7 +26,7 @@ from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.attachments import Attachment
-from mlflow.tracing.constant import TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
+from mlflow.tracing.constant import TRACE_ID_V4_PREFIX, TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
 from mlflow.tracing.utils import (
     build_otel_context,
     construct_trace_id_v4,
@@ -72,6 +72,20 @@ def _otel_proto_kind_to_sdk_kind(proto_kind: int) -> OTelSpanKind:
 
 def _sdk_kind_to_otel_proto_kind(kind: OTelSpanKind) -> int:
     return kind.value + 1
+
+
+def _dump_otlp_attribute_value(value: Any) -> str:
+    # Equivalent to `strip_otlp_double_encoding({k: dump_span_attribute_value(value)})[k]`, but
+    # inspects an incoming string directly instead of encoding it and decoding it back. Only
+    # strings holding a JSON str/dict/list are kept verbatim; primitives such as "1" or "true"
+    # are still encoded so they stay strings.
+    if isinstance(value, str):
+        try:
+            if isinstance(json.loads(value), (str, dict, list)):
+                return value
+        except json.JSONDecodeError:
+            pass
+    return dump_span_attribute_value(value)
 
 
 def _link_from_otel_link(otel_link, source_trace_id: str | None) -> Link:
@@ -554,6 +568,7 @@ class Span:
         *,
         preserve_request_id: bool = False,
         resource: OTelProtoResource | None = None,
+        keep_json_string_attributes: bool = False,
     ) -> "Span":
         """
         Create a Span from an OpenTelemetry protobuf span.
@@ -563,6 +578,10 @@ class Span:
         ingest does not trust a client-sent request ID. Set ``preserve_request_id=True`` only for
         trusted internal round-trip flows, such as archived trace payload deserialization, where
         the stored MLflow request ID must be preserved exactly if present.
+
+        Set ``keep_json_string_attributes=True`` for spans received over OTLP: a string attribute
+        that already holds a JSON string, object, or array is kept as-is instead of being
+        JSON-encoded again, which is what ``strip_otlp_double_encoding`` would otherwise undo.
         """
         # Validate required fields - empty bytes indicate missing trace_id or span_id
         if not otel_proto_span.trace_id:
@@ -584,8 +603,11 @@ class Span:
         else:
             status_code = OTelStatusCode.UNSET
 
+        dump_attribute_value = (
+            _dump_otlp_attribute_value if keep_json_string_attributes else dump_span_attribute_value
+        )
         serialized_attributes = {
-            attr.key: dump_span_attribute_value(_decode_otel_proto_anyvalue(attr.value))
+            attr.key: dump_attribute_value(_decode_otel_proto_anyvalue(attr.value))
             for attr in otel_proto_span.attributes
         }
         mlflow_trace_id = (
@@ -898,15 +920,28 @@ class LiveSpan(Span):
             _logger.warning(msg)
             self.record_exception(msg)
             return f"[Attachment too large: {size_bytes} bytes exceeds {max_size} bytes limit]"
+        if self._is_uc_trace():
+            _logger.warning(
+                "Traces stored in Unity Catalog can't store attachments yet, so the "
+                f"{attachment.content_type} attachment is kept inline in the span as base64."
+            )
+            encoded = _encode_bytes_to_base64(attachment.content_bytes)
+            return f"data:{attachment.content_type};base64,{encoded}"
         ref = attachment.ref(self.trace_id)
         self._attachments[attachment.id] = attachment
         return ref
 
-    @staticmethod
-    def _should_extract_base64() -> bool:
+    def _is_uc_trace(self) -> bool:
+        # Only Unity Catalog trace locations produce V4 trace IDs.
+        trace_id = self.trace_id
+        return isinstance(trace_id, str) and trace_id.startswith(TRACE_ID_V4_PREFIX)
+
+    def _should_extract_base64(self) -> bool:
         from mlflow.environment_variables import MLFLOW_TRACE_EXTRACT_ATTACHMENTS
 
-        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get()
+        # Unity Catalog traces have nowhere to upload attachments yet, so extracting their
+        # media would drop it. Keep the base64 inline instead.
+        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get() and not self._is_uc_trace()
 
     def _try_convert_data_uri(self, value: str) -> str | None:
         if not value.startswith("data:") or ";base64," not in value:

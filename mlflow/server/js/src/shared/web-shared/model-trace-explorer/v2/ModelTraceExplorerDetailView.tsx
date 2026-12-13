@@ -163,6 +163,22 @@ export const ModelTraceExplorerDetailView = ({
     [hasGraph, rootNode, activeLayoutConfig],
   );
 
+  // URL updates must not change the search selection callback and restart the active match.
+  const onSelectSpanRef = useRef(onSelectSpan);
+  useLayoutEffect(() => {
+    onSelectSpanRef.current = onSelectSpan;
+  }, [onSelectSpan]);
+
+  const onSelectNode = useCallback(
+    (node?: ModelTraceSpanNode) => {
+      setViewStateSelectedNode(node);
+      if (isString(node?.key)) {
+        onSelectSpanRef.current?.(node.key);
+      }
+    },
+    [setViewStateSelectedNode],
+  );
+
   const {
     selectedWorkflowNode,
     navigatorNode,
@@ -178,7 +194,7 @@ export const ModelTraceExplorerDetailView = ({
   } = useGraphTreeLinkedState({
     workflowNodes: workflowLayout.nodes,
     selectedNode: viewStateSelectedNode,
-    setSelectedNode: setViewStateSelectedNode,
+    setSelectedNode: onSelectNode,
     topLevelNodes,
   });
 
@@ -312,7 +328,7 @@ export const ModelTraceExplorerDetailView = ({
   } = useModelTraceSearch({
     treeNodes: topLevelNodes,
     selectedNode,
-    setSelectedNode,
+    setSelectedNode: setViewStateSelectedNode,
     setSelectedNodeAndTab: setSearchSelectedNodeAndTab,
     setExpandedKeys,
     modelTraceInfo,
@@ -324,16 +340,6 @@ export const ModelTraceExplorerDetailView = ({
       setSearchFilter('');
     }
   }, [isSearchVisible, setSearchFilter]);
-
-  const onSelectNode = useCallback(
-    (node?: ModelTraceSpanNode) => {
-      setSelectedNode(node);
-      if (isString(node?.key)) {
-        onSelectSpan?.(node.key);
-      }
-    },
-    [onSelectSpan, setSelectedNode],
-  );
 
   const handleSelectLinkedSpan = useCallback(
     (spanId: string) => {
