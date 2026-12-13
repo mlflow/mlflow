@@ -16,6 +16,7 @@ from mlflow.genai import scorer
 from mlflow.genai.evaluation.entities import EvalItem, EvalResult
 from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, _in_job_executor
 from mlflow.genai.scorers.job import (
+    _fetch_traces_batch,
     _online_scorers_this_job_can_run,
     _plan_invoke_scorer_job_for_docker,
     _run_session_scorer,
@@ -92,8 +93,12 @@ def test_run_session_scorer_warns_once_for_session_level():
         ) as mock_eval,
         mock.patch("mlflow.genai.scorers.base._logger.warning") as mock_warning,
     ):
-        _run_session_scorer(session_scorer, ["tr-1"], mock.Mock(), log_assessments=False)
-        _run_session_scorer(session_scorer, ["tr-1"], mock.Mock(), log_assessments=False)
+        _run_session_scorer(
+            session_scorer, ["tr-1"], mock.Mock(), log_assessments=False, experiment_id="0"
+        )
+        _run_session_scorer(
+            session_scorer, ["tr-1"], mock.Mock(), log_assessments=False, experiment_id="0"
+        )
 
     # The scorer itself runs on every invocation; the session_level warning fires once.
     assert mock_eval.call_count == 2
@@ -155,6 +160,60 @@ def test_docker_plan_scores_in_container_step_and_logs_on_host(sqlite_tracking, 
         assert [a.name for a in assessments] == ["output_length"]
         # The scorer gets the trace's outputs, as with mlflow.genai.evaluate.
         assert assessments[0].value == len(str({"answer": "x" * (i + 1)}))
+
+
+def test_fetch_traces_batch_treats_traces_in_other_experiments_as_missing():
+    def _trace(trace_id, experiment_id):
+        return Trace(
+            info=TraceInfo(
+                trace_id=trace_id,
+                trace_location=TraceLocation.from_experiment_id(experiment_id),
+                request_time=1000,
+                execution_duration=100,
+                state=TraceState.OK,
+            ),
+            data=TraceData(spans=[]),
+        )
+
+    store = mock.Mock()
+    store.batch_get_traces.return_value = [_trace("tr-1", "1"), _trace("tr-2", "2")]
+
+    assert set(_fetch_traces_batch(["tr-1"], store, "1")) == {"tr-1"}
+    with pytest.raises(MlflowException, match=r"Traces not found: \['tr-2'\]"):
+        _fetch_traces_batch(["tr-1", "tr-2"], store, "1")
+
+
+def test_invoke_scorer_job_does_not_read_traces_outside_its_experiment(sqlite_tracking):
+    _, trace_ids = sqlite_tracking
+    other_experiment_id = mlflow.create_experiment("other")
+
+    with pytest.raises(MlflowException, match="Traces not found"):
+        invoke_scorer_job(
+            experiment_id=other_experiment_id,
+            serialized_scorer=_custom_scorer_json(),
+            trace_ids=trace_ids[:1],
+            log_assessments=True,
+        )
+
+    assert mlflow.get_trace(trace_ids[0]).info.assessments == []
+
+
+def test_docker_plan_does_not_read_traces_outside_its_experiment(sqlite_tracking, tmp_path):
+    _, trace_ids = sqlite_tracking
+    other_experiment_id = mlflow.create_experiment("other")
+
+    with pytest.raises(MlflowException, match="Traces not found"):
+        _plan_invoke_scorer_job_for_docker(
+            params={
+                "experiment_id": other_experiment_id,
+                "serialized_scorer": _custom_scorer_json(),
+                "trace_ids": trace_ids[:1],
+            },
+            input_dir=tmp_path,
+            container_input_dir=str(tmp_path),
+        )
+
+    assert not (tmp_path / "traces.json").exists()
 
 
 def test_docker_plan_does_not_log_when_log_assessments_is_false(sqlite_tracking, tmp_path):

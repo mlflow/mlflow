@@ -13,6 +13,13 @@ def _serialized_scorer(name: str = "scorer") -> str:
     return f'{{"name": "{name}"}}'
 
 
+def _trace(trace_id: str, experiment_id: str = "exp-123") -> mock.MagicMock:
+    trace = mock.MagicMock()
+    trace.info.trace_id = trace_id
+    trace.info.experiment_id = experiment_id
+    return trace
+
+
 def test_invoke_genai_evaluate_job_has_metadata():
     """Without ``_job_fn_metadata`` the function isn't registered with the
     job runner and POSTs to the endpoint will silently fail to submit.
@@ -23,8 +30,8 @@ def test_invoke_genai_evaluate_job_has_metadata():
 
 def test_invoke_genai_evaluate_job_success():
     mock_client = mock.MagicMock()
-    mock_trace = mock.MagicMock()
-    mock_client._tracing_client.batch_get_traces.return_value = [mock_trace, mock_trace]
+    mock_traces = [_trace("trace-1"), _trace("trace-2")]
+    mock_client._tracing_client.batch_get_traces.return_value = mock_traces
     mock_scorers = [mock.MagicMock(), mock.MagicMock()]
 
     with (
@@ -54,7 +61,7 @@ def test_invoke_genai_evaluate_job_success():
 
         mock_evaluate.assert_called_once()
         evaluate_kwargs = mock_evaluate.call_args.kwargs
-        assert evaluate_kwargs["data"] == [mock_trace, mock_trace]
+        assert evaluate_kwargs["data"] == mock_traces
         assert evaluate_kwargs["scorers"] == mock_scorers
         mock_scorers[0]._set_registration_metadata.assert_called_once_with(
             backend=SCORER_BACKEND_TRACKING,
@@ -77,9 +84,9 @@ def test_invoke_genai_evaluate_job_batches_large_trace_list():
     (100), so we must batch large trace lists or the call will be rejected.
     """
     mock_client = mock.MagicMock()
-    mock_traces = [mock.MagicMock() for _ in range(250)]
-    mock_client._tracing_client.batch_get_traces.return_value = mock_traces
+    mock_client.get_run.return_value.info.experiment_id = "exp-123"
     trace_ids = [f"trace-{i}" for i in range(250)]
+    mock_client._tracing_client.batch_get_traces.return_value = [_trace(t) for t in trace_ids]
 
     with (
         mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
@@ -97,6 +104,37 @@ def test_invoke_genai_evaluate_job_batches_large_trace_list():
         assert mock_client.link_traces_to_run.call_count == 3
         batch_sizes = [len(call.args[0]) for call in mock_client.link_traces_to_run.call_args_list]
         assert batch_sizes == [100, 100, 50]
+
+
+@pytest.mark.parametrize(
+    ("job_experiment_id", "run_experiment_id"), [("exp-123", None), (None, "exp-123")]
+)
+def test_invoke_genai_evaluate_job_skips_traces_outside_experiment(
+    job_experiment_id, run_experiment_id
+):
+    mock_client = mock.MagicMock()
+    mock_client.get_run.return_value.info.experiment_id = run_experiment_id
+    own_trace = _trace("trace-1")
+    mock_client._tracing_client.batch_get_traces.return_value = [
+        own_trace,
+        _trace("trace-2", experiment_id="exp-456"),
+    ]
+
+    with (
+        mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
+        mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json"),
+        mock.patch("mlflow.start_run"),
+        mock.patch("mlflow.genai.evaluate") as mock_evaluate,
+    ):
+        invoke_genai_evaluate_job(
+            trace_ids=["trace-1", "trace-2"],
+            serialized_scorers=[_serialized_scorer()],
+            run_id="run-123",
+            experiment_id=job_experiment_id,
+        )
+
+    mock_client.link_traces_to_run.assert_called_once_with(["trace-1"], "run-123")
+    assert mock_evaluate.call_args.kwargs["data"] == [own_trace]
 
 
 def test_invoke_genai_evaluate_job_rejects_mismatched_scorer_versions():

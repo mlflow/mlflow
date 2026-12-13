@@ -267,9 +267,13 @@ def invoke_scorer_job(
     tracking_store = _get_tracking_store()
 
     if scorer.is_session_level_scorer:
-        result = _run_session_scorer(scorer, trace_ids, tracking_store, log_assessments)
+        result = _run_session_scorer(
+            scorer, trace_ids, tracking_store, log_assessments, experiment_id
+        )
     else:
-        result = _run_single_turn_scorer_batch(scorer, trace_ids, tracking_store, log_assessments)
+        result = _run_single_turn_scorer_batch(
+            scorer, trace_ids, tracking_store, log_assessments, experiment_id
+        )
 
     return {trace_id: asdict(trace_result) for trace_id, trace_result in result.items()}
 
@@ -430,7 +434,7 @@ def _plan_invoke_scorer_job_for_docker(
         )
 
     trace_ids = list(params["trace_ids"])
-    trace_map = _fetch_traces_batch(trace_ids, _get_tracking_store())
+    trace_map = _fetch_traces_batch(trace_ids, _get_tracking_store(), params["experiment_id"])
     (input_dir / _DOCKER_TRACES_FILE).write_text(
         json.dumps([trace_map[trace_id].to_dict() for trace_id in trace_ids])
     )
@@ -511,6 +515,7 @@ def _score_traces_from_file(
 def _fetch_traces_batch(
     trace_ids: list[str],
     tracking_store: AbstractStore,
+    experiment_id: str,
 ) -> dict[str, Trace]:
     """
     Fetch traces in batch and return a mapping.
@@ -523,16 +528,22 @@ def _fetch_traces_batch(
     Args:
         trace_ids: List of trace IDs to fetch.
         tracking_store: The tracking store instance.
+        experiment_id: The experiment the job was submitted for. Traces in any other
+            experiment are treated as not found.
 
     Returns:
         Dict mapping trace_id to Trace.
 
     Raises:
-        MlflowException: If any trace IDs are not found.
+        MlflowException: If any trace IDs are not found in the experiment.
     """
     loader = OnlineTraceLoader(tracking_store)
     traces = loader.fetch_traces(trace_ids)
-    trace_map = {t.info.trace_id: t for t in traces}
+    # The submitting handler only rejects traces that already exist in another experiment, so
+    # a trace created with a requested ID after submission must be checked here, when it is read.
+    trace_map = {
+        t.info.trace_id: t for t in traces if str(t.info.experiment_id) == str(experiment_id)
+    }
 
     if missing_ids := [tid for tid in trace_ids if tid not in trace_map]:
         raise MlflowException(f"Traces not found: {missing_ids}")
@@ -545,6 +556,7 @@ def _run_session_scorer(
     trace_ids: list[str],
     tracking_store: AbstractStore,
     log_assessments: bool,
+    experiment_id: str,
 ) -> dict[str, TraceResult]:
     """
     Run a session-level scorer on all traces as a conversation.
@@ -556,11 +568,12 @@ def _run_session_scorer(
         trace_ids: List of trace IDs (representing a session).
         tracking_store: The tracking store instance.
         log_assessments: Whether to log assessments to the traces.
+        experiment_id: The experiment the job was submitted for.
 
     Returns:
         Dict mapping trace_id to TraceResult.
     """
-    trace_map = _fetch_traces_batch(trace_ids, tracking_store)
+    trace_map = _fetch_traces_batch(trace_ids, tracking_store, experiment_id)
 
     # Preserve order of traces as requested
     traces = [trace_map[tid] for tid in trace_ids]
@@ -631,6 +644,7 @@ def _run_single_turn_scorer_batch(
     trace_ids: list[str],
     tracking_store: AbstractStore,
     log_assessments: bool,
+    experiment_id: str,
 ) -> dict[str, TraceResult]:
     """
     Run a single-turn scorer on each trace in parallel.
@@ -640,11 +654,12 @@ def _run_single_turn_scorer_batch(
         trace_ids: List of trace IDs to evaluate.
         tracking_store: The tracking store instance.
         log_assessments: Whether to log assessments to the traces.
+        experiment_id: The experiment the job was submitted for.
 
     Returns:
         Dict mapping trace_id to TraceResult.
     """
-    trace_map = _fetch_traces_batch(trace_ids, tracking_store)
+    trace_map = _fetch_traces_batch(trace_ids, tracking_store, experiment_id)
     return _score_single_turn_traces(scorer, trace_map, log_assessments)
 
 

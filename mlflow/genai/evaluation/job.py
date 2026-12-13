@@ -51,9 +51,18 @@ def invoke_genai_evaluate_job(
     client = MlflowClient()
 
     try:
-        for i in range(0, len(trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
-            client.link_traces_to_run(trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
-        traces = client._tracing_client.batch_get_traces(trace_ids)
+        if experiment_id is None:
+            experiment_id = client.get_run(run_id).info.experiment_id
+        # The submitting handler only rejects traces that already exist in another experiment, so
+        # a trace created with a requested ID after submission is dropped here like a missing one.
+        traces = [
+            trace
+            for trace in client._tracing_client.batch_get_traces(trace_ids)
+            if str(trace.info.experiment_id) == str(experiment_id)
+        ]
+        linked_trace_ids = [trace.info.trace_id for trace in traces]
+        for i in range(0, len(linked_trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
+            client.link_traces_to_run(linked_trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
         # Reconstructing a custom scorer executes its code, which is permitted only in the
         # executor (never in the tracking server process).
         with _job_executor_scorer_context():
