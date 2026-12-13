@@ -307,10 +307,10 @@ class SqlAlchemyStore:
     # The synthetic namespace (``__user_<int>__``) is RESERVED: ``create_role`` and
     # ``update_role`` reject names matching the pattern so an API consumer can't hijack a
     # synthetic role to receive another user's grants, and the id-based role API writes
-    # (``add_role_permission``, ``update_role_permission``, ``assign_role_to_user``) refuse
-    # synthetic roles for the same reason. Bulk cleanup / rename helpers
-    # also restrict their scope to synthetic roles so they never touch admin-created
-    # roles that happen to hold overlapping grants.
+    # (``add_role_permission``, ``update_role_permission``, ``assign_role_to_user``, and
+    # renames via ``update_role``) refuse synthetic roles for the same reason. Bulk cleanup /
+    # rename helpers also restrict their scope to synthetic roles so they never touch
+    # admin-created roles that happen to hold overlapping grants.
     _SYNTHETIC_ROLE_PREFIX = "__user_"
     _SYNTHETIC_ROLE_SUFFIX = "__"
     _SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$")
@@ -347,7 +347,8 @@ class SqlAlchemyStore:
         if cls._is_synthetic_role_name(role.name):
             raise MlflowException.invalid_parameter_value(
                 f"Role {role.name!r} is the per-user role that holds a user's direct grants. "
-                "Use the per-user permission APIs to change those grants."
+                "Use the per-user permission APIs for resource grants. For workspace grants, "
+                "use a named role and remove existing rows through the role API."
             )
 
     def _get_or_create_synthetic_user_role(self, session, user_id: int, workspace: str) -> SqlRole:
@@ -2037,6 +2038,8 @@ class SqlAlchemyStore:
         with self.ManagedSessionMaker(read_only=False) as session:
             role = self._get_role(session, role_id)
             if name is not None:
+                # A renamed synthetic role would escape the role API guards on its grants.
+                self._reject_synthetic_role(role)
                 # Check for name conflicts before updating
                 existing = (
                     session

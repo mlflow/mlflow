@@ -638,6 +638,16 @@ def test_update_role_permission_rejects_synthetic_role(store, user):
     assert store.get_role_permission(rp.id).permission == "READ"
 
 
+def test_update_role_rejects_renaming_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role(role.id, name="x")
+    assert store.get_role(role.id).name == f"__user_{user.id}__"
+    updated = store.update_role(role.id, description="notes")
+    assert updated.name == f"__user_{user.id}__"
+    assert updated.description == "notes"
+
+
 def test_assign_role_to_user_rejects_another_users_synthetic_role(store, user, user2):
     role = _synthetic_role(store, user)
     with pytest.raises(MlflowException, match="per-user role of another user"):
