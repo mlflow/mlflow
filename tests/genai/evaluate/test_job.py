@@ -121,9 +121,11 @@ def test_invoke_genai_evaluate_job_skips_traces_outside_experiment(
     ]
 
     with (
-        mock.patch("mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client),
-        mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json"),
-        mock.patch("mlflow.start_run"),
+        mock.patch(
+            "mlflow.genai.evaluation.job.MlflowClient", return_value=mock_client
+        ) as mock_client_cls,
+        mock.patch("mlflow.genai.evaluation.job.Scorer.model_validate_json") as mock_validate,
+        mock.patch("mlflow.start_run") as mock_start_run,
         mock.patch("mlflow.genai.evaluate") as mock_evaluate,
     ):
         invoke_genai_evaluate_job(
@@ -133,8 +135,16 @@ def test_invoke_genai_evaluate_job_skips_traces_outside_experiment(
             experiment_id=job_experiment_id,
         )
 
+    mock_client_cls.assert_called_once_with()
+    mock_validate.assert_called_once_with(_serialized_scorer())
+    mock_start_run.assert_called_once_with(run_id="run-123")
+    mock_client._tracing_client.batch_get_traces.assert_called_once_with(["trace-1", "trace-2"])
+    if job_experiment_id is None:
+        mock_client.get_run.assert_called_once_with("run-123")
+    else:
+        mock_client.get_run.assert_not_called()
     mock_client.link_traces_to_run.assert_called_once_with(["trace-1"], "run-123")
-    assert mock_evaluate.call_args.kwargs["data"] == [own_trace]
+    mock_evaluate.assert_called_once_with(data=[own_trace], scorers=[mock_validate.return_value])
 
 
 def test_invoke_genai_evaluate_job_rejects_mismatched_scorer_versions():

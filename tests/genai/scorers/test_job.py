@@ -86,7 +86,9 @@ def test_run_session_scorer_warns_once_for_session_level():
     eval_result = EvalResult(eval_item=EvalItem.from_trace(trace), assessments=[])
 
     with (
-        mock.patch("mlflow.genai.scorers.job._fetch_traces_batch", return_value={"tr-1": trace}),
+        mock.patch(
+            "mlflow.genai.scorers.job._fetch_traces_batch", return_value={"tr-1": trace}
+        ) as mock_fetch,
         mock.patch(
             "mlflow.genai.scorers.job.evaluate_session_level_scorers",
             return_value=eval_result,
@@ -100,6 +102,7 @@ def test_run_session_scorer_warns_once_for_session_level():
             session_scorer, ["tr-1"], mock.Mock(), log_assessments=False, experiment_id="0"
         )
 
+    assert mock_fetch.call_args_list == [mock.call(["tr-1"], mock.ANY, "0")] * 2
     # The scorer itself runs on every invocation; the session_level warning fires once.
     assert mock_eval.call_count == 2
     warnings = [c for c in mock_warning.call_args_list if "session_level" in str(c)]
@@ -179,8 +182,13 @@ def test_fetch_traces_batch_treats_traces_in_other_experiments_as_missing():
     store.batch_get_traces.return_value = [_trace("tr-1", "1"), _trace("tr-2", "2")]
 
     assert set(_fetch_traces_batch(["tr-1"], store, "1")) == {"tr-1"}
+    store.batch_get_traces.assert_called_once_with(["tr-1"])
     with pytest.raises(MlflowException, match=r"Traces not found: \['tr-2'\]"):
         _fetch_traces_batch(["tr-1", "tr-2"], store, "1")
+    assert store.batch_get_traces.call_args_list == [
+        mock.call(["tr-1"]),
+        mock.call(["tr-1", "tr-2"]),
+    ]
 
 
 def test_invoke_scorer_job_does_not_read_traces_outside_its_experiment(sqlite_tracking):
