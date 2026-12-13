@@ -12,6 +12,10 @@ from mlflow.entities.gateway_endpoint import (
     RateLimitKey,
     RateLimitRenewalPeriod,
 )
+from mlflow.environment_variables import (
+    MLFLOW_GATEWAY_BUDGET_REDIS_URL,
+    MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL,
+)
 
 PERIOD_SECONDS: dict[RateLimitRenewalPeriod, int] = {
     RateLimitRenewalPeriod.MINUTE: 60,
@@ -68,15 +72,25 @@ class RateLimitTracker(ABC):
         return {}
 
 
+def get_rate_limit_redis_url() -> str | None:
+    """Resolve the Redis URL for rate limiting, falling back to the budget Redis URL."""
+    return MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL.get() or MLFLOW_GATEWAY_BUDGET_REDIS_URL.get()
+
+
 def get_rate_limit_tracker() -> RateLimitTracker:
     """Get or create the process-wide RateLimitTracker singleton."""
     global _rate_limit_tracker
     if _rate_limit_tracker is None:
         with _tracker_lock:
             if _rate_limit_tracker is None:
-                from mlflow.gateway.rate_limit_tracker.in_memory import InMemoryRateLimitTracker
+                if redis_url := get_rate_limit_redis_url():
+                    from mlflow.gateway.rate_limit_tracker.redis import RedisRateLimitTracker
 
-                _rate_limit_tracker = InMemoryRateLimitTracker()
+                    _rate_limit_tracker = RedisRateLimitTracker(_redis_url=redis_url)
+                else:
+                    from mlflow.gateway.rate_limit_tracker.in_memory import InMemoryRateLimitTracker
+
+                    _rate_limit_tracker = InMemoryRateLimitTracker()
     return _rate_limit_tracker
 
 

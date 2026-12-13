@@ -851,6 +851,27 @@ MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED = _BooleanEnvironmentVariable(
     "MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED", True
 )
 
+#: Redis URL for distributed AI Gateway request rate limit tracking across multiple workers
+#: or replicas (e.g., ``redis://localhost:6379/0``). When unset, falls back to
+#: ``MLFLOW_GATEWAY_BUDGET_REDIS_URL`` and then to the in-memory tracker.
+#: (default: ``None``)
+MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL = _EnvironmentVariable(
+    "MLFLOW_GATEWAY_RATE_LIMIT_REDIS_URL", str, None
+)
+
+#: If True, reject requests to rate-limited gateway endpoints with HTTP 503 when Redis cannot
+#: check rate limits. If False, admit requests and log a rate-limited warning during an outage.
+#: (default: ``False``)
+MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED = _BooleanEnvironmentVariable(
+    "MLFLOW_GATEWAY_RATE_LIMIT_FAIL_CLOSED", False
+)
+
+#: Connect and read timeout in seconds for Redis calls made by the AI Gateway rate limit tracker.
+#: (default: ``0.1``)
+MLFLOW_GATEWAY_RATE_LIMIT_REDIS_TIMEOUT_SECONDS = _EnvironmentVariable(
+    "MLFLOW_GATEWAY_RATE_LIMIT_REDIS_TIMEOUT_SECONDS", float, 0.1
+)
+
 #: Comma-separated list of provider names that are allowed in the AI Gateway.
 #: When set, only these providers will be available for endpoint creation and discovery.
 #: All other providers are rejected.
