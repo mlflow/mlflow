@@ -3557,8 +3557,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-11-07",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b": {
       "mode": "chat",
@@ -3585,8 +3584,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-11-07",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "accounts/fireworks/models/nemotron-nano-v2-12b-vl": {
       "mode": "chat",
@@ -6143,8 +6141,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-11-07",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "accounts/fireworks/routers/glm-5p3-flash-us-spot": {
       "mode": "chat",
@@ -7192,8 +7189,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-11-07",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "glm-5p3-us": {
       "mode": "chat",
@@ -7586,8 +7582,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-11-07",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "nemotron-lightning-3p5-30b-a3b": {
       "mode": "chat",
@@ -7614,8 +7609,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-11-07",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "qwen3p7-plus": {
       "mode": "chat",
