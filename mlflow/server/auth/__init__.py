@@ -452,6 +452,7 @@ from mlflow.server.handlers import (
     STATIC_PREFIX_ENV_VAR,
     _add_static_prefix,
     _assert_array,
+    _assert_intlike,
     _assert_item_type_string,
     _assert_required,
     _assert_string,
@@ -5921,6 +5922,59 @@ def validate_can_search_evaluation_datasets():
     )
 
 
+def filter_search_evaluation_datasets(resp: Response) -> None:
+    # The store returns a dataset when any of its experiments is in the search scope, but
+    # reading one requires READ on all of them, so drop the rest from the response.
+    if sender_is_admin():
+        return
+
+    response_message = SearchEvaluationDatasets.Response()
+    parse_dict(resp.json, response_message)
+    username = authenticate_request().username
+
+    def readable(datasets):
+        return [d for d in datasets if _can_read_dataset(d.dataset_id, username)]
+
+    kept = readable(response_message.datasets)
+    if len(kept) == len(response_message.datasets):
+        return
+
+    # Refetch to fill the page, like the other search filters.
+    request_message = _get_request_message(
+        SearchEvaluationDatasets(),
+        schema={
+            "experiment_ids": [_assert_array],
+            "filter_string": [_assert_string],
+            "max_results": [_assert_intlike],
+            "order_by": [_assert_array],
+            "page_token": [_assert_string],
+        },
+    )
+    page_token = response_message.next_page_token
+    visited_tokens = set()
+    while len(kept) < request_message.max_results and page_token:
+        if page_token in visited_tokens:
+            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
+        visited_tokens.add(page_token)
+        refetched = _get_tracking_store().search_datasets(
+            experiment_ids=list(request_message.experiment_ids),
+            filter_string=request_message.filter_string or None,
+            max_results=request_message.max_results - len(kept),
+            order_by=list(request_message.order_by) or None,
+            page_token=page_token,
+        )
+        kept.extend(readable(d.to_proto() for d in refetched))
+        page_token = refetched.token or ""
+
+    del response_message.datasets[:]
+    response_message.datasets.extend(kept)
+    if page_token:
+        response_message.next_page_token = page_token
+    else:
+        response_message.ClearField("next_page_token")
+    resp.data = message_to_json(response_message)
+
+
 def validate_can_add_dataset_to_experiments():
     # Also require UPDATE on the experiment(s) being attached, not just the dataset's
     # current ones, so a caller can't link an experiment they don't control.
@@ -7994,6 +8048,7 @@ AFTER_REQUEST_PATH_HANDLERS = {
     BatchGetTraceInfos: redact_batch_trace_info_assessments,
     SearchTracesV3: redact_search_traces_v3_assessments,
     SearchModelVersions: filter_search_model_versions,
+    SearchEvaluationDatasets: filter_search_evaluation_datasets,
     GetRegisteredModel: redact_get_registered_model_versions,
     SearchRegisteredModels: filter_search_registered_models,
     UpdateRegisteredModel: redact_update_registered_model_versions,
