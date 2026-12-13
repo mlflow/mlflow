@@ -11835,10 +11835,18 @@ def test_trace_tag_mutations_cannot_alias_archive_tags_on_archived_trace(
     archive_payload_path = Path(local_file_uri_to_path(archive_uri)) / TRACE_ARCHIVAL_FILENAME
     assert archive_payload_path.is_file()
 
-    with pytest.raises(MlflowException, match="conflicts with the reserved tag"):
+    with pytest.raises(MlflowException, match="conflict with the reserved tag"):
         store.set_trace_tag(trace_id, aliased_key, "value")
-    with pytest.raises(MlflowException, match="conflicts with the reserved tag"):
+    with pytest.raises(MlflowException, match="conflict with the reserved tag"):
         store.delete_trace_tag(trace_id, aliased_key)
+    with pytest.raises(MlflowException, match="conflict with the reserved tag"):
+        store.deprecated_end_trace_v2(
+            trace_id,
+            timestamp_ms=request_time + 1_000,
+            status=TraceStatus.OK,
+            request_metadata={},
+            tags={"user.tag": "value", aliased_key: "value"},
+        )
     assert store.get_trace_info(trace_id).tags == tags
 
     assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 1

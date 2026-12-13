@@ -5090,24 +5090,25 @@ class SqlAlchemyStore(
             return PagedList(data_points, None)
 
     @staticmethod
-    def _validate_trace_tag_key_does_not_alias_archive_tag(
-        session: Session, trace_id: str, key: str
+    def _validate_trace_tag_keys_do_not_alias_archive_tags(
+        session: Session, trace_id: str, keys: Iterable[str]
     ) -> None:
         # On databases with case- or accent-insensitive collations (e.g., MySQL, SQL Server),
         # a key such as `MLFLOW.TRACE.ARCHIVELOCATION` matches the reserved row, so setting it
         # would rewrite that row's key and value, and deleting it would remove the row. Either
         # way, the payload cleanup in `delete_traces` would lose track of `traces.pb`.
-        if key in _ARCHIVE_TRACE_TAG_KEYS:
+        keys = [key for key in keys if key not in _ARCHIVE_TRACE_TAG_KEYS]
+        if not keys:
             return
         matched_keys = (
             session
             .query(SqlTraceTag.key)
-            .filter(SqlTraceTag.request_id == trace_id, SqlTraceTag.key == key)
+            .filter(SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys))
             .all()
         )
         if aliased_key := next((k for (k,) in matched_keys if k in _ARCHIVE_TRACE_TAG_KEYS), None):
             raise MlflowException.invalid_parameter_value(
-                f"Tag '{key}' conflicts with the reserved tag '{aliased_key}' on trace "
+                f"Tag keys {keys} conflict with the reserved tag '{aliased_key}' on trace "
                 f"'{trace_id}' under the database collation."
             )
 
@@ -5125,7 +5126,7 @@ class SqlAlchemyStore(
             value = validate_trace_name(value)
         with self.ManagedSessionMaker(read_only=False) as session:
             self._validate_trace_accessible(session, trace_id)
-            self._validate_trace_tag_key_does_not_alias_archive_tag(session, trace_id, key)
+            self._validate_trace_tag_keys_do_not_alias_archive_tags(session, trace_id, [key])
             if key == TraceTagKey.TRACE_NAME:
                 sql_trace_info = self._get_sql_trace_info(session, trace_id)
                 sql_trace_info.trace_name = value
@@ -5151,7 +5152,7 @@ class SqlAlchemyStore(
                     )
                 sql_trace_info.trace_name = None
                 return
-            self._validate_trace_tag_key_does_not_alias_archive_tag(session, trace_id, key)
+            self._validate_trace_tag_keys_do_not_alias_archive_tags(session, trace_id, [key])
             deleted = (
                 session
                 .query(SqlTraceTag)
@@ -8955,6 +8956,7 @@ class SqlAlchemyStore(
             tags = dict(tags)
             if TraceTagKey.TRACE_NAME in tags:
                 sql_trace_info.trace_name = validate_trace_name(tags.pop(TraceTagKey.TRACE_NAME))
+            self._validate_trace_tag_keys_do_not_alias_archive_tags(session, request_id, tags)
             session.merge(sql_trace_info)
             # Merge metadata in sorted key order so concurrent writers acquire the
             # trace_request_metadata PK-index locks in a consistent order and cannot
