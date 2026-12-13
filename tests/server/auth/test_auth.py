@@ -3979,10 +3979,26 @@ def test_gateway_endpoints_permissions(client, monkeypatch):
             json={
                 "endpoint_id": endpoint_id,
                 "name": "updated_endpoint",
+                "rate_limit_config": {
+                    "rate_limits": [
+                        {
+                            "key": "SERVICE",
+                            "renewal_period": "MINUTE",
+                            "requests": 60,
+                        }
+                    ]
+                },
             },
             auth=(user1, password1),
         )
         response.raise_for_status()
+        assert response.json()["endpoint"]["rate_limit_config"]["rate_limits"] == [
+            {
+                "key": "SERVICE",
+                "renewal_period": "MINUTE",
+                "requests": 60,
+            }
+        ]
 
         response = requests.post(
             url=client.tracking_uri + "/api/3.0/mlflow/gateway/endpoints/bindings/create",
@@ -4036,6 +4052,16 @@ def test_gateway_endpoints_permissions(client, monkeypatch):
             json={
                 "endpoint_id": endpoint_id,
                 "name": "hacked_endpoint",
+            },
+            auth=(user2, password2),
+        )
+        assert response.status_code == 403
+
+        response = requests.post(
+            url=client.tracking_uri + "/api/3.0/mlflow/gateway/endpoints/update",
+            json={
+                "endpoint_id": endpoint_id,
+                "rate_limit_config": {"rate_limits": []},
             },
             auth=(user2, password2),
         )

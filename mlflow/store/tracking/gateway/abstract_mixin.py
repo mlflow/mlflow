@@ -8,6 +8,7 @@ from mlflow.entities import (
     GatewayEndpointModelMapping,
     GatewayEndpointTag,
     GatewayModelDefinition,
+    GatewayRateLimit,
     GatewaySecretInfo,
     RoutingStrategy,
 )
@@ -235,6 +236,7 @@ class GatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool = True,
         exclude_content: bool = False,
+        rate_limits: list[GatewayRateLimit] | None = None,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -256,6 +258,7 @@ class GatewayStoreMixin:
                             When True, prompts, messages, and model responses are redacted
                             from traces while usage metadata (token counts, latency,
                             status) is kept. Requires usage_tracking to be True.
+            rate_limits: Optional list of fixed-window request rate limits for the endpoint.
 
         Returns:
             Endpoint entity with model_mappings populated.
@@ -288,6 +291,7 @@ class GatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
         exclude_content: bool | None = None,
+        rate_limits: list[GatewayRateLimit] | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -308,6 +312,8 @@ class GatewayStoreMixin:
                             traces while keeping usage metadata. Can only be True when
                             the endpoint ends up with usage tracking enabled; disabling
                             usage tracking clears it.
+            rate_limits: Optional list of request rate limits. When None, existing limits
+                        are preserved; when an empty list, existing limits are cleared.
 
         Returns:
             Updated Endpoint entity.

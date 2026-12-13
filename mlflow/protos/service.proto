@@ -5411,6 +5411,32 @@ message GatewayEndpointModelMapping {
   optional int32 fallback_order = 9;
 }
 
+enum RateLimitKey {
+  RATE_LIMIT_KEY_UNSPECIFIED = 0 [(enum_value_visibility) = PUBLIC_UNDOCUMENTED];
+  // All callers of the endpoint share one counter.
+  SERVICE = 1;
+  // Each caller has an independent counter with the same allowance.
+  USER_DEFAULT = 2;
+}
+
+enum RateLimitRenewalPeriod {
+  RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED = 0 [(enum_value_visibility) = PUBLIC_UNDOCUMENTED];
+  MINUTE = 1;
+  HOUR = 2;
+}
+
+message GatewayRateLimit {
+  optional RateLimitKey key = 1;
+  optional RateLimitRenewalPeriod renewal_period = 2;
+  // Maximum requests per fixed window. Zero blocks all requests.
+  optional int64 requests = 3;
+}
+
+message GatewayRateLimitConfig {
+  // At most one limit for each key and renewal period pair.
+  repeated GatewayRateLimit rate_limits = 1;
+}
+
 // Endpoint entity representing an LLM gateway endpoint
 message GatewayEndpoint {
   // Unique identifier for the endpoint
@@ -5445,6 +5471,8 @@ message GatewayEndpoint {
   // Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
   // sanitization action endpoints) are traced under those endpoints' own settings.
   optional bool exclude_content = 13;
+  // Request limits, omitted when none are configured.
+  optional GatewayRateLimitConfig rate_limit_config = 14;
 }
 
 // Tag associated with an endpoint
@@ -5745,6 +5773,8 @@ message CreateGatewayEndpoint {
   // traces while usage metadata (token counts, latency, status) is kept.
   // Can only be true when usage_tracking is true.
   optional bool exclude_content = 8;
+  // Optional request limits for this endpoint.
+  optional GatewayRateLimitConfig rate_limit_config = 9;
 
   message Response {
     // The created endpoint with all model mappings
@@ -5787,6 +5817,8 @@ message UpdateGatewayEndpoint {
   // traces while usage metadata (token counts, latency, status) is kept.
   // Can only be true when usage tracking is enabled; disabling usage tracking clears it.
   optional bool exclude_content = 9;
+  // Omit to preserve existing limits or supply an empty list to clear them.
+  optional GatewayRateLimitConfig rate_limit_config = 10;
 
   message Response {
     // The updated endpoint

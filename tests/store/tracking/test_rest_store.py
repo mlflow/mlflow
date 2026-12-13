@@ -19,6 +19,7 @@ from mlflow.entities import (
     FallbackStrategy,
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
+    GatewayRateLimit,
     GatewayResourceType,
     InputTag,
     Issue,
@@ -30,6 +31,8 @@ from mlflow.entities import (
     LoggedModelParameter,
     Metric,
     Param,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
     RoutingStrategy,
     RunTag,
     SourceType,
@@ -156,6 +159,10 @@ from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
 from mlflow.protos.service_pb2 import (
     GatewayEndpointModelConfig as ProtoGatewayEndpointModelConfig,
 )
+from mlflow.protos.service_pb2 import GatewayRateLimit as ProtoGatewayRateLimit
+from mlflow.protos.service_pb2 import GatewayRateLimitConfig as ProtoGatewayRateLimitConfig
+from mlflow.protos.service_pb2 import RateLimitKey as ProtoRateLimitKey
+from mlflow.protos.service_pb2 import RateLimitRenewalPeriod as ProtoRateLimitRenewalPeriod
 from mlflow.protos.service_pb2 import RunTag as ProtoRunTag
 from mlflow.protos.service_pb2 import TraceRequestMetadata as ProtoTraceRequestMetadata
 from mlflow.protos.service_pb2 import TraceTag as ProtoTraceTag
@@ -3794,6 +3801,106 @@ def test_gateway_endpoint_warns_when_server_ignores_exclude_content(
             store.update_gateway_endpoint(endpoint_id="ep-1", exclude_content=True)
 
     assert mock_warning.called is not server_supports_exclude_content
+
+
+def test_create_and_update_gateway_endpoint_rate_limits_rest():
+    creds = MlflowHostCreds("https://hello")
+    store = RestStore(lambda: creds)
+    limits = [
+        GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 100),
+        GatewayRateLimit(RateLimitKey.USER_DEFAULT, RateLimitRenewalPeriod.HOUR, 0),
+    ]
+    proto_config = ProtoGatewayRateLimitConfig(
+        rate_limits=[
+            ProtoGatewayRateLimit(
+                key=ProtoRateLimitKey.SERVICE,
+                renewal_period=ProtoRateLimitRenewalPeriod.MINUTE,
+                requests=100,
+            ),
+            ProtoGatewayRateLimit(
+                key=ProtoRateLimitKey.USER_DEFAULT,
+                renewal_period=ProtoRateLimitRenewalPeriod.HOUR,
+                requests=0,
+            ),
+        ]
+    )
+
+    with mock_http_request() as mock_http:
+        store.create_gateway_endpoint(
+            name="rl-ep",
+            model_configs=[],
+            rate_limits=limits,
+        )
+        body = message_to_json(
+            CreateGatewayEndpoint(
+                name="rl-ep",
+                model_configs=[],
+                usage_tracking=True,
+                rate_limit_config=proto_config,
+            )
+        )
+        _verify_requests(
+            mock_http,
+            creds,
+            "gateway/endpoints/create",
+            "POST",
+            body,
+            use_v3=True,
+            retries_unprocessed_only=True,
+        )
+
+    with mock_http_request() as mock_http:
+        store.update_gateway_endpoint(endpoint_id="ep-1", rate_limits=[])
+        body = message_to_json(
+            UpdateGatewayEndpoint(
+                endpoint_id="ep-1",
+                rate_limit_config=ProtoGatewayRateLimitConfig(),
+            )
+        )
+        _verify_requests(
+            mock_http,
+            creds,
+            "gateway/endpoints/update",
+            "POST",
+            body,
+            use_v3=True,
+            retries_unprocessed_only=True,
+        )
+
+
+@pytest.mark.parametrize("server_supports_rate_limits", [True, False])
+@pytest.mark.parametrize("method", ["create", "update"])
+def test_gateway_endpoint_warns_when_server_ignores_rate_limits(
+    method, server_supports_rate_limits
+):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    endpoint = ProtoGatewayEndpoint(endpoint_id="ep-1", usage_tracking=True)
+    if server_supports_rate_limits:
+        endpoint.rate_limit_config.CopyFrom(
+            ProtoGatewayRateLimitConfig(
+                rate_limits=[
+                    ProtoGatewayRateLimit(
+                        key=ProtoRateLimitKey.SERVICE,
+                        renewal_period=ProtoRateLimitRenewalPeriod.MINUTE,
+                        requests=10,
+                    )
+                ]
+            )
+        )
+    response_cls = (
+        CreateGatewayEndpoint.Response if method == "create" else UpdateGatewayEndpoint.Response
+    )
+    limits = [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 10)]
+    with (
+        mock.patch.object(store, "_call_endpoint", return_value=response_cls(endpoint=endpoint)),
+        mock.patch("mlflow.store.tracking.gateway.rest_mixin._logger.warning") as mock_warning,
+    ):
+        if method == "create":
+            store.create_gateway_endpoint(name="ep", model_configs=[], rate_limits=limits)
+        else:
+            store.update_gateway_endpoint(endpoint_id="ep-1", rate_limits=limits)
+
+    assert mock_warning.called is not server_supports_rate_limits
 
 
 def test_get_gateway_endpoint():

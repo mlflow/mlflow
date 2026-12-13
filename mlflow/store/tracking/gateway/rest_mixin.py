@@ -12,6 +12,7 @@ from mlflow.entities import (
     GatewayEndpointModelMapping,
     GatewayEndpointTag,
     GatewayModelDefinition,
+    GatewayRateLimit,
     GatewayResourceType,
     GatewaySecretInfo,
     RoutingStrategy,
@@ -68,6 +69,7 @@ from mlflow.protos.service_pb2 import (
     UpdateGatewaySecret,
 )
 from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
+from mlflow.protos.service_pb2 import GatewayRateLimitConfig as ProtoGatewayRateLimitConfig
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
 from mlflow.utils.proto_json_utils import message_to_json
@@ -85,6 +87,18 @@ def _warn_if_exclude_content_unsupported(
             "The tracking server did not apply exclude_content=True to gateway endpoint "
             "%s, likely because it does not support it yet. Traces for this endpoint will "
             "include request and response content; upgrade the server to exclude it.",
+            endpoint_proto.endpoint_id,
+        )
+
+
+def _warn_if_rate_limits_unsupported(
+    rate_limits: list[GatewayRateLimit] | None, endpoint_proto: ProtoGatewayEndpoint
+) -> None:
+    if rate_limits and not endpoint_proto.HasField("rate_limit_config"):
+        _logger.warning(
+            "The tracking server did not apply rate_limit_config to gateway endpoint %s, "
+            "likely because it does not support rate limits yet. Requests to this endpoint "
+            "will not be rate limited; upgrade the server to enforce rate limits.",
             endpoint_proto.endpoint_id,
         )
 
@@ -268,6 +282,7 @@ class RestGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool = True,
         exclude_content: bool = False,
+        rate_limits: list[GatewayRateLimit] | None = None,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with associated model definitions.
@@ -284,10 +299,16 @@ class RestGatewayStoreMixin:
             usage_tracking: Whether to enable usage tracking for this endpoint.
             exclude_content: Whether to exclude request/response content from traces
                             while keeping usage metadata.
+            rate_limits: Optional list of fixed-window request rate limits for the endpoint.
 
         Returns:
             The created GatewayEndpoint object with associated model mappings.
         """
+        rate_limit_config = (
+            ProtoGatewayRateLimitConfig(rate_limits=[limit.to_proto() for limit in rate_limits])
+            if rate_limits
+            else None
+        )
         req_body = message_to_json(
             CreateGatewayEndpoint(
                 name=name,
@@ -300,10 +321,12 @@ class RestGatewayStoreMixin:
                 # Only when requested, so creating endpoints keeps working against servers
                 # whose tracking store doesn't take the parameter.
                 exclude_content=exclude_content or None,
+                rate_limit_config=rate_limit_config,
             )
         )
         response_proto = self._call_endpoint(CreateGatewayEndpoint, req_body)
         _warn_if_exclude_content_unsupported(exclude_content, response_proto.endpoint)
+        _warn_if_rate_limits_unsupported(rate_limits, response_proto.endpoint)
         return GatewayEndpoint.from_proto(response_proto.endpoint)
 
     def get_gateway_endpoint(
@@ -334,6 +357,7 @@ class RestGatewayStoreMixin:
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
         exclude_content: bool | None = None,
+        rate_limits: list[GatewayRateLimit] | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -349,10 +373,17 @@ class RestGatewayStoreMixin:
             usage_tracking: Optional flag to enable/disable usage tracking.
             exclude_content: Optional flag to exclude request/response content from
                             traces while keeping usage metadata.
+            rate_limits: Optional list of request rate limits. When None, existing limits
+                        are preserved; when an empty list, existing limits are cleared.
 
         Returns:
             The updated GatewayEndpoint object.
         """
+        rate_limit_config = (
+            ProtoGatewayRateLimitConfig(rate_limits=[limit.to_proto() for limit in rate_limits])
+            if rate_limits is not None
+            else None
+        )
         req_body = message_to_json(
             UpdateGatewayEndpoint(
                 endpoint_id=endpoint_id,
@@ -366,10 +397,12 @@ class RestGatewayStoreMixin:
                 experiment_id=experiment_id,
                 usage_tracking=usage_tracking,
                 exclude_content=exclude_content,
+                rate_limit_config=rate_limit_config,
             )
         )
         response_proto = self._call_endpoint(UpdateGatewayEndpoint, req_body)
         _warn_if_exclude_content_unsupported(exclude_content, response_proto.endpoint)
+        _warn_if_rate_limits_unsupported(rate_limits, response_proto.endpoint)
         return GatewayEndpoint.from_proto(response_proto.endpoint)
 
     def delete_gateway_endpoint(self, endpoint_id: str) -> None:

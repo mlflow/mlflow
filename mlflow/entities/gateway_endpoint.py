@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import cast
 
 from mlflow.entities._mlflow_object import _MlflowObject
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.protos.service_pb2 import FallbackConfig as ProtoFallbackConfig
 from mlflow.protos.service_pb2 import FallbackStrategy as ProtoFallbackStrategy
 from mlflow.protos.service_pb2 import (
@@ -22,6 +25,10 @@ from mlflow.protos.service_pb2 import (
     GatewayModelDefinition as ProtoGatewayModelDefinition,
 )
 from mlflow.protos.service_pb2 import GatewayModelLinkageType as ProtoGatewayModelLinkageType
+from mlflow.protos.service_pb2 import GatewayRateLimit as ProtoGatewayRateLimit
+from mlflow.protos.service_pb2 import GatewayRateLimitConfig as ProtoGatewayRateLimitConfig
+from mlflow.protos.service_pb2 import RateLimitKey as ProtoRateLimitKey
+from mlflow.protos.service_pb2 import RateLimitRenewalPeriod as ProtoRateLimitRenewalPeriod
 from mlflow.protos.service_pb2 import RoutingStrategy as ProtoRoutingStrategy
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
@@ -82,6 +89,175 @@ class GatewayModelLinkageType(str, Enum):
 
     def to_proto(self) -> ProtoGatewayModelLinkageType:
         return ProtoGatewayModelLinkageType.Value(self.value)
+
+
+class RateLimitKey(str, Enum):
+    """Scope of a gateway endpoint request rate limit."""
+
+    SERVICE = "SERVICE"
+    USER_DEFAULT = "USER_DEFAULT"
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRateLimitKey) -> RateLimitKey | None:
+        try:
+            return cls(ProtoRateLimitKey.Name(proto))
+        except ValueError:
+            return None
+
+    def to_proto(self) -> ProtoRateLimitKey:
+        return cast(ProtoRateLimitKey, ProtoRateLimitKey.Value(self.value))
+
+
+class RateLimitRenewalPeriod(str, Enum):
+    """Fixed window renewal period for a gateway endpoint rate limit."""
+
+    MINUTE = "MINUTE"
+    HOUR = "HOUR"
+
+    @classmethod
+    def from_proto(cls, proto: ProtoRateLimitRenewalPeriod) -> RateLimitRenewalPeriod | None:
+        try:
+            return cls(ProtoRateLimitRenewalPeriod.Name(proto))
+        except ValueError:
+            return None
+
+    def to_proto(self) -> ProtoRateLimitRenewalPeriod:
+        return cast(ProtoRateLimitRenewalPeriod, ProtoRateLimitRenewalPeriod.Value(self.value))
+
+
+@dataclass
+class GatewayRateLimit(_MlflowObject):
+    """Single fixed-window request rate limit rule for a gateway endpoint."""
+
+    key: RateLimitKey
+    renewal_period: RateLimitRenewalPeriod
+    requests: int
+
+    def __post_init__(self) -> None:
+        if isinstance(self.key, str) and not isinstance(self.key, RateLimitKey):
+            try:
+                self.key = RateLimitKey(self.key)
+            except ValueError as e:
+                raise MlflowException(
+                    f"Invalid rate limit key '{self.key}'. "
+                    f"Must be one of: {', '.join(k.value for k in RateLimitKey)}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                ) from e
+        if isinstance(self.renewal_period, str) and not isinstance(
+            self.renewal_period, RateLimitRenewalPeriod
+        ):
+            try:
+                self.renewal_period = RateLimitRenewalPeriod(self.renewal_period)
+            except ValueError as e:
+                raise MlflowException(
+                    f"Invalid rate limit renewal_period '{self.renewal_period}'. "
+                    f"Must be one of: {', '.join(p.value for p in RateLimitRenewalPeriod)}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                ) from e
+
+    def to_proto(self) -> ProtoGatewayRateLimit:
+        proto = ProtoGatewayRateLimit()
+        proto.key = self.key.to_proto()
+        proto.renewal_period = self.renewal_period.to_proto()
+        proto.requests = self.requests
+        return proto
+
+    @classmethod
+    def from_proto(cls, proto: ProtoGatewayRateLimit) -> GatewayRateLimit:
+        key = RateLimitKey.from_proto(proto.key) if proto.HasField("key") else None
+        if key is None:
+            raise MlflowException(
+                "Rate limit 'key' must be specified and be one of: "
+                f"{', '.join(k.value for k in RateLimitKey)}.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        renewal_period = (
+            RateLimitRenewalPeriod.from_proto(proto.renewal_period)
+            if proto.HasField("renewal_period")
+            else None
+        )
+        if renewal_period is None:
+            raise MlflowException(
+                "Rate limit 'renewal_period' must be specified and be one of: "
+                f"{', '.join(p.value for p in RateLimitRenewalPeriod)}.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if not proto.HasField("requests"):
+            raise MlflowException(
+                "Rate limit 'requests' must be specified.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if proto.requests < 0:
+            raise MlflowException(
+                f"Rate limit 'requests' must be non-negative, got {proto.requests}.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        return cls(
+            key=key,
+            renewal_period=renewal_period,
+            requests=proto.requests,
+        )
+
+
+@dataclass
+class GatewayRateLimitConfig(_MlflowObject):
+    """Wrapper holding the request rate limits configured on a gateway endpoint."""
+
+    rate_limits: list[GatewayRateLimit] = field(default_factory=list)
+
+    def to_proto(self) -> ProtoGatewayRateLimitConfig:
+        proto = ProtoGatewayRateLimitConfig()
+        proto.rate_limits.extend([limit.to_proto() for limit in self.rate_limits])
+        return proto
+
+    @classmethod
+    def from_proto(cls, proto: ProtoGatewayRateLimitConfig) -> GatewayRateLimitConfig:
+        return cls(
+            rate_limits=[GatewayRateLimit.from_proto(limit) for limit in proto.rate_limits],
+        )
+
+
+def validate_rate_limits(rate_limits: list[GatewayRateLimit]) -> None:
+    """Validate rate limit rules for type correctness, non-negative counts, and uniqueness."""
+    seen: set[tuple[RateLimitKey, RateLimitRenewalPeriod]] = set()
+    for index, limit in enumerate(rate_limits):
+        if not isinstance(limit, GatewayRateLimit):
+            raise MlflowException(
+                f"rate_limits[{index}] must be a GatewayRateLimit instance.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if not isinstance(limit.key, RateLimitKey):
+            raise MlflowException(
+                f"Invalid rate limit key '{limit.key}' at rate_limits[{index}]. "
+                f"Must be one of: {', '.join(k.value for k in RateLimitKey)}.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if not isinstance(limit.renewal_period, RateLimitRenewalPeriod):
+            raise MlflowException(
+                f"Invalid rate limit renewal_period '{limit.renewal_period}' at "
+                f"rate_limits[{index}]. Must be one of: "
+                f"{', '.join(p.value for p in RateLimitRenewalPeriod)}.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if isinstance(limit.requests, bool) or not isinstance(limit.requests, int):
+            raise MlflowException(
+                f"Rate limit 'requests' at rate_limits[{index}] must be an integer.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if limit.requests < 0:
+            raise MlflowException(
+                f"Rate limit 'requests' at rate_limits[{index}] must be non-negative, "
+                f"got {limit.requests}.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        pair = (limit.key, limit.renewal_period)
+        if pair in seen:
+            raise MlflowException(
+                f"Duplicate rate limit for key '{limit.key.value}' and "
+                f"renewal_period '{limit.renewal_period.value}'.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        seen.add(pair)
 
 
 @dataclass
@@ -350,6 +526,7 @@ class GatewayEndpoint(_MlflowObject):
             traces while usage metadata (token counts, latency, status) is kept.
             Calls that guardrails make to other gateway endpoints (``gateway:/`` judge
             models, sanitization action endpoints) follow those endpoints' own setting.
+        rate_limit_config: Optional request rate limit configuration for this endpoint.
         workspace: Workspace that owns the endpoint.
     """
 
@@ -366,6 +543,7 @@ class GatewayEndpoint(_MlflowObject):
     experiment_id: str | None = None
     usage_tracking: bool = True
     exclude_content: bool = False
+    rate_limit_config: GatewayRateLimitConfig | None = None
     workspace: str | None = None
 
     def __post_init__(self):
@@ -394,6 +572,9 @@ class GatewayEndpoint(_MlflowObject):
         proto.usage_tracking = self.usage_tracking
         proto.exclude_content = self.exclude_content
 
+        if self.rate_limit_config and self.rate_limit_config.rate_limits:
+            proto.rate_limit_config.CopyFrom(self.rate_limit_config.to_proto())
+
         return proto
 
     @classmethod
@@ -413,6 +594,10 @@ class GatewayEndpoint(_MlflowObject):
 
         usage_tracking = proto.usage_tracking if proto.HasField("usage_tracking") else True
 
+        rate_limit_config = None
+        if proto.HasField("rate_limit_config") and proto.rate_limit_config.rate_limits:
+            rate_limit_config = GatewayRateLimitConfig.from_proto(proto.rate_limit_config)
+
         return cls(
             endpoint_id=proto.endpoint_id,
             name=proto.name or None,
@@ -429,6 +614,7 @@ class GatewayEndpoint(_MlflowObject):
             experiment_id=experiment_id,
             usage_tracking=usage_tracking,
             exclude_content=proto.exclude_content,
+            rate_limit_config=rate_limit_config,
         )
 
 

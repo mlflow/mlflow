@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from alembic import command
+from sqlalchemy import create_engine, inspect
 
 from mlflow.entities import (
     BudgetAction,
@@ -24,9 +26,13 @@ from mlflow.entities import (
     GatewayGuardrailConfig,
     GatewayModelDefinition,
     GatewayModelLinkageType,
+    GatewayRateLimit,
+    GatewayRateLimitConfig,
     GatewaySecretInfo,
     GuardrailAction,
     GuardrailStage,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
     RoutingStrategy,
 )
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
@@ -38,6 +44,7 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
+from mlflow.store.db.utils import _get_alembic_config
 from mlflow.store.tracking.dbmodels.models import (
     SqlExperiment,
     SqlExperimentTag,
@@ -4017,3 +4024,186 @@ def test_sum_gateway_trace_cost_username_and_workspace(store: SqlAlchemyStore):
         start_time_ms=0, end_time_ms=5000, workspace="workspace-p", username="alice"
     )
     assert abs(total - 0.10) < 1e-9
+
+
+def test_gateway_endpoint_rate_limits_crud_and_cache(store: SqlAlchemyStore, tmp_path: Path):
+    secret = store.create_gateway_secret(
+        secret_name="rl-secret",
+        secret_value={"api_key": "sk-rl"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name="rl-model-def",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o",
+    )
+    model_configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model_def.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=1.0,
+        )
+    ]
+    initial_limits = [
+        GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 600),
+        GatewayRateLimit(RateLimitKey.USER_DEFAULT, RateLimitRenewalPeriod.MINUTE, 60),
+        GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.HOUR, 20000),
+        GatewayRateLimit(RateLimitKey.USER_DEFAULT, RateLimitRenewalPeriod.HOUR, 0),
+    ]
+
+    endpoint = store.create_gateway_endpoint(
+        name="rl-endpoint",
+        model_configs=model_configs,
+        rate_limits=initial_limits,
+    )
+    assert endpoint.rate_limit_config == GatewayRateLimitConfig(rate_limits=initial_limits)
+
+    fetched = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert fetched.rate_limit_config == GatewayRateLimitConfig(rate_limits=initial_limits)
+
+    listed = store.list_gateway_endpoints()
+    matched = next(e for e in listed if e.endpoint_id == endpoint.endpoint_id)
+    assert matched.rate_limit_config == GatewayRateLimitConfig(rate_limits=initial_limits)
+
+    # Resolver and cache serialization preserve rate_limits
+    resolved = get_endpoint_config(endpoint_name="rl-endpoint", store=store)
+    assert resolved.rate_limits == initial_limits
+    cached = get_endpoint_config(endpoint_name="rl-endpoint", store=store)
+    assert cached.rate_limits == initial_limits
+    round_tripped = GatewayEndpointConfig.from_dict(json.loads(json.dumps(resolved.to_dict())))
+    assert round_tripped.rate_limits == initial_limits
+
+    # Omitting rate_limits on update preserves existing limits
+    renamed = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        name="rl-endpoint-renamed",
+    )
+    assert renamed.rate_limit_config == GatewayRateLimitConfig(rate_limits=initial_limits)
+
+    # Updating rate_limits replaces them and invalidates local cache
+    new_limits = [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 0)]
+    updated = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        rate_limits=new_limits,
+    )
+    assert updated.rate_limit_config == GatewayRateLimitConfig(rate_limits=new_limits)
+    assert get_endpoint_config(endpoint_name="rl-endpoint-renamed", store=store).rate_limits == (
+        new_limits
+    )
+
+    # Clearing rate_limits with an empty list removes them completely
+    cleared = store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        rate_limits=[],
+    )
+    assert cleared.rate_limit_config is None
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).rate_limit_config is None
+    assert get_endpoint_config(endpoint_name="rl-endpoint-renamed", store=store).rate_limits == []
+
+
+def test_gateway_endpoint_rate_limits_cross_worker_cache_expiry(
+    store: SqlAlchemyStore, tmp_path: Path
+):
+    gateway_store = type(store)(store.db_uri, (tmp_path / "gateway-artifacts").as_uri())
+    endpoint = _create_cached_endpoint(store, "rl-cross-worker-endpoint")
+    limits = [GatewayRateLimit(RateLimitKey.USER_DEFAULT, RateLimitRenewalPeriod.MINUTE, 5)]
+
+    cached_at = time.time()
+    with mock.patch("mlflow.store.tracking._secret_cache.time.time", return_value=cached_at):
+        assert (
+            get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store).rate_limits == []
+        )
+
+        store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, rate_limits=limits)
+        assert (
+            get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store).rate_limits == []
+        )
+
+    with mock.patch(
+        "mlflow.store.tracking._secret_cache.time.time",
+        return_value=cached_at + gateway_store.secret_cache._ttl + 1,
+    ):
+        assert get_endpoint_config(
+            endpoint_name=endpoint.name, store=gateway_store
+        ).rate_limits == (limits)
+
+
+@pytest.mark.parametrize(
+    ("bad_limits", "match"),
+    [
+        (
+            [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, -1)],
+            "non-negative",
+        ),
+        (
+            [
+                GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 10),
+                GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 20),
+            ],
+            "Duplicate rate limit",
+        ),
+    ],
+)
+def test_gateway_endpoint_rate_limits_validation_errors(store: SqlAlchemyStore, bad_limits, match):
+    secret = store.create_gateway_secret(
+        secret_name="rl-invalid-secret",
+        secret_value={"api_key": "sk-rl"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name="rl-invalid-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o",
+    )
+    model_configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model_def.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=1.0,
+        )
+    ]
+
+    with pytest.raises(MlflowException, match=match) as exc:
+        store.create_gateway_endpoint(
+            name="bad-rl-endpoint",
+            model_configs=model_configs,
+            rate_limits=bad_limits,
+        )
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+    endpoint = store.create_gateway_endpoint(
+        name="valid-rl-endpoint",
+        model_configs=model_configs,
+        rate_limits=[GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 10)],
+    )
+    with pytest.raises(MlflowException, match=match) as exc:
+        store.update_gateway_endpoint(endpoint_id=endpoint.endpoint_id, rate_limits=bad_limits)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).rate_limit_config == (
+        GatewayRateLimitConfig(
+            rate_limits=[GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 10)]
+        )
+    )
+
+
+def test_rate_limits_migration_upgrade_and_downgrade(db_uri: str):
+    alembic_cfg = _get_alembic_config(db_uri)
+    engine = create_engine(db_uri)
+    try:
+        assert "rate_limits_json" in {
+            col["name"] for col in inspect(engine).get_columns("endpoints")
+        }
+
+        command.downgrade(alembic_cfg, "e7f8a9b0c1d2")
+        assert "rate_limits_json" not in {
+            col["name"] for col in inspect(engine).get_columns("endpoints")
+        }
+
+        command.upgrade(alembic_cfg, "f9a0b1c2d3e4")
+        assert "rate_limits_json" in {
+            col["name"] for col in inspect(engine).get_columns("endpoints")
+        }
+    finally:
+        engine.dispose()

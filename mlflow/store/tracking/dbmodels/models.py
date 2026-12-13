@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -57,6 +58,8 @@ from mlflow.entities import (
     GatewayEndpointModelMapping,
     GatewayEndpointTag,
     GatewayModelDefinition,
+    GatewayRateLimit,
+    GatewayRateLimitConfig,
     GatewayResourceType,
     GatewaySecretInfo,
     InputTag,
@@ -72,6 +75,8 @@ from mlflow.entities import (
     MCPTool,
     Metric,
     Param,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
     RoutingStrategy,
     Run,
     RunData,
@@ -3070,6 +3075,11 @@ class SqlGatewayEndpoint(Base):
     When true, prompts, messages, and model responses are redacted from traces while
     usage metadata (token counts, latency, status) is kept.
     """
+    rate_limits_json = Column(Text, nullable=True)
+    """
+    Rate limits as JSON: `Text`. Stores list of rate limit rules as JSON.
+    Example: [{"key": "SERVICE", "renewal_period": "MINUTE", "requests": 600}]
+    """
     workspace = Column(
         String(63),
         nullable=False,
@@ -3107,6 +3117,27 @@ class SqlGatewayEndpoint(Base):
 
         routing_strategy = RoutingStrategy(self.routing_strategy) if self.routing_strategy else None
 
+        rate_limit_config = None
+        if self.rate_limits_json:
+            try:
+                raw_limits = json.loads(self.rate_limits_json)
+                if isinstance(raw_limits, list) and raw_limits:
+                    rate_limit_config = GatewayRateLimitConfig(
+                        rate_limits=[
+                            GatewayRateLimit(
+                                key=RateLimitKey(item["key"]),
+                                renewal_period=RateLimitRenewalPeriod(item["renewal_period"]),
+                                requests=item["requests"],
+                            )
+                            for item in raw_limits
+                        ]
+                    )
+            except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+                logging.getLogger(__name__).warning(
+                    "Failed to deserialize rate_limits_json for gateway endpoint '%s'.",
+                    self.endpoint_id,
+                )
+
         return GatewayEndpoint(
             endpoint_id=self.endpoint_id,
             name=self.name,
@@ -3121,6 +3152,7 @@ class SqlGatewayEndpoint(Base):
             experiment_id=str(self.experiment_id) if self.experiment_id is not None else None,
             usage_tracking=self.usage_tracking,
             exclude_content=self.exclude_content,
+            rate_limit_config=rate_limit_config,
             workspace=self.workspace,
         )
 

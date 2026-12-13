@@ -8,8 +8,17 @@ from mlflow.entities import (
     GatewayEndpointModelMapping,
     GatewayModelDefinition,
     GatewayModelLinkageType,
+    GatewayRateLimit,
+    GatewayRateLimitConfig,
     GatewayResourceType,
+    RateLimitKey,
+    RateLimitRenewalPeriod,
 )
+from mlflow.entities.gateway_endpoint import validate_rate_limits
+from mlflow.exceptions import MlflowException
+from mlflow.protos.service_pb2 import GatewayRateLimit as ProtoGatewayRateLimit
+from mlflow.protos.service_pb2 import RateLimitKey as ProtoRateLimitKey
+from mlflow.protos.service_pb2 import RateLimitRenewalPeriod as ProtoRateLimitRenewalPeriod
 
 
 def test_model_definition_creation_full():
@@ -449,3 +458,132 @@ def test_fallback_config_proto_round_trip_preserves_max_attempts(max_attempts):
     config = FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=max_attempts)
     restored = FallbackConfig.from_proto(config.to_proto())
     assert restored.max_attempts == max_attempts
+
+
+@pytest.mark.parametrize("requests", [0, 1, 600])
+def test_gateway_rate_limit_proto_round_trip(requests):
+    limit = GatewayRateLimit(
+        key=RateLimitKey.SERVICE,
+        renewal_period=RateLimitRenewalPeriod.MINUTE,
+        requests=requests,
+    )
+    proto = limit.to_proto()
+    assert proto.HasField("requests")
+    restored = GatewayRateLimit.from_proto(proto)
+    assert restored == limit
+
+
+def test_endpoint_rate_limit_config_proto_round_trip():
+    limits = [
+        GatewayRateLimit(
+            key=RateLimitKey.SERVICE,
+            renewal_period=RateLimitRenewalPeriod.MINUTE,
+            requests=600,
+        ),
+        GatewayRateLimit(
+            key=RateLimitKey.USER_DEFAULT,
+            renewal_period=RateLimitRenewalPeriod.HOUR,
+            requests=0,
+        ),
+    ]
+    endpoint = GatewayEndpoint(
+        endpoint_id="endpoint-rl",
+        name="Rate Limited Endpoint",
+        created_at=1234567890000,
+        last_updated_at=1234567891000,
+        rate_limit_config=GatewayRateLimitConfig(rate_limits=limits),
+    )
+
+    proto = endpoint.to_proto()
+    assert proto.HasField("rate_limit_config")
+    restored = GatewayEndpoint.from_proto(proto)
+    assert restored.rate_limit_config == GatewayRateLimitConfig(rate_limits=limits)
+
+
+def test_endpoint_empty_rate_limit_config_omitted_on_proto():
+    endpoint = GatewayEndpoint(
+        endpoint_id="endpoint-no-rl",
+        name="Unlimited Endpoint",
+        created_at=1234567890000,
+        last_updated_at=1234567891000,
+        rate_limit_config=GatewayRateLimitConfig(rate_limits=[]),
+    )
+
+    proto = endpoint.to_proto()
+    assert not proto.HasField("rate_limit_config")
+    restored = GatewayEndpoint.from_proto(proto)
+    assert restored.rate_limit_config is None
+
+
+@pytest.mark.parametrize(
+    ("proto_kwargs", "match"),
+    [
+        (
+            {"renewal_period": ProtoRateLimitRenewalPeriod.MINUTE, "requests": 10},
+            "key",
+        ),
+        (
+            {
+                "key": ProtoRateLimitKey.RATE_LIMIT_KEY_UNSPECIFIED,
+                "renewal_period": ProtoRateLimitRenewalPeriod.MINUTE,
+                "requests": 10,
+            },
+            "key",
+        ),
+        (
+            {"key": ProtoRateLimitKey.SERVICE, "requests": 10},
+            "renewal_period",
+        ),
+        (
+            {
+                "key": ProtoRateLimitKey.SERVICE,
+                "renewal_period": ProtoRateLimitRenewalPeriod.RATE_LIMIT_RENEWAL_PERIOD_UNSPECIFIED,
+                "requests": 10,
+            },
+            "renewal_period",
+        ),
+        (
+            {
+                "key": ProtoRateLimitKey.SERVICE,
+                "renewal_period": ProtoRateLimitRenewalPeriod.MINUTE,
+            },
+            "requests",
+        ),
+        (
+            {
+                "key": ProtoRateLimitKey.SERVICE,
+                "renewal_period": ProtoRateLimitRenewalPeriod.MINUTE,
+                "requests": -1,
+            },
+            "non-negative",
+        ),
+    ],
+)
+def test_gateway_rate_limit_from_proto_rejects_invalid(proto_kwargs, match):
+    with pytest.raises(MlflowException, match=match):
+        GatewayRateLimit.from_proto(ProtoGatewayRateLimit(**proto_kwargs))
+
+
+@pytest.mark.parametrize(
+    ("rate_limits", "match"),
+    [
+        (
+            [
+                GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 10),
+                GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, 20),
+            ],
+            "Duplicate rate limit",
+        ),
+        (
+            [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, -5)],
+            "non-negative",
+        ),
+        (
+            [GatewayRateLimit(RateLimitKey.SERVICE, RateLimitRenewalPeriod.MINUTE, True)],
+            "integer",
+        ),
+    ],
+)
+def test_validate_rate_limits_rejects_invalid(rate_limits, match):
+    with pytest.raises(MlflowException, match=match):
+        validate_rate_limits(rate_limits)
