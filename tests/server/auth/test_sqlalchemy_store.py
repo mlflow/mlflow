@@ -442,3 +442,32 @@ def test_delete_mcp_server_permission(store):
     with pytest.raises(MlflowException, match=r"not found") as exc:
         store.get_mcp_server_permission(name, user.username)
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+def test_grant_user_resource_permissions_if_ungranted_keeps_existing_grants(store):
+    _user_maker(store, "alice", "password1234567")
+    store.grant_user_resource_permission("alice", "gateway_endpoint", "e1", "DENY")
+
+    granted = store.grant_user_resource_permissions_if_ungranted(
+        "alice", "gateway_endpoint", ["e1", "e2", "e2"], USE.name
+    )
+
+    assert granted == ["e2"]
+    stored = store.list_gateway_endpoint_permissions("alice")
+    assert sorted((p.endpoint_id, p.permission) for p in stored) == [
+        ("e1", "DENY"),
+        ("e2", USE.name),
+    ]
+
+
+def test_grant_user_resource_permissions_if_ungranted_skips_with_wildcard_grant(store):
+    _user_maker(store, "alice", "password1234567")
+    store.grant_user_resource_permission("alice", "gateway_endpoint", "*", READ.name)
+
+    granted = store.grant_user_resource_permissions_if_ungranted(
+        "alice", "gateway_endpoint", ["e1"], USE.name
+    )
+
+    assert granted == []
+    stored = store.list_gateway_endpoint_permissions("alice")
+    assert [(p.endpoint_id, p.permission) for p in stored] == [("*", READ.name)]

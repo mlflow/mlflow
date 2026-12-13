@@ -343,11 +343,16 @@ class SqlAlchemyStore:
         # in a SAVEPOINT so the UniqueConstraint violation rolls back only that nested
         # scope and we can recover by re-querying the winner's row. Same pattern for
         # the user->role assignment.
+        #
+        # The role row is locked so per-user grant writes for the same (user, workspace)
+        # serialize; ``grant_user_resource_permissions_if_ungranted`` relies on this to check
+        # for a wildcard grant and insert without a concurrent grant landing in between.
         name = self._synthetic_user_role_name(user_id)
         role = (
             session
             .query(SqlRole)
             .filter(SqlRole.workspace == workspace, SqlRole.name == name)
+            .with_for_update()
             .first()
         )
         if role is None:
@@ -365,6 +370,7 @@ class SqlAlchemyStore:
                     session
                     .query(SqlRole)
                     .filter(SqlRole.workspace == workspace, SqlRole.name == name)
+                    .with_for_update()
                     .one()
                 )
         else:
@@ -577,6 +583,57 @@ class SqlAlchemyStore:
                 # Concurrent create lost the unique-constraint race. Surface as
                 # a clean RESOURCE_ALREADY_EXISTS instead of a 500.
                 raise MlflowException(duplicate_message, RESOURCE_ALREADY_EXISTS) from e
+
+    def grant_user_resource_permissions_if_ungranted(
+        self,
+        username: str,
+        resource_type: str,
+        resource_patterns: Iterable[str],
+        permission: str,
+    ) -> list[str]:
+        """Insert ``permission`` on each of ``resource_patterns`` that has no grant on
+        ``username``'s synthetic role in the active workspace, and on none of them when the role
+        has a wildcard (``*``) grant for ``resource_type``. Existing grants are never changed.
+
+        Runs on the primary. The synthetic role row is locked first, as every per-user grant
+        write does, so a concurrent grant (including a wildcard) cannot land between the check
+        and the insert. Returns the patterns that were granted.
+        """
+        self._reject_workspace_resource_type(resource_type)
+        _validate_permission_for_resource_type(permission, resource_type)
+        patterns = []
+        for pattern in resource_patterns:
+            _validate_resource_pattern(pattern, resource_type)
+            patterns.append(self._validate_resource_pattern(resource_type, pattern))
+        with self.ManagedSessionMaker(read_only=False) as session:
+            user = self._get_user(session, username=username)
+            workspace_name = self._get_active_workspace_name()
+            role = self._get_or_create_synthetic_user_role(session, user.id, workspace_name)
+            # A locking read sees the latest committed rows even under REPEATABLE READ.
+            existing = {
+                p
+                for (p,) in session
+                .query(SqlRolePermission.resource_pattern)
+                .filter(
+                    SqlRolePermission.role_id == role.id,
+                    SqlRolePermission.resource_type == resource_type,
+                )
+                .with_for_update()
+                .all()
+            }
+            if "*" in existing:
+                return []
+            granted = [p for p in dict.fromkeys(patterns) if p not in existing]
+            session.add_all(
+                SqlRolePermission(
+                    role_id=role.id,
+                    resource_type=resource_type,
+                    resource_pattern=p,
+                    permission=permission,
+                )
+                for p in granted
+            )
+            return granted
 
     def revoke_user_resource_permission(
         self,

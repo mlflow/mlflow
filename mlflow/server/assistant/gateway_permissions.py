@@ -13,8 +13,6 @@ import logging
 
 from mlflow.assistant.gateway_connection import managed_gateway_endpoint_names
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
-from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, ErrorCode
 from mlflow.server.assistant.identity import auth_plugin_active
 
 _logger = logging.getLogger(__name__)
@@ -70,21 +68,15 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
         already_granted = {
             p.endpoint_id for p in auth_store.list_gateway_endpoint_permissions(username)
         }
-        # A wildcard grant already covers every endpoint, and grants fold to the strongest
-        # matching one, so a per-endpoint USE would override a wildcard READ.
-        if "*" in already_granted:
+        # This listing may come from a lagging read replica, so it only short-circuits when there
+        # is nothing to grant. The grant itself re-checks on the primary, where a wildcard grant
+        # (which a per-endpoint USE would override, since grants fold to the strongest match)
+        # blocks it.
+        if "*" in already_granted or all(e.endpoint_id in already_granted for e in managed):
             return
-        for endpoint in managed:
-            if endpoint.endpoint_id in already_granted:
-                continue
-            try:
-                auth_store.grant_user_resource_permission(
-                    username, "gateway_endpoint", endpoint.endpoint_id, USE.name
-                )
-            except MlflowException as e:
-                # A grant stored after the listing above (e.g. by an administrator) is kept.
-                if e.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
-                    raise
+        auth_store.grant_user_resource_permissions_if_ungranted(
+            username, "gateway_endpoint", [e.endpoint_id for e in managed], USE.name
+        )
     except Exception:
         # Any unexpected failure (an endpoint listing error, a permission-store read/write error, a
         # workspace resolution error) must not break the turn: the gateway's own USE check stays
