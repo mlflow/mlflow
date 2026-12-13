@@ -887,6 +887,16 @@ def tracking_uri_mock(db_uri: str, request: pytest.FixtureRequest) -> Iterator[s
         yield None
 
 
+@pytest.fixture(autouse=not IS_TRACING_SDK_ONLY)
+def disable_git_run_context(monkeypatch):
+    """
+    Keep run tags independent of whether pytest's working directory is inside a git repository.
+    ``GitRunContext`` falls back to the working directory, so without this, tests that compare
+    run tags would pick up the commit of the repository they are run from.
+    """
+    monkeypatch.setattr("mlflow.tracking.context.git_context._resolve_git_info", lambda: {})
+
+
 @pytest.fixture(autouse=True)
 def disable_workspace_mode_by_default(monkeypatch):
     """
@@ -1250,11 +1260,22 @@ def mock_s3_bucket():
     import boto3
     import moto
 
-    with moto.mock_s3():
-        bucket_name = "mock-bucket"
-        s3_client = boto3.client("s3")
-        s3_client.create_bucket(Bucket=bucket_name)
-        yield bucket_name
+    from mlflow.store.artifact.s3_artifact_repo import _cached_get_s3_client
+
+    # `_cached_get_s3_client` is a process-global lru_cache whose key does not include the
+    # resolved AWS credentials. A client cached by an earlier test on the same worker (e.g.
+    # created outside moto with no credentials) would otherwise be reused here and raise
+    # `NoCredentialsError`. Clear it again on teardown so clients created under moto's fake
+    # credentials don't leak into later tests.
+    _cached_get_s3_client.cache_clear()
+    try:
+        with moto.mock_s3():
+            bucket_name = "mock-bucket"
+            s3_client = boto3.client("s3")
+            s3_client.create_bucket(Bucket=bucket_name)
+            yield bucket_name
+    finally:
+        _cached_get_s3_client.cache_clear()
 
 
 @pytest.fixture

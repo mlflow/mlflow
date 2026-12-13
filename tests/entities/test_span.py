@@ -25,8 +25,14 @@ from mlflow.entities.span import (
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.constant import TRACE_ID_V4_PREFIX
+from mlflow.tracing.otel.translation import strip_otlp_double_encoding
 from mlflow.tracing.provider import _get_tracer, trace_disabled
-from mlflow.tracing.utils import build_otel_context, encode_span_id, encode_trace_id
+from mlflow.tracing.utils import (
+    build_otel_context,
+    dump_span_attribute_value,
+    encode_span_id,
+    encode_trace_id,
+)
 from mlflow.tracing.utils.otlp import (
     _decode_otel_proto_anyvalue,
     _set_otel_proto_anyvalue,
@@ -435,6 +441,17 @@ def test_span_to_otel_proto_conversion(sample_otel_span_for_conversion):
     assert len(otel_proto.events) == 1
     assert otel_proto.events[0].name == "event1"
     assert otel_proto.events[0].time_unix_nano == 1500000000
+
+
+@pytest.mark.parametrize("output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]"])
+def test_span_otel_proto_roundtrip_keeps_string_outputs_and_span_type(output):
+    with mlflow.start_span("span", span_type=SpanType.CHAIN) as span:
+        span.set_outputs(output)
+
+    restored = Span.from_otel_proto(span.to_otel_proto())
+
+    assert restored.outputs == output
+    assert restored.span_type == SpanType.CHAIN
 
 
 def test_span_from_otel_proto_conversion():
@@ -1259,6 +1276,50 @@ def test_span_links_otel_proto_roundtrip():
     rt = mlflow_span.to_otel_proto()
     assert rt.links[0].trace_id == link_trace_bytes
     assert rt.links[0].span_id == link_span_bytes
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "hello",
+        "",
+        '"quoted"',
+        '{"a": 1}',
+        "[1, 2]",
+        '[{"role": "user", "content": "hi"}]',
+        json.dumps(json.dumps({"a": 1})),
+        "1",
+        "true",
+        "null",
+        "NaN",
+        "{not json",
+        "héllo",
+        1,
+        1.5,
+        True,
+        b"bytes",
+        [1, "a"],
+        {"k": "v"},
+    ],
+)
+def test_from_otel_proto_keep_json_string_attributes(value):
+    otel_proto = OTelProtoSpan()
+    otel_proto.trace_id = bytes.fromhex("0af7651916cd43dd8448eb211c80319c")
+    otel_proto.span_id = bytes.fromhex("b7ad6b7169203331")
+    otel_proto.name = "span"
+    attr = otel_proto.attributes.add()
+    attr.key = "attr"
+    _set_otel_proto_anyvalue(attr.value, value)
+
+    expected = strip_otlp_double_encoding(Span.from_otel_proto(otel_proto)._span.attributes)
+    with mock.patch(
+        "mlflow.entities.span.dump_span_attribute_value", wraps=dump_span_attribute_value
+    ) as dump:
+        span = Span.from_otel_proto(otel_proto, keep_json_string_attributes=True)
+
+    assert dict(span._span.attributes) == expected
+    # A value stored verbatim must not have been encoded on the way in
+    assert (mock.call(value) in dump.call_args_list) == (expected["attr"] != value)
 
 
 def test_span_preserves_links_for_v4_traces():

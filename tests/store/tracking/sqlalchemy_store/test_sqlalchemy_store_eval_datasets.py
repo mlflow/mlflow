@@ -290,6 +290,28 @@ def test_dataset_search_name_in(store, filter_string, expected_names):
     assert [dataset.name for dataset in results] == expected_names
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name in ('dataset-a', 'dataset-c')", ["dataset-a", "dataset-c"]),
+        ("name like 'dataset-%'", ["dataset-a", "dataset-b", "dataset-c"]),
+        ("name ilike 'DATASET-A%'", ["dataset-a"]),
+        ("tags.stage like 'valid%'", ["dataset-a", "dataset-b"]),
+        ("tags.stage ilike 'TRAIN%'", ["dataset-c"]),
+    ],
+)
+def test_dataset_search_lowercase_comparators(store, filter_string, expected_names):
+    for name, stage in [
+        ("dataset-a", "validation"),
+        ("dataset-b", "validation"),
+        ("dataset-c", "training"),
+    ]:
+        store.create_dataset(name=name, tags={"stage": stage})
+
+    results = store.search_datasets(filter_string=filter_string, order_by=["name ASC"])
+    assert [dataset.name for dataset in results] == expected_names
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_dataset_search_name_list_requires_in(store, comparator, names):
@@ -709,6 +731,34 @@ def test_dataset_delete_records(store):
 
     final_records, _ = store._load_dataset_records(dataset.dataset_id)
     assert len(final_records) == 0
+
+
+def test_dataset_delete_records_updates_digest(store):
+    exp_ids = _create_experiments(store, ["test_delete_records_digest_exp"])
+    dataset = store.create_dataset(
+        name="test_delete_records_digest_dataset", experiment_ids=exp_ids
+    )
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [{"inputs": {"q": "2+2?"}}, {"inputs": {"q": "3+3?"}}],
+    )
+    before = store.get_dataset(dataset.dataset_id)
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+        return_value=before.last_update_time + 1000,
+    ) as mock_time:
+        assert store.delete_dataset_records(dataset.dataset_id, [records[0].dataset_record_id]) == 1
+    mock_time.assert_called_once()
+
+    after = store.get_dataset(dataset.dataset_id)
+    assert after.digest != before.digest
+    assert after.last_update_time == before.last_update_time + 1000
+    assert json.loads(after.profile) == {"num_records": 1}
+
+    assert store.delete_dataset_records(dataset.dataset_id, [records[0].dataset_record_id]) == 0
+    assert store.get_dataset(dataset.dataset_id).digest == after.digest
 
 
 def test_dataset_delete_records_idempotent(store):

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from mlflow.assistant.config import PermissionsConfig
+from mlflow.assistant.config import PermissionsConfig, get_config_user
 from mlflow.assistant.custom_view import RENDER_CUSTOM_VIEW_TOOL_NAME
 from mlflow.assistant.providers._subprocess_stream import assistant_subprocess_env
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
@@ -41,6 +41,43 @@ def set_remote_caller(remote: bool) -> None:
 def is_remote_caller() -> bool:
     """Whether the current request is from a restricted caller (see ``set_remote_caller``)."""
     return _remote_caller.get()
+
+
+# The workspace of the message that started the current turn (``None`` when workspaces are off).
+# Set per turn by the Assistant route layer from the session, because the turn's stream request
+# (an ``EventSource``) cannot carry the workspace header. Forwarded to every subprocess the
+# Assistant starts so its MLflow calls run in the chat's workspace instead of the default one.
+_tool_workspace: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "mlflow_assistant_tool_workspace", default=None
+)
+
+
+def set_tool_workspace(workspace: str | None) -> None:
+    """Bind the workspace that the current turn's subprocesses run in."""
+    _tool_workspace.set(workspace)
+
+
+def get_tool_workspace() -> str | None:
+    """The workspace bound for the current turn, or ``None`` when none is bound."""
+    return _tool_workspace.get()
+
+
+def tool_workspace_env() -> dict[str, str]:
+    """``MLFLOW_WORKSPACE`` for an Assistant subprocess, or empty when no workspace is bound."""
+    if workspace := _tool_workspace.get():
+        return {"MLFLOW_WORKSPACE": workspace}
+    return {}
+
+
+def apply_tool_workspace(env: dict[str, str]) -> dict[str, str]:
+    """Set ``env``'s ``MLFLOW_WORKSPACE`` to the turn's workspace, in place.
+
+    An ``MLFLOW_WORKSPACE`` inherited from the server process is dropped when no workspace is
+    bound: a server without workspaces rejects any request that names one.
+    """
+    env.pop("MLFLOW_WORKSPACE", None)
+    env.update(tool_workspace_env())
+    return env
 
 
 def restrict_permissions_for_remote(perms: PermissionsConfig) -> PermissionsConfig:
@@ -193,10 +230,13 @@ def static_permission_error(
 
 
 def _command_permission_error(command_name: str, cwd: Path | None) -> str | None:
-    # python/python3 can run arbitrary code, including reading any file the process can access, so
-    # require the same configured project directory Read/Write/Edit do. Without this,
-    # GHSA-27c7-qx3r-x4f8's impact (arbitrary file read when cwd is None) is reachable via
-    # Bash("python3 -c \"print(open(path).read())\"") even though Read itself is denied.
+    # Applies to host execution. On the host, python/python3 can run arbitrary code, including
+    # reading any file the server process can access, so require the same configured project
+    # directory Read/Write/Edit do. Without this, GHSA-27c7-qx3r-x4f8's impact (arbitrary file read
+    # when cwd is None) is reachable via Bash("python3 -c \"print(open(path).read())\"") even
+    # though Read itself is denied. The sandbox relaxes it only for a signed-in restricted caller on
+    # a server with authentication: a container started without a project directory mounts nothing
+    # from the host. For any other caller, the sandbox applies it too.
     if command_name in {"python", "python3"} and cwd is None:
         return f"Permission denied: {command_name} requires a configured project directory"
     return None
@@ -210,7 +250,11 @@ def _sandbox_shell_permission_error(
     Splits the command into the commands chained by pipes and ``&&``/``||``/``;`` and checks each
     one, so a shell cannot run anything the restricted allowlist would refuse. Rejects shell syntax
     that would run commands these checks never see, and output redirects when file edits are not
-    allowed.
+    allowed. Unlike on the host, ``python`` and ``python3`` do not need a project directory when the
+    request has an authenticated user and comes from a restricted caller (see
+    ``set_remote_caller``): with no project directory, the container has no host mount, so they
+    cannot read host files. For any other caller, they still require a project directory, as on the
+    host.
     """
     allowed = sorted(_ALLOWED_BASH_COMMANDS | _SANDBOX_TEXT_COMMANDS)
     if _UNCHECKED_SHELL_SYNTAX.search(command):
@@ -266,7 +310,8 @@ def _sandbox_shell_permission_error(
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
         if error := _command_permission_error(name, cwd):
-            return error
+            if not (get_config_user() and is_remote_caller()):
+                return error
     return None
 
 
@@ -333,7 +378,6 @@ def _assistant_delegation_env() -> dict[str, str]:
     runs is attributed to the caller instead of hitting an auth-enabled server anonymously (401).
     Empty on a server without auth (no identity to attribute to), leaving those calls anonymous.
     """
-    from mlflow.assistant.config import get_config_user
     from mlflow.environment_variables import _MLFLOW_ASSISTANT_DELEGATION_TOKEN
     from mlflow.server.assistant.delegation import mint_delegation_credential
     from mlflow.tracking.request_auth.assistant_delegation_request_auth_provider import (
@@ -361,6 +405,7 @@ async def _execute_bash_on_host(
     env = assistant_subprocess_env()
     if tracking_uri:
         env["MLFLOW_TRACKING_URI"] = tracking_uri
+    apply_tool_workspace(env)
     # Attribute the tool's MLflow API calls to the session owner (no-op on a no-auth server).
     env.update(_assistant_delegation_env())
 
@@ -382,6 +427,11 @@ async def _execute_bash_on_host(
                 run_args = shlex.split(command)
             except ValueError:
                 return "Permission denied: malformed command", True
+            # Checked here as well as in static_permission_error, so the sandbox's relaxed rule for
+            # python/python3 can never let a restricted command run on the host without a project
+            # directory.
+            if run_args and (error := _command_permission_error(run_args[0], cwd)):
+                return error, True
 
         proc = await asyncio.to_thread(
             subprocess.run,
@@ -436,6 +486,7 @@ async def _execute_bash_in_sandbox(
     for var in ("MLFLOW_REGISTRY_URI",):
         if (value := os.environ.get(var)) and (safe := _uri_without_credentials(var, value)):
             env[var] = to_container_host_uri(safe)
+    env.update(tool_workspace_env())
     # The delegation credential is user-scoped and short-lived, so unlike host secrets it is safe
     # (and necessary) to forward into the sandbox so the tool's MLflow calls run as the caller.
     env.update(_assistant_delegation_env())

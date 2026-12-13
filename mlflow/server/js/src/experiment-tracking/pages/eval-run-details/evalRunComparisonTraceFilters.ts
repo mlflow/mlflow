@@ -156,8 +156,17 @@ const getFieldValue = (
       return trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
     case 'run_name':
       return runUuid;
-    case 'source':
-      return trace.trace_metadata?.[SOURCE_NAME_METADATA_KEY];
+    case 'source': {
+      const source = trace.trace_metadata?.[SOURCE_NAME_METADATA_KEY];
+      if (
+        source &&
+        !clause.value.includes('/') &&
+        (clause.operator === FilterOp.EQUALS || clause.operator === FilterOp.NOT_EQUALS)
+      ) {
+        return source.split('/').pop();
+      }
+      return source;
+    }
     case 'input':
       return getComparisonTraceInput(trace, inputs);
     case 'output':

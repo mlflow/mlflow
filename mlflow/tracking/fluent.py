@@ -51,7 +51,7 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     RESOURCE_DOES_NOT_EXIST,
 )
-from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
+from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT, SEARCH_MAX_RESULTS_THRESHOLD
 from mlflow.telemetry.events import AutologgingEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.provider import (
@@ -214,15 +214,16 @@ def set_experiment(
                 try:
                     experiment_id = client.create_experiment(experiment_name)
                 except MlflowException as e:
-                    if e.error_code == "RESOURCE_ALREADY_EXISTS":
-                        # NB: If two simultaneous processes attempt to set the same experiment
-                        # simultaneously, a race condition may be encountered here wherein
-                        # experiment creation fails
-                        return client.get_experiment_by_name(experiment_name)
-                    raise
-
-                experiment = client.get_experiment(experiment_id)
-                is_newly_created = True
+                    if e.error_code != "RESOURCE_ALREADY_EXISTS":
+                        raise
+                    # NB: If two simultaneous processes attempt to set the same experiment,
+                    # creation fails in all but one of them. Use the experiment created by the
+                    # other process and fall through so that it is still validated and set as
+                    # the active experiment below.
+                    experiment = client.get_experiment_by_name(experiment_name)
+                else:
+                    experiment = client.get_experiment(experiment_id)
+                    is_newly_created = True
         else:
             experiment = client.get_experiment(experiment_id)
             if experiment is None:
@@ -3077,11 +3078,16 @@ def search_logged_models(
     models = []
     page_token = None
     while True:
+        page_size = (
+            None
+            if max_results is None
+            else min(max_results - len(models), SEARCH_MAX_RESULTS_THRESHOLD)
+        )
         logged_models_page = client.search_logged_models(
             experiment_ids=experiment_ids,
             filter_string=filter_string,
             datasets=datasets,
-            max_results=max_results,
+            max_results=page_size,
             order_by=order_by,
             page_token=page_token,
         )

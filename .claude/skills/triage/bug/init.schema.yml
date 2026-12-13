@@ -58,6 +58,8 @@ properties:
 
       <the root cause in a sentence or two, with permalinks>
 
+      <if several fixes would work: the options as a numbered list, with the recommended one marked>
+
       <the fix: for a short change, the patch in a `diff` code block; for a longer or multi-file
       change, what changes in each file and why, with permalinks>
 
@@ -67,22 +69,20 @@ properties:
 
       ### Next steps
 
-      <Keep steps brief; omit repeated details. If you open a pull request, the reporter tests it and
-      maintainers review it. Otherwise, anyone else who wants to open a PR must wait for a maintainer
-      to add the `ready` issue label.>
+      <Keep steps brief and omit roles with no action. The MLflow team handles bug fixes.
+      Do not ask reporters to open a PR. Omit advice about the `ready` label.>
 
-      - Reporter: <e.g. "Test the PR." or "Wait for the `ready` label before opening a PR." or
-        "Share a minimal reproduction; for an external API integration such as OpenAI or
-        Anthropic, use a live call to the provider's real endpoint and include the integration
-        package version.">
-      - Maintainers: <e.g. "Review the PR." or "Review findings and add the `ready` label if appropriate." or "Choose a fix direction.">
+      - Reporter: <If you propose a PR, ask the reporter to test it once available. Otherwise,
+        ask for any missing reproduction details or suggest how to verify an existing fix.>
+      - Maintainers: <If you propose a PR, ask maintainers to review it. Otherwise, name the
+        specific investigation, decision, or fix needed.>
     type: string
     minLength: 1
     maxLength: 5000
   pull_request:
     description: |
       Draft pull request for `fix.patch`. Only for a Reproduced bug whose fix is verified
-      and leaves nothing for a maintainer to decide.
+      and implemented in full.
     type: object
     additionalProperties: false
     required:

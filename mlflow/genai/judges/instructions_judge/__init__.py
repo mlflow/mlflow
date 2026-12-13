@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 from dataclasses import asdict
@@ -12,6 +13,7 @@ from mlflow.entities.assessment import Feedback
 from mlflow.entities.model_registry.prompt_version import PromptVersion
 from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.constants import GatewayCaller
 from mlflow.genai.judges.base import Judge, JudgeField
 from mlflow.genai.judges.constants import (
     _RATIONALE_FIELD_DESCRIPTION,
@@ -46,6 +48,7 @@ from mlflow.genai.scorers.base import (
     ScorerKind,
     SerializedScorer,
 )
+from mlflow.genai.utils.gateway_utils import gateway_caller
 from mlflow.genai.utils.trace_utils import (
     resolve_conversation_from_session,
     resolve_expectations_from_session,
@@ -67,6 +70,17 @@ EXPECTATIONS_FIELD = JudgeField(
     name="expectations", description="Expected outcomes or ground truth"
 )
 TRACE_FIELD = JudgeField(name="trace", description="Trace to evaluate")
+
+
+def _attribute_gateway_calls(call):
+    """Run a judge call inside the gateway attribution of the feature that owns the judge."""
+
+    @functools.wraps(call)
+    def wrapper(self, *args, **kwargs):
+        with gateway_caller(self._gateway_caller or GatewayCaller.JUDGE):
+            return call(self, *args, **kwargs)
+
+    return wrapper
 
 
 class InstructionsJudge(Judge):
@@ -103,6 +117,9 @@ class InstructionsJudge(Judge):
     _include_timing_in_conversation: bool = PrivateAttr(default=False)
     _model_api: ModelAPI = PrivateAttr(default=ModelAPI.DEFAULT)
     _model_api_mode: ModelAPI = PrivateAttr(default=ModelAPI.CHAT_COMPLETIONS)
+    # Set by built-in features that run their own judge (e.g. issue detection's triage judge), so
+    # its gateway usage is attributed to the feature instead of to judges.
+    _gateway_caller: GatewayCaller | None = PrivateAttr(default=None)
 
     def __init__(
         self,
@@ -509,6 +526,7 @@ class InstructionsJudge(Judge):
         except Exception:
             return str(value)
 
+    @_attribute_gateway_calls
     def __call__(
         self,
         *,
@@ -711,8 +729,14 @@ class InstructionsJudge(Judge):
                     ) from None
             else:
                 from mlflow.genai.judges.decisions import _invoke_openai_decisions_judge
+                from mlflow.genai.judges.gemini_decisions import _invoke_gemini_decisions_judge
 
-                feedback = _invoke_openai_decisions_judge(
+                invoke_decisions = (
+                    _invoke_gemini_decisions_judge
+                    if self._model.startswith("gemini:/")
+                    else _invoke_openai_decisions_judge
+                )
+                feedback = invoke_decisions(
                     self._model,
                     instructions=self._instructions,
                     input_text=self._build_user_message(
@@ -798,6 +822,10 @@ class InstructionsJudge(Judge):
             from mlflow.genai.judges.decisions import _decision_question
 
             _decision_question(self._instructions, self._feedback_value_type)
+        if self._model.startswith("gemini:/"):
+            from mlflow.genai.judges.gemini_decisions import _gemini_decision_question
+
+            _gemini_decision_question(self._instructions, self._feedback_value_type)
         if self._generate_rationale_first and not (
             _is_typesafe_model(self._model) or _is_gateway_model(self._model)
         ):

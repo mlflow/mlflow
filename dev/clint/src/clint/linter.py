@@ -400,6 +400,7 @@ class Linter(ast.NodeVisitor):
         self.is_mlflow_init_py = path == Path("mlflow", "__init__.py")
         self.is_test_file = path.name.startswith("test_")
         self.imported_modules: set[str] = set()
+        self.top_level_imports: rules.redundant_lazy_import.TopLevelImports = {}
         self.lazy_modules: dict[str, Range] = {}
         self.offset = offset or Position(0, 0)
         self.resolver = Resolver()
@@ -519,6 +520,7 @@ class Linter(ast.NodeVisitor):
             self.prev_stmt = node
 
     def visit_Module(self, node: ast.Module) -> None:
+        self.top_level_imports = rules.RedundantLazyImport.collect_top_level_imports(node)
         if docstring_node := rules.RedundantTestDocstring.check_module(node, self.path.name):
             self._check(Range.from_node(docstring_node), rules.RedundantTestDocstring())
         self.generic_visit(node)
@@ -699,6 +701,10 @@ class Linter(ast.NodeVisitor):
             root_module = alias.name.split(".", 1)[0]
             if self._is_in_function() and rules.LazyImport.check(alias.name):
                 self._check(Range.from_node(node), rules.LazyImport())
+            elif self._is_in_function() and rules.RedundantLazyImport.check_import(
+                node, alias, self.top_level_imports, self.stack
+            ):
+                self._check(Range.from_node(node), rules.RedundantLazyImport())
 
             if (
                 alias.name.split(".", 1)[0] == "typing_extensions"
@@ -723,6 +729,10 @@ class Linter(ast.NodeVisitor):
         root_module = node.module and node.module.split(".", 1)[0]
         if self._is_in_function() and rules.LazyImport.check(node.module):
             self._check(Range.from_node(node), rules.LazyImport())
+        elif self._is_in_function() and rules.RedundantLazyImport.check_import_from(
+            node, self.top_level_imports, self.stack
+        ):
+            self._check(Range.from_node(node), rules.RedundantLazyImport())
 
         if self.in_TYPE_CHECKING and self.is_mlflow_init_py:
             for alias in node.names:

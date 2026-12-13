@@ -879,6 +879,16 @@ def test_set_terminated_status(mlflow_client):
     assert mlflow_client.get_run(run_id).info.end_time <= get_current_time_millis()
 
 
+def test_create_run_and_set_terminated_preserve_zero_timestamps(mlflow_client):
+    experiment_id = mlflow_client.create_experiment("Terminator 3")
+    run_id = mlflow_client.create_run(experiment_id, start_time=0).info.run_id
+    mlflow_client.set_terminated(run_id, end_time=0)
+    info = mlflow_client.get_run(run_id).info
+    assert info.status == "FINISHED"
+    assert info.start_time == 0
+    assert info.end_time == 0
+
+
 def test_artifacts(mlflow_client, tmp_path):
     experiment_id = mlflow_client.create_experiment("Art In Fact")
     experiment_info = mlflow_client.get_experiment(experiment_id)
@@ -3950,6 +3960,26 @@ def test_evaluation_dataset_upsert_records(mlflow_client, store_type):
         json={"records": json.dumps(initial_records)},
     )
     assert response.status_code != 200
+
+
+def test_evaluation_dataset_merge_records_in_chunks(mlflow_client, store_type):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("merge_records_chunks_test")
+    dataset = create_dataset(name="chunked_merge_dataset", experiment_id=experiment_id)
+
+    records = [
+        {"inputs": {"question": f"q{i}"}, "expectations": {"answer": f"a{i}"}} for i in range(2500)
+    ]
+    dataset.merge_records(records)
+
+    fetched = mlflow_client.get_dataset(dataset.dataset_id)
+    assert len(fetched.to_df()) == 2500
+    assert dataset.digest == fetched.digest
+    assert dataset.schema == fetched.schema
+    assert dataset.profile == fetched.profile
+    assert json.loads(fetched.profile)["num_records"] == 2500
 
 
 def test_add_dataset_to_experiments_rest_tracking(mlflow_client, store_type):

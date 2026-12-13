@@ -38,8 +38,8 @@ from mlflow.entities.gateway_guardrail import (
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
-    INVALID_STATE,
     RESOURCE_ALREADY_EXISTS,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -110,6 +110,16 @@ def _validate_one_of(
     if (param1_value is None) == (param2_value is None):
         raise MlflowException(
             f"Exactly one of {param1_name} or {param2_name} must be provided",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
+def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool) -> None:
+    # Rejected rather than dropped: silently storing False would leave a caller who asked
+    # for exclusion logging full content once usage tracking is enabled.
+    if exclude_content and not usage_tracking:
+        raise MlflowException(
+            "exclude_content can only be enabled when usage_tracking is enabled",
             error_code=INVALID_PARAMETER_VALUE,
         )
 
@@ -591,7 +601,7 @@ class SqlAlchemyGatewayStoreMixin:
 
         Raises:
             MlflowException: If the model definition is not found (RESOURCE_DOES_NOT_EXIST),
-                or if it is currently in use by endpoints (INVALID_STATE).
+                or if it is currently in use by endpoints (RESOURCE_CONFLICT).
         """
         with self.ManagedSessionMaker(read_only=False) as session:
             sql_model_def = self._get_entity_or_raise(
@@ -609,7 +619,7 @@ class SqlAlchemyGatewayStoreMixin:
                 raise MlflowException(
                     "Cannot delete model definition that is currently in use by endpoints. "
                     "Detach it from all endpoints first.",
-                    error_code=INVALID_STATE,
+                    error_code=RESOURCE_CONFLICT,
                 ) from e
 
     @record_usage_event(GatewayCreateEndpointEvent)
@@ -622,6 +632,7 @@ class SqlAlchemyGatewayStoreMixin:
         fallback_config: FallbackConfig | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool = True,
+        exclude_content: bool = False,
     ) -> GatewayEndpoint:
         """
         Create a new endpoint with references to existing model definitions.
@@ -639,19 +650,25 @@ class SqlAlchemyGatewayStoreMixin:
                           with name 'gateway/{endpoint_name}'.
             usage_tracking: Whether to enable usage tracking for this endpoint.
                            When True, traces will be logged for endpoint invocations.
+            exclude_content: Whether to exclude request/response content from traces.
+                            When True, prompts, messages, and model responses are dropped
+                            from traces while usage metadata (token counts, latency,
+                            status) is kept. Requires usage_tracking to be True.
 
         Returns:
             Endpoint entity with model_mappings populated.
 
         Raises:
-            MlflowException: If model_configs list is empty (INVALID_PARAMETER_VALUE),
-                or if any referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
+            MlflowException: If model_configs list is empty, or exclude_content is True
+                while usage_tracking is False (INVALID_PARAMETER_VALUE), or if any
+                referenced model definition does not exist (RESOURCE_DOES_NOT_EXIST).
         """
         if not model_configs:
             raise MlflowException(
                 "Endpoint must have at least one model configuration",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        _validate_exclude_content(exclude_content, usage_tracking)
 
         with self.ManagedSessionMaker(read_only=False) as session:
             # Validate all model definitions exist
@@ -714,6 +731,7 @@ class SqlAlchemyGatewayStoreMixin:
                     if experiment_id is not None
                     else None,
                     usage_tracking=usage_tracking,
+                    exclude_content=bool(exclude_content),
                 )
             )
             session.add(sql_endpoint)
@@ -782,6 +800,7 @@ class SqlAlchemyGatewayStoreMixin:
         model_configs: list[GatewayEndpointModelConfig] | None = None,
         experiment_id: str | None = None,
         usage_tracking: bool | None = None,
+        exclude_content: bool | None = None,
     ) -> GatewayEndpoint:
         """
         Update an endpoint's configuration.
@@ -795,6 +814,10 @@ class SqlAlchemyGatewayStoreMixin:
             model_configs: Optional new list of model configurations (replaces all linkages).
             experiment_id: Optional new experiment ID for tracing.
             usage_tracking: Optional flag to enable/disable usage tracking.
+            exclude_content: Optional flag to exclude request/response content from
+                            traces while keeping usage metadata. Can only be True when
+                            the endpoint ends up with usage tracking enabled; disabling
+                            usage tracking clears it.
 
         Returns:
             Updated Endpoint entity.
@@ -810,6 +833,14 @@ class SqlAlchemyGatewayStoreMixin:
             # Handle usage_tracking update
             if usage_tracking is not None:
                 sql_endpoint.usage_tracking = usage_tracking
+
+            _validate_exclude_content(exclude_content, sql_endpoint.usage_tracking)
+            if exclude_content is not None:
+                sql_endpoint.exclude_content = exclude_content
+            elif not sql_endpoint.usage_tracking:
+                # A stale flag would otherwise switch redaction back on, unasked, the next
+                # time usage tracking is enabled.
+                sql_endpoint.exclude_content = False
 
             # Auto-create experiment if usage_tracking is enabled and no experiment_id provided
             if usage_tracking and experiment_id is None and sql_endpoint.experiment_id is None:

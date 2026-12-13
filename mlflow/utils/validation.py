@@ -6,13 +6,17 @@ import ipaddress
 import json
 import logging
 import numbers
+import os
 import posixpath
 import re
 import socket
+import stat
 import threading
 import urllib.parse
 from fnmatch import fnmatch
 from typing import Any, Iterator
+
+import requests
 
 from mlflow.entities import Dataset, DatasetInput, InputTag, Param, RunTag
 from mlflow.entities.model_registry.prompt_version import PROMPT_TEXT_TAG_KEY
@@ -23,6 +27,7 @@ from mlflow.environment_variables import (
     MLFLOW_ARTIFACT_LOCATION_MAX_LENGTH,
     MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS,
     MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES,
+    MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE,
     MLFLOW_ICON_URL_ALLOW_PRIVATE_IPS,
     MLFLOW_ICON_URL_ALLOWED_DOMAINS,
     MLFLOW_ICON_URL_ALLOWED_SCHEMES,
@@ -68,6 +73,7 @@ MAX_PARAMS_TAGS_PER_BATCH = 100
 MAX_METRICS_PER_BATCH = 1000
 MAX_DATASETS_PER_BATCH = 1000
 MAX_ENTITIES_PER_BATCH = 1000
+MAX_DATASET_RECORDS_PER_UPSERT = 10_000
 MAX_BATCH_LOG_REQUEST_SIZE = int(1e6)
 MAX_PARAM_VAL_LENGTH = 6000
 MAX_TAG_VAL_LENGTH = 8000
@@ -1184,8 +1190,10 @@ def _validate_gateway_api_base(url: str) -> None:
 # ``api_base``: ``base_url`` is litellm's alias for ``api_base``, ``model_list`` and
 # ``fallbacks`` carry per-deployment ``api_base`` values, ``custom_llm_provider`` swaps
 # the provider and with it the default endpoint, and the ``aws_*_endpoint`` options override
-# the AWS endpoints litellm would otherwise derive from the region. OAuth destinations such as
-# ``gigachat_auth_url`` receive provider credentials and must follow the same policy.
+# the AWS endpoints litellm would otherwise derive from the region. ``sagemaker_base_url``
+# replaces the whole SageMaker runtime URL, which litellm then SigV4-signs with the stored AWS
+# credentials. OAuth destinations such as ``gigachat_auth_url`` receive provider credentials and
+# must follow the same policy.
 GATEWAY_DESTINATION_KEYS = frozenset({
     "api_base",
     "base_url",
@@ -1194,6 +1202,7 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "custom_llm_provider",
     "aws_bedrock_runtime_endpoint",
     "aws_sts_endpoint",
+    "sagemaker_base_url",
     "gigachat_auth_url",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
@@ -1232,6 +1241,138 @@ def _validate_gateway_region_keys(
             raise MlflowException.invalid_parameter_value(str(e)) from None
 
 
+# Keys holding a Google Cloud service account key: the native Vertex AI provider reads
+# ``vertex_credentials`` and LiteLLM also accepts ``vertex_ai_credentials``.
+GATEWAY_VERTEX_CREDENTIAL_KEYS = frozenset({"vertex_credentials", "vertex_ai_credentials"})
+
+
+def _is_google_auth_url(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(value)
+        hostname = parsed.hostname
+        # Reading the port raises ValueError when it is malformed.
+        parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and parsed.username is None
+        and hostname is not None
+        and re.fullmatch(r"[a-z0-9.-]+", hostname) is not None
+        and (hostname == "accounts.google.com" or hostname.endswith(".googleapis.com"))
+    )
+
+
+# The token endpoints a service account key can name: the current one, its mTLS host, its
+# Private Service Connect hosts (``oauth2-<endpoint>.p.googleapis.com``) and the one older keys
+# carry. The whole URL is matched, not just the host, because google-auth follows redirects and
+# other paths on these hosts can redirect elsewhere, such as the OAuth authorization endpoint
+# on accounts.google.com.
+_GOOGLE_TOKEN_URL_REGEX = re.compile(
+    r"https://(oauth2(\.mtls|-[a-z0-9-]+\.p)?\.googleapis\.com/token"
+    r"|accounts\.google\.com/o/oauth2/token)"
+)
+
+
+def _is_google_token_url(value: Any) -> bool:
+    return isinstance(value, str) and _GOOGLE_TOKEN_URL_REGEX.fullmatch(value) is not None
+
+
+def _validate_vertex_service_account_info(info: Any, field_name: str) -> None:
+    """Raise unless ``info`` is a service account key whose URLs all point to Google.
+
+    google-auth sends the signed token request to ``token_uri`` through ``requests``, outside
+    the gateway's SSRF-guarded transport and with redirects followed, so a stored key must not
+    choose where it goes: ``token_uri`` must be one of Google's token endpoints, which don't
+    redirect. It is required, since google-auth can't load a key without it. Every other
+    ``*_uri``/``*_url`` field must be on a Google host, and other credential types are refused
+    because they carry further URLs and local file sources.
+    """
+    if not isinstance(info, dict) or info.get("type") != "service_account":
+        raise MlflowException.invalid_parameter_value(
+            f'{field_name} must be a service account key: a JSON object with "type": '
+            '"service_account"'
+        )
+    if not _is_google_token_url(info.get("token_uri")):
+        raise MlflowException.invalid_parameter_value(
+            f"{field_name} field 'token_uri' must be a Google OAuth token endpoint, such as "
+            "https://oauth2.googleapis.com/token"
+        )
+    for key in sorted(k for k in info if k.endswith(("_uri", "_url"))):
+        if not _is_google_auth_url(info[key]):
+            raise MlflowException.invalid_parameter_value(
+                f"{field_name} field {key!r} must be an https URL on accounts.google.com or "
+                "*.googleapis.com"
+            )
+
+
+# Service account keys are a few KiB.
+_MAX_VERTEX_CREDENTIALS_FILE_BYTES = 64 * 1024
+
+
+def _read_vertex_credentials_file(path: str) -> str:
+    # O_NONBLOCK keeps opening a FIFO from waiting for a writer. Only regular files are read,
+    # and only up to a bound, so a FIFO or a device such as /dev/zero can't stall the server
+    # or exhaust its memory.
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(_MAX_VERTEX_CREDENTIALS_FILE_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > _MAX_VERTEX_CREDENTIALS_FILE_BYTES:
+        raise ValueError("File too large")
+    return data.decode("utf-8")
+
+
+def _load_gateway_vertex_credentials(
+    value: Any, field_name: str, *, allow_file: bool = True
+) -> dict[str, Any]:
+    """Parse and validate a Vertex AI service account key.
+
+    The key is given inline. A file path is read only when
+    ``MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE`` is ``true``, as for API keys, since the server
+    would otherwise load files from its own filesystem on a caller's behalf. Pass
+    ``allow_file=False`` when the caller can't replace the value with the returned document: a
+    path left in place is read again later, without these checks. Values are never echoed,
+    since they hold private keys.
+    """
+    info = value
+    if isinstance(value, str):
+        try:
+            info = json.loads(value)
+        # A plain ValueError covers integers over the digit limit, which aren't a
+        # JSONDecodeError, and deeply nested input raises RecursionError.
+        except (ValueError, RecursionError):
+            if not (allow_file and MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.get()):
+                raise MlflowException.invalid_parameter_value(
+                    f"{field_name} must contain the service account key JSON itself, not a "
+                    "file path"
+                ) from None
+            try:
+                info = json.loads(_read_vertex_credentials_file(value))
+            except (OSError, ValueError, RecursionError):
+                raise MlflowException.invalid_parameter_value(
+                    f"{field_name} must be a service account key JSON or a path to a JSON file"
+                ) from None
+    _validate_vertex_service_account_info(info, field_name)
+    return info
+
+
+def _validate_gateway_vertex_credentials(
+    config: dict[str, Any] | None, source: str, *, allow_file: bool = True
+) -> None:
+    for key in sorted(GATEWAY_VERTEX_CREDENTIAL_KEYS & set(config or {})):
+        if config[key]:
+            _load_gateway_vertex_credentials(
+                config[key], f"{source} {key!r}", allow_file=allow_file
+            )
+
+
 def _validate_gateway_secret_auth_config(
     auth_config: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
@@ -1248,6 +1389,14 @@ def _validate_gateway_secret_auth_config(
             f"auth_config must not contain {', '.join(map(repr, reserved))}: these LiteLLM "
             "options choose where the gateway sends requests. Set the upstream with "
             "'api_base', which is validated."
+        )
+    # auth_config is stored unencrypted and returned by the secret APIs, and a service account
+    # key holds a private key.
+    if credential_keys := sorted(GATEWAY_VERTEX_CREDENTIAL_KEYS & set(normalized)):
+        raise MlflowException.invalid_parameter_value(
+            f"auth_config must not contain {', '.join(map(repr, credential_keys))}: "
+            "auth_config is stored unencrypted and returned by the API. Put the service account "
+            "key in secret_value."
         )
     _validate_gateway_region_keys(normalized, "auth_config")
     if auth_url := normalized.get("auth_url"):
@@ -1276,6 +1425,7 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     # The LiteLLM provider merges secret_value into its kwargs too. Values aren't echoed, since
     # they sit next to secrets.
     _validate_gateway_region_keys(secret_value, "secret_value", show_value=False)
+    _validate_gateway_vertex_credentials(secret_value, "secret_value")
 
 
 def _find_destination_keys(value: Any) -> set[str]:
@@ -1296,6 +1446,28 @@ def _find_destination_keys(value: Any) -> set[str]:
     return set()
 
 
+def _iter_key_values(value: Any, keys: frozenset[str]) -> Iterator[tuple[str, Any]]:
+    """Yield ``(key, value)`` for every one of ``keys`` nested anywhere in ``value``.
+
+    Like ``_find_destination_keys``, this also reads the two-item pairs ``dict()`` accepts.
+    """
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            if key in keys:
+                yield key, nested
+            yield from _iter_key_values(nested, keys)
+    elif isinstance(value, list):
+        for nested in value:
+            if (
+                isinstance(nested, list)
+                and len(nested) == 2
+                and isinstance(nested[0], str)
+                and nested[0] in keys
+            ):
+                yield nested[0], nested[1]
+            yield from _iter_key_values(nested, keys)
+
+
 def _iter_third_party_scorer_data(value: Any) -> Iterator[dict[str, Any]]:
     """Yield every ``third_party_scorer_data`` mapping nested anywhere in a serialized scorer.
 
@@ -1314,7 +1486,9 @@ def _iter_third_party_scorer_data(value: Any) -> Iterator[dict[str, Any]]:
             yield from _iter_third_party_scorer_data(nested)
 
 
-def _validate_third_party_scorer_data(serialized_scorer: dict[str, Any]) -> None:
+def _validate_third_party_scorer_data(
+    serialized_scorer: dict[str, Any], *, show_value: bool = True
+) -> None:
     """Reject third-party scorer ``kwargs`` that would steer the judge's outbound requests.
 
     ``third_party_scorer_data`` is rebuilt by reflective instantiation and its ``kwargs`` reach
@@ -1322,7 +1496,10 @@ def _validate_third_party_scorer_data(serialized_scorer: dict[str, Any]) -> None
     every ``litellm.completion()`` call, so ``api_base`` and its aliases let a caller pick the
     host the server connects to. The server is the trust boundary for these payloads, so the
     gateway destination keys are rejected here at any nesting depth (``completion_kwargs``,
-    ``model_kwargs``, ...) and inside any wrapping scorer.
+    ``model_kwargs``, ...) and inside any wrapping scorer. Providers build request hosts from
+    the region keys, so those must be bare region names at any nesting depth too, and Vertex AI
+    service account keys must pass ``_load_gateway_vertex_credentials``.
+    ``show_value=False`` leaves a rejected region value out of the error message.
     """
     for data in _iter_third_party_scorer_data(serialized_scorer):
         kwargs = data.get("kwargs")
@@ -1339,6 +1516,88 @@ def _validate_third_party_scorer_data(serialized_scorer: dict[str, Any]) -> None
                 "the judge endpoint on the server instead, for example through a gateway "
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
             )
+        for key, value in _iter_key_values(kwargs, GATEWAY_REGION_KEYS):
+            try:
+                _validate_region_name(
+                    value, f"third_party_scorer_data.kwargs {key!r}", show_value=show_value
+                )
+            except ValueError as e:
+                raise MlflowException.invalid_parameter_value(str(e)) from None
+        # The kwargs reach the scorer's LLM client as stored, so a path is never accepted here.
+        for key, value in _iter_key_values(kwargs, GATEWAY_VERTEX_CREDENTIAL_KEYS):
+            if value:
+                _load_gateway_vertex_credentials(
+                    value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
+                )
+
+
+# Serialized judges whose data carries ``inference_params``: ``InstructionsJudge`` (``make_judge``)
+# and the built-in scorers.
+_JUDGE_PYDANTIC_DATA_FIELDS = ("instructions_judge_pydantic_data", "builtin_scorer_pydantic_data")
+
+
+def _iter_judge_pydantic_data(value: Any) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Yield ``(field, data)`` for every judge's data nested anywhere in a serialized scorer.
+
+    Like ``_iter_third_party_scorer_data``, this reaches judges wrapped by ensembles and MemAlign.
+    """
+    if isinstance(value, dict):
+        for field in _JUDGE_PYDANTIC_DATA_FIELDS:
+            data = value.get(field)
+            if isinstance(data, dict):
+                yield field, data
+        for nested in value.values():
+            yield from _iter_judge_pydantic_data(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _iter_judge_pydantic_data(nested)
+
+
+def _validate_judge_inference_params(
+    serialized_scorer: dict[str, Any], *, show_value: bool = True
+) -> None:
+    """Reject judge ``inference_params`` that set where the judge's requests are sent.
+
+    The LiteLLM judge adapter merges ``inference_params`` into the ``litellm.completion()``
+    kwargs last, so they would take precedence over the endpoint the server configured. The
+    judge endpoint is configured on the server, so the gateway destination keys rejected for
+    third-party scorer kwargs are rejected here too, at any nesting depth and inside any
+    wrapping scorer. Providers build request hosts from the region keys, so those must be bare
+    region names, and Vertex AI service account keys must pass
+    ``_load_gateway_vertex_credentials``. ``show_value=False`` leaves a rejected region value
+    out of the error message.
+    """
+    for field, data in _iter_judge_pydantic_data(serialized_scorer):
+        params = data.get("inference_params")
+        # The adapter applies these with `dict.update`, which also accepts a list of key/value
+        # pairs, so only a mapping (or null) is a valid shape.
+        if params is not None and not isinstance(params, dict):
+            raise MlflowException.invalid_parameter_value(
+                f"{field}.inference_params must be a JSON object, got {type(params).__name__}."
+            )
+        if found := sorted(_find_destination_keys(params)):
+            raise MlflowException.invalid_parameter_value(
+                f"{field}.inference_params must not contain {', '.join(map(repr, found))}: "
+                "these options choose where the judge's LLM client sends requests. Configure "
+                "the judge endpoint on the server instead, for example through a gateway "
+                "endpoint ('gateway:/<name>') or the provider's environment variables."
+            )
+        _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
+        # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
+        _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+
+
+def _validate_scorer_destination_options(
+    serialized_scorer: Any, *, show_value: bool = True
+) -> None:
+    """Reject a serialized scorer whose options set where its LLM client sends requests.
+
+    Runs the third-party scorer ``kwargs`` and judge ``inference_params`` checks. Pass
+    ``show_value=False`` when checking a stored scorer whose error is logged, so that rejected
+    stored values stay out of the server logs.
+    """
+    _validate_third_party_scorer_data(serialized_scorer, show_value=show_value)
+    _validate_judge_inference_params(serialized_scorer, show_value=show_value)
 
 
 def _validate_icon_url(url: str) -> None:
@@ -1502,14 +1761,35 @@ def _validate_webhook_url(url: str) -> None:
             f"Allowed schemes are: {', '.join(schemes)}."
         )
 
-    hostname = parsed_url.hostname
-    if not hostname:
+    # urllib3 (used by requests for delivery) ends the authority at a backslash while
+    # urllib.parse does not, so the two would disagree on which host the URL targets.
+    if "\\" in parsed_url.netloc:
+        raise MlflowException.invalid_parameter_value(
+            f"Webhook URL must not contain a backslash in its network location: {url!r}"
+        )
+
+    if not parsed_url.hostname:
         raise MlflowException.invalid_parameter_value(
             f"Webhook URL must include a hostname: {url!r}"
         )
 
+    delivery_hostname = _get_webhook_delivery_hostname(url)
     if not _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.get():
-        _validate_hostname_resolves_to_public_ips(hostname, "Webhook URL")
+        _validate_hostname_resolves_to_public_ips(delivery_hostname, "Webhook URL")
+
+
+def _get_webhook_delivery_hostname(url: str) -> str | None:
+    # Webhooks are delivered with requests, which normalizes the host before connecting
+    # (e.g. IDNA 2008 encoding and percent-encoding), so the name it resolves can differ
+    # from `urllib.parse.urlparse(url).hostname`. Validate the name requests will use.
+    prepared = requests.PreparedRequest()
+    # Malformed URLs can surface as a plain ValueError from urllib3 rather than a
+    # RequestException; report both as invalid input instead of a server error.
+    try:
+        prepared.prepare_url(url, None)
+        return urllib.parse.urlparse(prepared.url).hostname
+    except (requests.exceptions.RequestException, ValueError) as e:
+        raise MlflowException.invalid_parameter_value(f"Invalid webhook URL {url!r}: {e!r}") from e
 
 
 def _validate_webhook_events(events: list[WebhookEvent]) -> None:

@@ -149,10 +149,13 @@ def convert_lc_message_to_chat_message(lc_message: BaseMessage) -> ChatMessage:
     if isinstance(lc_message, AIMessage):
         if tool_calls := _get_tool_calls_from_ai_message(lc_message):
             content = lc_message.content
-            # For Anthropic model tool calls are returned twice so we need to filter them out
+            # Anthropic (`tool_use`) and the OpenAI Responses API (`function_call`) return tool
+            # calls in both `content` and `tool_calls`, so we need to filter them out
             if isinstance(content, list):
                 content = [
-                    c for c in content if not (isinstance(c, dict) and c.get("type") == "tool_use")
+                    c
+                    for c in content
+                    if not (isinstance(c, dict) and c.get("type") in ("tool_use", "function_call"))
                 ]
             content = _normalize_content(content)
             return ChatMessage(

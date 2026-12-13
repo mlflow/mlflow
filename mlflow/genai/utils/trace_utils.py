@@ -257,7 +257,7 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
             arguments=tool_span.inputs or None,
-            outputs=tool_span.outputs or None,
+            outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )
         tools_called.append(tool_info)
@@ -962,8 +962,6 @@ def clean_up_extra_traces(
                 f"Found {len(extra_trace_ids)} extra traces generated during evaluation run. "
                 "Deleting them."
             )
-            # Import MlflowClient locally to avoid issues with tracing-only SDK
-            from mlflow.tracking.client import MlflowClient
 
             MlflowClient().delete_traces(experiment_id=experiment_id, trace_ids=extra_trace_ids)
             for trace_id in extra_trace_ids:
@@ -1049,11 +1047,12 @@ def construct_eval_result_df(
         trace_id_column = df.pop("trace_id")
         return pd.concat([trace_id_column, assessments, df], axis=1)
     except Exception as e:
-        _logger.debug(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
+        _logger.warning(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
 
 
 def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> dict[str, Any]:
     result = {}
+    feedback_names = set()
     for a in assessments:
         if (
             # Exclude feedbacks from other evaluation runs
@@ -1063,6 +1062,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             continue
         name = a["assessment_name"]
         if feedback := a.get("feedback"):
+            feedback_names.add(name)
             result[f"{name}/value"] = feedback.get("value")
             # Carry the rationale and any scorer error so downstream consumers (e.g.
             # EvaluationResult.passed/reason) can surface them. Emitted only when
@@ -1072,7 +1072,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
         elif expectation := a.get("expectation"):
-            result[f"{name}/value"] = expectation.get("value")
+            # Feedback takes precedence over a same-name expectation. Otherwise keep
+            # last-wins, matching the expectations passed to scorers.
+            if name not in feedback_names:
+                result[f"{name}/value"] = expectation.get("value")
 
     return result
 

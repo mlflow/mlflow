@@ -173,7 +173,9 @@ def _handle_sparse_matrix(x: Union["csr_matrix", "csc_matrix"]):
 
 
 def _handle_dataframe_nans(df: pd.DataFrame):
-    return df.where(df.notnull(), None)
+    # Cast to object first: float and datetime columns cannot hold `None`, so `where` would
+    # put `NaN`/`NaT` back, which serialize to invalid JSON (`NaN`) or the string "NaT".
+    return df.astype(object).where(df.notnull(), None)
 
 
 def _coerce_to_pandas_df(input_ex):
@@ -215,7 +217,6 @@ def _convert_dataframe_to_split_dict(df):
 
 
 def _contains_nd_array(data):
-    import numpy as np
 
     if isinstance(data, np.ndarray):
         return True
@@ -736,7 +737,7 @@ def _enforce_tensor_spec(
     return values
 
 
-def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
+def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType, *, required: bool = True):
     """
     Enforce the input column type matches the declared in model input schema.
 
@@ -754,7 +755,8 @@ def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
     treated as float64.
     7. decimal -> double
 
-    Any other type mismatch will raise error.
+    Optional integer columns may retain pandas' float64 representation when missing
+    values are present and all other values are safely representable integers.
     """
 
     if values.dtype == object and t not in (DataType.binary, DataType.string):
@@ -799,9 +801,14 @@ def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
                 f"datetime objects. Error: {e}"
             )
 
-    if t == DataType.datetime and (values.dtype == object or values.dtype == t.to_python()):
+    if t == DataType.datetime and (
+        values.dtype == object
+        or isinstance(values.dtype, pd.StringDtype)
+        or values.dtype == t.to_python()
+    ):
         # NB: Pyspark date columns get converted to object when converted to a pandas
         # DataFrame. To respect the original typing, we convert the column to datetime.
+        # pandas 3 infers columns of date strings as StringDtype rather than object.
         try:
             return values.astype(np.dtype("datetime64[ns]"), errors="raise")
         except ValueError as e:
@@ -852,16 +859,27 @@ def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
         # NB: conversion between incompatible types (e.g. floats -> ints or
         # double -> float) are not allowed. While supported by pandas and numpy,
         # these conversions alter the values significantly.
-        def all_ints(xs):
-            return all(pd.isnull(x) or int(x) == x for x in xs)
+        def all_safe_integers(xs):
+            present = xs.dropna().to_numpy()
+            bounds = np.iinfo(numpy_type)
+            # At ±2**53, an adjacent integer may already have rounded to the same float64.
+            return (
+                (np.abs(present) < 2**53).all()
+                and (present >= bounds.min).all()
+                and (present <= bounds.max).all()
+                and (present == np.trunc(present)).all()
+            )
 
         hint = ""
         if (
             values.dtype == np.float64
             and numpy_type.kind in ("i", "u")
             and values.hasnans
-            and all_ints(values)
+            and all_safe_integers(values)
         ):
+            if not required:
+                # Casting to a NumPy integer dtype would lose the missing values.
+                return values
             hint = (
                 " Hint: the type mismatch is likely caused by missing values. "
                 "Integer columns in python can not represent missing values and are therefore "
@@ -984,7 +1002,9 @@ def _enforce_named_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
             else:
                 continue
         if isinstance(input_type, DataType):
-            new_pf_input[name] = _enforce_mlflow_datatype(name, pf_input[name], input_type)
+            new_pf_input[name] = _enforce_mlflow_datatype(
+                name, pf_input[name], input_type, required=required
+            )
         # If the input_type is objects/arrays/maps, we assume pf_input must be a pandas DataFrame.
         # Otherwise, the schema is not valid.
         else:
@@ -1388,13 +1408,15 @@ def _enforce_array(data: Any, arr: Array, required: bool = True):
     if isinstance(arr.dtype, DataType):
         # TODO: this is still significantly slower than direct np.asarray dtype conversion
         # pd.Series conversion can be removed once we support direct validation on the numpy array
-        data_enforced = (
-            _enforce_mlflow_datatype("", pd.Series(data), arr.dtype).to_numpy(
-                dtype=arr.dtype.to_numpy()
-            )
-            if len(data) > 0
-            else data
-        )
+        if len(data) > 0:
+            values = _enforce_mlflow_datatype("", pd.Series(data), arr.dtype)
+            if isinstance(values.dtype, pd.StringDtype):
+                # pandas 3 infers StringDtype for string data, and its to_numpy(dtype=str)
+                # truncates every element to one character when a missing value is present.
+                values = pd.Series(data, dtype=object)
+            data_enforced = values.to_numpy(dtype=arr.dtype.to_numpy())
+        else:
+            data_enforced = data
     else:
         data_enforced = [_enforce_type(x, arr.dtype, required=required) for x in data]
 
@@ -1590,9 +1612,10 @@ def add_libraries_to_model(model_uri, run_id=None, registered_model_name=None):
             add_libraries_to_model(model_uri, registered_model_name="new-model")
     """
 
-    import mlflow
-    from mlflow.models.wheeled_model import WheeledModel
+    from mlflow.models.wheeled_model import WheeledModel, _check_adding_libraries_allowed
 
+    # Refuse before resuming the source run so the refusal does not mark that run as failed.
+    _check_adding_libraries_allowed()
     if mlflow.active_run() is None:
         if run_id is None:
             run_id = get_model_version_from_model_uri(model_uri).run_id
@@ -1607,7 +1630,6 @@ def get_model_version_from_model_uri(model_uri):
     Helper function to fetch a model version from a model uri of the form
     models:/<model_name>/<model_version/stage/latest>.
     """
-    import mlflow
     from mlflow import MlflowClient
 
     databricks_profile_uri = (
@@ -1669,7 +1691,7 @@ def _enforce_params_schema(params: dict[str, Any] | None, schema: ParamSchema | 
             except MlflowException as e:
                 invalid_params.add((param_spec.name, e.message))
         else:
-            params[param_spec.name] = param_spec.default
+            params[param_spec.name] = deepcopy(param_spec.default)
 
     if invalid_params:
         raise MlflowException.invalid_parameter_value(
@@ -1977,7 +1999,7 @@ def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | N
     if mlflow.models.model.__mlflow_model__ is None:
         raise MlflowException(
             "If the model is logged as code, ensure the model is set using "
-            "mlflow.models.set_model() within the code file code file."
+            f"mlflow.models.set_model() within the code file {code_path}."
         )
     return mlflow.models.model.__mlflow_model__
 

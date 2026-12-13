@@ -7,6 +7,7 @@ from ragas.embeddings.base import BaseRagasEmbedding
 import mlflow
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSourceType
+from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.scorers import FRAMEWORK_METADATA_KEY
@@ -172,6 +173,53 @@ def test_missing_reference_parameter_returns_mlflow_error():
     assert result.error is not None
     assert "ContextPrecision" in result.error.error_message  # metric name
     assert "trace with retrieval spans" in result.error.error_message  # mlflow error message
+
+
+@pytest.fixture
+def retrieval_trace():
+    with mlflow.start_span(name="retrieve", span_type=SpanType.RETRIEVER) as span:
+        span.set_outputs([
+            {"page_content": "The Eiffel Tower is in Paris.", "metadata": {"doc_uri": "doc://a"}},
+            {"page_content": "Bananas are rich in potassium.", "metadata": {"doc_uri": "doc://b"}},
+        ])
+    return mlflow.get_trace(span.trace_id)
+
+
+@pytest.mark.parametrize(
+    "scorer_name", ["NonLLMContextRecall", "NonLLMContextPrecisionWithReference"]
+)
+@pytest.mark.parametrize(
+    ("expected_context", "expected_value", "expected_score"),
+    [
+        ("MLflow is an open-source platform for the ML lifecycle.", CategoricalRating.NO, 0.0),
+        ("The Eiffel Tower is in Paris.", CategoricalRating.YES, 1.0),
+    ],
+)
+def test_non_llm_context_scorers_use_expected_retrieved_context(
+    retrieval_trace, scorer_name, expected_context, expected_value, expected_score
+):
+    pytest.importorskip("rapidfuzz")
+    result = get_scorer(scorer_name)(
+        trace=retrieval_trace,
+        expectations={"expected_retrieved_context": [{"content": expected_context}]},
+    )
+
+    assert result.error is None
+    assert result.value == expected_value
+    assert result.metadata["score"] == pytest.approx(expected_score)
+
+
+@pytest.mark.parametrize(
+    "scorer_name", ["NonLLMContextRecall", "NonLLMContextPrecisionWithReference"]
+)
+def test_non_llm_context_scorers_require_expected_retrieved_context(retrieval_trace, scorer_name):
+    pytest.importorskip("rapidfuzz")
+    result = get_scorer(scorer_name)(trace=retrieval_trace)
+
+    assert result.value is None
+    assert result.error is not None
+    assert scorer_name in result.error.error_message
+    assert "expectations['expected_retrieved_context']" in result.error.error_message
 
 
 @pytest.mark.parametrize(

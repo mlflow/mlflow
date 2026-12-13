@@ -213465,6 +213465,33 @@ public final class Service {
      * @return The usageTracking.
      */
     boolean getUsageTracking();
+
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+     * sanitization action endpoints) are traced under those endpoints' own settings.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 13;</code>
+     * @return Whether the excludeContent field is set.
+     */
+    boolean hasExcludeContent();
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+     * sanitization action endpoints) are traced under those endpoints' own settings.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 13;</code>
+     * @return The excludeContent.
+     */
+    boolean getExcludeContent();
   }
   /**
    * <pre>
@@ -213610,6 +213637,11 @@ public final class Service {
             case 96: {
               bitField0_ |= 0x00000200;
               usageTracking_ = input.readBool();
+              break;
+            }
+            case 104: {
+              bitField0_ |= 0x00000400;
+              excludeContent_ = input.readBool();
               break;
             }
             default: {
@@ -214221,6 +214253,41 @@ public final class Service {
       return usageTracking_;
     }
 
+    public static final int EXCLUDE_CONTENT_FIELD_NUMBER = 13;
+    private boolean excludeContent_;
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+     * sanitization action endpoints) are traced under those endpoints' own settings.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 13;</code>
+     * @return Whether the excludeContent field is set.
+     */
+    @java.lang.Override
+    public boolean hasExcludeContent() {
+      return ((bitField0_ & 0x00000400) != 0);
+    }
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+     * sanitization action endpoints) are traced under those endpoints' own settings.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 13;</code>
+     * @return The excludeContent.
+     */
+    @java.lang.Override
+    public boolean getExcludeContent() {
+      return excludeContent_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -214270,6 +214337,9 @@ public final class Service {
       }
       if (((bitField0_ & 0x00000200) != 0)) {
         output.writeBool(12, usageTracking_);
+      }
+      if (((bitField0_ & 0x00000400) != 0)) {
+        output.writeBool(13, excludeContent_);
       }
       unknownFields.writeTo(output);
     }
@@ -214322,6 +214392,10 @@ public final class Service {
       if (((bitField0_ & 0x00000200) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(12, usageTracking_);
+      }
+      if (((bitField0_ & 0x00000400) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBoolSize(13, excludeContent_);
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -214391,6 +214465,11 @@ public final class Service {
         if (getUsageTracking()
             != other.getUsageTracking()) return false;
       }
+      if (hasExcludeContent() != other.hasExcludeContent()) return false;
+      if (hasExcludeContent()) {
+        if (getExcludeContent()
+            != other.getExcludeContent()) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -214452,6 +214531,11 @@ public final class Service {
         hash = (37 * hash) + USAGE_TRACKING_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getUsageTracking());
+      }
+      if (hasExcludeContent()) {
+        hash = (37 * hash) + EXCLUDE_CONTENT_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+            getExcludeContent());
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -214629,6 +214713,8 @@ public final class Service {
         bitField0_ = (bitField0_ & ~0x00000400);
         usageTracking_ = false;
         bitField0_ = (bitField0_ & ~0x00000800);
+        excludeContent_ = false;
+        bitField0_ = (bitField0_ & ~0x00001000);
         return this;
       }
 
@@ -214718,6 +214804,10 @@ public final class Service {
         if (((from_bitField0_ & 0x00000800) != 0)) {
           result.usageTracking_ = usageTracking_;
           to_bitField0_ |= 0x00000200;
+        }
+        if (((from_bitField0_ & 0x00001000) != 0)) {
+          result.excludeContent_ = excludeContent_;
+          to_bitField0_ |= 0x00000400;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -214859,6 +214949,9 @@ public final class Service {
         }
         if (other.hasUsageTracking()) {
           setUsageTracking(other.getUsageTracking());
+        }
+        if (other.hasExcludeContent()) {
+          setExcludeContent(other.getExcludeContent());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -216438,6 +216531,77 @@ public final class Service {
       public Builder clearUsageTracking() {
         bitField0_ = (bitField0_ & ~0x00000800);
         usageTracking_ = false;
+        onChanged();
+        return this;
+      }
+
+      private boolean excludeContent_ ;
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+       * sanitization action endpoints) are traced under those endpoints' own settings.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 13;</code>
+       * @return Whether the excludeContent field is set.
+       */
+      @java.lang.Override
+      public boolean hasExcludeContent() {
+        return ((bitField0_ & 0x00001000) != 0);
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+       * sanitization action endpoints) are traced under those endpoints' own settings.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 13;</code>
+       * @return The excludeContent.
+       */
+      @java.lang.Override
+      public boolean getExcludeContent() {
+        return excludeContent_;
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+       * sanitization action endpoints) are traced under those endpoints' own settings.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 13;</code>
+       * @param value The excludeContent to set.
+       * @return This builder for chaining.
+       */
+      public Builder setExcludeContent(boolean value) {
+        bitField0_ |= 0x00001000;
+        excludeContent_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+       * sanitization action endpoints) are traced under those endpoints' own settings.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 13;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearExcludeContent() {
+        bitField0_ = (bitField0_ & ~0x00001000);
+        excludeContent_ = false;
         onChanged();
         return this;
       }
@@ -240244,6 +240408,31 @@ public final class Service {
      * @return The usageTracking.
      */
     boolean getUsageTracking();
+
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces. Defaults to false.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage_tracking is true.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 8;</code>
+     * @return Whether the excludeContent field is set.
+     */
+    boolean hasExcludeContent();
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces. Defaults to false.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage_tracking is true.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 8;</code>
+     * @return The excludeContent.
+     */
+    boolean getExcludeContent();
   }
   /**
    * Protobuf type {@code mlflow.CreateGatewayEndpoint}
@@ -240351,6 +240540,11 @@ public final class Service {
             case 56: {
               bitField0_ |= 0x00000020;
               usageTracking_ = input.readBool();
+              break;
+            }
+            case 64: {
+              bitField0_ |= 0x00000040;
+              excludeContent_ = input.readBool();
               break;
             }
             default: {
@@ -241418,6 +241612,39 @@ public final class Service {
       return usageTracking_;
     }
 
+    public static final int EXCLUDE_CONTENT_FIELD_NUMBER = 8;
+    private boolean excludeContent_;
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces. Defaults to false.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage_tracking is true.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 8;</code>
+     * @return Whether the excludeContent field is set.
+     */
+    @java.lang.Override
+    public boolean hasExcludeContent() {
+      return ((bitField0_ & 0x00000040) != 0);
+    }
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces. Defaults to false.
+     * When true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage_tracking is true.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 8;</code>
+     * @return The excludeContent.
+     */
+    @java.lang.Override
+    public boolean getExcludeContent() {
+      return excludeContent_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -241453,6 +241680,9 @@ public final class Service {
       if (((bitField0_ & 0x00000020) != 0)) {
         output.writeBool(7, usageTracking_);
       }
+      if (((bitField0_ & 0x00000040) != 0)) {
+        output.writeBool(8, excludeContent_);
+      }
       unknownFields.writeTo(output);
     }
 
@@ -241486,6 +241716,10 @@ public final class Service {
       if (((bitField0_ & 0x00000020) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(7, usageTracking_);
+      }
+      if (((bitField0_ & 0x00000040) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBoolSize(8, excludeContent_);
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -241533,6 +241767,11 @@ public final class Service {
         if (getUsageTracking()
             != other.getUsageTracking()) return false;
       }
+      if (hasExcludeContent() != other.hasExcludeContent()) return false;
+      if (hasExcludeContent()) {
+        if (getExcludeContent()
+            != other.getExcludeContent()) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -241572,6 +241811,11 @@ public final class Service {
         hash = (37 * hash) + USAGE_TRACKING_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getUsageTracking());
+      }
+      if (hasExcludeContent()) {
+        hash = (37 * hash) + EXCLUDE_CONTENT_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+            getExcludeContent());
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -241730,6 +241974,8 @@ public final class Service {
         bitField0_ = (bitField0_ & ~0x00000020);
         usageTracking_ = false;
         bitField0_ = (bitField0_ & ~0x00000040);
+        excludeContent_ = false;
+        bitField0_ = (bitField0_ & ~0x00000080);
         return this;
       }
 
@@ -241794,6 +242040,10 @@ public final class Service {
         if (((from_bitField0_ & 0x00000040) != 0)) {
           result.usageTracking_ = usageTracking_;
           to_bitField0_ |= 0x00000020;
+        }
+        if (((from_bitField0_ & 0x00000080) != 0)) {
+          result.excludeContent_ = excludeContent_;
+          to_bitField0_ |= 0x00000040;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -241893,6 +242143,9 @@ public final class Service {
         }
         if (other.hasUsageTracking()) {
           setUsageTracking(other.getUsageTracking());
+        }
+        if (other.hasExcludeContent()) {
+          setExcludeContent(other.getExcludeContent());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -242836,6 +243089,73 @@ public final class Service {
       public Builder clearUsageTracking() {
         bitField0_ = (bitField0_ & ~0x00000040);
         usageTracking_ = false;
+        onChanged();
+        return this;
+      }
+
+      private boolean excludeContent_ ;
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces. Defaults to false.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage_tracking is true.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 8;</code>
+       * @return Whether the excludeContent field is set.
+       */
+      @java.lang.Override
+      public boolean hasExcludeContent() {
+        return ((bitField0_ & 0x00000080) != 0);
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces. Defaults to false.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage_tracking is true.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 8;</code>
+       * @return The excludeContent.
+       */
+      @java.lang.Override
+      public boolean getExcludeContent() {
+        return excludeContent_;
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces. Defaults to false.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage_tracking is true.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 8;</code>
+       * @param value The excludeContent to set.
+       * @return This builder for chaining.
+       */
+      public Builder setExcludeContent(boolean value) {
+        bitField0_ |= 0x00000080;
+        excludeContent_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces. Defaults to false.
+       * When true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage_tracking is true.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 8;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearExcludeContent() {
+        bitField0_ = (bitField0_ & ~0x00000080);
+        excludeContent_ = false;
         onChanged();
         return this;
       }
@@ -244652,6 +244972,31 @@ public final class Service {
      * @return The usageTracking.
      */
     boolean getUsageTracking();
+
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When set to true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 9;</code>
+     * @return Whether the excludeContent field is set.
+     */
+    boolean hasExcludeContent();
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When set to true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 9;</code>
+     * @return The excludeContent.
+     */
+    boolean getExcludeContent();
   }
   /**
    * Protobuf type {@code mlflow.UpdateGatewayEndpoint}
@@ -244766,6 +245111,11 @@ public final class Service {
             case 64: {
               bitField0_ |= 0x00000040;
               usageTracking_ = input.readBool();
+              break;
+            }
+            case 72: {
+              bitField0_ |= 0x00000080;
+              excludeContent_ = input.readBool();
               break;
             }
             default: {
@@ -245892,6 +246242,39 @@ public final class Service {
       return usageTracking_;
     }
 
+    public static final int EXCLUDE_CONTENT_FIELD_NUMBER = 9;
+    private boolean excludeContent_;
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When set to true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 9;</code>
+     * @return Whether the excludeContent field is set.
+     */
+    @java.lang.Override
+    public boolean hasExcludeContent() {
+      return ((bitField0_ & 0x00000080) != 0);
+    }
+    /**
+     * <pre>
+     * Whether to exclude request/response content from traces.
+     * When set to true, prompts, messages, and model responses are redacted from
+     * traces while usage metadata (token counts, latency, status) is kept.
+     * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+     * </pre>
+     *
+     * <code>optional bool exclude_content = 9;</code>
+     * @return The excludeContent.
+     */
+    @java.lang.Override
+    public boolean getExcludeContent() {
+      return excludeContent_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -245930,6 +246313,9 @@ public final class Service {
       if (((bitField0_ & 0x00000040) != 0)) {
         output.writeBool(8, usageTracking_);
       }
+      if (((bitField0_ & 0x00000080) != 0)) {
+        output.writeBool(9, excludeContent_);
+      }
       unknownFields.writeTo(output);
     }
 
@@ -245966,6 +246352,10 @@ public final class Service {
       if (((bitField0_ & 0x00000040) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(8, usageTracking_);
+      }
+      if (((bitField0_ & 0x00000080) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBoolSize(9, excludeContent_);
       }
       size += unknownFields.getSerializedSize();
       memoizedSize = size;
@@ -246018,6 +246408,11 @@ public final class Service {
         if (getUsageTracking()
             != other.getUsageTracking()) return false;
       }
+      if (hasExcludeContent() != other.hasExcludeContent()) return false;
+      if (hasExcludeContent()) {
+        if (getExcludeContent()
+            != other.getExcludeContent()) return false;
+      }
       if (!unknownFields.equals(other.unknownFields)) return false;
       return true;
     }
@@ -246061,6 +246456,11 @@ public final class Service {
         hash = (37 * hash) + USAGE_TRACKING_FIELD_NUMBER;
         hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
             getUsageTracking());
+      }
+      if (hasExcludeContent()) {
+        hash = (37 * hash) + EXCLUDE_CONTENT_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+            getExcludeContent());
       }
       hash = (29 * hash) + unknownFields.hashCode();
       memoizedHashCode = hash;
@@ -246221,6 +246621,8 @@ public final class Service {
         bitField0_ = (bitField0_ & ~0x00000040);
         usageTracking_ = false;
         bitField0_ = (bitField0_ & ~0x00000080);
+        excludeContent_ = false;
+        bitField0_ = (bitField0_ & ~0x00000100);
         return this;
       }
 
@@ -246289,6 +246691,10 @@ public final class Service {
         if (((from_bitField0_ & 0x00000080) != 0)) {
           result.usageTracking_ = usageTracking_;
           to_bitField0_ |= 0x00000040;
+        }
+        if (((from_bitField0_ & 0x00000100) != 0)) {
+          result.excludeContent_ = excludeContent_;
+          to_bitField0_ |= 0x00000080;
         }
         result.bitField0_ = to_bitField0_;
         onBuilt();
@@ -246393,6 +246799,9 @@ public final class Service {
         }
         if (other.hasUsageTracking()) {
           setUsageTracking(other.getUsageTracking());
+        }
+        if (other.hasExcludeContent()) {
+          setExcludeContent(other.getExcludeContent());
         }
         this.mergeUnknownFields(other.unknownFields);
         onChanged();
@@ -247442,6 +247851,73 @@ public final class Service {
       public Builder clearUsageTracking() {
         bitField0_ = (bitField0_ & ~0x00000080);
         usageTracking_ = false;
+        onChanged();
+        return this;
+      }
+
+      private boolean excludeContent_ ;
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When set to true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 9;</code>
+       * @return Whether the excludeContent field is set.
+       */
+      @java.lang.Override
+      public boolean hasExcludeContent() {
+        return ((bitField0_ & 0x00000100) != 0);
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When set to true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 9;</code>
+       * @return The excludeContent.
+       */
+      @java.lang.Override
+      public boolean getExcludeContent() {
+        return excludeContent_;
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When set to true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 9;</code>
+       * @param value The excludeContent to set.
+       * @return This builder for chaining.
+       */
+      public Builder setExcludeContent(boolean value) {
+        bitField0_ |= 0x00000100;
+        excludeContent_ = value;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Whether to exclude request/response content from traces.
+       * When set to true, prompts, messages, and model responses are redacted from
+       * traces while usage metadata (token counts, latency, status) is kept.
+       * Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+       * </pre>
+       *
+       * <code>optional bool exclude_content = 9;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearExcludeContent() {
+        bitField0_ = (bitField0_ & ~0x00000100);
+        excludeContent_ = false;
         onChanged();
         return this;
       }
@@ -310994,7 +311470,7 @@ public final class Service {
       "\n\006weight\030\005 \001(\002\022\022\n\ncreated_at\030\006 \001(\003\022\022\n\ncr" +
       "eated_by\030\007 \001(\t\0225\n\014linkage_type\030\010 \001(\0162\037.m" +
       "lflow.GatewayModelLinkageType\022\026\n\016fallbac" +
-      "k_order\030\t \001(\005\"\210\003\n\017GatewayEndpoint\022\023\n\013end" +
+      "k_order\030\t \001(\005\"\241\003\n\017GatewayEndpoint\022\023\n\013end" +
       "point_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\022\n\ncreated_" +
       "at\030\003 \001(\003\022\027\n\017last_updated_at\030\004 \001(\003\022;\n\016mod" +
       "el_mappings\030\005 \003(\0132#.mlflow.GatewayEndpoi" +
@@ -311004,912 +311480,928 @@ public final class Service {
       "y\030\t \001(\0162\027.mlflow.RoutingStrategy\022/\n\017fall" +
       "back_config\030\n \001(\0132\026.mlflow.FallbackConfi" +
       "g\022\025\n\rexperiment_id\030\013 \001(\t\022\026\n\016usage_tracki" +
-      "ng\030\014 \001(\010\"0\n\022GatewayEndpointTag\022\013\n\003key\030\001 " +
-      "\001(\t\022\r\n\005value\030\002 \001(\t\"\311\001\n\026GatewayEndpointBi" +
-      "nding\022\023\n\013endpoint_id\030\001 \001(\t\022\025\n\rresource_t" +
-      "ype\030\002 \001(\t\022\023\n\013resource_id\030\003 \001(\t\022\022\n\ncreate" +
-      "d_at\030\004 \001(\003\022\027\n\017last_updated_at\030\005 \001(\003\022\022\n\nc" +
-      "reated_by\030\006 \001(\t\022\027\n\017last_updated_by\030\007 \001(\t" +
-      "\022\024\n\014display_name\030\n \001(\t\"\213\003\n\023CreateGateway" +
-      "Secret\022\023\n\013secret_name\030\001 \001(\t\022B\n\014secret_va" +
-      "lue\030\002 \003(\0132,.mlflow.CreateGatewaySecret.S" +
-      "ecretValueEntry\022\020\n\010provider\030\003 \001(\t\022@\n\013aut" +
-      "h_config\030\005 \003(\0132+.mlflow.CreateGatewaySec" +
-      "ret.AuthConfigEntry\022\022\n\ncreated_by\030\006 \001(\t\032" +
-      "2\n\020SecretValueEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005valu" +
-      "e\030\002 \001(\t:\0028\001\0321\n\017AuthConfigEntry\022\013\n\003key\030\001 " +
-      "\001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0325\n\010Response\022)\n\006se" +
-      "cret\030\001 \001(\0132\031.mlflow.GatewaySecretInfoJ\004\010" +
-      "\004\020\005R\017credential_name\"u\n\024GetGatewaySecret" +
-      "Info\022\021\n\tsecret_id\030\001 \001(\t\022\023\n\013secret_name\030\002" +
-      " \001(\t\0325\n\010Response\022)\n\006secret\030\001 \001(\0132\031.mlflo" +
-      "w.GatewaySecretInfo\"\367\002\n\023UpdateGatewaySec" +
-      "ret\022\021\n\tsecret_id\030\001 \001(\t\022B\n\014secret_value\030\002" +
-      " \003(\0132,.mlflow.UpdateGatewaySecret.Secret" +
-      "ValueEntry\022@\n\013auth_config\030\004 \003(\0132+.mlflow" +
-      ".UpdateGatewaySecret.AuthConfigEntry\022\022\n\n" +
-      "updated_by\030\005 \001(\t\0322\n\020SecretValueEntry\022\013\n\003" +
-      "key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0321\n\017AuthConf" +
-      "igEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\032" +
-      "5\n\010Response\022)\n\006secret\030\001 \001(\0132\031.mlflow.Gat" +
-      "ewaySecretInfoJ\004\010\003\020\004R\017credential_name\"4\n" +
-      "\023DeleteGatewaySecret\022\021\n\tsecret_id\030\001 \001(\t\032" +
-      "\n\n\010Response\"b\n\026ListGatewaySecretInfos\022\020\n" +
-      "\010provider\030\001 \001(\t\0326\n\010Response\022*\n\007secrets\030\001" +
-      " \003(\0132\031.mlflow.GatewaySecretInfo\"\277\001\n\034Crea" +
-      "teGatewayModelDefinition\022\014\n\004name\030\001 \001(\t\022\021" +
-      "\n\tsecret_id\030\002 \001(\t\022\020\n\010provider\030\003 \001(\t\022\022\n\nm" +
-      "odel_name\030\004 \001(\t\022\022\n\ncreated_by\030\005 \001(\t\032D\n\010R" +
-      "esponse\0228\n\020model_definition\030\001 \001(\0132\036.mlfl" +
-      "ow.GatewayModelDefinition\"~\n\031GetGatewayM" +
-      "odelDefinition\022\033\n\023model_definition_id\030\001 " +
-      "\001(\t\032D\n\010Response\0228\n\020model_definition\030\001 \001(" +
-      "\0132\036.mlflow.GatewayModelDefinition\"\211\001\n\033Li" +
-      "stGatewayModelDefinitions\022\020\n\010provider\030\001 " +
-      "\001(\t\022\021\n\tsecret_id\030\002 \001(\t\032E\n\010Response\0229\n\021mo" +
-      "del_definitions\030\001 \003(\0132\036.mlflow.GatewayMo" +
-      "delDefinition\"\334\001\n\034UpdateGatewayModelDefi" +
-      "nition\022\033\n\023model_definition_id\030\001 \001(\t\022\014\n\004n" +
-      "ame\030\002 \001(\t\022\021\n\tsecret_id\030\003 \001(\t\022\022\n\nmodel_na" +
-      "me\030\004 \001(\t\022\022\n\nupdated_by\030\005 \001(\t\022\020\n\010provider" +
-      "\030\006 \001(\t\032D\n\010Response\0228\n\020model_definition\030\001" +
-      " \001(\0132\036.mlflow.GatewayModelDefinition\"G\n\034" +
-      "DeleteGatewayModelDefinition\022\033\n\023model_de" +
-      "finition_id\030\001 \001(\t\032\n\n\010Response\"I\n\016BudgetD" +
-      "uration\022(\n\004unit\030\001 \001(\0162\032.mlflow.BudgetDur" +
-      "ationUnit\022\r\n\005value\030\002 \001(\005\"R\n\016FallbackConf" +
-      "ig\022*\n\010strategy\030\001 \001(\0162\030.mlflow.FallbackSt" +
-      "rategy\022\024\n\014max_attempts\030\002 \001(\005\"\230\001\n\032Gateway" +
-      "EndpointModelConfig\022\033\n\023model_definition_" +
-      "id\030\001 \001(\t\0225\n\014linkage_type\030\002 \001(\0162\037.mlflow." +
-      "GatewayModelLinkageType\022\016\n\006weight\030\003 \001(\002\022" +
-      "\026\n\016fallback_order\030\004 \001(\005\"\276\002\n\025CreateGatewa" +
-      "yEndpoint\022\014\n\004name\030\001 \001(\t\0229\n\rmodel_configs" +
-      "\030\002 \003(\0132\".mlflow.GatewayEndpointModelConf" +
-      "ig\022\022\n\ncreated_by\030\003 \001(\t\0221\n\020routing_strate" +
-      "gy\030\004 \001(\0162\027.mlflow.RoutingStrategy\022/\n\017fal" +
-      "lback_config\030\005 \001(\0132\026.mlflow.FallbackConf" +
-      "ig\022\025\n\rexperiment_id\030\006 \001(\t\022\026\n\016usage_track" +
-      "ing\030\007 \001(\010\0325\n\010Response\022)\n\010endpoint\030\001 \001(\0132" +
-      "\027.mlflow.GatewayEndpoint\"n\n\022GetGatewayEn" +
-      "dpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\014\n\004name\030\002 \001(" +
-      "\t\0325\n\010Response\022)\n\010endpoint\030\001 \001(\0132\027.mlflow" +
-      ".GatewayEndpoint\"\323\002\n\025UpdateGatewayEndpoi" +
-      "nt\022\023\n\013endpoint_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\022\n" +
-      "\nupdated_by\030\003 \001(\t\0229\n\rmodel_configs\030\004 \003(\013" +
-      "2\".mlflow.GatewayEndpointModelConfig\0221\n\020" +
-      "routing_strategy\030\005 \001(\0162\027.mlflow.RoutingS" +
-      "trategy\022/\n\017fallback_config\030\006 \001(\0132\026.mlflo" +
-      "w.FallbackConfig\022\025\n\rexperiment_id\030\007 \001(\t\022" +
-      "\026\n\016usage_tracking\030\010 \001(\010\0325\n\010Response\022)\n\010e" +
-      "ndpoint\030\001 \001(\0132\027.mlflow.GatewayEndpoint\"8" +
-      "\n\025DeleteGatewayEndpoint\022\023\n\013endpoint_id\030\001" +
-      " \001(\t\032\n\n\010Response\"s\n\024ListGatewayEndpoints" +
-      "\022\020\n\010provider\030\001 \001(\t\022\021\n\tsecret_id\030\002 \001(\t\0326\n" +
-      "\010Response\022*\n\tendpoints\030\001 \003(\0132\027.mlflow.Ga" +
-      "tewayEndpoint\"\303\001\n\034AttachModelToGatewayEn" +
-      "dpoint\022\023\n\013endpoint_id\030\001 \001(\t\0228\n\014model_con" +
-      "fig\030\002 \001(\0132\".mlflow.GatewayEndpointModelC" +
-      "onfig\022\022\n\ncreated_by\030\003 \001(\t\032@\n\010Response\0224\n" +
-      "\007mapping\030\001 \001(\0132#.mlflow.GatewayEndpointM" +
-      "odelMapping\"^\n\036DetachModelFromGatewayEnd" +
-      "point\022\023\n\013endpoint_id\030\001 \001(\t\022\033\n\023model_defi" +
-      "nition_id\030\002 \001(\t\032\n\n\010Response\"\260\001\n\034CreateGa" +
-      "tewayEndpointBinding\022\023\n\013endpoint_id\030\001 \001(" +
-      "\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n\013resource_id\030" +
-      "\003 \001(\t\022\022\n\ncreated_by\030\004 \001(\t\032;\n\010Response\022/\n" +
-      "\007binding\030\001 \001(\0132\036.mlflow.GatewayEndpointB" +
-      "inding\"k\n\034DeleteGatewayEndpointBinding\022\023" +
-      "\n\013endpoint_id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001" +
-      "(\t\022\023\n\013resource_id\030\003 \001(\t\032\n\n\010Response\"\234\001\n\033" +
-      "ListGatewayEndpointBindings\022\023\n\013endpoint_" +
-      "id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n\013resou" +
-      "rce_id\030\003 \001(\t\032<\n\010Response\0220\n\010bindings\030\001 \003" +
-      "(\0132\036.mlflow.GatewayEndpointBinding\"T\n\025Se" +
-      "tGatewayEndpointTag\022\023\n\013endpoint_id\030\001 \001(\t" +
-      "\022\013\n\003key\030\002 \001(\t\022\r\n\005value\030\003 \001(\t\032\n\n\010Response" +
-      "\"H\n\030DeleteGatewayEndpointTag\022\023\n\013endpoint" +
-      "_id\030\001 \001(\t\022\013\n\003key\030\002 \001(\t\032\n\n\010Response\"\347\002\n\023G" +
-      "atewayBudgetPolicy\022\030\n\020budget_policy_id\030\001" +
-      " \001(\t\022\'\n\013budget_unit\030\002 \001(\0162\022.mlflow.Budge" +
-      "tUnit\022\025\n\rbudget_amount\030\003 \001(\001\022(\n\010duration" +
-      "\030\004 \001(\0132\026.mlflow.BudgetDuration\022/\n\014target" +
-      "_scope\030\005 \001(\0162\031.mlflow.BudgetTargetScope\022" +
-      "+\n\rbudget_action\030\006 \001(\0162\024.mlflow.BudgetAc" +
-      "tion\022\022\n\ncreated_by\030\007 \001(\t\022\022\n\ncreated_at\030\010" +
-      " \001(\003\022\027\n\017last_updated_by\030\t \001(\t\022\027\n\017last_up" +
-      "dated_at\030\n \001(\003\022\024\n\014target_value\030\013 \001(\t\"\315\002\n" +
-      "\031CreateGatewayBudgetPolicy\022\'\n\013budget_uni" +
-      "t\030\001 \001(\0162\022.mlflow.BudgetUnit\022\025\n\rbudget_am" +
-      "ount\030\002 \001(\001\022(\n\010duration\030\003 \001(\0132\026.mlflow.Bu" +
-      "dgetDuration\022/\n\014target_scope\030\004 \001(\0162\031.mlf" +
-      "low.BudgetTargetScope\022+\n\rbudget_action\030\005" +
-      " \001(\0162\024.mlflow.BudgetAction\022\022\n\ncreated_by" +
-      "\030\006 \001(\t\022\024\n\014target_value\030\007 \001(\t\032>\n\010Response" +
-      "\0222\n\rbudget_policy\030\001 \001(\0132\033.mlflow.Gateway" +
-      "BudgetPolicy\"r\n\026GetGatewayBudgetPolicy\022\030" +
-      "\n\020budget_policy_id\030\001 \001(\t\032>\n\010Response\0222\n\r" +
-      "budget_policy\030\001 \001(\0132\033.mlflow.GatewayBudg" +
-      "etPolicy\"\347\002\n\031UpdateGatewayBudgetPolicy\022\030" +
-      "\n\020budget_policy_id\030\001 \001(\t\022\'\n\013budget_unit\030" +
-      "\002 \001(\0162\022.mlflow.BudgetUnit\022\025\n\rbudget_amou" +
-      "nt\030\003 \001(\001\022(\n\010duration\030\004 \001(\0132\026.mlflow.Budg" +
-      "etDuration\022/\n\014target_scope\030\005 \001(\0162\031.mlflo" +
-      "w.BudgetTargetScope\022+\n\rbudget_action\030\006 \001" +
-      "(\0162\024.mlflow.BudgetAction\022\022\n\nupdated_by\030\007" +
-      " \001(\t\022\024\n\014target_value\030\010 \001(\t\032>\n\010Response\0222" +
-      "\n\rbudget_policy\030\001 \001(\0132\033.mlflow.GatewayBu" +
-      "dgetPolicy\"A\n\031DeleteGatewayBudgetPolicy\022" +
-      "\030\n\020budget_policy_id\030\001 \001(\t\032\n\n\010Response\"\237\001" +
-      "\n\031ListGatewayBudgetPolicies\022\023\n\013max_resul" +
-      "ts\030\001 \001(\003\022\022\n\npage_token\030\002 \001(\t\032Y\n\010Response" +
-      "\0224\n\017budget_policies\030\001 \003(\0132\033.mlflow.Gatew" +
-      "ayBudgetPolicy\022\027\n\017next_page_token\030\002 \001(\t\"" +
-      "\327\001\n\030ListGatewayBudgetWindows\032o\n\014BudgetWi" +
-      "ndow\022\030\n\020budget_policy_id\030\001 \001(\t\022\027\n\017window" +
-      "_start_ms\030\002 \001(\003\022\025\n\rwindow_end_ms\030\003 \001(\003\022\025" +
-      "\n\rcurrent_spend\030\004 \001(\001\032J\n\010Response\022>\n\007win" +
-      "dows\030\001 \003(\0132-.mlflow.ListGatewayBudgetWin" +
-      "dows.BudgetWindow\"\234\002\n\020GatewayGuardrail\022\024" +
-      "\n\014guardrail_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\036\n\006sc" +
-      "orer\030\003 \001(\0132\016.mlflow.Scorer\022%\n\005stage\030\004 \001(" +
-      "\0162\026.mlflow.GuardrailStage\022\'\n\006action\030\005 \001(" +
-      "\0162\027.mlflow.GuardrailAction\022\032\n\022action_end" +
-      "point_id\030\006 \001(\t\022\022\n\ncreated_by\030\007 \001(\t\022\022\n\ncr" +
-      "eated_at\030\010 \001(\003\022\027\n\017last_updated_by\030\t \001(\t\022" +
-      "\027\n\017last_updated_at\030\n \001(\003\"\261\001\n\026GatewayGuar" +
-      "drailConfig\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014guar" +
-      "drail_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(\003\022" +
-      "\022\n\ncreated_by\030\004 \001(\t\022\022\n\ncreated_at\030\005 \001(\003\022" +
-      "+\n\tguardrail\030\006 \001(\0132\030.mlflow.GatewayGuard" +
-      "rail\"\243\002\n\026CreateGatewayGuardrail\022\014\n\004name\030" +
-      "\001 \001(\t\022\021\n\tscorer_id\030\002 \001(\t\022\026\n\016scorer_versi" +
-      "on\030\003 \001(\003\022%\n\005stage\030\004 \001(\0162\026.mlflow.Guardra" +
-      "ilStage\022\'\n\006action\030\005 \001(\0162\027.mlflow.Guardra" +
-      "ilAction\022\032\n\022action_endpoint_id\030\006 \001(\t\0327\n\010" +
-      "Response\022+\n\tguardrail\030\001 \001(\0132\030.mlflow.Gat" +
-      "ewayGuardrail:+\342?(\n&com.databricks.rpc.R" +
-      "PC[$this.Response]\"\221\001\n\023GetGatewayGuardra" +
-      "il\022\024\n\014guardrail_id\030\001 \001(\t\0327\n\010Response\022+\n\t" +
-      "guardrail\030\001 \001(\0132\030.mlflow.GatewayGuardrai" +
-      "l:+\342?(\n&com.databricks.rpc.RPC[$this.Res" +
-      "ponse]\"g\n\026DeleteGatewayGuardrail\022\024\n\014guar" +
-      "drail_id\030\001 \001(\t\032\n\n\010Response:+\342?(\n&com.dat" +
-      "abricks.rpc.RPC[$this.Response]\"\300\001\n\025List" +
-      "GatewayGuardrails\022\023\n\013max_results\030\001 \001(\003\022\022" +
-      "\n\npage_token\030\002 \001(\t\032Q\n\010Response\022,\n\nguardr" +
-      "ails\030\001 \003(\0132\030.mlflow.GatewayGuardrail\022\027\n\017" +
-      "next_page_token\030\002 \001(\t:+\342?(\n&com.databric" +
-      "ks.rpc.RPC[$this.Response]\"\305\001\n\026AddGuardr" +
-      "ailToEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014gu" +
-      "ardrail_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(" +
-      "\003\032:\n\010Response\022.\n\006config\030\001 \001(\0132\036.mlflow.G" +
-      "atewayGuardrailConfig:+\342?(\n&com.databric" +
-      "ks.rpc.RPC[$this.Response]\"\201\001\n\033RemoveGua" +
-      "rdrailFromEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022" +
-      "\024\n\014guardrail_id\030\002 \001(\t\032\n\n\010Response:+\342?(\n&" +
-      "com.databricks.rpc.RPC[$this.Response]\"\235" +
-      "\001\n\034ListEndpointGuardrailConfigs\022\023\n\013endpo" +
-      "int_id\030\001 \001(\t\032;\n\010Response\022/\n\007configs\030\001 \003(" +
-      "\0132\036.mlflow.GatewayGuardrailConfig:+\342?(\n&" +
-      "com.databricks.rpc.RPC[$this.Response]\"\314" +
-      "\001\n\035UpdateEndpointGuardrailConfig\022\023\n\013endp" +
-      "oint_id\030\001 \001(\t\022\024\n\014guardrail_id\030\002 \001(\t\022\027\n\017e" +
-      "xecution_order\030\003 \001(\003\032:\n\010Response\022.\n\006conf" +
-      "ig\030\001 \001(\0132\036.mlflow.GatewayGuardrailConfig" +
-      ":+\342?(\n&com.databricks.rpc.RPC[$this.Resp" +
-      "onse]\"9\n\020GetSecretsConfig\032%\n\010Response\022\031\n" +
-      "\021secrets_available\030\001 \001(\010\"\354\001\n\033CreatePromp" +
-      "tOptimizationJob\022\025\n\rexperiment_id\030\001 \001(\t\022" +
-      "\031\n\021source_prompt_uri\030\002 \001(\t\0223\n\006config\030\003 \001" +
-      "(\0132#.mlflow.PromptOptimizationJobConfig\022" +
-      ".\n\004tags\030\004 \003(\0132 .mlflow.PromptOptimizatio" +
-      "nJobTag\0326\n\010Response\022*\n\003job\030\001 \001(\0132\035.mlflo" +
-      "w.PromptOptimizationJob\"b\n\030GetPromptOpti" +
-      "mizationJob\022\016\n\006job_id\030\001 \001(\t\0326\n\010Response\022" +
-      "*\n\003job\030\001 \001(\0132\035.mlflow.PromptOptimization" +
-      "Job\"n\n\034SearchPromptOptimizationJobs\022\025\n\re" +
-      "xperiment_id\030\001 \001(\t\0327\n\010Response\022+\n\004jobs\030\001" +
-      " \003(\0132\035.mlflow.PromptOptimizationJob\"e\n\033C" +
-      "ancelPromptOptimizationJob\022\016\n\006job_id\030\001 \001" +
-      "(\t\0326\n\010Response\022*\n\003job\030\001 \001(\0132\035.mlflow.Pro" +
-      "mptOptimizationJob\"9\n\033DeletePromptOptimi" +
-      "zationJob\022\016\n\006job_id\030\001 \001(\t\032\n\n\010Response\":\n" +
-      "\023TraceArchivalConfig\022\020\n\010location\030\001 \001(\t\022\021" +
-      "\n\tretention\030\002 \001(\t\"\217\001\n\tWorkspace\022\022\n\004name\030" +
-      "\001 \001(\tB\004\370\206\031\001\022\023\n\013description\030\002 \001(\t\022\035\n\025defa" +
-      "ult_artifact_root\030\003 \001(\t\022:\n\025trace_archiva" +
-      "l_config\030\004 \001(\0132\033.mlflow.TraceArchivalCon" +
-      "fig\"p\n\016ListWorkspaces\0321\n\010Response\022%\n\nwor" +
-      "kspaces\030\001 \003(\0132\021.mlflow.Workspace:+\342?(\n&c" +
-      "om.databricks.rpc.RPC[$this.Response]\"\364\001" +
-      "\n\017CreateWorkspace\022\022\n\004name\030\001 \001(\tB\004\370\206\031\001\022\023\n" +
-      "\013description\030\002 \001(\t\022\035\n\025default_artifact_r" +
-      "oot\030\003 \001(\t\022:\n\025trace_archival_config\030\004 \001(\013" +
-      "2\033.mlflow.TraceArchivalConfig\0320\n\010Respons" +
-      "e\022$\n\tworkspace\030\001 \001(\0132\021.mlflow.Workspace:" +
-      "+\342?(\n&com.databricks.rpc.RPC[$this.Respo" +
-      "nse]\"\213\001\n\014GetWorkspace\022\034\n\016workspace_name\030" +
-      "\001 \001(\tB\004\370\206\031\001\0320\n\010Response\022$\n\tworkspace\030\001 \001" +
-      "(\0132\021.mlflow.Workspace:+\342?(\n&com.databric" +
-      "ks.rpc.RPC[$this.Response]\"\376\001\n\017UpdateWor" +
-      "kspace\022\034\n\016workspace_name\030\001 \001(\tB\004\370\206\031\001\022\023\n\013" +
-      "description\030\002 \001(\t\022\035\n\025default_artifact_ro" +
-      "ot\030\003 \001(\t\022:\n\025trace_archival_config\030\004 \001(\0132" +
-      "\033.mlflow.TraceArchivalConfig\0320\n\010Response" +
-      "\022$\n\tworkspace\030\001 \001(\0132\021.mlflow.Workspace:+" +
-      "\342?(\n&com.databricks.rpc.RPC[$this.Respon" +
-      "se]\"h\n\017DeleteWorkspace\022\034\n\016workspace_name" +
-      "\030\001 \001(\tB\004\370\206\031\001\032\n\n\010Response:+\342?(\n&com.datab" +
-      "ricks.rpc.RPC[$this.Response]*6\n\010ViewTyp" +
-      "e\022\017\n\013ACTIVE_ONLY\020\001\022\020\n\014DELETED_ONLY\020\002\022\007\n\003" +
-      "ALL\020\003*I\n\nSourceType\022\014\n\010NOTEBOOK\020\001\022\007\n\003JOB" +
-      "\020\002\022\013\n\007PROJECT\020\003\022\t\n\005LOCAL\020\004\022\014\n\007UNKNOWN\020\350\007" +
-      "*M\n\tRunStatus\022\013\n\007RUNNING\020\001\022\r\n\tSCHEDULED\020" +
-      "\002\022\014\n\010FINISHED\020\003\022\n\n\006FAILED\020\004\022\n\n\006KILLED\020\005*" +
-      "O\n\013TraceStatus\022\034\n\030TRACE_STATUS_UNSPECIFI" +
-      "ED\020\000\022\006\n\002OK\020\001\022\t\n\005ERROR\020\002\022\017\n\013IN_PROGRESS\020\003" +
-      "*8\n\016MetricViewType\022\n\n\006TRACES\020\001\022\t\n\005SPANS\020" +
-      "\002\022\017\n\013ASSESSMENTS\020\003*P\n\017AggregationType\022\t\n" +
-      "\005COUNT\020\001\022\007\n\003SUM\020\002\022\007\n\003AVG\020\003\022\016\n\nPERCENTILE" +
-      "\020\004\022\007\n\003MIN\020\005\022\007\n\003MAX\020\006*\212\001\n\021LoggedModelStat" +
-      "us\022#\n\037LOGGED_MODEL_STATUS_UNSPECIFIED\020\000\022" +
-      "\030\n\024LOGGED_MODEL_PENDING\020\001\022\026\n\022LOGGED_MODE" +
-      "L_READY\020\002\022\036\n\032LOGGED_MODEL_UPLOAD_FAILED\020" +
-      "\003*Z\n\017RoutingStrategy\022&\n\034ROUTING_STRATEGY" +
-      "_UNSPECIFIED\020\000\032\004\360\206\031\003\022\037\n\033REQUEST_BASED_TR" +
-      "AFFIC_SPLIT\020\001*K\n\020FallbackStrategy\022\'\n\035FAL" +
-      "LBACK_STRATEGY_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nSE" +
-      "QUENTIAL\020\001*X\n\027GatewayModelLinkageType\022\"\n" +
-      "\030LINKAGE_TYPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007PRI" +
-      "MARY\020\001\022\014\n\010FALLBACK\020\002*r\n\022BudgetDurationUn" +
-      "it\022#\n\031DURATION_UNIT_UNSPECIFIED\020\000\032\004\360\206\031\003\022" +
-      "\013\n\007MINUTES\020\001\022\t\n\005HOURS\020\002\022\010\n\004DAYS\020\003\022\t\n\005WEE" +
-      "KS\020\004\022\n\n\006MONTHS\020\005*j\n\021BudgetTargetScope\022\"\n" +
-      "\030TARGET_SCOPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006GLO" +
-      "BAL\020\001\022\r\n\tWORKSPACE\020\002\022\014\n\010ENDPOINT\020\003\022\010\n\004US" +
-      "ER\020\004*J\n\014BudgetAction\022#\n\031BUDGET_ACTION_UN" +
-      "SPECIFIED\020\000\032\004\360\206\031\003\022\t\n\005ALERT\020\001\022\n\n\006REJECT\020\002" +
-      "*8\n\nBudgetUnit\022!\n\027BUDGET_UNIT_UNSPECIFIE" +
-      "D\020\000\032\004\360\206\031\003\022\007\n\003USD\020\001*N\n\016GuardrailStage\022%\n\033",
-      "GUARDRAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006B" +
-      "EFORE\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n" +
-      "\034GUARDRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n" +
-      "\nVALIDATION\020\001\022\020\n\014SANITIZATION\020\0022\337\305\001\n\rMlf" +
-      "lowService\022\246\001\n\023getExperimentByName\022\033.mlf" +
-      "low.GetExperimentByName\032$.mlflow.GetExpe" +
-      "rimentByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlf" +
-      "low/experiments/get-by-name\032\004\010\002\020\000\020\001*\026Get" +
-      " Experiment By Name\022\224\001\n\020createExperiment" +
-      "\022\030.mlflow.CreateExperiment\032!.mlflow.Crea" +
-      "teExperiment.Response\"C\362\206\031?\n(\n\004POST\022\032/ml" +
-      "flow/experiments/create\032\004\010\002\020\000\020\001*\021Create " +
-      "Experiment\022\301\001\n\021searchExperiments\022\031.mlflo" +
-      "w.SearchExperiments\032\".mlflow.SearchExper" +
-      "iments.Response\"m\362\206\031i\n(\n\004POST\022\032/mlflow/e" +
-      "xperiments/search\032\004\010\002\020\000\n\'\n\003GET\022\032/mlflow/" +
-      "experiments/search\032\004\010\002\020\000\020\001*\022Search Exper" +
-      "iments\022\210\001\n\rgetExperiment\022\025.mlflow.GetExp" +
-      "eriment\032\036.mlflow.GetExperiment.Response\"" +
-      "@\362\206\0318\n$\n\003GET\022\027/mlflow/experiments/get\032\004\010" +
-      "\002\020\000\020\001*\016Get Experiment\272\214\031\000\022\224\001\n\020deleteExpe" +
-      "riment\022\030.mlflow.DeleteExperiment\032!.mlflo" +
-      "w.DeleteExperiment.Response\"C\362\206\031?\n(\n\004POS" +
-      "T\022\032/mlflow/experiments/delete\032\004\010\002\020\000\020\001*\021D" +
-      "elete Experiment\022\231\001\n\021restoreExperiment\022\031" +
-      ".mlflow.RestoreExperiment\032\".mlflow.Resto" +
-      "reExperiment.Response\"E\362\206\031A\n)\n\004POST\022\033/ml" +
-      "flow/experiments/restore\032\004\010\002\020\000\020\001*\022Restor" +
-      "e Experiment\022\224\001\n\020updateExperiment\022\030.mlfl" +
-      "ow.UpdateExperiment\032!.mlflow.UpdateExper" +
-      "iment.Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow/ex" +
-      "periments/update\032\004\010\002\020\000\020\001*\021Update Experim" +
-      "ent\022q\n\tcreateRun\022\021.mlflow.CreateRun\032\032.ml" +
-      "flow.CreateRun.Response\"5\362\206\0311\n!\n\004POST\022\023/" +
-      "mlflow/runs/create\032\004\010\002\020\000\020\001*\nCreate Run\022q" +
-      "\n\tupdateRun\022\021.mlflow.UpdateRun\032\032.mlflow." +
-      "UpdateRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlflo" +
-      "w/runs/update\032\004\010\002\020\000\020\001*\nUpdate Run\022q\n\tdel" +
-      "eteRun\022\021.mlflow.DeleteRun\032\032.mlflow.Delet" +
+      "ng\030\014 \001(\010\022\027\n\017exclude_content\030\r \001(\010\"0\n\022Gat" +
+      "ewayEndpointTag\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 " +
+      "\001(\t\"\311\001\n\026GatewayEndpointBinding\022\023\n\013endpoi" +
+      "nt_id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n\013re" +
+      "source_id\030\003 \001(\t\022\022\n\ncreated_at\030\004 \001(\003\022\027\n\017l" +
+      "ast_updated_at\030\005 \001(\003\022\022\n\ncreated_by\030\006 \001(\t" +
+      "\022\027\n\017last_updated_by\030\007 \001(\t\022\024\n\014display_nam" +
+      "e\030\n \001(\t\"\213\003\n\023CreateGatewaySecret\022\023\n\013secre" +
+      "t_name\030\001 \001(\t\022B\n\014secret_value\030\002 \003(\0132,.mlf" +
+      "low.CreateGatewaySecret.SecretValueEntry" +
+      "\022\020\n\010provider\030\003 \001(\t\022@\n\013auth_config\030\005 \003(\0132" +
+      "+.mlflow.CreateGatewaySecret.AuthConfigE" +
+      "ntry\022\022\n\ncreated_by\030\006 \001(\t\0322\n\020SecretValueE" +
+      "ntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0321\n\017" +
+      "AuthConfigEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 " +
+      "\001(\t:\0028\001\0325\n\010Response\022)\n\006secret\030\001 \001(\0132\031.ml" +
+      "flow.GatewaySecretInfoJ\004\010\004\020\005R\017credential" +
+      "_name\"u\n\024GetGatewaySecretInfo\022\021\n\tsecret_" +
+      "id\030\001 \001(\t\022\023\n\013secret_name\030\002 \001(\t\0325\n\010Respons" +
+      "e\022)\n\006secret\030\001 \001(\0132\031.mlflow.GatewaySecret" +
+      "Info\"\367\002\n\023UpdateGatewaySecret\022\021\n\tsecret_i" +
+      "d\030\001 \001(\t\022B\n\014secret_value\030\002 \003(\0132,.mlflow.U" +
+      "pdateGatewaySecret.SecretValueEntry\022@\n\013a" +
+      "uth_config\030\004 \003(\0132+.mlflow.UpdateGatewayS" +
+      "ecret.AuthConfigEntry\022\022\n\nupdated_by\030\005 \001(" +
+      "\t\0322\n\020SecretValueEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005va" +
+      "lue\030\002 \001(\t:\0028\001\0321\n\017AuthConfigEntry\022\013\n\003key\030" +
+      "\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001\0325\n\010Response\022)\n\006" +
+      "secret\030\001 \001(\0132\031.mlflow.GatewaySecretInfoJ" +
+      "\004\010\003\020\004R\017credential_name\"4\n\023DeleteGatewayS" +
+      "ecret\022\021\n\tsecret_id\030\001 \001(\t\032\n\n\010Response\"b\n\026" +
+      "ListGatewaySecretInfos\022\020\n\010provider\030\001 \001(\t" +
+      "\0326\n\010Response\022*\n\007secrets\030\001 \003(\0132\031.mlflow.G" +
+      "atewaySecretInfo\"\277\001\n\034CreateGatewayModelD" +
+      "efinition\022\014\n\004name\030\001 \001(\t\022\021\n\tsecret_id\030\002 \001" +
+      "(\t\022\020\n\010provider\030\003 \001(\t\022\022\n\nmodel_name\030\004 \001(\t" +
+      "\022\022\n\ncreated_by\030\005 \001(\t\032D\n\010Response\0228\n\020mode" +
+      "l_definition\030\001 \001(\0132\036.mlflow.GatewayModel" +
+      "Definition\"~\n\031GetGatewayModelDefinition\022" +
+      "\033\n\023model_definition_id\030\001 \001(\t\032D\n\010Response" +
+      "\0228\n\020model_definition\030\001 \001(\0132\036.mlflow.Gate" +
+      "wayModelDefinition\"\211\001\n\033ListGatewayModelD" +
+      "efinitions\022\020\n\010provider\030\001 \001(\t\022\021\n\tsecret_i" +
+      "d\030\002 \001(\t\032E\n\010Response\0229\n\021model_definitions" +
+      "\030\001 \003(\0132\036.mlflow.GatewayModelDefinition\"\334" +
+      "\001\n\034UpdateGatewayModelDefinition\022\033\n\023model" +
+      "_definition_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\021\n\tse" +
+      "cret_id\030\003 \001(\t\022\022\n\nmodel_name\030\004 \001(\t\022\022\n\nupd" +
+      "ated_by\030\005 \001(\t\022\020\n\010provider\030\006 \001(\t\032D\n\010Respo" +
+      "nse\0228\n\020model_definition\030\001 \001(\0132\036.mlflow.G" +
+      "atewayModelDefinition\"G\n\034DeleteGatewayMo" +
+      "delDefinition\022\033\n\023model_definition_id\030\001 \001" +
+      "(\t\032\n\n\010Response\"I\n\016BudgetDuration\022(\n\004unit" +
+      "\030\001 \001(\0162\032.mlflow.BudgetDurationUnit\022\r\n\005va" +
+      "lue\030\002 \001(\005\"R\n\016FallbackConfig\022*\n\010strategy\030" +
+      "\001 \001(\0162\030.mlflow.FallbackStrategy\022\024\n\014max_a" +
+      "ttempts\030\002 \001(\005\"\230\001\n\032GatewayEndpointModelCo" +
+      "nfig\022\033\n\023model_definition_id\030\001 \001(\t\0225\n\014lin" +
+      "kage_type\030\002 \001(\0162\037.mlflow.GatewayModelLin" +
+      "kageType\022\016\n\006weight\030\003 \001(\002\022\026\n\016fallback_ord" +
+      "er\030\004 \001(\005\"\327\002\n\025CreateGatewayEndpoint\022\014\n\004na" +
+      "me\030\001 \001(\t\0229\n\rmodel_configs\030\002 \003(\0132\".mlflow" +
+      ".GatewayEndpointModelConfig\022\022\n\ncreated_b" +
+      "y\030\003 \001(\t\0221\n\020routing_strategy\030\004 \001(\0162\027.mlfl" +
+      "ow.RoutingStrategy\022/\n\017fallback_config\030\005 " +
+      "\001(\0132\026.mlflow.FallbackConfig\022\025\n\rexperimen" +
+      "t_id\030\006 \001(\t\022\026\n\016usage_tracking\030\007 \001(\010\022\027\n\017ex" +
+      "clude_content\030\010 \001(\010\0325\n\010Response\022)\n\010endpo" +
+      "int\030\001 \001(\0132\027.mlflow.GatewayEndpoint\"n\n\022Ge" +
+      "tGatewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\014\n" +
+      "\004name\030\002 \001(\t\0325\n\010Response\022)\n\010endpoint\030\001 \001(" +
+      "\0132\027.mlflow.GatewayEndpoint\"\354\002\n\025UpdateGat" +
+      "ewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\014\n\004nam" +
+      "e\030\002 \001(\t\022\022\n\nupdated_by\030\003 \001(\t\0229\n\rmodel_con" +
+      "figs\030\004 \003(\0132\".mlflow.GatewayEndpointModel" +
+      "Config\0221\n\020routing_strategy\030\005 \001(\0162\027.mlflo" +
+      "w.RoutingStrategy\022/\n\017fallback_config\030\006 \001" +
+      "(\0132\026.mlflow.FallbackConfig\022\025\n\rexperiment" +
+      "_id\030\007 \001(\t\022\026\n\016usage_tracking\030\010 \001(\010\022\027\n\017exc" +
+      "lude_content\030\t \001(\010\0325\n\010Response\022)\n\010endpoi" +
+      "nt\030\001 \001(\0132\027.mlflow.GatewayEndpoint\"8\n\025Del" +
+      "eteGatewayEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\032" +
+      "\n\n\010Response\"s\n\024ListGatewayEndpoints\022\020\n\010p" +
+      "rovider\030\001 \001(\t\022\021\n\tsecret_id\030\002 \001(\t\0326\n\010Resp" +
+      "onse\022*\n\tendpoints\030\001 \003(\0132\027.mlflow.Gateway" +
+      "Endpoint\"\303\001\n\034AttachModelToGatewayEndpoin" +
+      "t\022\023\n\013endpoint_id\030\001 \001(\t\0228\n\014model_config\030\002" +
+      " \001(\0132\".mlflow.GatewayEndpointModelConfig" +
+      "\022\022\n\ncreated_by\030\003 \001(\t\032@\n\010Response\0224\n\007mapp" +
+      "ing\030\001 \001(\0132#.mlflow.GatewayEndpointModelM" +
+      "apping\"^\n\036DetachModelFromGatewayEndpoint" +
+      "\022\023\n\013endpoint_id\030\001 \001(\t\022\033\n\023model_definitio" +
+      "n_id\030\002 \001(\t\032\n\n\010Response\"\260\001\n\034CreateGateway" +
+      "EndpointBinding\022\023\n\013endpoint_id\030\001 \001(\t\022\025\n\r" +
+      "resource_type\030\002 \001(\t\022\023\n\013resource_id\030\003 \001(\t" +
+      "\022\022\n\ncreated_by\030\004 \001(\t\032;\n\010Response\022/\n\007bind" +
+      "ing\030\001 \001(\0132\036.mlflow.GatewayEndpointBindin" +
+      "g\"k\n\034DeleteGatewayEndpointBinding\022\023\n\013end" +
+      "point_id\030\001 \001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n" +
+      "\013resource_id\030\003 \001(\t\032\n\n\010Response\"\234\001\n\033ListG" +
+      "atewayEndpointBindings\022\023\n\013endpoint_id\030\001 " +
+      "\001(\t\022\025\n\rresource_type\030\002 \001(\t\022\023\n\013resource_i" +
+      "d\030\003 \001(\t\032<\n\010Response\0220\n\010bindings\030\001 \003(\0132\036." +
+      "mlflow.GatewayEndpointBinding\"T\n\025SetGate" +
+      "wayEndpointTag\022\023\n\013endpoint_id\030\001 \001(\t\022\013\n\003k" +
+      "ey\030\002 \001(\t\022\r\n\005value\030\003 \001(\t\032\n\n\010Response\"H\n\030D" +
+      "eleteGatewayEndpointTag\022\023\n\013endpoint_id\030\001" +
+      " \001(\t\022\013\n\003key\030\002 \001(\t\032\n\n\010Response\"\347\002\n\023Gatewa" +
+      "yBudgetPolicy\022\030\n\020budget_policy_id\030\001 \001(\t\022" +
+      "\'\n\013budget_unit\030\002 \001(\0162\022.mlflow.BudgetUnit" +
+      "\022\025\n\rbudget_amount\030\003 \001(\001\022(\n\010duration\030\004 \001(" +
+      "\0132\026.mlflow.BudgetDuration\022/\n\014target_scop" +
+      "e\030\005 \001(\0162\031.mlflow.BudgetTargetScope\022+\n\rbu" +
+      "dget_action\030\006 \001(\0162\024.mlflow.BudgetAction\022" +
+      "\022\n\ncreated_by\030\007 \001(\t\022\022\n\ncreated_at\030\010 \001(\003\022" +
+      "\027\n\017last_updated_by\030\t \001(\t\022\027\n\017last_updated" +
+      "_at\030\n \001(\003\022\024\n\014target_value\030\013 \001(\t\"\315\002\n\031Crea" +
+      "teGatewayBudgetPolicy\022\'\n\013budget_unit\030\001 \001" +
+      "(\0162\022.mlflow.BudgetUnit\022\025\n\rbudget_amount\030" +
+      "\002 \001(\001\022(\n\010duration\030\003 \001(\0132\026.mlflow.BudgetD" +
+      "uration\022/\n\014target_scope\030\004 \001(\0162\031.mlflow.B" +
+      "udgetTargetScope\022+\n\rbudget_action\030\005 \001(\0162" +
+      "\024.mlflow.BudgetAction\022\022\n\ncreated_by\030\006 \001(" +
+      "\t\022\024\n\014target_value\030\007 \001(\t\032>\n\010Response\0222\n\rb" +
+      "udget_policy\030\001 \001(\0132\033.mlflow.GatewayBudge" +
+      "tPolicy\"r\n\026GetGatewayBudgetPolicy\022\030\n\020bud" +
+      "get_policy_id\030\001 \001(\t\032>\n\010Response\0222\n\rbudge" +
+      "t_policy\030\001 \001(\0132\033.mlflow.GatewayBudgetPol" +
+      "icy\"\347\002\n\031UpdateGatewayBudgetPolicy\022\030\n\020bud" +
+      "get_policy_id\030\001 \001(\t\022\'\n\013budget_unit\030\002 \001(\016" +
+      "2\022.mlflow.BudgetUnit\022\025\n\rbudget_amount\030\003 " +
+      "\001(\001\022(\n\010duration\030\004 \001(\0132\026.mlflow.BudgetDur" +
+      "ation\022/\n\014target_scope\030\005 \001(\0162\031.mlflow.Bud" +
+      "getTargetScope\022+\n\rbudget_action\030\006 \001(\0162\024." +
+      "mlflow.BudgetAction\022\022\n\nupdated_by\030\007 \001(\t\022" +
+      "\024\n\014target_value\030\010 \001(\t\032>\n\010Response\0222\n\rbud" +
+      "get_policy\030\001 \001(\0132\033.mlflow.GatewayBudgetP" +
+      "olicy\"A\n\031DeleteGatewayBudgetPolicy\022\030\n\020bu" +
+      "dget_policy_id\030\001 \001(\t\032\n\n\010Response\"\237\001\n\031Lis" +
+      "tGatewayBudgetPolicies\022\023\n\013max_results\030\001 " +
+      "\001(\003\022\022\n\npage_token\030\002 \001(\t\032Y\n\010Response\0224\n\017b" +
+      "udget_policies\030\001 \003(\0132\033.mlflow.GatewayBud" +
+      "getPolicy\022\027\n\017next_page_token\030\002 \001(\t\"\327\001\n\030L" +
+      "istGatewayBudgetWindows\032o\n\014BudgetWindow\022" +
+      "\030\n\020budget_policy_id\030\001 \001(\t\022\027\n\017window_star" +
+      "t_ms\030\002 \001(\003\022\025\n\rwindow_end_ms\030\003 \001(\003\022\025\n\rcur" +
+      "rent_spend\030\004 \001(\001\032J\n\010Response\022>\n\007windows\030" +
+      "\001 \003(\0132-.mlflow.ListGatewayBudgetWindows." +
+      "BudgetWindow\"\234\002\n\020GatewayGuardrail\022\024\n\014gua" +
+      "rdrail_id\030\001 \001(\t\022\014\n\004name\030\002 \001(\t\022\036\n\006scorer\030" +
+      "\003 \001(\0132\016.mlflow.Scorer\022%\n\005stage\030\004 \001(\0162\026.m" +
+      "lflow.GuardrailStage\022\'\n\006action\030\005 \001(\0162\027.m" +
+      "lflow.GuardrailAction\022\032\n\022action_endpoint" +
+      "_id\030\006 \001(\t\022\022\n\ncreated_by\030\007 \001(\t\022\022\n\ncreated" +
+      "_at\030\010 \001(\003\022\027\n\017last_updated_by\030\t \001(\t\022\027\n\017la" +
+      "st_updated_at\030\n \001(\003\"\261\001\n\026GatewayGuardrail" +
+      "Config\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014guardrail" +
+      "_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(\003\022\022\n\ncr" +
+      "eated_by\030\004 \001(\t\022\022\n\ncreated_at\030\005 \001(\003\022+\n\tgu" +
+      "ardrail\030\006 \001(\0132\030.mlflow.GatewayGuardrail\"" +
+      "\243\002\n\026CreateGatewayGuardrail\022\014\n\004name\030\001 \001(\t" +
+      "\022\021\n\tscorer_id\030\002 \001(\t\022\026\n\016scorer_version\030\003 " +
+      "\001(\003\022%\n\005stage\030\004 \001(\0162\026.mlflow.GuardrailSta" +
+      "ge\022\'\n\006action\030\005 \001(\0162\027.mlflow.GuardrailAct" +
+      "ion\022\032\n\022action_endpoint_id\030\006 \001(\t\0327\n\010Respo" +
+      "nse\022+\n\tguardrail\030\001 \001(\0132\030.mlflow.GatewayG" +
+      "uardrail:+\342?(\n&com.databricks.rpc.RPC[$t" +
+      "his.Response]\"\221\001\n\023GetGatewayGuardrail\022\024\n" +
+      "\014guardrail_id\030\001 \001(\t\0327\n\010Response\022+\n\tguard" +
+      "rail\030\001 \001(\0132\030.mlflow.GatewayGuardrail:+\342?" +
+      "(\n&com.databricks.rpc.RPC[$this.Response" +
+      "]\"g\n\026DeleteGatewayGuardrail\022\024\n\014guardrail" +
+      "_id\030\001 \001(\t\032\n\n\010Response:+\342?(\n&com.databric" +
+      "ks.rpc.RPC[$this.Response]\"\300\001\n\025ListGatew" +
+      "ayGuardrails\022\023\n\013max_results\030\001 \001(\003\022\022\n\npag" +
+      "e_token\030\002 \001(\t\032Q\n\010Response\022,\n\nguardrails\030" +
+      "\001 \003(\0132\030.mlflow.GatewayGuardrail\022\027\n\017next_" +
+      "page_token\030\002 \001(\t:+\342?(\n&com.databricks.rp" +
+      "c.RPC[$this.Response]\"\305\001\n\026AddGuardrailTo" +
+      "Endpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014guardra" +
+      "il_id\030\002 \001(\t\022\027\n\017execution_order\030\003 \001(\003\032:\n\010" +
+      "Response\022.\n\006config\030\001 \001(\0132\036.mlflow.Gatewa" +
+      "yGuardrailConfig:+\342?(\n&com.databricks.rp" +
+      "c.RPC[$this.Response]\"\201\001\n\033RemoveGuardrai" +
+      "lFromEndpoint\022\023\n\013endpoint_id\030\001 \001(\t\022\024\n\014gu" +
+      "ardrail_id\030\002 \001(\t\032\n\n\010Response:+\342?(\n&com.d" +
+      "atabricks.rpc.RPC[$this.Response]\"\235\001\n\034Li" +
+      "stEndpointGuardrailConfigs\022\023\n\013endpoint_i" +
+      "d\030\001 \001(\t\032;\n\010Response\022/\n\007configs\030\001 \003(\0132\036.m" +
+      "lflow.GatewayGuardrailConfig:+\342?(\n&com.d" +
+      "atabricks.rpc.RPC[$this.Response]\"\314\001\n\035Up" +
+      "dateEndpointGuardrailConfig\022\023\n\013endpoint_" +
+      "id\030\001 \001(\t\022\024\n\014guardrail_id\030\002 \001(\t\022\027\n\017execut" +
+      "ion_order\030\003 \001(\003\032:\n\010Response\022.\n\006config\030\001 " +
+      "\001(\0132\036.mlflow.GatewayGuardrailConfig:+\342?(" +
+      "\n&com.databricks.rpc.RPC[$this.Response]" +
+      "\"9\n\020GetSecretsConfig\032%\n\010Response\022\031\n\021secr" +
+      "ets_available\030\001 \001(\010\"\354\001\n\033CreatePromptOpti" +
+      "mizationJob\022\025\n\rexperiment_id\030\001 \001(\t\022\031\n\021so" +
+      "urce_prompt_uri\030\002 \001(\t\0223\n\006config\030\003 \001(\0132#." +
+      "mlflow.PromptOptimizationJobConfig\022.\n\004ta" +
+      "gs\030\004 \003(\0132 .mlflow.PromptOptimizationJobT" +
+      "ag\0326\n\010Response\022*\n\003job\030\001 \001(\0132\035.mlflow.Pro" +
+      "mptOptimizationJob\"b\n\030GetPromptOptimizat" +
+      "ionJob\022\016\n\006job_id\030\001 \001(\t\0326\n\010Response\022*\n\003jo" +
+      "b\030\001 \001(\0132\035.mlflow.PromptOptimizationJob\"n" +
+      "\n\034SearchPromptOptimizationJobs\022\025\n\rexperi" +
+      "ment_id\030\001 \001(\t\0327\n\010Response\022+\n\004jobs\030\001 \003(\0132" +
+      "\035.mlflow.PromptOptimizationJob\"e\n\033Cancel" +
+      "PromptOptimizationJob\022\016\n\006job_id\030\001 \001(\t\0326\n" +
+      "\010Response\022*\n\003job\030\001 \001(\0132\035.mlflow.PromptOp" +
+      "timizationJob\"9\n\033DeletePromptOptimizatio" +
+      "nJob\022\016\n\006job_id\030\001 \001(\t\032\n\n\010Response\":\n\023Trac" +
+      "eArchivalConfig\022\020\n\010location\030\001 \001(\t\022\021\n\tret" +
+      "ention\030\002 \001(\t\"\217\001\n\tWorkspace\022\022\n\004name\030\001 \001(\t" +
+      "B\004\370\206\031\001\022\023\n\013description\030\002 \001(\t\022\035\n\025default_a" +
+      "rtifact_root\030\003 \001(\t\022:\n\025trace_archival_con" +
+      "fig\030\004 \001(\0132\033.mlflow.TraceArchivalConfig\"p" +
+      "\n\016ListWorkspaces\0321\n\010Response\022%\n\nworkspac" +
+      "es\030\001 \003(\0132\021.mlflow.Workspace:+\342?(\n&com.da" +
+      "tabricks.rpc.RPC[$this.Response]\"\364\001\n\017Cre" +
+      "ateWorkspace\022\022\n\004name\030\001 \001(\tB\004\370\206\031\001\022\023\n\013desc" +
+      "ription\030\002 \001(\t\022\035\n\025default_artifact_root\030\003" +
+      " \001(\t\022:\n\025trace_archival_config\030\004 \001(\0132\033.ml" +
+      "flow.TraceArchivalConfig\0320\n\010Response\022$\n\t" +
+      "workspace\030\001 \001(\0132\021.mlflow.Workspace:+\342?(\n" +
+      "&com.databricks.rpc.RPC[$this.Response]\"" +
+      "\213\001\n\014GetWorkspace\022\034\n\016workspace_name\030\001 \001(\t" +
+      "B\004\370\206\031\001\0320\n\010Response\022$\n\tworkspace\030\001 \001(\0132\021." +
+      "mlflow.Workspace:+\342?(\n&com.databricks.rp" +
+      "c.RPC[$this.Response]\"\376\001\n\017UpdateWorkspac" +
+      "e\022\034\n\016workspace_name\030\001 \001(\tB\004\370\206\031\001\022\023\n\013descr" +
+      "iption\030\002 \001(\t\022\035\n\025default_artifact_root\030\003 " +
+      "\001(\t\022:\n\025trace_archival_config\030\004 \001(\0132\033.mlf" +
+      "low.TraceArchivalConfig\0320\n\010Response\022$\n\tw" +
+      "orkspace\030\001 \001(\0132\021.mlflow.Workspace:+\342?(\n&" +
+      "com.databricks.rpc.RPC[$this.Response]\"h" +
+      "\n\017DeleteWorkspace\022\034\n\016workspace_name\030\001 \001(" +
+      "\tB\004\370\206\031\001\032\n\n\010Response:+\342?(\n&com.databricks" +
+      ".rpc.RPC[$this.Response]*6\n\010ViewType\022\017\n\013" +
+      "ACTIVE_ONLY\020\001\022\020\n\014DELETED_ONLY\020\002\022\007\n\003ALL\020\003" +
+      "*I\n\nSourceType\022\014\n\010NOTEBOOK\020\001\022\007\n\003JOB\020\002\022\013\n" +
+      "\007PROJECT\020\003\022\t\n\005LOCAL\020\004\022\014\n\007UNKNOWN\020\350\007*M\n\tR" +
+      "unStatus\022\013\n\007RUNNING\020\001\022\r\n\tSCHEDULED\020\002\022\014\n\010" +
+      "FINISHED\020\003\022\n\n\006FAILED\020\004\022\n\n\006KILLED\020\005*O\n\013Tr" +
+      "aceStatus\022\034\n\030TRACE_STATUS_UNSPECIFIED\020\000\022" +
+      "\006\n\002OK\020\001\022\t\n\005ERROR\020\002\022\017\n\013IN_PROGRESS\020\003*8\n\016M" +
+      "etricViewType\022\n\n\006TRACES\020\001\022\t\n\005SPANS\020\002\022\017\n\013" +
+      "ASSESSMENTS\020\003*P\n\017AggregationType\022\t\n\005COUN" +
+      "T\020\001\022\007\n\003SUM\020\002\022\007\n\003AVG\020\003\022\016\n\nPERCENTILE\020\004\022\007\n" +
+      "\003MIN\020\005\022\007\n\003MAX\020\006*\212\001\n\021LoggedModelStatus\022#\n" +
+      "\037LOGGED_MODEL_STATUS_UNSPECIFIED\020\000\022\030\n\024LO" +
+      "GGED_MODEL_PENDING\020\001\022\026\n\022LOGGED_MODEL_REA" +
+      "DY\020\002\022\036\n\032LOGGED_MODEL_UPLOAD_FAILED\020\003*Z\n\017" +
+      "RoutingStrategy\022&\n\034ROUTING_STRATEGY_UNSP" +
+      "ECIFIED\020\000\032\004\360\206\031\003\022\037\n\033REQUEST_BASED_TRAFFIC" +
+      "_SPLIT\020\001*K\n\020FallbackStrategy\022\'\n\035FALLBACK" +
+      "_STRATEGY_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nSEQUENT" +
+      "IAL\020\001*X\n\027GatewayModelLinkageType\022\"\n\030LINK" +
+      "AGE_TYPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007PRIMARY\020" +
+      "\001\022\014\n\010FALLBACK\020\002*r\n\022BudgetDurationUnit\022#\n" +
+      "\031DURATION_UNIT_UNSPECIFIED\020\000\032\004\360\206\031\003\022\013\n\007MI" +
+      "NUTES\020\001\022\t\n\005HOURS\020\002\022\010\n\004DAYS\020\003\022\t\n\005WEEKS\020\004\022" +
+      "\n\n\006MONTHS\020\005*j\n\021BudgetTargetScope\022\"\n\030TARG" +
+      "ET_SCOPE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006GLOBAL\020\001" +
+      "\022\r\n\tWORKSPACE\020\002\022\014\n\010ENDPOINT\020\003\022\010\n\004USER\020\004*" +
+      "J\n\014BudgetAction\022#\n\031BUDGET_ACTION_UNSPECI" +
+      "FIED\020\000\032\004\360\206\031\003\022\t\n\005ALERT\020\001\022\n\n\006REJECT\020\002*8\n\nB",
+      "udgetUnit\022!\n\027BUDGET_UNIT_UNSPECIFIED\020\000\032\004" +
+      "\360\206\031\003\022\007\n\003USD\020\001*N\n\016GuardrailStage\022%\n\033GUARD" +
+      "RAIL_STAGE_UNSPECIFIED\020\000\032\004\360\206\031\003\022\n\n\006BEFORE" +
+      "\020\001\022\t\n\005AFTER\020\002*[\n\017GuardrailAction\022&\n\034GUAR" +
+      "DRAIL_ACTION_UNSPECIFIED\020\000\032\004\360\206\031\003\022\016\n\nVALI" +
+      "DATION\020\001\022\020\n\014SANITIZATION\020\0022\215\312\001\n\rMlflowSe" +
+      "rvice\022\246\001\n\023getExperimentByName\022\033.mlflow.G" +
+      "etExperimentByName\032$.mlflow.GetExperimen" +
+      "tByName.Response\"L\362\206\031H\n,\n\003GET\022\037/mlflow/e" +
+      "xperiments/get-by-name\032\004\010\002\020\000\020\001*\026Get Expe" +
+      "riment By Name\022\224\001\n\020createExperiment\022\030.ml" +
+      "flow.CreateExperiment\032!.mlflow.CreateExp" +
+      "eriment.Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow/" +
+      "experiments/create\032\004\010\002\020\000\020\001*\021Create Exper" +
+      "iment\022\301\001\n\021searchExperiments\022\031.mlflow.Sea" +
+      "rchExperiments\032\".mlflow.SearchExperiment" +
+      "s.Response\"m\362\206\031i\n(\n\004POST\022\032/mlflow/experi" +
+      "ments/search\032\004\010\002\020\000\n\'\n\003GET\022\032/mlflow/exper" +
+      "iments/search\032\004\010\002\020\000\020\001*\022Search Experiment" +
+      "s\022\210\001\n\rgetExperiment\022\025.mlflow.GetExperime" +
+      "nt\032\036.mlflow.GetExperiment.Response\"@\362\206\0318" +
+      "\n$\n\003GET\022\027/mlflow/experiments/get\032\004\010\002\020\000\020\001" +
+      "*\016Get Experiment\272\214\031\000\022\224\001\n\020deleteExperimen" +
+      "t\022\030.mlflow.DeleteExperiment\032!.mlflow.Del" +
+      "eteExperiment.Response\"C\362\206\031?\n(\n\004POST\022\032/m" +
+      "lflow/experiments/delete\032\004\010\002\020\000\020\001*\021Delete" +
+      " Experiment\022\231\001\n\021restoreExperiment\022\031.mlfl" +
+      "ow.RestoreExperiment\032\".mlflow.RestoreExp" +
+      "eriment.Response\"E\362\206\031A\n)\n\004POST\022\033/mlflow/" +
+      "experiments/restore\032\004\010\002\020\000\020\001*\022Restore Exp" +
+      "eriment\022\224\001\n\020updateExperiment\022\030.mlflow.Up" +
+      "dateExperiment\032!.mlflow.UpdateExperiment" +
+      ".Response\"C\362\206\031?\n(\n\004POST\022\032/mlflow/experim" +
+      "ents/update\032\004\010\002\020\000\020\001*\021Update Experiment\022q" +
+      "\n\tcreateRun\022\021.mlflow.CreateRun\032\032.mlflow." +
+      "CreateRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlflo" +
+      "w/runs/create\032\004\010\002\020\000\020\001*\nCreate Run\022q\n\tupd" +
+      "ateRun\022\021.mlflow.UpdateRun\032\032.mlflow.Updat" +
       "eRun.Response\"5\362\206\0311\n!\n\004POST\022\023/mlflow/run" +
-      "s/delete\032\004\010\002\020\000\020\001*\nDelete Run\022v\n\nrestoreR" +
-      "un\022\022.mlflow.RestoreRun\032\033.mlflow.RestoreR" +
-      "un.Response\"7\362\206\0313\n\"\n\004POST\022\024/mlflow/runs/" +
-      "restore\032\004\010\002\020\000\020\001*\013Restore Run\022u\n\tlogMetri" +
-      "c\022\021.mlflow.LogMetric\032\032.mlflow.LogMetric." +
-      "Response\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/log" +
-      "-metric\032\004\010\002\020\000\020\001*\nLog Metric\022t\n\010logParam\022" +
-      "\020.mlflow.LogParam\032\031.mlflow.LogParam.Resp" +
-      "onse\";\362\206\0317\n(\n\004POST\022\032/mlflow/runs/log-par" +
-      "ameter\032\004\010\002\020\000\020\001*\tLog Param\022\241\001\n\020setExperim" +
-      "entTag\022\030.mlflow.SetExperimentTag\032!.mlflo" +
-      "w.SetExperimentTag.Response\"P\362\206\031L\n4\n\004POS" +
-      "T\022&/mlflow/experiments/set-experiment-ta" +
-      "g\032\004\010\002\020\000\020\001*\022Set Experiment Tag\022\260\001\n\023delete" +
-      "ExperimentTag\022\033.mlflow.DeleteExperimentT" +
-      "ag\032$.mlflow.DeleteExperimentTag.Response" +
-      "\"V\362\206\031R\n7\n\004POST\022)/mlflow/experiments/dele" +
-      "te-experiment-tag\032\004\010\002\020\000\020\001*\025Delete Experi" +
-      "ment Tag\022f\n\006setTag\022\016.mlflow.SetTag\032\027.mlf" +
-      "low.SetTag.Response\"3\362\206\031/\n\"\n\004POST\022\024/mlfl" +
-      "ow/runs/set-tag\032\004\010\002\020\000\020\001*\007Set Tag\022\210\001\n\013set" +
-      "TraceTag\022\023.mlflow.SetTraceTag\032\034.mlflow.S" +
-      "etTraceTag.Response\"F\362\206\031B\n/\n\005PATCH\022 /mlf" +
-      "low/traces/{request_id}/tags\032\004\010\002\020\000\020\003*\rSe" +
-      "t Trace Tag\022\217\001\n\rsetTraceTagV3\022\025.mlflow.S" +
-      "etTraceTagV3\032\036.mlflow.SetTraceTagV3.Resp" +
-      "onse\"G\362\206\031C\n-\n\005PATCH\022\036/mlflow/traces/{tra" +
-      "ce_id}/tags\032\004\010\003\020\000\020\003*\020Set Trace Tag V3\022\225\001" +
-      "\n\016deleteTraceTag\022\026.mlflow.DeleteTraceTag" +
-      "\032\037.mlflow.DeleteTraceTag.Response\"J\362\206\031F\n" +
-      "0\n\006DELETE\022 /mlflow/traces/{request_id}/t" +
-      "ags\032\004\010\002\020\000\020\003*\020Delete Trace Tag\022\234\001\n\020delete" +
-      "TraceTagV3\022\030.mlflow.DeleteTraceTagV3\032!.m" +
-      "lflow.DeleteTraceTagV3.Response\"K\362\206\031G\n.\n" +
-      "\006DELETE\022\036/mlflow/traces/{trace_id}/tags\032" +
-      "\004\010\003\020\000\020\003*\023Delete Trace Tag V3\022u\n\tdeleteTa" +
-      "g\022\021.mlflow.DeleteTag\032\032.mlflow.DeleteTag." +
-      "Response\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/del" +
-      "ete-tag\032\004\010\002\020\000\020\001*\nDelete Tag\022e\n\006getRun\022\016." +
-      "mlflow.GetRun\032\027.mlflow.GetRun.Response\"2" +
-      "\362\206\031*\n\035\n\003GET\022\020/mlflow/runs/get\032\004\010\002\020\000\020\001*\007G" +
-      "et Run\272\214\031\000\022y\n\nsearchRuns\022\022.mlflow.Search" +
-      "Runs\032\033.mlflow.SearchRuns.Response\":\362\206\0312\n" +
-      "!\n\004POST\022\023/mlflow/runs/search\032\004\010\002\020\000\020\001*\013Se" +
-      "arch Runs\272\214\031\000\022\207\001\n\rlistArtifacts\022\025.mlflow" +
-      ".ListArtifacts\032\036.mlflow.ListArtifacts.Re" +
-      "sponse\"?\362\206\0317\n#\n\003GET\022\026/mlflow/artifacts/l" +
-      "ist\032\004\010\002\020\000\020\001*\016List Artifacts\272\214\031\000\022\302\001\n\030crea" +
-      "tePresignedUploadUrl\022 .mlflow.CreatePres" +
-      "ignedUploadUrl\032).mlflow.CreatePresignedU" +
-      "ploadUrl.Response\"Y\362\206\031U\n4\n\004POST\022&/mlflow" +
-      "/artifacts/presigned-upload-url\032\004\010\002\020\000\020\001*" +
-      "\033Create Presigned Upload URL\022\314\001\n\032createP" +
-      "resignedDownloadUrl\022\".mlflow.CreatePresi" +
-      "gnedDownloadUrl\032+.mlflow.CreatePresigned" +
-      "DownloadUrl.Response\"]\362\206\031Y\n6\n\004POST\022(/mlf" +
-      "low/artifacts/presigned-download-url\032\004\010\002" +
-      "\020\000\020\001*\035Create Presigned Download URL\022\225\001\n\020" +
-      "getMetricHistory\022\030.mlflow.GetMetricHisto" +
-      "ry\032!.mlflow.GetMetricHistory.Response\"D\362" +
-      "\206\031@\n(\n\003GET\022\033/mlflow/metrics/get-history\032" +
-      "\004\010\002\020\000\020\001*\022Get Metric History\022\267\001\n\034getMetri" +
-      "cHistoryBulkInterval\022$.mlflow.GetMetricH" +
-      "istoryBulkInterval\032-.mlflow.GetMetricHis" +
-      "toryBulkInterval.Response\"B\362\206\031:\n6\n\003GET\022)" +
-      "/mlflow/metrics/get-history-bulk-interva" +
-      "l\032\004\010\002\020\013\020\003\272\214\031\000\022p\n\010logBatch\022\020.mlflow.LogBa" +
-      "tch\032\031.mlflow.LogBatch.Response\"7\362\206\0313\n$\n\004" +
-      "POST\022\026/mlflow/runs/log-batch\032\004\010\002\020\000\020\001*\tLo" +
-      "g Batch\022p\n\010logModel\022\020.mlflow.LogModel\032\031." +
-      "mlflow.LogModel.Response\"7\362\206\0313\n$\n\004POST\022\026" +
-      "/mlflow/runs/log-model\032\004\010\002\020\000\020\001*\tLog Mode" +
-      "l\022u\n\tlogInputs\022\021.mlflow.LogInputs\032\032.mlfl" +
-      "ow.LogInputs.Response\"9\362\206\0315\n%\n\004POST\022\027/ml" +
-      "flow/runs/log-inputs\032\004\010\002\020\000\020\001*\nLog Inputs" +
-      "\022v\n\nlogOutputs\022\022.mlflow.LogOutputs\032\033.mlf" +
-      "low.LogOutputs.Response\"7\362\206\0313\n\"\n\004POST\022\024/" +
-      "mlflow/runs/outputs\032\004\010\002\020\000\020\003*\013Log Outputs" +
-      "\022\207\001\n\016searchDatasets\022\026.mlflow.SearchDatas" +
-      "ets\032\037.mlflow.SearchDatasets.Response\"<\362\206" +
-      "\0314\n0\n\004POST\022\"mlflow/experiments/search-da" +
-      "tasets\032\004\010\002\020\000\020\003\272\214\031\000\022p\n\nstartTrace\022\022.mlflo" +
-      "w.StartTrace\032\033.mlflow.StartTrace.Respons" +
-      "e\"1\362\206\031-\n\034\n\004POST\022\016/mlflow/traces\032\004\010\002\020\000\020\003*" +
-      "\013Start Trace\022v\n\010endTrace\022\020.mlflow.EndTra" +
-      "ce\032\031.mlflow.EndTrace.Response\"=\362\206\0319\n*\n\005P" +
-      "ATCH\022\033/mlflow/traces/{request_id}\032\004\010\002\020\000\020" +
-      "\003*\tEnd Trace\022\211\001\n\014getTraceInfo\022\024.mlflow.G" +
-      "etTraceInfo\032\035.mlflow.GetTraceInfo.Respon" +
-      "se\"D\362\206\031@\n-\n\003GET\022 /mlflow/traces/{request" +
-      "_id}/info\032\004\010\002\020\000\020\003*\rGet TraceInfo\022\213\001\n\016get" +
-      "TraceInfoV3\022\026.mlflow.GetTraceInfoV3\032\037.ml" +
-      "flow.GetTraceInfoV3.Response\"@\362\206\031<\n&\n\003GE" +
-      "T\022\031/mlflow/traces/{trace_id}\032\004\010\003\020\000\020\003*\020Ge" +
-      "t TraceInfo v3\022n\n\010getTrace\022\020.mlflow.GetT" +
-      "race\032\031.mlflow.GetTrace.Response\"5\362\206\0311\n\037\n" +
-      "\003GET\022\022/mlflow/traces/get\032\004\010\003\020\000\020\003*\014Get Tr" +
-      "ace v3\022\203\001\n\016batchGetTraces\022\026.mlflow.Batch" +
-      "GetTraces\032\037.mlflow.BatchGetTraces.Respon" +
-      "se\"8\362\206\0314\n$\n\003GET\022\027/mlflow/traces/batchGet" +
-      "\032\004\010\003\020\000\020\003*\nGet Traces\022\240\001\n\022batchGetTraceIn" +
-      "fos\022\032.mlflow.BatchGetTraceInfos\032#.mlflow" +
-      ".BatchGetTraceInfos.Response\"I\362\206\031E\n*\n\004PO" +
-      "ST\022\034/mlflow/traces/batchGetInfos\032\004\010\003\020\000\020\003" +
-      "*\025Batch Get Trace Infos\022w\n\014searchTraces\022" +
-      "\024.mlflow.SearchTraces\032\035.mlflow.SearchTra" +
-      "ces.Response\"2\362\206\031.\n\033\n\003GET\022\016/mlflow/trace" +
-      "s\032\004\010\002\020\000\020\003*\rSearch Traces\022\210\001\n\016searchTrace" +
-      "sV3\022\026.mlflow.SearchTracesV3\032\037.mlflow.Sea" +
-      "rchTracesV3.Response\"=\362\206\0319\n#\n\004POST\022\025/mlf" +
-      "low/traces/search\032\004\010\003\020\000\020\003*\020Search Traces" +
-      " V3\022i\n\014startTraceV3\022\024.mlflow.StartTraceV" +
-      "3\032\035.mlflow.StartTraceV3.Response\"$\362\206\031 \n\034" +
-      "\n\004POST\022\016/mlflow/traces\032\004\010\003\020\000\020\003\022\222\001\n\017linkT" +
-      "racesToRun\022\027.mlflow.LinkTracesToRun\032 .ml" +
-      "flow.LinkTracesToRun.Response\"D\362\206\031@\n(\n\004P" +
-      "OST\022\032/mlflow/traces/link-to-run\032\004\010\002\020\000\020\003*" +
-      "\022Link Traces to Run\022\237\001\n\022linkPromptsToTra" +
-      "ce\022\032.mlflow.LinkPromptsToTrace\032#.mlflow." +
-      "LinkPromptsToTrace.Response\"H\362\206\031D\n)\n\004POS" +
-      "T\022\033/mlflow/traces/link-prompts\032\004\010\002\020\000\020\003*\025" +
-      "Link Prompts to Trace\022\242\001\n\031searchUnifiedT" +
-      "raceHandler\022\033.mlflow.SearchUnifiedTraces" +
-      "\032$.mlflow.SearchUnifiedTraces.Response\"B" +
-      "\362\206\031>\n#\n\003GET\022\026/mlflow/unified-traces\032\004\010\002\020" +
-      "\000\020\003*\025Search Unified Traces\022\257\001\n\025getOnline" +
-      "TraceDetails\022\035.mlflow.GetOnlineTraceDeta" +
-      "ils\032&.mlflow.GetOnlineTraceDetails.Respo" +
-      "nse\"O\362\206\031K\n-\n\003GET\022 /mlflow/get-online-tra" +
-      "ce-details\032\004\010\002\020\000\020\003*\030Get Online Trace Det" +
-      "ails\022\206\001\n\014deleteTraces\022\024.mlflow.DeleteTra" +
-      "ces\032\035.mlflow.DeleteTraces.Response\"A\362\206\031=" +
-      "\n*\n\004POST\022\034/mlflow/traces/delete-traces\032\004" +
-      "\010\002\020\000\020\003*\rDelete Traces\022\217\001\n\016deleteTracesV3" +
-      "\022\026.mlflow.DeleteTracesV3\032\037.mlflow.Delete" +
-      "TracesV3.Response\"D\362\206\031@\n*\n\004POST\022\034/mlflow" +
-      "/traces/delete-traces\032\004\010\003\020\000\020\003*\020Delete Tr" +
-      "aces V3\022\343\001\n\037calculateTraceFilterCorrelat" +
-      "ion\022\'.mlflow.CalculateTraceFilterCorrela" +
-      "tion\0320.mlflow.CalculateTraceFilterCorrel" +
-      "ation.Response\"e\362\206\031a\n9\n\004POST\022+/mlflow/tr" +
-      "aces/calculate-filter-correlation\032\004\010\003\020\000\020" +
-      "\003*\"Calculate Trace Filter Correlation\022\225\001" +
-      "\n\021queryTraceMetrics\022\031.mlflow.QueryTraceM" +
-      "etrics\032\".mlflow.QueryTraceMetrics.Respon" +
-      "se\"A\362\206\031=\n$\n\004POST\022\026/mlflow/traces/metrics" +
-      "\032\004\010\003\020\000\020\003*\023Query Trace Metrics\022\203\001\n\016listWo" +
-      "rkspaces\022\026.mlflow.ListWorkspaces\032\037.mlflo" +
-      "w.ListWorkspaces.Response\"8\362\206\0314\n\037\n\003GET\022\022" +
-      "/mlflow/workspaces\032\004\010\003\020\000\020\003*\017List Workspa" +
-      "ces\022\210\001\n\017createWorkspace\022\027.mlflow.CreateW" +
-      "orkspace\032 .mlflow.CreateWorkspace.Respon" +
-      "se\":\362\206\0316\n \n\004POST\022\022/mlflow/workspaces\032\004\010\003" +
-      "\020\000\020\003*\020Create Workspace\022\214\001\n\014getWorkspace\022" +
-      "\024.mlflow.GetWorkspace\032\035.mlflow.GetWorksp" +
-      "ace.Response\"G\362\206\031C\n0\n\003GET\022#/mlflow/works" +
-      "paces/{workspace_name}\032\004\010\003\020\000\020\003*\rGet Work" +
-      "space\022\232\001\n\017updateWorkspace\022\027.mlflow.Updat" +
-      "eWorkspace\032 .mlflow.UpdateWorkspace.Resp" +
-      "onse\"L\362\206\031H\n2\n\005PATCH\022#/mlflow/workspaces/" +
-      "{workspace_name}\032\004\010\003\020\000\020\003*\020Update Workspa" +
-      "ce\022\233\001\n\017deleteWorkspace\022\027.mlflow.DeleteWo" +
-      "rkspace\032 .mlflow.DeleteWorkspace.Respons" +
-      "e\"M\362\206\031I\n3\n\006DELETE\022#/mlflow/workspaces/{w" +
-      "orkspace_name}\032\004\010\003\020\000\020\003*\020Delete Workspace" +
-      "\022\224\001\n\021createLoggedModel\022\031.mlflow.CreateLo" +
-      "ggedModel\032\".mlflow.CreateLoggedModel.Res" +
-      "ponse\"@\362\206\031<\n#\n\004POST\022\025/mlflow/logged-mode" +
-      "ls\032\004\010\002\020\000\020\003*\023Create Logged Model\022\250\001\n\023fina" +
-      "lizeLoggedModel\022\033.mlflow.FinalizeLoggedM" +
-      "odel\032$.mlflow.FinalizeLoggedModel.Respon" +
-      "se\"N\362\206\031J\n/\n\005PATCH\022 /mlflow/logged-models" +
-      "/{model_id}\032\004\010\002\020\000\020\003*\025Finalize Logged Mod" +
-      "el\022\222\001\n\016getLoggedModel\022\026.mlflow.GetLogged" +
-      "Model\032\037.mlflow.GetLoggedModel.Response\"G" +
-      "\362\206\031C\n-\n\003GET\022 /mlflow/logged-models/{mode" +
-      "l_id}\032\004\010\002\020\000\020\003*\020Get Logged Model\022\243\001\n\021dele" +
-      "teLoggedModel\022\031.mlflow.DeleteLoggedModel" +
-      "\032\".mlflow.DeleteLoggedModel.Response\"O\362\206" +
-      "\031K\n0\n\006DELETE\022 /mlflow/logged-models/{mod" +
-      "el_id}\032\004\010\002\020\000\020\003*\025Delete a Logged Model\022\236\001" +
-      "\n\022searchLoggedModels\022\032.mlflow.SearchLogg" +
-      "edModels\032#.mlflow.SearchLoggedModels.Res" +
-      "ponse\"G\362\206\031C\n*\n\004POST\022\034/mlflow/logged-mode" +
-      "ls/search\032\004\010\002\020\000\020\003*\023Search LoggedModels\022\251" +
-      "\001\n\022setLoggedModelTags\022\032.mlflow.SetLogged" +
-      "ModelTags\032#.mlflow.SetLoggedModelTags.Re" +
-      "sponse\"R\362\206\031N\n4\n\005PATCH\022%/mlflow/logged-mo" +
-      "dels/{model_id}/tags\032\004\010\002\020\000\020\003*\024Set Logged" +
-      " Model Tag\022\275\001\n\024deleteLoggedModelTag\022\034.ml" +
-      "flow.DeleteLoggedModelTag\032%.mlflow.Delet" +
-      "eLoggedModelTag.Response\"`\362\206\031\\\n?\n\006DELETE" +
-      "\022//mlflow/logged-models/{model_id}/tags/" +
-      "{tag_key}\032\004\010\002\020\000\020\003*\027Delete Logged Model T" +
-      "ag\022\326\001\n\030listLoggedModelArtifacts\022 .mlflow" +
-      ".ListLoggedModelArtifacts\032).mlflow.ListL" +
-      "oggedModelArtifacts.Response\"m\362\206\031i\nC\n\003GE" +
-      "T\0226/mlflow/logged-models/{model_id}/arti" +
-      "facts/directories\032\004\010\002\020\000\020\003* List Artifact" +
-      "s for Logged Models\022\301\001\n\024LogLoggedModelPa" +
-      "rams\022#.mlflow.LogLoggedModelParamsReques" +
-      "t\032,.mlflow.LogLoggedModelParamsRequest.R" +
-      "esponse\"V\362\206\031R\n5\n\004POST\022\'/mlflow/logged-mo" +
-      "dels/{model_id}/params\032\004\010\002\020\000\020\003*\027Log Logg" +
-      "ed Model Params\022\260\001\n\rGetAssessment\022\034.mlfl" +
-      "ow.GetAssessmentRequest\032%.mlflow.GetAsse" +
-      "ssmentRequest.Response\"Z\362\206\031V\nB\n\003GET\0225/ml" +
-      "flow/traces/{trace_id}/assessments/{asse" +
-      "ssment_id}\032\004\010\003\020\000\020\003*\016Get Assessment\022\337\001\n\020c" +
-      "reateAssessment\022\030.mlflow.CreateAssessmen" +
-      "t\032!.mlflow.CreateAssessment.Response\"\215\001\362" +
-      "\206\031\210\001\n>\n\004POST\0220/mlflow/traces/{assessment" +
-      ".trace_id}/assessments\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001" +
-      "*:Create an assessment of a trace or a s" +
-      "pan within the trace\022\320\001\n\020updateAssessmen" +
-      "t\022\030.mlflow.UpdateAssessment\032!.mlflow.Upd" +
-      "ateAssessment.Response\"\177\362\206\031{\nD\n\005PATCH\0225/" +
-      "mlflow/traces/{trace_id}/assessments/{as" +
-      "sessment_id}\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\001*)Update an " +
-      "existing assessment on a trace.\022\261\001\n\020dele" +
-      "teAssessment\022\030.mlflow.DeleteAssessment\032!" +
-      ".mlflow.DeleteAssessment.Response\"`\362\206\031\\\n" +
-      "E\n\006DELETE\0225/mlflow/traces/{trace_id}/ass" +
-      "essments/{assessment_id}\032\004\010\003\020\000\020\003*\021Delete" +
-      " Assessment\022\205\001\n\013createIssue\022\032.mlflow.iss" +
-      "ues.CreateIssue\032#.mlflow.issues.CreateIs" +
-      "sue.Response\"5\362\206\0311\n\034\n\004POST\022\016/mlflow/issu" +
-      "es\032\004\010\003\020\000\020\003*\017Create an issue\022\232\001\n\013updateIs" +
-      "sue\022\032.mlflow.issues.UpdateIssue\032#.mlflow" +
-      ".issues.UpdateIssue.Response\"J\362\206\031F\n(\n\005PA" +
-      "TCH\022\031/mlflow/issues/{issue_id}\032\004\010\003\020\000\020\003*\030" +
-      "Update an existing issue\022\211\001\n\010getIssue\022\027." +
-      "mlflow.issues.GetIssue\032 .mlflow.issues.G" +
-      "etIssue.Response\"B\362\206\031>\n&\n\003GET\022\031/mlflow/i" +
-      "ssues/{issue_id}\032\004\010\003\020\000\020\003*\022Get an issue b" +
-      "y ID\022\215\001\n\014searchIssues\022\033.mlflow.issues.Se" +
-      "archIssues\032$.mlflow.issues.SearchIssues." +
-      "Response\":\362\206\0316\n#\n\004POST\022\025/mlflow/issues/s" +
-      "earch\032\004\010\003\020\000\020\003*\rSearch issues\022\303\001\n\021createL" +
-      "abelSchema\022\'.mlflow.label_schemas.Create" +
-      "LabelSchema\0320.mlflow.label_schemas.Creat" +
-      "eLabelSchema.Response\"S\362\206\031O\n*\n\004POST\022\034/ml" +
-      "flow/label-schemas/create\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
-      "\014\030\001*\025Create a label schema\022\267\001\n\016getLabelS" +
-      "chema\022$.mlflow.label_schemas.GetLabelSch" +
-      "ema\032-.mlflow.label_schemas.GetLabelSchem" +
-      "a.Response\"P\362\206\031L\n&\n\003GET\022\031/mlflow/label-s" +
-      "chemas/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\030Get a label " +
-      "schema by ID\022\323\001\n\024getLabelSchemaByName\022*." +
-      "mlflow.label_schemas.GetLabelSchemaByNam" +
-      "e\0323.mlflow.label_schemas.GetLabelSchemaB" +
-      "yName.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/lab" +
-      "el-schemas/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032" +
-      "Get a label schema by name\022\270\001\n\020listLabel" +
-      "Schemas\022&.mlflow.label_schemas.ListLabel" +
-      "Schemas\032/.mlflow.label_schemas.ListLabel" +
-      "Schemas.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/l" +
-      "abel-schemas/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List " +
-      "label schemas\022\304\001\n\021updateLabelSchema\022\'.ml" +
-      "flow.label_schemas.UpdateLabelSchema\0320.m" +
-      "lflow.label_schemas.UpdateLabelSchema.Re" +
-      "sponse\"T\362\206\031P\n+\n\005PATCH\022\034/mlflow/label-sch" +
-      "emas/update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Update a " +
-      "label schema\022\300\001\n\021deleteLabelSchema\022\'.mlf" +
-      "low.label_schemas.DeleteLabelSchema\0320.ml" +
-      "flow.label_schemas.DeleteLabelSchema.Res" +
-      "ponse\"P\362\206\031L\n,\n\006DELETE\022\034/mlflow/label-sch" +
-      "emas/delete\032\004\010\003\020\000\020\003\030\350\007\030\001*\025Delete a label" +
-      " schema\022\232\001\n\rcreateDataset\022\025.mlflow.Creat" +
-      "eDataset\032\036.mlflow.CreateDataset.Response" +
-      "\"R\362\206\031N\n%\n\004POST\022\027/mlflow/datasets/create\032" +
-      "\004\010\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001*\031Create Evaluation Dat" +
-      "aset\022\221\001\n\ngetDataset\022\022.mlflow.GetDataset\032" +
-      "\033.mlflow.GetDataset.Response\"R\362\206\031N\n*\n\003GE" +
-      "T\022\035/mlflow/datasets/{dataset_id}\032\004\010\003\020\000\020\003" +
-      "\030\350\007\030\272\027\030\001*\026Get Evaluation Dataset\022\240\001\n\rdel" +
-      "eteDataset\022\025.mlflow.DeleteDataset\032\036.mlfl" +
-      "ow.DeleteDataset.Response\"X\362\206\031T\n-\n\006DELET" +
-      "E\022\035/mlflow/datasets/{dataset_id}\032\004\010\003\020\000\020\003" +
-      "\030\350\007\030\272\027\030\001*\031Delete Evaluation Dataset\022\335\001\n\030" +
-      "searchEvaluationDatasets\022 .mlflow.Search" +
-      "EvaluationDatasets\032).mlflow.SearchEvalua" +
-      "tionDatasets.Response\"t\362\206\031p\n%\n\004POST\022\027/ml" +
-      "flow/datasets/search\032\004\010\003\020\000\n$\n\003GET\022\027/mlfl" +
-      "ow/datasets/search\032\004\010\003\020\000\020\003\030\350\007\030\001*\032Search " +
-      "Evaluation Datasets\022\251\001\n\016setDatasetTags\022\026" +
-      ".mlflow.SetDatasetTags\032\037.mlflow.SetDatas" +
-      "etTags.Response\"^\362\206\031Z\n1\n\005PATCH\022\"/mlflow/" +
-      "datasets/{dataset_id}/tags\032\004\010\003\020\000\020\003\030\350\007\030\272\027" +
-      "\030\001*\033Set Evaluation Dataset Tags\022\270\001\n\020dele" +
-      "teDatasetTag\022\030.mlflow.DeleteDatasetTag\032!" +
-      ".mlflow.DeleteDatasetTag.Response\"g\362\206\031c\n" +
-      "8\n\006DELETE\022(/mlflow/datasets/{dataset_id}" +
-      "/tags/{key}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\035Delete Eval" +
-      "uation Dataset Tag\022\303\001\n\024upsertDatasetReco" +
-      "rds\022\034.mlflow.UpsertDatasetRecords\032%.mlfl" +
-      "ow.UpsertDatasetRecords.Response\"f\362\206\031b\n3" +
-      "\n\004POST\022%/mlflow/datasets/{dataset_id}/re" +
-      "cords\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*!Upsert Evaluation" +
-      " Dataset Records\022\326\001\n\027getDatasetExperimen" +
-      "tIds\022\037.mlflow.GetDatasetExperimentIds\032(." +
-      "mlflow.GetDatasetExperimentIds.Response\"" +
-      "p\362\206\031l\n9\n\003GET\022,/mlflow/datasets/{dataset_" +
-      "id}/experiment-ids\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*%Get " +
-      "Evaluation Dataset Experiment IDs\022\212\001\n\016re" +
-      "gisterScorer\022\026.mlflow.RegisterScorer\032\037.m" +
-      "lflow.RegisterScorer.Response\"?\362\206\031;\n&\n\004P" +
-      "OST\022\030/mlflow/scorers/register\032\004\010\003\020\000\020\001*\017R" +
-      "egister Scorer\022y\n\013listScorers\022\023.mlflow.L" +
-      "istScorers\032\034.mlflow.ListScorers.Response" +
-      "\"7\362\206\0313\n!\n\003GET\022\024/mlflow/scorers/list\032\004\010\003\020" +
-      "\000\020\001*\014List Scorers\022\232\001\n\022listScorerVersions" +
-      "\022\032.mlflow.ListScorerVersions\032#.mlflow.Li" +
-      "stScorerVersions.Response\"C\362\206\031?\n%\n\003GET\022\030" +
-      "/mlflow/scorers/versions\032\004\010\003\020\000\020\001*\024List S" +
-      "corer Versions\022p\n\tgetScorer\022\021.mlflow.Get" +
-      "Scorer\032\032.mlflow.GetScorer.Response\"4\362\206\0310" +
-      "\n \n\003GET\022\023/mlflow/scorers/get\032\004\010\003\020\000\020\001*\nGe" +
-      "t Scorer\022\202\001\n\014deleteScorer\022\024.mlflow.Delet" +
-      "eScorer\032\035.mlflow.DeleteScorer.Response\"=" +
-      "\362\206\0319\n&\n\006DELETE\022\026/mlflow/scorers/delete\032\004" +
-      "\010\003\020\000\020\001*\rDelete Scorer\022\266\001\n\021getDatasetReco" +
-      "rds\022\031.mlflow.GetDatasetRecords\032\".mlflow." +
-      "GetDatasetRecords.Response\"b\362\206\031^\n2\n\003GET\022" +
+      "s/update\032\004\010\002\020\000\020\001*\nUpdate Run\022q\n\tdeleteRu" +
+      "n\022\021.mlflow.DeleteRun\032\032.mlflow.DeleteRun." +
+      "Response\"5\362\206\0311\n!\n\004POST\022\023/mlflow/runs/del" +
+      "ete\032\004\010\002\020\000\020\001*\nDelete Run\022v\n\nrestoreRun\022\022." +
+      "mlflow.RestoreRun\032\033.mlflow.RestoreRun.Re" +
+      "sponse\"7\362\206\0313\n\"\n\004POST\022\024/mlflow/runs/resto" +
+      "re\032\004\010\002\020\000\020\001*\013Restore Run\022u\n\tlogMetric\022\021.m" +
+      "lflow.LogMetric\032\032.mlflow.LogMetric.Respo" +
+      "nse\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/log-metr" +
+      "ic\032\004\010\002\020\000\020\001*\nLog Metric\022t\n\010logParam\022\020.mlf" +
+      "low.LogParam\032\031.mlflow.LogParam.Response\"" +
+      ";\362\206\0317\n(\n\004POST\022\032/mlflow/runs/log-paramete" +
+      "r\032\004\010\002\020\000\020\001*\tLog Param\022\241\001\n\020setExperimentTa" +
+      "g\022\030.mlflow.SetExperimentTag\032!.mlflow.Set" +
+      "ExperimentTag.Response\"P\362\206\031L\n4\n\004POST\022&/m" +
+      "lflow/experiments/set-experiment-tag\032\004\010\002" +
+      "\020\000\020\001*\022Set Experiment Tag\022\260\001\n\023deleteExper" +
+      "imentTag\022\033.mlflow.DeleteExperimentTag\032$." +
+      "mlflow.DeleteExperimentTag.Response\"V\362\206\031" +
+      "R\n7\n\004POST\022)/mlflow/experiments/delete-ex" +
+      "periment-tag\032\004\010\002\020\000\020\001*\025Delete Experiment " +
+      "Tag\022f\n\006setTag\022\016.mlflow.SetTag\032\027.mlflow.S" +
+      "etTag.Response\"3\362\206\031/\n\"\n\004POST\022\024/mlflow/ru" +
+      "ns/set-tag\032\004\010\002\020\000\020\001*\007Set Tag\022\210\001\n\013setTrace" +
+      "Tag\022\023.mlflow.SetTraceTag\032\034.mlflow.SetTra" +
+      "ceTag.Response\"F\362\206\031B\n/\n\005PATCH\022 /mlflow/t" +
+      "races/{request_id}/tags\032\004\010\002\020\000\020\003*\rSet Tra" +
+      "ce Tag\022\217\001\n\rsetTraceTagV3\022\025.mlflow.SetTra" +
+      "ceTagV3\032\036.mlflow.SetTraceTagV3.Response\"" +
+      "G\362\206\031C\n-\n\005PATCH\022\036/mlflow/traces/{trace_id" +
+      "}/tags\032\004\010\003\020\000\020\003*\020Set Trace Tag V3\022\225\001\n\016del" +
+      "eteTraceTag\022\026.mlflow.DeleteTraceTag\032\037.ml" +
+      "flow.DeleteTraceTag.Response\"J\362\206\031F\n0\n\006DE" +
+      "LETE\022 /mlflow/traces/{request_id}/tags\032\004" +
+      "\010\002\020\000\020\003*\020Delete Trace Tag\022\234\001\n\020deleteTrace" +
+      "TagV3\022\030.mlflow.DeleteTraceTagV3\032!.mlflow" +
+      ".DeleteTraceTagV3.Response\"K\362\206\031G\n.\n\006DELE" +
+      "TE\022\036/mlflow/traces/{trace_id}/tags\032\004\010\003\020\000" +
+      "\020\003*\023Delete Trace Tag V3\022u\n\tdeleteTag\022\021.m" +
+      "lflow.DeleteTag\032\032.mlflow.DeleteTag.Respo" +
+      "nse\"9\362\206\0315\n%\n\004POST\022\027/mlflow/runs/delete-t" +
+      "ag\032\004\010\002\020\000\020\001*\nDelete Tag\022e\n\006getRun\022\016.mlflo" +
+      "w.GetRun\032\027.mlflow.GetRun.Response\"2\362\206\031*\n" +
+      "\035\n\003GET\022\020/mlflow/runs/get\032\004\010\002\020\000\020\001*\007Get Ru" +
+      "n\272\214\031\000\022y\n\nsearchRuns\022\022.mlflow.SearchRuns\032" +
+      "\033.mlflow.SearchRuns.Response\":\362\206\0312\n!\n\004PO" +
+      "ST\022\023/mlflow/runs/search\032\004\010\002\020\000\020\001*\013Search " +
+      "Runs\272\214\031\000\022\207\001\n\rlistArtifacts\022\025.mlflow.List" +
+      "Artifacts\032\036.mlflow.ListArtifacts.Respons" +
+      "e\"?\362\206\0317\n#\n\003GET\022\026/mlflow/artifacts/list\032\004" +
+      "\010\002\020\000\020\001*\016List Artifacts\272\214\031\000\022\302\001\n\030createPre" +
+      "signedUploadUrl\022 .mlflow.CreatePresigned" +
+      "UploadUrl\032).mlflow.CreatePresignedUpload" +
+      "Url.Response\"Y\362\206\031U\n4\n\004POST\022&/mlflow/arti" +
+      "facts/presigned-upload-url\032\004\010\002\020\000\020\001*\033Crea" +
+      "te Presigned Upload URL\022\314\001\n\032createPresig" +
+      "nedDownloadUrl\022\".mlflow.CreatePresignedD" +
+      "ownloadUrl\032+.mlflow.CreatePresignedDownl" +
+      "oadUrl.Response\"]\362\206\031Y\n6\n\004POST\022(/mlflow/a" +
+      "rtifacts/presigned-download-url\032\004\010\002\020\000\020\001*" +
+      "\035Create Presigned Download URL\022\225\001\n\020getMe" +
+      "tricHistory\022\030.mlflow.GetMetricHistory\032!." +
+      "mlflow.GetMetricHistory.Response\"D\362\206\031@\n(" +
+      "\n\003GET\022\033/mlflow/metrics/get-history\032\004\010\002\020\000" +
+      "\020\001*\022Get Metric History\022\267\001\n\034getMetricHist" +
+      "oryBulkInterval\022$.mlflow.GetMetricHistor" +
+      "yBulkInterval\032-.mlflow.GetMetricHistoryB" +
+      "ulkInterval.Response\"B\362\206\031:\n6\n\003GET\022)/mlfl" +
+      "ow/metrics/get-history-bulk-interval\032\004\010\002" +
+      "\020\013\020\003\272\214\031\000\022p\n\010logBatch\022\020.mlflow.LogBatch\032\031" +
+      ".mlflow.LogBatch.Response\"7\362\206\0313\n$\n\004POST\022" +
+      "\026/mlflow/runs/log-batch\032\004\010\002\020\000\020\001*\tLog Bat" +
+      "ch\022p\n\010logModel\022\020.mlflow.LogModel\032\031.mlflo" +
+      "w.LogModel.Response\"7\362\206\0313\n$\n\004POST\022\026/mlfl" +
+      "ow/runs/log-model\032\004\010\002\020\000\020\001*\tLog Model\022u\n\t" +
+      "logInputs\022\021.mlflow.LogInputs\032\032.mlflow.Lo" +
+      "gInputs.Response\"9\362\206\0315\n%\n\004POST\022\027/mlflow/" +
+      "runs/log-inputs\032\004\010\002\020\000\020\001*\nLog Inputs\022v\n\nl" +
+      "ogOutputs\022\022.mlflow.LogOutputs\032\033.mlflow.L" +
+      "ogOutputs.Response\"7\362\206\0313\n\"\n\004POST\022\024/mlflo" +
+      "w/runs/outputs\032\004\010\002\020\000\020\003*\013Log Outputs\022\207\001\n\016" +
+      "searchDatasets\022\026.mlflow.SearchDatasets\032\037" +
+      ".mlflow.SearchDatasets.Response\"<\362\206\0314\n0\n" +
+      "\004POST\022\"mlflow/experiments/search-dataset" +
+      "s\032\004\010\002\020\000\020\003\272\214\031\000\022p\n\nstartTrace\022\022.mlflow.Sta" +
+      "rtTrace\032\033.mlflow.StartTrace.Response\"1\362\206" +
+      "\031-\n\034\n\004POST\022\016/mlflow/traces\032\004\010\002\020\000\020\003*\013Star" +
+      "t Trace\022v\n\010endTrace\022\020.mlflow.EndTrace\032\031." +
+      "mlflow.EndTrace.Response\"=\362\206\0319\n*\n\005PATCH\022" +
+      "\033/mlflow/traces/{request_id}\032\004\010\002\020\000\020\003*\tEn" +
+      "d Trace\022\211\001\n\014getTraceInfo\022\024.mlflow.GetTra" +
+      "ceInfo\032\035.mlflow.GetTraceInfo.Response\"D\362" +
+      "\206\031@\n-\n\003GET\022 /mlflow/traces/{request_id}/" +
+      "info\032\004\010\002\020\000\020\003*\rGet TraceInfo\022\213\001\n\016getTrace" +
+      "InfoV3\022\026.mlflow.GetTraceInfoV3\032\037.mlflow." +
+      "GetTraceInfoV3.Response\"@\362\206\031<\n&\n\003GET\022\031/m" +
+      "lflow/traces/{trace_id}\032\004\010\003\020\000\020\003*\020Get Tra" +
+      "ceInfo v3\022n\n\010getTrace\022\020.mlflow.GetTrace\032" +
+      "\031.mlflow.GetTrace.Response\"5\362\206\0311\n\037\n\003GET\022" +
+      "\022/mlflow/traces/get\032\004\010\003\020\000\020\003*\014Get Trace v" +
+      "3\022\203\001\n\016batchGetTraces\022\026.mlflow.BatchGetTr" +
+      "aces\032\037.mlflow.BatchGetTraces.Response\"8\362" +
+      "\206\0314\n$\n\003GET\022\027/mlflow/traces/batchGet\032\004\010\003\020" +
+      "\000\020\003*\nGet Traces\022\240\001\n\022batchGetTraceInfos\022\032" +
+      ".mlflow.BatchGetTraceInfos\032#.mlflow.Batc" +
+      "hGetTraceInfos.Response\"I\362\206\031E\n*\n\004POST\022\034/" +
+      "mlflow/traces/batchGetInfos\032\004\010\003\020\000\020\003*\025Bat" +
+      "ch Get Trace Infos\022w\n\014searchTraces\022\024.mlf" +
+      "low.SearchTraces\032\035.mlflow.SearchTraces.R" +
+      "esponse\"2\362\206\031.\n\033\n\003GET\022\016/mlflow/traces\032\004\010\002" +
+      "\020\000\020\003*\rSearch Traces\022\210\001\n\016searchTracesV3\022\026" +
+      ".mlflow.SearchTracesV3\032\037.mlflow.SearchTr" +
+      "acesV3.Response\"=\362\206\0319\n#\n\004POST\022\025/mlflow/t" +
+      "races/search\032\004\010\003\020\000\020\003*\020Search Traces V3\022i" +
+      "\n\014startTraceV3\022\024.mlflow.StartTraceV3\032\035.m" +
+      "lflow.StartTraceV3.Response\"$\362\206\031 \n\034\n\004POS" +
+      "T\022\016/mlflow/traces\032\004\010\003\020\000\020\003\022\222\001\n\017linkTraces" +
+      "ToRun\022\027.mlflow.LinkTracesToRun\032 .mlflow." +
+      "LinkTracesToRun.Response\"D\362\206\031@\n(\n\004POST\022\032" +
+      "/mlflow/traces/link-to-run\032\004\010\002\020\000\020\003*\022Link" +
+      " Traces to Run\022\237\001\n\022linkPromptsToTrace\022\032." +
+      "mlflow.LinkPromptsToTrace\032#.mlflow.LinkP" +
+      "romptsToTrace.Response\"H\362\206\031D\n)\n\004POST\022\033/m" +
+      "lflow/traces/link-prompts\032\004\010\002\020\000\020\003*\025Link " +
+      "Prompts to Trace\022\242\001\n\031searchUnifiedTraceH" +
+      "andler\022\033.mlflow.SearchUnifiedTraces\032$.ml" +
+      "flow.SearchUnifiedTraces.Response\"B\362\206\031>\n" +
+      "#\n\003GET\022\026/mlflow/unified-traces\032\004\010\002\020\000\020\003*\025" +
+      "Search Unified Traces\022\257\001\n\025getOnlineTrace" +
+      "Details\022\035.mlflow.GetOnlineTraceDetails\032&" +
+      ".mlflow.GetOnlineTraceDetails.Response\"O" +
+      "\362\206\031K\n-\n\003GET\022 /mlflow/get-online-trace-de" +
+      "tails\032\004\010\002\020\000\020\003*\030Get Online Trace Details\022" +
+      "\206\001\n\014deleteTraces\022\024.mlflow.DeleteTraces\032\035" +
+      ".mlflow.DeleteTraces.Response\"A\362\206\031=\n*\n\004P" +
+      "OST\022\034/mlflow/traces/delete-traces\032\004\010\002\020\000\020" +
+      "\003*\rDelete Traces\022\217\001\n\016deleteTracesV3\022\026.ml" +
+      "flow.DeleteTracesV3\032\037.mlflow.DeleteTrace" +
+      "sV3.Response\"D\362\206\031@\n*\n\004POST\022\034/mlflow/trac" +
+      "es/delete-traces\032\004\010\003\020\000\020\003*\020Delete Traces " +
+      "V3\022\343\001\n\037calculateTraceFilterCorrelation\022\'" +
+      ".mlflow.CalculateTraceFilterCorrelation\032" +
+      "0.mlflow.CalculateTraceFilterCorrelation" +
+      ".Response\"e\362\206\031a\n9\n\004POST\022+/mlflow/traces/" +
+      "calculate-filter-correlation\032\004\010\003\020\000\020\003*\"Ca" +
+      "lculate Trace Filter Correlation\022\225\001\n\021que" +
+      "ryTraceMetrics\022\031.mlflow.QueryTraceMetric" +
+      "s\032\".mlflow.QueryTraceMetrics.Response\"A\362" +
+      "\206\031=\n$\n\004POST\022\026/mlflow/traces/metrics\032\004\010\003\020" +
+      "\000\020\003*\023Query Trace Metrics\022\203\001\n\016listWorkspa" +
+      "ces\022\026.mlflow.ListWorkspaces\032\037.mlflow.Lis" +
+      "tWorkspaces.Response\"8\362\206\0314\n\037\n\003GET\022\022/mlfl" +
+      "ow/workspaces\032\004\010\003\020\000\020\003*\017List Workspaces\022\210" +
+      "\001\n\017createWorkspace\022\027.mlflow.CreateWorksp" +
+      "ace\032 .mlflow.CreateWorkspace.Response\":\362" +
+      "\206\0316\n \n\004POST\022\022/mlflow/workspaces\032\004\010\003\020\000\020\003*" +
+      "\020Create Workspace\022\214\001\n\014getWorkspace\022\024.mlf" +
+      "low.GetWorkspace\032\035.mlflow.GetWorkspace.R" +
+      "esponse\"G\362\206\031C\n0\n\003GET\022#/mlflow/workspaces" +
+      "/{workspace_name}\032\004\010\003\020\000\020\003*\rGet Workspace" +
+      "\022\232\001\n\017updateWorkspace\022\027.mlflow.UpdateWork" +
+      "space\032 .mlflow.UpdateWorkspace.Response\"" +
+      "L\362\206\031H\n2\n\005PATCH\022#/mlflow/workspaces/{work" +
+      "space_name}\032\004\010\003\020\000\020\003*\020Update Workspace\022\233\001" +
+      "\n\017deleteWorkspace\022\027.mlflow.DeleteWorkspa" +
+      "ce\032 .mlflow.DeleteWorkspace.Response\"M\362\206" +
+      "\031I\n3\n\006DELETE\022#/mlflow/workspaces/{worksp" +
+      "ace_name}\032\004\010\003\020\000\020\003*\020Delete Workspace\022\224\001\n\021" +
+      "createLoggedModel\022\031.mlflow.CreateLoggedM" +
+      "odel\032\".mlflow.CreateLoggedModel.Response" +
+      "\"@\362\206\031<\n#\n\004POST\022\025/mlflow/logged-models\032\004\010" +
+      "\002\020\000\020\003*\023Create Logged Model\022\250\001\n\023finalizeL" +
+      "oggedModel\022\033.mlflow.FinalizeLoggedModel\032" +
+      "$.mlflow.FinalizeLoggedModel.Response\"N\362" +
+      "\206\031J\n/\n\005PATCH\022 /mlflow/logged-models/{mod" +
+      "el_id}\032\004\010\002\020\000\020\003*\025Finalize Logged Model\022\222\001" +
+      "\n\016getLoggedModel\022\026.mlflow.GetLoggedModel" +
+      "\032\037.mlflow.GetLoggedModel.Response\"G\362\206\031C\n" +
+      "-\n\003GET\022 /mlflow/logged-models/{model_id}" +
+      "\032\004\010\002\020\000\020\003*\020Get Logged Model\022\243\001\n\021deleteLog" +
+      "gedModel\022\031.mlflow.DeleteLoggedModel\032\".ml" +
+      "flow.DeleteLoggedModel.Response\"O\362\206\031K\n0\n" +
+      "\006DELETE\022 /mlflow/logged-models/{model_id" +
+      "}\032\004\010\002\020\000\020\003*\025Delete a Logged Model\022\236\001\n\022sea" +
+      "rchLoggedModels\022\032.mlflow.SearchLoggedMod" +
+      "els\032#.mlflow.SearchLoggedModels.Response" +
+      "\"G\362\206\031C\n*\n\004POST\022\034/mlflow/logged-models/se" +
+      "arch\032\004\010\002\020\000\020\003*\023Search LoggedModels\022\251\001\n\022se" +
+      "tLoggedModelTags\022\032.mlflow.SetLoggedModel" +
+      "Tags\032#.mlflow.SetLoggedModelTags.Respons" +
+      "e\"R\362\206\031N\n4\n\005PATCH\022%/mlflow/logged-models/" +
+      "{model_id}/tags\032\004\010\002\020\000\020\003*\024Set Logged Mode" +
+      "l Tag\022\275\001\n\024deleteLoggedModelTag\022\034.mlflow." +
+      "DeleteLoggedModelTag\032%.mlflow.DeleteLogg" +
+      "edModelTag.Response\"`\362\206\031\\\n?\n\006DELETE\022//ml" +
+      "flow/logged-models/{model_id}/tags/{tag_" +
+      "key}\032\004\010\002\020\000\020\003*\027Delete Logged Model Tag\022\326\001" +
+      "\n\030listLoggedModelArtifacts\022 .mlflow.List" +
+      "LoggedModelArtifacts\032).mlflow.ListLogged" +
+      "ModelArtifacts.Response\"m\362\206\031i\nC\n\003GET\0226/m" +
+      "lflow/logged-models/{model_id}/artifacts" +
+      "/directories\032\004\010\002\020\000\020\003* List Artifacts for" +
+      " Logged Models\022\301\001\n\024LogLoggedModelParams\022" +
+      "#.mlflow.LogLoggedModelParamsRequest\032,.m" +
+      "lflow.LogLoggedModelParamsRequest.Respon" +
+      "se\"V\362\206\031R\n5\n\004POST\022\'/mlflow/logged-models/" +
+      "{model_id}/params\032\004\010\002\020\000\020\003*\027Log Logged Mo" +
+      "del Params\022\260\001\n\rGetAssessment\022\034.mlflow.Ge" +
+      "tAssessmentRequest\032%.mlflow.GetAssessmen" +
+      "tRequest.Response\"Z\362\206\031V\nB\n\003GET\0225/mlflow/" +
+      "traces/{trace_id}/assessments/{assessmen" +
+      "t_id}\032\004\010\003\020\000\020\003*\016Get Assessment\022\337\001\n\020create" +
+      "Assessment\022\030.mlflow.CreateAssessment\032!.m" +
+      "lflow.CreateAssessment.Response\"\215\001\362\206\031\210\001\n" +
+      ">\n\004POST\0220/mlflow/traces/{assessment.trac" +
+      "e_id}/assessments\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\014\030\001*:Cre" +
+      "ate an assessment of a trace or a span w" +
+      "ithin the trace\022\320\001\n\020updateAssessment\022\030.m" +
+      "lflow.UpdateAssessment\032!.mlflow.UpdateAs" +
+      "sessment.Response\"\177\362\206\031{\nD\n\005PATCH\0225/mlflo" +
+      "w/traces/{trace_id}/assessments/{assessm" +
+      "ent_id}\032\004\010\003\020\000\020\003\030\350\007\030\356\007\030\001*)Update an exist" +
+      "ing assessment on a trace.\022\261\001\n\020deleteAss" +
+      "essment\022\030.mlflow.DeleteAssessment\032!.mlfl" +
+      "ow.DeleteAssessment.Response\"`\362\206\031\\\nE\n\006DE" +
+      "LETE\0225/mlflow/traces/{trace_id}/assessme" +
+      "nts/{assessment_id}\032\004\010\003\020\000\020\003*\021Delete Asse" +
+      "ssment\022\205\001\n\013createIssue\022\032.mlflow.issues.C" +
+      "reateIssue\032#.mlflow.issues.CreateIssue.R" +
+      "esponse\"5\362\206\0311\n\034\n\004POST\022\016/mlflow/issues\032\004\010" +
+      "\003\020\000\020\003*\017Create an issue\022\232\001\n\013updateIssue\022\032" +
+      ".mlflow.issues.UpdateIssue\032#.mlflow.issu" +
+      "es.UpdateIssue.Response\"J\362\206\031F\n(\n\005PATCH\022\031" +
+      "/mlflow/issues/{issue_id}\032\004\010\003\020\000\020\003*\030Updat" +
+      "e an existing issue\022\211\001\n\010getIssue\022\027.mlflo" +
+      "w.issues.GetIssue\032 .mlflow.issues.GetIss" +
+      "ue.Response\"B\362\206\031>\n&\n\003GET\022\031/mlflow/issues" +
+      "/{issue_id}\032\004\010\003\020\000\020\003*\022Get an issue by ID\022" +
+      "\215\001\n\014searchIssues\022\033.mlflow.issues.SearchI" +
+      "ssues\032$.mlflow.issues.SearchIssues.Respo" +
+      "nse\":\362\206\0316\n#\n\004POST\022\025/mlflow/issues/search" +
+      "\032\004\010\003\020\000\020\003*\rSearch issues\022\215\001\n\014detectIssues" +
+      "\022\033.mlflow.issues.DetectIssues\032$.mlflow.i" +
+      "ssues.DetectIssues.Response\":\362\206\0316\n#\n\004POS" +
+      "T\022\025/mlflow/issues/detect\032\004\010\003\020\000\020\003*\rDetect" +
+      " issues\022\302\001\n\024getIssueDetectionRun\022#.mlflo" +
+      "w.issues.GetIssueDetectionRun\032,.mlflow.i" +
+      "ssues.GetIssueDetectionRun.Response\"W\362\206\031" +
+      "S\n3\n\003GET\022&/mlflow/issues/detection-runs/" +
+      "{run_id}\032\004\010\003\020\000\020\003*\032Get an issue detection" +
+      " run\022\326\001\n\027cancelIssueDetectionRun\022&.mlflo" +
+      "w.issues.CancelIssueDetectionRun\032/.mlflo" +
+      "w.issues.CancelIssueDetectionRun.Respons" +
+      "e\"b\362\206\031^\n;\n\004POST\022-/mlflow/issues/detectio" +
+      "n-runs/{run_id}/cancel\032\004\010\003\020\000\020\003*\035Cancel a" +
+      "n issue detection run\022\303\001\n\021createLabelSch" +
+      "ema\022\'.mlflow.label_schemas.CreateLabelSc" +
+      "hema\0320.mlflow.label_schemas.CreateLabelS" +
+      "chema.Response\"S\362\206\031O\n*\n\004POST\022\034/mlflow/la" +
+      "bel-schemas/create\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Cr" +
+      "eate a label schema\022\267\001\n\016getLabelSchema\022$" +
+      ".mlflow.label_schemas.GetLabelSchema\032-.m" +
+      "lflow.label_schemas.GetLabelSchema.Respo" +
+      "nse\"P\362\206\031L\n&\n\003GET\022\031/mlflow/label-schemas/" +
+      "get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\030Get a label schema " +
+      "by ID\022\323\001\n\024getLabelSchemaByName\022*.mlflow." +
+      "label_schemas.GetLabelSchemaByName\0323.mlf" +
+      "low.label_schemas.GetLabelSchemaByName.R" +
+      "esponse\"Z\362\206\031V\n.\n\003GET\022!/mlflow/label-sche" +
+      "mas/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a l" +
+      "abel schema by name\022\270\001\n\020listLabelSchemas" +
+      "\022&.mlflow.label_schemas.ListLabelSchemas" +
+      "\032/.mlflow.label_schemas.ListLabelSchemas" +
+      ".Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/label-sc" +
+      "hemas/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List label s" +
+      "chemas\022\304\001\n\021updateLabelSchema\022\'.mlflow.la" +
+      "bel_schemas.UpdateLabelSchema\0320.mlflow.l" +
+      "abel_schemas.UpdateLabelSchema.Response\"" +
+      "T\362\206\031P\n+\n\005PATCH\022\034/mlflow/label-schemas/up" +
+      "date\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\014\030\001*\025Update a label s" +
+      "chema\022\300\001\n\021deleteLabelSchema\022\'.mlflow.lab" +
+      "el_schemas.DeleteLabelSchema\0320.mlflow.la" +
+      "bel_schemas.DeleteLabelSchema.Response\"P" +
+      "\362\206\031L\n,\n\006DELETE\022\034/mlflow/label-schemas/de" +
+      "lete\032\004\010\003\020\000\020\003\030\350\007\030\001*\025Delete a label schema" +
+      "\022\232\001\n\rcreateDataset\022\025.mlflow.CreateDatase" +
+      "t\032\036.mlflow.CreateDataset.Response\"R\362\206\031N\n" +
+      "%\n\004POST\022\027/mlflow/datasets/create\032\004\010\003\020\000\020\003" +
+      "\030\350\007\030\356\007\030\014\030\001*\031Create Evaluation Dataset\022\221\001" +
+      "\n\ngetDataset\022\022.mlflow.GetDataset\032\033.mlflo" +
+      "w.GetDataset.Response\"R\362\206\031N\n*\n\003GET\022\035/mlf" +
+      "low/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
+      "\001*\026Get Evaluation Dataset\022\240\001\n\rdeleteData" +
+      "set\022\025.mlflow.DeleteDataset\032\036.mlflow.Dele" +
+      "teDataset.Response\"X\362\206\031T\n-\n\006DELETE\022\035/mlf" +
+      "low/datasets/{dataset_id}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030" +
+      "\001*\031Delete Evaluation Dataset\022\335\001\n\030searchE" +
+      "valuationDatasets\022 .mlflow.SearchEvaluat" +
+      "ionDatasets\032).mlflow.SearchEvaluationDat" +
+      "asets.Response\"t\362\206\031p\n%\n\004POST\022\027/mlflow/da" +
+      "tasets/search\032\004\010\003\020\000\n$\n\003GET\022\027/mlflow/data" +
+      "sets/search\032\004\010\003\020\000\020\003\030\350\007\030\001*\032Search Evaluat" +
+      "ion Datasets\022\251\001\n\016setDatasetTags\022\026.mlflow" +
+      ".SetDatasetTags\032\037.mlflow.SetDatasetTags." +
+      "Response\"^\362\206\031Z\n1\n\005PATCH\022\"/mlflow/dataset" +
+      "s/{dataset_id}/tags\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Set" +
+      " Evaluation Dataset Tags\022\270\001\n\020deleteDatas" +
+      "etTag\022\030.mlflow.DeleteDatasetTag\032!.mlflow" +
+      ".DeleteDatasetTag.Response\"g\362\206\031c\n8\n\006DELE" +
+      "TE\022(/mlflow/datasets/{dataset_id}/tags/{" +
+      "key}\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\035Delete Evaluation " +
+      "Dataset Tag\022\303\001\n\024upsertDatasetRecords\022\034.m" +
+      "lflow.UpsertDatasetRecords\032%.mlflow.Upse" +
+      "rtDatasetRecords.Response\"f\362\206\031b\n3\n\004POST\022" +
       "%/mlflow/datasets/{dataset_id}/records\032\004" +
-      "\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\036Get Evaluation Dataset R" +
-      "ecords\022\305\001\n\024deleteDatasetRecords\022\034.mlflow" +
-      ".DeleteDatasetRecords\032%.mlflow.DeleteDat" +
-      "asetRecords.Response\"h\362\206\031d\n5\n\006DELETE\022%/m" +
-      "lflow/datasets/{dataset_id}/records\032\004\010\003\020" +
-      "\000\020\003\030\350\007\030\272\027\030\001*!Delete Evaluation Dataset R" +
-      "ecords\022\315\001\n\027addDatasetToExperiments\022\037.mlf" +
-      "low.AddDatasetToExperiments\032(.mlflow.Add" +
-      "DatasetToExperiments.Response\"g\362\206\031c\n;\n\004P" +
-      "OST\022-/mlflow/datasets/{dataset_id}/add-e" +
-      "xperiments\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Add Dataset " +
-      "to Experiments\022\344\001\n\034removeDatasetFromExpe" +
-      "riments\022$.mlflow.RemoveDatasetFromExperi" +
-      "ments\032-.mlflow.RemoveDatasetFromExperime" +
-      "nts.Response\"o\362\206\031k\n>\n\004POST\0220/mlflow/data" +
-      "sets/{dataset_id}/remove-experiments\032\004\010\003" +
-      "\020\000\020\003\030\350\007\030\272\027\030\001*\037Remove Dataset from Experi" +
-      "ments\022\245\001\n\023createGatewaySecret\022\033.mlflow.C" +
-      "reateGatewaySecret\032$.mlflow.CreateGatewa" +
-      "ySecret.Response\"K\362\206\031G\n,\n\004POST\022\036/mlflow/" +
-      "gateway/secrets/create\032\004\010\003\020\000\020\001*\025Create G" +
-      "ateway Secret\022\246\001\n\024getGatewaySecretInfo\022\034" +
-      ".mlflow.GetGatewaySecretInfo\032%.mlflow.Ge" +
-      "tGatewaySecretInfo.Response\"I\362\206\031E\n(\n\003GET" +
-      "\022\033/mlflow/gateway/secrets/get\032\004\010\003\020\000\020\001*\027G" +
-      "et Gateway Secret Info\022\245\001\n\023updateGateway" +
-      "Secret\022\033.mlflow.UpdateGatewaySecret\032$.ml" +
-      "flow.UpdateGatewaySecret.Response\"K\362\206\031G\n" +
-      ",\n\004POST\022\036/mlflow/gateway/secrets/update\032" +
-      "\004\010\003\020\000\020\001*\025Update Gateway Secret\022\247\001\n\023delet" +
-      "eGatewaySecret\022\033.mlflow.DeleteGatewaySec" +
-      "ret\032$.mlflow.DeleteGatewaySecret.Respons" +
-      "e\"M\362\206\031I\n.\n\006DELETE\022\036/mlflow/gateway/secre" +
-      "ts/delete\032\004\010\003\020\000\020\001*\025Delete Gateway Secret" +
-      "\022\252\001\n\026listGatewaySecretInfos\022\036.mlflow.Lis",
-      "tGatewaySecretInfos\032\'.mlflow.ListGateway" +
-      "SecretInfos.Response\"G\362\206\031C\n)\n\003GET\022\034/mlfl" +
-      "ow/gateway/secrets/list\032\004\010\003\020\000\020\001*\024List Ga" +
-      "teway Secrets\022\257\001\n\025createGatewayEndpoint\022" +
-      "\035.mlflow.CreateGatewayEndpoint\032&.mlflow." +
-      "CreateGatewayEndpoint.Response\"O\362\206\031K\n.\n\004" +
-      "POST\022 /mlflow/gateway/endpoints/create\032\004" +
-      "\010\003\020\000\020\001*\027Create Gateway Endpoint\022\237\001\n\022getG" +
-      "atewayEndpoint\022\032.mlflow.GetGatewayEndpoi" +
-      "nt\032#.mlflow.GetGatewayEndpoint.Response\"" +
-      "H\362\206\031D\n*\n\003GET\022\035/mlflow/gateway/endpoints/" +
-      "get\032\004\010\003\020\000\020\001*\024Get Gateway Endpoint\022\257\001\n\025up" +
-      "dateGatewayEndpoint\022\035.mlflow.UpdateGatew" +
-      "ayEndpoint\032&.mlflow.UpdateGatewayEndpoin" +
-      "t.Response\"O\362\206\031K\n.\n\004POST\022 /mlflow/gatewa" +
-      "y/endpoints/update\032\004\010\003\020\000\020\001*\027Update Gatew" +
-      "ay Endpoint\022\261\001\n\025deleteGatewayEndpoint\022\035." +
-      "mlflow.DeleteGatewayEndpoint\032&.mlflow.De" +
-      "leteGatewayEndpoint.Response\"Q\362\206\031M\n0\n\006DE" +
-      "LETE\022 /mlflow/gateway/endpoints/delete\032\004" +
-      "\010\003\020\000\020\001*\027Delete Gateway Endpoint\022\250\001\n\024list" +
-      "GatewayEndpoints\022\034.mlflow.ListGatewayEnd" +
-      "points\032%.mlflow.ListGatewayEndpoints.Res" +
-      "ponse\"K\362\206\031G\n+\n\003GET\022\036/mlflow/gateway/endp" +
-      "oints/list\032\004\010\003\020\000\020\001*\026List Gateway Endpoin" +
-      "ts\022\324\001\n\034createGatewayModelDefinition\022$.ml" +
-      "flow.CreateGatewayModelDefinition\032-.mlfl" +
-      "ow.CreateGatewayModelDefinition.Response" +
-      "\"_\362\206\031[\n6\n\004POST\022(/mlflow/gateway/model-de" +
-      "finitions/create\032\004\010\003\020\000\020\001*\037Create Gateway" +
-      " Model Definition\022\304\001\n\031getGatewayModelDef" +
-      "inition\022!.mlflow.GetGatewayModelDefiniti" +
-      "on\032*.mlflow.GetGatewayModelDefinition.Re" +
-      "sponse\"X\362\206\031T\n2\n\003GET\022%/mlflow/gateway/mod" +
-      "el-definitions/get\032\004\010\003\020\000\020\001*\034Get Gateway " +
-      "Model Definition\022\315\001\n\033listGatewayModelDef" +
-      "initions\022#.mlflow.ListGatewayModelDefini" +
-      "tions\032,.mlflow.ListGatewayModelDefinitio" +
-      "ns.Response\"[\362\206\031W\n3\n\003GET\022&/mlflow/gatewa" +
-      "y/model-definitions/list\032\004\010\003\020\000\020\001*\036List G" +
-      "ateway Model Definitions\022\324\001\n\034updateGatew" +
-      "ayModelDefinition\022$.mlflow.UpdateGateway" +
-      "ModelDefinition\032-.mlflow.UpdateGatewayMo" +
-      "delDefinition.Response\"_\362\206\031[\n6\n\004POST\022(/m" +
-      "lflow/gateway/model-definitions/update\032\004" +
-      "\010\003\020\000\020\001*\037Update Gateway Model Definition\022" +
-      "\326\001\n\034deleteGatewayModelDefinition\022$.mlflo" +
-      "w.DeleteGatewayModelDefinition\032-.mlflow." +
-      "DeleteGatewayModelDefinition.Response\"a\362" +
-      "\206\031]\n8\n\006DELETE\022(/mlflow/gateway/model-def" +
-      "initions/delete\032\004\010\003\020\000\020\001*\037Delete Gateway " +
-      "Model Definition\022\305\001\n\025attachModelToEndpoi" +
-      "nt\022$.mlflow.AttachModelToGatewayEndpoint" +
-      "\032-.mlflow.AttachModelToGatewayEndpoint.R" +
-      "esponse\"W\362\206\031S\n5\n\004POST\022\'/mlflow/gateway/e" +
-      "ndpoints/models/attach\032\004\010\003\020\000\020\001*\030Attach M" +
-      "odel to Endpoint\022\315\001\n\027detachModelFromEndp" +
-      "oint\022&.mlflow.DetachModelFromGatewayEndp" +
-      "oint\032/.mlflow.DetachModelFromGatewayEndp" +
-      "oint.Response\"Y\362\206\031U\n5\n\004POST\022\'/mlflow/gat" +
-      "eway/endpoints/models/detach\032\004\010\003\020\000\020\001*\032De" +
-      "tach Model from Endpoint\022\306\001\n\025createEndpo" +
-      "intBinding\022$.mlflow.CreateGatewayEndpoin" +
-      "tBinding\032-.mlflow.CreateGatewayEndpointB" +
-      "inding.Response\"X\362\206\031T\n7\n\004POST\022)/mlflow/g" +
-      "ateway/endpoints/bindings/create\032\004\010\003\020\000\020\001" +
-      "*\027Create Endpoint Binding\022\310\001\n\025deleteEndp" +
-      "ointBinding\022$.mlflow.DeleteGatewayEndpoi" +
-      "ntBinding\032-.mlflow.DeleteGatewayEndpoint" +
-      "Binding.Response\"Z\362\206\031V\n9\n\006DELETE\022)/mlflo" +
-      "w/gateway/endpoints/bindings/delete\032\004\010\003\020" +
-      "\000\020\001*\027Delete Endpoint Binding\022\277\001\n\024listEnd" +
-      "pointBindings\022#.mlflow.ListGatewayEndpoi" +
-      "ntBindings\032,.mlflow.ListGatewayEndpointB" +
-      "indings.Response\"T\362\206\031P\n4\n\003GET\022\'/mlflow/g" +
-      "ateway/endpoints/bindings/list\032\004\010\003\020\000\020\001*\026" +
-      "List Endpoint Bindings\022\261\001\n\025setGatewayEnd" +
-      "pointTag\022\035.mlflow.SetGatewayEndpointTag\032" +
-      "&.mlflow.SetGatewayEndpointTag.Response\"" +
-      "Q\362\206\031M\n/\n\004POST\022!/mlflow/gateway/endpoints" +
-      "/set-tag\032\004\010\003\020\000\020\001*\030Gateway Set Endpoint T" +
-      "ag\022\302\001\n\030deleteGatewayEndpointTag\022 .mlflow" +
-      ".DeleteGatewayEndpointTag\032).mlflow.Delet" +
-      "eGatewayEndpointTag.Response\"Y\362\206\031U\n4\n\006DE" +
-      "LETE\022$/mlflow/gateway/endpoints/delete-t" +
-      "ag\032\004\010\003\020\000\020\001*\033Gateway Delete Endpoint Tag\022" +
-      "\257\001\n\022createBudgetPolicy\022!.mlflow.CreateGa" +
-      "tewayBudgetPolicy\032*.mlflow.CreateGateway" +
-      "BudgetPolicy.Response\"J\362\206\031F\n,\n\004POST\022\036/ml" +
-      "flow/gateway/budgets/create\032\004\010\003\020\000\020\001*\024Cre" +
-      "ate Budget Policy\022\237\001\n\017getBudgetPolicy\022\036." +
-      "mlflow.GetGatewayBudgetPolicy\032\'.mlflow.G" +
-      "etGatewayBudgetPolicy.Response\"C\362\206\031?\n(\n\003" +
-      "GET\022\033/mlflow/gateway/budgets/get\032\004\010\003\020\000\020\001" +
-      "*\021Get Budget Policy\022\257\001\n\022updateBudgetPoli" +
-      "cy\022!.mlflow.UpdateGatewayBudgetPolicy\032*." +
-      "mlflow.UpdateGatewayBudgetPolicy.Respons" +
-      "e\"J\362\206\031F\n,\n\004POST\022\036/mlflow/gateway/budgets" +
-      "/update\032\004\010\003\020\000\020\001*\024Update Budget Policy\022\261\001" +
-      "\n\022deleteBudgetPolicy\022!.mlflow.DeleteGate" +
-      "wayBudgetPolicy\032*.mlflow.DeleteGatewayBu" +
-      "dgetPolicy.Response\"L\362\206\031H\n.\n\006DELETE\022\036/ml" +
-      "flow/gateway/budgets/delete\032\004\010\003\020\000\020\001*\024Del" +
-      "ete Budget Policy\022\254\001\n\022listBudgetPolicies" +
-      "\022!.mlflow.ListGatewayBudgetPolicies\032*.ml" +
-      "flow.ListGatewayBudgetPolicies.Response\"" +
-      "G\362\206\031C\n)\n\003GET\022\034/mlflow/gateway/budgets/li" +
-      "st\032\004\010\003\020\000\020\001*\024List Budget Policies\022\253\001\n\021lis" +
-      "tBudgetWindows\022 .mlflow.ListGatewayBudge" +
-      "tWindows\032).mlflow.ListGatewayBudgetWindo" +
-      "ws.Response\"I\362\206\031E\n,\n\003GET\022\037/mlflow/gatewa" +
-      "y/budgets/windows\032\004\010\003\020\000\020\001*\023List Budget W" +
-      "indows\022\254\001\n\026createGatewayGuardrail\022\036.mlfl" +
-      "ow.CreateGatewayGuardrail\032\'.mlflow.Creat" +
-      "eGatewayGuardrail.Response\"I\362\206\031E\n/\n\004POST" +
-      "\022!/mlflow/gateway/guardrails/create\032\004\010\003\020" +
-      "\000\020\001*\020Create Guardrail\022\234\001\n\023getGatewayGuar" +
-      "drail\022\033.mlflow.GetGatewayGuardrail\032$.mlf" +
-      "low.GetGatewayGuardrail.Response\"B\362\206\031>\n+" +
-      "\n\003GET\022\036/mlflow/gateway/guardrails/get\032\004\010" +
-      "\003\020\000\020\001*\rGet Guardrail\022\256\001\n\026deleteGatewayGu" +
-      "ardrail\022\036.mlflow.DeleteGatewayGuardrail\032" +
-      "\'.mlflow.DeleteGatewayGuardrail.Response" +
-      "\"K\362\206\031G\n1\n\006DELETE\022!/mlflow/gateway/guardr" +
-      "ails/delete\032\004\010\003\020\000\020\001*\020Delete Guardrail\022\245\001" +
-      "\n\025listGatewayGuardrails\022\035.mlflow.ListGat" +
-      "ewayGuardrails\032&.mlflow.ListGatewayGuard" +
-      "rails.Response\"E\362\206\031A\n,\n\003GET\022\037/mlflow/gat" +
-      "eway/guardrails/list\032\004\010\003\020\000\020\001*\017List Guard" +
-      "rails\022\276\001\n\026addGuardrailToEndpoint\022\036.mlflo" +
-      "w.AddGuardrailToEndpoint\032\'.mlflow.AddGua" +
-      "rdrailToEndpoint.Response\"[\362\206\031W\n8\n\004POST\022" +
-      "*/mlflow/gateway/guardrails/add-to-endpo" +
-      "int\032\004\010\003\020\000\020\001*\031Add Guardrail to Endpoint\022\331" +
-      "\001\n\033removeGuardrailFromEndpoint\022#.mlflow." +
-      "RemoveGuardrailFromEndpoint\032,.mlflow.Rem" +
-      "oveGuardrailFromEndpoint.Response\"g\362\206\031c\n" +
-      "?\n\006DELETE\022//mlflow/gateway/guardrails/re" +
-      "move-from-endpoint\032\004\010\003\020\000\020\001*\036Remove Guard" +
-      "rail from Endpoint\022\327\001\n\034listEndpointGuard" +
-      "railConfigs\022$.mlflow.ListEndpointGuardra" +
-      "ilConfigs\032-.mlflow.ListEndpointGuardrail" +
-      "Configs.Response\"b\362\206\031^\n9\n\003GET\022,/mlflow/g" +
-      "ateway/guardrails/list-for-endpoint\032\004\010\003\020" +
-      "\000\020\001*\037List Endpoint Guardrail Configs\022\331\001\n" +
-      "\035updateEndpointGuardrailConfig\022%.mlflow." +
-      "UpdateEndpointGuardrailConfig\032..mlflow.U" +
-      "pdateEndpointGuardrailConfig.Response\"a\362" +
-      "\206\031]\n7\n\005PATCH\022(/mlflow/gateway/guardrails" +
-      "/update-config\032\004\010\003\020\000\020\001* Update Endpoint " +
-      "Guardrail Config\022\320\001\n\033createPromptOptimiz" +
-      "ationJob\022#.mlflow.CreatePromptOptimizati" +
-      "onJob\032,.mlflow.CreatePromptOptimizationJ" +
-      "ob.Response\"^\362\206\031Z\n.\n\004POST\022 /mlflow/promp" +
-      "t-optimization/jobs\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\036Cre" +
-      "ate Prompt Optimization Job\022\314\001\n\030getPromp" +
-      "tOptimizationJob\022 .mlflow.GetPromptOptim" +
-      "izationJob\032).mlflow.GetPromptOptimizatio" +
-      "nJob.Response\"c\362\206\031_\n6\n\003GET\022)/mlflow/prom" +
-      "pt-optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007" +
-      "\030\272\027\030\001*\033Get Prompt Optimization Job\022\220\002\n\034s" +
-      "earchPromptOptimizationJobs\022$.mlflow.Sea" +
-      "rchPromptOptimizationJobs\032-.mlflow.Searc" +
-      "hPromptOptimizationJobs.Response\"\232\001\362\206\031\225\001" +
-      "\n5\n\004POST\022\'/mlflow/prompt-optimization/jo" +
-      "bs/search\032\004\010\003\020\000\n4\n\003GET\022\'/mlflow/prompt-o" +
-      "ptimization/jobs/search\032\004\010\003\020\000\020\001\030\350\007\030\001*\037Se" +
-      "arch Prompt Optimization Jobs\022\343\001\n\033cancel" +
-      "PromptOptimizationJob\022#.mlflow.CancelPro" +
-      "mptOptimizationJob\032,.mlflow.CancelPrompt" +
-      "OptimizationJob.Response\"q\362\206\031m\n>\n\004POST\0220" +
-      "/mlflow/prompt-optimization/jobs/{job_id" +
-      "}/cancel\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prom" +
-      "pt Optimization Job\022\333\001\n\033deletePromptOpti" +
-      "mizationJob\022#.mlflow.DeletePromptOptimiz" +
-      "ationJob\032,.mlflow.DeletePromptOptimizati" +
-      "onJob.Response\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/" +
-      "prompt-optimization/jobs/{job_id}\032\004\010\003\020\000\020" +
-      "\001\030\350\007\030\272\027\030\001*\036Delete Prompt Optimization Jo" +
-      "b\022\304\001\n\021createReviewQueue\022\'.mlflow.review_" +
-      "queues.CreateReviewQueue\0320.mlflow.review" +
-      "_queues.CreateReviewQueue.Response\"T\362\206\031P" +
-      "\n*\n\004POST\022\034/mlflow/review-queues/create\032\004" +
-      "\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*\025Create a review queue" +
-      "\022\345\001\n\024getOrCreateUserQueue\022*.mlflow.revie" +
-      "w_queues.GetOrCreateUserQueue\0323.mlflow.r" +
-      "eview_queues.GetOrCreateUserQueue.Respon" +
-      "se\"l\362\206\031h\n6\n\004POST\022(/mlflow/review-queues/" +
-      "get-or-create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!G" +
-      "et or create a user review queue\022\261\001\n\016get" +
-      "ReviewQueue\022$.mlflow.review_queues.GetRe" +
-      "viewQueue\032-.mlflow.review_queues.GetRevi" +
-      "ewQueue.Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/r" +
-      "eview-queues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a " +
-      "review queue\022\323\001\n\024getReviewQueueByName\022*." +
-      "mlflow.review_queues.GetReviewQueueByNam" +
-      "e\0323.mlflow.review_queues.GetReviewQueueB" +
-      "yName.Response\"Z\362\206\031V\n.\n\003GET\022!/mlflow/rev" +
-      "iew-queues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032" +
-      "Get a review queue by name\022\270\001\n\020listRevie" +
-      "wQueues\022&.mlflow.review_queues.ListRevie" +
-      "wQueues\032/.mlflow.review_queues.ListRevie" +
-      "wQueues.Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/r" +
-      "eview-queues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List " +
-      "review queues\022\301\001\n\021updateReviewQueue\022\'.ml" +
-      "flow.review_queues.UpdateReviewQueue\0320.m" +
-      "lflow.review_queues.UpdateReviewQueue.Re" +
-      "sponse\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-que" +
-      "ues/update\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a rev" +
-      "iew queue\022\301\001\n\021deleteReviewQueue\022\'.mlflow" +
-      ".review_queues.DeleteReviewQueue\0320.mlflo" +
-      "w.review_queues.DeleteReviewQueue.Respon" +
-      "se\"Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/" +
-      "delete\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review " +
-      "queue\022\326\001\n\025addItemsToReviewQueue\022+.mlflow" +
-      ".review_queues.AddItemsToReviewQueue\0324.m" +
-      "lflow.review_queues.AddItemsToReviewQueu" +
-      "e.Response\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review" +
-      "-queues/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add i" +
-      "tems to a review queue\022\355\001\n\032removeItemsFr" +
-      "omReviewQueue\0220.mlflow.review_queues.Rem" +
-      "oveItemsFromReviewQueue\0329.mlflow.review_" +
-      "queues.RemoveItemsFromReviewQueue.Respon" +
-      "se\"b\362\206\031^\n0\n\004POST\022\"/mlflow/review-queues/" +
-      "items/remove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove ite" +
-      "ms from a review queue\022\317\001\n\024listReviewQue" +
-      "ueItems\022*.mlflow.review_queues.ListRevie" +
-      "wQueueItems\0323.mlflow.review_queues.ListR" +
-      "eviewQueueItems.Response\"V\362\206\031R\n-\n\003GET\022 /" +
-      "mlflow/review-queues/items/list\032\004\010\003\020\000\020\003\030" +
-      "\350\007\030\272\027\030\001*\027List review queue items\022\347\001\n\030set" +
-      "ReviewQueueItemStatus\022..mlflow.review_qu" +
-      "eues.SetReviewQueueItemStatus\0327.mlflow.r" +
-      "eview_queues.SetReviewQueueItemStatus.Re" +
-      "sponse\"b\362\206\031^\n4\n\004POST\022&/mlflow/review-que" +
-      "ues/items/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Se" +
-      "t review queue item statusB\036\n\024org.mlflow" +
-      ".api.proto\220\001\001\342?\002\020\001"
+      "\010\003\020\000\020\003\030\350\007\030\272\027\030\001*!Upsert Evaluation Datase" +
+      "t Records\022\326\001\n\027getDatasetExperimentIds\022\037." +
+      "mlflow.GetDatasetExperimentIds\032(.mlflow." +
+      "GetDatasetExperimentIds.Response\"p\362\206\031l\n9" +
+      "\n\003GET\022,/mlflow/datasets/{dataset_id}/exp" +
+      "eriment-ids\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*%Get Evaluat" +
+      "ion Dataset Experiment IDs\022\212\001\n\016registerS" +
+      "corer\022\026.mlflow.RegisterScorer\032\037.mlflow.R" +
+      "egisterScorer.Response\"?\362\206\031;\n&\n\004POST\022\030/m" +
+      "lflow/scorers/register\032\004\010\003\020\000\020\001*\017Register" +
+      " Scorer\022y\n\013listScorers\022\023.mlflow.ListScor" +
+      "ers\032\034.mlflow.ListScorers.Response\"7\362\206\0313\n" +
+      "!\n\003GET\022\024/mlflow/scorers/list\032\004\010\003\020\000\020\001*\014Li" +
+      "st Scorers\022\232\001\n\022listScorerVersions\022\032.mlfl" +
+      "ow.ListScorerVersions\032#.mlflow.ListScore" +
+      "rVersions.Response\"C\362\206\031?\n%\n\003GET\022\030/mlflow" +
+      "/scorers/versions\032\004\010\003\020\000\020\001*\024List Scorer V" +
+      "ersions\022p\n\tgetScorer\022\021.mlflow.GetScorer\032" +
+      "\032.mlflow.GetScorer.Response\"4\362\206\0310\n \n\003GET" +
+      "\022\023/mlflow/scorers/get\032\004\010\003\020\000\020\001*\nGet Score" +
+      "r\022\202\001\n\014deleteScorer\022\024.mlflow.DeleteScorer" +
+      "\032\035.mlflow.DeleteScorer.Response\"=\362\206\0319\n&\n" +
+      "\006DELETE\022\026/mlflow/scorers/delete\032\004\010\003\020\000\020\001*" +
+      "\rDelete Scorer\022\266\001\n\021getDatasetRecords\022\031.m" +
+      "lflow.GetDatasetRecords\032\".mlflow.GetData" +
+      "setRecords.Response\"b\362\206\031^\n2\n\003GET\022%/mlflo" +
+      "w/datasets/{dataset_id}/records\032\004\010\003\020\000\020\003\030" +
+      "\350\007\030\272\027\030\001*\036Get Evaluation Dataset Records\022" +
+      "\305\001\n\024deleteDatasetRecords\022\034.mlflow.Delete" +
+      "DatasetRecords\032%.mlflow.DeleteDatasetRec" +
+      "ords.Response\"h\362\206\031d\n5\n\006DELETE\022%/mlflow/d" +
+      "atasets/{dataset_id}/records\032\004\010\003\020\000\020\003\030\350\007\030" +
+      "\272\027\030\001*!Delete Evaluation Dataset Records\022" +
+      "\315\001\n\027addDatasetToExperiments\022\037.mlflow.Add" +
+      "DatasetToExperiments\032(.mlflow.AddDataset" +
+      "ToExperiments.Response\"g\362\206\031c\n;\n\004POST\022-/m" +
+      "lflow/datasets/{dataset_id}/add-experime" +
+      "nts\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Add Dataset to Expe" +
+      "riments\022\344\001\n\034removeDatasetFromExperiments" +
+      "\022$.mlflow.RemoveDatasetFromExperiments\032-" +
+      ".mlflow.RemoveDatasetFromExperiments.Res" +
+      "ponse\"o\362\206\031k\n>\n\004POST\0220/mlflow/datasets/{d" +
+      "ataset_id}/remove-experiments\032\004\010\003\020\000\020\003\030\350\007" +
+      "\030\272\027\030\001*\037Remove Dataset from Experiments\022\245" +
+      "\001\n\023createGatewaySecret\022\033.mlflow.CreateGa" +
+      "tewaySecret\032$.mlflow.CreateGatewaySecret",
+      ".Response\"K\362\206\031G\n,\n\004POST\022\036/mlflow/gateway" +
+      "/secrets/create\032\004\010\003\020\000\020\001*\025Create Gateway " +
+      "Secret\022\246\001\n\024getGatewaySecretInfo\022\034.mlflow" +
+      ".GetGatewaySecretInfo\032%.mlflow.GetGatewa" +
+      "ySecretInfo.Response\"I\362\206\031E\n(\n\003GET\022\033/mlfl" +
+      "ow/gateway/secrets/get\032\004\010\003\020\000\020\001*\027Get Gate" +
+      "way Secret Info\022\245\001\n\023updateGatewaySecret\022" +
+      "\033.mlflow.UpdateGatewaySecret\032$.mlflow.Up" +
+      "dateGatewaySecret.Response\"K\362\206\031G\n,\n\004POST" +
+      "\022\036/mlflow/gateway/secrets/update\032\004\010\003\020\000\020\001" +
+      "*\025Update Gateway Secret\022\247\001\n\023deleteGatewa" +
+      "ySecret\022\033.mlflow.DeleteGatewaySecret\032$.m" +
+      "lflow.DeleteGatewaySecret.Response\"M\362\206\031I" +
+      "\n.\n\006DELETE\022\036/mlflow/gateway/secrets/dele" +
+      "te\032\004\010\003\020\000\020\001*\025Delete Gateway Secret\022\252\001\n\026li" +
+      "stGatewaySecretInfos\022\036.mlflow.ListGatewa" +
+      "ySecretInfos\032\'.mlflow.ListGatewaySecretI" +
+      "nfos.Response\"G\362\206\031C\n)\n\003GET\022\034/mlflow/gate" +
+      "way/secrets/list\032\004\010\003\020\000\020\001*\024List Gateway S" +
+      "ecrets\022\257\001\n\025createGatewayEndpoint\022\035.mlflo" +
+      "w.CreateGatewayEndpoint\032&.mlflow.CreateG" +
+      "atewayEndpoint.Response\"O\362\206\031K\n.\n\004POST\022 /" +
+      "mlflow/gateway/endpoints/create\032\004\010\003\020\000\020\001*" +
+      "\027Create Gateway Endpoint\022\237\001\n\022getGatewayE" +
+      "ndpoint\022\032.mlflow.GetGatewayEndpoint\032#.ml" +
+      "flow.GetGatewayEndpoint.Response\"H\362\206\031D\n*" +
+      "\n\003GET\022\035/mlflow/gateway/endpoints/get\032\004\010\003" +
+      "\020\000\020\001*\024Get Gateway Endpoint\022\257\001\n\025updateGat" +
+      "ewayEndpoint\022\035.mlflow.UpdateGatewayEndpo" +
+      "int\032&.mlflow.UpdateGatewayEndpoint.Respo" +
+      "nse\"O\362\206\031K\n.\n\004POST\022 /mlflow/gateway/endpo" +
+      "ints/update\032\004\010\003\020\000\020\001*\027Update Gateway Endp" +
+      "oint\022\261\001\n\025deleteGatewayEndpoint\022\035.mlflow." +
+      "DeleteGatewayEndpoint\032&.mlflow.DeleteGat" +
+      "ewayEndpoint.Response\"Q\362\206\031M\n0\n\006DELETE\022 /" +
+      "mlflow/gateway/endpoints/delete\032\004\010\003\020\000\020\001*" +
+      "\027Delete Gateway Endpoint\022\250\001\n\024listGateway" +
+      "Endpoints\022\034.mlflow.ListGatewayEndpoints\032" +
+      "%.mlflow.ListGatewayEndpoints.Response\"K" +
+      "\362\206\031G\n+\n\003GET\022\036/mlflow/gateway/endpoints/l" +
+      "ist\032\004\010\003\020\000\020\001*\026List Gateway Endpoints\022\324\001\n\034" +
+      "createGatewayModelDefinition\022$.mlflow.Cr" +
+      "eateGatewayModelDefinition\032-.mlflow.Crea" +
+      "teGatewayModelDefinition.Response\"_\362\206\031[\n" +
+      "6\n\004POST\022(/mlflow/gateway/model-definitio" +
+      "ns/create\032\004\010\003\020\000\020\001*\037Create Gateway Model " +
+      "Definition\022\304\001\n\031getGatewayModelDefinition" +
+      "\022!.mlflow.GetGatewayModelDefinition\032*.ml" +
+      "flow.GetGatewayModelDefinition.Response\"" +
+      "X\362\206\031T\n2\n\003GET\022%/mlflow/gateway/model-defi" +
+      "nitions/get\032\004\010\003\020\000\020\001*\034Get Gateway Model D" +
+      "efinition\022\315\001\n\033listGatewayModelDefinition" +
+      "s\022#.mlflow.ListGatewayModelDefinitions\032," +
+      ".mlflow.ListGatewayModelDefinitions.Resp" +
+      "onse\"[\362\206\031W\n3\n\003GET\022&/mlflow/gateway/model" +
+      "-definitions/list\032\004\010\003\020\000\020\001*\036List Gateway " +
+      "Model Definitions\022\324\001\n\034updateGatewayModel" +
+      "Definition\022$.mlflow.UpdateGatewayModelDe" +
+      "finition\032-.mlflow.UpdateGatewayModelDefi" +
+      "nition.Response\"_\362\206\031[\n6\n\004POST\022(/mlflow/g" +
+      "ateway/model-definitions/update\032\004\010\003\020\000\020\001*" +
+      "\037Update Gateway Model Definition\022\326\001\n\034del" +
+      "eteGatewayModelDefinition\022$.mlflow.Delet" +
+      "eGatewayModelDefinition\032-.mlflow.DeleteG" +
+      "atewayModelDefinition.Response\"a\362\206\031]\n8\n\006" +
+      "DELETE\022(/mlflow/gateway/model-definition" +
+      "s/delete\032\004\010\003\020\000\020\001*\037Delete Gateway Model D" +
+      "efinition\022\305\001\n\025attachModelToEndpoint\022$.ml" +
+      "flow.AttachModelToGatewayEndpoint\032-.mlfl" +
+      "ow.AttachModelToGatewayEndpoint.Response" +
+      "\"W\362\206\031S\n5\n\004POST\022\'/mlflow/gateway/endpoint" +
+      "s/models/attach\032\004\010\003\020\000\020\001*\030Attach Model to" +
+      " Endpoint\022\315\001\n\027detachModelFromEndpoint\022&." +
+      "mlflow.DetachModelFromGatewayEndpoint\032/." +
+      "mlflow.DetachModelFromGatewayEndpoint.Re" +
+      "sponse\"Y\362\206\031U\n5\n\004POST\022\'/mlflow/gateway/en" +
+      "dpoints/models/detach\032\004\010\003\020\000\020\001*\032Detach Mo" +
+      "del from Endpoint\022\306\001\n\025createEndpointBind" +
+      "ing\022$.mlflow.CreateGatewayEndpointBindin" +
+      "g\032-.mlflow.CreateGatewayEndpointBinding." +
+      "Response\"X\362\206\031T\n7\n\004POST\022)/mlflow/gateway/" +
+      "endpoints/bindings/create\032\004\010\003\020\000\020\001*\027Creat" +
+      "e Endpoint Binding\022\310\001\n\025deleteEndpointBin" +
+      "ding\022$.mlflow.DeleteGatewayEndpointBindi" +
+      "ng\032-.mlflow.DeleteGatewayEndpointBinding" +
+      ".Response\"Z\362\206\031V\n9\n\006DELETE\022)/mlflow/gatew" +
+      "ay/endpoints/bindings/delete\032\004\010\003\020\000\020\001*\027De" +
+      "lete Endpoint Binding\022\277\001\n\024listEndpointBi" +
+      "ndings\022#.mlflow.ListGatewayEndpointBindi" +
+      "ngs\032,.mlflow.ListGatewayEndpointBindings" +
+      ".Response\"T\362\206\031P\n4\n\003GET\022\'/mlflow/gateway/" +
+      "endpoints/bindings/list\032\004\010\003\020\000\020\001*\026List En" +
+      "dpoint Bindings\022\261\001\n\025setGatewayEndpointTa" +
+      "g\022\035.mlflow.SetGatewayEndpointTag\032&.mlflo" +
+      "w.SetGatewayEndpointTag.Response\"Q\362\206\031M\n/" +
+      "\n\004POST\022!/mlflow/gateway/endpoints/set-ta" +
+      "g\032\004\010\003\020\000\020\001*\030Gateway Set Endpoint Tag\022\302\001\n\030" +
+      "deleteGatewayEndpointTag\022 .mlflow.Delete" +
+      "GatewayEndpointTag\032).mlflow.DeleteGatewa" +
+      "yEndpointTag.Response\"Y\362\206\031U\n4\n\006DELETE\022$/" +
+      "mlflow/gateway/endpoints/delete-tag\032\004\010\003\020" +
+      "\000\020\001*\033Gateway Delete Endpoint Tag\022\257\001\n\022cre" +
+      "ateBudgetPolicy\022!.mlflow.CreateGatewayBu" +
+      "dgetPolicy\032*.mlflow.CreateGatewayBudgetP" +
+      "olicy.Response\"J\362\206\031F\n,\n\004POST\022\036/mlflow/ga" +
+      "teway/budgets/create\032\004\010\003\020\000\020\001*\024Create Bud" +
+      "get Policy\022\237\001\n\017getBudgetPolicy\022\036.mlflow." +
+      "GetGatewayBudgetPolicy\032\'.mlflow.GetGatew" +
+      "ayBudgetPolicy.Response\"C\362\206\031?\n(\n\003GET\022\033/m" +
+      "lflow/gateway/budgets/get\032\004\010\003\020\000\020\001*\021Get B" +
+      "udget Policy\022\257\001\n\022updateBudgetPolicy\022!.ml" +
+      "flow.UpdateGatewayBudgetPolicy\032*.mlflow." +
+      "UpdateGatewayBudgetPolicy.Response\"J\362\206\031F" +
+      "\n,\n\004POST\022\036/mlflow/gateway/budgets/update" +
+      "\032\004\010\003\020\000\020\001*\024Update Budget Policy\022\261\001\n\022delet" +
+      "eBudgetPolicy\022!.mlflow.DeleteGatewayBudg" +
+      "etPolicy\032*.mlflow.DeleteGatewayBudgetPol" +
+      "icy.Response\"L\362\206\031H\n.\n\006DELETE\022\036/mlflow/ga" +
+      "teway/budgets/delete\032\004\010\003\020\000\020\001*\024Delete Bud" +
+      "get Policy\022\254\001\n\022listBudgetPolicies\022!.mlfl" +
+      "ow.ListGatewayBudgetPolicies\032*.mlflow.Li" +
+      "stGatewayBudgetPolicies.Response\"G\362\206\031C\n)" +
+      "\n\003GET\022\034/mlflow/gateway/budgets/list\032\004\010\003\020" +
+      "\000\020\001*\024List Budget Policies\022\253\001\n\021listBudget" +
+      "Windows\022 .mlflow.ListGatewayBudgetWindow" +
+      "s\032).mlflow.ListGatewayBudgetWindows.Resp" +
+      "onse\"I\362\206\031E\n,\n\003GET\022\037/mlflow/gateway/budge" +
+      "ts/windows\032\004\010\003\020\000\020\001*\023List Budget Windows\022" +
+      "\254\001\n\026createGatewayGuardrail\022\036.mlflow.Crea" +
+      "teGatewayGuardrail\032\'.mlflow.CreateGatewa" +
+      "yGuardrail.Response\"I\362\206\031E\n/\n\004POST\022!/mlfl" +
+      "ow/gateway/guardrails/create\032\004\010\003\020\000\020\001*\020Cr" +
+      "eate Guardrail\022\234\001\n\023getGatewayGuardrail\022\033" +
+      ".mlflow.GetGatewayGuardrail\032$.mlflow.Get" +
+      "GatewayGuardrail.Response\"B\362\206\031>\n+\n\003GET\022\036" +
+      "/mlflow/gateway/guardrails/get\032\004\010\003\020\000\020\001*\r" +
+      "Get Guardrail\022\256\001\n\026deleteGatewayGuardrail" +
+      "\022\036.mlflow.DeleteGatewayGuardrail\032\'.mlflo" +
+      "w.DeleteGatewayGuardrail.Response\"K\362\206\031G\n" +
+      "1\n\006DELETE\022!/mlflow/gateway/guardrails/de" +
+      "lete\032\004\010\003\020\000\020\001*\020Delete Guardrail\022\245\001\n\025listG" +
+      "atewayGuardrails\022\035.mlflow.ListGatewayGua" +
+      "rdrails\032&.mlflow.ListGatewayGuardrails.R" +
+      "esponse\"E\362\206\031A\n,\n\003GET\022\037/mlflow/gateway/gu" +
+      "ardrails/list\032\004\010\003\020\000\020\001*\017List Guardrails\022\276" +
+      "\001\n\026addGuardrailToEndpoint\022\036.mlflow.AddGu" +
+      "ardrailToEndpoint\032\'.mlflow.AddGuardrailT" +
+      "oEndpoint.Response\"[\362\206\031W\n8\n\004POST\022*/mlflo" +
+      "w/gateway/guardrails/add-to-endpoint\032\004\010\003" +
+      "\020\000\020\001*\031Add Guardrail to Endpoint\022\331\001\n\033remo" +
+      "veGuardrailFromEndpoint\022#.mlflow.RemoveG" +
+      "uardrailFromEndpoint\032,.mlflow.RemoveGuar" +
+      "drailFromEndpoint.Response\"g\362\206\031c\n?\n\006DELE" +
+      "TE\022//mlflow/gateway/guardrails/remove-fr" +
+      "om-endpoint\032\004\010\003\020\000\020\001*\036Remove Guardrail fr" +
+      "om Endpoint\022\327\001\n\034listEndpointGuardrailCon" +
+      "figs\022$.mlflow.ListEndpointGuardrailConfi" +
+      "gs\032-.mlflow.ListEndpointGuardrailConfigs" +
+      ".Response\"b\362\206\031^\n9\n\003GET\022,/mlflow/gateway/" +
+      "guardrails/list-for-endpoint\032\004\010\003\020\000\020\001*\037Li" +
+      "st Endpoint Guardrail Configs\022\331\001\n\035update" +
+      "EndpointGuardrailConfig\022%.mlflow.UpdateE" +
+      "ndpointGuardrailConfig\032..mlflow.UpdateEn" +
+      "dpointGuardrailConfig.Response\"a\362\206\031]\n7\n\005" +
+      "PATCH\022(/mlflow/gateway/guardrails/update" +
+      "-config\032\004\010\003\020\000\020\001* Update Endpoint Guardra" +
+      "il Config\022\320\001\n\033createPromptOptimizationJo" +
+      "b\022#.mlflow.CreatePromptOptimizationJob\032," +
+      ".mlflow.CreatePromptOptimizationJob.Resp" +
+      "onse\"^\362\206\031Z\n.\n\004POST\022 /mlflow/prompt-optim" +
+      "ization/jobs\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\036Create Pro" +
+      "mpt Optimization Job\022\314\001\n\030getPromptOptimi" +
+      "zationJob\022 .mlflow.GetPromptOptimization" +
+      "Job\032).mlflow.GetPromptOptimizationJob.Re" +
+      "sponse\"c\362\206\031_\n6\n\003GET\022)/mlflow/prompt-opti" +
+      "mization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\001*\033" +
+      "Get Prompt Optimization Job\022\220\002\n\034searchPr" +
+      "omptOptimizationJobs\022$.mlflow.SearchProm" +
+      "ptOptimizationJobs\032-.mlflow.SearchPrompt" +
+      "OptimizationJobs.Response\"\232\001\362\206\031\225\001\n5\n\004POS" +
+      "T\022\'/mlflow/prompt-optimization/jobs/sear" +
+      "ch\032\004\010\003\020\000\n4\n\003GET\022\'/mlflow/prompt-optimiza" +
+      "tion/jobs/search\032\004\010\003\020\000\020\001\030\350\007\030\001*\037Search Pr" +
+      "ompt Optimization Jobs\022\343\001\n\033cancelPromptO" +
+      "ptimizationJob\022#.mlflow.CancelPromptOpti" +
+      "mizationJob\032,.mlflow.CancelPromptOptimiz" +
+      "ationJob.Response\"q\362\206\031m\n>\n\004POST\0220/mlflow" +
+      "/prompt-optimization/jobs/{job_id}/cance" +
+      "l\032\004\010\003\020\000\020\001\030\350\007\030\272\027\030\353\007\030\001*\036Cancel Prompt Opti" +
+      "mization Job\022\333\001\n\033deletePromptOptimizatio" +
+      "nJob\022#.mlflow.DeletePromptOptimizationJo" +
+      "b\032,.mlflow.DeletePromptOptimizationJob.R" +
+      "esponse\"i\362\206\031e\n9\n\006DELETE\022)/mlflow/prompt-" +
+      "optimization/jobs/{job_id}\032\004\010\003\020\000\020\001\030\350\007\030\272\027" +
+      "\030\001*\036Delete Prompt Optimization Job\022\304\001\n\021c" +
+      "reateReviewQueue\022\'.mlflow.review_queues." +
+      "CreateReviewQueue\0320.mlflow.review_queues" +
+      ".CreateReviewQueue.Response\"T\362\206\031P\n*\n\004POS" +
+      "T\022\034/mlflow/review-queues/create\032\004\010\003\020\000\020\003\030" +
+      "\350\007\030\272\027\030\271\027\030\001*\025Create a review queue\022\345\001\n\024ge" +
+      "tOrCreateUserQueue\022*.mlflow.review_queue" +
+      "s.GetOrCreateUserQueue\0323.mlflow.review_q" +
+      "ueues.GetOrCreateUserQueue.Response\"l\362\206\031" +
+      "h\n6\n\004POST\022(/mlflow/review-queues/get-or-" +
+      "create-user\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\271\027\030\001*!Get or c" +
+      "reate a user review queue\022\261\001\n\016getReviewQ" +
+      "ueue\022$.mlflow.review_queues.GetReviewQue" +
+      "ue\032-.mlflow.review_queues.GetReviewQueue" +
+      ".Response\"J\362\206\031F\n&\n\003GET\022\031/mlflow/review-q" +
+      "ueues/get\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022Get a review " +
+      "queue\022\323\001\n\024getReviewQueueByName\022*.mlflow." +
+      "review_queues.GetReviewQueueByName\0323.mlf" +
+      "low.review_queues.GetReviewQueueByName.R" +
+      "esponse\"Z\362\206\031V\n.\n\003GET\022!/mlflow/review-que" +
+      "ues/get-by-name\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\032Get a r" +
+      "eview queue by name\022\270\001\n\020listReviewQueues" +
+      "\022&.mlflow.review_queues.ListReviewQueues" +
+      "\032/.mlflow.review_queues.ListReviewQueues" +
+      ".Response\"K\362\206\031G\n\'\n\003GET\022\032/mlflow/review-q" +
+      "ueues/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\022List review " +
+      "queues\022\301\001\n\021updateReviewQueue\022\'.mlflow.re" +
+      "view_queues.UpdateReviewQueue\0320.mlflow.r" +
+      "eview_queues.UpdateReviewQueue.Response\"" +
+      "Q\362\206\031M\n*\n\004POST\022\034/mlflow/review-queues/upd" +
+      "ate\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Update a review que" +
+      "ue\022\301\001\n\021deleteReviewQueue\022\'.mlflow.review" +
+      "_queues.DeleteReviewQueue\0320.mlflow.revie" +
+      "w_queues.DeleteReviewQueue.Response\"Q\362\206\031" +
+      "M\n*\n\004POST\022\034/mlflow/review-queues/delete\032" +
+      "\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\025Delete a review queue\022\326" +
+      "\001\n\025addItemsToReviewQueue\022+.mlflow.review" +
+      "_queues.AddItemsToReviewQueue\0324.mlflow.r" +
+      "eview_queues.AddItemsToReviewQueue.Respo" +
+      "nse\"Z\362\206\031V\n-\n\004POST\022\037/mlflow/review-queues" +
+      "/items/add\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\033Add items to" +
+      " a review queue\022\355\001\n\032removeItemsFromRevie" +
+      "wQueue\0220.mlflow.review_queues.RemoveItem" +
+      "sFromReviewQueue\0329.mlflow.review_queues." +
+      "RemoveItemsFromReviewQueue.Response\"b\362\206\031" +
+      "^\n0\n\004POST\022\"/mlflow/review-queues/items/r" +
+      "emove\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001* Remove items from" +
+      " a review queue\022\317\001\n\024listReviewQueueItems" +
+      "\022*.mlflow.review_queues.ListReviewQueueI" +
+      "tems\0323.mlflow.review_queues.ListReviewQu" +
+      "eueItems.Response\"V\362\206\031R\n-\n\003GET\022 /mlflow/" +
+      "review-queues/items/list\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001" +
+      "*\027List review queue items\022\347\001\n\030setReviewQ" +
+      "ueueItemStatus\022..mlflow.review_queues.Se" +
+      "tReviewQueueItemStatus\0327.mlflow.review_q" +
+      "ueues.SetReviewQueueItemStatus.Response\"" +
+      "b\362\206\031^\n4\n\004POST\022&/mlflow/review-queues/ite" +
+      "ms/set-status\032\004\010\003\020\000\020\003\030\350\007\030\272\027\030\001*\034Set revie" +
+      "w queue item statusB\036\n\024org.mlflow.api.pr" +
+      "oto\220\001\001\342?\002\020\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -313198,7 +313690,7 @@ public final class Service {
     internal_static_mlflow_GatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_GatewayEndpoint_descriptor,
-        new java.lang.String[] { "EndpointId", "Name", "CreatedAt", "LastUpdatedAt", "ModelMappings", "CreatedBy", "LastUpdatedBy", "Tags", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", });
+        new java.lang.String[] { "EndpointId", "Name", "CreatedAt", "LastUpdatedAt", "ModelMappings", "CreatedBy", "LastUpdatedBy", "Tags", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", });
     internal_static_mlflow_GatewayEndpointTag_descriptor =
       getDescriptor().getMessageTypes().get(118);
     internal_static_mlflow_GatewayEndpointTag_fieldAccessorTable = new
@@ -313378,7 +313870,7 @@ public final class Service {
     internal_static_mlflow_CreateGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_CreateGatewayEndpoint_descriptor,
-        new java.lang.String[] { "Name", "ModelConfigs", "CreatedBy", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", });
+        new java.lang.String[] { "Name", "ModelConfigs", "CreatedBy", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", });
     internal_static_mlflow_CreateGatewayEndpoint_Response_descriptor =
       internal_static_mlflow_CreateGatewayEndpoint_descriptor.getNestedTypes().get(0);
     internal_static_mlflow_CreateGatewayEndpoint_Response_fieldAccessorTable = new
@@ -313402,7 +313894,7 @@ public final class Service {
     internal_static_mlflow_UpdateGatewayEndpoint_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_mlflow_UpdateGatewayEndpoint_descriptor,
-        new java.lang.String[] { "EndpointId", "Name", "UpdatedBy", "ModelConfigs", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", });
+        new java.lang.String[] { "EndpointId", "Name", "UpdatedBy", "ModelConfigs", "RoutingStrategy", "FallbackConfig", "ExperimentId", "UsageTracking", "ExcludeContent", });
     internal_static_mlflow_UpdateGatewayEndpoint_Response_descriptor =
       internal_static_mlflow_UpdateGatewayEndpoint_descriptor.getNestedTypes().get(0);
     internal_static_mlflow_UpdateGatewayEndpoint_Response_fieldAccessorTable = new

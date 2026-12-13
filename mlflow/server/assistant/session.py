@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import tempfile
 import time
 import uuid
@@ -24,6 +25,60 @@ _SESSION_MAX_AGE_SECONDS = 24 * 60 * 60
 _SANDBOX_HOME_MAX_AGE_SECONDS = 24 * 60 * 60
 
 
+def _ensure_session_dir() -> Path:
+    """Create ``SESSION_DIR`` if needed and make sure only the server user can access it.
+
+    The directory lives in the shared system temp directory, so another local account could
+    have created it first. Session files hold state the server acts on (e.g. stored tool calls),
+    so a directory the server user does not own is refused rather than used.
+    """
+    SESSION_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check_session_dir()
+    return SESSION_DIR
+
+
+def _check_session_dir() -> None:
+    _check_private_dir(SESSION_DIR, "the Assistant session directory")
+
+
+def _check_private_dir(path: Path, description: str) -> None:
+    if os.name == "nt":
+        # The temp directory is per-user on Windows, and POSIX ownership is not available.
+        return
+    st = path.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+        raise PermissionError(
+            f"Refusing to use {description} {path}: it is not a directory owned by the current "
+            "user. Remove it and retry."
+        )
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o022:
+        # Another account could already have planted files or symlinks in it, which tightening
+        # the mode would not remove.
+        raise PermissionError(
+            f"Refusing to use {description} {path}: it is writable by other users. "
+            "Remove it and retry."
+        )
+    if mode & 0o077:
+        path.chmod(0o700)
+
+
+def _ensure_private_subdir(path: Path, description: str) -> Path:
+    # A session directory from an earlier version may already hold this subdirectory, created
+    # before the parent was made private, so check what is there instead of trusting it.
+    path.mkdir(mode=0o700, exist_ok=True)
+    _check_private_dir(path, description)
+    return path
+
+
+def _session_dir_is_trusted() -> bool:
+    try:
+        _check_session_dir()
+    except OSError:
+        return False
+    return True
+
+
 @dataclass
 class Session:
     """Session state for assistant conversations."""
@@ -41,6 +96,9 @@ class Session:
     pending_message: Message | None = None
     provider_session_id: str | None = None
     working_dir: Path | None = None  # Working directory for the session (e.g. project path)
+    # The workspace of the latest message (None when workspaces are off). A turn's stream request
+    # cannot carry the workspace header, so the turn's tool calls take the workspace from here.
+    workspace: str | None = None
     # tool_call_id -> "allow" | "deny": a decision awaiting the next stream so a
     # turn paused at a permission prompt can resume. Set by the resume endpoint,
     # consumed (and cleared) by the stream.
@@ -100,6 +158,7 @@ class Session:
             "pending_message": self.pending_message.model_dump() if self.pending_message else None,
             "provider_session_id": self.provider_session_id,
             "working_dir": self.working_dir.as_posix() if self.working_dir else None,
+            "workspace": self.workspace,
             "pending_tool_decisions": self.pending_tool_decisions,
             "pending_client_tool_results": self.pending_client_tool_results,
         }
@@ -125,6 +184,7 @@ class Session:
             pending_message=pending_msg,
             provider_session_id=data.get("provider_session_id"),
             working_dir=Path(data.get("working_dir")) if data.get("working_dir") else None,
+            workspace=data.get("workspace"),
             pending_tool_decisions=data.get("pending_tool_decisions") or {},
             pending_client_tool_results=data.get("pending_client_tool_results") or {},
         )
@@ -180,7 +240,7 @@ class SessionManager:
             ValueError: If session ID is invalid
         """
         SessionManager.validate_session_id(session_id)
-        SESSION_DIR.mkdir(parents=True, exist_ok=True)
+        _ensure_session_dir()
         session_file = SessionManager.get_session_file(session_id)
 
         # Write to temp file, then rename (atomic on POSIX)
@@ -201,6 +261,7 @@ class SessionManager:
         except ValueError:
             return None
         try:
+            _check_session_dir()
             if session_file.stat().st_mtime < time.time() - _SESSION_MAX_AGE_SECONDS:
                 # A hard deadline, independent of the OS cleaning its temp directory: an old
                 # session can never be resumed, e.g. by a later user given the same username.
@@ -239,7 +300,7 @@ def get_process_file(session_id: str) -> Path:
 
 def save_process_pid(session_id: str, pid: int) -> None:
     """Save process PID to file for cancellation support."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_session_dir()
     process_file = get_process_file(session_id)
     process_file.write_text(json.dumps({"pid": pid}))
 
@@ -296,7 +357,7 @@ def get_container_file(session_id: str) -> Path:
 
 def save_container_id(session_id: str, container_id: str) -> None:
     """Record the sandbox container running a session's turn, for cancellation support."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_session_dir()
     get_container_file(session_id).write_text(json.dumps({"container_id": container_id}))
 
 
@@ -334,12 +395,12 @@ def get_session_sandbox_home(session_id: str) -> Path:
     when it expires.
     """
     SessionManager.validate_session_id(session_id)
-    home = SESSION_DIR / "sandbox-home" / session_id
-    home.mkdir(parents=True, exist_ok=True)
-    # This HOME holds the CLI's login credentials and session state, so keep it private to the
-    # server user (0700). mkdir() above is subject to the process umask, and a pre-existing dir
-    # may have looser modes, so enforce it explicitly.
-    home.chmod(0o700)
+    base = _ensure_private_subdir(
+        _ensure_session_dir() / "sandbox-home", "the Assistant sandbox home directory"
+    )
+    # This HOME holds the CLI's login credentials and session state and is bind-mounted into the
+    # sandbox, so it must be a private, server-owned directory rather than a planted symlink.
+    home = _ensure_private_subdir(base / session_id, "the Assistant sandbox home directory")
     # Bump the top-level mtime so reap_stale_sandbox_homes sees each turn as recent activity:
     # the CLI writes --resume state into nested subdirs (e.g. .claude/), which does not advance
     # the directory's own mtime.
@@ -372,6 +433,8 @@ def reap_stale_sessions() -> int:
     ``SessionManager.load`` already refuses an expired session; this removes the files a server
     would otherwise leave on disk.
     """
+    if not _session_dir_is_trusted():
+        return 0
     cutoff = time.time() - _SESSION_MAX_AGE_SECONDS
     removed = 0
     try:
@@ -405,7 +468,11 @@ def reap_stale_sandbox_homes(max_age_seconds: float = _SANDBOX_HOME_MAX_AGE_SECO
     is treated as belonging to a finished session. Best-effort: returns the number removed.
     """
     base = SESSION_DIR / "sandbox-home"
-    if not base.exists():
+    if not _session_dir_is_trusted() or not base.exists():
+        return 0
+    try:
+        _check_private_dir(base, "the Assistant sandbox home directory")
+    except OSError:
         return 0
     cutoff = time.time() - max_age_seconds
     removed = 0

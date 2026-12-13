@@ -191,8 +191,9 @@ class RagasScorer(Scorer):
                 trace_id=None,
                 metadata=metadata,
             )
-        except (KeyError, IndexError, ValueError) as e:
-            # RAGAS raises KeyError/IndexError/ValueError when required parameters are missing
+        except (KeyError, IndexError, ValueError, AssertionError) as e:
+            # RAGAS raises KeyError/IndexError/ValueError/AssertionError when required parameters
+            # are missing (e.g. NonLLMContextRecall asserts that reference_contexts is not None)
             error_msg = str(e).strip("'\"")
             mlflow_error_message = create_mlflow_error_message_from_ragas_param(
                 error_msg, self.name
