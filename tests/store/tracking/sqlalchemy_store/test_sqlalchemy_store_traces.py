@@ -11690,29 +11690,62 @@ def test_delete_traces_cleans_up_archived_payloads(store: SqlAlchemyStore):
         assert not archive_payload_path.exists()
 
 
-def _make_trace_tag_keys_case_insensitive(store: SqlAlchemyStore) -> None:
+def _rebuild_sqlite_trace_tags(conn: sqlalchemy.engine.Connection, ddl: list[str]) -> None:
+    conn.exec_driver_sql("ALTER TABLE trace_tags RENAME TO trace_tags_old")
+    conn.exec_driver_sql(ddl[0])
+    conn.exec_driver_sql(
+        "INSERT INTO trace_tags (key, value, request_id) "
+        "SELECT key, value, request_id FROM trace_tags_old"
+    )
+    conn.exec_driver_sql("DROP TABLE trace_tags_old")
+    for statement in ddl[1:]:
+        conn.exec_driver_sql(statement)
+
+
+@pytest.fixture
+def case_insensitive_trace_tag_keys(store: SqlAlchemyStore):
     # Mimic the case-insensitive default collations of MySQL and SQL Server on SQLite.
     if store.db_type != SQLITE:
+        yield
         return
     with store.engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE trace_tags RENAME TO trace_tags_old")
-        conn.exec_driver_sql(
-            "CREATE TABLE trace_tags ("
-            "key VARCHAR(250) COLLATE NOCASE NOT NULL, "
-            "value VARCHAR(8000), "
-            "request_id VARCHAR(50) NOT NULL "
-            "REFERENCES trace_info (request_id) ON DELETE CASCADE, "
-            "CONSTRAINT trace_tag_pk PRIMARY KEY (request_id, key))"
+        # The table DDL comes first (type DESC), followed by its index definitions.
+        original_ddl = list(
+            conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE tbl_name = 'trace_tags' "
+                "AND type IN ('table', 'index') AND sql IS NOT NULL "
+                "ORDER BY type DESC, name"
+            ).scalars()
         )
-        conn.exec_driver_sql(
-            "INSERT INTO trace_tags (key, value, request_id) "
-            "SELECT key, value, request_id FROM trace_tags_old"
+        _rebuild_sqlite_trace_tags(
+            conn,
+            [
+                "CREATE TABLE trace_tags ("
+                "key VARCHAR(250) COLLATE NOCASE NOT NULL, "
+                "value VARCHAR(8000), "
+                "request_id VARCHAR(50) NOT NULL "
+                "REFERENCES trace_info (request_id) ON DELETE CASCADE, "
+                "CONSTRAINT trace_tag_pk PRIMARY KEY (request_id, key))"
+            ],
         )
-        conn.exec_driver_sql("DROP TABLE trace_tags_old")
+    yield
+    # Restore the original schema so a shared database (MLFLOW_TRACKING_URI) stays intact.
+    with store.engine.begin() as conn:
+        _rebuild_sqlite_trace_tags(conn, original_ddl)
 
 
-def test_delete_traces_ignores_archive_tags_with_non_exact_keys(store: SqlAlchemyStore):
-    _make_trace_tag_keys_case_insensitive(store)
+@pytest.mark.usefixtures("case_insensitive_trace_tag_keys")
+@pytest.mark.parametrize(
+    ("spans_location_key", "archive_location_key"),
+    [
+        (TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION.upper()),
+        (TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION.upper()),
+        (TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION),
+    ],
+)
+def test_delete_traces_ignores_archive_tags_with_non_exact_keys(
+    store: SqlAlchemyStore, spans_location_key: str, archive_location_key: str
+):
     archived_exp_id = store.create_experiment("archive-delete-exact-keys")
     other_exp_id = store.create_experiment("archive-delete-exact-keys-other")
     archived_trace_id = "tr-archive-delete-exact-keys"
@@ -11750,10 +11783,8 @@ def test_delete_traces_ignores_archive_tags_with_non_exact_keys(store: SqlAlchem
         assert archive_payload_path.is_file()
 
         _create_trace(store, other_trace_id, other_exp_id, request_time=now_millis)
-        store.set_trace_tag(
-            other_trace_id, TraceTagKey.SPANS_LOCATION.upper(), SpansLocation.ARCHIVE_REPO.value
-        )
-        store.set_trace_tag(other_trace_id, TraceTagKey.ARCHIVE_LOCATION.upper(), archive_uri)
+        store.set_trace_tag(other_trace_id, spans_location_key, SpansLocation.ARCHIVE_REPO.value)
+        store.set_trace_tag(other_trace_id, archive_location_key, archive_uri)
 
         assert store.delete_traces(other_exp_id, trace_ids=[other_trace_id]) == 1
         assert archive_payload_path.is_file()
