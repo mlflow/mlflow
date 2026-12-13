@@ -633,7 +633,7 @@ jobs:
             --base "$BASE" --head "$branch" \
             --title "Maintain the feature verification map" \
             --body-file "$RUNNER_TEMP/pr-body.md" \
-            --label team-review)
+            --reviewer joshuawong-db)
           echo "Opened $pr_url" >> "$GITHUB_STEP_SUMMARY"
           echo "number=${pr_url##*/}" >> "$GITHUB_OUTPUT"
       - name: Request review
