@@ -11868,6 +11868,27 @@ def test_trace_tag_mutations_cannot_alias_archive_tags_on_archived_trace(
     assert not archive_payload_path.exists()
 
 
+def test_trace_tag_mutations_lock_trace_row_before_alias_check(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("archive-tag-alias-lock")
+    trace_id = "tr-archive-tag-alias-lock"
+    _create_trace(store, trace_id, exp_id)
+
+    with mock.patch.object(
+        store, "_trace_row_lock_query", wraps=store._trace_row_lock_query
+    ) as mock_lock:
+        store.set_trace_tag(trace_id, "user.tag", "value")
+        store.delete_trace_tag(trace_id, "user.tag")
+        store.deprecated_end_trace_v2(
+            trace_id,
+            timestamp_ms=1_000,
+            status=TraceStatus.OK,
+            request_metadata={},
+            tags={"user.tag": "value"},
+        )
+
+    assert [call.args[1] for call in mock_lock.call_args_list] == [[trace_id]] * 3
+
+
 @pytest.mark.parametrize("max_workers", [None, 1, 2, 20])
 def test_delete_traces_cleans_up_archived_payloads_concurrently(
     store: SqlAlchemyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_workers: int | None

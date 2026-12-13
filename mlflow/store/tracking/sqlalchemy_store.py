@@ -5089,9 +5089,8 @@ class SqlAlchemyStore(
             # TODO: Implement pagination with page_token
             return PagedList(data_points, None)
 
-    @staticmethod
     def _validate_trace_tag_keys_do_not_alias_archive_tags(
-        session: Session, trace_id: str, keys: Iterable[str]
+        self, session: Session, trace_id: str, keys: Iterable[str]
     ) -> None:
         # On databases with case- or accent-insensitive collations (e.g., MySQL, SQL Server),
         # a key such as `MLFLOW.TRACE.ARCHIVELOCATION` matches the reserved row, so setting it
@@ -5100,12 +5099,18 @@ class SqlAlchemyStore(
         keys = [key for key in keys if key not in _ARCHIVE_TRACE_TAG_KEYS]
         if not keys:
             return
-        matched_keys = (
-            session
-            .query(SqlTraceTag.key)
-            .filter(SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys))
-            .all()
+        # Hold the trace row lock that `_finalize_archived_trace()` takes until the caller's
+        # mutation commits, so archival cannot write the reserved rows between this check and
+        # the mutation.
+        self._trace_row_lock_query(session, [trace_id]).with_entities(SqlTraceInfo.request_id).all()
+        query = session.query(SqlTraceTag.key).filter(
+            SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys)
         )
+        # Under MySQL REPEATABLE READ, a plain SELECT reads the snapshot taken before the lock
+        # was acquired and could miss reserved rows that archival committed in the meantime.
+        if self.db_type == MYSQL:
+            query = query.with_for_update()
+        matched_keys = query.all()
         if aliased_key := next((k for (k,) in matched_keys if k in _ARCHIVE_TRACE_TAG_KEYS), None):
             raise MlflowException.invalid_parameter_value(
                 f"Tag keys {keys} conflict with the reserved tag '{aliased_key}' on trace "
