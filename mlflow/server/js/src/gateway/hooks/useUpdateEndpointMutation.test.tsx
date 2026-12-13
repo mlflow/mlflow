@@ -110,4 +110,32 @@ describe('useUpdateEndpointMutation', () => {
     expect(caughtError?.message).toBe('Update failed');
     expect(GatewayApi.updateEndpoint).toHaveBeenCalled();
   });
+
+  test('forwards rate_limit_config including empty list to clear limits', async () => {
+    const mockResponse = {
+      endpoint: {
+        endpoint_id: 'ep-123',
+        name: 'endpoint-123',
+        created_at: 1700000000000,
+        last_updated_at: 1700000000001,
+        model_mappings: [],
+      },
+    };
+    const updateSpy = jest.spyOn(GatewayApi, 'updateEndpoint').mockResolvedValue(mockResponse);
+    const { result } = renderHook(() => useUpdateEndpointMutation(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        endpointId: 'ep-123',
+        rate_limit_config: { rate_limits: [] },
+      });
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint_id: 'ep-123',
+        rate_limit_config: { rate_limits: [] },
+      }),
+    );
+  });
 });

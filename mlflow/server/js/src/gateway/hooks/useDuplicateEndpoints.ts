@@ -39,6 +39,7 @@ export const useDuplicateEndpoints = () => {
               model_configs: modelConfigs,
               routing_strategy: endpoint.routing_strategy,
               fallback_config: endpoint.fallback_config,
+              ...(endpoint.rate_limit_config ? { rate_limit_config: endpoint.rate_limit_config } : {}),
             });
 
             return {

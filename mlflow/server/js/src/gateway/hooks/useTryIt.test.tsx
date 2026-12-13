@@ -116,6 +116,38 @@ describe('useTryIt', () => {
     expect(result.current.error?.responseBody).toBe(JSON.stringify(errorBody, null, 2));
   });
 
+  test('surfaces structured rate limit 429 detail message', async () => {
+    const errorBody = {
+      detail: {
+        error_code: 'RESOURCE_EXHAUSTED',
+        message:
+          "Rate limit exceeded for endpoint 'support-bot': 60 requests per minute per caller (USER_DEFAULT). Retry after 23 seconds.",
+      },
+    };
+    const mockResponse = {
+      statusText: 'Too Many Requests',
+      text: () => Promise.resolve(JSON.stringify(errorBody)),
+    } as unknown as Response;
+    const networkError = new GenericNetworkRequestError({ status: 429, response: mockResponse });
+    mockFetchOrFail.mockRejectedValueOnce(networkError);
+
+    const { result } = renderHook(() => useTryIt({ tryItRequestUrl: TRY_IT_URL }), {
+      wrapper: createWrapper(),
+    });
+
+    result.current.sendRequest(validRequestBody);
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(result.current.error).toBeDefined();
+    expect(result.current.error?.message).toBe(
+      "429 Too Many Requests: Rate limit exceeded for endpoint 'support-bot': 60 requests per minute per caller (USER_DEFAULT). Retry after 23 seconds.",
+    );
+    expect(result.current.error?.responseBody).toBe(JSON.stringify(errorBody, null, 2));
+  });
+
   test('sets error without response body when request fails with non-NetworkRequestError', async () => {
     mockFetchOrFail.mockRejectedValueOnce(new Error('Network failure'));
 

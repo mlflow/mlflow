@@ -551,6 +551,10 @@
     "defaultMessage": "View docs",
     "description": "Text for docs link button on experiment view page header"
   },
+  "/mXMMj": {
+    "defaultMessage": "Per minute",
+    "description": "Rate limit renewal period option for MINUTE"
+  },
   "/mbCKq": {
     "defaultMessage": "Add your {provider} API key to continue, or pick another provider below.",
     "description": "Explanation shown in the inline assistant API key prompt"
@@ -606,6 +610,10 @@
   "/yjgDc": {
     "defaultMessage": "{formattedAverage} (AVG)",
     "description": "Label showing the average value of numeric assessments"
+  },
+  "/yx42+": {
+    "defaultMessage": "{requests} / {period} ({scope})",
+    "description": "Summary row describing a configured rate limit rule"
   },
   "/z8VeL": {
     "defaultMessage": "Couldn't load users. Try again.",
@@ -1295,6 +1303,10 @@
     "defaultMessage": "10",
     "description": "Label for 10 first runs visible in run count selector within runs compare configuration modal"
   },
+  "2M7LPP": {
+    "defaultMessage": "All callers",
+    "description": "Summary label for SERVICE scope"
+  },
   "2N2M5a": {
     "defaultMessage": "Response",
     "description": "Response body label"
@@ -1798,6 +1810,10 @@
   "3zU3+M": {
     "defaultMessage": "Version",
     "description": "Header for version column in linked prompts table on logged model details page"
+  },
+  "3znyN3": {
+    "defaultMessage": "Per hour",
+    "description": "Rate limit renewal period option for HOUR"
   },
   "4+RPaz": {
     "defaultMessage": "Delete",
@@ -2466,6 +2482,10 @@
   "5yjgeu": {
     "defaultMessage": "This key will be saved for reuse.",
     "description": "Text indicating API key will be saved for reuse"
+  },
+  "5yo3+R": {
+    "defaultMessage": "hr",
+    "description": "Short label for hour"
   },
   "6+BpJY": {
     "defaultMessage": "The unique identifier used by MLflow APIs.",
@@ -3151,6 +3171,10 @@
     "defaultMessage": "Trace",
     "description": "Button to open the raw trace from the detail"
   },
+  "7w8uZ7": {
+    "defaultMessage": "Rate Limits",
+    "description": "Section title for request rate limits configuration"
+  },
   "7x6xu8": {
     "defaultMessage": "Create prompt",
     "description": "Label for the create prompt button on the registered prompts page"
@@ -3743,6 +3767,10 @@
     "defaultMessage": "Manage and version prompts using MLflow's Prompt Registry. <link>Learn more</link>",
     "description": "Subtitle for the empty state on the prompts list page"
   },
+  "9gojNa": {
+    "defaultMessage": "Per caller",
+    "description": "Rate limit scope label for USER_DEFAULT (independent per caller)"
+  },
   "9hhQv6": {
     "defaultMessage": "Issue detection run history",
     "description": "Experiment issues tab > Run history > Page title"
@@ -4203,6 +4231,10 @@
     "defaultMessage": "Medium severity",
     "description": "Experiment issues tab > Accessible label of the medium severity glyph on a list row"
   },
+  "B6sYOn": {
+    "defaultMessage": "min",
+    "description": "Short label for minute"
+  },
   "B72CCA": {
     "defaultMessage": "This saved view could not be shared.",
     "description": "Error toast shown when building a saved traces view share link fails"
@@ -4282,6 +4314,10 @@
   "BFzsMn": {
     "defaultMessage": "No runs selected",
     "description": "Experiment page > artifact compare view > empty state for no runs selected > title"
+  },
+  "BHf5DW": {
+    "defaultMessage": "Requests",
+    "description": "Accessible label for maximum requests input in rate limit rule"
   },
   "BIJkW8": {
     "defaultMessage": "Completed ({count})",
@@ -4614,6 +4650,10 @@
   "CI6Mdr": {
     "defaultMessage": "This alias is automatically maintained and always resolves to the newest active version, or to the newest version that is not deleted when none is active.",
     "description": "Tooltip explaining the automatic latest alias on a skill version"
+  },
+  "CIBZjj": {
+    "defaultMessage": "Rate limits",
+    "description": "Summary rate limits label"
   },
   "CIIUsc": {
     "defaultMessage": "SHA-256",
@@ -5663,6 +5703,10 @@
     "defaultMessage": "Learn how it works ↗",
     "description": "Quality loop documentation link"
   },
+  "G19YMb": {
+    "defaultMessage": "Remove rate limit",
+    "description": "Accessible label for remove rate limit button"
+  },
   "G1TBVx": {
     "defaultMessage": "Loading version...",
     "description": "Loading state for Skill version detail"
@@ -5774,6 +5818,10 @@
   "GFAm1C": {
     "defaultMessage": "A view named \"{name}\" already exists. Choose a different name.",
     "description": "Error shown when saving an experiment view whose name is already taken"
+  },
+  "GFiZNy": {
+    "defaultMessage": "Unlimited",
+    "description": "Label shown in endpoint details sidebar when no rate limits are configured"
   },
   "GFtcTz": {
     "defaultMessage": "server.json editor",
@@ -6875,6 +6923,10 @@
     "defaultMessage": "{start} – {end}",
     "description": "Selected date range in the evaluation runs overview chart"
   },
+  "JepWJg": {
+    "defaultMessage": "Duplicate rate limit: each scope and renewal period pair can only be configured once.",
+    "description": "Validation error shown when two rate limit rows share the same scope and renewal period"
+  },
   "JfFfzy": {
     "defaultMessage": "Sample rate:",
     "description": "Sample rate label for scorer"
@@ -7131,6 +7183,10 @@
     "defaultMessage": "Names must be lowercase letters, digits, and single hyphens, as in @my-org/my-skill.",
     "description": "Validation error for a skill registration name"
   },
+  "KSVfdE": {
+    "defaultMessage": "Scope",
+    "description": "Accessible label for rate limit scope selector"
+  },
   "KSgUAW": {
     "defaultMessage": "Name",
     "description": "Endpoint name column header"
@@ -7338,6 +7394,10 @@
   "L3szkg": {
     "defaultMessage": "Failed to create assessment. Error: {error}",
     "description": "Error message when creating an assessment fails"
+  },
+  "L4pnj2": {
+    "defaultMessage": "All callers",
+    "description": "Rate limit scope label for SERVICE (shared across all callers)"
   },
   "L5OVKv": {
     "defaultMessage": "Transport type",
@@ -7570,6 +7630,10 @@
   "M+iC03": {
     "defaultMessage": "Save",
     "description": "Button label for saving an edit to an assessment"
+  },
+  "M/LGIB": {
+    "defaultMessage": "Rate Limits",
+    "description": "Gateway > Endpoint details > Section title for rate limits configuration card"
   },
   "M/SGM4": {
     "defaultMessage": "No models match your filters",
@@ -7946,6 +8010,10 @@
   "N3WQC3": {
     "defaultMessage": "Filter key",
     "description": "Aria label for the trace filter key input"
+  },
+  "N4THva": {
+    "defaultMessage": "Rate limits",
+    "description": "Label for configured rate limits in endpoint details sidebar"
   },
   "N4vqNW": {
     "defaultMessage": "The traces behind this issue could not be loaded.",
@@ -9587,6 +9655,10 @@
     "defaultMessage": "Visualizations",
     "description": "Tabs title for plots on the compare runs page"
   },
+  "S7Oh6/": {
+    "defaultMessage": "Renewal period",
+    "description": "Accessible label for rate limit renewal period selector"
+  },
   "S8TR/J": {
     "defaultMessage": "Optional. Override where archived trace payloads are stored for this workspace. Leave blank to use the server default.",
     "description": "Hint for workspace trace archival location field"
@@ -11219,6 +11291,10 @@
     "defaultMessage": "Last Updated:",
     "description": "Label for last updated"
   },
+  "X29/T+": {
+    "defaultMessage": "Per caller",
+    "description": "Summary label for USER_DEFAULT scope"
+  },
   "X2e1Il": {
     "defaultMessage": "View dashboard for this range",
     "description": "Action for opening the quality dashboard for a selected overview chart range"
@@ -11806,6 +11882,10 @@
   "Yx79Vd": {
     "defaultMessage": "Confirm",
     "description": "A label for the confirmation button in the modal displayed when the experiment type could not be inferred"
+  },
+  "YxD70Q": {
+    "defaultMessage": "Requests must be a whole number of 0 or greater.",
+    "description": "Validation error shown when rate limit requests input is invalid"
   },
   "Yy18iD": {
     "defaultMessage": "Add a custom expectation to this session.",
@@ -12498,6 +12578,10 @@
   "bGHzui": {
     "defaultMessage": "Custom judge",
     "description": "Sub-label for a custom LLM-as-a-judge row in the run evaluation modal"
+  },
+  "bGUl6I": {
+    "defaultMessage": "A limit of 0 requests blocks all traffic to this endpoint.",
+    "description": "Warning shown when a rate limit rule is set to 0 requests"
   },
   "bHczHw": {
     "defaultMessage": "{count, plural, one {# run} other {# runs}}",
@@ -14635,6 +14719,10 @@
     "defaultMessage": "OK",
     "description": "Model trace header > status label > ok"
   },
+  "hV4tUZ": {
+    "defaultMessage": "All callers",
+    "description": "Sidebar label for SERVICE rate limit scope"
+  },
   "hV4vVj": {
     "defaultMessage": "called {functionName} in {toolCallId}",
     "description": "A message that shows the tool calls that an AI assistant made. The full message reads (for example): 'Assistant called get_weather in id_123'."
@@ -16119,6 +16207,10 @@
     "defaultMessage": "Issue detection",
     "description": "Gateway usage > MLflow feature name for issue detection"
   },
+  "lvBXKJ": {
+    "defaultMessage": "Cap request counts per minute or hour across all callers or per individual caller. Configure up to 4 rules (one per scope and renewal period).",
+    "description": "Helper description for gateway endpoint request rate limits"
+  },
   "lvcGaz": {
     "defaultMessage": "e.g., 100.00",
     "description": "Budget amount placeholder"
@@ -16390,6 +16482,10 @@
   "mlgMyF": {
     "defaultMessage": "AI Registry",
     "description": "Sidebar link for the AI Registry section"
+  },
+  "mlt066": {
+    "defaultMessage": "Per caller",
+    "description": "Sidebar label for USER_DEFAULT rate limit scope"
   },
   "mltH0e": {
     "defaultMessage": "Show assessments",
@@ -17078,6 +17174,10 @@
   "oqBCfB": {
     "defaultMessage": "With the latest Model Registry UI, you can use <b>Model Aliases</b> for flexible references to specific model versions, streamlining deployment in a given environment. Use <b>Model Tags</b> to annotate model versions with metadata, like the status of pre-deployment checks.",
     "description": "Model registry > OSS Promo modal for model version aliases > description paragraph body"
+  },
+  "or1xBn": {
+    "defaultMessage": "Add rate limit",
+    "description": "Button to add a new rate limit rule"
   },
   "or3Jer": {
     "defaultMessage": "Select run {runName}",
@@ -17779,9 +17879,17 @@
     "defaultMessage": "Change password",
     "description": "Title of the change-password modal"
   },
+  "r1OyVD": {
+    "defaultMessage": "No rate limits configured. Requests are unlimited unless capped by a budget policy.",
+    "description": "Empty state text when no rate limits are configured on a gateway endpoint"
+  },
   "r26KQf": {
     "defaultMessage": "Edit Budget Policy",
     "description": "Title for edit budget policy modal"
+  },
+  "r2I7r7": {
+    "defaultMessage": "Requests",
+    "description": "Placeholder for maximum requests per window input"
   },
   "r2dcrJ": {
     "defaultMessage": "Try in Browser",
@@ -19494,6 +19602,10 @@
   "wY8GPK": {
     "defaultMessage": "Get started with AI Gateway",
     "description": "Gateway > Endpoints > Quick start title"
+  },
+  "wY9lS5": {
+    "defaultMessage": "{requests} / {period} ({scope})",
+    "description": "Sidebar summary row for an endpoint rate limit"
   },
   "wYicDf": {
     "defaultMessage": "Share",

@@ -13,6 +13,13 @@ import GatewayRoutes from '../routes';
 import type { Endpoint } from '../types';
 import { hasMixedTypeSafeProviders } from '../utils/gatewayUtils';
 import { hasNonAsciiApiKey } from '../utils/secretUtils';
+import {
+  type RateLimitFormRow,
+  areRateLimitsEqual,
+  toGatewayRateLimitConfig,
+  toRateLimitFormRows,
+  validateRateLimitRows,
+} from '../components/edit-endpoint/RateLimitsConfigurator';
 
 export { getReadableErrorMessage };
 
@@ -54,6 +61,7 @@ export interface EditEndpointFormData {
   fallbackModels: FallbackModel[];
   usageTracking: boolean;
   experimentId: string;
+  rateLimits: RateLimitFormRow[];
 }
 
 export interface UseEditEndpointFormResult {
@@ -86,6 +94,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
       fallbackModels: [],
       usageTracking: false,
       experimentId: '',
+      rateLimits: [],
     },
   });
 
@@ -132,6 +141,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
             })),
           usageTracking: endpoint.usage_tracking ?? false,
           experimentId: endpoint.experiment_id ?? '',
+          rateLimits: toRateLimitFormRows(endpoint.rate_limit_config),
         },
         {
           keepDirtyValues: true,
@@ -262,6 +272,8 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
               }
             : undefined;
 
+        const rateLimitsChanged = !areRateLimitsEqual(values.rateLimits, endpoint.rate_limit_config);
+
         await updateEndpoint({
           endpointId: endpoint.endpoint_id,
           name: values.name || undefined,
@@ -269,6 +281,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
           routing_strategy: routingStrategy,
           fallback_config: fallbackConfig,
           usage_tracking: values.usageTracking,
+          ...(rateLimitsChanged ? { rate_limit_config: toGatewayRateLimitConfig(values.rateLimits) } : {}),
         });
 
         navigate(GatewayRoutes.getEndpointDetailsRoute(endpoint.endpoint_id));
@@ -322,10 +335,12 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
 
   const trafficSplitModels = form.watch('trafficSplitModels');
   const fallbackModels = form.watch('fallbackModels');
+  const rateLimits = form.watch('rateLimits');
 
   const isFormComplete = useMemo(() => {
     if (trafficSplitModels.length === 0) return false;
     if (hasMixedTypeSafeProviders([...trafficSplitModels, ...fallbackModels])) return false;
+    if (!validateRateLimitRows(rateLimits ?? []).isValid) return false;
 
     const totalWeight = trafficSplitModels.reduce((sum, m) => sum + m.weight, 0);
     if (Math.abs(totalWeight - 100) > 0.01) return false;
@@ -353,7 +368,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     const allFallbackComplete = fallbackModels.every(isModelComplete);
 
     return allTrafficSplitComplete && allFallbackComplete;
-  }, [trafficSplitModels, fallbackModels]);
+  }, [trafficSplitModels, fallbackModels, rateLimits]);
 
   const name = form.watch('name');
   const hasChanges = useMemo(() => {
@@ -426,8 +441,10 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
       return original.fallback_order !== model.fallbackOrder;
     });
 
-    return trafficSplitChanged || fallbackChanged;
-  }, [endpoint, name, trafficSplitModels, fallbackModels]);
+    const rateLimitsChanged = !areRateLimitsEqual(rateLimits ?? [], endpoint.rate_limit_config);
+
+    return trafficSplitChanged || fallbackChanged || rateLimitsChanged;
+  }, [endpoint, name, trafficSplitModels, fallbackModels, rateLimits]);
 
   const { data: existingEndpoints } = useEndpointsQuery();
 

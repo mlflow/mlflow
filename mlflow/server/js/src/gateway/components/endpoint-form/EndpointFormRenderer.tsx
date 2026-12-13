@@ -6,6 +6,7 @@ import { Controller, useFormContext, useWatch } from 'react-hook-form';
 import { ProviderSelect } from '../create-endpoint';
 import { ModelSelect } from '../create-endpoint/ModelSelect';
 import { UsageTrackingConfigurator } from '../edit-endpoint/UsageTrackingConfigurator';
+import { RateLimitsConfigurator } from '../edit-endpoint/RateLimitsConfigurator';
 import { ApiKeyConfigurator } from '../model-configuration/components/ApiKeyConfigurator';
 import { useApiKeyConfiguration } from '../model-configuration/hooks/useApiKeyConfiguration';
 import type { ApiKeyConfiguration, SecretMode } from '../model-configuration/types';
@@ -182,6 +183,29 @@ export const EndpointFormRenderer = ({
                     value={field.value}
                     onChange={field.onChange}
                     componentId="mlflow.gateway.create-endpoint.usage-tracking"
+                  />
+                )}
+              />
+            </LongFormSection>
+          )}
+
+          {/* Rate Limits Section (only in create mode) */}
+          {mode === 'create' && (
+            <LongFormSection
+              titleWidth={LONG_FORM_TITLE_WIDTH}
+              title={intl.formatMessage({
+                defaultMessage: 'Rate Limits',
+                description: 'Section title for request rate limits configuration',
+              })}
+            >
+              <Controller
+                control={form.control}
+                name="rateLimits"
+                render={({ field }) => (
+                  <RateLimitsConfigurator
+                    value={field.value ?? []}
+                    onChange={field.onChange}
+                    componentId="mlflow.gateway.create-endpoint.rate-limits"
                   />
                 )}
               />
@@ -460,9 +484,9 @@ function EndpointSummary() {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { control } = useFormContext<EndpointFormData>();
-  const [provider, modelName, secretMode, existingSecretId, newSecretName] = useWatch({
+  const [provider, modelName, secretMode, existingSecretId, newSecretName, rateLimits] = useWatch({
     control,
-    name: ['provider', 'modelName', 'secretMode', 'existingSecretId', 'newSecret.name'],
+    name: ['provider', 'modelName', 'secretMode', 'existingSecretId', 'newSecret.name', 'rateLimits'],
   });
   const { data: models } = useModelsQuery({ provider: provider || undefined });
   const selectedModel = models?.find((model) => model.model === modelName);
@@ -515,6 +539,42 @@ function EndpointSummary() {
             existingSecrets={existingSecrets}
           />
         </div>
+
+        {/* Rate Limits */}
+        {rateLimits && rateLimits.length > 0 && (
+          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+            <Typography.Text bold color="secondary">
+              <FormattedMessage defaultMessage="Rate limits" description="Summary rate limits label" />
+            </Typography.Text>
+            {rateLimits.map((limit, idx) => (
+              <Typography.Text key={idx} css={{ fontSize: theme.typography.fontSizeSm }}>
+                {intl.formatMessage(
+                  {
+                    defaultMessage: '{requests} / {period} ({scope})',
+                    description: 'Summary row describing a configured rate limit rule',
+                  },
+                  {
+                    requests: limit.requests || '-',
+                    period:
+                      limit.renewal_period === 'MINUTE'
+                        ? intl.formatMessage({ defaultMessage: 'min', description: 'Short label for minute' })
+                        : intl.formatMessage({ defaultMessage: 'hr', description: 'Short label for hour' }),
+                    scope:
+                      limit.key === 'SERVICE'
+                        ? intl.formatMessage({
+                            defaultMessage: 'All callers',
+                            description: 'Summary label for SERVICE scope',
+                          })
+                        : intl.formatMessage({
+                            defaultMessage: 'Per caller',
+                            description: 'Summary label for USER_DEFAULT scope',
+                          }),
+                  },
+                )}
+              </Typography.Text>
+            ))}
+          </div>
+        )}
       </div>
     </LongFormSummary>
   );

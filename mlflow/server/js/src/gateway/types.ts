@@ -139,6 +139,19 @@ export interface EndpointTag {
   value?: string;
 }
 
+export type RateLimitKey = 'SERVICE' | 'USER_DEFAULT';
+export type RateLimitRenewalPeriod = 'MINUTE' | 'HOUR';
+
+export interface GatewayRateLimit {
+  key: RateLimitKey;
+  renewal_period: RateLimitRenewalPeriod;
+  requests: number;
+}
+
+export interface GatewayRateLimitConfig {
+  rate_limits: GatewayRateLimit[];
+}
+
 export interface Endpoint {
   endpoint_id: string;
   name: string;
@@ -154,6 +167,7 @@ export interface Endpoint {
   };
   experiment_id?: string;
   usage_tracking?: boolean;
+  rate_limit_config?: GatewayRateLimitConfig;
   tags?: EndpointTag[];
 }
 
@@ -179,6 +193,7 @@ export interface CreateEndpointRequest {
   };
   usage_tracking?: boolean;
   experiment_id?: string;
+  rate_limit_config?: GatewayRateLimitConfig;
 }
 
 export interface CreateEndpointResponse {
@@ -201,6 +216,7 @@ export interface UpdateEndpointRequest {
   model_configs?: GatewayEndpointModelConfig[];
   usage_tracking?: boolean;
   experiment_id?: string;
+  rate_limit_config?: GatewayRateLimitConfig;
 }
 
 export interface UpdateEndpointResponse {
