@@ -75,9 +75,17 @@ def single_rest_slot_app():
     return app
 
 
+@pytest_asyncio.fixture
+async def rest_client():
+    async with httpx.AsyncClient() as client:
+        yield client
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("forward_custom_header", [False, True])
-async def test_forwarded_headers_with_one_rest_slot(tmp_path, db_uri, forward_custom_header):
+async def test_forwarded_headers_with_one_rest_slot(
+    tmp_path, db_uri, forward_custom_header, rest_client
+):
     config = write_isolated_auth_config(tmp_path)
     config.write_text(
         config.read_text().replace(
@@ -104,7 +112,7 @@ async def test_forwarded_headers_with_one_rest_slot(tmp_path, db_uri, forward_cu
         rest_headers = {"Authorization": "Bearer test-token"}
         if forward_custom_header:
             rest_headers.update({"X-Test-Auth": "test-value", "Accept-Language": "fr"})
-        rest = httpx.post(
+        rest = await rest_client.post(
             f"{url}/tracking/api/2.0/mlflow/experiments/search",
             headers=rest_headers,
             json={"view_type": "ACTIVE_ONLY", "max_results": 1000},
@@ -470,11 +478,13 @@ async def auth_experiment(basic_auth_url):
 
 
 @pytest.mark.asyncio
-async def test_experiment_visibility_and_run_permissions_match_rest(auth_experiment, db_uri):
+async def test_experiment_visibility_and_run_permissions_match_rest(
+    auth_experiment, db_uri, rest_client
+):
     url, eid, (owner, alice), (reader, bob) = auth_experiment
     rest = f"{url}/api/2.0/mlflow/experiments"
     for user, client, status in [(owner, alice, 200), (reader, bob, 403)]:
-        resp = httpx.get(f"{rest}/get", params={"experiment_id": eid}, auth=user)
+        resp = await rest_client.get(f"{rest}/get", params={"experiment_id": eid}, auth=user)
         assert resp.status_code == status
         tool = await client.call_tool(
             "get_experiment", {"experiment_id": eid}, raise_on_error=False
@@ -490,7 +500,7 @@ async def test_experiment_visibility_and_run_permissions_match_rest(auth_experim
         alice.call_tool("search_experiments", {}), bob.call_tool("search_experiments", {})
     )
     for user, result in [(owner, a), (reader, b)]:
-        resp = httpx.post(
+        resp = await rest_client.post(
             f"{rest}/search",
             json={"view_type": "ACTIVE_ONLY", "max_results": 1000},
             auth=user,
@@ -517,22 +527,20 @@ async def test_experiment_visibility_and_run_permissions_match_rest(auth_experim
         ),
         ("delete_run", {"run_id": run_id}, "runs/delete", {"run_id": run_id}),
     ]:
-        assert (
-            httpx.post(f"{url}/api/2.0/mlflow/{rest_path}", json=payload, auth=reader).status_code
-            == 403
+        resp = await rest_client.post(
+            f"{url}/api/2.0/mlflow/{rest_path}", json=payload, auth=reader
         )
+        assert resp.status_code == 403
         denied = await bob.call_tool(tool_name, args, raise_on_error=False)
         assert denied.is_error
         assert "permission denied" in denied.content[0].text.lower()
     assert _get_store(db_uri).get_experiment(eid).name == "visible"
     assert _get_store(db_uri).get_run(run_id).info.lifecycle_stage == "active"
     grant_role_permission(url, reader[0], "run", "*", "DENY")
-    assert (
-        httpx.get(
-            f"{url}/api/2.0/mlflow/runs/get", params={"run_id": run_id}, auth=reader
-        ).status_code
-        == 403
+    resp = await rest_client.get(
+        f"{url}/api/2.0/mlflow/runs/get", params={"run_id": run_id}, auth=reader
     )
+    assert resp.status_code == 403
     denied = await bob.call_tool("describe_run", {"run_id": run_id}, raise_on_error=False)
     assert denied.is_error
     assert "permission denied" in denied.content[0].text.lower()
@@ -550,7 +558,9 @@ async def test_experiment_visibility_and_run_permissions_match_rest(auth_experim
 
 
 @pytest.mark.asyncio
-async def test_assessment_authorization_and_response_redaction_match_rest(auth_experiment, db_uri):
+async def test_assessment_authorization_and_response_redaction_match_rest(
+    auth_experiment, db_uri, rest_client
+):
     url, eid, (owner, alice), (reader, bob) = auth_experiment
     grant_role_permission(url, reader[0], "experiment", eid, "READ")
     mlflow.set_tracking_uri(db_uri)
@@ -579,7 +589,7 @@ async def test_assessment_authorization_and_response_redaction_match_rest(auth_e
                 ["answer"] if include_spans else []
             )
             assert [a["assessment_id"] for a in row["info"].get("assessments", [])] == expected
-        response = httpx.post(
+        response = await rest_client.post(
             f"{trace_api}/search",
             auth=user,
             json={"locations": [{"mlflow_experiment": {"experiment_id": eid}}]},
@@ -587,7 +597,9 @@ async def test_assessment_authorization_and_response_redaction_match_rest(auth_e
         response.raise_for_status()
         (rest_trace,) = response.json()["traces"]
         assert [a["assessment_id"] for a in rest_trace.get("assessments", [])] == expected
-        response = httpx.get(f"{trace_api}/get", params={"trace_id": trace_id}, auth=user)
+        response = await rest_client.get(
+            f"{trace_api}/get", params={"trace_id": trace_id}, auth=user
+        )
         response.raise_for_status()
         rest_info = response.json()["trace"]["trace_info"]
         result = await client.call_tool("get_trace", {"trace_id": trace_id})
@@ -595,7 +607,9 @@ async def test_assessment_authorization_and_response_redaction_match_rest(auth_e
         for info in (mcp_info, rest_info):
             assert [a["assessment_id"] for a in info.get("assessments", [])] == expected
         # The same tier is redacted in a search but denied on a direct assessment read.
-        response = httpx.get(f"{trace_api}/{trace_id}/assessments/{assessment_id}", auth=user)
+        response = await rest_client.get(
+            f"{trace_api}/{trace_id}/assessments/{assessment_id}", auth=user
+        )
         assert response.status_code == (200 if expected else 403)
         direct = await client.call_tool(
             "get_trace_assessment",
@@ -611,7 +625,7 @@ async def test_assessment_authorization_and_response_redaction_match_rest(auth_e
 
 
 @pytest.mark.asyncio
-async def test_scorer_visibility_matches_rest(auth_experiment):
+async def test_scorer_visibility_matches_rest(auth_experiment, rest_client):
     url, eid, (owner, alice), (reader, bob) = auth_experiment
     grant_role_permission(url, reader[0], "experiment", eid, "READ")
     await alice.call_tool(
@@ -621,7 +635,7 @@ async def test_scorer_visibility_matches_rest(auth_experiment):
     for user, client, names in [(owner, alice, ["helpful"]), (reader, bob, [])]:
         scorers = await client.call_tool("list_scorers", {"experiment_id": eid})
         assert [s["name"] for s in scorers.structured_content["scorers"]] == names
-        resp = httpx.get(
+        resp = await rest_client.get(
             f"{url}/api/3.0/mlflow/scorers/list", params={"experiment_id": eid}, auth=user
         )
         resp.raise_for_status()
@@ -629,7 +643,9 @@ async def test_scorer_visibility_matches_rest(auth_experiment):
 
 
 @pytest.mark.asyncio
-async def test_workspace_argument_overrides_client_default_for_one_call(tmp_path, db_uri):
+async def test_workspace_argument_overrides_client_default_for_one_call(
+    tmp_path, db_uri, rest_client
+):
     with _init_server(
         backend_uri=db_uri,
         root_artifact_uri=(tmp_path / "artifacts").as_uri(),
@@ -644,9 +660,10 @@ async def test_workspace_argument_overrides_client_default_for_one_call(tmp_path
         },
     ) as url:
         admin = httpx.BasicAuth(ADMIN_USERNAME, ADMIN_PASSWORD)
-        httpx.post(
+        response = await rest_client.post(
             f"{url}/api/3.0/mlflow/workspaces", json={"name": "team"}, auth=admin
-        ).raise_for_status()
+        )
+        response.raise_for_status()
         clients = [
             Client(
                 StreamableHttpTransport(
@@ -743,7 +760,7 @@ async def test_workspace_argument_overrides_client_default_for_one_call(tmp_path
             ) as restricted:
                 exp = {"experiment_name": "only-in-team"}
                 for workspace, status in [("default", 403), ("team", 200)]:
-                    resp = httpx.post(
+                    resp = await rest_client.post(
                         f"{url}/api/2.0/mlflow/experiments/create",
                         auth=(user, password),
                         headers={"X-MLFLOW-WORKSPACE": workspace},
