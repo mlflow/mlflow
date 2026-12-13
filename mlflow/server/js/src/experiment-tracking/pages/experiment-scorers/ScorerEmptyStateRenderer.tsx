@@ -1,13 +1,5 @@
 import React from 'react';
-import {
-  Empty,
-  Button,
-  PlusIcon,
-  CodeIcon,
-  Spacer,
-  GavelIcon,
-  Typography,
-} from '@databricks/design-system';
+import { Empty, Button, PlusIcon, CodeIcon, Spacer, GavelIcon, Typography } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 
 const getScorersDocUrl = () => {

@@ -96,7 +96,6 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
   selectedItemIds,
   onSelectedItemIdsChange,
 }) => {
-
   // Whether we are showing a trace or the initial screen
   const isInitialScreen = !currentEvalResult;
 
@@ -298,7 +297,12 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
           >
             {isLoading ? (
               <>
-                <Typography.Text size="lg" color="secondary" bold css={{ margin: 0, marginBottom: 'var(--db-space-1)' }}>
+                <Typography.Text
+                  size="lg"
+                  color="secondary"
+                  bold
+                  css={{ margin: 0, marginBottom: 'var(--db-space-1)' }}
+                >
                   <FormattedMessage
                     defaultMessage="Evaluating {isTraces, select, true {traces} other {sessions}}..."
                     description="Status text while evaluating traces or sessions"
@@ -316,7 +320,12 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
               </>
             ) : (
               <>
-                <Typography.Text size="lg" color="secondary" bold css={{ margin: 0, marginBottom: 'var(--db-space-1)' }}>
+                <Typography.Text
+                  size="lg"
+                  color="secondary"
+                  bold
+                  css={{ margin: 0, marginBottom: 'var(--db-space-1)' }}
+                >
                   <FormattedMessage
                     defaultMessage="Run judge on {isTraces, select, true {traces} other {sessions}}"
                     description="Title for running judge on traces or sessions"
