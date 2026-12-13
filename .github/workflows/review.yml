@@ -1,5 +1,7 @@
 # Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
 # gh workflow run review.yml --ref <branch> -F pr_number=<number> -F dry_run=true
+# Share the Actions run URL when reporting a dry run in a PR description or comment.
+# To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # To publish the review, use the default branch for --ref and set -F dry_run=false.
 name: Review
 
