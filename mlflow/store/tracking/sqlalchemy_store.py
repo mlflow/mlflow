@@ -367,6 +367,8 @@ sqlalchemy.orm.configure_mappers()
 
 _SPAN_SEARCH_TIMESTAMP_TOLERANCE_MS = 10_000
 
+_ARCHIVE_TRACE_TAG_KEYS = frozenset({TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION})
+
 
 class DatasetFilter(TypedDict, total=False):
     """
@@ -5087,6 +5089,28 @@ class SqlAlchemyStore(
             # TODO: Implement pagination with page_token
             return PagedList(data_points, None)
 
+    @staticmethod
+    def _validate_trace_tag_key_does_not_alias_archive_tag(
+        session: Session, trace_id: str, key: str
+    ) -> None:
+        # On databases with case- or accent-insensitive collations (e.g., MySQL, SQL Server),
+        # a key such as `MLFLOW.TRACE.ARCHIVELOCATION` matches the reserved row, so setting it
+        # would rewrite that row's key and value, and deleting it would remove the row. Either
+        # way, the payload cleanup in `delete_traces` would lose track of `traces.pb`.
+        if key in _ARCHIVE_TRACE_TAG_KEYS:
+            return
+        matched_keys = (
+            session
+            .query(SqlTraceTag.key)
+            .filter(SqlTraceTag.request_id == trace_id, SqlTraceTag.key == key)
+            .all()
+        )
+        if aliased_key := next((k for (k,) in matched_keys if k in _ARCHIVE_TRACE_TAG_KEYS), None):
+            raise MlflowException.invalid_parameter_value(
+                f"Tag '{key}' conflicts with the reserved tag '{aliased_key}' on trace "
+                f"'{trace_id}' under the database collation."
+            )
+
     def set_trace_tag(self, trace_id: str, key: str, value: str):
         """
         Set a tag on the trace with the given trace_id.
@@ -5101,6 +5125,7 @@ class SqlAlchemyStore(
             value = validate_trace_name(value)
         with self.ManagedSessionMaker(read_only=False) as session:
             self._validate_trace_accessible(session, trace_id)
+            self._validate_trace_tag_key_does_not_alias_archive_tag(session, trace_id, key)
             if key == TraceTagKey.TRACE_NAME:
                 sql_trace_info = self._get_sql_trace_info(session, trace_id)
                 sql_trace_info.trace_name = value
@@ -5126,6 +5151,7 @@ class SqlAlchemyStore(
                     )
                 sql_trace_info.trace_name = None
                 return
+            self._validate_trace_tag_key_does_not_alias_archive_tag(session, trace_id, key)
             deleted = (
                 session
                 .query(SqlTraceTag)

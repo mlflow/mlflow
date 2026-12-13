@@ -11795,6 +11795,56 @@ def test_delete_traces_ignores_archive_tags_with_non_exact_keys(
         assert not archive_payload_path.exists()
 
 
+@pytest.mark.usefixtures("case_insensitive_trace_tag_keys")
+@pytest.mark.parametrize(
+    "aliased_key",
+    [TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION.upper()],
+)
+def test_trace_tag_mutations_cannot_alias_archive_tags_on_archived_trace(
+    store: SqlAlchemyStore, tmp_path: Path, aliased_key: str
+):
+    exp_id = store.create_experiment("archive-tag-alias")
+    trace_id = "tr-archive-tag-alias"
+    now_millis = 26 * 24 * 60 * 60 * 1000
+    request_time = now_millis - 2 * 24 * 60 * 60 * 1000
+    _create_trace(store, trace_id, exp_id, request_time=request_time)
+    store.log_spans(
+        exp_id,
+        [
+            create_test_span(
+                trace_id,
+                span_id=522,
+                start_ns=request_time * 1_000_000,
+                end_ns=(request_time + 1_000) * 1_000_000,
+            )
+        ],
+    )
+    archive_root = tmp_path / "archive"
+    archive_root.mkdir()
+    assert (
+        _archive_traces(
+            store,
+            default_trace_archival_location=archive_root.as_uri(),
+            default_retention="1d",
+            now_millis=now_millis,
+        )
+        == 1
+    )
+    tags = store.get_trace_info(trace_id).tags
+    archive_uri = tags[TraceTagKey.ARCHIVE_LOCATION]
+    archive_payload_path = Path(local_file_uri_to_path(archive_uri)) / TRACE_ARCHIVAL_FILENAME
+    assert archive_payload_path.is_file()
+
+    with pytest.raises(MlflowException, match="conflicts with the reserved tag"):
+        store.set_trace_tag(trace_id, aliased_key, "value")
+    with pytest.raises(MlflowException, match="conflicts with the reserved tag"):
+        store.delete_trace_tag(trace_id, aliased_key)
+    assert store.get_trace_info(trace_id).tags == tags
+
+    assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 1
+    assert not archive_payload_path.exists()
+
+
 @pytest.mark.parametrize("max_workers", [None, 1, 2, 20])
 def test_delete_traces_cleans_up_archived_payloads_concurrently(
     store: SqlAlchemyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_workers: int | None
