@@ -314,6 +314,10 @@ class SqlAlchemyStore:
     _SYNTHETIC_ROLE_PREFIX = "__user_"
     _SYNTHETIC_ROLE_SUFFIX = "__"
     _SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$")
+    # Databases with case-insensitive collations (e.g. MySQL's default) resolve a lookup for
+    # ``__user_5__`` to a role named ``__USER_5__``, so the reservation and the role API guards
+    # match case-insensitively to agree with database equality.
+    _RESERVED_SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$", re.IGNORECASE)
 
     @classmethod
     def _synthetic_user_role_name(cls, user_id: int) -> str:
@@ -332,7 +336,7 @@ class SqlAlchemyStore:
         so a future change to the synthetic naming scheme can't be hijacked by
         an admin-created role that lined up with the older format.
         """
-        if name.startswith(cls._SYNTHETIC_ROLE_PREFIX):
+        if name.lower().startswith(cls._SYNTHETIC_ROLE_PREFIX):
             raise MlflowException.invalid_parameter_value(
                 f"Role name {name!r} uses the reserved '__user_' prefix, which "
                 "is held for the per-user permission representation. Choose a "
@@ -340,11 +344,15 @@ class SqlAlchemyStore:
             )
 
     @classmethod
+    def _is_reserved_synthetic_role_name(cls, name: str | None) -> bool:
+        return name is not None and cls._RESERVED_SYNTHETIC_ROLE_NAME_RE.match(name) is not None
+
+    @classmethod
     def _reject_synthetic_role(cls, role: SqlRole) -> None:
         # The role API addresses roles by id, so the name reservation above does not cover it.
         # Grants on a synthetic role must go through the per-user APIs, which validate them
         # and keep them visible and revocable per user.
-        if cls._is_synthetic_role_name(role.name):
+        if cls._is_reserved_synthetic_role_name(role.name):
             raise MlflowException.invalid_parameter_value(
                 f"Role {role.name!r} is the per-user role that holds a user's direct grants. "
                 "Use the per-user permission APIs for resource grants. For workspace grants, "
@@ -401,8 +409,9 @@ class SqlAlchemyStore:
                 raise MlflowException.invalid_parameter_value(
                     f"Role {name!r} in workspace {workspace!r} collides with the "
                     "reserved '__user_<id>__' synthetic namespace but is already "
-                    f"assigned to user_id={other_assignee[0]}. Rename or delete "
-                    "the conflicting role before granting per-user permissions."
+                    f"assigned to user_id={other_assignee[0]}. Unassign the other "
+                    "users from the role through the role API before granting per-user "
+                    "permissions."
                 )
         assignment = (
             session
@@ -2178,7 +2187,7 @@ class SqlAlchemyStore:
             # A synthetic role holds its owner's direct grants; assigning it to anyone else
             # would hand them those grants and block further grants to the owner.
             if (
-                self._is_synthetic_role_name(role.name)
+                self._is_reserved_synthetic_role_name(role.name)
                 and self._user_id_from_synthetic_role_name(role.name) != user_id
             ):
                 raise MlflowException.invalid_parameter_value(
