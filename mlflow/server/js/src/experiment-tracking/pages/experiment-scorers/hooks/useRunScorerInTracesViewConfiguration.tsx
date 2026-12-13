@@ -218,8 +218,8 @@ const RunJudgeModalImpl = ({
   const { data, isLoading: loadingScorers } = useGetScheduledScorers(experimentId, { enabled: visible });
   const { templateOptions } = useTemplateOptions(scope);
   const intl = useIntl();
-
   const { theme } = useDesignSystemTheme();
+
   const [searchValue, setSearchValue] = useState<string>('');
   const [isCreateScorerModalVisible, setIsCreateScorerModalVisible] = useState(false);
 
@@ -329,7 +329,7 @@ const RunJudgeModalImpl = ({
         }}
         onOk={handleModalConfirm}
       >
-        <div css={{ display: 'flex', gap: theme.spacing.sm, marginBottom: theme.spacing.sm }}>
+        <div css={{ display: 'flex', gap: 'var(--db-space-2)', marginBottom: 'var(--db-space-2)' }}>
           <Input
             componentId="mlflow.experiment-scorers.traces-view-judge-search"
             prefix={<SearchIcon />}
@@ -348,13 +348,13 @@ const RunJudgeModalImpl = ({
             <FormattedMessage defaultMessage="Create judge" description="Button to create a new judge" />
           </Button>
         </div>
-        <div css={{ marginBottom: theme.spacing.md }}>
+        <div css={{ marginBottom: 'var(--db-space-4)' }}>
           {error && (
             <Alert
               message={error.message}
               type="error"
               componentId="mlflow.experiment-scorers.traces-view-judge-error"
-              css={{ marginBottom: theme.spacing.sm }}
+              css={{ marginBottom: 'var(--db-space-2)' }}
               closable={false}
             />
           )}
@@ -429,8 +429,8 @@ const RunJudgeModalImpl = ({
           <div
             css={{
               display: 'flex',
-              marginTop: theme.spacing.sm,
-              gap: theme.spacing.sm,
+              marginTop: 'var(--db-space-2)',
+              gap: 'var(--db-space-2)',
               flexDirection: 'column',
             }}
           >
@@ -472,7 +472,6 @@ const ScorerOption = ({
   onClick: (scorer: LLMScorer) => void;
   selected: boolean;
 }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div css={{ height: 48, flexShrink: 0 }}>
       <Checkbox
@@ -480,7 +479,7 @@ const ScorerOption = ({
         isChecked={selected}
         onChange={() => onClick(scorer)}
       >
-        <div css={{ display: 'flex', flexDirection: 'column', marginLeft: theme.spacing.xs }}>
+        <div css={{ display: 'flex', flexDirection: 'column', marginLeft: 'var(--db-space-1)' }}>
           <Typography.Text css={{ flex: 1 }}>{scorer.name}</Typography.Text>
           <Typography.Hint>
             <FormattedMessage defaultMessage="Custom judge" description="Label indicating a custom judge scorer" />
@@ -506,7 +505,6 @@ const TemplateOption = ({
   selected: boolean;
   scope: ScorerEvaluationScope;
 }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div css={{ height: 48, flexShrink: 0 }}>
       <Checkbox
@@ -514,7 +512,7 @@ const TemplateOption = ({
         isChecked={selected}
         onChange={() => onClick(template.value)}
       >
-        <div css={{ display: 'flex', flexDirection: 'column', marginLeft: theme.spacing.xs }}>
+        <div css={{ display: 'flex', flexDirection: 'column', marginLeft: 'var(--db-space-1)' }}>
           <Typography.Text css={{ flex: 1 }}>{template.label}</Typography.Text>
           <Typography.Hint>
             {scope === ScorerEvaluationScope.SESSIONS ? (
@@ -554,7 +552,6 @@ const JudgesEvaluationStatusBanner = ({
   evaluations: ScorerEvaluation[];
   onDismiss: (requestKey: string) => void;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -590,9 +587,7 @@ const JudgesEvaluationStatusBanner = ({
   }, []);
 
   return (
-    <div
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs, padding: `0 0 ${theme.spacing.xs}px` }}
-    >
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)', padding: '0 0 var(--db-space-1)' }}>
       {evaluations.map((evaluation) => {
         if (evaluation.isLoading) {
           return (
@@ -602,7 +597,7 @@ const JudgesEvaluationStatusBanner = ({
               type="info"
               closable={false}
               message={
-                <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+                <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
                   <Spinner size="small" />
                   <span>
                     {intl.formatMessage(
