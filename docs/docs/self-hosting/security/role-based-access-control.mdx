@@ -297,7 +297,9 @@ role. Each user has a reserved per-user role that holds their direct
 grants; the `grant_user_permission` / `revoke_user_permission` APIs and the
 admin UI's _Direct permissions_ section write to it directly. From an
 operator's perspective it's one call or one form field - the reserved role
-is an implementation detail you never touch.
+is an implementation detail you never touch. The role API refuses to add or
+change grants on a reserved per-user role, or to assign it to anyone but its
+owner; removing its grants or assignments through the role API still works.
 
 **Admin UI:** `/admin` → **Users** → click the user → **Edit access** → in
 the _Direct permissions_ section, add the `(resource, permission)` grant →

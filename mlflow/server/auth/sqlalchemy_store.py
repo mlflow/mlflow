@@ -306,7 +306,9 @@ class SqlAlchemyStore:
     #
     # The synthetic namespace (``__user_<int>__``) is RESERVED: ``create_role`` and
     # ``update_role`` reject names matching the pattern so an API consumer can't hijack a
-    # synthetic role to receive another user's grants. Bulk cleanup / rename helpers
+    # synthetic role to receive another user's grants, and the id-based role API writes
+    # (``add_role_permission``, ``update_role_permission``, ``assign_role_to_user``) refuse
+    # synthetic roles for the same reason. Bulk cleanup / rename helpers
     # also restrict their scope to synthetic roles so they never touch admin-created
     # roles that happen to hold overlapping grants.
     _SYNTHETIC_ROLE_PREFIX = "__user_"
@@ -335,6 +337,17 @@ class SqlAlchemyStore:
                 f"Role name {name!r} uses the reserved '__user_' prefix, which "
                 "is held for the per-user permission representation. Choose a "
                 "different name."
+            )
+
+    @classmethod
+    def _reject_synthetic_role(cls, role: SqlRole) -> None:
+        # The role API addresses roles by id, so the name reservation above does not cover it.
+        # Grants on a synthetic role must go through the per-user APIs, which validate them
+        # and keep them visible and revocable per user.
+        if cls._is_synthetic_role_name(role.name):
+            raise MlflowException.invalid_parameter_value(
+                f"Role {role.name!r} is the per-user role that holds a user's direct grants. "
+                "Use the per-user permission APIs to change those grants."
             )
 
     def _get_or_create_synthetic_user_role(self, session, user_id: int, workspace: str) -> SqlRole:
@@ -2084,7 +2097,7 @@ class SqlAlchemyStore:
         resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         _validate_resource_pattern(resource_pattern, resource_type)
         with self.ManagedSessionMaker(read_only=False) as session:
-            self._get_role(session, role_id)
+            self._reject_synthetic_role(self._get_role(session, role_id))
             try:
                 rp = SqlRolePermission(
                     role_id=role_id,
@@ -2142,6 +2155,7 @@ class SqlAlchemyStore:
     def update_role_permission(self, role_permission_id: int, permission: str) -> RolePermission:
         with self.ManagedSessionMaker(read_only=False) as session:
             rp = self._get_role_permission(session, role_permission_id)
+            self._reject_synthetic_role(self._get_role(session, rp.role_id))
             _validate_permission_for_resource_type(permission, rp.resource_type)
             rp.permission = permission
             return rp.to_mlflow_entity()
@@ -2157,7 +2171,17 @@ class SqlAlchemyStore:
                     f"User with id={user_id} not found",
                     RESOURCE_DOES_NOT_EXIST,
                 )
-            self._get_role(session, role_id)
+            role = self._get_role(session, role_id)
+            # A synthetic role holds its owner's direct grants; assigning it to anyone else
+            # would hand them those grants and block further grants to the owner.
+            if (
+                self._is_synthetic_role_name(role.name)
+                and self._user_id_from_synthetic_role_name(role.name) != user_id
+            ):
+                raise MlflowException.invalid_parameter_value(
+                    f"Role {role.name!r} is the per-user role of another user and cannot be "
+                    "assigned."
+                )
             # Check for duplicate assignment before insert
             existing = (
                 session
