@@ -9742,14 +9742,33 @@ def _withhold_mcp_server_version_fields(
         _clear_mcp_version_passengers(endpoint)
 
 
+def _mcp_server_carries_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
+) -> bool:
+    if server.get("description") and description_sources.get(server.get("name")) != "server":
+        return True
+    if any(icon.get("source") == "version" for icon in server.get("icons") or []):
+        return True
+    if server.get("latest_version") or server.get("status") or server.get("aliases"):
+        return True
+    return any(
+        endpoint.get(field) is not None
+        for endpoint in server.get("access_endpoints") or []
+        for field in _MCP_VERSION_PASSENGER_FIELDS
+    )
+
+
 def _withhold_denied_mcp_version_fields_on_servers(
     servers: "list[dict[str, Any]]", username: str, request: StarletteRequest
 ) -> None:
-    # Every server here already passed its own gate and the version tier is wildcard grain only,
-    # so one workspace veto decides all of them and their nested endpoints.
-    if not servers or _mcp_version_tier_not_denied_in_workspace(username):
-        return
     description_sources = getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None) or {}
+    # Only resolve the tier when a response carries something to withhold. Every server here
+    # already passed its own gate and the version tier is wildcard grain only, so one workspace
+    # veto decides all of them and their nested endpoints.
+    if not any(
+        _mcp_server_carries_version_fields(server, description_sources) for server in servers
+    ) or _mcp_version_tier_not_denied_in_workspace(username):
+        return
     for server in servers:
         _withhold_mcp_server_version_fields(server, description_sources)
 
