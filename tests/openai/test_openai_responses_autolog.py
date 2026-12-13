@@ -502,3 +502,28 @@ async def test_responses_stream_autolog_non_completed_final_event(client, event_
         TokenUsageKey.TOTAL_TOKENS: 15,
         TokenUsageKey.CACHE_READ_INPUT_TOKENS: 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_responses_autolog_with_omit_sentinels(client):
+    mlflow.openai.autolog()
+
+    omit = openai.Omit()
+    response = client.responses.create(
+        input="Hello",
+        model="gpt-4o",
+        temperature=0,
+        include=omit,
+        max_output_tokens=openai.Omit(),
+    )
+    if client._is_async:
+        await response
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.inputs == {"input": "Hello", "model": "gpt-4o", "temperature": 0}
+    assert "include" not in span.attributes
+    assert "max_output_tokens" not in span.attributes
+    assert span.outputs["id"] == "responses-123"

@@ -266,6 +266,20 @@ def _try_parse_raw_response(response: Any) -> Any:
     return response
 
 
+def _is_openai_sentinel(value: Any) -> bool:
+    value_type = type(value)
+    return value_type.__name__ in {"Omit", "NotGiven"} and value_type.__module__.startswith(
+        "openai"
+    )
+
+
+def _strip_openai_sentinels(inputs: dict[str, Any]) -> dict[str, Any]:
+    # The OpenAI SDK (and wrappers such as the Agents SDK) pass `Omit`/`NotGiven`
+    # sentinels for unset optional parameters. They are not JSON-serializable
+    # request data, so exclude them from the recorded span inputs/attributes.
+    return {k: v for k, v in inputs.items() if not _is_openai_sentinel(v)}
+
+
 def _is_responses_api(original: Any) -> bool:
     match getattr(original, "__qualname__", "").split("."):
         case [class_name, _]:
@@ -279,8 +293,9 @@ def patched_call(original, self, *args, **kwargs):
     active_run = mlflow.active_run()
     run_id = active_run.info.run_id if active_run else None
 
+    recorded_inputs = _strip_openai_sentinels(kwargs)
     if config.log_traces:
-        span = _start_span(self, kwargs, run_id)
+        span = _start_span(self, recorded_inputs, run_id)
         _inject_tracing_headers(kwargs, span)
 
     # Execute the original function
@@ -292,7 +307,9 @@ def patched_call(original, self, *args, **kwargs):
         raise
 
     if config.log_traces:
-        _end_span_on_success(span, kwargs, raw_result, is_responses_api=_is_responses_api(original))
+        _end_span_on_success(
+            span, recorded_inputs, raw_result, is_responses_api=_is_responses_api(original)
+        )
 
     return raw_result
 
@@ -302,8 +319,9 @@ async def async_patched_call(original, self, *args, **kwargs):
     active_run = mlflow.active_run()
     run_id = active_run.info.run_id if active_run else None
 
+    recorded_inputs = _strip_openai_sentinels(kwargs)
     if config.log_traces:
-        span = _start_span(self, kwargs, run_id)
+        span = _start_span(self, recorded_inputs, run_id)
         _inject_tracing_headers(kwargs, span)
 
     # Execute the original function
@@ -315,7 +333,9 @@ async def async_patched_call(original, self, *args, **kwargs):
         raise
 
     if config.log_traces:
-        _end_span_on_success(span, kwargs, raw_result, is_responses_api=_is_responses_api(original))
+        _end_span_on_success(
+            span, recorded_inputs, raw_result, is_responses_api=_is_responses_api(original)
+        )
 
     return raw_result
 
