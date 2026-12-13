@@ -389,7 +389,9 @@ class SqlAlchemyStore:
                     .filter(SqlRole.workspace == workspace, SqlRole.name == name)
                     .one()
                 )
-                role = self._lock_role(session, role.id)
+            # Lock after the savepoint too: on SQLite, releasing the outermost savepoint commits
+            # the role insert and drops the writer lock.
+            role = self._lock_role(session, role.id)
         else:
             role = self._lock_role(session, role.id)
             # Defense-in-depth: if a role with this reserved synthetic name already
@@ -2163,7 +2165,11 @@ class SqlAlchemyStore:
         resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         _validate_resource_pattern(resource_pattern, resource_type)
         with self.ManagedSessionMaker(read_only=False) as session:
-            self._get_role(session, role_id)
+            role = self._get_role(session, role_id)
+            if self._is_synthetic_role_name(role.name):
+                # Serialize with the other per-user grant writers; see
+                # ``_get_or_create_synthetic_user_role``.
+                self._lock_role(session, role_id)
             try:
                 rp = SqlRolePermission(
                     role_id=role_id,

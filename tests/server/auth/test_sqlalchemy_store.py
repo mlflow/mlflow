@@ -475,10 +475,14 @@ def test_grant_user_resource_permissions_if_ungranted_skips_with_wildcard_grant(
     assert [(p.endpoint_id, p.permission) for p in stored] == [("*", READ.name)]
 
 
-def test_grant_user_resource_permissions_if_ungranted_blocks_concurrent_grants(store, monkeypatch):
+@pytest.mark.parametrize("role_exists", [True, False])
+def test_grant_user_resource_permissions_if_ungranted_blocks_concurrent_grants(
+    store, monkeypatch, role_exists
+):
     _user_maker(store, "alice", "password1234567")
-    # The synthetic role already exists, so the conditional grant locks it without inserting.
-    store.grant_user_resource_permission("alice", "gateway_endpoint", "e0", READ.name)
+    if role_exists:
+        # The conditional grant locks the existing synthetic role without inserting it.
+        store.grant_user_resource_permission("alice", "gateway_endpoint", "e0", READ.name)
     get_or_create = store._get_or_create_synthetic_user_role
     locked = threading.Event()
     release = threading.Event()
@@ -516,8 +520,28 @@ def test_grant_user_resource_permissions_if_ungranted_blocks_concurrent_grants(s
             wildcard_thread.join(timeout=30)
 
     stored = store.list_gateway_endpoint_permissions("alice")
-    assert sorted((p.endpoint_id, p.permission) for p in stored) == [
-        ("*", READ.name),
-        ("e0", READ.name),
-        ("e1", USE.name),
-    ]
+    expected = [("*", READ.name), ("e1", USE.name)]
+    if role_exists:
+        expected.insert(1, ("e0", READ.name))
+    assert sorted((p.endpoint_id, p.permission) for p in stored) == expected
+
+
+def test_add_role_permission_locks_synthetic_roles(store, monkeypatch):
+    user = _user_maker(store, "alice", "password1234567")
+    store.grant_user_resource_permission("alice", "gateway_endpoint", "e0", READ.name)
+    synthetic_role = store.get_role_by_name(
+        DEFAULT_WORKSPACE_NAME, store._synthetic_user_role_name(user.id)
+    )
+    admin_role = store.create_role(name="admins", workspace=DEFAULT_WORKSPACE_NAME)
+    lock_role = store._lock_role
+    locked = []
+
+    def record_lock(session, role_id):
+        locked.append(role_id)
+        return lock_role(session, role_id)
+
+    monkeypatch.setattr(store, "_lock_role", record_lock)
+    store.add_role_permission(synthetic_role.id, "gateway_endpoint", "*", READ.name)
+    store.add_role_permission(admin_role.id, "gateway_endpoint", "*", READ.name)
+
+    assert locked == [synthetic_role.id]
