@@ -73,8 +73,8 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
             if endpoint.endpoint_id in already_granted:
                 continue
             try:
-                auth_store.create_gateway_endpoint_permission(
-                    endpoint.endpoint_id, username, USE.name
+                auth_store.grant_user_resource_permission(
+                    username, "gateway_endpoint", endpoint.endpoint_id, USE.name
                 )
             except MlflowException as e:
                 # A grant stored after the listing above (e.g. by an administrator) is kept.
