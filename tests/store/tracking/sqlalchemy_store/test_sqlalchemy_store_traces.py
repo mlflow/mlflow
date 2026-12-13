@@ -11690,6 +11690,80 @@ def test_delete_traces_cleans_up_archived_payloads(store: SqlAlchemyStore):
         assert not archive_payload_path.exists()
 
 
+def _make_trace_tag_keys_case_insensitive(store: SqlAlchemyStore) -> None:
+    # Mimic the case-insensitive default collations of MySQL and SQL Server on SQLite.
+    if store.db_type != SQLITE:
+        return
+    with store.engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE trace_tags RENAME TO trace_tags_old")
+        conn.exec_driver_sql(
+            "CREATE TABLE trace_tags ("
+            "key VARCHAR(250) COLLATE NOCASE NOT NULL, "
+            "value VARCHAR(8000), "
+            "request_id VARCHAR(50) NOT NULL "
+            "REFERENCES trace_info (request_id) ON DELETE CASCADE, "
+            "CONSTRAINT trace_tag_pk PRIMARY KEY (request_id, key))"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO trace_tags (key, value, request_id) "
+            "SELECT key, value, request_id FROM trace_tags_old"
+        )
+        conn.exec_driver_sql("DROP TABLE trace_tags_old")
+
+
+def test_delete_traces_ignores_archive_tags_with_non_exact_keys(store: SqlAlchemyStore):
+    _make_trace_tag_keys_case_insensitive(store)
+    archived_exp_id = store.create_experiment("archive-delete-exact-keys")
+    other_exp_id = store.create_experiment("archive-delete-exact-keys-other")
+    archived_trace_id = "tr-archive-delete-exact-keys"
+    other_trace_id = "tr-archive-delete-exact-keys-other"
+    now_millis = 26 * 24 * 60 * 60 * 1000
+    request_time = now_millis - 2 * 24 * 60 * 60 * 1000
+
+    _create_trace(store, archived_trace_id, archived_exp_id, request_time=request_time)
+    store.log_spans(
+        archived_exp_id,
+        [
+            create_test_span(
+                archived_trace_id,
+                span_id=521,
+                start_ns=request_time * 1_000_000,
+                end_ns=(request_time + 1_000) * 1_000_000,
+            )
+        ],
+    )
+
+    with TempDir() as tmp:
+        archive_root = Path(tmp.path("archive"))
+        archive_root.mkdir()
+        assert (
+            _archive_traces(
+                store,
+                default_trace_archival_location=archive_root.as_uri(),
+                default_retention="1d",
+                now_millis=now_millis,
+            )
+            == 1
+        )
+        archive_uri = store.get_trace_info(archived_trace_id).tags[TraceTagKey.ARCHIVE_LOCATION]
+        archive_payload_path = Path(local_file_uri_to_path(archive_uri)) / TRACE_ARCHIVAL_FILENAME
+        assert archive_payload_path.is_file()
+
+        _create_trace(store, other_trace_id, other_exp_id, request_time=now_millis)
+        store.set_trace_tag(
+            other_trace_id, TraceTagKey.SPANS_LOCATION.upper(), SpansLocation.ARCHIVE_REPO.value
+        )
+        store.set_trace_tag(other_trace_id, TraceTagKey.ARCHIVE_LOCATION.upper(), archive_uri)
+
+        assert store.delete_traces(other_exp_id, trace_ids=[other_trace_id]) == 1
+        assert archive_payload_path.is_file()
+        with pytest.raises(MlflowException, match="not found"):
+            store.get_trace_info(other_trace_id)
+
+        assert store.delete_traces(archived_exp_id, trace_ids=[archived_trace_id]) == 1
+        assert not archive_payload_path.exists()
+
+
 @pytest.mark.parametrize("max_workers", [None, 1, 2, 20])
 def test_delete_traces_cleans_up_archived_payloads_concurrently(
     store: SqlAlchemyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_workers: int | None

@@ -5383,6 +5383,8 @@ class SqlAlchemyStore(
             )
             .with_entities(
                 SqlTraceInfo.request_id,
+                spans_location_tag.key,
+                archive_location_tag.key,
                 archive_location_tag.value,
             )
             .filter(
@@ -5391,12 +5393,20 @@ class SqlAlchemyStore(
             )
             .all()
         )
+        # Re-check the tag keys in Python: databases with case- or accent-insensitive default
+        # collations (e.g., MySQL, SQL Server) also match keys that only look like the reserved
+        # ones, and those must not decide which payload URI gets deleted.
         return [
             _TraceDeleteSelection(
                 trace_id=trace_id,
-                archived_artifact_uri=archived_artifact_uri,
+                archived_artifact_uri=(
+                    archived_artifact_uri
+                    if archive_location_key == TraceTagKey.ARCHIVE_LOCATION
+                    else None
+                ),
             )
-            for trace_id, archived_artifact_uri in rows
+            for trace_id, spans_location_key, archive_location_key, archived_artifact_uri in rows
+            if spans_location_key == TraceTagKey.SPANS_LOCATION
         ]
 
     @staticmethod
