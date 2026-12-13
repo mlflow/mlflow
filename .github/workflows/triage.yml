@@ -703,8 +703,7 @@ jobs:
         env:
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
-          # Providers the agent may call to reproduce integration bugs. Keep in sync with
-          # "Calling model providers" in .claude/skills/triage/runtime.md.
+          # Keep in sync with .claude/skills/model-providers.md.
           GATEWAY_PROVIDERS: anthropic,openai,gemini
           GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |

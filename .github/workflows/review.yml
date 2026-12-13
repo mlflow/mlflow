@@ -232,6 +232,9 @@ jobs:
           GATEWAY_BURST_SIZE: "30"
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+          # Keep in sync with .claude/skills/model-providers.md.
+          GATEWAY_PROVIDERS: anthropic,openai,gemini
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
