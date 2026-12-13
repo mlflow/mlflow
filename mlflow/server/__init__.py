@@ -26,6 +26,7 @@ from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
     _MLFLOW_SERVER_BOOT_ID,
     _MLFLOW_SERVER_TLS_LISTENER,
+    _MLFLOW_SERVER_WORKERS,
     _MLFLOW_SGI_NAME,
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_FLASK_SERVER_SECRET_KEY,
@@ -662,6 +663,9 @@ def _run_server(
     # TLS) cannot make a child server without TLS call itself over HTTPS.
     env_map[_MLFLOW_SERVER_TLS_LISTENER.name] = (
         "true" if using_uvicorn and _uvicorn_opts_enable_tls(uvicorn_opts) else "false"
+    )
+    env_map[_MLFLOW_SERVER_WORKERS.name] = str(
+        (workers or 4) if (using_uvicorn or using_gunicorn) else 1
     )
 
     server_proc = _exec_cmd(

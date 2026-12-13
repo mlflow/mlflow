@@ -315,6 +315,13 @@ async def _lifespan(app: FastAPI):
     except Exception:
         _logger.warning("Could not start checking the job executor backends", exc_info=True)
 
+    try:
+        from mlflow.gateway.rate_limit import warn_if_multi_worker_rate_limits_at_startup
+
+        await anyio.to_thread.run_sync(warn_if_multi_worker_rate_limits_at_startup)
+    except Exception:
+        _logger.debug("Multi-worker rate limit startup check failed", exc_info=True)
+
     sandboxed = assistant_sandbox_enabled()
     if sandboxed and shutil.which("docker") is None:
         # MLFLOW_ENABLE_ASSISTANT_SANDBOX=true forces the sandbox on, even without Docker.

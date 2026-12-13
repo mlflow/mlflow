@@ -2043,6 +2043,11 @@ _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN = _EnvironmentVariable(
 #: (default: ``False``)
 _MLFLOW_SERVER_TLS_LISTENER = _BooleanEnvironmentVariable("_MLFLOW_SERVER_TLS_LISTENER", False)
 
+#: Internal env var set by ``mlflow server`` indicating the configured server worker count so
+#: worker processes can warn when process-local rate limits are active across multiple workers.
+#: (default: ``1``)
+_MLFLOW_SERVER_WORKERS = _EnvironmentVariable("_MLFLOW_SERVER_WORKERS", int, 1)
+
 # Short-lived, user-scoped credential the MLflow Assistant injects into a tool subprocess so the
 # tool's MLflow API calls authenticate as the session owner. It is an HMAC-signed value (see
 # mlflow.server.assistant.delegation), not a raw secret, so a leaked value only impersonates that
