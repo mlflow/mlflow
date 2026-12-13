@@ -323,7 +323,8 @@ jobs:
         name: Generate session ID
         run: |
           echo "id=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_OUTPUT"
-      # No GH_TOKEN: the agent reads only master, never PR comments, which anyone can write.
+      # No GH_TOKEN: the agent cannot write to GitHub. It can still read public PR comments
+      # anonymously, which anyone can write, so the skill's trust boundary treats them as data.
       - id: pass
         name: Run maintain-verification pass
         env:

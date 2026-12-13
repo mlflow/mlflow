@@ -91,6 +91,12 @@ Required even when source looks clean. The coordinator owns all driving and foll
 long-lived server instance driven serially through `$browser`, `curl`, and the SDK, with a
 disposable data directory.
 
+In CI the pass runs in the same sandbox as triage, where all HTTP traffic goes through a proxy
+that only reaches the model gateway. Follow the "Local servers" rule and "Running the UI" in
+[triage's runtime notes](../triage/runtime.md), with `$tmp_dir/work` for `$out_dir/work`: exempt
+local servers per command (`NO_PROXY=localhost,127.0.0.1`, `curl --noproxy '*'`), never export
+`NO_PROXY` globally, and never add hosts to the sandbox settings.
+
 Exercise every feature and every incident check at least once, holding three invariants for the
 entire pass:
 
