@@ -5,7 +5,12 @@ from unittest import mock
 
 import pytest
 
+import mlflow.server.auth
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS
 from mlflow.server.assistant import gateway_permissions as gp
+from mlflow.server.auth.permissions import DENY, READ, USE
+from mlflow.server.auth.sqlalchemy_store import SqlAlchemyStore
 
 
 def _endpoint(name: str, endpoint_id: str) -> SimpleNamespace:
@@ -17,15 +22,10 @@ def auth_store(monkeypatch):
     store = mock.MagicMock()
     store.list_gateway_endpoint_permissions.return_value = []
 
-    # Mirror the real get_permission, which indexes a fixed table and raises KeyError on an
-    # unknown/legacy permission name.
-    can_use_by_name = {"READ": False, "USE": True, "EDIT": True, "MANAGE": True}
-
     auth_module = types.ModuleType("mlflow.server.auth")
     auth_module.store = store
     perms_module = types.ModuleType("mlflow.server.auth.permissions")
     perms_module.USE = SimpleNamespace(name="USE")
-    perms_module.get_permission = lambda name: SimpleNamespace(can_use=can_use_by_name[name])
     monkeypatch.setitem(sys.modules, "mlflow.server.auth", auth_module)
     monkeypatch.setitem(sys.modules, "mlflow.server.auth.permissions", perms_module)
     return store
@@ -45,7 +45,7 @@ def test_noop_without_auth_plugin(monkeypatch, auth_store):
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
 
 
 def test_noop_without_username(monkeypatch, auth_store):
@@ -53,7 +53,7 @@ def test_noop_without_username(monkeypatch, auth_store):
 
     gp.ensure_assistant_gateway_use_permission(None)
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
 
 
 def test_noop_with_workspaces_enabled(monkeypatch, auth_store):
@@ -65,7 +65,7 @@ def test_noop_with_workspaces_enabled(monkeypatch, auth_store):
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
 
 
 def test_grants_use_on_managed_endpoints_only(monkeypatch, auth_store):
@@ -84,9 +84,7 @@ def test_grants_use_on_managed_endpoints_only(monkeypatch, auth_store):
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    auth_store.grant_user_permission.assert_called_once_with(
-        "alice", "gateway_endpoint", "e1", "USE"
-    )
+    auth_store.create_gateway_endpoint_permission.assert_called_once_with("e1", "alice", "USE")
 
 
 def test_grants_across_multiple_managed_endpoints(monkeypatch, auth_store):
@@ -101,7 +99,7 @@ def test_grants_across_multiple_managed_endpoints(monkeypatch, auth_store):
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    granted = {c.args[2] for c in auth_store.grant_user_permission.call_args_list}
+    granted = {c.args[0] for c in auth_store.create_gateway_endpoint_permission.call_args_list}
     assert granted == {"e1", "e2"}
 
 
@@ -115,7 +113,7 @@ def test_no_gateway_support_is_a_quiet_noop(monkeypatch, auth_store):
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
 
 
 def test_endpoint_listing_failure_does_not_break_the_turn(monkeypatch, auth_store):
@@ -130,41 +128,88 @@ def test_endpoint_listing_failure_does_not_break_the_turn(monkeypatch, auth_stor
 
     gp.ensure_assistant_gateway_use_permission("alice")  # must not raise
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
 
 
 def test_permission_read_failure_does_not_break_the_turn(monkeypatch, auth_store):
-    # A failure reading existing permissions (e.g. a legacy permission name get_permission does
-    # not know, or a workspace/store error) must fail open, not raise into the SSE stream.
+    # A failure reading existing permissions (e.g. a workspace/store error) must fail open, not
+    # raise into the SSE stream.
     monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
-    auth_store.list_gateway_endpoint_permissions.return_value = [
-        SimpleNamespace(endpoint_id="e1", permission="LEGACY_UNKNOWN")
-    ]
+    auth_store.list_gateway_endpoint_permissions.side_effect = RuntimeError("db down")
     _patch_endpoints(monkeypatch, [_endpoint("mlflow-assistant-openai", "e1")])
 
     gp.ensure_assistant_gateway_use_permission("alice")  # must not raise
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
 
 
-def test_skips_endpoints_the_user_can_already_use(monkeypatch, auth_store):
+@pytest.mark.parametrize("permission", ["USE", "READ", "DENY"])
+def test_skips_endpoints_with_a_stored_grant(monkeypatch, auth_store, permission):
     monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
     auth_store.list_gateway_endpoint_permissions.return_value = [
-        SimpleNamespace(endpoint_id="e1", permission="USE")
+        SimpleNamespace(endpoint_id="e1", permission=permission)
     ]
     _patch_endpoints(monkeypatch, [_endpoint("mlflow-assistant-openai", "e1")])
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    auth_store.grant_user_permission.assert_not_called()
+    auth_store.create_gateway_endpoint_permission.assert_not_called()
+
+
+def test_grant_stored_concurrently_is_kept(monkeypatch, auth_store):
+    monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
+    auth_store.create_gateway_endpoint_permission.side_effect = [
+        MlflowException("already exists", RESOURCE_ALREADY_EXISTS),
+        None,
+    ]
+    _patch_endpoints(
+        monkeypatch,
+        [
+            _endpoint("mlflow-assistant-openai", "e1"),
+            _endpoint("mlflow-assistant-anthropic", "e2"),
+        ],
+    )
+
+    gp.ensure_assistant_gateway_use_permission("alice")
+
+    granted = [c.args[0] for c in auth_store.create_gateway_endpoint_permission.call_args_list]
+    assert granted == ["e1", "e2"]
 
 
 def test_grant_failure_does_not_raise(monkeypatch, auth_store):
     # A failed grant must not break the turn; the gateway's USE check remains authoritative.
     monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
-    auth_store.grant_user_permission.side_effect = RuntimeError("db down")
+    auth_store.create_gateway_endpoint_permission.side_effect = RuntimeError("db down")
     _patch_endpoints(monkeypatch, [_endpoint("mlflow-assistant-openai", "e1")])
 
     gp.ensure_assistant_gateway_use_permission("alice")
 
-    auth_store.grant_user_permission.assert_called_once()
+    auth_store.create_gateway_endpoint_permission.assert_called_once()
+
+
+@pytest.fixture
+def sqlite_auth_store(monkeypatch, tmp_path):
+    store = SqlAlchemyStore()
+    store.init_db(f"sqlite:///{tmp_path / 'auth.db'}")
+    store.create_user("alice", "password1234567")
+    monkeypatch.setattr(mlflow.server.auth, "store", store)
+    monkeypatch.setattr(gp, "auth_plugin_active", lambda: True)
+    _patch_endpoints(monkeypatch, [_endpoint("mlflow-assistant-openai", "e1")])
+    return store
+
+
+@pytest.mark.parametrize("permission", [DENY, READ])
+def test_stored_grant_is_not_overwritten(sqlite_auth_store, permission):
+    sqlite_auth_store.create_gateway_endpoint_permission("e1", "alice", permission.name)
+
+    gp.ensure_assistant_gateway_use_permission("alice")
+
+    stored = sqlite_auth_store.get_gateway_endpoint_permission("e1", "alice")
+    assert stored.permission == permission.name
+
+
+def test_missing_grant_is_created_in_auth_store(sqlite_auth_store):
+    gp.ensure_assistant_gateway_use_permission("alice")
+
+    stored = sqlite_auth_store.get_gateway_endpoint_permission("e1", "alice")
+    assert stored.permission == USE.name

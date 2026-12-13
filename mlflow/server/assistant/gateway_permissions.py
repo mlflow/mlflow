@@ -13,6 +13,8 @@ import logging
 
 from mlflow.assistant.gateway_connection import managed_gateway_endpoint_names
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, ErrorCode
 from mlflow.server.assistant.identity import auth_plugin_active
 
 _logger = logging.getLogger(__name__)
@@ -24,8 +26,9 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
     No-op when the auth plugin is not active (there are no permissions to manage) or the caller
     is anonymous. Matches the exact set of names the Assistant creates (see
     ``managed_gateway_endpoint_names``), so an operator's own gateway endpoints are out of scope.
-    Idempotent: endpoints the user can already use are skipped, so a steady-state turn performs
-    no writes.
+    Only endpoints with no stored grant for the user are granted, and the grant is insert-only, so
+    a grant an administrator set (including DENY or READ) is never overwritten. A steady-state turn
+    performs no writes.
 
     Best-effort by design: any failure here (a store without gateway support, a workspace or
     lookup error, a transient auth-store error) must not break the turn. The gateway's own USE
@@ -48,7 +51,7 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
     # Imported lazily and only when the plugin is active, so a no-auth server never pulls in the
     # auth module (which binds to the auth database on import).
     from mlflow.server.auth import store as auth_store
-    from mlflow.server.auth.permissions import USE, get_permission
+    from mlflow.server.auth.permissions import USE
     from mlflow.tracking._tracking_service.utils import _get_store
 
     try:
@@ -63,16 +66,20 @@ def ensure_assistant_gateway_use_permission(username: str | None) -> None:
         managed = [e for e in endpoints if e.name in managed_names]
         if not managed:
             return
-        already_usable = {
-            p.endpoint_id
-            for p in auth_store.list_gateway_endpoint_permissions(username)
-            if get_permission(p.permission).can_use
+        already_granted = {
+            p.endpoint_id for p in auth_store.list_gateway_endpoint_permissions(username)
         }
         for endpoint in managed:
-            if endpoint.endpoint_id not in already_usable:
-                auth_store.grant_user_permission(
-                    username, "gateway_endpoint", endpoint.endpoint_id, USE.name
+            if endpoint.endpoint_id in already_granted:
+                continue
+            try:
+                auth_store.create_gateway_endpoint_permission(
+                    endpoint.endpoint_id, username, USE.name
                 )
+            except MlflowException as e:
+                # A grant stored after the listing above (e.g. by an administrator) is kept.
+                if e.error_code != ErrorCode.Name(RESOURCE_ALREADY_EXISTS):
+                    raise
     except Exception:
         # Any unexpected failure (an endpoint listing error, a permission-store read/write error, a
         # workspace resolution error) must not break the turn: the gateway's own USE check stays
