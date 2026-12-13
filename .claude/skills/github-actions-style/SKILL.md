@@ -91,6 +91,20 @@ If the trigger event already carries the data, read it from the `github` context
 
 Only fetch when the data isn't in the payload (e.g., check runs, review threads, changed files on `issue_comment`).
 
+## Prefer Links to Specific Workflow Run Attempts
+
+When logging a workflow run URL or posting it in an issue or PR comment, prefer
+a link to the specific attempt. Reruns reuse the run ID, so a link without
+`/attempts/<number>` can point to different logs after a rerun.
+
+```yaml
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+```
+
+When linking to another run, use that run's `html_url` and `run_attempt`.
+Append `/attempts/<number>` before any query string or fragment.
+
 ## `GITHUB_TOKEN`'s Rate Limit Is Not Infinite
 
 mlflow/mlflow is on GitHub Enterprise Cloud, so `GITHUB_TOKEN`'s hourly budget,

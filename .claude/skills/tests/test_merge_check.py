@@ -199,12 +199,14 @@ def test_candidate_excludes_internal_issue_fixes(
 
 
 RUN = {"id": 7, "head_branch": "master", "head_repository_id": 1, "repository_id": 1}
+RUN_URL = "https://github.com/mlflow/mlflow/actions/runs/7"
+RUN_LINK = f"[run 7]({RUN_URL}/attempts/2)"
 
 
 @pytest.mark.parametrize(
     ("expired", "run", "expected"),
     [
-        (False, RUN, 7),
+        (False, RUN, (RUN_LINK, 42)),
         (True, RUN, None),
         (False, None, None),
         (False, RUN | {"head_branch": "other"}, None),
@@ -216,23 +218,50 @@ def test_assessed_artifact_requires_live_artifact_from_this_branch(
     monkeypatch: pytest.MonkeyPatch,
     expired: bool,
     run: dict[str, int | str] | None,
-    expected: int | None,
+    expected: tuple[str, int] | None,
 ) -> None:
     monkeypatch.setenv("GITHUB_REF_NAME", "master")
-    artifacts = {"artifacts": [{"id": 42, "expired": expired, "workflow_run": run}]}
-    trusted_run = Mock(return_value=True)
-    monkeypatch.setattr(cli, "trusted_run", trusted_run)
-    gh = Mock(return_value=json.dumps(artifacts))
+    artifact = {
+        "id": 42,
+        "expired": expired,
+        "workflow_run": run,
+        "created_at": "2026-12-01T10:05:00Z",
+    }
+    source = {
+        "path": ".github/workflows/merge.yml",
+        "event": "schedule",
+        "html_url": RUN_URL,
+        "run_attempt": 2,
+        "run_started_at": "2026-12-01T10:00:00Z",
+    }
+    gh = Mock(side_effect=[json.dumps({"artifacts": [artifact]}), json.dumps(source)])
     monkeypatch.setattr(cli, "gh", gh)
 
-    assert cli.assessed_artifact("merge-verdict-123-head-key") == ((7, 42) if expected else None)
+    assert cli.assessed_artifact("merge-verdict-123-head-key") == expected
+    calls = [
+        call(
+            "api",
+            "repos/mlflow/mlflow/actions/artifacts?name=merge-verdict-123-head-key&per_page=100",
+        )
+    ]
     if expected:
-        trusted_run.assert_called_once_with(7)
-    else:
-        trusted_run.assert_not_called()
-    gh.assert_called_once_with(
-        "api", "repos/mlflow/mlflow/actions/artifacts?name=merge-verdict-123-head-key&per_page=100"
-    )
+        calls.append(call("api", "repos/mlflow/mlflow/actions/runs/7"))
+    assert gh.call_args_list == calls
+
+
+def test_artifact_run_link_after_partial_rerun(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    latest = {"html_url": RUN_URL, "run_attempt": 3, "run_started_at": "2026-12-01T11:00:00Z"}
+    previous = {"html_url": RUN_URL, "run_attempt": 2, "run_started_at": "2026-12-01T10:00:00Z"}
+    gh = Mock(side_effect=[json.dumps(latest), json.dumps(previous)])
+    monkeypatch.setattr(cli, "gh", gh)
+
+    assert cli.artifact_run_link(7, "2026-12-01T10:05:00Z") == RUN_LINK
+    assert gh.call_args_list == [
+        call("api", "repos/mlflow/mlflow/actions/runs/7"),
+        call("api", "repos/mlflow/mlflow/actions/runs/7/attempts/2"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -300,7 +329,7 @@ def test_collect_cached_verdict(
     pr = {"number": 123}
     pulls = Mock(return_value=[pr])
     candidate = Mock(return_value=(entry, "Review evidence"))
-    artifact = Mock(return_value=(7, 42))
+    artifact = Mock(return_value=(RUN_LINK, 42))
     monkeypatch.setattr(cli, "pulls", pulls)
     monkeypatch.setattr(cli, "candidate", candidate)
     monkeypatch.setattr(cli, "assessed_artifact", artifact)
@@ -315,6 +344,7 @@ def test_collect_cached_verdict(
     }
     if event == "schedule":
         artifact.assert_called_once_with(entry["name"])
+        assert RUN_LINK in (tmp_path / "summary").read_text()
     else:
         artifact.assert_not_called()
 
