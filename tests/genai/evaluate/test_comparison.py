@@ -126,6 +126,17 @@ def duplicated(outputs) -> list[Feedback]:
     ]
 
 
+@scorer(name="split")
+def split_single(outputs) -> float:
+    return outputs["score"]
+
+
+@scorer
+def split(outputs) -> list[Feedback]:
+    # One feedback per retrieved chunk.
+    return [Feedback(name="split", value=v) for v in outputs["chunks"]]
+
+
 def _rows(scores: list[float], passes: list[bool] | None = None) -> list[dict[str, Any]]:
     passes = passes or [s > 0.5 for s in scores]
     return [
@@ -365,6 +376,36 @@ def test_zero_deltas_are_dropped_by_the_signed_rank_test_and_reported():
         stats.wilcoxon(deltas[deltas != 0], method="exact").pvalue
     )
     assert comparison.diff == pytest.approx(deltas.mean())
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-20, 1e20])
+def test_deltas_of_floating_point_noise_are_ties(scale: float):
+    # mean(0.1, 0.2) is 0.15000000000000002, not 0.15.
+    baseline = np.array([0.15] * 6 + [0.5] * 4) * scale
+    candidate = np.array([(0.1 + 0.2) / 2] * 6 + [0.7] * 4) * scale
+    assert (candidate[:6] != baseline[:6]).all()
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.ties == 6
+    assert comparison.n_nonzero == 4
+    assert comparison.p_value == pytest.approx(stats.wilcoxon([0.2] * 4, method="exact").pvalue)
+    assert comparison.diff == pytest.approx(0.08 * scale)
+
+
+def test_deltas_of_floating_point_noise_only_are_all_ties():
+    baseline = np.array([0.15, 0.3, 0.45, 0.6, 0.75, 0.9])
+    candidate = baseline * (1 + 1e-15)
+    assert (candidate != baseline).all()
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.ties == 6
+    assert comparison.n_nonzero == 0
+    assert comparison.p_value == 1.0
+    assert comparison.t_test_p_value == 1.0
+    assert comparison.diff == 0
+    assert (comparison.ci_low, comparison.ci_high) == (0.0, 0.0)
 
 
 @pytest.mark.parametrize(
@@ -646,6 +687,24 @@ def test_compare_evaluations_averages_same_name_feedbacks_per_trace():
     assert comparison.candidate_mean == pytest.approx(
         client.get_run(candidate_run_id).data.metrics["duplicated/mean"]
     )
+
+
+def test_compare_evaluations_counts_noise_in_per_trace_means_as_ties():
+    baseline_run_id = _evaluate(_rows([0.15] * 6 + [0.5] * 4), scorers=[split_single])
+    # The per-trace mean of 0.1 and 0.2 is 0.15000000000000002, which is 0.15 up to noise.
+    data = [
+        {"inputs": {"question": f"question {i}"}, "outputs": {"chunks": chunks}}
+        for i, chunks in enumerate([[0.1, 0.2]] * 6 + [[0.7]] * 4)
+    ]
+    candidate_run_id = _evaluate(data, scorers=[split])
+
+    result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id, log_results=False)
+
+    comparison = result.scorers["split"]
+    assert comparison.n_paired == 10
+    assert comparison.ties == 6
+    assert comparison.n_nonzero == 4
+    assert comparison.p_value == pytest.approx(2 / 2**4)
 
 
 def test_compare_evaluations_excludes_feedback_of_other_runs_on_the_same_traces():
