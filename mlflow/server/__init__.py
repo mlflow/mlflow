@@ -43,6 +43,7 @@ from mlflow.server.constants import (
     PROMETHEUS_EXPORTER_ENV_VAR,
     READ_REPLICA_BACKEND_STORE_URI_ENV_VAR,
     REGISTRY_STORE_URI_ENV_VAR,
+    REL_STATIC_DIR,
     SECRETS_CACHE_MAX_SIZE_ENV_VAR,
     SECRETS_CACHE_TTL_ENV_VAR,
     SERVE_ARTIFACTS_ENV_VAR,
@@ -74,8 +75,6 @@ from mlflow.utils.os import is_windows
 from mlflow.utils.plugins import get_entry_points
 from mlflow.utils.process import ShellCommandException, _exec_cmd
 from mlflow.version import VERSION
-
-REL_STATIC_DIR = "js/build"
 
 app = Flask(__name__, static_folder=REL_STATIC_DIR)
 _flask_version = get_installed_version("flask")

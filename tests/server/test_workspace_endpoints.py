@@ -7,7 +7,7 @@ import pytest
 from flask import Flask
 
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
-from mlflow.server.handlers import get_endpoints
+from mlflow.server.handlers import _SERVER_STATIC_DIR, get_endpoints
 
 
 @pytest.fixture(autouse=True)
@@ -364,6 +364,58 @@ def test_create_workspace_rejects_host_addressed_default_artifact_root(
     assert response.status_code == 400
     payload = _workspace_to_json(response.get_data(True))
     assert "'default_artifact_root' cannot use the 'ftp' scheme" in payload["message"]
+    mock_workspace_store.create_workspace.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("field", "body"),
+    [
+        ("default_artifact_root", lambda location: {"default_artifact_root": location}),
+        (
+            "trace_archival_config.location",
+            lambda location: {"trace_archival_config": {"location": location}},
+        ),
+    ],
+)
+def test_create_workspace_rejects_storage_location_in_static_dir(
+    app, mock_workspace_store, mock_tracking_store, field, body
+):
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={"name": "team-static", **body(_SERVER_STATIC_DIR + "/team")},
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert payload["message"] == (
+        f"'{field}' cannot point to the MLflow server's static file directory."
+    )
+    mock_workspace_store.create_workspace.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("field", "body"),
+    [
+        ("default_artifact_root", lambda location: {"default_artifact_root": location}),
+        (
+            "trace_archival_config.location",
+            lambda location: {"trace_archival_config": {"location": location}},
+        ),
+    ],
+)
+def test_create_workspace_rejects_file_uri_with_remote_host(
+    app, mock_workspace_store, mock_tracking_store, field, body
+):
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={"name": "team-nas", **body("file://nas/share")},
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert payload["message"] == f"'{field}' is not a valid local path."
     mock_workspace_store.create_workspace.assert_not_called()
 
 

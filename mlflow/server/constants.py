@@ -6,6 +6,10 @@ communication between the MLflow CLI and forked server processes (gunicorn/uvico
 They are set by the server and read by workers, and should not be set by end users.
 """
 
+# Directory (relative to the ``mlflow.server`` package) holding the UI bundle that the server
+# serves through the ``/static-files`` route
+REL_STATIC_DIR = "js/build"
+
 # Backend store configuration
 # URI for the backend store (e.g., sqlite:///mlflow.db, postgresql://..., mysql://...)
 BACKEND_STORE_URI_ENV_VAR = "_MLFLOW_SERVER_FILE_STORE"
