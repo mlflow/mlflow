@@ -1148,6 +1148,11 @@ const sidebarsGenAI: SidebarsConfig = {
         },
         {
           type: 'doc',
+          id: 'governance/ai-gateway/rate-limits',
+          label: 'Request Rate Limits',
+        },
+        {
+          type: 'doc',
           id: 'governance/ai-gateway/guardrails',
           label: 'Guardrails',
         },
