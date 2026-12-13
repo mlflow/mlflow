@@ -8937,6 +8937,57 @@ def test_mcp_access_endpoint_withholds_a_denied_version(fastapi_client, monkeypa
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_description_redaction_follows_provenance(fastapi_client, monkeypatch, prefix):
+    # Comparing the response description with the version's would answer a denied caller's
+    # guesses: a PATCH matching the version's description came back null, any other was echoed.
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    base = fastapi_client.tracking_uri
+    server_name = f"com.test/description-provenance{prefix.count('ajax')}"
+    version_description = "secret version description"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=base + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+        body = _version_create_body(server_name)
+        body["server_json"]["description"] = version_description
+        requests.post(
+            url=f"{base}{prefix}/{server_name}/versions", json=body, auth=(owner, owner_pw)
+        ).raise_for_status()
+        resp = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        assert resp.json()["description"] == version_description
+
+    requests.post(
+        url=f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": owner,
+            "resource_type": "mcp_server_version",
+            "resource_id": "*",
+            "permission": "DENY",
+        },
+        auth=admin_auth,
+    ).raise_for_status()
+
+    def descriptions():
+        get = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        search = requests.get(url=base + prefix, auth=(owner, owner_pw))
+        (listed,) = [s for s in search.json()["mcp_servers"] if s["name"] == server_name]
+        return get.json()["description"], listed["description"]
+
+    with User(owner, owner_pw, monkeypatch):
+        assert descriptions() == (None, None)
+        for guess in ("wrong guess", version_description):
+            resp = requests.patch(
+                url=f"{base}{prefix}/{server_name}",
+                json={"description": guess},
+                auth=(owner, owner_pw),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["description"] == guess
+            assert descriptions() == (guess, guess)
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
 def test_mcp_access_endpoint_version_selectors_honor_the_version_tier(
     fastapi_client, monkeypatch, prefix
 ):

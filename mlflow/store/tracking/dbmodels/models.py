@@ -4430,8 +4430,10 @@ class SqlMCPServer(Base):
             if not isinstance(parent_server_json, dict):
                 parent_server_json = json.loads(parent_server_json)
         description = self.description
+        description_source = "server" if description is not None else None
         if description is None and parent_server_json is not None:
             description = parent_server_json.get("description")
+            description_source = "version" if description is not None else None
         icons = _resolve_mcp_server_icons(
             self.icons,
             parent_server_json.get("icons") if parent_server_json is not None else None,
@@ -4452,6 +4454,7 @@ class SqlMCPServer(Base):
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,
             last_updated_timestamp=self.last_updated_at,
+            description_source=description_source,
         )
 
 

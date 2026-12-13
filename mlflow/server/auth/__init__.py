@@ -293,6 +293,7 @@ from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, app
 from mlflow.server import skill_registry_api as _skill_registry_api
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
+    MCP_SERVER_DESCRIPTION_SOURCES,
     SCOPED_EXPERIMENT_FILTER,
     SCOPED_EXPERIMENT_IDS,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
@@ -9703,6 +9704,14 @@ def _skill_after_delete(username: str, request: StarletteRequest) -> None:
 _MCP_VERSION_PASSENGER_FIELDS = ("resolved_version", "tools", "server_version", "server_alias")
 
 
+def _clear_mcp_version_passengers(endpoint: "dict[str, Any]") -> None:
+    for field in _MCP_VERSION_PASSENGER_FIELDS:
+        # Only clear what the payload already carries: the nested summary has no `tools`, and
+        # adding the key would change the response shape rather than redact it.
+        if field in endpoint:
+            endpoint[field] = None
+
+
 def _withhold_denied_mcp_version_passengers(
     endpoints: "list[dict[str, Any]]", username: str
 ) -> None:
@@ -9711,52 +9720,38 @@ def _withhold_denied_mcp_version_passengers(
         server_name = endpoint.get("server_name")
         if server_name not in denied:
             denied[server_name] = not _mcp_server_version_not_denied(username, server_name)
-        if not denied[server_name]:
-            continue
-        for field in _MCP_VERSION_PASSENGER_FIELDS:
-            # Only clear what the payload already carries: the nested summary has no `tools`, and
-            # adding the key would change the response shape rather than redact it.
-            if field in endpoint:
-                endpoint[field] = None
+        if denied[server_name]:
+            _clear_mcp_version_passengers(endpoint)
 
 
-def _mcp_description_may_come_from_version(name: str, version: str, description: str) -> bool:
-    try:
-        latest = _get_tracking_store().get_mcp_server_version(name, version)
-    except MlflowException:
-        # The version is gone since the response was built, so the fallback cannot be ruled out.
-        return True
-    return latest.server_json.get("description") == description
-
-
-def _withhold_denied_mcp_server_version_fields(server: "dict[str, Any]", username: str) -> None:
+def _withhold_mcp_server_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
+) -> None:
     # The server resolves `description`, `icons`, `status` and `latest_version` from its latest
     # version and embeds the alias map, so all of them are version data for a denied caller.
-    name = server.get("name")
-    if not name or _mcp_server_version_not_denied(username, name):
-        return
-    latest_version = server.get("latest_version")
-    description = server.get("description")
-    # The response does not say where the description came from, so compare it with the version's.
-    if (
-        latest_version is not None
-        and description is not None
-        and _mcp_description_may_come_from_version(name, latest_version, description)
-    ):
+    # Keep the description only when the handler reports it as the server's own: comparing it with
+    # the version's would answer a caller's guesses about the withheld value.
+    if description_sources.get(server.get("name")) != "server":
         server["description"] = None
     if icons := server.get("icons"):
         server["icons"] = [icon for icon in icons if icon.get("source") != "version"] or None
     server["latest_version"] = None
     server["status"] = None
     server["aliases"] = []
+    for endpoint in server.get("access_endpoints", []):
+        _clear_mcp_version_passengers(endpoint)
 
 
-def _withhold_denied_mcp_version_passengers_on_servers(
-    servers: "list[dict[str, Any]]", username: str
+def _withhold_denied_mcp_version_fields_on_servers(
+    servers: "list[dict[str, Any]]", username: str, request: StarletteRequest
 ) -> None:
+    # Every server here already passed its own gate and the version tier is wildcard grain only,
+    # so one workspace veto decides all of them and their nested endpoints.
+    if not servers or _mcp_version_tier_not_denied_in_workspace(username):
+        return
+    description_sources = getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None) or {}
     for server in servers:
-        _withhold_denied_mcp_server_version_fields(server, username)
-        _withhold_denied_mcp_version_passengers(server.get("access_endpoints", []), username)
+        _withhold_mcp_server_version_fields(server, description_sources)
 
 
 def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteRequest) -> bytes:
@@ -9766,7 +9761,7 @@ def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteReq
         server["allowed_actions"] = _permission_to_allowed_actions(
             _get_mcp_server_permission(server["name"], username)
         )
-    _withhold_denied_mcp_version_passengers_on_servers(servers, username)
+    _withhold_denied_mcp_version_fields_on_servers(servers, username, request)
     return json.dumps(data).encode()
 
 
@@ -10052,7 +10047,7 @@ def _filter_get_mcp_server(username: str, body: bytes, request: StarletteRequest
     if name := data.get("name"):
         perm = _get_mcp_server_permission(name, username)
         data["allowed_actions"] = _permission_to_allowed_actions(perm)
-    _withhold_denied_mcp_version_passengers_on_servers([data], username)
+    _withhold_denied_mcp_version_fields_on_servers([data], username, request)
     return json.dumps(data).encode()
 
 
@@ -10312,6 +10307,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
                     _get_mcp_server_permission(name, user.username)
                 ),
             )
+        if not user.is_admin:
+            # The MCP server handlers record each response description's provenance here.
+            setattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, {})
 
         # Pre-read request body for after-request handlers that need it (the
         # body is cached by Starlette so the route handler can still read it).
