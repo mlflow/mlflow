@@ -6941,9 +6941,14 @@ def _withhold_denied_latest_versions(registered_models, username: str) -> bool:
     can_read = _rm_or_prompt_version_read_predicate(username)
     withheld = False
     for registered_model in registered_models:
-        if registered_model.latest_versions and not can_read(registered_model):
+        # Each alias names the version it resolves to, which `registered-models/alias` gates on the
+        # version tier, so the alias map is withheld together with the embedded versions.
+        if (registered_model.latest_versions or registered_model.aliases) and not can_read(
+            registered_model
+        ):
             withheld = True
             del registered_model.latest_versions[:]
+            del registered_model.aliases[:]
     return withheld
 
 
@@ -9438,6 +9443,17 @@ def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
 
 
+def _mcp_server_filter_selects_version_status(filter_string: str) -> bool:
+    if not filter_string:
+        return False
+
+    try:
+        parsed = SearchMCPServerUtils.parse_search_filter(filter_string)
+    except Exception:
+        return True
+    return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
+
+
 async def _mcp_request_selects_a_version(request: StarletteRequest) -> bool:
     params = request.query_params
     if params.get("server_version") or params.get("server_alias"):
@@ -9506,6 +9522,12 @@ def _get_mcp_server_validator(
             # The cross-server endpoint search accepts the same version selectors as the per-server
             # one, so it vetoes on the same tier; it just has no server to anchor on.
             if parts[:1] == ["endpoints"] and await _mcp_request_selects_a_version(request):
+                return _mcp_version_tier_not_denied_in_workspace(username)
+            # The server search resolves `status` against the latest version, so filtering on it
+            # discloses version status that the response redaction withholds.
+            if not parts and _mcp_server_filter_selects_version_status(
+                request.query_params.get("filter_string") or ""
+            ):
                 return _mcp_version_tier_not_denied_in_workspace(username)
             return True
 
@@ -9695,10 +9717,42 @@ def _withhold_denied_mcp_version_passengers(
                 endpoint[field] = None
 
 
+def _mcp_description_may_come_from_version(name: str, version: str, description: str) -> bool:
+    try:
+        latest = _get_tracking_store().get_mcp_server_version(name, version)
+    except MlflowException:
+        # The version is gone since the response was built, so the fallback cannot be ruled out.
+        return True
+    return latest.server_json.get("description") == description
+
+
+def _withhold_denied_mcp_server_version_fields(server: "dict[str, Any]", username: str) -> None:
+    # The server resolves `description`, `icons`, `status` and `latest_version` from its latest
+    # version and embeds the alias map, so all of them are version data for a denied caller.
+    name = server.get("name")
+    if not name or _mcp_server_version_not_denied(username, name):
+        return
+    latest_version = server.get("latest_version")
+    description = server.get("description")
+    # The response does not say where the description came from, so compare it with the version's.
+    if (
+        latest_version is not None
+        and description is not None
+        and _mcp_description_may_come_from_version(name, latest_version, description)
+    ):
+        server["description"] = None
+    if icons := server.get("icons"):
+        server["icons"] = [icon for icon in icons if icon.get("source") != "version"] or None
+    server["latest_version"] = None
+    server["status"] = None
+    server["aliases"] = []
+
+
 def _withhold_denied_mcp_version_passengers_on_servers(
     servers: "list[dict[str, Any]]", username: str
 ) -> None:
     for server in servers:
+        _withhold_denied_mcp_server_version_fields(server, username)
         _withhold_denied_mcp_version_passengers(server.get("access_endpoints", []), username)
 
 
@@ -9995,7 +10049,7 @@ def _filter_get_mcp_server(username: str, body: bytes, request: StarletteRequest
     if name := data.get("name"):
         perm = _get_mcp_server_permission(name, username)
         data["allowed_actions"] = _permission_to_allowed_actions(perm)
-    _withhold_denied_mcp_version_passengers(data.get("access_endpoints", []), username)
+    _withhold_denied_mcp_version_passengers_on_servers([data], username)
     return json.dumps(data).encode()
 
 
