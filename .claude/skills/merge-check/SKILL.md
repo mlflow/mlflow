@@ -36,6 +36,9 @@ Investigate only questions that could change the verdict. Look up callers
 and tests in the trusted checkout. For proposed code omitted from the diff,
 use `gh api` with `head` as the `ref`.
 
+For concrete risks to workspace isolation, credentials, stored data, or public
+contracts, consider who would be affected and whether a revert would undo the harm.
+
 Set `merge` to `false` only for a defect with a specific consequence, an
 essential behavior the evidence leaves unresolved, or a decision that
 requires a maintainer.
