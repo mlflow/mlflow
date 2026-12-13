@@ -5932,8 +5932,18 @@ def filter_search_evaluation_datasets(resp: Response) -> None:
     parse_dict(resp.json, response_message)
     username = authenticate_request().username
 
+    # Datasets in one search usually share experiments, so look up each grant once.
+    @functools.cache
+    def can_read_experiment(experiment_id):
+        return _get_experiment_permission(experiment_id, username).can_read
+
+    def can_read_dataset(dataset_id):
+        # Same rule as _can_read_dataset: a missing or unlinked dataset is denied.
+        experiment_ids, _ = _experiment_permissions_for_dataset(dataset_id, username)
+        return bool(experiment_ids) and all(can_read_experiment(eid) for eid in experiment_ids)
+
     def readable(datasets):
-        return [d for d in datasets if _can_read_dataset(d.dataset_id, username)]
+        return [d for d in datasets if can_read_dataset(d.dataset_id)]
 
     kept = readable(response_message.datasets)
     if len(kept) == len(response_message.datasets):
