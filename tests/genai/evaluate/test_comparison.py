@@ -393,6 +393,20 @@ def test_deltas_of_floating_point_noise_are_ties(scale: float):
     assert comparison.diff == pytest.approx(0.08 * scale)
 
 
+def test_t_test_counts_floating_point_noise_as_ties():
+    baseline = np.array([1.0] * 10)
+    candidate = np.array([1.0 + 5e-10] * 6 + [1.0 + 2e-9] * 4)
+
+    comparison = _compare_paired_values("score", baseline, candidate, value_type="numeric")
+
+    assert comparison.ties == 6
+    expected = stats.ttest_1samp(np.array([0.0] * 6 + [2e-9] * 4), popmean=0.0).pvalue
+    assert comparison.t_test_p_value == pytest.approx(expected, rel=1e-6)
+    assert comparison.t_test_p_value != pytest.approx(
+        stats.ttest_rel(candidate, baseline).pvalue, rel=1e-2
+    )
+
+
 def test_deltas_of_floating_point_noise_only_are_all_ties():
     baseline = np.array([0.15, 0.3, 0.45, 0.6, 0.75, 0.9])
     candidate = baseline * (1 + 1e-15)
