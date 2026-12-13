@@ -35,7 +35,8 @@ FIELDS = [
 ]
 ISSUE_BRANCH = r"triage/issue-([1-9][0-9]*)"
 COPILOT = "copilot-pull-request-reviewer[bot]"
-REVIEWERS = {COPILOT, "mlflow-review[bot]"}
+MLFLOW_REVIEW = "mlflow-review[bot]"
+REVIEWERS = {COPILOT, MLFLOW_REVIEW}
 
 
 QUEUE_STATUS_QUERY = """query($id: ID!) {
@@ -151,12 +152,12 @@ def pulls(numbers: list[str]) -> list[PullRequest]:
     return prs
 
 
-def missing_approvals(number: int, head: str) -> list[str]:
+def approved_reviews(number: int, head: str) -> dict[str, str]:
     pages = json.loads(
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    approvers: set[str] = set()
+    approvals: dict[str, str] = {}
     for page in pages:
         for review in page:
             login = (review["user"] or {}).get("login")
@@ -168,13 +169,13 @@ def missing_approvals(number: int, head: str) -> list[str]:
                     heading = body.lstrip().partition("\n")[0].rstrip()
                     approves = heading == "### 🟢 Approval recommended"
                 if approves:
-                    approvers.add(login)
+                    approvals[login] = review.get("body") or ""
                 else:
-                    approvers.discard(login)
-    return sorted(REVIEWERS - approvers)
+                    approvals.pop(login, None)
+    return approvals
 
 
-def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
+def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, str | None] | None:
     triage = (
         not pr["isCrossRepository"]
         and pr["author"] is not None
@@ -191,13 +192,15 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
         # For now, skip fixes for mlflow/internal issues, which get a `triage/issue-x<hash>` branch.
         if not re.fullmatch(ISSUE_BRANCH, pr["headRefName"]) or "mlflow/internal" in pr["body"]:
             return None
-        if missing := missing_approvals(number, head):
-            with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-                print(
-                    f"- {revision_link(number, head)} awaits approval from {', '.join(missing)}.",
-                    file=summary,
-                )
-            return None
+    approvals = approved_reviews(number, head)
+    if not requested and (missing := sorted(REVIEWERS - approvals.keys())):
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+            print(
+                f"- {revision_link(number, head)} awaits approval from {', '.join(missing)}.",
+                file=summary,
+            )
+        return None
+    review = approvals.get(MLFLOW_REVIEW) or None
     issue = None
     if triage and (match := re.fullmatch(ISSUE_BRANCH, pr["headRefName"])):
         issue = json.loads(
@@ -205,15 +208,24 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> Candidate | None:
         )
     # Commits landing on the target branch can advance its tip during an assessment.
     agent = [os.environ["MODEL"], os.environ["EFFORT"]]
-    inputs = [pr["baseRefName"], pr["title"], pr["body"], issue, agent, MAX_RATIONALE_LENGTH]
+    inputs = [
+        pr["baseRefName"],
+        pr["title"],
+        pr["body"],
+        issue,
+        review,
+        agent,
+        MAX_RATIONALE_LENGTH,
+    ]
     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     # A summary-only run must not prevent a later live run from acting on the same revision.
     suffix = "-auto" if os.environ.get("AUTO_MERGE") == "true" else ""
-    return {
+    entry: Candidate = {
         "number": number,
         "head": head,
         "name": f"merge-verdict-{number}-{head}-{key}{suffix}",
     }
+    return entry, review
 
 
 @cache
@@ -255,8 +267,9 @@ def collect() -> None:
     sample = os.environ.get("DRY_RUN") == "true" and not numbers
     limit = MAX_DRY_RUN_ASSESSMENTS if sample else MAX_ASSESSMENTS
     for pr in pulls(numbers):
-        if not (entry := candidate(pr, requested=str(pr["number"]) in numbers)):
+        if not (result := candidate(pr, requested=str(pr["number"]) in numbers)):
             continue
+        entry, _ = result
         number = entry["number"]
         # Identical inputs yield the same verdict, so a scheduled run assesses each revision once
         # until its artifact expires. A manual run always assesses again.
@@ -277,17 +290,18 @@ def collect() -> None:
     write_output("cached_verdicts", cached)
 
 
-def current_candidate() -> PullRequest | None:
+def current_candidate() -> tuple[PullRequest, str | None] | None:
     (pr,) = pulls([os.environ["PR_NUMBER"]])
-    result = candidate(pr, requested=str(pr["number"]) in requested_numbers())
-    if result and result["name"] == os.environ["ARTIFACT"]:
-        return pr
-    return None
+    if not (result := candidate(pr, requested=str(pr["number"]) in requested_numbers())):
+        return None
+    entry, review = result
+    return (pr, review) if entry["name"] == os.environ["ARTIFACT"] else None
 
 
 def prepare() -> None:
-    if not (pr := current_candidate()):
+    if not (result := current_candidate()):
         return
+    pr, review = result
     # A merged head can already be part of its base. GitHub retains the PR's original diff.
     if pr["state"] == "MERGED":
         endpoint = f"repos/{REPO}/pulls/{pr['number']}"
@@ -305,6 +319,7 @@ def prepare() -> None:
         "title": pr["title"],
         "body": pr["body"],
         "head": pr["headRefOid"],
+        "review": review,
         "diff": subprocess.check_output([".claude/scripts/mask-diff.sh"], input=diff).decode(),
     }
     directory.mkdir(exist_ok=True)
@@ -320,7 +335,7 @@ def validate() -> None:
         Path(__file__).parents[1] / "payload.schema.yml",
         Path(os.environ["RUNNER_TEMP"]) / "merge-check" / "verdict.json",
     ])
-    # The PR or its source issue can change while Claude is reading it through gh.
+    # The PR, its source issue, or the review evidence can change during the assessment.
     write_output("current", bool(current_candidate()))
 
 
@@ -362,7 +377,8 @@ def load_verdicts() -> list[tuple[Candidate, Verdict | None]]:
 def enable_auto_merge(entry: Candidate, rationale: str) -> str:
     number = str(entry["number"])
     (pr,) = pulls([number])
-    if candidate(pr) != entry:
+    result = candidate(pr)
+    if not result or result[0] != entry:
         return "Skipped because the assessment is stale or the PR is ineligible."
     if pr["autoMergeRequest"] is not None:
         return "Auto-merge is already enabled."
