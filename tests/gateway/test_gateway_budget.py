@@ -30,6 +30,7 @@ from mlflow.gateway.budget import (
     maybe_refresh_budget_policies,
 )
 from mlflow.gateway.budget_tracker import BudgetTrackerUnavailable, get_budget_tracker
+from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
 from mlflow.gateway.tracing_utils import _ModelSpanInfo, maybe_traced_gateway_call
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
@@ -335,6 +336,36 @@ def test_maybe_refresh_skips_when_not_needed():
     store.list_budget_policies_across_workspaces.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_policy_mutation_refreshes_again_after_in_flight_read():
+    started = threading.Event()
+    release = threading.Event()
+    policy = _make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)
+    store = _make_store([policy])
+    store.sum_gateway_trace_cost.return_value = 20
+
+    def read_old_policies():
+        started.set()
+        release.wait(timeout=5)
+        return []
+
+    old_store = _make_store()
+    old_store.list_budget_policies_across_workspaces.side_effect = read_old_policies
+    first = asyncio.create_task(asyncio.to_thread(maybe_refresh_budget_policies, old_store))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        update = asyncio.create_task(
+            asyncio.to_thread(maybe_refresh_budget_policies, store, force=True)
+        )
+        done, _ = await asyncio.wait([update], timeout=0.1)
+    finally:
+        release.set()
+    await asyncio.gather(first, update)
+    assert not done
+    store.list_budget_policies_across_workspaces.assert_called_once()
+    assert get_budget_tracker().should_reject_request()[0]
+
+
 # --- calculate_existing_cost_for_windows tests ---
 
 
@@ -367,12 +398,13 @@ def test_calculate_existing_cost_handles_store_error():
     store.sum_gateway_trace_cost.side_effect = Exception("DB error")
 
     existing_spend = calculate_existing_cost_for_windows(store, new_windows)
+    assert existing_spend == {}
     tracker.backfill_spend(existing_spend)
 
     assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
 
 
-def test_calculate_existing_cost_zero_spend_excluded():
+def test_calculate_existing_cost_includes_successful_zero():
     tracker = get_budget_tracker()
     new_windows = tracker.refresh_policies([_make_policy(budget_amount=100.0)])
 
@@ -380,10 +412,23 @@ def test_calculate_existing_cost_zero_spend_excluded():
     store.sum_gateway_trace_cost.return_value = 0.0
 
     existing_spend = calculate_existing_cost_for_windows(store, new_windows)
-    assert existing_spend == {}
+    assert existing_spend == {"bp-test": 0.0}
 
     tracker.backfill_spend(existing_spend)
     assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
+
+
+@pytest.mark.parametrize("use_redis", [False, True])
+def test_empty_history_does_not_trigger_zero_budget_alert(monkeypatch, use_redis):
+    if use_redis:
+        fakeredis = pytest.importorskip("fakeredis")
+        tracker = RedisBudgetTracker(_client=fakeredis.FakeRedis(decode_responses=True))
+        monkeypatch.setattr(_bt_module, "_budget_tracker", tracker)
+    store = _make_store([_make_policy(budget_amount=0)])
+    maybe_refresh_budget_policies(store)
+    store.sum_gateway_trace_cost.assert_called_once()
+    assert not get_budget_tracker()._get_window_info("bp-test").exceeded
+    assert len(get_budget_tracker().record_cost(1.0)) == 1
 
 
 def test_refresh_triggers_backfill():
@@ -517,7 +562,8 @@ async def test_budget_refresh_and_admission_run_off_event_loop():
 
 
 @pytest.mark.asyncio
-async def test_concurrent_admission_waits_for_budget_backfill():
+@pytest.mark.parametrize("external_refresh", [False, True])
+async def test_concurrent_admission_waits_for_budget_backfill(external_refresh):
     store = _make_store([_make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)])
     started = threading.Event()
     release = threading.Event()
@@ -533,7 +579,9 @@ async def test_concurrent_admission_waits_for_budget_backfill():
         assert exc.value.status_code == 429
 
     with patch.object(store, "sum_gateway_trace_cost", side_effect=sum_cost) as backfill:
-        first = asyncio.create_task(check())
+        first = asyncio.create_task(
+            asyncio.to_thread(maybe_refresh_budget_policies, store) if external_refresh else check()
+        )
         try:
             assert await asyncio.to_thread(started.wait, 5)
             second = asyncio.create_task(check())
@@ -543,6 +591,84 @@ async def test_concurrent_admission_waits_for_budget_backfill():
         await asyncio.gather(first, second)
         assert not done
         backfill.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_admission_finishes_another_workers_pending_backfill(monkeypatch):
+    fakeredis = pytest.importorskip("fakeredis")
+    server = fakeredis.FakeServer()
+    publishing = RedisBudgetTracker(
+        _client=fakeredis.FakeRedis(server=server, decode_responses=True)
+    )
+    admitting = RedisBudgetTracker(
+        _client=fakeredis.FakeRedis(server=server, decode_responses=True)
+    )
+    monkeypatch.setattr(_bt_module, "_budget_tracker", admitting)
+    monkeypatch.setenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, "false")
+    policy = _make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)
+    store = _make_store([policy])
+    store.sum_gateway_trace_cost.return_value = 20
+
+    admitting.refresh_policies([])
+    publishing.refresh_policies([policy])
+    with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc:
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
+    assert exc.value.status_code == 429
+    store.sum_gateway_trace_cost.assert_called_once()
+    assert publishing.should_reject_request()[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_closed", [True, False])
+@pytest.mark.parametrize("failure", ["refresh", "backfill", "external_backfill"])
+async def test_redis_refresh_failure_is_shared_and_retried(monkeypatch, fail_closed, failure):
+    fakeredis = pytest.importorskip("fakeredis")
+    redis = pytest.importorskip("redis")
+    monkeypatch.setenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, str(fail_closed))
+    client = fakeredis.FakeRedis(decode_responses=True)
+    tracker = RedisBudgetTracker(_client=client)
+    monkeypatch.setattr(_bt_module, "_budget_tracker", tracker)
+    store = _make_store([_make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)])
+    store.sum_gateway_trace_cost.return_value = 20
+    started = threading.Event()
+    release = threading.Event()
+
+    def timeout(*args, **kwargs):
+        started.set()
+        release.wait(timeout=5)
+        raise redis.TimeoutError()
+
+    async def check():
+        if fail_closed:
+            with pytest.raises(MlflowException, match="temporarily unavailable") as exc:
+                await check_budget_limit(store, _NO_TRACE_CONFIG)
+            assert exc.value.get_http_status_code() == 503
+        else:
+            await check_budget_limit(store, _NO_TRACE_CONFIG)
+
+    command = "smembers" if failure == "refresh" else "hget"
+    with patch.object(client, command, side_effect=timeout) as failed:
+        first = asyncio.create_task(
+            asyncio.to_thread(maybe_refresh_budget_policies, store)
+            if failure == "external_backfill"
+            else check()
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            second = asyncio.create_task(check())
+            done, _ = await asyncio.wait([second], timeout=0.1)
+        finally:
+            release.set()
+        await asyncio.gather(first, second)
+        assert not done
+        failed.assert_called_once()
+
+    assert tracker.needs_refresh()
+    with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc:
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
+    assert exc.value.status_code == 429
+    assert tracker._get_window_info("bp-test").cumulative_spend == 20
+    assert not tracker.needs_refresh()
 
 
 @pytest.mark.asyncio

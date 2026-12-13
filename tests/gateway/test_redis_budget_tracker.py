@@ -160,6 +160,7 @@ def test_should_reject_request_alert_only():
 def test_should_reject_request_not_yet():
     tracker = _make_tracker()
     tracker.refresh_policies([_make_policy(budget_amount=100.0, budget_action=BudgetAction.REJECT)])
+    tracker.backfill_spend({"bp-test": 0.0})
 
     tracker.record_cost(50.0)
     exceeded, window = tracker.should_reject_request()
@@ -192,6 +193,7 @@ def test_multiple_policies_independent():
         budget_action=BudgetAction.REJECT,
     )
     tracker.refresh_policies([policy_alert, policy_reject])
+    tracker.backfill_spend({"bp-alert": 0.0, "bp-reject": 0.0})
 
     exceeded = tracker.record_cost(75.0)
     assert len(exceeded) == 1
@@ -329,6 +331,25 @@ def test_refresh_policies_returns_new_windows():
     assert len(new_windows) == 2
     ids = {w.policy.budget_policy_id for w in new_windows}
     assert ids == {"bp-1", "bp-2"}
+
+
+@pytest.mark.parametrize("spend", [0.0, 20.0])
+def test_another_worker_can_finish_pending_backfill(spend):
+    refreshing, admitting = _make_shared_trackers()
+    policy = _make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)
+    admitting.refresh_policies([])
+    [original] = refreshing.refresh_policies([policy])
+
+    with pytest.raises(BudgetTrackerUnavailable, match="backfill is pending"):
+        admitting.should_reject_request()
+    assert admitting.needs_refresh()
+
+    # A worker may exit between publishing a policy and loading its trace history.
+    [retry] = admitting.refresh_policies([policy])
+    assert retry.window_start == original.window_start
+    admitting.backfill_spend({"bp-test": spend}, [retry])
+    assert refreshing.should_reject_request()[0] == (spend >= policy.budget_amount)
+    assert refreshing.refresh_policies([policy]) == []
 
 
 def test_refresh_policies_is_idempotent_for_existing_policies():

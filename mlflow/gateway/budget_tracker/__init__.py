@@ -68,6 +68,10 @@ class BudgetTrackerUnavailable(Exception):
     """The tracker could not determine whether a request is within budget."""
 
 
+class BudgetBackfillPending(BudgetTrackerUnavailable):
+    """A shared window still needs its historical spend before it can admit requests."""
+
+
 class BudgetTracker(ABC):
     """Abstract base class for budget trackers.
 

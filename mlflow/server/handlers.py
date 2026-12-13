@@ -8029,8 +8029,7 @@ def _create_budget_policy():
         created_by=request_message.created_by or None,
         target_value=target_value,
     )
-    get_budget_tracker().invalidate()
-    maybe_refresh_budget_policies(store)
+    maybe_refresh_budget_policies(store, force=True)
     response_message = CreateGatewayBudgetPolicy.Response()
     response_message.budget_policy.CopyFrom(policy.to_proto())
     return _wrap_response(response_message)
@@ -8137,8 +8136,7 @@ def _update_budget_policy():
         updated_by=request_message.updated_by or None,
         target_value=target_value,
     )
-    get_budget_tracker().invalidate()
-    maybe_refresh_budget_policies(store)
+    maybe_refresh_budget_policies(store, force=True)
     response_message = UpdateGatewayBudgetPolicy.Response()
     response_message.budget_policy.CopyFrom(policy.to_proto())
     return _wrap_response(response_message)
@@ -8156,8 +8154,7 @@ def _delete_budget_policy():
     )
     store = _get_tracking_store()
     store.delete_budget_policy(request_message.budget_policy_id)
-    get_budget_tracker().invalidate()
-    maybe_refresh_budget_policies(store)
+    maybe_refresh_budget_policies(store, force=True)
     response_message = DeleteGatewayBudgetPolicy.Response()
     return _wrap_response(response_message)
 

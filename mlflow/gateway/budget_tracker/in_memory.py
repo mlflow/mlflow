@@ -173,6 +173,8 @@ class InMemoryBudgetTracker(BudgetTracker):
 
         with self._lock:
             for budget_policy_id, spend in spend_by_policy.items():
+                if spend == 0:
+                    continue
                 window = self._windows.get(budget_policy_id)
                 if window is None:
                     continue
