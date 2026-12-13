@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -21,10 +22,10 @@ from mlflow.entities.gateway_budget_policy import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.budget_tracker import (
+    BudgetBackfillPending,
     BudgetTracker,
+    BudgetTrackerUnavailable,
     BudgetWindow,
-    _compute_window_end,
-    _compute_window_start,
     _current_window,
     _policy_applies,
     _trackable_policies,
@@ -36,13 +37,14 @@ _logger = logging.getLogger(__name__)
 
 # Redis key prefix for all budget tracker keys
 _KEY_PREFIX = "mlflow:budget:"
+_REDIS_TIMEOUT_SECONDS = 0.1
 
 # Lua script: atomically initialize or roll a window only if the stored window
 # no longer describes the same budget period (or the key doesn't exist).
 # The duration is stored with the bounds so that a duration edit rolls the
 # window even when the new bounds happen to start at the same instant.
-# Returns {created, cumulative_spend, exceeded} so callers don't need a
-# separate round-trip to read back the state.
+# A refresh must seed a new window from trace history. Return the pending
+# flag even on subsequent refreshes so any worker can finish a failed seed.
 _ENSURE_WINDOW_LUA = """
 local wkey = KEYS[1]
 local new_start = ARGV[1]
@@ -50,14 +52,13 @@ local new_end = ARGV[2]
 local ttl = tonumber(ARGV[3])
 local duration_unit = ARGV[4]
 local duration_value = ARGV[5]
+local pending = ARGV[6]
 
 local current = redis.call('HMGET', wkey, 'window_start', 'duration_unit', 'duration_value')
 if current[1] == new_start
     and current[2] == duration_unit
     and current[3] == duration_value then
-    local spend = redis.call('HGET', wkey, 'cumulative_spend') or '0.0'
-    local exceeded = redis.call('HGET', wkey, 'exceeded') or '0'
-    return {0, spend, exceeded}
+    return tonumber(redis.call('HGET', wkey, 'backfill_pending') or '0')
 end
 
 redis.call('HSET', wkey,
@@ -65,6 +66,7 @@ redis.call('HSET', wkey,
     'window_end', new_end,
     'duration_unit', duration_unit,
     'duration_value', duration_value,
+    'backfill_pending', pending,
     'cumulative_spend', '0.0',
     'exceeded', '0')
 
@@ -72,7 +74,7 @@ if ttl and ttl > 0 then
     redis.call('EXPIRE', wkey, ttl)
 end
 
-return {1, '0.0', '0'}
+return tonumber(pending)
 """
 
 # Lua script: atomically increment spend and flip the exceeded flag exactly
@@ -143,6 +145,12 @@ if ARGV[3] then
     end
 end
 
+-- An empty history completes the backfill without crossing a zero-dollar alert.
+if spend == 0 then
+    redis.call('HSET', wkey, 'backfill_pending', '0')
+    return {0, '0', '', ''}
+end
+
 local was_exceeded = redis.call('HGET', wkey, 'exceeded')
 local current = tonumber(redis.call('HGET', wkey, 'cumulative_spend') or '0')
 local new_spend = math.max(current, spend)
@@ -152,7 +160,8 @@ if new_spend >= limit then
     exceeded = '1'
 end
 
-redis.call('HSET', wkey, 'cumulative_spend', tostring(new_spend), 'exceeded', exceeded)
+redis.call('HSET', wkey, 'cumulative_spend', tostring(new_spend), 'exceeded', exceeded,
+    'backfill_pending', '0')
 
 local flipped = 0
 if exceeded == '1' and was_exceeded ~= '1' then
@@ -166,6 +175,16 @@ return {
     redis.call('HGET', wkey, 'window_end'),
 }
 """
+
+
+@contextmanager
+def _translate_redis_errors():
+    from redis import RedisError
+
+    try:
+        yield
+    except RedisError as e:
+        raise BudgetTrackerUnavailable("Redis budget check failed") from e
 
 
 def _window_key(policy_id: str) -> str:
@@ -242,94 +261,69 @@ class RedisBudgetTracker(BudgetTracker):
         if self._client is None:
             try:
                 import redis
+                from redis.backoff import NoBackoff
+                from redis.retry import Retry
             except ImportError:
                 raise MlflowException(
                     "The `redis` package is required for RedisBudgetTracker. "
                     "Install it with: pip install redis"
                 )
-            self._client = redis.Redis.from_url(self._redis_url, decode_responses=True)
+            self._client = redis.Redis.from_url(
+                self._redis_url,
+                decode_responses=True,
+                socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+                socket_timeout=_REDIS_TIMEOUT_SECONDS,
+                retry=Retry(NoBackoff(), retries=0),
+            )
 
+    @staticmethod
     def _ensure_window(
-        self, policy: GatewayBudgetPolicy, now: datetime
-    ) -> tuple[BudgetWindow, bool]:
-        """Ensure a valid window exists in Redis for the given policy.
-
-        Returns:
-            Tuple of (window, created) where created is True if the window
-            was just initialized or rolled over.
-        """
-        pid = policy.budget_policy_id
-        wkey = _window_key(pid)
-
-        window_start = _compute_window_start(policy.duration, now)
-        window_end = _compute_window_end(policy.duration, window_start)
-
-        # Keep the key for 1 hour past window_end so late-arriving requests
-        # can still read/update the window before it expires from Redis.
-        ttl_seconds = int((window_end - now).total_seconds()) + 3600
-        result = self._client.eval(
+        client: redis.Redis | redis.client.Pipeline,
+        window: BudgetWindow,
+        now: datetime,
+        *,
+        backfill: bool,
+    ) -> None:
+        # Keep the key for an hour past window_end for late-arriving requests.
+        ttl_seconds = int((window.window_end - now).total_seconds()) + 3600
+        client.eval(
             _ENSURE_WINDOW_LUA,
             1,
-            wkey,
-            window_start.isoformat(),
-            window_end.isoformat(),
+            _window_key(window.policy.budget_policy_id),
+            window.window_start.isoformat(),
+            window.window_end.isoformat(),
             ttl_seconds,
-            policy.duration.unit.value,
-            str(policy.duration.value),
+            window.policy.duration.unit.value,
+            str(window.policy.duration.value),
+            int(backfill),
         )
 
-        created = int(result[0])
-        cumulative_spend = float(result[1])
-        exceeded = result[2] == "1"
-
-        window = BudgetWindow(
-            policy=policy,
-            window_start=window_start,
-            window_end=window_end,
-            cumulative_spend=cumulative_spend,
-            exceeded=exceeded,
-        )
-        return window, bool(created)
-
+    @_translate_redis_errors()
     def refresh_policies(self, policies: list[GatewayBudgetPolicy]) -> list[BudgetWindow]:
         now = datetime.now(timezone.utc)
-        # Dropped policies are also removed from Redis below, so no process computes their windows.
         policies = _trackable_policies(policies, now)
-        fresh_windows: list[BudgetWindow] = []
-
-        new_policy_ids = {p.budget_policy_id for p in policies}
-
-        # Remove stale policies before writing new data to avoid deleting
-        # a re-added policy's data in the same refresh call.
-        existing_ids = self._client.smembers(_policy_set_key())
-        if stale_ids := existing_ids - new_policy_ids:
-            pipe = self._client.pipeline()
-            for stale_id in stale_ids:
-                pipe.delete(_window_key(stale_id))
-                pipe.delete(_policy_key(stale_id))
-                pipe.srem(_policy_set_key(), stale_id)
-            pipe.execute()
-
-        # Write new/updated policy data and update the policy set
         cached = {p.budget_policy_id: _CachedPolicy(_serialize_policy(p), p) for p in policies}
+        windows = [_current_window(p, now) for p in policies]
+        stale_ids = self._client.smembers(_policy_set_key()) - cached.keys()
+
+        # Publish policies and their windows in one transaction. Otherwise another
+        # worker can see the new policy before its window is marked pending.
         pipe = self._client.pipeline()
+        for window in windows:
+            self._ensure_window(pipe, window, now, backfill=True)
+        for pid in stale_ids:
+            pipe.delete(_window_key(pid))
+            pipe.delete(_policy_key(pid))
+            pipe.srem(_policy_set_key(), pid)
         for pid, entry in cached.items():
             pipe.hset(_policy_key(pid), mapping={"data": entry.data})
-        pipe.execute()
+        if cached:
+            pipe.sadd(_policy_set_key(), *cached)
+        pending = pipe.execute()[: len(windows)]
 
-        if new_policy_ids:
-            self._client.sadd(_policy_set_key(), *new_policy_ids)
-
-        # Update in-process policy cache
         self._policy_cache = cached
-
-        for policy in policies:
-            window, created = self._ensure_window(policy, now)
-            if created:
-                fresh_windows.append(window)
-
         self.mark_refreshed()
-        return fresh_windows
+        return [window for window, needs_seed in zip(windows, pending) if needs_seed]
 
     def _tracked_policies(self, now: datetime) -> list[GatewayBudgetPolicy]:
         """The policies to record and enforce against, as currently stored in Redis.
@@ -383,7 +377,8 @@ class RedisBudgetTracker(BudgetTracker):
             if not _policy_applies(policy, workspace, endpoint_id=endpoint_id, username=username):
                 continue
 
-            window, _created = self._ensure_window(policy, now)
+            window = _current_window(policy, now)
+            self._ensure_window(self._client, window, now, backfill=False)
 
             # Atomically increment spend and flip exceeded flag
             result = self._client.eval(
@@ -403,6 +398,7 @@ class RedisBudgetTracker(BudgetTracker):
 
         return newly_exceeded
 
+    @_translate_redis_errors()
     def should_reject_request(
         self,
         workspace: str | None = None,
@@ -435,9 +431,15 @@ class RedisBudgetTracker(BudgetTracker):
 
             if window.cumulative_spend >= policy.budget_amount:
                 return True, window
+            if stored.get("backfill_pending") == "1":
+                # A different worker may still be loading history, or may have
+                # failed. Retry the backfill on the next refresh in this worker.
+                self.invalidate()
+                raise BudgetBackfillPending("Redis budget backfill is pending")
 
         return False, None
 
+    @_translate_redis_errors()
     def backfill_spend(
         self,
         spend_by_policy: dict[str, float],

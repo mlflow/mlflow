@@ -1,4 +1,6 @@
+import asyncio
 import dataclasses
+import threading
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -16,16 +18,19 @@ from mlflow.entities.gateway_budget_policy import (
     BudgetUnit,
     GatewayBudgetPolicy,
 )
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED
+from mlflow.exceptions import MlflowException
 from mlflow.gateway.budget import (
     _compute_cost_from_child_spans,
+    _warn_budget_unavailable,
     calculate_existing_cost_for_windows,
     check_budget_limit,
     fire_budget_exceeded_webhooks,
     make_budget_on_complete,
     maybe_refresh_budget_policies,
 )
-from mlflow.gateway.budget_tracker import get_budget_tracker
+from mlflow.gateway.budget_tracker import BudgetTrackerUnavailable, get_budget_tracker
+from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
 from mlflow.gateway.tracing_utils import _ModelSpanInfo, maybe_traced_gateway_call
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
@@ -331,6 +336,36 @@ def test_maybe_refresh_skips_when_not_needed():
     store.list_budget_policies_across_workspaces.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_policy_mutation_refreshes_again_after_in_flight_read():
+    started = threading.Event()
+    release = threading.Event()
+    policy = _make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)
+    store = _make_store([policy])
+    store.sum_gateway_trace_cost.return_value = 20
+
+    def read_old_policies():
+        started.set()
+        release.wait(timeout=5)
+        return []
+
+    old_store = _make_store()
+    old_store.list_budget_policies_across_workspaces.side_effect = read_old_policies
+    first = asyncio.create_task(asyncio.to_thread(maybe_refresh_budget_policies, old_store))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        update = asyncio.create_task(
+            asyncio.to_thread(maybe_refresh_budget_policies, store, force=True)
+        )
+        done, _ = await asyncio.wait([update], timeout=0.1)
+    finally:
+        release.set()
+    await asyncio.gather(first, update)
+    assert not done
+    store.list_budget_policies_across_workspaces.assert_called_once()
+    assert get_budget_tracker().should_reject_request()[0]
+
+
 # --- calculate_existing_cost_for_windows tests ---
 
 
@@ -363,12 +398,13 @@ def test_calculate_existing_cost_handles_store_error():
     store.sum_gateway_trace_cost.side_effect = Exception("DB error")
 
     existing_spend = calculate_existing_cost_for_windows(store, new_windows)
+    assert existing_spend == {}
     tracker.backfill_spend(existing_spend)
 
     assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
 
 
-def test_calculate_existing_cost_zero_spend_excluded():
+def test_calculate_existing_cost_includes_successful_zero():
     tracker = get_budget_tracker()
     new_windows = tracker.refresh_policies([_make_policy(budget_amount=100.0)])
 
@@ -376,10 +412,23 @@ def test_calculate_existing_cost_zero_spend_excluded():
     store.sum_gateway_trace_cost.return_value = 0.0
 
     existing_spend = calculate_existing_cost_for_windows(store, new_windows)
-    assert existing_spend == {}
+    assert existing_spend == {"bp-test": 0.0}
 
     tracker.backfill_spend(existing_spend)
     assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
+
+
+@pytest.mark.parametrize("use_redis", [False, True])
+def test_empty_history_does_not_trigger_zero_budget_alert(monkeypatch, use_redis):
+    if use_redis:
+        fakeredis = pytest.importorskip("fakeredis")
+        tracker = RedisBudgetTracker(_client=fakeredis.FakeRedis(decode_responses=True))
+        monkeypatch.setattr(_bt_module, "_budget_tracker", tracker)
+    store = _make_store([_make_policy(budget_amount=0)])
+    maybe_refresh_budget_policies(store)
+    store.sum_gateway_trace_cost.assert_called_once()
+    assert not get_budget_tracker()._get_window_info("bp-test").exceeded
+    assert len(get_budget_tracker().record_cost(1.0)) == 1
 
 
 def test_refresh_triggers_backfill():
@@ -485,12 +534,176 @@ def test_a_crossing_is_alerted_once_whether_backfill_or_record_cost_sees_it_firs
 # --- check_budget_limit tests ---
 
 
-def test_check_budget_limit_no_policies():
+@pytest.mark.asyncio
+async def test_budget_refresh_and_admission_run_off_event_loop():
+    loop_thread = threading.get_ident()
+    store = _make_store()
+    threads = []
+
+    def list_policies():
+        threads.append(threading.get_ident())
+        return []
+
+    def check(**kwargs):
+        threads.append(threading.get_ident())
+        return False, None
+
+    with (
+        patch.object(
+            store, "list_budget_policies_across_workspaces", side_effect=list_policies
+        ) as refresh,
+        patch.object(get_budget_tracker(), "should_reject_request", side_effect=check) as admit,
+    ):
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
+
+    refresh.assert_called_once()
+    admit.assert_called_once()
+    assert loop_thread not in threads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external_refresh", [False, True])
+async def test_concurrent_admission_waits_for_budget_backfill(external_refresh):
+    store = _make_store([_make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)])
+    started = threading.Event()
+    release = threading.Event()
+
+    def sum_cost(**kwargs):
+        started.set()
+        release.wait(timeout=5)
+        return 20
+
+    async def check():
+        with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc:
+            await check_budget_limit(store, _NO_TRACE_CONFIG)
+        assert exc.value.status_code == 429
+
+    with patch.object(store, "sum_gateway_trace_cost", side_effect=sum_cost) as backfill:
+        first = asyncio.create_task(
+            asyncio.to_thread(maybe_refresh_budget_policies, store) if external_refresh else check()
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            second = asyncio.create_task(check())
+            done, _ = await asyncio.wait([second], timeout=0.1)
+        finally:
+            release.set()
+        await asyncio.gather(first, second)
+        assert not done
+        backfill.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_admission_finishes_another_workers_pending_backfill(monkeypatch):
+    fakeredis = pytest.importorskip("fakeredis")
+    server = fakeredis.FakeServer()
+    publishing = RedisBudgetTracker(
+        _client=fakeredis.FakeRedis(server=server, decode_responses=True)
+    )
+    admitting = RedisBudgetTracker(
+        _client=fakeredis.FakeRedis(server=server, decode_responses=True)
+    )
+    monkeypatch.setattr(_bt_module, "_budget_tracker", admitting)
+    monkeypatch.setenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, "false")
+    policy = _make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)
+    store = _make_store([policy])
+    store.sum_gateway_trace_cost.return_value = 20
+
+    admitting.refresh_policies([])
+    publishing.refresh_policies([policy])
+    with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc:
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
+    assert exc.value.status_code == 429
+    store.sum_gateway_trace_cost.assert_called_once()
+    assert publishing.should_reject_request()[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_closed", [True, False])
+@pytest.mark.parametrize("failure", ["refresh", "backfill", "external_backfill"])
+async def test_redis_refresh_failure_is_shared_and_retried(monkeypatch, fail_closed, failure):
+    fakeredis = pytest.importorskip("fakeredis")
+    redis = pytest.importorskip("redis")
+    monkeypatch.setenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, str(fail_closed))
+    client = fakeredis.FakeRedis(decode_responses=True)
+    tracker = RedisBudgetTracker(_client=client)
+    monkeypatch.setattr(_bt_module, "_budget_tracker", tracker)
+    store = _make_store([_make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)])
+    store.sum_gateway_trace_cost.return_value = 20
+    started = threading.Event()
+    release = threading.Event()
+
+    def timeout(*args, **kwargs):
+        started.set()
+        release.wait(timeout=5)
+        raise redis.TimeoutError()
+
+    async def check():
+        if fail_closed:
+            with pytest.raises(MlflowException, match="temporarily unavailable") as exc:
+                await check_budget_limit(store, _NO_TRACE_CONFIG)
+            assert exc.value.get_http_status_code() == 503
+        else:
+            await check_budget_limit(store, _NO_TRACE_CONFIG)
+
+    command = "smembers" if failure == "refresh" else "hget"
+    with patch.object(client, command, side_effect=timeout) as failed:
+        first = asyncio.create_task(
+            asyncio.to_thread(maybe_refresh_budget_policies, store)
+            if failure == "external_backfill"
+            else check()
+        )
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            second = asyncio.create_task(check())
+            done, _ = await asyncio.wait([second], timeout=0.1)
+        finally:
+            release.set()
+        await asyncio.gather(first, second)
+        assert not done
+        failed.assert_called_once()
+
+    assert tracker.needs_refresh()
+    with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc:
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
+    assert exc.value.status_code == 429
+    assert tracker._get_window_info("bp-test").cumulative_spend == 20
+    assert not tracker.needs_refresh()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_closed", [True, False])
+async def test_budget_unavailable_warns_once_without_error_trace(monkeypatch, caplog, fail_closed):
+    monkeypatch.setenv(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.name, str(fail_closed))
+    _warn_budget_unavailable.cache_clear()
+    store = _make_store()
+    endpoint = _make_endpoint_config()
+    with (
+        patch.object(
+            get_budget_tracker(), "should_reject_request", side_effect=BudgetTrackerUnavailable
+        ) as check,
+        patch("mlflow.gateway.budget._create_budget_error_trace") as trace,
+    ):
+        for _ in range(2):
+            if fail_closed:
+                with pytest.raises(MlflowException, match="temporarily unavailable"):
+                    await check_budget_limit(store, endpoint)
+            else:
+                await check_budget_limit(store, endpoint)
+
+    assert check.call_count == 2
+    trace.assert_not_called()
+    assert caplog.text.count("Redis is unavailable for gateway budget checks") == 1
+
+
+@pytest.mark.asyncio
+async def test_check_budget_limit_no_policies():
     store = _make_store(policies=[])
-    check_budget_limit(store, _NO_TRACE_CONFIG)
+    await check_budget_limit(store, _NO_TRACE_CONFIG)
 
 
-def test_check_budget_limit_not_exceeded():
+@pytest.mark.asyncio
+async def test_check_budget_limit_not_exceeded():
     policy = _make_policy(budget_amount=100.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
 
@@ -498,10 +711,11 @@ def test_check_budget_limit_not_exceeded():
     tracker.refresh_policies([policy])
     tracker.record_cost(50.0)
 
-    check_budget_limit(store, _NO_TRACE_CONFIG)
+    await check_budget_limit(store, _NO_TRACE_CONFIG)
 
 
-def test_check_budget_limit_exceeded_rejects():
+@pytest.mark.asyncio
+async def test_check_budget_limit_exceeded_rejects():
     policy = _make_policy(budget_amount=100.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
 
@@ -510,10 +724,11 @@ def test_check_budget_limit_exceeded_rejects():
     tracker.record_cost(150.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG)
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
 
 
-def test_check_budget_limit_alert_does_not_reject():
+@pytest.mark.asyncio
+async def test_check_budget_limit_alert_does_not_reject():
     policy = _make_policy(budget_amount=100.0, budget_action=BudgetAction.ALERT)
     store = _make_store(policies=[policy])
 
@@ -521,10 +736,11 @@ def test_check_budget_limit_alert_does_not_reject():
     tracker.refresh_policies([policy])
     tracker.record_cost(150.0)
 
-    check_budget_limit(store, _NO_TRACE_CONFIG)
+    await check_budget_limit(store, _NO_TRACE_CONFIG)
 
 
-def test_check_budget_limit_error_message_format():
+@pytest.mark.asyncio
+async def test_check_budget_limit_error_message_format():
     policy = _make_policy(
         budget_policy_id="bp-monthly",
         budget_amount=500.0,
@@ -537,7 +753,7 @@ def test_check_budget_limit_error_message_format():
     tracker.record_cost(600.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc_info:
-        check_budget_limit(store, _NO_TRACE_CONFIG)
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
 
     detail = exc_info.value.detail
     assert "$500.00" in detail
@@ -546,7 +762,8 @@ def test_check_budget_limit_error_message_format():
     assert "Request rejected" in detail
 
 
-def test_check_budget_limit_error_message_plural():
+@pytest.mark.asyncio
+async def test_check_budget_limit_error_message_plural():
     policy = GatewayBudgetPolicy(
         budget_policy_id="bp-plural",
         budget_unit=BudgetUnit.USD,
@@ -564,7 +781,7 @@ def test_check_budget_limit_error_message_plural():
     tracker.record_cost(300.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected") as exc_info:
-        check_budget_limit(store, _NO_TRACE_CONFIG)
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
 
     detail = exc_info.value.detail
     assert "$200.00" in detail
@@ -573,7 +790,8 @@ def test_check_budget_limit_error_message_plural():
     assert "Request rejected" in detail
 
 
-def test_check_budget_limit_with_workspace():
+@pytest.mark.asyncio
+async def test_check_budget_limit_with_workspace():
     policy = GatewayBudgetPolicy(
         budget_policy_id="bp-ws",
         budget_unit=BudgetUnit.USD,
@@ -592,12 +810,13 @@ def test_check_budget_limit_with_workspace():
     tracker.record_cost(100.0, workspace="ws1")
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG, workspace="ws1")
+        await check_budget_limit(store, _NO_TRACE_CONFIG, workspace="ws1")
 
-    check_budget_limit(store, _NO_TRACE_CONFIG, workspace="ws2")
+    await check_budget_limit(store, _NO_TRACE_CONFIG, workspace="ws2")
 
 
-def test_check_budget_limit_multiple_policies():
+@pytest.mark.asyncio
+async def test_check_budget_limit_multiple_policies():
     alert_policy = _make_policy(
         budget_policy_id="bp-alert",
         budget_amount=50.0,
@@ -615,18 +834,19 @@ def test_check_budget_limit_multiple_policies():
 
     # 75 exceeds alert (50) but not reject (100) → no rejection
     tracker.record_cost(75.0)
-    check_budget_limit(store, _NO_TRACE_CONFIG)
+    await check_budget_limit(store, _NO_TRACE_CONFIG)
 
     # Push to 105 → exceeds reject policy → should raise
     tracker.record_cost(30.0)
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG)
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
 
 
 # --- _create_budget_error_trace tests ---
 
 
-def test_check_budget_limit_creates_error_trace_when_exceeded():
+@pytest.mark.asyncio
+async def test_check_budget_limit_creates_error_trace_when_exceeded():
     policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
     endpoint_config = _make_endpoint_config()
@@ -636,7 +856,7 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     tracker.record_cost(20.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, endpoint_config)
+        await check_budget_limit(store, endpoint_config)
 
     trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
     assert trace is not None
@@ -647,7 +867,8 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     assert root_span.events[0].name == "exception"
 
 
-def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
+@pytest.mark.asyncio
+async def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
     policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
     endpoint_config = dataclasses.replace(_make_endpoint_config(), exclude_content=True)
@@ -657,7 +878,7 @@ def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
     tracker.record_cost(20.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, endpoint_config)
+        await check_budget_limit(store, endpoint_config)
 
     # Every trace of a content-excluded endpoint carries the flag, rejections included
     trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
@@ -668,7 +889,8 @@ def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
     assert event.attributes["exception.type"] == "HTTPException"
 
 
-def test_check_budget_limit_no_trace_without_experiment_id():
+@pytest.mark.asyncio
+async def test_check_budget_limit_no_trace_without_experiment_id():
     policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
 
@@ -677,12 +899,13 @@ def test_check_budget_limit_no_trace_without_experiment_id():
     tracker.record_cost(20.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG)
+        await check_budget_limit(store, _NO_TRACE_CONFIG)
 
     assert mlflow.get_last_active_trace_id() is None
 
 
-def test_check_budget_limit_no_trace_when_under_budget():
+@pytest.mark.asyncio
+async def test_check_budget_limit_no_trace_when_under_budget():
     policy = _make_policy(budget_amount=100.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
     endpoint_config = _make_endpoint_config()
@@ -691,7 +914,7 @@ def test_check_budget_limit_no_trace_when_under_budget():
     tracker.refresh_policies([policy])
     tracker.record_cost(50.0)
 
-    check_budget_limit(store, endpoint_config)
+    await check_budget_limit(store, endpoint_config)
 
     assert mlflow.get_last_active_trace_id() is None
 
@@ -714,7 +937,8 @@ def _make_endpoint_policy(
     )
 
 
-def test_check_budget_limit_endpoint_scoped_rejects_matching_endpoint():
+@pytest.mark.asyncio
+async def test_check_budget_limit_endpoint_scoped_rejects_matching_endpoint():
     policy = _make_endpoint_policy(endpoint_id="ep-1", budget_amount=100.0)
     store = _make_store(policies=[policy])
 
@@ -725,11 +949,11 @@ def test_check_budget_limit_endpoint_scoped_rejects_matching_endpoint():
     # Requests to the matching endpoint are rejected...
     matching = _make_endpoint_config(endpoint_id="ep-1")
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, matching)
+        await check_budget_limit(store, matching)
 
     # ...but requests to a different endpoint are not.
     other = _make_endpoint_config(endpoint_id="ep-2")
-    check_budget_limit(store, other)
+    await check_budget_limit(store, other)
 
 
 @pytest.mark.asyncio
@@ -829,19 +1053,21 @@ def test_fire_budget_exceeded_webhooks_target_value_none_for_global():
 # --- endpoint-scoped edge cases: zero budget, exact boundary, mid-way crossing, overuse ---
 
 
-def test_endpoint_budget_zero_rejects_immediately():
+@pytest.mark.asyncio
+async def test_endpoint_budget_zero_rejects_immediately():
     # A $0 endpoint budget rejects the very first request (spend 0 >= limit 0).
     policy = _make_endpoint_policy(endpoint_id="ep-1", budget_amount=0.0)
     store = _make_store(policies=[policy])
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-1"))
+        await check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-1"))
 
     # Only the targeted endpoint is affected.
-    check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-2"))
+    await check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-2"))
 
 
-def test_check_budget_limit_endpoint_exact_boundary_rejects():
+@pytest.mark.asyncio
+async def test_check_budget_limit_endpoint_exact_boundary_rejects():
     # Spend exactly equal to the limit counts as exceeded (>= comparison).
     policy = _make_endpoint_policy(endpoint_id="ep-1", budget_amount=100.0)
     store = _make_store(policies=[policy])
@@ -851,7 +1077,7 @@ def test_check_budget_limit_endpoint_exact_boundary_rejects():
     tracker.record_cost(100.0, endpoint_id="ep-1")
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-1"))
+        await check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-1"))
 
 
 @pytest.mark.asyncio
@@ -863,13 +1089,13 @@ async def test_endpoint_budget_crosses_midway_allows_then_rejects_next():
     config = _make_endpoint_config(endpoint_id="ep-1")
 
     # Empty budget: first pre-check passes.
-    check_budget_limit(store, config)
+    await check_budget_limit(store, config)
 
     # Request 1 (0.075): completes, recorded, still under budget.
     await maybe_traced_call(
         _provider_with_cost, config, make_budget_on_complete(store, None, "ep-1")
     )
-    check_budget_limit(store, config)  # 0.075 < 0.10 -> still allowed
+    await check_budget_limit(store, config)  # 0.075 < 0.10 -> still allowed
 
     # Request 2 (0.075): NOT pre-rejected (pre-check above passed), completes and
     # pushes spend to 0.15, crossing the limit.
@@ -881,13 +1107,14 @@ async def test_endpoint_budget_crosses_midway_allows_then_rejects_next():
 
     # Request 3: now rejected before reaching the provider.
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, config)
+        await check_budget_limit(store, config)
 
     # A different endpoint is unaffected by ep-1's overspend.
-    check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-2"))
+    await check_budget_limit(store, _make_endpoint_config(endpoint_id="ep-2"))
 
 
-def test_endpoint_budget_reject_stays_rejected_during_overuse():
+@pytest.mark.asyncio
+async def test_endpoint_budget_reject_stays_rejected_during_overuse():
     # In-flight requests can push spend further past the limit (concurrent overshoot);
     # the endpoint stays rejected and spend keeps climbing.
     policy = _make_endpoint_policy(endpoint_id="ep-1", budget_amount=100.0)
@@ -899,13 +1126,13 @@ def test_endpoint_budget_reject_stays_rejected_during_overuse():
 
     tracker.record_cost(150.0, endpoint_id="ep-1")
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, config)
+        await check_budget_limit(store, config)
 
     # Another already-in-flight request records more cost.
     tracker.record_cost(50.0, endpoint_id="ep-1")
     assert tracker._get_window_info("bp-ep").cumulative_spend == pytest.approx(200.0)
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, config)
+        await check_budget_limit(store, config)
 
 
 def test_endpoint_budget_overuse_fires_webhook_only_once():
@@ -933,7 +1160,8 @@ def test_endpoint_budget_overuse_fires_webhook_only_once():
 # --- per-user (USER scope) tests ---
 
 
-def test_check_budget_limit_user_scope():
+@pytest.mark.asyncio
+async def test_check_budget_limit_user_scope():
     policy = _make_policy(
         budget_amount=100.0,
         budget_action=BudgetAction.REJECT,
@@ -947,12 +1175,12 @@ def test_check_budget_limit_user_scope():
     tracker.record_cost(150.0, username="alice")
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
+        await check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
 
     # A different user is not rejected by alice's budget.
-    check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
+    await check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
     # Neither is an unauthenticated request.
-    check_budget_limit(store, _NO_TRACE_CONFIG, username=None)
+    await check_budget_limit(store, _NO_TRACE_CONFIG, username=None)
 
 
 @pytest.mark.asyncio
@@ -1021,7 +1249,8 @@ def test_calculate_existing_cost_user_scope_passes_username():
     assert tracker._get_window_info("bp-test").cumulative_spend == 30.0
 
 
-def test_check_budget_limit_user_scope_zero_budget_rejects_first_request():
+@pytest.mark.asyncio
+async def test_check_budget_limit_user_scope_zero_budget_rejects_first_request():
     policy = _make_policy(
         budget_amount=0.0,
         budget_action=BudgetAction.REJECT,
@@ -1032,9 +1261,9 @@ def test_check_budget_limit_user_scope_zero_budget_rejects_first_request():
 
     # A $0 REJECT budget blocks alice with no spend recorded at all.
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
+        await check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
     # Other users are still allowed.
-    check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
+    await check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
 
 
 @pytest.mark.asyncio
@@ -1053,7 +1282,7 @@ async def test_user_budget_overshoots_crossing_request_then_rejects_next():
 
     # Request 1: nothing spent yet → pre-request check passes → request completes,
     # recording $0.075 (overshooting the $0.05 limit).
-    check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
+    await check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
     on_complete = make_budget_on_complete(store, workspace=None, username="alice")
     await maybe_traced_call(_provider_with_cost, _make_endpoint_config(), on_complete)
 
@@ -1062,16 +1291,17 @@ async def test_user_budget_overshoots_crossing_request_then_rejects_next():
 
     # Request 2 from alice is now rejected.
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
+        await check_budget_limit(store, _NO_TRACE_CONFIG, username="alice")
 
     # A different user is unaffected by alice's overspend.
-    check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
+    await check_budget_limit(store, _NO_TRACE_CONFIG, username="bob")
 
 
 _JUDGE_HEADERS = {"X-MLflow-Gateway-Caller": "judge"}
 
 
-def test_check_budget_limit_rejected_request_trace_records_the_request():
+@pytest.mark.asyncio
+async def test_check_budget_limit_rejected_request_trace_records_the_request():
     policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
     endpoint_config = _make_endpoint_config()
@@ -1081,7 +1311,7 @@ def test_check_budget_limit_rejected_request_trace_records_the_request():
     tracker.record_cost(20.0)
 
     with pytest.raises(fastapi.HTTPException, match="Request rejected"):
-        check_budget_limit(
+        await check_budget_limit(
             store,
             endpoint_config,
             username="alice",

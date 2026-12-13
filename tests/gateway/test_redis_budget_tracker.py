@@ -13,9 +13,11 @@ from mlflow.entities.gateway_budget_policy import (
     BudgetUnit,
     GatewayBudgetPolicy,
 )
-from mlflow.gateway.budget_tracker import BudgetTracker
+from mlflow.gateway.budget_tracker import BudgetTracker, BudgetTrackerUnavailable
+from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
 
 fakeredis = pytest.importorskip("fakeredis")
+redis = pytest.importorskip("redis")
 
 
 def _make_policy(
@@ -42,21 +44,43 @@ def _make_policy(
 
 
 def _make_tracker():
-    from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
-
     client = fakeredis.FakeRedis(decode_responses=True)
     return RedisBudgetTracker(_client=client)
 
 
 def _make_shared_trackers():
     """Two trackers on one Redis, standing in for two gateway processes."""
-    from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
-
     server = fakeredis.FakeServer()
     return (
         RedisBudgetTracker(_client=fakeredis.FakeRedis(server=server, decode_responses=True)),
         RedisBudgetTracker(_client=fakeredis.FakeRedis(server=server, decode_responses=True)),
     )
+
+
+def test_redis_client_has_bounded_timeouts_and_no_retries():
+    tracker = RedisBudgetTracker()
+    options = tracker._client.connection_pool.connection_kwargs
+    assert options["socket_connect_timeout"] == 0.1
+    assert options["socket_timeout"] == 0.1
+    assert options["retry"].get_retries() == 0
+
+
+def test_budget_check_timeout_and_recovery():
+    tracker = _make_tracker()
+    tracker.refresh_policies([_make_policy(budget_action=BudgetAction.REJECT, budget_amount=0)])
+    with patch.object(tracker._client, "hgetall", side_effect=redis.TimeoutError) as read:
+        with pytest.raises(BudgetTrackerUnavailable, match="Redis budget check failed"):
+            tracker.should_reject_request()
+    read.assert_called_once()
+    assert tracker.should_reject_request()[0]
+
+
+def test_budget_check_propagates_non_redis_errors():
+    tracker = _make_tracker()
+    with patch.object(tracker._client, "smembers", side_effect=ValueError("bad data")) as read:
+        with pytest.raises(ValueError, match="bad data"):
+            tracker.should_reject_request()
+    read.assert_called_once()
 
 
 def test_redis_tracker_is_budget_tracker():
@@ -136,6 +160,7 @@ def test_should_reject_request_alert_only():
 def test_should_reject_request_not_yet():
     tracker = _make_tracker()
     tracker.refresh_policies([_make_policy(budget_amount=100.0, budget_action=BudgetAction.REJECT)])
+    tracker.backfill_spend({"bp-test": 0.0})
 
     tracker.record_cost(50.0)
     exceeded, window = tracker.should_reject_request()
@@ -168,6 +193,7 @@ def test_multiple_policies_independent():
         budget_action=BudgetAction.REJECT,
     )
     tracker.refresh_policies([policy_alert, policy_reject])
+    tracker.backfill_spend({"bp-alert": 0.0, "bp-reject": 0.0})
 
     exceeded = tracker.record_cost(75.0)
     assert len(exceeded) == 1
@@ -305,6 +331,25 @@ def test_refresh_policies_returns_new_windows():
     assert len(new_windows) == 2
     ids = {w.policy.budget_policy_id for w in new_windows}
     assert ids == {"bp-1", "bp-2"}
+
+
+@pytest.mark.parametrize("spend", [0.0, 20.0])
+def test_another_worker_can_finish_pending_backfill(spend):
+    refreshing, admitting = _make_shared_trackers()
+    policy = _make_policy(budget_amount=10, budget_action=BudgetAction.REJECT)
+    admitting.refresh_policies([])
+    [original] = refreshing.refresh_policies([policy])
+
+    with pytest.raises(BudgetTrackerUnavailable, match="backfill is pending"):
+        admitting.should_reject_request()
+    assert admitting.needs_refresh()
+
+    # A worker may exit between publishing a policy and loading its trace history.
+    [retry] = admitting.refresh_policies([policy])
+    assert retry.window_start == original.window_start
+    admitting.backfill_spend({"bp-test": spend}, [retry])
+    assert refreshing.should_reject_request()[0] == (spend >= policy.budget_amount)
+    assert refreshing.refresh_policies([policy]) == []
 
 
 def test_refresh_policies_is_idempotent_for_existing_policies():
@@ -637,8 +682,6 @@ def test_window_written_without_a_duration_rolls_once():
 
 
 def test_get_budget_tracker_returns_redis_when_configured():
-    from mlflow.gateway.budget_tracker.redis import RedisBudgetTracker
-
     with (
         patch(
             "mlflow.gateway.budget_tracker.MLFLOW_GATEWAY_BUDGET_REDIS_URL.get",

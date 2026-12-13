@@ -6,21 +6,35 @@ firing exceeded-budget webhooks, and creating on_complete callbacks for budget r
 
 import dataclasses
 import logging
+import threading
+from concurrent.futures import Future
+from functools import partial
 
+from cachetools.func import ttl_cache
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 
 import mlflow
 from mlflow.entities import SpanType
 from mlflow.entities.gateway_budget_policy import BudgetAction, BudgetTargetScope
 from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
-from mlflow.gateway.budget_tracker import BudgetWindow, get_budget_tracker
+from mlflow.environment_variables import MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED
+from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget_tracker import (
+    BudgetBackfillPending,
+    BudgetTracker,
+    BudgetTrackerUnavailable,
+    BudgetWindow,
+    get_budget_tracker,
+)
 from mlflow.gateway.tracing_utils import (
     _gateway_span_attributes,
     _gateway_span_name,
     _get_model_span_info,
     build_gateway_trace_metadata,
 )
+from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import CostKey, SpanAttributeKey
@@ -30,6 +44,8 @@ from mlflow.webhooks.delivery import deliver_webhook
 from mlflow.webhooks.types import BudgetPolicyExceededPayload
 
 _logger = logging.getLogger(__name__)
+_refresh_lock = threading.Lock()
+_refresh_in_progress: Future[None] | None = None
 
 
 def calculate_existing_cost_for_windows(
@@ -76,8 +92,9 @@ def calculate_existing_cost_for_windows(
                 endpoint_id=endpoint_id,
                 username=username,
             )
-            if spend > 0:
-                result[window.policy.budget_policy_id] = spend
+            # A successful zero must be distinguishable from a failed history read
+            # so Redis can mark an empty window ready for admission.
+            result[window.policy.budget_policy_id] = spend
         except Exception:
             _logger.debug(
                 "Failed to calculate existing cost for policy %s",
@@ -97,40 +114,78 @@ def _get_registry_store():
         return None
 
 
-def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
-    """Refresh budget policies from the database if stale.
+def maybe_refresh_budget_policies(
+    store: SqlAlchemyStore, *, for_admission: bool = False, force: bool = False
+) -> None:
+    """Share one refresh and its outcome across admissions, completions and policy handlers."""
+    global _refresh_in_progress
+
+    tracker = get_budget_tracker()
+    while True:
+        with _refresh_lock:
+            if _refresh_in_progress is None:
+                if force:
+                    tracker.invalidate()
+                elif not tracker.needs_refresh():
+                    return
+                _refresh_in_progress = refresh = Future()
+                break
+            refresh = _refresh_in_progress
+
+        # A policy mutation must read the database again after an older refresh
+        # finishes. Other callers can share that refresh, including its failure.
+        error = refresh.exception()
+        if not force:
+            if for_admission and error is not None:
+                raise BudgetTrackerUnavailable(str(error)) from error
+            return
+
+    try:
+        _refresh_budget_policies(store, tracker)
+    except BudgetTrackerUnavailable as e:
+        tracker.invalidate()
+        refresh.set_exception(e)
+        if for_admission:
+            raise
+        _logger.debug("Failed to refresh budget policies", exc_info=True)
+    except Exception:
+        _logger.debug("Failed to refresh budget policies", exc_info=True)
+    finally:
+        with _refresh_lock:
+            _refresh_in_progress = None
+            if not refresh.done():
+                refresh.set_result(None)
+
+
+def _refresh_budget_policies(store: SqlAlchemyStore, tracker: BudgetTracker) -> None:
+    """Refresh budget policies and seed their spend from trace history.
 
     Seeding a window from trace history can carry it past its limit without any single
     request observing the crossing, so the windows that crossed here are alerted on too.
     Otherwise the flag would already be set by the time the next request records a cost,
     and the transition ``record_cost`` reports would never happen.
     """
-    tracker = get_budget_tracker()
-    if tracker.needs_refresh():
-        try:
-            policies = store.list_budget_policies_across_workspaces()
-            # Copies, so they keep the bounds the spend is calculated for even if a request
-            # rolls a tracked window in place in the meantime.
-            windows = [dataclasses.replace(w) for w in tracker.refresh_policies(policies)]
-            existing_spend = calculate_existing_cost_for_windows(store, windows)
-            if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
-                # The flag is committed by the time we get here, so delivery is
-                # best-effort: if it fails the window stays muted. This is the tradeoff
-                # ``record_cost`` already makes, where the flag flips atomically and
-                # ``on_complete`` then delivers. Making delivery recoverable needs
-                # "already alerted" persisted apart from "currently exceeded", which is
-                # a larger change than this fix.
-                if registry_store := _get_registry_store():
-                    # No request workspace here: the payload falls back to the policy's own.
-                    fire_budget_exceeded_webhooks(newly_exceeded, None, registry_store)
-                else:
-                    _logger.debug(
-                        "%d budget window(s) crossed their limit during refresh, but no "
-                        "model registry store is available to deliver the webhook",
-                        len(newly_exceeded),
-                    )
-        except Exception:
-            _logger.debug("Failed to refresh budget policies", exc_info=True)
+    policies = store.list_budget_policies_across_workspaces()
+    # Copies, so they keep the bounds the spend is calculated for even if a request
+    # rolls a tracked window in place in the meantime.
+    windows = [dataclasses.replace(w) for w in tracker.refresh_policies(policies)]
+    existing_spend = calculate_existing_cost_for_windows(store, windows)
+    if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
+        # The flag is committed by the time we get here, so delivery is
+        # best-effort: if it fails the window stays muted. This is the tradeoff
+        # ``record_cost`` already makes, where the flag flips atomically and
+        # ``on_complete`` then delivers. Making delivery recoverable needs
+        # "already alerted" persisted apart from "currently exceeded", which is
+        # a larger change than this fix.
+        if registry_store := _get_registry_store():
+            # No request workspace here: the payload falls back to the policy's own.
+            fire_budget_exceeded_webhooks(newly_exceeded, None, registry_store)
+        else:
+            _logger.debug(
+                "%d budget window(s) crossed their limit during refresh, but no "
+                "model registry store is available to deliver the webhook",
+                len(newly_exceeded),
+            )
 
 
 def _compute_cost_from_child_spans(trace_id: str) -> float:
@@ -212,7 +267,17 @@ def _create_budget_error_trace(
         _logger.debug("Failed to create budget error trace", exc_info=True)
 
 
-def check_budget_limit(
+@ttl_cache(maxsize=1, ttl=60)
+def _warn_budget_unavailable(fail_closed: bool) -> None:
+    _logger.warning(
+        "Redis is unavailable for gateway budget checks. %s requests "
+        "(MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED=%s).",
+        "Rejecting" if fail_closed else "Allowing",
+        fail_closed,
+    )
+
+
+async def check_budget_limit(
     store: SqlAlchemyStore,
     endpoint_config: GatewayEndpointConfig,
     workspace: str | None = None,
@@ -223,6 +288,7 @@ def check_budget_limit(
     """Check if any REJECT-capable budget policy is exceeded.
 
     Raises HTTPException(429) with an error trace if the budget limit is exceeded.
+    If Redis is unavailable, fail closed with HTTP 503 unless configured to fail open.
 
     Args:
         store: The tracking store holding the budget policies.
@@ -233,11 +299,35 @@ def check_budget_limit(
         metadata: Trace metadata for the request (e.g. auth user info), recorded on the
             error trace of a rejected request.
     """
-    maybe_refresh_budget_policies(store)
-    tracker = get_budget_tracker()
-    exceeded, window = tracker.should_reject_request(
-        workspace=workspace, endpoint_id=endpoint_config.endpoint_id, username=username
-    )
+
+    def refresh_and_check() -> tuple[bool, BudgetWindow | None]:
+        check = partial(
+            get_budget_tracker().should_reject_request,
+            workspace=workspace,
+            endpoint_id=endpoint_config.endpoint_id,
+            username=username,
+        )
+        maybe_refresh_budget_policies(store, for_admission=True)
+        try:
+            return check()
+        except BudgetBackfillPending:
+            # Another worker published a window after our last refresh. Finish
+            # its backfill once before applying the configured failure policy.
+            maybe_refresh_budget_policies(store, for_admission=True)
+            return check()
+
+    try:
+        exceeded, window = await run_in_threadpool(refresh_and_check)
+    except BudgetTrackerUnavailable as e:
+        fail_closed = MLFLOW_GATEWAY_BUDGET_FAIL_CLOSED.get()
+        _warn_budget_unavailable(fail_closed)
+        if fail_closed:
+            raise MlflowException(
+                "Gateway budget check is temporarily unavailable. Please retry later.",
+                error_code=TEMPORARILY_UNAVAILABLE,
+            ) from e
+        return
+
     if exceeded:
         policy = window.policy
         unit = policy.duration.unit.value.lower()
