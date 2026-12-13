@@ -944,6 +944,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
+            --settings .claude/skills/triage/settings.json \
             --disallowed-tools "WebSearch,WebFetch" \
             --print \
             --verbose \
