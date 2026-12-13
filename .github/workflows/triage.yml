@@ -611,7 +611,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ needs.issue.outputs.number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           marker="<!-- mlflow-triage-run:$GITHUB_RUN_ID -->"
           body="An automated agent is triaging this issue. The triage report will replace this comment when it is ready. [Follow the workflow run]($RUN_URL). $marker"
@@ -923,7 +923,7 @@ jobs:
           OTEL_LOG_TOOL_DETAILS: "1"
           OTEL_LOG_TOOL_CONTENT: "1"
           TELEMETRY_SOCKET: ${{ runner.temp }}/triage-telemetry.sock
-          OTEL_RESOURCE_ATTRIBUTES: github.issue_number=${{ needs.issue.outputs.number }},github.issue_url=${{ needs.issue.outputs.url }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OTEL_RESOURCE_ATTRIBUTES: github.issue_number=${{ needs.issue.outputs.number }},github.issue_url=${{ needs.issue.outputs.url }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           mkdir -p "$AGENT_BROWSER_SCREENSHOT_DIR"
           mkdir -p "${TMPDIR:-/tmp}"
@@ -1286,7 +1286,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           COMMENT_ID: ${{ needs.start_triage.outputs.comment_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           marker="<!-- mlflow-triage-run:$GITHUB_RUN_ID -->"
           body=$(gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq .body)

@@ -91,6 +91,15 @@ class CachedVerdict(TypedDict):
     artifact_id: int
 
 
+class WorkflowRun(TypedDict):
+    path: str
+    event: str
+    head_sha: str
+    html_url: str
+    run_attempt: int
+    run_started_at: str
+
+
 class Verdict(TypedDict):
     merge: bool
     rationale: str
@@ -229,8 +238,17 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, s
 
 
 @cache
+def workflow_run(run_id: int, attempt: int | None = None) -> WorkflowRun:
+    endpoint = f"repos/{REPO}/actions/runs/{run_id}"
+    if attempt is not None:
+        endpoint += f"/attempts/{attempt}"
+    run: WorkflowRun = json.loads(gh("api", endpoint))
+    return run
+
+
+@cache
 def trusted_run(run_id: int) -> bool:
-    run = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}"))
+    run = workflow_run(run_id)
     if run["path"] != ".github/workflows/merge.yml":
         return False
     if run["event"] == "schedule":
@@ -243,7 +261,15 @@ def trusted_run(run_id: int) -> bool:
     return status.strip() in {b"ahead", b"identical"}
 
 
-def assessed_artifact(name: str) -> tuple[int, int] | None:
+def artifact_run_link(run_id: int, created_at: str) -> str:
+    # A partial rerun can leave the verdict from an earlier attempt in place.
+    run = workflow_run(run_id)
+    while run["run_attempt"] > 1 and run["run_started_at"] > created_at:
+        run = workflow_run(run_id, run["run_attempt"] - 1)
+    return f"[run {run_id}]({run['html_url']}/attempts/{run['run_attempt']})"
+
+
+def assessed_artifact(name: str) -> tuple[str, int] | None:
     artifacts = json.loads(gh("api", f"repos/{REPO}/actions/artifacts?name={name}&per_page=100"))
     for artifact in artifacts["artifacts"]:
         run = artifact["workflow_run"]
@@ -254,7 +280,7 @@ def assessed_artifact(name: str) -> tuple[int, int] | None:
             and run["head_repository_id"] == run["repository_id"]
             and trusted_run(run["id"])
         ):
-            return run["id"], artifact["id"]
+            return artifact_run_link(run["id"], artifact["created_at"]), artifact["id"]
     return None
 
 
@@ -274,12 +300,11 @@ def collect() -> None:
         # Identical inputs yield the same verdict, so a scheduled run assesses each revision once
         # until its artifact expires. A manual run always assesses again.
         if scheduled and (artifact := assessed_artifact(entry["name"])):
-            run, artifact_id = artifact
+            run_link, artifact_id = artifact
             cached.append({"candidate": entry, "artifact_id": artifact_id})
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(
-                    f"- {revision_link(number, entry['head'])} was already assessed in "
-                    f"[run {run}](https://github.com/{REPO}/actions/runs/{run}).",
+                    f"- {revision_link(number, entry['head'])} was already assessed in {run_link}.",
                     file=summary,
                 )
             continue
