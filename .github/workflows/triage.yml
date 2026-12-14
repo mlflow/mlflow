@@ -627,7 +627,7 @@ jobs:
   triage:
     needs: [issue, label, start_triage]
     outputs:
-      codex_artifact_id: ${{ steps.codex_stream.outputs.artifact-id }}
+      codex_artifact_id: ${{ steps.upload_codex_review.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -1052,11 +1052,11 @@ jobs:
               os.close(report_fd)
           PY
       - name: Upload Codex review
-        id: codex_stream
+        id: upload_codex_review
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codex-stream-${{ github.run_id }}
+          name: codex-review-${{ github.run_id }}
           path: ${{ runner.temp }}/codex
           if-no-files-found: ignore
           overwrite: true
@@ -1149,7 +1149,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: codex-stream-${{ github.run_id }}
+          name: codex-review-${{ github.run_id }}
           path: ${{ runner.temp }}/codex
       - name: Summarize Codex review
         run: |
