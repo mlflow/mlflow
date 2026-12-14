@@ -1004,7 +1004,8 @@ jobs:
           import stat
           from pathlib import Path
 
-          stage = Path(os.environ["RUNNER_TEMP"]) / "triage-out"
+          temp = Path(os.environ["RUNNER_TEMP"])
+          stage = temp / "triage-out"
           stage.mkdir(mode=0o700)
           flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
@@ -1018,6 +1019,11 @@ jobs:
 
           report_fd = os.open("/tmp/triage-out", flags | os.O_DIRECTORY)
           try:
+              # Preserve the review stream even if triage stopped before writing its payload.
+              try:
+                  copy_regular(report_fd, "codex-stream.jsonl", temp / "codex-stream.jsonl")
+              except FileNotFoundError:
+                  pass
               copy_regular(report_fd, "payload.json", stage / "payload.json")
               try:
                   copy_regular(report_fd, "fix.patch", stage / "fix.patch")
@@ -1041,6 +1047,15 @@ jobs:
           finally:
               os.close(report_fd)
           PY
+      - name: Upload Codex stream
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codex-stream-${{ github.run_id }}
+          path: ${{ runner.temp }}/codex-stream.jsonl
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
       - name: Upload triage report for posting
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

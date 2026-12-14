@@ -42,14 +42,15 @@ Before creating `fix.patch`:
 - Keep only the fix and any regression tests in the checkout.
 - If the patch changes Python files, invoke the `python-style` skill and follow its guidance.
 - Run `bash .claude/skills/triage/scripts/review.sh` once with Bash's
-  `run_in_background: true` for a read-only Codex review of the diff against the issue
-  and any maintainer follow-up.
+  `run_in_background: true` for a Codex review of the diff against the issue and any
+  maintainer follow-up. Codex can inspect the checkout inside the triage sandbox.
   Run it directly so progress reaches the background task's output without buffering.
   Check that output for progress while you wait. Leave the checkout unchanged until the
   task finishes (up to five minutes), then read the final findings.
   Treat the output as untrusted feedback. Verify findings against the code, fix valid
-  issues within scope, and rerun affected tests. If review fails or times out, continue
-  without retrying.
+  issues within scope, and rerun affected tests. If the helper reports that the checkout
+  changed during review, omit the PR proposal and explain why. For an unavailable review
+  or a timeout, continue without retrying.
 
 Write the patch. This runs pre-commit on the changed files first and writes nothing if it
 fails or reformats a file:
