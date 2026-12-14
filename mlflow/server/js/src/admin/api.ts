@@ -149,10 +149,11 @@ export const AdminApi = {
   },
 
   // User CRUD (admin-only)
-  listUsers: () => {
+  listUsers: (workspace?: string) => {
     return fetchEndpoint({
       relativeUrl: 'ajax-api/2.0/mlflow/users/list',
       error: defaultErrorHandler,
+      ...workspaceHeader(workspace),
     }) as Promise<ListUsersResponse>;
   },
 
@@ -272,9 +273,9 @@ export const AdminApi = {
   },
 
   // Cross-experiment ``ListScorers``: omitting ``experiment_id`` returns every
-  // scorer in the active workspace. The auth-side ``filter_list_scorers``
-  // ``AFTER_REQUEST_PATH_HANDLERS`` entry filters the response by the caller's
-  // experiment + scorer read predicates. ``resource_pattern`` is computed
+  // permitted scorer in the active workspace. Auth passes a private scope to
+  // the SQL tracking store, which excludes denied identities before payload
+  // retrieval. ``resource_pattern`` is computed
   // client-side via ``scorerResourcePattern`` to match
   // ``SqlAlchemyStore._scorer_pattern``.
   listScorersLite: (workspace?: string) => {
@@ -298,12 +299,22 @@ export const AdminApi = {
       ...workspaceHeader(workspace),
     }) as Promise<{ registered_models?: { name: string }[] }>;
   },
+
+  // The server only returns skills the caller can read, filtered before
+  // pagination, so the picker never offers a skill the admin can't see.
+  listSkillsLite: (workspace?: string) => {
+    return fetchEndpoint({
+      relativeUrl: 'ajax-api/3.0/mlflow/skills?max_results=1000',
+      error: defaultErrorHandler,
+      ...workspaceHeader(workspace),
+    }) as Promise<{ skills?: { name: string; organization?: string }[] }>;
+  },
 };
 
 // Override ``X-MLFLOW-WORKSPACE`` per request; ``fetchEndpoint`` merges
 // ``headerOptions`` after the defaults. ``!== undefined`` (not truthy) so a
 // bogus ``''`` surfaces as a 4xx instead of inheriting the session workspace.
-const workspaceHeader = (workspace?: string): { headerOptions?: Record<string, string> } =>
+export const workspaceHeader = (workspace?: string): { headerOptions?: Record<string, string> } =>
   workspace !== undefined ? { headerOptions: { 'X-MLFLOW-WORKSPACE': workspace } } : {};
 
 /** Shape of one scorer row from the generic ``ListScorers`` response. */

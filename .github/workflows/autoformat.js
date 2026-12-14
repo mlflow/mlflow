@@ -1,15 +1,13 @@
 const createCommitStatus = async (context, github, sha, state) => {
-  const { workflow, runId } = context;
   const { owner, repo } = context.repo;
-  const target_url = `https://github.com/${owner}/${repo}/actions/runs/${runId}?pr=${context.issue.number}`;
   await github.rest.repos.createCommitStatus({
     owner,
     repo,
     sha,
     state,
-    target_url,
+    target_url: `${process.env.RUN_URL}?pr=${context.issue.number}`,
     description: sha,
-    context: workflow,
+    context: context.workflow,
   });
 };
 
@@ -167,7 +165,6 @@ const validatePermissions = async (context, github) => {
 const checkMaintainerAccess = async (context, github) => {
   const { owner, repo } = context.repo;
   const pull_number = context.issue.number;
-  const { runId } = context;
   const pr = await github.rest.pulls.get({ owner, repo, pull_number });
 
   // Skip maintainer access check for copilot bot PRs
@@ -182,8 +179,6 @@ const checkMaintainerAccess = async (context, github) => {
 
   const isForkPR = pr.data.head.repo.full_name !== pr.data.base.repo.full_name;
   if (isForkPR && !pr.data.maintainer_can_modify) {
-    const workflowRunUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
-
     await github.rest.issues.createComment({
       owner,
       repo,
@@ -196,7 +191,7 @@ Please:
 
 This permission is required for the autoformat bot to push changes to your branch.
 
-**Details:** [View workflow run](${workflowRunUrl})`,
+**Details:** [View workflow run](${process.env.RUN_URL})`,
     });
 
     throw new Error(

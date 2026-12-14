@@ -26,7 +26,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracing.attachments import Attachment
 from mlflow.tracing.constant import TRACE_ID_V4_PREFIX
 from mlflow.tracing.provider import _get_tracer, trace_disabled
-from mlflow.tracing.utils import build_otel_context, encode_span_id, encode_trace_id
+from mlflow.tracing.utils import (
+    build_otel_context,
+    dump_span_attribute_value,
+    encode_span_id,
+    encode_trace_id,
+)
 from mlflow.tracing.utils.otlp import (
     _decode_otel_proto_anyvalue,
     _set_otel_proto_anyvalue,
@@ -437,6 +442,17 @@ def test_span_to_otel_proto_conversion(sample_otel_span_for_conversion):
     assert otel_proto.events[0].time_unix_nano == 1500000000
 
 
+@pytest.mark.parametrize("output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]"])
+def test_span_otel_proto_roundtrip_keeps_string_outputs_and_span_type(output):
+    with mlflow.start_span("span", span_type=SpanType.CHAIN) as span:
+        span.set_outputs(output)
+
+    restored = Span.from_otel_proto(span.to_otel_proto())
+
+    assert restored.outputs == output
+    assert restored.span_type == SpanType.CHAIN
+
+
 def test_span_from_otel_proto_conversion():
     # Create OTel proto span
     otel_proto = OTelProtoSpan()
@@ -671,6 +687,26 @@ def test_span_from_otel_proto_can_preserve_request_id_for_round_trip():
     assert mlflow_span.to_otel_proto().links[0].trace_id == link_trace_id
 
 
+def test_span_to_otel_proto_skips_links_with_oversized_ids():
+    otel_proto = OTelProtoSpan()
+    otel_proto.trace_id = bytes.fromhex("12345678901234567890123456789012")
+    otel_proto.span_id = bytes.fromhex("1234567890123456")
+    otel_proto.name = "span"
+    otel_proto.start_time_unix_nano = 1000000000
+    otel_proto.end_time_unix_nano = 2000000000
+
+    valid_link = otel_proto.links.add()
+    valid_link.trace_id = bytes.fromhex("aabbccddeeff00112233445566778899")
+    valid_link.span_id = bytes.fromhex("1122334455667788")
+    oversized_link = otel_proto.links.add()
+    oversized_link.trace_id = bytes.fromhex("ff" * 24)
+    oversized_link.span_id = bytes.fromhex("ff" * 12)
+
+    proto = Span.from_otel_proto(otel_proto).to_otel_proto()
+
+    assert [link.trace_id for link in proto.links] == [valid_link.trace_id]
+
+
 def test_otel_roundtrip_conversion(sample_otel_span_for_conversion):
     # Start with OTel span -> MLflow span
     mlflow_span = Span(sample_otel_span_for_conversion)
@@ -835,6 +871,67 @@ def test_span_from_dict_supports_both_status_code_formats():
     span_dict["status"]["code"] = "ERROR"
     recovered = Span.from_dict(span_dict)
     assert recovered.status.status_code == SpanStatusCode.ERROR
+
+
+@pytest.mark.parametrize(
+    ("proto_kind", "sdk_kind"),
+    [
+        (OTelProtoSpan.SPAN_KIND_INTERNAL, trace_api.SpanKind.INTERNAL),
+        (OTelProtoSpan.SPAN_KIND_SERVER, trace_api.SpanKind.SERVER),
+        (OTelProtoSpan.SPAN_KIND_CLIENT, trace_api.SpanKind.CLIENT),
+        (OTelProtoSpan.SPAN_KIND_PRODUCER, trace_api.SpanKind.PRODUCER),
+        (OTelProtoSpan.SPAN_KIND_CONSUMER, trace_api.SpanKind.CONSUMER),
+    ],
+)
+def test_span_kind_round_trip(proto_kind, sdk_kind):
+    otel_proto = OTelProtoSpan()
+    otel_proto.trace_id = bytes.fromhex("12345678901234567890123456789012")
+    otel_proto.span_id = bytes.fromhex("1234567890123456")
+    otel_proto.name = "span"
+    otel_proto.kind = proto_kind
+    otel_proto.start_time_unix_nano = 1000000000
+    otel_proto.end_time_unix_nano = 2000000000
+
+    span = Span.from_otel_proto(otel_proto)
+    assert span._span.kind == sdk_kind
+
+    span_dict = span.to_dict()
+    assert span_dict["kind"] == OTelProtoSpan.SpanKind.Name(proto_kind)
+
+    recovered = Span.from_dict(span_dict)
+    assert recovered._span.kind == sdk_kind
+    assert recovered.to_otel_proto().kind == proto_kind
+
+    lazy_span = LazySpan.from_stored_content(json.dumps(span_dict))
+    assert lazy_span.to_otel_proto().kind == proto_kind
+
+
+def test_span_from_otel_proto_maps_unspecified_kind_to_internal():
+    otel_proto = OTelProtoSpan()
+    otel_proto.trace_id = bytes.fromhex("12345678901234567890123456789012")
+    otel_proto.span_id = bytes.fromhex("1234567890123456")
+    otel_proto.name = "span"
+    otel_proto.kind = OTelProtoSpan.SPAN_KIND_UNSPECIFIED
+
+    span = Span.from_otel_proto(otel_proto)
+    assert span._span.kind == trace_api.SpanKind.INTERNAL
+    assert span.to_dict()["kind"] == "SPAN_KIND_INTERNAL"
+    assert span.to_otel_proto().kind == OTelProtoSpan.SPAN_KIND_INTERNAL
+
+
+def test_span_from_dict_without_kind_defaults_to_internal():
+    with mlflow.start_span("span") as span:
+        pass
+
+    span_dict = span.to_dict()
+    assert span_dict["kind"] == "SPAN_KIND_INTERNAL"
+
+    # Spans stored before the kind was serialized, and spans logged by the TypeScript SDK,
+    # have no "kind" key.
+    del span_dict["kind"]
+    recovered = Span.from_dict(span_dict)
+    assert recovered._span.kind == trace_api.SpanKind.INTERNAL
+    assert recovered.to_otel_proto().kind == OTelProtoSpan.SPAN_KIND_INTERNAL
 
 
 def test_load_from_old_span_dict():
@@ -1178,6 +1275,55 @@ def test_span_links_otel_proto_roundtrip():
     rt = mlflow_span.to_otel_proto()
     assert rt.links[0].trace_id == link_trace_bytes
     assert rt.links[0].span_id == link_span_bytes
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # Strings holding a JSON str/dict/list are kept verbatim
+        ('"quoted"', '"quoted"'),
+        ('{"a": 1}', '{"a": 1}'),
+        ("[1, 2]", "[1, 2]"),
+        ('[{"role": "user", "content": "hi"}]', '[{"role": "user", "content": "hi"}]'),
+        (json.dumps(json.dumps({"a": 1})), json.dumps(json.dumps({"a": 1}))),
+        # Any other string is encoded, including one holding a JSON primitive
+        ("hello", '"hello"'),
+        ("", '""'),
+        ("1", '"1"'),
+        ("true", '"true"'),
+        ("null", '"null"'),
+        ("NaN", '"NaN"'),
+        ("{not json", '"{not json"'),
+        ("héllo", '"héllo"'),
+        # Non-string values are encoded
+        (1, "1"),
+        (1.5, "1.5"),
+        (True, "true"),
+        (b"bytes", json.dumps("b'bytes'")),
+        ([1, "a"], '[1, "a"]'),
+        ({"k": "v"}, '{"k": "v"}'),
+    ],
+)
+def test_from_otel_proto_keep_json_string_attributes(value, expected):
+    otel_proto = OTelProtoSpan()
+    otel_proto.trace_id = bytes.fromhex("0af7651916cd43dd8448eb211c80319c")
+    otel_proto.span_id = bytes.fromhex("b7ad6b7169203331")
+    otel_proto.name = "span"
+    attr = otel_proto.attributes.add()
+    attr.key = "attr"
+    _set_otel_proto_anyvalue(attr.value, value)
+
+    with mock.patch(
+        "mlflow.entities.span.dump_span_attribute_value", wraps=dump_span_attribute_value
+    ) as dump:
+        span = Span.from_otel_proto(otel_proto, keep_json_string_attributes=True)
+
+    assert dict(span._span.attributes) == {
+        "attr": expected,
+        "mlflow.traceRequestId": json.dumps("tr-0af7651916cd43dd8448eb211c80319c"),
+    }
+    # A value stored verbatim must not have been encoded on the way in
+    assert (mock.call(value) in dump.call_args_list) == (expected != value)
 
 
 def test_span_preserves_links_for_v4_traces():
