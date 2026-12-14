@@ -177,8 +177,11 @@ class DatabricksProvider(OpenAICompatibleProvider):
             root = self._api_base
             path = path.lstrip("/").removeprefix("serving-endpoints/")
         # Dot segments are resolved when the URL is built, so they could climb out of the
-        # root. Decode the path first so that percent-encoded dots and slashes are caught too.
-        segments = re.split(r"[/\\]", unquote(path.split("?", 1)[0]))
+        # root. Decode the path first so that percent-encoded dots and slashes are caught too,
+        # and drop the query, the fragment, and the tab and newline characters that URL
+        # parsing removes, as they could otherwise hide a dot segment (e.g. ".\t." or "..#x").
+        decoded_path = unquote(re.split(r"[?#]", path, maxsplit=1)[0])
+        segments = re.split(r"[/\\]", re.sub(r"[\t\r\n]", "", decoded_path))
         if any(segment in (".", "..") for segment in segments):
             raise AIGatewayException(
                 status_code=400,
