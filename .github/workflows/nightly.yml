@@ -356,5 +356,5 @@ jobs:
             gh label create nightly --repo mlflow/mlflow --color 5319e7 \
               --description 'Failures detected by scheduled CI jobs.' --force
           fi
-          python .claude/skills/nightly/scripts/publish.py \
+          python .claude/skills/nightly/scripts/cli.py publish \
             /tmp/nightly-analysis/analysis.json --run-url "$RUN_URL" "${args[@]}"
