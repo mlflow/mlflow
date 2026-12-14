@@ -7,6 +7,9 @@ We welcome community contributions to MLflow. This page provides useful informat
 - [Governance](#governance)
 - [Core Members](#core-members)
 - [Contribution process](#contribution-process)
+  - [Why community pull requests focus on features](#why-community-pull-requests-focus-on-features)
+  - [Bug reports](#bug-reports)
+  - [Feature requests](#feature-requests)
 - [Contribution guidelines](#contribution-guidelines)
   - [Write designs for significant changes](#write-designs-for-significant-changes)
   - [Make changes backwards compatible](#make-changes-backwards-compatible)
@@ -69,28 +72,54 @@ MLflow is currently maintained by the following core members with significant co
 
 ## Contribution process
 
-The MLflow contribution process starts with filing a GitHub issue.
-MLflow defines four categories of issues: feature requests, bug reports,
-documentation fixes, and installation issues. Details about each issue
-type and the issue lifecycle are discussed in the [MLflow Issue
+We welcome community contributions through GitHub issues. Bug reports,
+root-cause analyses, feature requests, and design discussions shape what we
+build and fix. Details about each issue type and the issue lifecycle are in
+the [MLflow Issue
 Policy](https://github.com/mlflow/mlflow/blob/master/ISSUE_POLICY.md).
 
-MLflow committers actively [triage](ISSUE_TRIAGE.rst) and respond to
-GitHub issues. In general, we recommend waiting for feedback from an
-MLflow committer or community member before proceeding to implement a
-feature or patch. This is particularly important for [significant
-changes](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#write-designs-for-significant-changes),
-and will typically be labeled during triage with `needs design`.
+Community contributors can open a pull request from their fork for a feature
+request assigned to them.
 
-After you have agreed upon an implementation strategy for your feature
-or patch with an MLflow committer, the next step is to introduce your
-changes (see [developing
-changes](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#developing-and-testing-mlflow))
-as a pull request against the MLflow Repository (we recommend pull
-requests be filed from a non-master branch on a repository fork) or as a
-standalone MLflow Plugin. MLflow committers actively review pull
-requests and are also happy to provide implementation guidance for
-Plugins.
+|                 | Who can file an issue | Who implements the change           |
+| --------------- | --------------------- | ----------------------------------- |
+| Bug report      | Anyone                | MLflow team                         |
+| Feature request | Anyone                | Assigned contributor or MLflow team |
+
+### Why community pull requests focus on features
+
+With coding agents, implementing a fix is quick. Understanding the problem,
+reproducing it, and choosing the right solution are the hard parts, and
+reviewing an external pull request often takes longer than making the change
+directly.
+
+Feature work benefits from the people who need it, so we
+welcome pull requests for feature requests that have been triaged and
+assigned.
+
+### Bug reports
+
+1. File a bug report with steps to reproduce.
+2. An automated triage agent responds with its findings. For simple,
+   reproducible bugs, it also files a pull request with the fix.
+3. Other bugs are investigated by a maintainer, who may ask for more details.
+4. A maintainer reviews and merges the fix, which closes the issue.
+
+### Feature requests
+
+1. File a feature request.
+2. An automated triage agent responds with an initial assessment.
+3. A maintainer labels the request `ready` if it is reasonable. [Significant
+   changes](#write-designs-for-significant-changes) are labeled
+   `needs design` first. For small features, the maintainer may have the
+   agent implement it.
+4. Comment on the issue to request assignment. Unclaimed issues are
+   labeled `help wanted`.
+5. Once the open issue in `mlflow/mlflow` has both the `ready` and
+   `enhancement` labels and is assigned to you, open a pull request from your
+   fork. Mention the issue in the PR description. Use `Closes #123` if merging
+   the PR should close the issue, or `Relates to #123` to reference it.
+   See [Developing and testing MLflow](#developing-and-testing-mlflow).
 
 Once your pull request against the MLflow Repository has been merged,
 your corresponding changes will be automatically included in the next
@@ -349,7 +378,7 @@ recommend installing MLflow in its own conda environment by running the
 following from your checkout of MLflow:
 
 ```bash
-conda create --name mlflow-dev-env python=3.10
+conda create --name mlflow-dev-env python=3.11
 conda activate mlflow-dev-env
 pip install -e '.[extras]' # installs mlflow from current checkout with some useful extra utilities
 ```

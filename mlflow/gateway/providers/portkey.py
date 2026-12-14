@@ -1,6 +1,18 @@
 from mlflow.gateway.config import PortkeyConfig
 from mlflow.gateway.providers.openai_compatible import OpenAICompatibleProvider
 
+# Portkey reads `x-portkey-*` request headers as routing and credential controls (e.g.
+# `x-portkey-custom-host`, `x-portkey-config`, `x-portkey-virtual-key`), so only the endpoint
+# configuration may set them, not the caller. Tracing headers only label the request in
+# Portkey's logs, so callers may still send those.
+_PORTKEY_HEADER_PREFIX = "x-portkey-"
+_PORTKEY_CLIENT_HEADERS = frozenset({
+    "x-portkey-trace-id",
+    "x-portkey-span-id",
+    "x-portkey-parent-span-id",
+    "x-portkey-span-name",
+})
+
 
 class PortkeyProvider(OpenAICompatibleProvider):
     DISPLAY_NAME = "Portkey"
@@ -26,6 +38,13 @@ class PortkeyProvider(OpenAICompatibleProvider):
         self,
         headers: dict[str, str] | None = None,
     ) -> dict[str, str]:
+        if headers:
+            headers = {
+                k: v
+                for k, v in headers.items()
+                if not k.lower().startswith(_PORTKEY_HEADER_PREFIX)
+                or k.lower() in _PORTKEY_CLIENT_HEADERS
+            }
         result = super()._get_headers(headers)
         # On the passthrough routes, the base class lets a subscription tool's
         # own Authorization header (Claude Code, Codex, Gemini CLI) pass through

@@ -2,20 +2,94 @@ import json
 import logging
 import math
 import os
+import urllib.parse
 from dataclasses import dataclass
 from types import FunctionType
 from typing import Any, Callable, ParamSpec, TypeVar
 
 from mlflow.entities._job import Job as JobEntity
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_GATEWAY_URI
 from mlflow.exceptions import MlflowException
-from mlflow.server.handlers import _get_job_store
+from mlflow.genai.discovery.constants import (
+    INVOKE_ISSUE_DETECTION_JOB_NAME,
+    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
+)
+from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
+from mlflow.server.handlers import (
+    _get_job_store,
+    _get_servable_proxied_artifact_repo,
+    _is_servable_proxied_run_artifact_root,
+)
+from mlflow.store.artifact.artifact_repository_registry import _artifact_repository_registry
+from mlflow.store.artifact.mlflow_artifacts_repo import MlflowArtifactsRepository
+from mlflow.telemetry.issue_detection import record_issue_detection_cancellation
+from mlflow.tracking._tracking_service.utils import get_tracking_uri, set_tracking_uri
 from mlflow.utils.environment import _PythonEnv
 
 _logger = logging.getLogger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+# The server's HTTP URI, kept when tracking is redirected to the store: a proxied artifact
+# location this server does not serve is still fetched over HTTP.
+_http_tracking_uri: str | None = None
+
+
+def _is_http_uri(uri: str | None) -> bool:
+    return bool(uri) and urllib.parse.urlparse(uri).scheme in ("http", "https")
+
+
+def _http_uri_for_artifacts(tracking_uri: str | None) -> str | None:
+    # A client built after the redirect passes the store URI, which cannot serve here.
+    if _is_http_uri(tracking_uri):
+        return tracking_uri
+    return _http_tracking_uri or tracking_uri or get_tracking_uri()
+
+
+def _proxied_artifact_repository(artifact_uri, tracking_uri=None, registry_uri=None):
+    """Resolve an ``mlflow-artifacts:/`` URI the way the server's own artifact routes do.
+
+    A location this server serves is read from ``--artifacts-destination`` directly; any other
+    stays on HTTP, where an auth-enabled server still rejects the job's request.
+    """
+    if _is_servable_proxied_run_artifact_root(artifact_uri):
+        return _get_servable_proxied_artifact_repo(artifact_uri)
+    return MlflowArtifactsRepository(
+        artifact_uri,
+        tracking_uri=_http_uri_for_artifacts(tracking_uri),
+        registry_uri=registry_uri,
+    )
+
+
+def use_backend_store_for_tracking() -> None:
+    """Point this process's tracking APIs at the backend store instead of the server's HTTP API.
+
+    A job cannot authenticate to the server (its only credential is gateway-only), so the job
+    subprocess entry calls this before running any job function. Proxied artifact locations are
+    redirected with it, since their default handler needs the HTTP tracking URI this gives up.
+    """
+    global _http_tracking_uri
+
+    store_uri = os.environ.get(BACKEND_STORE_URI_ENV_VAR)
+    if not store_uri:
+        raise MlflowException(
+            "Cannot point tracking at the backend store: "
+            f"{BACKEND_STORE_URI_ENV_VAR} is unset in this job's environment."
+        )
+
+    # Under the executor engine tracking is already the store URI; the gateway URI is the
+    # server's HTTP URI there.
+    if _http_tracking_uri is None:
+        _http_tracking_uri = next(
+            (uri for uri in (get_tracking_uri(), MLFLOW_GATEWAY_URI.get()) if _is_http_uri(uri)),
+            None,
+        )
+
+    # Not left to `_get_tracking_store()`, whose redirect runs only on the first resolution.
+    set_tracking_uri(store_uri)
+    _artifact_repository_registry.register("mlflow-artifacts", _proxied_artifact_repository)
 
 
 _SUPPORTED_JOB_FUNCTION_LIST = [
@@ -25,6 +99,7 @@ _SUPPORTED_JOB_FUNCTION_LIST = [
     "mlflow.genai.scorers.job.run_online_session_scorer_job",
     "mlflow.genai.optimize.job.optimize_prompts_job",
     "mlflow.genai.discovery.job.invoke_issue_detection_job",
+    "mlflow.genai.discovery.job.run_scheduled_issue_detection_job",
     "mlflow.genai.evaluation.job.invoke_genai_evaluate_job",
 ]
 
@@ -38,7 +113,8 @@ _ALLOWED_JOB_NAME_LIST = [
     "run_online_trace_scorer",
     "run_online_session_scorer",
     "optimize_prompts",
-    "invoke_issue_detection",
+    INVOKE_ISSUE_DETECTION_JOB_NAME,
+    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
     "invoke_genai_evaluate",
 ]
 
@@ -182,11 +258,31 @@ def _resolve_exclusive_job_timeout(timeout: float | None) -> float:
     return default_timeout
 
 
+def _check_custom_scorers_allowed(job_name: str, params: dict[str, Any]) -> bool:
+    """Reject custom scorer jobs unless the operator opted in; return whether the job has one.
+
+    Custom (@scorer decorator) scorers carry inline code that is executed on the server when
+    the scorer runs. Gate them behind an explicit operator opt-in regardless of engine, since
+    the code executes on both. This is a security control, so it is enforced at submission.
+    """
+    from mlflow.environment_variables import MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS
+    from mlflow.genai.scorers.scorer_utils import params_contain_custom_scorer_code
+
+    is_custom_scorer = params_contain_custom_scorer_code(job_name, params)
+    if is_custom_scorer and not MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS.get():
+        raise MlflowException.invalid_parameter_value(
+            "Custom scorers defined with the @scorer decorator are disabled on this server "
+            "because they execute arbitrary code. To run them, an operator must set the "
+            "environment variable 'MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS' to 'true'."
+        )
+    return is_custom_scorer
+
+
 def submit_job(
     function: Callable[..., Any],
     params: dict[str, Any],
     timeout: float | None = None,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
     creator: str | None = None,
 ) -> JobEntity:
     """
@@ -213,6 +309,7 @@ def submit_job(
         params: The params to be passed to the job function.
         timeout: (optional) The job execution timeout, default None (no timeout)
         extra_envs: (optional) Additional environment variables to set in the job subprocess.
+            A ``None`` value removes the variable from the subprocess's environment instead.
         creator: (optional) Username to record as the job creator. When omitted, falls back to
             the authenticated user stamped on ``flask.g`` by the basic-auth plugin.
 
@@ -220,15 +317,8 @@ def submit_job(
         The job entity. You can call `get_job` API by the job id to get
         the updated job entity.
     """
-    from mlflow.environment_variables import (
-        MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND,
-        MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS,
-        MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
-    )
-    from mlflow.genai.scorers.scorer_utils import (
-        params_contain_custom_scorer_code,
-        scorer_params_use_direct_provider_model,
-    )
+    from mlflow.environment_variables import MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+    from mlflow.genai.scorers.scorer_utils import scorer_params_use_direct_provider_model
     from mlflow.server.jobs.executor_registry import get_executor_registry
     from mlflow.server.jobs.router import select_executor_backend
     from mlflow.server.jobs.utils import (
@@ -292,44 +382,25 @@ def submit_job(
             "use the huey engine (unset MLFLOW_SERVER_JOB_EXECUTION_ENGINE) instead."
         )
 
-    # Custom (@scorer decorator) scorers carry inline code that is executed on the server when
-    # the scorer runs. Gate them behind an explicit operator opt-in regardless of engine, since
-    # the code executes on both. This is a security control, so it is enforced at submission.
-    is_custom_scorer = params_contain_custom_scorer_code(fn_meta.name, params)
-    if is_custom_scorer and not MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS.get():
-        raise MlflowException.invalid_parameter_value(
-            "Custom scorers defined with the @scorer decorator are disabled on this server "
-            "because they execute arbitrary code. To run them, an operator must set the "
-            "environment variable 'MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS' to 'true'."
-        )
+    is_custom_scorer = _check_custom_scorers_allowed(fn_meta.name, params)
 
     # Select the executor backend for this job so the executor engine (and crash recovery) can
     # route it to the right backend. Only relevant to the executor engine; the default (Huey)
     # engine does not use a backend, so it is left unset there.
     executor_backend = None
     if engine == "executor":
-        executor_backend = select_executor_backend(is_custom_scorer=is_custom_scorer)
-        runner_backend = MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND.get()
-        if executor_backend != runner_backend:
-            # The runner does not dispatch per job yet: it runs every job on
-            # MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND and ignores the persisted per-job backend.
-            # Routing custom scorers to a different backend would therefore persist a backend that
-            # is silently never used, so reject the differing config until per-job dispatch lands.
-            raise MlflowException.invalid_parameter_value(
-                f"Routing custom scorers to a separate executor backend is not supported yet: "
-                f"MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND ({executor_backend!r}) must match "
-                f"MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND ({runner_backend!r}) until the runner "
-                f"dispatches per job."
-            )
+        # The runner runs each job on the backend recorded here, so custom scorer jobs can be
+        # routed to a separate backend (MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND).
+        executor_backend = select_executor_backend(
+            is_custom_scorer=is_custom_scorer, job_name=fn_meta.name, params=params
+        )
         # Remote executor backends are refused at startup today (see
         # JobExecutorRegistry.validate_backends), so this check does not fire yet. It is kept as
         # the model-resolution policy that becomes live once remote execution is supported: a
         # remote executor gets only a Gateway-scoped token and no provider API keys, so it cannot
         # resolve a direct-provider model URI unless it opts in via supports_direct_provider_models
         # (e.g. it provisions provider creds another way). Reject such a scorer before it is
-        # persisted. Resolve the backend the job will actually run on (executor_backend); it
-        # equals runner_backend today because a differing backend is rejected above, but this
-        # stays correct once per-job dispatch honors a separate custom-scorer backend.
+        # persisted, checking the backend the job will actually run on.
         executor = get_executor_registry().get(executor_backend)
         if (
             executor.remote_execution
@@ -419,4 +490,6 @@ def cancel_job(job_id: str) -> JobEntity:
         MlflowException: If job with the given ID is not found
     """
     job_store = _get_job_store()
-    return job_store.cancel_job(job_id)
+    job = job_store.cancel_job(job_id)
+    record_issue_detection_cancellation(job)
+    return job

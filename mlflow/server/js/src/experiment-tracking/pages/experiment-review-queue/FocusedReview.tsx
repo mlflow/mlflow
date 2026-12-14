@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import React, { lazy, useMemo, useState } from 'react';
 
 import {
   Alert,
@@ -20,6 +20,7 @@ import {
   ModelTraceExplorer,
   ModelTraceExplorerPreferencesProvider,
   useGetTracesById,
+  type ModelTraceExplorerDisplayMode,
 } from '@databricks/web-shared/model-trace-explorer';
 import { GenAIMarkdownRenderer } from '../../../shared/web-shared/genai-markdown-renderer';
 import { FormattedMessage, useIntl } from 'react-intl';
@@ -37,6 +38,14 @@ import type { ReviewQueueItem, ReviewStatus } from './types';
 import { MARKDOWN_RENDER_SIZE_LIMIT } from '../../../shared/web-shared/model-trace-explorer/constants';
 
 const CID = 'mlflow.experiment-review-queue.focused-review';
+
+// Custom views pull in @a2ui (ESM-only); keep them off the review page's static module graph.
+const LazyReviewQueueCustomViewSelector = lazy(() =>
+  import('./ReviewQueueCustomViewContent').then((module) => ({ default: module.ReviewQueueCustomViewSelector })),
+);
+const LazyReviewQueueCustomViewRenderer = lazy(() =>
+  import('./ReviewQueueCustomViewContent').then((module) => ({ default: module.ReviewQueueCustomViewRenderer })),
+);
 
 /** Try to parse `raw` as JSON; returns the pretty-printed string + a flag. */
 const tryParseJson = (raw: string): { text: string; isJson: boolean } => {
@@ -61,21 +70,21 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
   const wrapperCss = isInput
     ? {
         maxWidth: '50%',
-        padding: theme.spacing.sm,
+        padding: 'var(--db-space-2)',
         backgroundColor: theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue200,
-        borderRadius: theme.borders.borderRadiusMd,
-        fontSize: theme.typography.fontSizeSm,
+        borderRadius: 'var(--db-shape-container-small)',
+        fontSize: 'var(--db-font-size-sm)',
         wordBreak: 'break-word' as const,
-        '& pre[class*="prism"]': { padding: `${theme.spacing.sm}px ${theme.spacing.md}px` },
+        '& pre[class*="prism"]': { padding: 'var(--db-space-2) var(--db-space-4)' },
       }
     : {
-        padding: theme.spacing.md,
+        padding: 'var(--db-space-4)',
         backgroundColor: theme.isDarkMode ? theme.colors.backgroundSecondary : theme.colors.white,
-        borderRadius: theme.borders.borderRadiusMd,
-        fontSize: theme.typography.fontSizeSm,
+        borderRadius: 'var(--db-shape-container-small)',
+        fontSize: 'var(--db-font-size-sm)',
         lineHeight: 1.6,
         wordBreak: 'break-word' as const,
-        '& pre[class*="prism"]': { padding: `${theme.spacing.sm}px ${theme.spacing.md}px` },
+        '& pre[class*="prism"]': { padding: 'var(--db-space-2) var(--db-space-4)' },
       };
 
   const body = (() => {
@@ -88,7 +97,7 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
             wordBreak: 'break-all',
             maxHeight: 400,
             overflow: 'auto',
-            fontSize: theme.typography.fontSizeSm,
+            fontSize: 'var(--db-font-size-sm)',
           }}
         >
           {text.slice(0, 10_000)}
@@ -102,7 +111,7 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
             margin: 0,
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            fontSize: theme.typography.fontSizeSm,
+            fontSize: 'var(--db-font-size-sm)',
             fontFamily: 'monospace',
           }}
         >
@@ -142,6 +151,9 @@ export const FocusedReview = ({
   completedBy,
   isSettingStatus,
   canReview,
+  traceViewDisplayMode = 'default',
+  onTraceViewDisplayModeChange,
+  onCreateCustomView,
   onAssignSelf,
   isAssigningSelf,
   onBack,
@@ -157,6 +169,12 @@ export const FocusedReview = ({
   isSettingStatus: boolean;
   /** Whether the reviewer may submit reviews; when false the inputs/actions are view-only. */
   canReview: boolean;
+  /** Selected trace-content view, owned by the host so it survives item navigation. */
+  traceViewDisplayMode?: ModelTraceExplorerDisplayMode;
+  /** Enables the saved custom-view picker when set. */
+  onTraceViewDisplayModeChange?: (mode: ModelTraceExplorerDisplayMode) => void;
+  /** Opens custom-view authoring for this trace; omitted when the user can't create views. */
+  onCreateCustomView?: () => void;
   /** Self-assign action; shown to a manager viewing a queue they aren't in. */
   onAssignSelf?: () => void;
   isAssigningSelf?: boolean;
@@ -185,6 +203,9 @@ export const FocusedReview = ({
   const requestPreview = trace?.info?.request_preview;
   const responsePreview = trace?.info?.response_preview;
   const hasIO = Boolean(requestPreview || responsePreview);
+  const showCustomView = Boolean(onTraceViewDisplayModeChange) && traceViewDisplayMode === 'custom';
+  // A rendered custom view pads and scrolls its own content; a second scroller around it would clip it.
+  const isCustomViewRendered = showCustomView && !traceLoading && Boolean(trace);
 
   // Prefill the widgets from the trace's existing assessments; edits overlay
   // the prefill so the query result never clobbers what the reviewer typed.
@@ -388,8 +409,8 @@ export const FocusedReview = ({
   };
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, height: '100%' }}>
-      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)', height: '100%' }}>
+      <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
         <Button componentId={`${CID}.back`} type="tertiary" icon={<CloseSmallIcon />} onClick={onBack}>
           <FormattedMessage defaultMessage="Exit review" description="Review focused view: exit review button" />
         </Button>
@@ -443,37 +464,79 @@ export const FocusedReview = ({
           css={{
             flex: 1,
             minWidth: 0,
-            backgroundColor: theme.colors.backgroundSecondary,
-            borderRadius: theme.borders.borderRadiusMd,
+            backgroundColor: 'var(--db-surface-subtle)',
+            borderRadius: 'var(--db-shape-container-small)',
             overflow: 'hidden',
             display: 'flex',
             flexDirection: 'column',
           }}
         >
-          <div css={{ padding: `${theme.spacing.sm}px ${theme.spacing.md}px 0 0`, flexShrink: 0, textAlign: 'right' }}>
-            <Typography.Link
-              componentId={`${CID}.view-full-trace`}
-              disabled={!trace}
-              onClick={() => setShowFullTrace(true)}
-            >
-              <FormattedMessage
-                defaultMessage="View full trace"
-                description="Review focused view: open the full trace explorer"
-              />
-            </Typography.Link>
+          <div
+            css={{
+              padding: 'var(--db-space-2) var(--db-space-4) 0',
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--db-space-2)',
+            }}
+          >
+            {onTraceViewDisplayModeChange && (
+              <React.Suspense fallback={null}>
+                <LazyReviewQueueCustomViewSelector
+                  value={traceViewDisplayMode}
+                  onValueChange={onTraceViewDisplayModeChange}
+                  isCustomViewEnabled
+                  // The authoring deep link targets THIS trace, so only offer it once the trace loaded.
+                  onCreateCustomView={trace ? onCreateCustomView : undefined}
+                />
+              </React.Suspense>
+            )}
+            <div css={{ marginLeft: 'auto' }}>
+              <Typography.Link
+                componentId={`${CID}.view-full-trace`}
+                disabled={!trace}
+                onClick={() => setShowFullTrace(true)}
+              >
+                <FormattedMessage
+                  defaultMessage="View full trace"
+                  description="Review focused view: open the full trace explorer"
+                />
+              </Typography.Link>
+            </div>
           </div>
           <div
             css={{
               flex: 1,
-              overflow: 'auto',
-              padding: theme.spacing.md,
+              minHeight: 0,
+              overflow: isCustomViewRendered ? 'hidden' : 'auto',
+              padding: isCustomViewRendered ? 0 : 'var(--db-space-4)',
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.md,
+              gap: 'var(--db-space-4)',
             }}
           >
             {traceLoading ? (
               <TableSkeleton lines={8} />
+            ) : showCustomView ? (
+              trace ? (
+                <React.Suspense fallback={<TableSkeleton lines={8} />}>
+                  {/* Credited like the queue answers, and held while the reviewer identity resolves (isSettingStatus). */}
+                  <LazyReviewQueueCustomViewRenderer
+                    modelTrace={trace}
+                    enableFeedback={canReview && !isSettingStatus}
+                    feedbackSourceId={completedBy}
+                  />
+                </React.Suspense>
+              ) : (
+                <Empty
+                  description={
+                    <FormattedMessage
+                      defaultMessage="The full trace could not be loaded for this custom view."
+                      description="Review focused view: custom view unavailable because the trace failed to load"
+                    />
+                  }
+                />
+              )
             ) : !hasIO ? (
               <Empty
                 description={
@@ -501,10 +564,10 @@ export const FocusedReview = ({
             maxHeight: '100%',
             display: 'flex',
             flexDirection: 'column',
-            padding: theme.spacing.lg,
-            backgroundColor: theme.colors.backgroundPrimary,
-            border: `1px solid ${theme.colors.border}`,
-            borderRadius: theme.borders.borderRadiusMd,
+            padding: 'var(--db-space-6)',
+            backgroundColor: 'var(--db-surface-base)',
+            border: '1px solid var(--db-border-base)',
+            borderRadius: 'var(--db-shape-container-small)',
             boxShadow: theme.shadows.lg,
             overflow: 'hidden',
           }}
@@ -520,7 +583,7 @@ export const FocusedReview = ({
               overflowY: 'auto',
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.lg,
+              gap: 'var(--db-space-6)',
             }}
           >
             {schemas.length === 0 ? (
@@ -535,7 +598,7 @@ export const FocusedReview = ({
                 const v = valueFor(schema.name);
                 const answered = v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0);
                 return (
-                  <div key={schema.schema_id} css={{ display: 'flex', gap: theme.spacing.sm }}>
+                  <div key={schema.schema_id} css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
                     <span
                       css={{
                         display: 'inline-block',
@@ -548,11 +611,13 @@ export const FocusedReview = ({
                       }}
                     />
                     <div
-                      css={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}
+                      css={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}
                     >
                       <Typography.Text bold>{schema.name}</Typography.Text>
                       {schema.instruction && !schema.input.text && (
-                        <Typography.Hint css={{ marginBottom: theme.spacing.xs }}>{schema.instruction}</Typography.Hint>
+                        <Typography.Hint css={{ marginBottom: 'var(--db-space-1)' }}>
+                          {schema.instruction}
+                        </Typography.Hint>
                       )}
                       <LabelSchemaInputRenderer
                         input={schema.input}
@@ -601,14 +666,14 @@ export const FocusedReview = ({
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.sm,
-              marginTop: theme.spacing.lg,
-              paddingTop: theme.spacing.md,
-              borderTop: `1px solid ${theme.colors.border}`,
+              gap: 'var(--db-space-2)',
+              marginTop: 'var(--db-space-6)',
+              paddingTop: 'var(--db-space-4)',
+              borderTop: '1px solid var(--db-border-base)',
             }}
           >
             {!canReview && (
-              <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+              <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
                 <Alert
                   componentId={`${CID}.not-assigned`}
                   type="info"
@@ -635,7 +700,7 @@ export const FocusedReview = ({
             )}
             {hasClearedPriorAnswer && !isDeclined && canReview && (
               <Typography.Hint
-                css={{ textAlign: 'right', color: theme.colors.textValidationDanger }}
+                css={{ textAlign: 'right', color: 'var(--db-negative-text)' }}
                 data-testid={`${CID}.cleared-answer-hint`}
               >
                 <FormattedMessage
@@ -644,7 +709,7 @@ export const FocusedReview = ({
                 />
               </Typography.Hint>
             )}
-            <div css={{ display: 'flex', gap: theme.spacing.sm, justifyContent: 'flex-end' }}>
+            <div css={{ display: 'flex', gap: 'var(--db-space-2)', justifyContent: 'flex-end' }}>
               {/* A terminal trace can be sent back to the to-do list. Declining is
                   no longer offered in the UI (the API still supports it); a pending
                   trace's only action is Submit. */}

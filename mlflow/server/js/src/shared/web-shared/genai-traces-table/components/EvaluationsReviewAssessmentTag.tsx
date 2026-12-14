@@ -238,6 +238,7 @@ export const EvaluationsReviewAssessmentTag = ({
   assessmentInfo,
   type,
   count,
+  errorMessages,
 }: {
   assessment?: RunEvaluationResultAssessment;
   onEdit?: () => void;
@@ -252,6 +253,7 @@ export const EvaluationsReviewAssessmentTag = ({
   assessmentInfo: AssessmentInfo;
   type: 'value' | 'assessment-value';
   count?: number;
+  errorMessages?: string[];
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -271,6 +273,8 @@ export const EvaluationsReviewAssessmentTag = ({
       assessment.errorMessage ||
       intl.formatMessage(KnownEvaluationResultAssessmentValueMissingTooltip[assessment.name]);
   }
+
+  const displayedErrorMessages = errorMessages?.length ? errorMessages : errorMessage ? [errorMessage] : [];
 
   const knownValueLabel = assessment ? KnownEvaluationResultAssessmentValueLabel[assessment.name] : undefined;
   const assessmentTitle = useMemo(
@@ -348,6 +352,8 @@ export const EvaluationsReviewAssessmentTag = ({
             <div
               css={{
                 maxWidth: '25rem',
+                maxHeight: '50vh',
+                overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 overflowWrap: 'break-word',
@@ -444,7 +450,7 @@ export const EvaluationsReviewAssessmentTag = ({
                   </>
                 </div>
               )}
-              {errorMessage && (
+              {displayedErrorMessages.length > 0 && (
                 <div
                   css={{
                     display: 'flex',
@@ -452,14 +458,17 @@ export const EvaluationsReviewAssessmentTag = ({
                     gap: theme.spacing.xs,
                   }}
                 >
-                  <span
-                    css={{
-                      color: theme.colors.textValidationWarning,
-                      fontStyle: 'italic',
-                    }}
-                  >
-                    {errorMessage}
-                  </span>
+                  {displayedErrorMessages.map((message) => (
+                    <span
+                      key={message}
+                      css={{
+                        color: theme.colors.textValidationWarning,
+                        fontStyle: 'italic',
+                      }}
+                    >
+                      {message}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>

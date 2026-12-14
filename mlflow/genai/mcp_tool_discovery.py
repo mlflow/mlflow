@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from typing import Any, Mapping
+from collections.abc import Callable
+from typing import Any, Mapping, Sequence
 
+from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPTool
 from mlflow.environment_variables import MLFLOW_ENABLE_MCP_TOOL_DISCOVERY
 from mlflow.exceptions import MlflowException
@@ -82,12 +84,14 @@ def _build_transport(
     headers: Mapping[str, str] | None,
     StreamableHttpTransport,
     SSETransport,
+    httpx_client_factory=None,
 ):
     header_dict = dict(headers) if headers else None
+    options = {"httpx_client_factory": httpx_client_factory} if httpx_client_factory else {}
     if transport_type == MCPRemoteTransportType.STREAMABLE_HTTP:
-        return StreamableHttpTransport(url=url, headers=header_dict)
+        return StreamableHttpTransport(url=url, headers=header_dict, **options)
     if transport_type == MCPRemoteTransportType.SSE:
-        return SSETransport(url=url, headers=header_dict)
+        return SSETransport(url=url, headers=header_dict, **options)
     raise MlflowException.invalid_parameter_value(
         f"Unsupported MCP transport for tool discovery: {transport_type!r}"
     )
@@ -98,10 +102,11 @@ async def _alist_tools(
     transport_type: MCPRemoteTransportType,
     headers: Mapping[str, str] | None,
     timeout_seconds: float,
+    httpx_client_factory=None,
 ) -> list[MCPTool]:
     Client, StreamableHttpTransport, SSETransport = _require_fastmcp()
     transport = _build_transport(
-        url, transport_type, headers, StreamableHttpTransport, SSETransport
+        url, transport_type, headers, StreamableHttpTransport, SSETransport, httpx_client_factory
     )
     # wait_for owns the advertised deadline; client budget is slightly larger
     # so a hung remote surfaces as "Timed out discovering" rather than a raw
@@ -132,13 +137,14 @@ def discover_mcp_tools(
     transport_type: MCPRemoteTransportType = MCPRemoteTransportType.STREAMABLE_HTTP,
     headers: Mapping[str, str] | None = None,
     timeout: float = DEFAULT_MCP_TOOL_DISCOVER_TIMEOUT_SECONDS,
+    httpx_client_factory: Callable | None = None,
 ) -> list[MCPTool]:
     """List tools from a deployed MCP server endpoint."""
     if timeout <= 0:
         raise MlflowException.invalid_parameter_value(f"timeout must be positive, got {timeout!r}")
     try:
         return _run_coro_sync(
-            _alist_tools(url, transport_type, headers, timeout),
+            _alist_tools(url, transport_type, headers, timeout, httpx_client_factory),
             timeout=timeout + _CLIENT_TIMEOUT_SLACK_SECONDS,
         )
     except MlflowException:
@@ -207,6 +213,80 @@ def discover_tools_for_server_json(
         headers=headers,
         timeout=timeout,
     )
+
+
+def _select_access_endpoints(
+    access_endpoints: Sequence[MCPAccessEndpoint], version: str
+) -> list[MCPAccessEndpoint]:
+    """Order matching access endpoints for tool discovery for ``version``."""
+    matching = [
+        endpoint
+        for endpoint in access_endpoints
+        if endpoint.resolved_version is not None and endpoint.resolved_version.version == version
+    ]
+    # Lowest creation_timestamp comes first; endpoints with no timestamp sort last.
+    # ID is a stable tiebreaker (not creation-order) when timestamps are equal or absent.
+    return sorted(
+        matching,
+        key=lambda endpoint: (
+            endpoint.creation_timestamp
+            if endpoint.creation_timestamp is not None
+            else float("inf"),
+            endpoint.id,
+        ),
+    )
+
+
+def discover_tools_for_version(
+    server_json: dict[str, Any],
+    version: str,
+    access_endpoints: Sequence[MCPAccessEndpoint] | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = DEFAULT_MCP_TOOL_DISCOVER_TIMEOUT_SECONDS,
+) -> list[MCPTool]:
+    """Discover tools for a version, preferring matching access endpoints."""
+    endpoints = access_endpoints or []
+    matching = _select_access_endpoints(endpoints, version)
+    for index, endpoint in enumerate(matching):
+        try:
+            return discover_mcp_tools(
+                url=endpoint.url,
+                transport_type=endpoint.transport_type,
+                headers=headers,
+                timeout=timeout,
+            )
+        except MlflowException as e:
+            if index < len(matching) - 1:
+                continue
+            error_message = str(e)
+            endpoint_url = "" if endpoint.url in error_message else f" ({endpoint.url!r})"
+            raise MlflowException.invalid_parameter_value(
+                f"MCP tool discovery failed for access endpoint '{endpoint.id}'{endpoint_url} "
+                f"resolving to version '{version}': {error_message}"
+            ) from e
+        except Exception as e:
+            if index < len(matching) - 1:
+                continue
+            # Plain exceptions lack URL context; add it here.
+            raise MlflowException.invalid_parameter_value(
+                f"MCP tool discovery failed for access endpoint '{endpoint.id}' "
+                f"({endpoint.url!r}) resolving to version '{version}': {e}"
+            ) from e
+
+    if endpoints:
+        raise MlflowException.invalid_parameter_value(
+            f"No access endpoint resolves to requested version '{version}'; "
+            "server_json.remotes will not be used while access endpoints are configured."
+        )
+
+    remote = _first_discovery_remote(server_json)
+    if remote is None:
+        raise MlflowException.invalid_parameter_value(
+            f"No usable MCP remote found for version '{version}': no access endpoints are "
+            "configured and server_json.remotes contains no usable entry."
+        )
+    url, transport = remote
+    return discover_mcp_tools(url=url, transport_type=transport, headers=headers, timeout=timeout)
 
 
 def resolve_tools_for_create(

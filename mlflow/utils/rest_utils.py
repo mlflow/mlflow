@@ -82,6 +82,73 @@ _ARMERIA_OK = "200 OK"
 _DATABRICKS_SDK_RETRY_AFTER_SECS_DEPRECATION_WARNING = (
     "The 'retry_after_secs' parameter of DatabricksError is deprecated"
 )
+# Responses that show the server didn't process the request, so a write that isn't safe to repeat
+# can be sent again. MLflow's own server can return 503 after it commits a write, so 503 isn't one.
+_UNPROCESSED_REQUEST_RESPONSE_CODES = frozenset([408, 429])
+# `POST` APIs that are safe to send again even if the server already processed them, keyed by
+# response message name: reads and credential requests, and writes the server applies
+# idempotently. Other `POST` APIs are retried only when the request wasn't processed.
+_RETRY_SAFE_POST_RESPONSES = frozenset([
+    # Reads and credential requests
+    "mlflow.BatchGetTraceInfos.Response",
+    "mlflow.CalculateTraceFilterCorrelation.Response",
+    "mlflow.GetCredentialsForLoggedModelDownload.Response",
+    "mlflow.GetCredentialsForLoggedModelUpload.Response",
+    "mlflow.GetCredentialsForRead.Response",
+    "mlflow.GetCredentialsForWrite.Response",
+    "mlflow.GetLatestVersions.Response",
+    "mlflow.QueryTraceMetrics.Response",
+    "mlflow.SearchDatasets.Response",
+    "mlflow.SearchEvaluationDatasets.Response",
+    "mlflow.SearchExperiments.Response",
+    "mlflow.SearchLoggedModels.Response",
+    "mlflow.SearchPromptOptimizationJobs.Response",
+    "mlflow.SearchRuns.Response",
+    "mlflow.SearchTracesV3.Response",
+    "mlflow.databricks.SearchTraces.Response",
+    "mlflow.databricks.SearchTracesOperation",
+    "mlflow.filesystem.CreateDownloadUrlResponse",
+    "mlflow.filesystem.CreateUploadUrlResponse",
+    "mlflow.issues.SearchIssues.Response",
+    "mlflow.ucmodelregistry.GenerateTemporaryModelVersionCredentialsResponse",
+    "mlflow.unitycatalog.SearchPromptVersionsResponse",
+    "mlflow.unitycatalog.SearchPromptsResponse",
+    "mlflow.unitycatalog.TemporaryCredentials",
+    # Writes that the server deduplicates or applies as upserts
+    "mlflow.DeleteRun.Response",
+    "mlflow.LogBatch.Response",
+    "mlflow.LogMetric.Response",
+    "mlflow.LogParam.Response",
+    "mlflow.RestoreRun.Response",
+    "mlflow.SetExperimentTag.Response",
+    "mlflow.SetModelVersionTag.Response",
+    "mlflow.SetRegisteredModelAlias.Response",
+    "mlflow.SetRegisteredModelTag.Response",
+    "mlflow.SetTag.Response",
+    "mlflow.StartTraceV3.Response",
+    "mlflow.UpdateRun.Response",
+    "mlflow.ucmodelregistry.SetModelVersionTagResponse",
+    "mlflow.ucmodelregistry.SetRegisteredModelAliasResponse",
+    "mlflow.ucmodelregistry.SetRegisteredModelTagResponse",
+])
+
+
+def _non_idempotent_write_retry_kwargs(host_creds: "MlflowHostCreds") -> dict[str, object]:
+    """
+    Retry options for a write that would be repeated if it's sent again after the server processed
+    it: only failures that show the request wasn't processed are retried.
+    """
+    # Retries on the Databricks SDK path are left as they are: the SDK resends timed-out requests
+    # itself, and `_retry_databricks_sdk_call_with_exponential_backoff` retries 5xx responses.
+    if host_creds.use_databricks_sdk:
+        return {}
+    return {
+        "retry_codes": _UNPROCESSED_REQUEST_RESPONSE_CODES,
+        "retry_read_errors": False,
+        # A proxy can add `Retry-After` to a 413 or 503 sent after the write committed, which
+        # urllib3 would otherwise retry.
+        "retry_on_retry_after": False,
+    }
 
 
 def _should_include_workspace_header(endpoint: str) -> bool:
@@ -113,6 +180,8 @@ def http_request(
     raise_on_status=True,
     respect_retry_after_header=None,
     retry_timeout_seconds=None,
+    retry_read_errors=True,
+    retry_on_retry_after=True,
     **kwargs,
 ):
     """Makes an HTTP request with the specified method to the specified hostname/endpoint. Transient
@@ -139,6 +208,12 @@ def http_request(
         respect_retry_after_header: Whether to respect Retry-After header on status codes defined
             as Retry.RETRY_AFTER_STATUS_CODES or not.
         retry_timeout_seconds: Timeout for retries. Only effective when using Databricks SDK.
+        retry_read_errors: Whether to retry errors raised once the request may have reached the
+            server, such as a read timeout or a reset connection. Not used with the
+            Databricks SDK.
+        retry_on_retry_after: Whether to retry a 413, 429 or 503 response that has a
+            ``Retry-After`` header even when its status isn't in ``retry_codes``. Only applies when
+            ``respect_retry_after_header`` is true. Not used with the Databricks SDK.
         kwargs: Additional keyword arguments to pass to `requests.Session.request()`
 
     Returns:
@@ -156,21 +231,9 @@ def http_request(
         MLFLOW_HTTP_REQUEST_BACKOFF_JITTER.get() if backoff_jitter is None else backoff_jitter
     )
 
-    from mlflow.tracking.request_header.registry import resolve_request_headers
-
-    headers = dict(**resolve_request_headers())
-    if extra_headers:
-        headers = dict(**headers, **extra_headers)
-
-    workspace = get_request_workspace()
-    if workspace and _should_include_workspace_header(endpoint):
-        headers.setdefault(WORKSPACE_HEADER_NAME, workspace)
-
-    if traffic_id := _MLFLOW_DATABRICKS_TRAFFIC_ID.get():
-        headers["x-databricks-traffic-id"] = traffic_id
-
-    if host_creds.workspace_id:
-        headers["x-databricks-org-id"] = host_creds.workspace_id
+    headers, request_auth = _resolve_http_request_headers_and_auth(
+        host_creds, endpoint, extra_headers
+    )
 
     if host_creds.use_databricks_sdk:
         from databricks.sdk.errors import DatabricksError
@@ -254,13 +317,63 @@ def http_request(
     )
 
     timeout = MLFLOW_HTTP_REQUEST_TIMEOUT.get() if timeout is None else timeout
-    auth_str = None
+    if request_auth is not None:
+        kwargs["auth"] = request_auth
+    if host_creds.client_cert_path is not None:
+        kwargs["cert"] = host_creds.client_cert_path
+
+    try:
+        return _get_http_response_with_retries(
+            method,
+            url,
+            max_retries,
+            backoff_factor,
+            backoff_jitter,
+            retry_codes,
+            raise_on_status,
+            headers=headers,
+            verify=host_creds.verify,
+            timeout=timeout,
+            respect_retry_after_header=respect_retry_after_header,
+            retry_read_errors=retry_read_errors,
+            retry_on_retry_after=retry_on_retry_after,
+            **kwargs,
+        )
+    except requests.exceptions.Timeout as to:
+        raise MlflowException(
+            f"API request to {url} failed with timeout exception {to}."
+            " To increase the timeout, set the environment variable "
+            f"{MLFLOW_HTTP_REQUEST_TIMEOUT!s} to a larger value."
+        ) from to
+    except requests.exceptions.InvalidURL as iu:
+        raise InvalidUrlException(f"Invalid url: {url}") from iu
+    except Exception as e:
+        raise MlflowException(f"API request to {url} failed with exception {e}")
+
+
+def _resolve_http_request_headers_and_auth(host_creds, endpoint, extra_headers=None):
+    from mlflow.tracking.request_header.registry import resolve_request_headers
+
+    headers = resolve_request_headers(extra_headers)
+    workspace = get_request_workspace()
+    if workspace and _should_include_workspace_header(endpoint):
+        headers.setdefault(WORKSPACE_HEADER_NAME, workspace)
+    if traffic_id := _MLFLOW_DATABRICKS_TRAFFIC_ID.get():
+        headers["x-databricks-traffic-id"] = traffic_id
+    if host_creds.workspace_id:
+        headers["x-databricks-org-id"] = host_creds.workspace_id
+
+    if host_creds.use_databricks_sdk:
+        # The SDK handles authentication itself.
+        return headers, None
     is_kubernetes_auth = host_creds.auth in {"kubernetes", "kubernetes-namespaced"}
     if host_creds.username and host_creds.password and not is_kubernetes_auth:
         basic_auth_str = f"{host_creds.username}:{host_creds.password}".encode()
-        auth_str = "Basic " + base64.standard_b64encode(basic_auth_str).decode("utf-8")
+        headers["Authorization"] = "Basic " + base64.standard_b64encode(basic_auth_str).decode(
+            "utf-8"
+        )
     elif host_creds.token:
-        auth_str = f"Bearer {host_creds.token}"
+        headers["Authorization"] = f"Bearer {host_creds.token}"
     elif host_creds.client_secret:
         message = (
             "OAuth authentication using DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET "
@@ -278,47 +391,16 @@ def http_request(
             message += f" Set '{MLFLOW_ENABLE_DB_SDK.name}' to true."
         raise MlflowException(message, error_code=CUSTOMER_UNAUTHORIZED)
 
-    if auth_str:
-        headers["Authorization"] = auth_str
-
-    if host_creds.client_cert_path is not None:
-        kwargs["cert"] = host_creds.client_cert_path
-
     if host_creds.aws_sigv4:
         # will overwrite the Authorization header
         from requests_auth_aws_sigv4 import AWSSigV4
 
-        kwargs["auth"] = AWSSigV4("execute-api")
+        return headers, AWSSigV4("execute-api")
     elif host_creds.auth:
         from mlflow.tracking.request_auth.registry import fetch_auth
 
-        kwargs["auth"] = fetch_auth(host_creds.auth)
-
-    try:
-        return _get_http_response_with_retries(
-            method,
-            url,
-            max_retries,
-            backoff_factor,
-            backoff_jitter,
-            retry_codes,
-            raise_on_status,
-            headers=headers,
-            verify=host_creds.verify,
-            timeout=timeout,
-            respect_retry_after_header=respect_retry_after_header,
-            **kwargs,
-        )
-    except requests.exceptions.Timeout as to:
-        raise MlflowException(
-            f"API request to {url} failed with timeout exception {to}."
-            " To increase the timeout, set the environment variable "
-            f"{MLFLOW_HTTP_REQUEST_TIMEOUT!s} to a larger value."
-        ) from to
-    except requests.exceptions.InvalidURL as iu:
-        raise InvalidUrlException(f"Invalid url: {url}") from iu
-    except Exception as e:
-        raise MlflowException(f"API request to {url} failed with exception {e}")
+        return headers, fetch_auth(host_creds.auth)
+    return headers, None
 
 
 @lru_cache(maxsize=5)
@@ -369,8 +451,10 @@ def verify_rest_response(
     response,
     endpoint,
     expected_status: int = 200,
+    *,
+    fallback_message: str | None = None,
 ):
-    """Verify the return code and format, raise exception if the request was not successful."""
+    """Verify the status and format. For non-JSON errors, fallback_message replaces the raw body."""
     # Handle Armeria-specific response case where response text is "200 OK"
     # v1/traces endpoint might return empty response
     if response.status_code == 200 and response.text.strip() in (_ARMERIA_OK, ""):
@@ -382,15 +466,15 @@ def verify_rest_response(
         if _can_parse_as_json_object(response.text):
             raise RestException(json.loads(response.text))
         else:
-            base_msg = (
-                f"API request to endpoint {endpoint} "
-                f"failed with error code {response.status_code} "
-                f"!= {expected_status}"
-            )
+            if fallback_message is None:
+                fallback_message = (
+                    f"API request to endpoint {endpoint} failed with error code "
+                    f"{response.status_code} != {expected_status}. Response body: '{response.text}'"
+                )
             error_code = get_error_code(response.status_code)
             error_code_name = ErrorCode.Name(error_code)
             raise MlflowException(
-                f"{base_msg}. Response body: '{response.text}'",
+                fallback_message,
                 error_code=error_code,
                 sqlstate=SqlState.from_cp_error_code(error_code_name),
                 error_class=ErrorClass.from_cp_error_code(error_code_name),
@@ -661,11 +745,16 @@ def call_endpoint(
         "host_creds": host_creds,
         "endpoint": endpoint,
         "method": method,
+        # Return 5xx responses after retries are exhausted so that `verify_rest_response`
+        # can surface the server's error message
+        "raise_on_status": False,
     }
     if extra_headers is not None:
         call_kwargs["extra_headers"] = extra_headers
     if retry_timeout_seconds is not None:
         call_kwargs["retry_timeout_seconds"] = retry_timeout_seconds
+    if method == "POST" and response_proto.DESCRIPTOR.full_name not in _RETRY_SAFE_POST_RESPONSES:
+        call_kwargs |= _non_idempotent_write_retry_kwargs(host_creds)
     if method == "GET":
         call_kwargs["params"] = json_body
         response = http_request(**call_kwargs)
