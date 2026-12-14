@@ -224,16 +224,8 @@ def test_scorer_stop():
     assert mock_update.call_args.kwargs["sample_rate"] == 0.0
 
 
-@pytest.mark.parametrize(
-    ("method", "kwargs", "hinted"),
-    [
-        ("start", {"sampling_config": ScorerSamplingConfig(sample_rate=0.5)}, True),
-        ("update", {"sampling_config": ScorerSamplingConfig(sample_rate=0.5)}, True),
-        ("update", {"sampling_config": ScorerSamplingConfig(filter_string="x")}, False),
-        ("stop", {}, False),
-    ],
-)
-def test_scheduling_hints_agent_only_when_sampling_turns_on(method, kwargs, hinted):
+@pytest.mark.parametrize(("method", "hinted"), [("start", True), ("update", False)])
+def test_only_start_hints_agent_about_monitoring_wait(method, hinted):
     with (
         patch(
             "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
@@ -241,7 +233,7 @@ def test_scheduling_hints_agent_only_when_sampling_turns_on(method, kwargs, hint
         patch("mlflow.agent.hint.maybe_warn_agent") as warn,
     ):
         mock_update.return_value = length_check._create_copy()
-        getattr(length_check, method)(**kwargs)
+        getattr(length_check, method)(sampling_config=ScorerSamplingConfig(sample_rate=0.5))
 
     if hinted:
         warn.assert_called_once()

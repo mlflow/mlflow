@@ -354,15 +354,14 @@ def _record_scorer_call_with_context(func):
 
 
 def _hint_databricks_monitoring_started() -> None:
-    """Tell a coding agent how to verify Databricks monitoring once a scorer starts sampling."""
+    """Tell a coding agent how long Databricks monitoring takes once a scorer starts."""
     from mlflow.agent.hint import maybe_warn_agent
 
     maybe_warn_agent(
         "databricks-monitoring-started",
-        "Databricks monitoring scores new traces asynchronously: STARTED means the scorer is "
-        "scheduled, not that any trace has been scored. To check that monitoring works, "
-        "follow mlflow-evaluation/references/databricks-online-monitoring.md in the bundled "
-        "skills.",
+        "Databricks monitoring scores new traces asynchronously, so STARTED doesn't mean "
+        "anything has been scored yet; first scores take about 15-20 minutes. If none appear "
+        "after about 30 minutes, consider pausing polling and tell the user the current status.",
     )
 
 
@@ -1447,16 +1446,13 @@ class Scorer(BaseModel):
         store = _get_scorer_store()
 
         if isinstance(store, DatabricksStore):
-            updated = store.update_registered_scorer(
+            return store.update_registered_scorer(
                 name=scorer_name,
                 scorer=self,
                 sample_rate=sample_rate,
                 filter_string=sampling_config.filter_string,
                 experiment_id=experiment_id,
             )
-            if (sample_rate or 0) > 0:
-                _hint_databricks_monitoring_started()
-            return updated
 
         # For MLflow backend, use provided experiment_id or fall back to scorer's experiment_id
         exp_id = experiment_id or self._experiment_id
