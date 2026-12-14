@@ -43,7 +43,11 @@ def publish(analysis: dict[str, Any], *, run_url: str, run_ids: set[int], dry_ru
     for group in analysis["groups"]:
         if group["verdict"] == "rerun":
             for job in group["jobs"]:
-                rerun(job["job_run_url"], run_ids=run_ids, selected=selected, dry_run=dry_run)
+                url = job["job_run_url"]
+                try:
+                    rerun(url, run_ids=run_ids, selected=selected, dry_run=dry_run)
+                except subprocess.CalledProcessError as e:
+                    sys.stderr.write(f"Warning: Skipping {url}, {e}\n")
             continue
         if group["verdict"] != "new":
             sys.stdout.write(f"{group['verdict']}: {group['summary']}\n")
