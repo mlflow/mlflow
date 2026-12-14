@@ -6,6 +6,12 @@ disable-model-invocation: false
 
 # GitHub Actions Workflow Guidelines
 
+## Scope
+
+Before adding or removing guidance, check [`.github/policy.rego`](../../../.github/policy.rego).
+Omit a rule from this skill only if Conftest fully enforces it. When coverage
+is partial, keep the guidance and examples that cover the remaining cases.
+
 ## Name Steps When the Name Adds Information
 
 GitHub Actions UI shows only the first line of an unnamed `run:` step. Add a short,
@@ -269,7 +275,10 @@ Set `sparse-checkout-cone-mode: false` only when you need to target individual f
 
 ## `pipefail` Is Already On
 
-Every workflow in this repo sets top-level `defaults.run.shell: bash` (enforced by [`.github/policy.rego`](../../../.github/policy.rego)). GitHub Actions runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`, so `pipefail` is already enabled. Don't ask for `set -o pipefail` in workflow `run:` steps. ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell))
+GitHub Actions [runs `shell: bash` steps](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell)
+with `bash --noprofile --norc -eo pipefail {0}`. This includes steps that
+inherit Bash from the workflow's `defaults.run.shell`. Don't ask contributors
+to repeat `set -o pipefail` in those steps.
 
 ## Mask Secrets Generated Mid-Job
 
