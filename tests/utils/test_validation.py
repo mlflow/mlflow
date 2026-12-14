@@ -1109,6 +1109,7 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "oauth_token_url",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1130,6 +1131,7 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "oauth_token_url",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
