@@ -17,7 +17,7 @@ from mlflow.utils.uri import is_http_uri
 
 DEMO_SKILL_ORGANIZATION = "mlflow-demo"
 DEMO_SKILL_NAME = "claude-code-tracing-status"
-DEMO_SETUP_SKILL_NAME = "demo-claude-code-tracing-setup"
+DEMO_SETUP_SKILL_NAME = "claude-code-tracing-setup"
 _CLAUDE_CODE_REF = "6abe3cd42c08cc5ba8d87319cfdd210c53296dc9"
 _CLAUDE_CODE_SKILLS = "libs/typescript/integrations/claude-code/skills"
 _BUNDLED_SETUP_SKILL = Path(__file__).resolve().parents[1] / "resources" / "skills" / "setup"
@@ -61,13 +61,12 @@ _SKILLS = (
     _DemoSkill(
         name=DEMO_SETUP_SKILL_NAME,
         organization="",
-        description="Configure MLflow tracing for a Claude Code project.",
+        description="Set up MLflow tracing for Claude Code. Preview the setup steps in SKILL.md.",
         subpath=f"{_CLAUDE_CODE_SKILLS}/setup",
         versions=(
             _DemoVersion(
                 ref=_CLAUDE_CODE_REF,
                 digest="afdf5d30f0c201505afd3bf60aca90a4c5b786c9be8a4b622d22595b50e73b1e",
-                status="draft",
             ),
         ),
         local_content=_BUNDLED_SETUP_SKILL,

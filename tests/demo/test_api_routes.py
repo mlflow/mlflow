@@ -51,7 +51,7 @@ def test_generate_demo_route_creates_data(tracking_server):
     skills = client.search_skills()
     assert len(skills) == 3
     assert {skill.organization for skill in skills} == {"", DEMO_SKILL_ORGANIZATION}
-    assert {skill.status for skill in skills} == {SkillStatus.ACTIVE, SkillStatus.DRAFT}
+    assert {skill.status for skill in skills} == {SkillStatus.ACTIVE}
     skill = client.get_skill(name=DEMO_SKILL_NAME, organization=DEMO_SKILL_ORGANIZATION)
     assert skill.latest_version == 1
     version = client.get_skill_version(name=skill.name, organization=skill.organization, version=1)
@@ -139,8 +139,11 @@ def test_seed_setup_skill(tracking_server, tmp_path, monkeypatch, entry_point, s
         assert result.exit_code == 0, result.output
 
     client = mlflow.MlflowClient(tracking_server)
+    skill = client.get_skill(name=DEMO_SETUP_SKILL_NAME)
+    assert skill.status == SkillStatus.ACTIVE
+    assert "Preview the setup steps in SKILL.md" in skill.description
     version = client.get_skill_version(name=DEMO_SETUP_SKILL_NAME, version=1)
-    assert version.status == SkillStatus.DRAFT
+    assert version.status == SkillStatus.ACTIVE
     if serve_artifacts:
         assert isinstance(version.source, MlflowSource)
         path = version.source.artifact_path.removeprefix("mlflow-artifacts:/")
