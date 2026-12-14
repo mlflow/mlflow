@@ -2112,8 +2112,17 @@ def test_tool_call_correctness_exact_match_without_expectations_raises_error(
     tool_call_trace_one_tool,
 ):
     scorer = ToolCallCorrectness(should_exact_match=True)
-    with pytest.raises(MlflowException, match="should_exact_match=True requires expectations"):
+    with (
+        patch(
+            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace"
+        ) as mock_extract,
+        patch("mlflow.genai.judges.builtin.invoke_judge_model") as mock_invoke,
+        pytest.raises(MlflowException, match="should_exact_match=True requires expectations"),
+    ):
         scorer(trace=tool_call_trace_one_tool)
+
+    mock_extract.assert_not_called()
+    mock_invoke.assert_not_called()
 
 
 def test_tool_call_correctness_fuzzy_match_with_expectations(tool_call_trace_one_tool):
