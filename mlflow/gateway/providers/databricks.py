@@ -180,8 +180,11 @@ class DatabricksProvider(OpenAICompatibleProvider):
         # root. Decode the path first so that percent-encoded dots and slashes are caught too,
         # and drop the query, the fragment, and the tab and newline characters that URL
         # parsing removes, as they could otherwise hide a dot segment (e.g. ".\t." or "..#x").
-        decoded_path = unquote(re.split(r"[?#]", path, maxsplit=1)[0])
-        segments = re.split(r"[/\\]", re.sub(r"[\t\r\n]", "", decoded_path))
+        # Drop them before decoding too, as URL parsing removes them before decoding
+        # (e.g. ".%2\tE" becomes ".%2E" and then "..").
+        path_to_check = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
+        decoded_path = re.sub(r"[\t\r\n]", "", unquote(path_to_check))
+        segments = re.split(r"[/\\]", decoded_path)
         if any(segment in (".", "..") for segment in segments):
             raise AIGatewayException(
                 status_code=400,

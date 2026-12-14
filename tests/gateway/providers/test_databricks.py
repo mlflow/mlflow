@@ -490,6 +490,8 @@ async def test_proxy_posts_under_api_root(model_name, path, expected_url):
         ".\t./api/2.0/token/create",
         ".%09./api/2.0/token/create",
         "chat/.\r\n./api",
+        ".%2\tE/api/2.0/token/create",
+        "%2\re%2\ne/api/2.0/token/create",
     ],
 )
 @pytest.mark.asyncio
