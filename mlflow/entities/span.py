@@ -74,6 +74,23 @@ def _sdk_kind_to_otel_proto_kind(kind: OTelSpanKind) -> int:
     return kind.value + 1
 
 
+def _dump_otlp_attribute_value(value: Any) -> str:
+    # MLflow clients JSON-encode attribute values before export, so a string received over OTLP
+    # that holds a JSON str/dict/list is already in its stored form: keep it verbatim rather than
+    # encoding it a second time. Everything else is encoded, including strings holding a JSON
+    # primitive such as "1" or "true", so that they stay strings.
+    # A raw string from a third-party OTel client that happens to be JSON (e.g. '{"a": 1}') is
+    # kept verbatim too, so it is stored as a structured value. This is intended: the chat UI
+    # relies on it.
+    if isinstance(value, str):
+        try:
+            if isinstance(json.loads(value), (str, dict, list)):
+                return value
+        except json.JSONDecodeError:
+            pass
+    return dump_span_attribute_value(value)
+
+
 def _link_from_otel_link(otel_link, source_trace_id: str | None) -> Link:
     link_trace_id = f"tr-{otel_link.context.trace_id:032x}"
     return Link(
@@ -554,6 +571,7 @@ class Span:
         *,
         preserve_request_id: bool = False,
         resource: OTelProtoResource | None = None,
+        keep_json_string_attributes: bool = False,
     ) -> "Span":
         """
         Create a Span from an OpenTelemetry protobuf span.
@@ -563,6 +581,12 @@ class Span:
         ingest does not trust a client-sent request ID. Set ``preserve_request_id=True`` only for
         trusted internal round-trip flows, such as archived trace payload deserialization, where
         the stored MLflow request ID must be preserved exactly if present.
+
+        Set ``keep_json_string_attributes=True`` for spans received over OTLP: a string attribute
+        that already holds a JSON string, object, or array is kept as-is instead of being
+        JSON-encoded again, because MLflow clients JSON-encode attribute values before export.
+        Any other value is JSON-encoded, including a string holding a JSON primitive such as
+        ``"1"`` or ``"true"``, so that it stays a string.
         """
         # Validate required fields - empty bytes indicate missing trace_id or span_id
         if not otel_proto_span.trace_id:
@@ -584,8 +608,11 @@ class Span:
         else:
             status_code = OTelStatusCode.UNSET
 
+        dump_attribute_value = (
+            _dump_otlp_attribute_value if keep_json_string_attributes else dump_span_attribute_value
+        )
         serialized_attributes = {
-            attr.key: dump_span_attribute_value(_decode_otel_proto_anyvalue(attr.value))
+            attr.key: dump_attribute_value(_decode_otel_proto_anyvalue(attr.value))
             for attr in otel_proto_span.attributes
         }
         mlflow_trace_id = (

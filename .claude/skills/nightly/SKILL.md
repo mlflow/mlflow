@@ -82,6 +82,15 @@ A `new` verdict requires a reproduction or clear log evidence of the cause; use
 choosing `new`, check whether a later scheduled run passed the same jobs and whether a
 closed issue covers the cause; if so, use `already_resolved` and cite it.
 
+Use `rerun` when the logs suggest a flaky failure and retrying would help confirm
+it. Explain the signal in `evidence`. Keep ignoring obvious transient errors and
+prefer confirmed causes and existing issue matches over retries. Only select jobs
+with conclusion `failure` or `timed_out` from a completed first attempt
+(`run_attempt == 1`). Select at most one representative job per run across all
+`rerun` groups. Use the other verdicts for remaining jobs and later attempts.
+Never trigger retries yourself. The publisher requests the selected job and
+GitHub also reruns its dependents.
+
 ## Summarize and validate
 
 Reconcile findings across groups and cover every non-transient failed job. Separate

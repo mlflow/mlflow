@@ -1200,6 +1200,7 @@ def chat_config_with_base_url_alias():
         ("aws_sts_endpoint", "http://127.0.0.1:11434"),
         ("sagemaker_base_url", "http://127.0.0.1:11434/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
+        ("oauth_token_url", "http://127.0.0.1:8080/token"),
         ("aws_region_name", "evil.example/invocations?x="),
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
@@ -1251,7 +1252,9 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
-@pytest.mark.parametrize("key", ["aws_profile_name", "vertex_credentials"])
+@pytest.mark.parametrize(
+    "key", ["aws_profile_name", "vertex_credentials", "oauth_client_credentials", "oauth_scope"]
+)
 @pytest.mark.asyncio
 async def test_provider_rejects_credential_overrides(operation, key):
     config = chat_config()
@@ -1286,6 +1289,30 @@ async def test_provider_rejects_credential_overrides(operation, key):
     assert exc.value.status_code == 400
     completion.assert_not_called()
     embedding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_chat_rejects_oauth_client_credentials_in_request_payload(protected_request):
+    # litellm's client-credentials flow posts to oauth_token_url (any https host, or http on
+    # loopback) before the model call, so a caller must not be able to switch it on.
+    config = chat_config_with_api_base()
+    config["model"]["config"]["litellm_provider"] = "custom_openai"
+    payload = {
+        "messages": [{"role": "user", "content": TEST_MESSAGE}],
+        "oauth_client_credentials": True,
+        "oauth_token_url": "http://127.0.0.1:8080/token",
+        "oauth_client_id": "id",
+        "oauth_client_secret": "secret",
+    }
+    with mock.patch("litellm.acompletion") as mock_completion:
+        provider = LiteLLMProvider(EndpointConfig(**config))
+        with pytest.raises(
+            HTTPException, match="The request must not set 'oauth_token_url'"
+        ) as exc:
+            await provider.chat(chat.RequestPayload(**payload))
+
+    assert exc.value.status_code == 400
+    mock_completion.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1341,6 +1368,7 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("aws_sts_endpoint", "http://10.0.0.1/"),
         ("sagemaker_base_url", "http://10.0.0.1/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
+        ("oauth_token_url", "https://oauth.example.com/token"),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(

@@ -115,6 +115,7 @@ from mlflow.utils.validation import (
     _validate_experiment_id,
     _validate_experiment_name,
     _validate_experiment_tag,
+    _validate_file_store_key,
     _validate_logged_model_name,
     _validate_metric,
     _validate_metric_name,
@@ -124,6 +125,7 @@ from mlflow.utils.validation import (
     _validate_run_id,
     _validate_tag_name,
     invalid_value,
+    validate_delete_traces_parameters,
 )
 from mlflow.utils.yaml_utils import overwrite_yaml, read_yaml, write_yaml
 
@@ -319,6 +321,7 @@ class FileStore(AbstractStore):
     def _get_metric_path(self, experiment_id, run_uuid, metric_key):
         _validate_run_id(run_uuid)
         _validate_metric_name(metric_key, "name")
+        _validate_file_store_key(metric_key, "name")
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.METRICS_FOLDER_NAME,
@@ -327,6 +330,7 @@ class FileStore(AbstractStore):
 
     def _get_model_metric_path(self, experiment_id: str, model_id: str, metric_key: str) -> str:
         _validate_metric_name(metric_key)
+        _validate_file_store_key(metric_key, "name")
         return os.path.join(
             self._get_model_dir(experiment_id, model_id), FileStore.METRICS_FOLDER_NAME, metric_key
         )
@@ -334,6 +338,7 @@ class FileStore(AbstractStore):
     def _get_param_path(self, experiment_id, run_uuid, param_name):
         _validate_run_id(run_uuid)
         _validate_param_name(param_name)
+        _validate_file_store_key(param_name)
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.PARAMS_FOLDER_NAME,
@@ -343,6 +348,7 @@ class FileStore(AbstractStore):
     def _get_experiment_tag_path(self, experiment_id, tag_name):
         _validate_experiment_id(experiment_id)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         if not self._has_experiment(experiment_id):
             return None
         return os.path.join(
@@ -354,6 +360,7 @@ class FileStore(AbstractStore):
     def _get_tag_path(self, experiment_id, run_uuid, tag_name):
         _validate_run_id(run_uuid)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.TAGS_FOLDER_NAME,
@@ -1279,6 +1286,11 @@ class FileStore(AbstractStore):
         metrics, params, tags = _validate_batch_log_data(metrics, params, tags)
         _validate_batch_log_limits(metrics, params, tags)
         _validate_param_keys_unique(params)
+        # Check every key before writing anything: the write loop below reports any error as
+        # INTERNAL_ERROR, and by then the earlier items in the batch are already written.
+        for name, entities in (("metrics", metrics), ("params", params), ("tags", tags)):
+            for idx, entity in enumerate(entities):
+                _validate_file_store_key(entity.key, f"{name}[{idx}]")
         run_info = self._get_run_info(run_id)
         check_run_is_active(run_info)
         try:
@@ -1766,6 +1778,7 @@ class FileStore(AbstractStore):
         for key, value in dictionary.items():
             # always validate as tag name to make sure the file name is valid
             _validate_tag_name(key)
+            _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
             # value are written as strings
             write_to(tag_path, self._writeable_value(value))
@@ -1889,6 +1902,7 @@ class FileStore(AbstractStore):
             key: The string key of the tag.
         """
         _validate_tag_name(key)
+        _validate_file_store_key(key)
         trace_dir = self._find_trace_dir(trace_id, assert_exists=True)
         tag_path = os.path.join(trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, key)
         if not exists(tag_path):
@@ -2159,7 +2173,7 @@ class FileStore(AbstractStore):
             except MlflowException:
                 pass
 
-    def _delete_traces(
+    def delete_traces(
         self,
         experiment_id: str,
         max_timestamp_millis: int | None = None,
@@ -2184,6 +2198,7 @@ class FileStore(AbstractStore):
         Returns:
             The number of traces deleted.
         """
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
         experiment_path = self._get_experiment_path(experiment_id, assert_exists=True)
         traces_path = os.path.join(experiment_path, FileStore.TRACES_FOLDER_NAME)
         deleted_traces = 0
@@ -2328,6 +2343,7 @@ class FileStore(AbstractStore):
             )
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         name = name or _generate_random_name()
         model_id = f"m-{str(uuid.uuid4()).replace('-', '')}"
@@ -2373,6 +2389,7 @@ class FileStore(AbstractStore):
         """
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         model = self.get_logged_model(model_id)
         for param in params:
@@ -2419,6 +2436,7 @@ class FileStore(AbstractStore):
         model = self.get_logged_model(model_id)
         for tag in tags:
             _validate_tag_name(tag.key)
+            _validate_file_store_key(tag.key)
             tag_path = os.path.join(
                 self._get_model_dir(model.experiment_id, model.model_id),
                 FileStore.TAGS_FOLDER_NAME,
@@ -2440,6 +2458,7 @@ class FileStore(AbstractStore):
             None
         """
         _validate_tag_name(key)
+        _validate_file_store_key(key)
         model = self.get_logged_model(model_id)
         tag_path = os.path.join(
             self._get_model_dir(model.experiment_id, model.model_id),

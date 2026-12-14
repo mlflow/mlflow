@@ -41,6 +41,7 @@ from mlflow.tracing.provider import (
     _get_tracer,
     _initialize_tracer_provider,
     _IsolatedRandomIdGenerator,
+    _preload_httpx,
     detach_span_from_context,
     is_tracing_enabled,
     start_span_in_context,
@@ -100,6 +101,49 @@ def test_reset_tracer_setup(mock_setup_tracer_provider):
         mock.call(disabled=True),
         mock.call(),
     ])
+
+
+@pytest.mark.parametrize("litellm_installed", [True, False])
+def test_preload_httpx_only_when_litellm_is_installed(litellm_installed: bool):
+    spec = mock.Mock() if litellm_installed else None
+    with mock.patch(
+        "mlflow.tracing.provider.importlib", **{"util.find_spec.return_value": spec}
+    ) as mock_importlib:
+        _preload_httpx()
+
+    mock_importlib.util.find_spec.assert_called_once_with("litellm")
+    assert mock_importlib.import_module.mock_calls == (
+        [mock.call("httpx")] if litellm_installed else []
+    )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"util.find_spec.side_effect": ValueError("litellm.__spec__ is None")},
+        {"import_module.side_effect": ImportError("No module named 'httpx'")},
+    ],
+)
+def test_preload_httpx_does_not_raise(failure: dict[str, Exception]):
+    with mock.patch("mlflow.tracing.provider.importlib", **failure) as mock_importlib:
+        _preload_httpx()
+
+    mock_importlib.util.find_spec.assert_called_once_with("litellm")
+
+
+def test_tracer_initialization_preloads_httpx_on_calling_thread():
+    threads = []
+    with mock.patch(
+        "mlflow.tracing.provider._preload_httpx",
+        side_effect=lambda: threads.append(threading.current_thread()),
+    ) as mock_preload:
+        start_span_in_context("test")
+        # Disabling tracing re-initializes the provider without any span processor, and so
+        # without any thread that could import litellm.
+        mlflow.tracing.disable()
+
+    mock_preload.assert_called_once_with()
+    assert threads == [threading.current_thread()]
 
 
 def test_span_processor_and_exporter_model_serving(mock_databricks_serving_with_tracing_env):
