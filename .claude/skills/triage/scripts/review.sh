@@ -50,11 +50,7 @@ while IFS= read -r path; do
   [ -z "$path" ] || paths+=("$path")
 done <<< "$TRIAGE_PATCH_PATH_ALLOWLIST"
 [ "${#paths[@]}" -gt 0 ] || exit 1
-GIT_INDEX_FILE="$CODEX_HOME/index" git diff --no-ext-diff HEAD -- "${paths[@]}" > "$CODEX_HOME/changes.diff"
-test -s "$CODEX_HOME/changes.diff"
 
-# Use the sanitized issue without earlier comments or the triage agent's conclusions.
-jq -c '{title, body, followup: .followup.instructions}' "$ISSUE_PATH" > "$CODEX_HOME/issue.json"
 review_status=0
 {
   cat <<'EOF'
@@ -73,11 +69,15 @@ limitations of the review.
 
 Issue:
 EOF
-  cat "$CODEX_HOME/issue.json"
+  jq -c '{title, body, followup: .followup.instructions}' "$ISSUE_PATH" || exit 1
   echo "Proposed diff:"
-  cat "$CODEX_HOME/changes.diff"
-} | timeout --kill-after=10s 5m codex exec --sandbox danger-full-access \
-  --ephemeral --json -o "$CODEX_HOME/review.md" - 2>/dev/null |
+  GIT_INDEX_FILE="$CODEX_HOME/index" git diff --no-ext-diff HEAD -- "${paths[@]}"
+} | timeout --kill-after=10s 5m codex exec \
+  --sandbox danger-full-access \
+  --ephemeral \
+  --json \
+  --output-last-message "$CODEX_HOME/review.md" \
+  - 2>/dev/null |
   tee /tmp/triage-out/codex-stream.jsonl |
   jq --unbuffered -r '
     if .type == "turn.started" then "Codex review started"
