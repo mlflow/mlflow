@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 import pytest
 from click.testing import CliRunner
@@ -6,6 +7,7 @@ from click.testing import CliRunner
 import mlflow
 from mlflow.cli.datasets import commands
 from mlflow.genai.datasets import create_dataset
+from mlflow.utils.time import conv_longdate_to_str
 
 
 @pytest.fixture
@@ -64,6 +66,17 @@ def test_list_datasets_table_output(runner: CliRunner, experiment: str, dataset_
     assert result.exit_code == 0
     assert dataset_a.dataset_id in result.output
     assert "dataset_a" in result.output
+
+
+def test_list_datasets_table_output_epoch_timestamps(runner: CliRunner, experiment: str):
+    with mock.patch("time.time", return_value=0) as mock_time:
+        create_dataset(name="epoch", experiment_id=experiment)
+        mock_time.assert_called()
+
+    result = runner.invoke(commands, ["list", "--experiment-id", experiment])
+
+    assert result.exit_code == 0
+    assert result.output.count(conv_longdate_to_str(0)) == 2
 
 
 def test_list_datasets_json_output(runner: CliRunner, experiment: str, dataset_a):

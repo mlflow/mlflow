@@ -970,6 +970,30 @@ def _validate_password(password) -> None:
         raise MlflowException.invalid_parameter_value("Password must be at least 12 characters.")
 
 
+def validate_delete_traces_parameters(
+    max_timestamp_millis: int | None = None,
+    max_traces: int | None = None,
+    trace_ids: list[str] | None = None,
+) -> None:
+    """Validate deletion criteria shared by trace store implementations."""
+    if max_timestamp_millis is None and not trace_ids:
+        raise MlflowException.invalid_parameter_value(
+            "Either `max_timestamp_millis` or `trace_ids` must be specified.",
+        )
+    if max_timestamp_millis is not None and trace_ids:
+        raise MlflowException.invalid_parameter_value(
+            "Only one of `max_timestamp_millis` and `trace_ids` can be specified.",
+        )
+    if trace_ids and max_traces is not None:
+        raise MlflowException.invalid_parameter_value(
+            "`max_traces` can't be specified if `trace_ids` is specified.",
+        )
+    if max_traces is not None and max_traces <= 0:
+        raise MlflowException.invalid_parameter_value(
+            f"`max_traces` must be a positive integer, received {max_traces}.",
+        )
+
+
 def _validate_trace_tag(key, value):
     _validate_tag_name(key)
     key = _validate_length_limit("key", MAX_TRACE_TAG_KEY_LENGTH, key)
@@ -1192,8 +1216,9 @@ def _validate_gateway_api_base(url: str) -> None:
 # the provider and with it the default endpoint, and the ``aws_*_endpoint`` options override
 # the AWS endpoints litellm would otherwise derive from the region. ``sagemaker_base_url``
 # replaces the whole SageMaker runtime URL, which litellm then SigV4-signs with the stored AWS
-# credentials. OAuth destinations such as ``gigachat_auth_url`` receive provider credentials and
-# must follow the same policy. watsonx reads its host from ``url`` or from the ``url`` inside
+# credentials. OAuth destinations such as ``gigachat_auth_url`` and ``oauth_token_url`` (the
+# token endpoint for litellm's client-credentials flow) receive provider credentials and must
+# follow the same policy. watsonx reads its host from ``url`` or from the ``url`` inside
 # ``wx_credentials`` / ``watsonx_credentials``, and SAP AI Core reads its token and API hosts
 # from ``auth_url``, ``cert_url``, ``deployment_url`` and the URLs inside ``service_key``.
 GATEWAY_DESTINATION_KEYS = frozenset({
@@ -1215,6 +1240,7 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "cert_url",
     "deployment_url",
     "service_key",
+    "oauth_token_url",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated

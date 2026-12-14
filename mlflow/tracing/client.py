@@ -302,6 +302,9 @@ class TracingClient:
             locations=locations,
         )
 
+    def _search_traces_max_workers(self) -> int:
+        return MLFLOW_SEARCH_TRACES_MAX_THREADS.get()
+
     def search_traces(
         self,
         experiment_ids: list[str] | None = None,
@@ -389,9 +392,11 @@ class TracingClient:
         next_max_results = max_results
         next_token = page_token
 
-        max_workers = MLFLOW_SEARCH_TRACES_MAX_THREADS.get()
         executor = (
-            ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="MlflowTracingSearch")
+            ThreadPoolExecutor(
+                max_workers=self._search_traces_max_workers(),
+                thread_name_prefix="MlflowTracingSearch",
+            )
             if include_spans
             else nullcontext()
         )

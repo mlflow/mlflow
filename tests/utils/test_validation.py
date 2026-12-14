@@ -48,9 +48,53 @@ from mlflow.utils.validation import (
     _validate_third_party_scorer_data,
     _validate_webhook_url,
     path_not_unique,
+    validate_delete_traces_parameters,
 )
 
 from tests.helper_functions import service_account_key
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"trace_ids": ["tr-123"]},
+        {"max_timestamp_millis": 0},
+        {"max_timestamp_millis": 100, "max_traces": 1},
+        {"max_timestamp_millis": 100, "trace_ids": []},
+    ],
+)
+def test_validate_delete_traces_parameters(parameters):
+    assert validate_delete_traces_parameters(**parameters) is None
+
+
+@pytest.mark.parametrize(
+    ("parameters", "message"),
+    [
+        ({}, "Either `max_timestamp_millis` or `trace_ids` must be specified"),
+        ({"trace_ids": []}, "Either `max_timestamp_millis` or `trace_ids` must be specified"),
+        (
+            {"max_timestamp_millis": 100, "trace_ids": ["tr-123"]},
+            "Only one of `max_timestamp_millis` and `trace_ids` can be specified",
+        ),
+        (
+            {"trace_ids": ["tr-123"], "max_traces": 1},
+            "`max_traces` can't be specified if `trace_ids` is specified",
+        ),
+        (
+            {"max_timestamp_millis": 100, "max_traces": 0},
+            "`max_traces` must be a positive integer, received 0",
+        ),
+        (
+            {"max_timestamp_millis": 100, "max_traces": -1},
+            "`max_traces` must be a positive integer, received -1",
+        ),
+    ],
+)
+def test_validate_delete_traces_parameters_rejects_invalid_criteria(parameters, message):
+    with pytest.raises(MlflowException, match=message) as error:
+        validate_delete_traces_parameters(**parameters)
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+
 
 GOOD_METRIC_OR_PARAM_NAMES = [
     "a",
@@ -1074,6 +1118,7 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
         "cert_url",
         "deployment_url",
         "service_key",
+        "oauth_token_url",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1104,6 +1149,7 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "cert_url",
         "deployment_url",
         "service_key",
+        "oauth_token_url",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
