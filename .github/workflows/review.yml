@@ -27,7 +27,7 @@ on:
         description: "Reasoning effort"
         required: false
         type: choice
-        default: medium
+        default: high
         options: [low, medium, high, xhigh, max]
       dry_run:
         description: "Preview without posting a review or uploading media"
@@ -168,6 +168,30 @@ jobs:
       issues: read
       pull-requests: read
     steps:
+      - name: Resolve agent model and effort
+        id: agent
+        env:
+          MODEL: ${{ inputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
+          EFFORT: ${{ inputs.effort || vars.REVIEW_EFFORT || 'high' }}
+        run: |
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the REVIEW_MODEL repository variable."
+              exit 1
+              ;;
+          esac
+          case "$EFFORT" in
+            low | medium | high | xhigh | max) ;;
+            *)
+              echo "::error::Invalid effort. Check the REVIEW_EFFORT repository variable."
+              exit 1
+              ;;
+          esac
+          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
+          echo "effort=$EFFORT" >> "$GITHUB_OUTPUT"
+          echo "Agent model: \`$MODEL\`, effort: \`$EFFORT\`" >> "$GITHUB_STEP_SUMMARY"
       # The workflow ref is the default branch for /review and the selected ref for dispatch.
       - parallel:
           - name: Checkout trusted workflow files
@@ -317,8 +341,8 @@ jobs:
           ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
           # WebFetch reads fetched pages with this model. Without it, the main model reads them.
           ANTHROPIC_DEFAULT_HAIKU_MODEL: system.ai.claude-haiku-5-5
-          MODEL: ${{ inputs.model || 'system.ai.claude-opus-5-5' }}
-          EFFORT: ${{ inputs.effort || 'medium' }}
+          MODEL: ${{ steps.agent.outputs.model }}
+          EFFORT: ${{ steps.agent.outputs.effort }}
           SESSION_ID: ${{ steps.session.outputs.id }}
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
