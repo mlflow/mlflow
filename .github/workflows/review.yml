@@ -170,6 +170,10 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+    outputs:
+      model: ${{ steps.agent.outputs.model }}
+      effort: ${{ steps.agent.outputs.effort }}
+      usage: ${{ steps.usage.outputs.usage }}
     steps:
       - name: Resolve agent model and effort
         id: agent
@@ -413,6 +417,16 @@ jobs:
               kill "$(cat "$RUNNER_TEMP/review-$proxy-proxy.pid")" 2>/dev/null || true
             fi
           done
+      - name: Extract review usage
+        id: usage
+        continue-on-error: true
+        run: |
+          usage=$(jq -c '
+            select(.type == "result")
+            | {num_turns, total_cost_usd, duration_ms}
+            | map_values(select(type == "number" and . >= 0))
+          ' "$RUNNER_TEMP/stream.jsonl" | tail -n 1)
+          echo "usage=$usage" >> "$GITHUB_OUTPUT"
       - name: Upload agent stream
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -495,10 +509,14 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          MODEL: ${{ needs.review.outputs.model }}
+          EFFORT: ${{ needs.review.outputs.effort }}
+          USAGE: ${{ needs.review.outputs.usage }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$RUN_URL")
+          args+=(--model "$MODEL" --effort "$EFFORT" --usage "$USAGE")
           args+=(--payload "$REVIEW_TMP_DIR/out/payload.json")
           if [ "$DRY_RUN" != true ]; then
             args+=(--no-dry-run)

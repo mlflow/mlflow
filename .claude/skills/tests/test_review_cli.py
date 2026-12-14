@@ -16,6 +16,15 @@ REVIEW_CLI = ROOT / ".claude/skills/review/scripts/cli.py"
 REVIEWED = "a" * 40
 PUSHED = "b" * 40
 COMMENT = {"path": "mlflow/x.py", "line": 3, "side": "RIGHT", "body": "finding"}
+RUN_URL = "https://github.com/mlflow/mlflow/actions/runs/123/attempts/2"
+COMMIT_URL = f"https://github.com/mlflow/mlflow/pull/1/commits/{REVIEWED}"
+RUN_DETAILS = f"""<details><summary>Run details</summary>
+
+| Run | Commit | Model | Effort | Turns | Cost | Duration |
+| --- | --- | --- | --- | --- | --- | --- |
+| [View]({RUN_URL}) | [`aaaaaaa`]({COMMIT_URL}) | Opus 5.5 | `high` | 13 | $0.47 | 1m 46s |
+
+</details>"""
 
 
 @pytest.fixture
@@ -138,6 +147,7 @@ def publish(
     head: str,
     payload: dict[str, Any],
     post: Mock,
+    dry_run: bool = False,
 ) -> None:
     payload_path = tmp_path / "payload.json"
     payload_path.write_text(json.dumps(payload))
@@ -152,9 +162,12 @@ def publish(
         repo="mlflow/mlflow",
         pr_number="1",
         head_sha=REVIEWED,
-        run_url="https://example.com/run",
+        run_url=RUN_URL,
+        model="system.ai.claude-opus-5-5",
+        effort="high",
+        usage=json.dumps({"num_turns": 13, "total_cost_usd": 0.47496, "duration_ms": 106347}),
         payload_path=payload_path,
-        dry_run=False,
+        dry_run=dry_run,
     )
     assert cli.publish(args) == 0
 
@@ -168,7 +181,7 @@ def test_publish_posts_approval_on_unchanged_head(
     post.assert_called_once_with({
         "commit_id": REVIEWED,
         "event": "APPROVE",
-        "body": "> [Review run](https://example.com/run).\n\nLooks good.",
+        "body": f"Looks good.\n\n{RUN_DETAILS}",
         "comments": [],
     })
 
@@ -192,12 +205,46 @@ def test_publish_posts_comment_on_changed_head(
         "commit_id": REVIEWED,
         "event": "COMMENT",
         "body": (
-            "> [Review run](https://example.com/run).\n\n> [!WARNING]\n"
+            "> [!WARNING]\n"
             f"> The PR head has changed from {REVIEWED} since this review started. "
-            f"Run `/review` again to cover the latest changes.\n\n{body}"
+            f"Run `/review` again to cover the latest changes.\n\n{body}\n\n{RUN_DETAILS}"
         ),
         "comments": comments,
     })
+
+
+def test_preview_shows_run_details_after_evidence(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    body = "Looks good.\n\n<details><summary>Evidence</summary>\n\nChecked.\n\n</details>"
+    payload = {"event": "APPROVE", "body": body, "comments": []}
+    post = Mock()
+    publish(cli, monkeypatch, tmp_path, head=REVIEWED, payload=payload, post=post, dry_run=True)
+    post.assert_not_called()
+    assert f"{body}\n\n{RUN_DETAILS}" in summary.read_text()
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        ("", "— | — | —"),
+        ('{"num_turns": 0, "total_cost_usd": 0, "duration_ms": 12300}', "0 | $0.00 | 12s"),
+        ('{"duration_ms": 59999}', "— | — | 1m 0s"),
+    ],
+)
+def test_run_details_usage(cli: ModuleType, usage: str, expected: str) -> None:
+    args = argparse.Namespace(
+        repo="mlflow/mlflow",
+        pr_number="1",
+        head_sha=REVIEWED,
+        run_url=RUN_URL,
+        model="system.ai.claude-sonnet-5-5",
+        effort="medium",
+        usage=usage,
+    )
+    assert f"| Sonnet 5.5 | `medium` | {expected} |" in cli.run_details(args)
 
 
 def test_publish_requires_review_payload() -> None:
