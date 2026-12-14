@@ -755,15 +755,21 @@ describe('buildPackageInstruction', () => {
       expect(block.mcpJsonConfig).not.toBeNull();
     });
 
-    it('omits CLI when package transport type is not a supported transport', () => {
+    it('returns manual-setup fallback when package transport type is not a supported transport', () => {
       const block = buildPackageInstruction(
         makePkg({
           transport: { type: 'sse --scope user' as TransportType, url: 'http://localhost:3000' },
+          websiteUrl: 'https://acme.example.com',
         }),
         'srv',
       );
+      expect(block.kind).toBe('fallback');
       expect(block.claudeCodeCommand).toBeNull();
-      expect(block.mcpJsonConfig).not.toBeNull();
+      expect(block.mcpJsonConfig).toBeNull();
+      expect(block.notes).toEqual([]);
+      expect(block.fallbackReason).toContain('sse --scope user transport, which requires manual setup');
+      expect(block.fallbackReason).not.toContain('metacharacters');
+      expect(block.fallbackUrl).toBe('https://acme.example.com');
     });
 
     it('quotes registry flag and package spec in the CLI command', () => {

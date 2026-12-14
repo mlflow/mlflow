@@ -369,6 +369,25 @@ export function buildPackageInstruction(
     };
   }
 
+  if (
+    transport !== TransportType.STDIO &&
+    transport !== TransportType.STREAMABLE_HTTP &&
+    transport !== TransportType.SSE
+  ) {
+    const fallbackUrl = pkg.websiteUrl ?? fallbackContext?.websiteUrl ?? fallbackContext?.repositoryUrl;
+    return {
+      kind: 'fallback',
+      label,
+      claudeCodeCommand: null,
+      mcpJsonConfig: null,
+      notes: [],
+      fallbackReason: fallbackUrl
+        ? `This package uses ${transport} transport, which requires manual setup. See the publisher's documentation for setup steps.`
+        : `This package uses ${transport} transport, which requires manual setup. Contact the publisher for setup instructions.`,
+      fallbackUrl,
+    };
+  }
+
   if (prerequisiteNote) notes.push(prerequisiteNote);
 
   const packageSpec = buildPackageSpec(pkg.identifier, pkg.version, pkg.registryType);
@@ -586,8 +605,7 @@ function buildNetworkPackage({
   unsafePackageMetadata: boolean;
 }): InstructionBlock {
   const cliTransport = mapTransportForCli(transport);
-  let unsafeForCli =
-    unsafePackageMetadata || (transport !== TransportType.STREAMABLE_HTTP && transport !== TransportType.SSE);
+  let unsafeForCli = unsafePackageMetadata;
 
   const startParts = [runner, ...registryFlags.map(shellQuote)];
   for (const arg of runtimeArgs) {
