@@ -122,7 +122,7 @@ describe('ExportTracesToDatasetModal', () => {
       rowCheckboxIndexes: [0],
       okButtonName: 'Add to dataset',
       selectedTraceCount: 1,
-      upsertResponse: { inserted_count: 1, updated_count: 0 },
+      upsertResponses: [{ inserted_count: 1, updated_count: 0 }],
       expectedText: 'Added 1 trace to eval.',
     },
     {
@@ -130,7 +130,10 @@ describe('ExportTracesToDatasetModal', () => {
       rowCheckboxIndexes: [0, 1],
       okButtonName: 'Add to 2 datasets',
       selectedTraceCount: 1,
-      upsertResponse: { inserted_count: 1, updated_count: 0 },
+      upsertResponses: [
+        { inserted_count: 1, updated_count: 0 },
+        { inserted_count: 1, updated_count: 0 },
+      ],
       expectedText: 'Added 1 trace to eval and eval-2.',
     },
     {
@@ -138,8 +141,42 @@ describe('ExportTracesToDatasetModal', () => {
       rowCheckboxIndexes: [0],
       okButtonName: 'Add to dataset',
       selectedTraceCount: 1,
-      upsertResponse: { inserted_count: 0, updated_count: 1 },
+      upsertResponses: [{ inserted_count: 0, updated_count: 1 }],
       expectedText: 'Saved 1 trace to eval. Existing records with the same inputs were updated instead of duplicated.',
+    },
+    {
+      datasets: [dataset, secondDataset],
+      rowCheckboxIndexes: [0, 1],
+      okButtonName: 'Add to 2 datasets',
+      selectedTraceCount: 1,
+      upsertResponses: [
+        { inserted_count: 0, updated_count: 1 },
+        { inserted_count: 1, updated_count: 0 },
+      ],
+      expectedText: 'Added or updated 1 trace in eval (updated) and eval-2.',
+    },
+    {
+      datasets: [dataset, secondDataset],
+      rowCheckboxIndexes: [0, 1],
+      okButtonName: 'Add to 2 datasets',
+      selectedTraceCount: 1,
+      upsertResponses: [
+        { inserted_count: 1, updated_count: 0 },
+        { inserted_count: 0, updated_count: 1 },
+      ],
+      expectedText: 'Added or updated 1 trace in eval and eval-2 (updated).',
+    },
+    {
+      datasets: [dataset, secondDataset],
+      rowCheckboxIndexes: [0, 1],
+      okButtonName: 'Add to 2 datasets',
+      selectedTraceCount: 1,
+      upsertResponses: [
+        { inserted_count: 0, updated_count: 1 },
+        { inserted_count: 0, updated_count: 1 },
+      ],
+      expectedText:
+        'Saved 1 trace to eval (updated) and eval-2 (updated). Existing records with the same inputs were updated instead of duplicated.',
     },
     {
       // Three selected traces but one exported row, so the toast must count what was exported.
@@ -147,16 +184,21 @@ describe('ExportTracesToDatasetModal', () => {
       rowCheckboxIndexes: [0],
       okButtonName: 'Add to dataset',
       selectedTraceCount: 3,
-      upsertResponse: { inserted_count: 1, updated_count: 0 },
+      upsertResponses: [{ inserted_count: 1, updated_count: 0 }],
       expectedText: 'Added 1 trace to eval. Skipped 2 incomplete or unavailable traces.',
     },
   ])(
     'shows a success toast linking to each dataset: $expectedText',
-    async ({ datasets, rowCheckboxIndexes, okButtonName, selectedTraceCount, upsertResponse, expectedText }) => {
+    async ({ datasets, rowCheckboxIndexes, okButtonName, selectedTraceCount, upsertResponses, expectedText }) => {
       const user = userEvent.setup();
       const setVisible = jest.fn();
       const infoSpy = jest.spyOn(Utils, 'displayGlobalInfoNotification').mockImplementation(() => {});
       const rows = [{ inputs: { q: 'a' }, expectations: {} }];
+      const upsertAsync =
+        jest.fn<ReturnType<typeof useUpsertDatasetRecordsMutation>['upsertDatasetRecordsMutationAsync']>();
+      for (const response of upsertResponses) {
+        upsertAsync.mockResolvedValueOnce(response);
+      }
 
       jest.mocked(useSearchEvaluationDatasets).mockReturnValue({
         data: datasets,
@@ -171,7 +213,7 @@ describe('ExportTracesToDatasetModal', () => {
         refetch: jest.fn(async () => ({ data: rows })),
       } as unknown as ReturnType<typeof useFetchTraces>);
       jest.mocked(useUpsertDatasetRecordsMutation).mockReturnValue({
-        upsertDatasetRecordsMutationAsync: jest.fn(async () => upsertResponse),
+        upsertDatasetRecordsMutationAsync: upsertAsync,
         invalidateAfterUpsert: jest.fn(),
         isLoading: false,
       } as unknown as ReturnType<typeof useUpsertDatasetRecordsMutation>);

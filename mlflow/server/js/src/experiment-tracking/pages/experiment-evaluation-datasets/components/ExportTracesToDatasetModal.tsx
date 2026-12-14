@@ -25,45 +25,67 @@ const displayAddedToDatasetsNotification = ({
   datasets,
   traceCount,
   skippedTraceCount,
-  updatedExistingRecords,
 }: {
   intl: IntlShape;
   experimentId: string;
-  datasets: EvaluationDataset[];
+  datasets: (EvaluationDataset & { updated: boolean })[];
   traceCount: number;
   skippedTraceCount: number;
-  updatedExistingRecords: boolean;
 }) => {
+  const updatedExistingRecords = datasets.some((dataset) => dataset.updated);
+  const hasMixedResults = updatedExistingRecords && datasets.some((dataset) => !dataset.updated);
   const datasetLinks = intl.formatList(
-    datasets.map((dataset) => (
-      <Link
-        key={dataset.dataset_id}
-        componentId="mlflow.export-traces-to-dataset-modal.success-toast.dataset-link"
-        to={Routes.getExperimentPageDatasetDetailRoute(experimentId, dataset.dataset_id)}
-      >
-        {dataset.name}
-      </Link>
-    )),
+    datasets.map((dataset) => {
+      const link = (
+        <Link
+          key={dataset.dataset_id}
+          componentId="mlflow.export-traces-to-dataset-modal.success-toast.dataset-link"
+          to={Routes.getExperimentPageDatasetDetailRoute(experimentId, dataset.dataset_id)}
+        >
+          {dataset.name}
+        </Link>
+      );
+      return dataset.updated && datasets.length > 1
+        ? intl.formatMessage(
+            {
+              defaultMessage: '{name} (updated)',
+              description:
+                'A dataset in the trace export success toast whose existing records with the same inputs were updated',
+            },
+            { name: link },
+          )
+        : link;
+    }),
     { type: 'conjunction' },
   );
   // The upsert matches records on their inputs, so re-adding a trace updates its record rather than adding one.
-  const message = updatedExistingRecords
+  const message = hasMixedResults
     ? intl.formatMessage(
         {
-          defaultMessage:
-            'Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.',
+          defaultMessage: 'Added or updated {traceCount, plural, one {# trace} other {# traces}} in {datasets}.',
           description:
-            'Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links',
+            'Success toast after exporting traces to datasets with some new records and some updates; updated datasets are marked in the list of dataset links',
         },
         { traceCount, datasets: datasetLinks },
       )
-    : intl.formatMessage(
-        {
-          defaultMessage: 'Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.',
-          description: 'Success toast after adding traces to evaluation datasets; datasets is a list of dataset links',
-        },
-        { traceCount, datasets: datasetLinks },
-      );
+    : updatedExistingRecords
+      ? intl.formatMessage(
+          {
+            defaultMessage:
+              'Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.',
+            description:
+              'Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links',
+          },
+          { traceCount, datasets: datasetLinks },
+        )
+      : intl.formatMessage(
+          {
+            defaultMessage: 'Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.',
+            description:
+              'Success toast after adding traces to evaluation datasets; datasets is a list of dataset links',
+          },
+          { traceCount, datasets: datasetLinks },
+        );
   const skippedTracesMessage =
     skippedTraceCount > 0
       ? intl.formatMessage(
@@ -156,12 +178,12 @@ export const ExportTracesToDatasetModal = ({
       displayAddedToDatasetsNotification({
         intl,
         experimentId,
-        datasets: selectedDatasets,
+        datasets: selectedDatasets.map((dataset, index) => {
+          const result = results[index];
+          return { ...dataset, updated: result.status === 'fulfilled' && Boolean(result.value.updated_count) };
+        }),
         traceCount: datasetRowsToExport.length,
         skippedTraceCount: selectedTraceInfos.length - datasetRowsToExport.length,
-        updatedExistingRecords: results.some(
-          (result) => result.status === 'fulfilled' && Boolean(result.value.updated_count),
-        ),
       });
     } catch {
       Utils.displayGlobalErrorNotification(
