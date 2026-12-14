@@ -37,9 +37,14 @@ def issue_body(group: dict[str, Any], run_url: str) -> str:
     ])
 
 
-def publish(analysis: dict[str, Any], *, run_url: str, dry_run: bool) -> None:
+def publish(analysis: dict[str, Any], *, run_url: str, run_ids: set[int], dry_run: bool) -> None:
     new_count = 0
+    selected: set[int] = set()
     for group in analysis["groups"]:
+        if group["verdict"] == "rerun":
+            for job in group["jobs"]:
+                rerun(job["job_run_url"], run_ids=run_ids, selected=selected, dry_run=dry_run)
+            continue
         if group["verdict"] != "new":
             sys.stdout.write(f"{group['verdict']}: {group['summary']}\n")
             continue
@@ -56,55 +61,50 @@ def publish(analysis: dict[str, Any], *, run_url: str, dry_run: bool) -> None:
         sys.stdout.write("No new nightly issues.\n")
 
 
-def rerun(analysis: dict[str, Any], *, run_ids: set[int], dry_run: bool) -> None:
-    selected = set()
-    for group in analysis["groups"]:
-        if group["verdict"] != "rerun":
-            continue
-        for job in group["jobs"]:
-            # The schema fixes the URL format, but the agent can supply arbitrary IDs.
-            url = job["job_run_url"]
-            run, _, job_id = url.rsplit("/", 3)[1:]
-            run_id = int(run)
-            if run_id not in run_ids:
-                raise ValueError(f"Run was not supplied to Nightly: {run_id}")
-            if run_id in selected:
-                sys.stdout.write(f"Skipping {url}, already selected a job for this run.\n")
-                continue
-            selected.add(run_id)
-            workflow = api(f"actions/runs/{run_id}")
-            if workflow["status"] != "completed" or workflow["run_attempt"] != 1:
-                sys.stdout.write(f"Skipping {url}, run is active or already retried.\n")
-                continue
-            target = api(f"actions/jobs/{int(job_id)}")
-            if target["run_id"] != run_id or target["run_attempt"] != 1:
-                raise ValueError(f"Job does not belong to the first attempt of run {run_id}")
-            if target["conclusion"] not in {"failure", "timed_out"}:
-                raise ValueError(f"Job did not fail: {url}")
-            if dry_run:
-                sys.stdout.write(f"Would rerun {url}\n")
-            else:
-                sys.stdout.write(f"Rerunning {url}\n")
-                subprocess.check_call(["gh", "run", "rerun", "--repo", REPOSITORY, "--job", job_id])
+def rerun(url: str, *, run_ids: set[int], selected: set[int], dry_run: bool) -> None:
+    # The schema fixes the URL format, but the agent can supply arbitrary IDs.
+    run, _, job_id = url.rsplit("/", 3)[1:]
+    run_id = int(run)
+    if run_id not in run_ids:
+        raise ValueError(f"Run was not supplied to Nightly: {run_id}")
+    if run_id in selected:
+        sys.stdout.write(f"Skipping {url}, already selected a job for this run.\n")
+        return
+    selected.add(run_id)
+    workflow = api(f"actions/runs/{run_id}")
+    if workflow["status"] != "completed" or workflow["run_attempt"] != 1:
+        sys.stdout.write(f"Skipping {url}, run is active or already retried.\n")
+        return
+    target = api(f"actions/jobs/{int(job_id)}")
+    if target["run_id"] != run_id or target["run_attempt"] != 1:
+        raise ValueError(f"Job does not belong to the first attempt of run {run_id}")
+    if target["conclusion"] not in {"failure", "timed_out"}:
+        raise ValueError(f"Job did not fail: {url}")
+    if dry_run:
+        sys.stdout.write(f"Would rerun {url}\n")
+    else:
+        sys.stdout.write(f"Rerunning {url}\n")
+        subprocess.check_call(["gh", "run", "rerun", "--repo", REPOSITORY, "--job", job_id])
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Nightly CI analysis")
     commands = parser.add_subparsers(dest="command", required=True)
-    publish_parser = commands.add_parser("publish", help="Print or create nightly issues")
+    publish_parser = commands.add_parser(
+        "publish", help="Publish nightly issues and retry selected jobs"
+    )
     publish_parser.add_argument("--run-url", required=True, help="URL of the Nightly workflow run")
-    rerun_parser = commands.add_parser("rerun", help="Retry selected nightly jobs once")
-    rerun_parser.add_argument("--run-ids", required=True, help="Space-separated workflow run IDs")
-    for subparser in (publish_parser, rerun_parser):
-        subparser.add_argument("analysis", type=Path)
-        subparser.add_argument("--dry-run", action="store_true", help="Preview changes")
+    publish_parser.add_argument("--run-ids", required=True, help="Space-separated workflow run IDs")
+    publish_parser.add_argument("analysis", type=Path)
+    publish_parser.add_argument("--dry-run", action="store_true", help="Preview changes")
     args = parser.parse_args()
-    analysis = json.loads(args.analysis.read_text())
     if args.command == "publish":
-        publish(analysis, run_url=args.run_url, dry_run=args.dry_run)
-    elif args.command == "rerun":
-        run_ids = {int(value) for value in args.run_ids.split()}
-        rerun(analysis, run_ids=run_ids, dry_run=args.dry_run)
+        publish(
+            json.loads(args.analysis.read_text()),
+            run_url=args.run_url,
+            run_ids={int(value) for value in args.run_ids.split()},
+            dry_run=args.dry_run,
+        )
 
 
 if __name__ == "__main__":
