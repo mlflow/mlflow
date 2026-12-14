@@ -10123,6 +10123,38 @@ def test_genai_evaluate_invoke_respects_a_deny_on_the_registered_scorer(client, 
         assert resp.status_code != 403, resp.text
 
 
+@pytest.mark.parametrize("denied", [False, True], ids=["no_deny", "assessment_deny"])
+def test_genai_evaluate_invoke_respects_a_deny_on_assessments(client, denied):
+    # The job logs every scorer result to the traces as an assessment.
+    base = client.tracking_uri
+    owner, owner_pw = create_user(base)
+    user, user_pw = create_user(base)
+    exp_id = requests.post(
+        f"{base}/api/2.0/mlflow/experiments/create",
+        json={"name": f"evaluate-assessment-deny-{denied}"},
+        auth=(owner, owner_pw),
+    ).json()["experiment_id"]
+    grant_role_permission(base, user, "experiment", exp_id, "EDIT")
+    if denied:
+        grant_role_permission(base, user, "assessment", "*", "DENY")
+
+    resp = requests.post(
+        f"{base}/ajax-api/3.0/mlflow/genai/evaluate/invoke",
+        json={
+            "experiment_id": exp_id,
+            "trace_ids": ["tr-1"],
+            "serialized_scorers": ['{"name": "inline"}'],
+        },
+        auth=(user, user_pw),
+    )
+
+    if denied:
+        assert resp.status_code == 403
+    else:
+        # The gate passes; the handler may still reject the request (the trace does not exist).
+        assert resp.status_code != 403, resp.text
+
+
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
@@ -10433,6 +10465,54 @@ def test_proxy_artifact_root_listing_withholds_denied_run_ids(fastapi_client, mo
         auth=(owner, owner_pw),
     )
     assert denied.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "fastapi_client", [{"_MLFLOW_SERVER_SERVE_ARTIFACTS": "true"}], indirect=True
+)
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_proxy_artifact_listing_authorizes_a_path_sent_in_the_body(fastapi_client, api_prefix):
+    # The listing handler reads `path` from a GET JSON body when the query string is empty, so
+    # auth must judge that path rather than the destination root.
+    base = fastapi_client.tracking_uri
+    admin = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    experiment_id = _send_rest_tracking_post_request(
+        base, "/api/2.0/mlflow/experiments/create", {"name": "listing-body-path"}, auth=admin
+    ).json()["experiment_id"]
+    run_id = _send_rest_tracking_post_request(
+        base, "/api/2.0/mlflow/runs/create", {"experiment_id": experiment_id}, auth=admin
+    ).json()["run"]["info"]["run_id"]
+    upload = requests.put(
+        url=f"{base}/api/2.0/mlflow-artifacts/artifacts/{experiment_id}/{run_id}/artifacts/f.txt",
+        data=b"payload",
+        auth=admin,
+    )
+    assert upload.status_code == 200
+
+    url = f"{base}{api_prefix}/mlflow-artifacts/artifacts"
+    run_artifacts = f"{experiment_id}/{run_id}/artifacts"
+
+    experiment_denied = create_user(base)
+    grant_role_permission(base, experiment_denied[0], "experiment", experiment_id, "DENY")
+    for path in (experiment_id, run_artifacts):
+        resp = requests.get(url, json={"path": path}, auth=experiment_denied)
+        assert resp.status_code == 403
+        # Without a Content-Type header the handler still parses the body.
+        resp = requests.get(url, data=json.dumps({"path": path}), auth=experiment_denied)
+        assert resp.status_code == 403
+
+    run_denied = create_user(base)
+    grant_role_permission(base, run_denied[0], "run", "*", "DENY")
+    resp = requests.get(url, json={"path": experiment_id}, auth=run_denied)
+    assert resp.status_code == 200
+    assert run_id not in [f["path"] for f in resp.json().get("files", [])]
+    resp = requests.get(url, json={"path": run_artifacts}, auth=run_denied)
+    assert resp.status_code == 403
+
+    # A permitted caller still lists the path sent in the body.
+    resp = requests.get(url, json={"path": run_artifacts}, auth=create_user(base))
+    assert resp.status_code == 200
+    assert [f["path"] for f in resp.json()["files"]] == ["f.txt"]
 
 
 @pytest.mark.parametrize(

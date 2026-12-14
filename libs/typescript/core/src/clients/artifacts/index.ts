@@ -110,9 +110,10 @@ export function getS3TraceArtifactLocation(
 /**
  * Whether the tracking server keeps the trace's spans in the tracking store. The server sets
  * the `mlflow.trace.spansLocation` tag once it has stored spans of the trace, and readers
- * that follow the tag do not read `traces.json`. The tag is about the spans stored so far,
- * so the synchronous exporter still writes `traces.json` to S3 when the server does not
- * store the spans of its own export.
+ * that follow the tag read the spans from the server. The tag is about the spans stored so
+ * far, so the synchronous exporter still writes `traces.json` to S3 when the server does not
+ * store the spans of its own export. `MlflowClient` reads those spans as well. Other readers
+ * that follow the tag, such as the Python SDK, do not read `traces.json`.
  */
 export function areSpansInTrackingStore(traceInfo: TraceInfo): boolean {
   return traceInfo.tags?.[TraceTagKey.SPANS_LOCATION] === SpansLocation.TRACKING_STORE;

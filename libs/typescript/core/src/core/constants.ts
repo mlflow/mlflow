@@ -117,11 +117,14 @@ export const TraceTagKey = {
 
 /**
  * Values of the {@link TraceTagKey.SPANS_LOCATION} tag, which the tracking server sets to
- * say where it keeps a trace's spans.
+ * record where the spans of a trace are stored. A trace without the tag keeps its spans in
+ * the `traces.json` artifact.
  */
 export const SpansLocation = {
   TRACKING_STORE: 'TRACKING_STORE',
-};
+  ARTIFACT_REPO: 'ARTIFACT_REPO',
+  ARCHIVE_REPO: 'ARCHIVE_REPO',
+} as const;
 
 /**
  * Current version of the MLflow trace schema

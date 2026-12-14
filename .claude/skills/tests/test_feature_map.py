@@ -65,6 +65,7 @@ def features_dir(tmp_path: Path) -> Path:
 
 
 def test_shipped_map_is_valid(feature_map: ModuleType) -> None:
+    # CI clones too shallowly to contain last_proven commits.
     assert feature_map.validate(feature_map.FEATURES_DIR, check_commits=False) == []
 
 
