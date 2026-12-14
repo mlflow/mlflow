@@ -27,6 +27,7 @@ from mlflow.store.tracking.skill_registry_pagination import (
         ("status = 'active'", ["creation_timestamp DESC"], 200, "skill_versions:acme/code-review"),
         (None, None, 0, "agent_plugins"),
         ("member_name = 'review'", None, 50, "agent_plugin_versions:acme/my-plugin"),
+        (None, None, 2**63 - 1, "skills"),
     ],
 )
 def test_encode_decode_roundtrip(filter_string, order_by, offset, query_scope):
@@ -151,7 +152,7 @@ def test_decode_rejects_missing_fields():
         SkillRegistryPaginationToken.decode(incomplete)
 
 
-@pytest.mark.parametrize("offset", [-1, "abc", 1.5, True, False, None])
+@pytest.mark.parametrize("offset", [-1, "abc", 1.5, True, False, None, 2**63])
 def test_decode_rejects_invalid_offset(offset):
     payload = {
         "filter_string": None,
@@ -160,7 +161,7 @@ def test_decode_rejects_invalid_offset(offset):
         "query_scope": "skills",
     }
     token = base64.b64encode(json.dumps(payload).encode()).decode()
-    with pytest.raises(MlflowException, match=r"(?i)non-negative integer"):
+    with pytest.raises(MlflowException, match=r"(?i)between 0 and 2\*\*63 - 1"):
         SkillRegistryPaginationToken.decode(token)
 
 

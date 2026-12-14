@@ -65,9 +65,13 @@ class SkillRegistryPaginationToken:
                 "Invalid page token: missing or malformed fields."
             ) from None
         # bool is a subclass of int, so reject it explicitly.
-        if isinstance(token.offset, bool) or not isinstance(token.offset, int) or token.offset < 0:
+        if (
+            isinstance(token.offset, bool)
+            or not isinstance(token.offset, int)
+            or not 0 <= token.offset <= 2**63 - 1
+        ):
             raise MlflowException.invalid_parameter_value(
-                "Invalid page token: offset must be a non-negative integer."
+                "Invalid page token: offset must be between 0 and 2**63 - 1."
             )
         return token
 

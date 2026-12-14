@@ -45,6 +45,7 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
     new_agent_plugin_upload_path,
     to_artifact_uri,
 )
+from mlflow.store.tracking.skill_registry_pagination import SkillRegistryPaginationToken
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 
@@ -162,6 +163,20 @@ def test_search_agent_plugins_passes_pagination_and_filter_parameters():
         order_by=["name ASC"],
         page_token="previous-page",
     )
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_search_agent_plugins_rejects_out_of_range_page_token(sql_agent_plugin_store, prefix):
+    page_token = SkillRegistryPaginationToken(
+        filter_string=None,
+        order_by=None,
+        offset=2**63,
+        query_scope="agent_plugins",
+    ).encode()
+
+    response = TestClient(_create_agent_plugin_app()).get(prefix, params={"page_token": page_token})
+
+    assert response.status_code == 400, response.text
 
 
 @pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
@@ -284,7 +299,9 @@ def test_search_agent_plugins_http_matches_historical_mcp_member_and_returns_lat
     assert response.status_code == 200, response.text
     assert response.json()["agent_plugins"] == []
 
-    cross_version_query = "mcp_member_name = 'docs' AND mcp_server_name = 'com.github/github'"
+    cross_version_query = (
+        "mcp_member_name = 'code' AND mcp_server_name = 'com.atlassian/confluence'"
+    )
     response = client.get(search_path, params={"filter_string": cross_version_query})
     assert response.status_code == 200, response.text
     assert response.json()["agent_plugins"] == []
@@ -369,7 +386,8 @@ def test_delete_agent_plugin_http_handles_mcp_endpoint_references(
             session.delete(session.get(SqlMCPAccessEndpoint, endpoint_id))
 
     client = TestClient(_create_agent_plugin_app())
-    response = client.delete(f"{prefix}{path}", params={"cascade": str(cascade).lower()})
+    params = {"cascade": "true"} if cascade else {}
+    response = client.delete(f"{prefix}{path}", params=params)
 
     assert response.status_code == 200, response.text
     with store.ManagedSessionMaker() as session:
@@ -607,6 +625,42 @@ def test_agent_plugin_tag_and_alias_routes_forward_identity(
                 **expected_args, organization=organization
             )
             store.reset_mock()
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(
+    ("path", "store_method", "expected_args"),
+    [
+        (
+            "/@acme/tags/aliases/stable",
+            "delete_agent_plugin_alias",
+            {"name": "tags", "alias": "stable", "organization": "acme"},
+        ),
+        (
+            "/@acme/tags/versions/1.0.0",
+            "delete_agent_plugin_version",
+            {
+                "name": "tags",
+                "version": "1.0.0",
+                "organization": "acme",
+                "status_reason": None,
+                "last_updated_by": None,
+            },
+        ),
+    ],
+)
+def test_organization_delete_routes_allow_names_matching_unscoped_routes(
+    prefix: str, path: str, store_method: str, expected_args: dict[str, str | None]
+):
+    store = mock.Mock()
+    client = TestClient(_create_agent_plugin_app())
+
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        response = client.delete(f"{prefix}{path}")
+
+    assert response.status_code == 200, response.text
+    getattr(store, store_method).assert_called_once_with(**expected_args)
+    store.delete_agent_plugin_tag.assert_not_called()
 
 
 @pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
@@ -1093,16 +1147,19 @@ def test_agent_plugin_version_routes_return_404_for_valid_missing_version(
 
 @pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
 @pytest.mark.parametrize(
-    ("path", "organization", "filter_string"),
+    ("path", "name", "organization", "filter_string"),
     [
-        ("demo/versions", "", "mcp_member_name = 'remote'"),
-        ("@acme/demo/versions", "acme", "mcp_server_name = 'acme/search'"),
+        ("demo/versions", "demo", "", "mcp_member_name = 'remote'"),
+        ("@acme/demo/versions", "demo", "acme", "mcp_server_name = 'acme/search'"),
+        ("@acme/aliases/versions", "aliases", "acme", "mcp_server_name = 'acme/search'"),
+        ("@acme/versions/versions", "versions", "acme", "mcp_server_name = 'acme/search'"),
     ],
 )
 def test_search_agent_plugin_versions_forwards_query_parameters(
-    prefix: str, path: str, organization: str, filter_string: str
+    prefix: str, path: str, name: str, organization: str, filter_string: str
 ):
     version = _agent_plugin_version_entity()
+    version.name = name
     version.organization = organization
     store = mock.Mock()
     store.search_agent_plugin_versions.return_value = PagedList([version], token="next-token")
@@ -1124,7 +1181,7 @@ def test_search_agent_plugin_versions_forwards_query_parameters(
     assert response.json()["agent_plugin_versions"][0]["organization"] == organization
     assert response.json()["next_page_token"] == "next-token"
     store.search_agent_plugin_versions.assert_called_once_with(
-        name="demo",
+        name=name,
         organization=organization,
         filter_string=filter_string,
         max_results=20,

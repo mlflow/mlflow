@@ -13,6 +13,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from starlette.convertors import Convertor, register_url_convertor
 from starlette.datastructures import UploadFile
 
 from mlflow.entities.agent_plugin import AgentPlugin
@@ -42,7 +43,23 @@ from mlflow.utils.validation import (
     _validate_organization_name,
 )
 
-_AGENT_PLUGIN_NAME_PATH_PATTERN = r"^[^@/][^/]*$"
+_AGENT_PLUGIN_NAME_PATH_REGEX = r"[^@/][^/]*"
+_AGENT_PLUGIN_NAME_PATH_PATTERN = rf"^{_AGENT_PLUGIN_NAME_PATH_REGEX}$"
+
+
+class _AgentPluginNameConvertor(Convertor):
+    regex = _AGENT_PLUGIN_NAME_PATH_REGEX
+
+    def convert(self, value: str) -> str:
+        return value
+
+    def to_string(self, value: str) -> str:
+        return value
+
+
+register_url_convertor("agent_plugin_name", _AgentPluginNameConvertor())
+
+
 AgentPluginNamePath = Annotated[str, Path(pattern=_AGENT_PLUGIN_NAME_PATH_PATTERN)]
 
 
@@ -538,7 +555,7 @@ def get_organization_agent_plugin(
     return _get_agent_plugin(name=name, organization=organization)
 
 
-@agent_plugin_router.get("/{name}", response_model=AgentPluginResponse)
+@agent_plugin_router.get("/{name:agent_plugin_name}", response_model=AgentPluginResponse)
 def get_agent_plugin(name: AgentPluginNamePath) -> AgentPluginResponse:
     return _get_agent_plugin(name=name)
 
@@ -579,7 +596,7 @@ def update_organization_agent_plugin(
     )
 
 
-@agent_plugin_router.patch("/{name}", response_model=AgentPluginResponse)
+@agent_plugin_router.patch("/{name:agent_plugin_name}", response_model=AgentPluginResponse)
 def update_agent_plugin(
     name: AgentPluginNamePath,
     body: UpdateAgentPluginRequest,
@@ -805,19 +822,19 @@ def delete_organization_agent_plugin_version_tag(
     )
 
 
-@agent_plugin_router.post("/{name}/tags")
+@agent_plugin_router.post("/{name:agent_plugin_name}/tags")
 def set_agent_plugin_tag(
     name: AgentPluginNamePath, body: SetAgentPluginTagRequest
 ) -> dict[str, Any]:
     return _set_agent_plugin_tag(name=name, key=body.key, value=body.value)
 
 
-@agent_plugin_router.delete("/{name}/tags/{key:path}")
+@agent_plugin_router.delete("/{name:agent_plugin_name}/tags/{key:path}")
 def delete_agent_plugin_tag(name: AgentPluginNamePath, key: str) -> dict[str, Any]:
     return _delete_agent_plugin_tag(name=name, key=key)
 
 
-@agent_plugin_router.post("/{name}/versions/{version}/tags")
+@agent_plugin_router.post("/{name:agent_plugin_name}/versions/{version}/tags")
 def set_agent_plugin_version_tag(
     name: AgentPluginNamePath,
     version: str,
@@ -831,7 +848,7 @@ def set_agent_plugin_version_tag(
     )
 
 
-@agent_plugin_router.delete("/{name}/versions/{version}/tags/{key:path}")
+@agent_plugin_router.delete("/{name:agent_plugin_name}/versions/{version}/tags/{key:path}")
 def delete_agent_plugin_version_tag(
     name: AgentPluginNamePath,
     version: str,
@@ -840,7 +857,7 @@ def delete_agent_plugin_version_tag(
     return _delete_agent_plugin_version_tag(name=name, version=version, key=key)
 
 
-@agent_plugin_router.post("/{name}/aliases")
+@agent_plugin_router.post("/{name:agent_plugin_name}/aliases")
 def set_agent_plugin_alias(
     name: AgentPluginNamePath,
     body: SetAgentPluginAliasRequest,
@@ -862,7 +879,9 @@ def set_organization_agent_plugin_alias(
     )
 
 
-@agent_plugin_router.get("/{name}/aliases/{alias}", response_model=AgentPluginVersionResponse)
+@agent_plugin_router.get(
+    "/{name:agent_plugin_name}/aliases/{alias}", response_model=AgentPluginVersionResponse
+)
 def get_agent_plugin_version_by_alias(
     name: AgentPluginNamePath,
     alias: str,
@@ -885,7 +904,7 @@ def get_organization_agent_plugin_version_by_alias(
     )
 
 
-@agent_plugin_router.delete("/{name}/aliases/{alias}")
+@agent_plugin_router.delete("/{name:agent_plugin_name}/aliases/{alias}")
 def delete_agent_plugin_alias(name: AgentPluginNamePath, alias: str) -> dict[str, Any]:
     return _delete_agent_plugin_alias(name=name, alias=alias)
 
@@ -899,7 +918,7 @@ def delete_organization_agent_plugin_alias(
     return _delete_agent_plugin_alias(name=name, organization=organization, alias=alias)
 
 
-@agent_plugin_router.delete("/{name}/versions/{version}")
+@agent_plugin_router.delete("/{name:agent_plugin_name}/versions/{version}")
 def delete_agent_plugin_version(
     name: AgentPluginNamePath,
     version: str,
@@ -931,7 +950,7 @@ def delete_organization_agent_plugin_version(
     )
 
 
-@agent_plugin_router.delete("/{name}")
+@agent_plugin_router.delete("/{name:agent_plugin_name}")
 def delete_agent_plugin(
     name: AgentPluginNamePath,
     cascade: bool = Query(False),
@@ -996,7 +1015,9 @@ def create_organization_agent_plugin_version(
     )
 
 
-@agent_plugin_router.post("/{name}/versions", response_model=AgentPluginVersionResponse)
+@agent_plugin_router.post(
+    "/{name:agent_plugin_name}/versions", response_model=AgentPluginVersionResponse
+)
 def create_agent_plugin_version(
     name: AgentPluginNamePath,
     body: CreateAgentPluginVersionRequest,
@@ -1032,7 +1053,9 @@ def get_organization_agent_plugin_version(
     return _get_agent_plugin_version(name=name, version=version, organization=organization)
 
 
-@agent_plugin_router.get("/{name}/versions/{version}", response_model=AgentPluginVersionResponse)
+@agent_plugin_router.get(
+    "/{name:agent_plugin_name}/versions/{version}", response_model=AgentPluginVersionResponse
+)
 def get_agent_plugin_version(name: AgentPluginNamePath, version: str) -> AgentPluginVersionResponse:
     return _get_agent_plugin_version(name=name, version=version)
 
@@ -1085,7 +1108,9 @@ def search_organization_agent_plugin_versions(
     )
 
 
-@agent_plugin_router.get("/{name}/versions", response_model=SearchAgentPluginVersionsResponse)
+@agent_plugin_router.get(
+    "/{name:agent_plugin_name}/versions", response_model=SearchAgentPluginVersionsResponse
+)
 def search_agent_plugin_versions(
     name: AgentPluginNamePath,
     filter_string: str | None = Query(None),
@@ -1145,7 +1170,9 @@ def update_organization_agent_plugin_version(
     )
 
 
-@agent_plugin_router.patch("/{name}/versions/{version}", response_model=AgentPluginVersionResponse)
+@agent_plugin_router.patch(
+    "/{name:agent_plugin_name}/versions/{version}", response_model=AgentPluginVersionResponse
+)
 def update_agent_plugin_version(
     name: AgentPluginNamePath,
     version: str,
