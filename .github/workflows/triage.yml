@@ -1,5 +1,7 @@
 # Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
 # gh workflow run triage.yml --ref <branch> -F issue_number=<number> -F dry_run=true
+# Share the Actions run URL when reporting a dry run in a PR description or comment.
+# To avoid unnecessary cross-references, don't mention the issue used for the dry run.
 # A dry run previews triage without updating the issue.
 # Sonnet/medium is the dispatch default for workflow smoke tests. Opus/high matches
 # automatic issue runs unless the TRIAGE_MODEL or TRIAGE_EFFORT repository variables override them:
@@ -609,7 +611,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ needs.issue.outputs.number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           marker="<!-- mlflow-triage-run:$GITHUB_RUN_ID -->"
           body="An automated agent is triaging this issue. The triage report will replace this comment when it is ready. [Follow the workflow run]($RUN_URL). $marker"
@@ -703,8 +705,7 @@ jobs:
         env:
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
-          # Providers the agent may call to reproduce integration bugs. Keep in sync with
-          # "Calling model providers" in .claude/skills/triage/runtime.md.
+          # Keep in sync with .claude/skills/model-providers.md.
           GATEWAY_PROVIDERS: anthropic,openai,gemini
           GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
@@ -922,7 +923,7 @@ jobs:
           OTEL_LOG_TOOL_DETAILS: "1"
           OTEL_LOG_TOOL_CONTENT: "1"
           TELEMETRY_SOCKET: ${{ runner.temp }}/triage-telemetry.sock
-          OTEL_RESOURCE_ATTRIBUTES: github.issue_number=${{ needs.issue.outputs.number }},github.issue_url=${{ needs.issue.outputs.url }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OTEL_RESOURCE_ATTRIBUTES: github.issue_number=${{ needs.issue.outputs.number }},github.issue_url=${{ needs.issue.outputs.url }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           mkdir -p "$AGENT_BROWSER_SCREENSHOT_DIR"
           mkdir -p "${TMPDIR:-/tmp}"
@@ -943,6 +944,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
+            --settings .claude/skills/triage/settings.json \
             --disallowed-tools "WebSearch,WebFetch" \
             --print \
             --verbose \
@@ -1067,14 +1069,19 @@ jobs:
               max_results: 100,
               sql_warehouse_id: $warehouse
             }')
-          # Spans can take a few minutes to be ingested after the agent exits.
+          # Give span ingestion up to a minute, including time spent on search requests.
+          deadline=$((SECONDS + 60))
+          poll_interval=5
           ids='[]'
-          for _ in $(seq 1 20); do
-            ids=$(curl -sS --fail-with-body --max-time 30 --oauth2-bearer "$TOKEN" \
+          while (( (remaining = deadline - SECONDS) > 0 )); do
+            ids=$(curl -sS --fail-with-body --max-time "$((remaining < 30 ? remaining : 30))" \
+              --oauth2-bearer "$TOKEN" \
               -H "Content-Type: application/json" --data-binary "$search" \
               "$DATABRICKS_HOST/api/4.0/mlflow/traces/search" | jq -c '[.trace_infos[]?.trace_id]') || ids='[]'
-            [ "$ids" != '[]' ] && break
-            sleep 15
+            if [[ "$ids" != '[]' ]] || (( SECONDS + poll_interval >= deadline )); then
+              break
+            fi
+            sleep "$poll_interval"
           done
           if [ "$ids" = '[]' ]; then
             echo "::warning::No traces found for session $SESSION_ID"
@@ -1279,7 +1286,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           COMMENT_ID: ${{ needs.start_triage.outputs.comment_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           marker="<!-- mlflow-triage-run:$GITHUB_RUN_ID -->"
           body=$(gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq .body)

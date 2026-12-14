@@ -25,6 +25,8 @@ from mlflow.gateway.providers.utils import send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
+from mlflow.utils.workspace_context import get_request_workspace
+from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers import Scorer
@@ -333,6 +335,10 @@ class JudgeGuardrail(Guardrail):
         )
         # Bypass guardrails on the sanitization call to prevent recursive loops.
         headers[_SANITIZE_BYPASS_HEADER] = "1"
+        # Resolve the action endpoint in the guarded request's workspace. Without the header,
+        # the server resolves the name in the default workspace.
+        if ws := get_request_workspace():
+            headers[WORKSPACE_HEADER_NAME] = ws
         if self.host_header:
             headers["Host"] = self.host_header
         server_hostname = self._tls_server_hostname(url)

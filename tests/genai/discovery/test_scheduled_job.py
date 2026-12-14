@@ -1,3 +1,4 @@
+import os
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
@@ -672,3 +673,78 @@ def test_a_long_failure_message_is_truncated_rather_than_dropped():
     assert len(described) == MAX_ERROR_TAG_LENGTH
     assert described.startswith("RuntimeError: xxx")
     assert described.endswith("…")
+
+
+def test_an_occurrence_calls_its_gateway_endpoint_as_the_schedule_owner(occurrence, monkeypatch):
+    # setenv (not delenv) so monkeypatch restores both after the job overwrites os.environ
+    monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "")
+    monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "internal-token")
+    seen = {}
+
+    def analyze(**kwargs):
+        seen["username"] = os.environ.get("MLFLOW_TRACKING_USERNAME")
+        seen["password"] = os.environ.get("MLFLOW_TRACKING_PASSWORD")
+        return _result()
+
+    occurrence.discover.side_effect = analyze
+
+    occurrence.run(model="gateway:/judge", username="alice")
+
+    assert seen == {"username": "alice", "password": "internal-token"}
+    occurrence.client.set_terminated.assert_called_once_with(
+        "run-scheduled", RunStatus.to_string(RunStatus.FINISHED)
+    )
+
+
+def test_an_unowned_gateway_schedule_fails_its_run_and_says_to_save_it_again(
+    occurrence, monkeypatch
+):
+    # Holding the internal token is what tells the job its server authenticates gateway calls.
+    monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "internal-token")
+    monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "")
+
+    with pytest.raises(MlflowException, match="Save the schedule again"):
+        occurrence.run(model="gateway:/judge")
+
+    # The endpoint is never called: it would only answer "You are not authenticated".
+    occurrence.discover.assert_not_called()
+    error = occurrence.client.set_tag.call_args_list[-1].args
+    assert error[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
+    assert "AI Gateway endpoint 'judge'" in error[2]
+    occurrence.client.set_terminated.assert_called_once_with(
+        "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
+    )
+    # The next occurrence must cover this window again.
+    occurrence.write_checkpoint.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("token", "password", "model"),
+    [
+        # A server without authentication: its endpoints ask for no identity.
+        (None, "", "gateway:/judge"),
+        # A provider called directly never goes through the gateway.
+        ("internal-token", "", "openai:/gpt-4o"),
+        ("internal-token", "", None),
+        # A server started with MLflow credentials of its own, which the gateway call presents.
+        ("internal-token", "server-password", "gateway:/judge"),
+    ],
+)
+def test_an_occurrence_that_needs_no_owner_runs_without_one(
+    occurrence, monkeypatch, token, password, model
+):
+    if token is None:
+        monkeypatch.delenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", token)
+    monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "server-user")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", password)
+
+    occurrence.run(model=model)
+
+    occurrence.discover.assert_called_once()
+    # Left as the server set them: no owner means nobody to identify as.
+    assert os.environ["MLFLOW_TRACKING_USERNAME"] == "server-user"
+    assert os.environ["MLFLOW_TRACKING_PASSWORD"] == password
