@@ -29,15 +29,32 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 
 @pytest.mark.parametrize(
-    "comment",
+    ("comment", "model", "effort"),
     [
-        "/review",
-        "/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->",
-        "/review<!-- first -->\n<!-- second\nmarker -->",
+        ("/review", "", ""),
+        ("/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->", "", ""),
+        ("/review<!-- first -->\n<!-- second\nmarker -->", "", ""),
+        ("/review -e medium", "", "medium"),
+        ("/review --model=system.ai.claude-haiku-5-5", "system.ai.claude-haiku-5-5", ""),
+        (
+            "/review -m system.ai.claude-sonnet-5-5 -e xhigh <!-- marker -->",
+            "system.ai.claude-sonnet-5-5",
+            "xhigh",
+        ),
+        (
+            '/review --effort max --model "system.ai.claude-opus-5-5"',
+            "system.ai.claude-opus-5-5",
+            "max",
+        ),
     ],
 )
 def test_collect_review_request(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, comment: str
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    comment: str,
+    model: str,
+    effort: str,
 ) -> None:
     context = {"state": "open", "head": {"sha": REVIEWED}}
     command = Mock(return_value=json.dumps(context))
@@ -53,7 +70,32 @@ def test_collect_review_request(
         sys.executable, cli.PR_CONTEXT, "--repo", args.repo, "--pr-number", "1"
     )
     assert json.loads(args.out_path.read_text()) == context
-    assert "allowed=true" in output.read_text().splitlines()
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "head": REVIEWED,
+        "allowed": "true",
+        "model": model,
+        "effort": effort,
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        "--unknown",
+        "--eff high",
+        "-m",
+        "-e high extra",
+        '--effort ""',
+        '-m "system.ai.claude-opus-5-5\nallowed=true"',
+        '-e "high\rmodel=other"',
+    ],
+)
+def test_collect_rejects_invalid_options(
+    cli: ModuleType, options: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit, match="^2$"):
+        cli.collect(argparse.Namespace(comment=f"/review {options}"))
+    assert "/review: error:" in capsys.readouterr().err
 
 
 def test_collect_ignores_request_with_visible_text(
