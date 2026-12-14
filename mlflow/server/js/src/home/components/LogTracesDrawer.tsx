@@ -22,6 +22,7 @@ import OpenAiLogoDark from '../../common/static/logos/openai-dark.svg';
 import LangChainLogo from '../../common/static/logos/langchain.svg';
 import LangChainLogoDark from '../../common/static/logos/langchain-dark.png';
 import LangGraphLogo from '../../common/static/logos/langgraph.svg';
+import LangGraphLogoDark from '../../common/static/logos/langgraph-dark.svg';
 import AnthropicLogo from '../../common/static/logos/anthropic.svg';
 import AnthropicLogoDark from '../../common/static/logos/anthropic-dark.png';
 import DspyLogo from '../../common/static/logos/dspy.png';
@@ -32,6 +33,7 @@ import LlamaIndexLogo from '../../common/static/logos/llamaindex.png';
 import AutoGenLogo from '../../common/static/logos/autogen.png';
 import CrewAILogo from '../../common/static/logos/crewai.png';
 import { useHomePageViewState } from '../HomePageViewStateContext';
+import { SetupOptionButton } from './SetupOptionButton';
 
 type SupportedQuickstartFlavor = QUICKSTART_FLAVOR;
 
@@ -59,6 +61,7 @@ const frameworks: FrameworkDefinition[] = [
     id: 'langgraph',
     message: 'LangGraph',
     logo: LangGraphLogo,
+    selectedLogo: LangGraphLogoDark,
   },
   {
     id: 'dspy',
@@ -147,10 +150,10 @@ export const LogTracesDrawer = () => {
           >
             <span
               css={{
-                borderRadius: theme.borders.borderRadiusSm,
+                borderRadius: theme.borders.borderRadiusMd,
                 background: theme.colors.actionDefaultBackgroundHover,
                 padding: theme.spacing.xs,
-                color: theme.colors.blue500,
+                color: theme.colors.actionLinkDefault,
                 height: 'min-content',
                 display: 'flex',
                 alignItems: 'center',
@@ -190,48 +193,18 @@ export const LogTracesDrawer = () => {
               maxWidth: 260,
             }}
           >
-            {frameworks.map((framework) => {
-              const isSelected = framework.id === selectedFramework;
-              const logoSrc = isSelected && framework.selectedLogo ? framework.selectedLogo : framework.logo;
-              return (
-                <button
-                  key={framework.id}
-                  type="button"
-                  onClick={() => setSelectedFramework(framework.id)}
-                  data-component-id="mlflow.home.log_traces.drawer.select-framework"
-                  aria-pressed={isSelected}
-                  css={{
-                    border: 0,
-                    borderRadius: theme.borders.borderRadiusSm,
-                    padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
-                    textAlign: 'left' as const,
-                    cursor: 'pointer',
-                    backgroundColor: isSelected
-                      ? theme.colors.actionPrimaryBackgroundDefault
-                      : theme.colors.backgroundSecondary,
-                    color: isSelected ? theme.colors.actionPrimaryTextDefault : theme.colors.textPrimary,
-                    transition: 'background 150ms ease',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: theme.spacing.sm,
-                    '&:hover': {
-                      backgroundColor: isSelected
-                        ? theme.colors.actionPrimaryBackgroundHover
-                        : theme.colors.actionDefaultBackgroundHover,
-                    },
-                    '&:focus-visible': {
-                      outline: `2px solid ${theme.colors.actionPrimaryBackgroundHover}`,
-                      outlineOffset: 2,
-                    },
-                  }}
-                >
-                  {logoSrc && (
-                    <img src={logoSrc} width={28} height={28} alt="icon" aria-hidden css={{ display: 'block' }} />
-                  )}
-                  {framework.message}
-                </button>
-              );
-            })}
+            {frameworks.map((framework) => (
+              <SetupOptionButton
+                key={framework.id}
+                selected={framework.id === selectedFramework}
+                onSelect={() => setSelectedFramework(framework.id)}
+                componentId="mlflow.home.log_traces.drawer.select-framework"
+                logo={framework.logo}
+                selectedLogo={framework.selectedLogo}
+              >
+                {framework.message}
+              </SetupOptionButton>
+            ))}
             <Spacer size="sm" />
             <a
               href={MORE_INTEGRATIONS_URL}
@@ -263,7 +236,7 @@ export const LogTracesDrawer = () => {
               borderRadius: theme.borders.borderRadiusLg,
               padding: theme.spacing.lg,
               backgroundColor: theme.colors.backgroundPrimary,
-              boxShadow: theme.shadows.xs,
+              boxShadow: '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
             }}
           >
             <section

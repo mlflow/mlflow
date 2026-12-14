@@ -50,6 +50,8 @@ jobs:
                                 app { slug }
                                 workflowRun {
                                   databaseId
+                                  url
+                                  runAttempt
                                   event
                                   createdAt
                                   workflow { resourcePath }
@@ -93,27 +95,27 @@ jobs:
             | ($run.workflow.resourcePath | endswith("/protect.yml")) as $is_protect
             # Every non-skipped job must be fast; Protect is exempt.
             | select($is_protect or all(.[] | select(.conclusion != "SKIPPED"); fast))
-            | "\($run.databaseId) \($is_protect)"
+            | "\($run.databaseId) \($is_protect) \($run.url)/attempts/\($run.runAttempt)"
           ' <<< "$pages")
 
           rerun() {
-            echo "Rerunning https://github.com/$GH_REPO/actions/runs/$1"
+            echo "Rerunning failed jobs from $2"
             gh run rerun "$1" --failed --repo "$GH_REPO" || echo "Failed to rerun $1"
           }
 
           # Submit Protect last because it polls the other checks for failures.
-          protect_id=""
+          protect=()
           if [ -n "$rows" ]; then
-            while read -r id is_protect; do
+            while read -r id is_protect url; do
               if [ "$is_protect" = "true" ]; then
-                protect_id=$id
+                protect=("$id" "$url")
               else
-                rerun "$id" &
+                rerun "$id" "$url" &
               fi
             done <<< "$rows"
           fi
 
           wait
-          if [ -n "$protect_id" ]; then
-            rerun "$protect_id"
+          if (( ${#protect[@]} )); then
+            rerun "${protect[@]}"
           fi

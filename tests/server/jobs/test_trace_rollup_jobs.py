@@ -16,31 +16,15 @@ from mlflow.server.jobs.utils import (
     register_periodic_tasks,
 )
 from mlflow.store.db.trace_rollups import RollupBuildStats, RollupFamilyBuildStats
+from mlflow.store.tracing.abstract_store import AbstractTraceStore
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing import trace_rollup_service
 from mlflow.tracing.trace_rollup_service import (
     run_sql_trace_rollup_scheduler,
     validate_and_resolve_sql_trace_rollup_schedule,
 )
 
-
-class _RecordingHuey:
-    def __init__(self):
-        self.tasks = {}
-        self.locks = {}
-
-    def periodic_task(self, validation):
-        def decorator(fn):
-            self.tasks[fn.__name__] = (validation, fn)
-            return fn
-
-        return decorator
-
-    def lock_task(self, lock_name):
-        def decorator(fn):
-            self.locks[fn.__name__] = lock_name
-            return fn
-
-        return decorator
+from tests.server.jobs.helpers import RecordingHuey
 
 
 def _stats():
@@ -86,7 +70,7 @@ def test_rollup_schedule_rejects_invalid_cron(monkeypatch, schedule):
 def test_register_periodic_tasks_includes_locked_rollup_scheduler(monkeypatch):
     monkeypatch.setenv(MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.name, "true")
     monkeypatch.delenv(MLFLOW_TRACE_ROLLUPS_SCHEDULE.name, raising=False)
-    huey = _RecordingHuey()
+    huey = RecordingHuey()
 
     register_periodic_tasks(huey)
 
@@ -94,9 +78,16 @@ def test_register_periodic_tasks_includes_locked_rollup_scheduler(monkeypatch):
     assert huey.locks["sql_trace_rollup_scheduler"] == "sql-trace-rollup-scheduler-lock"
 
 
-def test_periodic_worker_initializes_tracking_store_from_public_server_config(monkeypatch):
+@pytest.mark.parametrize("trace_store_uri", [None, "test://host/namespace?option=value"])
+def test_periodic_worker_initializes_tracking_store_from_public_server_config(
+    monkeypatch, trace_store_uri
+):
     monkeypatch.setenv("MLFLOW_BACKEND_STORE_URI", "sqlite:///primary.db")
     monkeypatch.setenv("MLFLOW_DEFAULT_ARTIFACT_ROOT", "file:///artifacts")
+    if trace_store_uri is None:
+        monkeypatch.delenv("MLFLOW_TRACE_STORE_URI", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", trace_store_uri)
     expected = Mock(engine=object())
     get_store = Mock(return_value=expected)
     monkeypatch.setattr("mlflow.tracking._tracking_service.utils._get_store", get_store)
@@ -105,6 +96,7 @@ def test_periodic_worker_initializes_tracking_store_from_public_server_config(mo
     get_store.assert_called_once_with(
         store_uri="sqlite:///primary.db",
         artifact_uri="file:///artifacts",
+        trace_store_uri=trace_store_uri,
     )
 
 
@@ -134,7 +126,7 @@ def test_registered_periodic_services_share_tracking_store(monkeypatch):
         "mlflow.server.jobs.utils.initialize_periodic_tasks_tracking_store",
         Mock(return_value=tracking_store),
     )
-    huey = _RecordingHuey()
+    huey = RecordingHuey()
 
     register_periodic_tasks(huey)
     huey.tasks["trace_archival_scheduler"][1]()
@@ -158,7 +150,7 @@ def test_periodic_tasks_initialize_store_lazily_and_retry_after_failure(monkeypa
     monkeypatch.setattr(
         "mlflow.server.jobs.utils._get_trace_archival_scheduler_settings", Mock(return_value=None)
     )
-    huey = _RecordingHuey()
+    huey = RecordingHuey()
 
     register_periodic_tasks(huey)
 
@@ -176,7 +168,7 @@ def test_periodic_tasks_initialize_store_lazily_and_retry_after_failure(monkeypa
 def test_invalid_schedule_is_ignored_when_rollups_are_disabled(monkeypatch):
     monkeypatch.setenv(MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.name, "false")
     monkeypatch.setenv(MLFLOW_TRACE_ROLLUPS_SCHEDULE.name, "invalid")
-    huey = _RecordingHuey()
+    huey = RecordingHuey()
 
     register_periodic_tasks(huey)
 
@@ -190,7 +182,7 @@ def test_invalid_schedule_fails_registration_when_rollups_are_enabled(monkeypatc
     monkeypatch.setenv(MLFLOW_TRACE_ROLLUPS_SCHEDULE.name, "invalid")
 
     with pytest.raises(MlflowException, match="five-field UTC cron"):
-        register_periodic_tasks(_RecordingHuey())
+        register_periodic_tasks(RecordingHuey())
 
 
 @pytest.mark.parametrize(
@@ -205,7 +197,7 @@ def test_rollup_positive_integer_settings_are_validated_at_registration(
     monkeypatch.setenv(variable.name, value)
 
     with pytest.raises(MlflowException, match=variable.name):
-        register_periodic_tasks(_RecordingHuey())
+        register_periodic_tasks(RecordingHuey())
 
 
 def test_scheduler_noops_when_rollups_are_disabled(monkeypatch):
@@ -222,7 +214,7 @@ def test_service_entrypoint_logs_historical_bootstrap(monkeypatch, caplog):
     monkeypatch.setenv(MLFLOW_SERVER_ENABLE_JOB_EXECUTION.name, "false")
     monkeypatch.setenv(MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.name, "true")
     engine = object()
-    tracking_store = Mock(engine=engine)
+    tracking_store = Mock(spec=SqlAlchemyStore, engine=engine, _has_external_trace_store=False)
     expected = _stats()
     maintenance = Mock(return_value=expected)
     monkeypatch.setattr(trace_rollup_service, "run_sql_trace_rollups", maintenance)
@@ -239,14 +231,20 @@ def test_service_entrypoint_logs_historical_bootstrap(monkeypatch, caplog):
     )
 
 
-def test_scheduler_noops_for_non_sql_tracking_store(monkeypatch):
+def test_scheduler_rejects_non_sql_trace_store(monkeypatch, db_uri, tmp_path):
     monkeypatch.setenv(MLFLOW_SERVER_ENABLE_JOB_EXECUTION.name, "true")
     monkeypatch.setenv(MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.name, "true")
     maintenance = Mock()
     monkeypatch.setattr(trace_rollup_service, "run_sql_trace_rollups", maintenance)
 
-    assert run_sql_trace_rollup_scheduler(object()) is None
-    maintenance.assert_not_called()
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(AbstractTraceStore())
+    try:
+        with pytest.raises(MlflowException, match="built-in SQLAlchemy trace store"):
+            run_sql_trace_rollup_scheduler(store)
+        maintenance.assert_not_called()
+    finally:
+        store._dispose_engine()
 
 
 def test_scheduler_delegates_to_shared_maintenance_path(monkeypatch):
@@ -255,7 +253,7 @@ def test_scheduler_delegates_to_shared_maintenance_path(monkeypatch):
     monkeypatch.setenv(MLFLOW_TRACE_ROLLUPS_MAX_PARTITIONS_PER_RUN.name, "7")
     monkeypatch.setenv(MLFLOW_TRACE_ROLLUPS_MAX_WORKERS.name, "3")
     engine = object()
-    tracking_store = Mock(engine=engine)
+    tracking_store = Mock(spec=SqlAlchemyStore, engine=engine, _has_external_trace_store=False)
     expected = _stats()
     maintenance = Mock(return_value=expected)
     monkeypatch.setattr(trace_rollup_service, "run_sql_trace_rollups", maintenance)

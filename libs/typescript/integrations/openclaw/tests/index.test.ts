@@ -306,7 +306,7 @@ describe('closePendingSpans', () => {
   it('ends and clears all pending subagent spans', () => {
     const s1 = makePending('sub-1');
     const trace = makeActiveTrace();
-    trace.pendingSubagents.set('sub-1', s1);
+    trace.pendingSubagents.set('sub-1', { ...s1, mode: 'run' });
     closePendingSpans(trace);
     expect(s1.span.end).toHaveBeenCalledTimes(1);
     expect(trace.pendingSubagents.size).toBe(0);

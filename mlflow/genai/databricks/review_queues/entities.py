@@ -1,9 +1,17 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from mlflow.genai.utils.enum_utils import StrEnum
+from mlflow.tracking import get_tracking_uri
 from mlflow.utils.annotations import experimental
+from mlflow.utils.databricks_utils import (
+    get_databricks_host_creds,
+    get_workspace_id,
+    get_workspace_url,
+    is_databricks_default_tracking_uri,
+)
 
 
 def _parse_time_ms(value: str | None) -> int | None:
@@ -21,7 +29,7 @@ def _experiment_id(resource_name: str) -> str:
     return resource_name.split("/")[1]
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 class ReviewQueueType(StrEnum):
     """The flavor of a Databricks review queue."""
 
@@ -29,7 +37,7 @@ class ReviewQueueType(StrEnum):
     CUSTOM = "CUSTOM"
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 class ItemKind(StrEnum):
     """What a review queue item points at."""
 
@@ -37,7 +45,7 @@ class ItemKind(StrEnum):
     DATASET_RECORD = "DATASET_RECORD"
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 class ReviewStatus(StrEnum):
     """Per-item review status."""
 
@@ -46,7 +54,7 @@ class ReviewStatus(StrEnum):
     DECLINED = "DECLINED"
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 class QuestionType(StrEnum):
     """The kind of answer a review question collects."""
 
@@ -54,7 +62,7 @@ class QuestionType(StrEnum):
     EXPECTATION = "EXPECTATION"
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class InputPassFail:
     """A pass/fail toggle."""
@@ -75,7 +83,7 @@ class InputPassFail:
         }
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class InputCategorical:
     """A single- or multi-select from a fixed set of options."""
@@ -89,7 +97,7 @@ class InputCategorical:
         return {"options": list(self.options), "multi_select": self.multi_select}
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class InputNumeric:
     """A numeric input, optionally bounded."""
@@ -107,7 +115,7 @@ class InputNumeric:
         }
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class InputText:
     """A free-form text input."""
@@ -134,7 +142,7 @@ def _input_from_dict(d: dict[str, Any]) -> QuestionInput | None:
     return None
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class ReviewQuestion:
     """An experiment-scoped question that reviewers answer."""
@@ -172,7 +180,7 @@ class ReviewQuestion:
         )
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class ReviewQueue:
     """An experiment-scoped worklist of items for reviewers.
@@ -212,8 +220,27 @@ class ReviewQueue:
             update_time_ms=_parse_time_ms(d.get("update_time")),
         )
 
+    @property
+    def url(self) -> str:
+        """A link to the queue in the Databricks UI, like a labeling session's ``url``."""
+        query = {"selectedQueueId": self.queue_id}
+        tracking_uri = get_tracking_uri()
+        # A notebook's own workspace is the one queues are read from only with the default
+        # `databricks` tracking URI; a profile such as `databricks://remote` can name another.
+        if is_databricks_default_tracking_uri(tracking_uri) and (
+            workspace_url := get_workspace_url()
+        ):
+            # Name the workspace, as the UI's links do.
+            host = workspace_url
+            if (workspace_id := get_workspace_id()) and str(workspace_id) != "0":
+                query = {"o": str(workspace_id), **query}
+        else:
+            host = get_databricks_host_creds(tracking_uri).host
+        path = f"/ml/experiments/{self.experiment_id}/review-queue"
+        return f"{host.rstrip('/')}{path}?{urlencode(query)}"
 
-@experimental(version="3.18.0")
+
+@experimental(version="3.17.1")
 @dataclass
 class ReviewQueueMember:
     """A reviewer assigned to a queue."""
@@ -231,7 +258,7 @@ class ReviewQueueMember:
         )
 
 
-@experimental(version="3.18.0")
+@experimental(version="3.17.1")
 @dataclass
 class ReviewQueueItem:
     """One item attached to a queue, plus its review status.
@@ -276,4 +303,106 @@ class ReviewQueueItem:
             added_by=d.get("added_by"),
             create_time_ms=_parse_time_ms(d.get("create_time")),
             update_time_ms=_parse_time_ms(d.get("update_time")),
+        )
+
+
+@experimental(version="3.19.0")
+class LabelingSessionMigrationIssueSeverity(StrEnum):
+    """Whether a labeling session migration issue stops the migration."""
+
+    WARNING = "WARNING"
+    BLOCKING = "BLOCKING"
+
+
+@experimental(version="3.19.0")
+@dataclass
+class LabelingSessionMigrationIssue:
+    """Something a labeling session migration changes or leaves out, or a reason it can't run.
+
+    ``code`` names the kind of issue, e.g. ``"TEXT_LIST_QUESTION_DROPPED"`` or
+    ``"TOO_MANY_ITEMS"``, and ``message`` describes it.
+    """
+
+    code: str
+    severity: LabelingSessionMigrationIssueSeverity
+    count: int
+    message: str
+    limit: int | None = None
+    subjects: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "LabelingSessionMigrationIssue":
+        return cls(
+            code=d.get("code", "CODE_UNSPECIFIED"),
+            # Anything not marked WARNING blocks, so a severity a newer server adds never
+            # makes a blocked migration look ready.
+            severity=(
+                LabelingSessionMigrationIssueSeverity.WARNING
+                if d.get("severity") == LabelingSessionMigrationIssueSeverity.WARNING
+                else LabelingSessionMigrationIssueSeverity.BLOCKING
+            ),
+            count=int(d.get("count", 0)),
+            message=d.get("message", ""),
+            limit=int(d["limit"]) if "limit" in d else None,
+            subjects=list(d.get("subjects", [])),
+        )
+
+
+@experimental(version="3.19.0")
+@dataclass
+class LabelingSessionMigrationPlan:
+    """What migrating a labeling session creates, or would create on a dry run."""
+
+    review_queue_id: str
+    experiment_id: str
+    review_queue_display_name: str
+    questions: list[ReviewQuestion]
+    items_to_add: int
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "LabelingSessionMigrationPlan":
+        return cls(
+            review_queue_id=_last_segment(d["review_queue"]),
+            experiment_id=_experiment_id(d["review_queue"]),
+            review_queue_display_name=d.get("review_queue_display_name", ""),
+            questions=[ReviewQuestion.from_dict(q) for q in d.get("questions", [])],
+            items_to_add=int(d.get("items_to_add", 0)),
+        )
+
+
+@experimental(version="3.19.0")
+@dataclass
+class LabelingSessionMigrationResult:
+    """The result of migrating a labeling session, or of a dry run.
+
+    A dry run returns ``plan``, ``issues`` and, unless an issue is blocking, ``plan_token``.
+    A migration returns ``plan``, the warnings, and the ``review_queue`` it migrated to.
+    """
+
+    plan: LabelingSessionMigrationPlan | None
+    issues: list[LabelingSessionMigrationIssue]
+    plan_token: str | None = None
+    review_queue: ReviewQueue | None = None
+
+    @property
+    def warnings(self) -> list[LabelingSessionMigrationIssue]:
+        """The issues with ``WARNING`` severity. They don't stop the migration."""
+        return [
+            i for i in self.issues if i.severity == LabelingSessionMigrationIssueSeverity.WARNING
+        ]
+
+    @property
+    def blocking_issues(self) -> list[LabelingSessionMigrationIssue]:
+        """The issues with ``BLOCKING`` severity. Any of them stops the migration."""
+        return [
+            i for i in self.issues if i.severity == LabelingSessionMigrationIssueSeverity.BLOCKING
+        ]
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "LabelingSessionMigrationResult":
+        return cls(
+            plan=LabelingSessionMigrationPlan.from_dict(d["plan"]) if "plan" in d else None,
+            issues=[LabelingSessionMigrationIssue.from_dict(i) for i in d.get("issues", [])],
+            plan_token=d.get("plan_token") or None,
+            review_queue=ReviewQueue.from_dict(d["review_queue"]) if "review_queue" in d else None,
         )

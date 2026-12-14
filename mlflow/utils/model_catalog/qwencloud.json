@@ -5,8 +5,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 393216,
-        "max_tokens": 393216
+        "max_output": 393216
       },
       "pricing": {
         "input_per_million_tokens": 0.2,
@@ -20,19 +19,18 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "deepseek-v4-flash-0731": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 393216,
-        "max_tokens": 393216
+        "max_output": 393216
       },
       "pricing": {
-        "input_per_million_tokens": 0.2,
-        "output_per_million_tokens": 0.4,
-        "cache_read_per_million_tokens": 0.04
+        "input_per_million_tokens": 0.44,
+        "output_per_million_tokens": 1.32,
+        "cache_read_per_million_tokens": 0.044
       },
       "capabilities": {
         "function_calling": true,
@@ -41,14 +39,13 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
     },
     "deepseek-v4-pro": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 393216,
-        "max_tokens": 393216
+        "max_output": 393216
       },
       "pricing": {
         "input_per_million_tokens": 2.4,
@@ -62,14 +59,73 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
+    },
+    "deepseek-v4-pro-0813": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.32,
+        "output_per_million_tokens": 3.96,
+        "cache_read_per_million_tokens": 0.132
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "deepseek-v4.1-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "deepseek-v4.1-flash-1017": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "glm-5.1": {
       "mode": "chat",
       "context_window": {
         "max_input": 202745,
-        "max_output": 131072,
-        "max_tokens": 131072
+        "max_output": 131072
       },
       "pricing": {
         "input_per_million_tokens": 1.4,
@@ -83,14 +139,13 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "glm-5.2": {
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 131072,
-        "max_tokens": 131072
+        "max_output": 131072
       },
       "pricing": {
         "input_per_million_tokens": 1.4,
@@ -104,14 +159,119 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
+    },
+    "glm-5.2-fast-preview": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.8,
+        "output_per_million_tokens": 8.8,
+        "cache_read_per_million_tokens": 0.56
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "glm-5.3": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.28
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "happyhorse-1.0-i2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "happyhorse-1.0-r2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "happyhorse-1.0-t2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "happyhorse-1.1-i2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "happyhorse-1.1-r2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "happyhorse-1.1-t2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
     },
     "kimi-k2.7-code": {
       "mode": "chat",
       "context_window": {
         "max_input": 229376,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.95,
@@ -125,14 +285,57 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
+    },
+    "kimi-k3": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.0,
+        "output_per_million_tokens": 15.0,
+        "cache_read_per_million_tokens": 0.3,
+        "cache_write_per_million_tokens": 3.0,
+        "cache_write_1hr_per_million_tokens": 6.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "kimi-k3.1-pro": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.0,
+        "cache_write_1hr_per_million_tokens": 4.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "qwen-coder": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.3,
@@ -145,30 +348,28 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-flash": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "capabilities": {
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
     },
     "qwen-flash-2025-07-28": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "capabilities": {
         "function_calling": true,
@@ -177,7 +378,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-image-2.0": {
       "mode": "image_generation",
@@ -227,48 +428,42 @@
       "mode": "chat",
       "context_window": {
         "max_input": 30720,
-        "max_output": 8192,
-        "max_tokens": 8192
+        "max_output": 8192
       },
       "pricing": {
         "input_per_million_tokens": 1.6,
-        "output_per_million_tokens": 6.4
+        "output_per_million_tokens": 6.4,
+        "cache_read_per_million_tokens": 0.32
       },
       "capabilities": {
         "function_calling": true,
         "vision": false,
-        "reasoning": true,
-        "prompt_caching": false,
+        "reasoning": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
     },
     "qwen-plus": {
       "mode": "chat",
       "context_window": {
-        "max_input": 129024,
-        "max_output": 16384,
-        "max_tokens": 16384
-      },
-      "pricing": {
-        "input_per_million_tokens": 0.4,
-        "output_per_million_tokens": 1.2
+        "max_input": 997952,
+        "max_output": 32768
       },
       "capabilities": {
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
     },
     "qwen-plus-2025-01-25": {
       "mode": "chat",
       "context_window": {
         "max_input": 129024,
-        "max_output": 8192,
-        "max_tokens": 8192
+        "max_output": 8192
       },
       "pricing": {
         "input_per_million_tokens": 0.4,
@@ -281,14 +476,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-plus-2025-04-28": {
       "mode": "chat",
       "context_window": {
         "max_input": 129024,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.4,
@@ -301,14 +495,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-plus-2025-07-14": {
       "mode": "chat",
       "context_window": {
         "max_input": 129024,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.4,
@@ -321,14 +514,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-plus-2025-07-28": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "capabilities": {
         "function_calling": true,
@@ -337,14 +529,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-plus-2025-09-11": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "capabilities": {
         "function_calling": true,
@@ -353,14 +544,28 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
+    },
+    "qwen-plus-2025-12-01": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 997952,
+        "max_output": 32768
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
     },
     "qwen-plus-latest": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "capabilities": {
         "function_calling": true,
@@ -369,14 +574,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-turbo": {
       "mode": "chat",
       "context_window": {
         "max_input": 129024,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.05,
@@ -389,14 +593,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-turbo-2024-11-01": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 8192,
-        "max_tokens": 8192
+        "max_output": 8192
       },
       "pricing": {
         "input_per_million_tokens": 0.05,
@@ -409,14 +612,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-turbo-2025-04-28": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.05,
@@ -429,14 +631,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen-turbo-latest": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "pricing": {
         "input_per_million_tokens": 0.05,
@@ -449,14 +650,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-30b-a3b": {
       "mode": "chat",
       "context_window": {
         "max_input": 129024,
-        "max_output": 16384,
-        "max_tokens": 16384
+        "max_output": 16384
       },
       "capabilities": {
         "function_calling": true,
@@ -465,30 +665,28 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-coder-flash": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
         "vision": false,
         "reasoning": true,
-        "prompt_caching": false,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
     },
     "qwen3-coder-flash-2025-07-28": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
@@ -497,14 +695,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-coder-plus": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
@@ -513,14 +710,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-coder-plus-2025-07-22": {
       "mode": "chat",
       "context_window": {
         "max_input": 997952,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
@@ -529,14 +725,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-max": {
       "mode": "chat",
       "context_window": {
         "max_input": 258048,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
@@ -545,14 +740,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-max-2026-01-23": {
       "mode": "chat",
       "context_window": {
         "max_input": 258048,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
@@ -561,14 +755,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-max-preview": {
       "mode": "chat",
       "context_window": {
         "max_input": 258048,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
@@ -577,14 +770,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-next-80b-a3b-instruct": {
       "mode": "chat",
       "context_window": {
         "max_input": 262144,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "pricing": {
         "input_per_million_tokens": 0.15,
@@ -597,14 +789,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-next-80b-a3b-thinking": {
       "mode": "chat",
       "context_window": {
         "max_input": 262144,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "pricing": {
         "input_per_million_tokens": 0.15,
@@ -617,14 +808,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-vl-235b-a22b-instruct": {
       "mode": "chat",
       "context_window": {
         "max_input": 131072,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "pricing": {
         "input_per_million_tokens": 0.4,
@@ -637,14 +827,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-vl-235b-a22b-thinking": {
       "mode": "chat",
       "context_window": {
         "max_input": 131072,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "pricing": {
         "input_per_million_tokens": 0.4,
@@ -657,14 +846,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-vl-32b-instruct": {
       "mode": "chat",
       "context_window": {
         "max_input": 131072,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "pricing": {
         "input_per_million_tokens": 0.16,
@@ -677,14 +865,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-vl-32b-thinking": {
       "mode": "chat",
       "context_window": {
         "max_input": 131072,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
       },
       "pricing": {
         "input_per_million_tokens": 0.16,
@@ -697,51 +884,208 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwen3-vl-plus": {
       "mode": "chat",
       "context_window": {
         "max_input": 260096,
-        "max_output": 32768,
-        "max_tokens": 32768
+        "max_output": 32768
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.5-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.1,
+        "output_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 0.125
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.5-flash-2026-02-23": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.1,
+        "output_per_million_tokens": 0.4
       },
       "capabilities": {
         "function_calling": true,
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": false
+        "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
     },
     "qwen3.5-plus": {
       "mode": "chat",
       "context_window": {
         "max_input": 991808,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.5-plus-2026-02-15": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
       },
       "capabilities": {
         "function_calling": true,
         "vision": true,
         "reasoning": true,
         "prompt_caching": false,
-        "response_schema": false
+        "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.5-plus-2026-04-20": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.6-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.6-flash-2026-04-16": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.6-plus": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.6-plus-2026-04-02": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 65536
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.7-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.7-flash-2026-07-15": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "qwen3.7-max": {
       "mode": "chat",
       "context_window": {
         "max_input": 991808,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 65536
       },
       "pricing": {
         "input_per_million_tokens": 2.5,
         "output_per_million_tokens": 7.5,
-        "cache_read_per_million_tokens": 0.5
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 3.125
       },
       "capabilities": {
         "function_calling": true,
@@ -750,14 +1094,40 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
-    "qwen3.7-plus": {
+    "qwen3.7-max-2026-05-20": {
       "mode": "chat",
       "context_window": {
         "max_input": 991808,
-        "max_output": 65536,
-        "max_tokens": 65536
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 3.125
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.7-max-2026-06-08": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 3.125
       },
       "capabilities": {
         "function_calling": true,
@@ -766,14 +1136,43 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.7-plus": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
+    },
+    "qwen3.7-plus-2026-05-26": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 991808,
+        "max_output": 131072
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-09"
     },
     "qwen3.8-max": {
       "mode": "chat",
       "context_window": {
         "max_input": 991808,
-        "max_output": 131072,
-        "max_tokens": 131072
+        "max_output": 131072
       },
       "pricing": {
         "input_per_million_tokens": 2.0,
@@ -787,14 +1186,13 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
     },
     "qwq-plus": {
       "mode": "chat",
       "context_window": {
         "max_input": 98304,
-        "max_output": 8192,
-        "max_tokens": 8192
+        "max_output": 8192
       },
       "pricing": {
         "input_per_million_tokens": 0.8,
@@ -807,7 +1205,62 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-02"
+      "last_updated_at": "2026-10-27"
+    },
+    "wan2.7-i2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "wan2.7-r2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "wan2.7-t2v": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "wan3.0-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
+    },
+    "wan3.0-video-prime": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-10-15"
     }
   }
 }

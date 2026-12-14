@@ -2,6 +2,7 @@ import { fetchAPI, getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils
 import { useCallback } from 'react';
 import { useMutation, useQueryClient } from '@databricks/web-shared/query-client';
 import { GET_DATASET_RECORDS_QUERY_KEY, SEARCH_EVALUATION_DATASETS_QUERY_KEY } from '../constants';
+import { V2_DATASETS_PAGE_QUERY_KEY } from '../../experiment-evaluation-datasets-v2/hooks/useDatasetsPageQuery';
 
 type UpsertDatasetRecordsPayload = {
   datasetId: string;
@@ -9,9 +10,11 @@ type UpsertDatasetRecordsPayload = {
   records: string;
 };
 
+// Records are matched on their inputs: a record whose inputs already exist in the dataset
+// updates that record and counts as updated rather than inserted.
 type UpsertDatasetRecordsResponse = {
-  insertedCount: number;
-  updatedCount: number;
+  inserted_count?: number;
+  updated_count?: number;
 };
 
 export const useUpsertDatasetRecordsMutation = () => {
@@ -39,6 +42,7 @@ export const useUpsertDatasetRecordsMutation = () => {
       }
       // Search holds dataset.profile (record count); records is the open table.
       queryClient.invalidateQueries({ queryKey: [SEARCH_EVALUATION_DATASETS_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: [V2_DATASETS_PAGE_QUERY_KEY] });
       for (const datasetId of datasetIds) {
         queryClient.invalidateQueries({ queryKey: [GET_DATASET_RECORDS_QUERY_KEY, datasetId] });
       }

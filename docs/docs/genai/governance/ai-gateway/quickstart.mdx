@@ -15,17 +15,17 @@ Get your AI Gateway running in minutes with this simple walkthrough.
 
 ## Step 1: Install and Start MLflow
 
-Install MLflow with the required dependencies and start the server:
+Install MLflow and start the server:
 
 ```bash
-pip install 'mlflow[genai]'
+pip install 'mlflow'
 mlflow server --port 5000
 ```
 
-The AI Gateway is built into the MLflow Tracking Server and will be ready at `http://localhost:5000`.
+The AI Gateway is built into the MLflow server and will be ready at `http://localhost:5000`.
 
 :::note
-The AI Gateway requires a SQL-based backend store (SQLite, PostgreSQL, MySQL, or MSSQL) and the FastAPI tracking server. By default, `mlflow server` uses SQLite and FastAPI, so no additional configuration is needed for this quickstart.
+The AI Gateway requires a SQL-based backend store (SQLite, PostgreSQL, MySQL, or MSSQL) and a FastAPI-based MLflow server. By default, `mlflow server` uses SQLite and FastAPI, so no additional configuration is needed for this quickstart.
 :::
 
 ## Step 2: Create Your First LLM Connection
