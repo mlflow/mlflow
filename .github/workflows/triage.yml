@@ -688,7 +688,6 @@ jobs:
               .claude/scripts/install-claude.sh
               claude --version
           - name: Install Codex
-            continue-on-error: true
             run: |
               .claude/scripts/install-codex.sh
               codex --version
