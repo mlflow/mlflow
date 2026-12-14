@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 REVIEW_CLI = ROOT / ".claude/skills/review/scripts/cli.py"
@@ -35,6 +36,7 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         ("/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->", "", ""),
         ("/review<!-- first -->\n<!-- second\nmarker -->", "", ""),
         ("/review -e medium", "", "medium"),
+        ("/review -m sonnet -e high", "sonnet", "high"),
         ("/review --model=system.ai.claude-haiku-5-5", "system.ai.claude-haiku-5-5", ""),
         (
             "/review -m system.ai.claude-sonnet-5-5 -e xhigh <!-- marker -->",
@@ -96,6 +98,28 @@ def test_collect_rejects_invalid_options(
     with pytest.raises(SystemExit, match="^2$"):
         cli.collect(argparse.Namespace(comment=f"/review {options}"))
     assert "/review: error:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("alias", ["opus", "sonnet", "haiku"])
+@pytest.mark.parametrize("use_alias", [True, False])
+def test_resolve_review_model(tmp_path: Path, alias: str, use_alias: bool) -> None:
+    config = yaml.safe_load((ROOT / ".github/workflows/review.yml").read_text())
+    step = next(s for s in config["jobs"]["review"]["steps"] if s.get("id") == "agent")
+    model = f"system.ai.claude-{alias}-5-5"
+    output = tmp_path / "output"
+    summary = tmp_path / "summary"
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env={
+            "MODEL": alias if use_alias else model,
+            "EFFORT": "high",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(summary),
+        },
+        check=True,
+    )
+    assert output.read_text() == f"model={model}\neffort=high\n"
+    assert f"`{model}`" in summary.read_text()
 
 
 def test_collect_ignores_request_with_visible_text(
