@@ -145,3 +145,7 @@ class RestSecretsStoreMixin:
         req_body = message_to_json(ListGatewaySecretInfos(provider=provider))
         response_proto = self._call_endpoint(ListGatewaySecretInfos, req_body)
         return [SecretInfo.from_proto(s) for s in response_proto.secrets]
+
+    create_gateway_secret = create_secret
+    update_gateway_secret = update_secret
+    delete_gateway_secret = delete_secret
