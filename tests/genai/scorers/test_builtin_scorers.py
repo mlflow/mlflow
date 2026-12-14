@@ -1,4 +1,5 @@
 import json
+import sys
 from functools import partial
 from typing import Literal
 from unittest import mock
@@ -570,16 +571,19 @@ def test_safety_databricks():
     )
 
 
-@databricks_only
-def test_safety_databricks_warns_about_inference_params():
-    with (
-        patch("databricks.agents.evals.judges.safety") as mock_safety,
-        patch("mlflow.genai.judges.builtin._logger.warning") as mock_warning,
-    ):
-        Safety(model="databricks", inference_params={"temperature": 0.0})(outputs="answer")
+@pytest.mark.parametrize("inference_params", [None, {"temperature": 0.0}])
+def test_safety_databricks_warns_about_inference_params(monkeypatch, inference_params):
+    safety = Mock(return_value=Feedback(name="safety", value="yes", rationale="ok"))
+    monkeypatch.setitem(sys.modules, "databricks.agents.evals.judges", Mock(safety=safety))
+    with patch("mlflow.genai.judges.builtin._logger.warning") as warning:
+        Safety(model="databricks", inference_params=inference_params)(outputs="answer")
 
-    mock_safety.assert_called_once()
-    mock_warning.assert_called_once()
+    safety.assert_called_once_with(response="answer", assessment_name="safety")
+    if inference_params is None:
+        warning.assert_not_called()
+    else:
+        warning.assert_called_once()
+        assert "inference_params" in warning.call_args.args[0]
 
 
 def test_safety_non_databricks():
@@ -2144,8 +2148,9 @@ def test_tool_call_correctness_fuzzy_match_with_expectations(tool_call_trace_one
 
 
 @pytest.mark.parametrize("scorer_class", [ToolCallEfficiency, ToolCallCorrectness])
+@pytest.mark.parametrize("inference_params", [None, {"temperature": 0.0}])
 def test_tool_call_scorers_extract_available_tools_with_scorer_model(
-    scorer_class, tool_call_trace_one_tool
+    scorer_class, inference_params, tool_call_trace_one_tool
 ):
     model = "anthropic:/claude-sonnet-4-5"
     feedback = Feedback(name="tool_call", value=CategoricalRating.YES, rationale="ok")
@@ -2158,10 +2163,11 @@ def test_tool_call_scorers_extract_available_tools_with_scorer_model(
             "mlflow.genai.judges.builtin.invoke_judge_model", return_value=feedback
         ) as mock_invoke,
     ):
-        scorer_class(model=model)(trace=tool_call_trace_one_tool)
+        scorer_class(model=model, inference_params=inference_params)(trace=tool_call_trace_one_tool)
 
     mock_extract.assert_called_once_with(tool_call_trace_one_tool, model=model)
     mock_invoke.assert_called_once()
+    assert mock_invoke.call_args.kwargs["inference_params"] == inference_params
 
 
 def test_tool_call_correctness_parse_expectations_with_function_call_objects():
@@ -2739,28 +2745,14 @@ def test_field_based_scorer_passes_inference_params(scorer_factory, kwargs):
     assert mock_invoke.call_args.kwargs["inference_params"] == inference_params
 
 
-@pytest.mark.parametrize(
-    ("scorer_cls", "trace_fixture"),
-    [
-        (RetrievalSufficiency, "sample_rag_trace"),
-        (RetrievalGroundedness, "sample_rag_trace"),
-        (ToolCallEfficiency, "tool_call_trace_one_tool"),
-        (ToolCallCorrectness, "tool_call_trace_one_tool"),
-    ],
-)
-def test_trace_based_scorer_passes_inference_params(scorer_cls, trace_fixture, request):
+@pytest.mark.parametrize("scorer_cls", [RetrievalSufficiency, RetrievalGroundedness])
+def test_retrieval_scorer_passes_inference_params(scorer_cls, sample_rag_trace):
     inference_params = {"temperature": 0.0}
-    with (
-        patch(
-            "mlflow.genai.judges.builtin.invoke_judge_model",
-            return_value=Feedback(name="judge", value="yes", rationale="ok"),
-        ) as mock_invoke,
-        patch(
-            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace",
-            return_value=[],
-        ),
-    ):
-        scorer_cls(inference_params=inference_params)(trace=request.getfixturevalue(trace_fixture))
+    with patch(
+        "mlflow.genai.judges.builtin.invoke_judge_model",
+        return_value=Feedback(name="judge", value="yes", rationale="ok"),
+    ) as mock_invoke:
+        scorer_cls(inference_params=inference_params)(trace=sample_rag_trace)
 
     mock_invoke.assert_called()
     for invoke_call in mock_invoke.call_args_list:
