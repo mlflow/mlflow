@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Analyze and print issue drafts without changing issues"
+        description: "Preview issue changes and job reruns without applying them"
         required: false
         type: boolean
         default: true
@@ -304,11 +304,12 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: analyze
+    needs: [prepare, analyze]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: write # to rerun selected jobs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -358,3 +359,15 @@ jobs:
           fi
           python .claude/skills/nightly/scripts/cli.py publish \
             /tmp/nightly-analysis/analysis.json --run-url "$RUN_URL" "${args[@]}"
+      - name: Preview or rerun selected jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_IDS: ${{ needs.prepare.outputs.run_ids }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = true ]; then
+            args+=(--dry-run)
+          fi
+          python .claude/skills/nightly/scripts/cli.py rerun \
+            /tmp/nightly-analysis/analysis.json --run-ids "$RUN_IDS" "${args[@]}"
