@@ -571,6 +571,20 @@ deny_upload_artifact_without_if_no_files_found contains msg if {
 	)
 }
 
+deny_upload_artifact_without_archive contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/upload-artifact@")
+	step["with"].archive in {false, "false", "False", "FALSE"}
+	msg := sprintf(
+		concat("", [
+			"Remove 'archive: false' from actions/upload-artifact at %s. ",
+			"'gh run download' requires a ZIP archive. See https://github.com/cli/cli/issues/13012",
+		]),
+		[entry.location],
+	)
+}
+
 deny_matrix_without_fail_fast contains msg if {
 	some job_id, job in input.jobs
 	job.strategy.matrix
