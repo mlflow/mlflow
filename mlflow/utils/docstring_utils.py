@@ -467,8 +467,12 @@ navigate to the model as well.
                 ),
             )
 
-        If ``None`` (default), MLflow auto-detects uv projects from the current working
-        directory when ``MLFLOW_UV_AUTO_DETECT`` is enabled (default: true).
+        With ``MLFLOW_UV_AUTO_DETECT`` enabled (the default), omitting ``uv`` lets
+        MLflow discover the current project's lockfile for dependency inference.
+        Pass ``uv=UvConfig()`` to also copy the project's ``uv.lock`` and
+        ``pyproject.toml`` into the model artifacts. The pyfunc flavor can copy
+        these files even when ``uv`` is omitted. Set ``MLFLOW_LOG_UV_FILES=false``
+        to disable copying.
 
         .. Note:: Experimental: This parameter may change or be removed in a future
                                 release without warning.

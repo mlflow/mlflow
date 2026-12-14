@@ -34,8 +34,8 @@ _PYTHON_VERSION_FILE = ".python-version"
 class UvConfig:
     """Configuration for uv-based dependency management in MLflow model logging.
 
-    Consolidates uv-related parameters into a single object that can be passed
-    to any flavor's ``log_model()`` or ``save_model()`` method.
+    Pass this configuration to a flavor's ``log_model()`` or ``save_model()`` method
+    if it accepts a ``uv`` parameter, for example :py:func:`mlflow.sklearn.log_model`.
 
     Example:
 

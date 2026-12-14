@@ -1,3 +1,4 @@
+import os
 import subprocess
 
 import pytest
@@ -19,8 +20,15 @@ def test_explicit_dev_group_is_exported_without_including_it_by_default(tmp_path
         '[tool.uv.sources]\nmaintenance-dev-marker = { path = "dev-marker" }\n',
         encoding="utf-8",
     )
+    lock_env = os.environ.copy()
+    lock_env.pop("UV_FROZEN", None)
     subprocess.run(
-        ["uv", "lock", "--offline"], cwd=tmp_path, check=True, capture_output=True, timeout=60
+        ["uv", "lock", "--offline"],
+        cwd=tmp_path,
+        env=lock_env,
+        check=True,
+        capture_output=True,
+        timeout=60,
     )
     default = export_uv_requirements(tmp_path)
     selected = export_uv_requirements(tmp_path, groups=["dev"])
