@@ -245,7 +245,8 @@ that runs author-controlled code with whatever secrets the workflow holds.
 ## Use `sparse-checkout` When Only a Subset of Files Is Needed
 
 Use `sparse-checkout` to reduce checkout time when a job needs only a small
-part of the repository. Include any local actions the job calls.
+part of the repository. Include any local actions the job calls. When the
+list contains only directories, leave cone mode on (the default).
 
 ```yaml
 - uses: actions/checkout@...
@@ -293,9 +294,10 @@ runner. Mint and mask it again in the job that needs it.
 
 ## Never Write Secrets to `$GITHUB_ENV`
 
-Writing a generated token to `$GITHUB_ENV` exposes it to every later step
-and its child processes, including dependency install scripts and tests.
-Use `$GITHUB_OUTPUT` to pass it only to the step that needs it.
+Writing any secret to `$GITHUB_ENV` exposes it to every later step and its
+child processes, including dependency install scripts and tests. This applies
+to both `secrets.*` values and credentials generated at runtime. For generated
+credentials, use `$GITHUB_OUTPUT` to pass them only to the step that needs them.
 
 ```yaml
 # Bad: the test step inherits a token it never asked for
