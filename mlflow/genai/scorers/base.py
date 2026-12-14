@@ -360,12 +360,9 @@ def _hint_databricks_monitoring_started() -> None:
     maybe_warn_agent(
         "databricks-monitoring-started",
         "Databricks monitoring scores new traces asynchronously: STARTED means the scorer is "
-        "scheduled, not that anything has been scored, and first scores take about 15-20 "
-        "minutes. The monitor's scores carry `mlflow.assessment.scorerName` metadata without "
-        "`mlflow.assessment.sourceRunId`. If none appear after about 30 minutes, stop polling "
-        "and tell the user what you checked; don't replace monitoring with local scoring "
-        "without asking the user. The checks for when nothing scores are in "
-        "mlflow-evaluation/references/databricks-online-monitoring.md.",
+        "scheduled, not that any trace has been scored. To check that monitoring works, "
+        "follow mlflow-evaluation/references/databricks-online-monitoring.md in the bundled "
+        "skills.",
     )
 
 
