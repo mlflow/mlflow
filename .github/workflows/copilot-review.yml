@@ -3,6 +3,8 @@ name: Copilot Review
 on:
   pull_request_target:
     types: [opened, ready_for_review]
+    branches:
+      - master
 
 concurrency:
   group: ${{ github.run_id }}

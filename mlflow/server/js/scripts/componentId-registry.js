@@ -1378,6 +1378,7 @@ module.exports = {
 
   // -- mlflow.export-traces-to-dataset-modal --
   "mlflow.export-traces-to-dataset-modal": "",
+  "mlflow.export-traces-to-dataset-modal.success-toast.dataset-link": "",
 
   // -- mlflow.gateway --
   "mlflow.gateway.api-key-details.drawer": "",
@@ -1721,6 +1722,7 @@ module.exports = {
   "mlflow.home.feature_card.experiments": "",
   "mlflow.home.feature_card.prompts": "",
   "mlflow.home.feature_card.tracing": "",
+  "mlflow.home.feature_card.tracking_mcp": "",
   "mlflow.home.log_traces.drawer": "",
   "mlflow.home.log_traces.drawer.configure.copy": "",
   "mlflow.home.log_traces.drawer.select-framework": "",
@@ -1736,6 +1738,11 @@ module.exports = {
   "mlflow.home.quick_action.run_evaluation": "",
   "mlflow.home.quick_action.train_models": "",
   "mlflow.home.telemetry-alert": "",
+  "mlflow.home.tracking_mcp.claude": "",
+  "mlflow.home.tracking_mcp.codex": "",
+  "mlflow.home.tracking_mcp.copy_snippet": "",
+  "mlflow.home.tracking_mcp.drawer": "",
+  "mlflow.home.tracking_mcp.json": "",
   "mlflow.home.workspaces.create": "",
   "mlflow.home.workspaces.create_button": "",
   "mlflow.home.workspaces.edit": "",
@@ -2281,6 +2288,7 @@ module.exports = {
   "mlflow.sidebar.settings_tab_link": "",
   "mlflow.sidebar.settings_webhooks_link": "",
   "mlflow.sidebar.skill_registry_tab_link": "",
+  "mlflow.sidebar.tracking_mcp.tooltip": "",
   "mlflow.sidebar.workflow_switch": "",
   "mlflow.sidebar.workflow_switch.tooltip": "",
   "mlflow.sidebar.workspace_home_link": "",

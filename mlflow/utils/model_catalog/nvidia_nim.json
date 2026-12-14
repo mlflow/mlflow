@@ -547,6 +547,20 @@
       },
       "last_updated_at": "2026-11-18"
     },
+    "thinkingmachines/inkling-2-mini": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
+    },
     "thinkingmachines/inkling-2-small": {
       "mode": "chat",
       "context_window": {
