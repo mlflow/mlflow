@@ -11,6 +11,7 @@ from clint.rules.forbidden_deprecation_warning import ForbiddenDeprecationWarnin
 from clint.rules.forbidden_make_judge_in_builtin_scorers import (
     ForbiddenMakeJudgeInBuiltinScorers,
 )
+from clint.rules.forbidden_root_import import ForbiddenRootImport
 from clint.rules.forbidden_set_active_model_usage import ForbiddenSetActiveModelUsage
 from clint.rules.forbidden_top_level_import import ForbiddenTopLevelImport
 from clint.rules.forbidden_trace_ui_in_notebook import ForbiddenTraceUIInNotebook
@@ -75,6 +76,7 @@ __all__ = [
     "ExtraneousDocstringParam",
     "ForbiddenDeprecationWarning",
     "ForbiddenMakeJudgeInBuiltinScorers",
+    "ForbiddenRootImport",
     "ForbiddenSetActiveModelUsage",
     "ForbiddenTopLevelImport",
     "GetArtifactUri",
