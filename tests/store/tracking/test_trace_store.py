@@ -23,7 +23,7 @@ from mlflow.store.tracking.rest_store import RestStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.tracking._tracking_service.registry import TrackingStoreRegistry
-from mlflow.tracking._tracking_service.utils import _get_sqlalchemy_store
+from mlflow.tracking._tracking_service.utils import _get_sqlalchemy_store, _use_tracking_uri
 
 
 def test_direct_sql_constructor_supports_native_tracing(monkeypatch, db_uri, tmp_path):
@@ -152,10 +152,11 @@ def test_trace_store_uri_resolution_matches_workspace_precedence(
 
 def test_trace_store_uri_resolution_uses_current_tracking_uri(monkeypatch):
     monkeypatch.delenv("MLFLOW_TRACE_STORE_URI", raising=False)
-    monkeypatch.setattr(
-        "mlflow.tracking._tracking_service.utils._tracking_uri", "https://tracking.example.com"
-    )
-    assert resolve_trace_store_uri() == "https://tracking.example.com"
+    # Patching the `_tracking_uri` global with `monkeypatch` leaks: the autouse
+    # `tracking_uri_mock` fixture resets it first, then `monkeypatch` restores that fixture's
+    # `db_uri`, which later tests in the same process see as the tracking URI.
+    with _use_tracking_uri("https://tracking.example.com"):
+        assert resolve_trace_store_uri() == "https://tracking.example.com"
 
 
 @pytest.mark.parametrize("workspace_aware", [False, True])
