@@ -11,7 +11,7 @@ runs:
       # Note: llvm is optional (required only for building PyPy/clang)
       run: |
         for attempt in 1 2 3; do
-          if sudo apt-get update; then
+          if sudo apt-get update --error-on=any; then
             break
           fi
           if [ "$attempt" = 3 ]; then
