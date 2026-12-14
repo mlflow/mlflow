@@ -8,10 +8,12 @@ from unittest.mock import ANY, create_autospec, patch
 
 import pytest
 
+from mlflow.assistant import gateway_connection
 from mlflow.entities import GatewaySecretInfo, SecretInfo
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.server import app, handlers
 from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayModelDefinition,
     SqlGatewaySecret,
@@ -51,6 +53,67 @@ def store(tmp_path: Path, db_uri: str, workspaces_enabled):
     with s.ManagedSessionMaker(read_only=False) as session:
         session.query(SqlGatewayModelDefinition).delete()
         session.query(SqlSecret).delete()
+
+
+@pytest.fixture
+def instance_secret_calls(store, monkeypatch):
+    calls = []
+
+    def track(method_name):
+        original = getattr(store, method_name)
+
+        def tracked(*args, **kwargs):
+            calls.append(method_name)
+            return original(*args, **kwargs)
+
+        return tracked
+
+    for operation in ("create", "update", "delete"):
+        method_name = f"{operation}_gateway_secret"
+        monkeypatch.setattr(store, method_name, track(method_name))
+    return calls
+
+
+def test_secret_handlers_preserve_instance_overrides(store, instance_secret_calls, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ENABLE_AI_GATEWAY", "true")
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: store)
+    with app.test_request_context(
+        method="POST",
+        json={"secret_name": "instance-hook", "secret_value": {"api_key": "synthetic-original"}},
+    ):
+        created = handlers._create_gateway_secret()
+    assert created.status_code == 200
+    secret_id = created.get_json()["secret"]["secret_id"]
+
+    with app.test_request_context(
+        method="POST",
+        json={"secret_id": secret_id, "secret_value": {"api_key": "synthetic-rotated"}},
+    ):
+        assert handlers._update_gateway_secret().status_code == 200
+    assert store._get_decrypted_secret(secret_id) == {"api_key": "synthetic-rotated"}
+
+    with app.test_request_context(method="DELETE", json={"secret_id": secret_id}):
+        assert handlers._delete_gateway_secret().status_code == 200
+    assert store.list_secret_infos() == []
+    assert instance_secret_calls == [
+        "create_gateway_secret",
+        "update_gateway_secret",
+        "delete_gateway_secret",
+    ]
+
+
+def test_assistant_secrets_preserve_instance_overrides(store, instance_secret_calls, monkeypatch):
+    monkeypatch.setattr(gateway_connection, "_get_store", lambda: store)
+    name = gateway_connection.ensure_gateway_connection("openai", "synthetic-original")
+    endpoint = store.get_gateway_endpoint(name=name)
+    try:
+        secret = store.get_secret_info(secret_name=name)
+        assert gateway_connection.ensure_gateway_connection("openai", "synthetic-rotated") == name
+        assert store.get_secret_info(secret_name=name).secret_id == secret.secret_id
+        assert store._get_decrypted_secret(secret.secret_id) == {"api_key": "synthetic-rotated"}
+        assert instance_secret_calls == ["create_gateway_secret", "update_gateway_secret"]
+    finally:
+        store.delete_gateway_endpoint(endpoint.endpoint_id)
 
 
 def test_gateway_era_names_alias_generic_secret_types():

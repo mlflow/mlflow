@@ -151,7 +151,7 @@ class RunInfo(_MlflowObject):
         # `RunStatus.from_string` returns a plain `int`, hence the cast.
         proto.status = cast(ProtoRunStatus, RunStatus.from_string(self.status))
         proto.start_time = self.start_time
-        if self.end_time:
+        if self.end_time is not None:
             proto.end_time = self.end_time
         if self.artifact_uri:
             proto.artifact_uri = self.artifact_uri
@@ -160,11 +160,7 @@ class RunInfo(_MlflowObject):
 
     @classmethod
     def from_proto(cls, proto: ProtoRunInfo) -> RunInfo:
-        end_time: int | None = proto.end_time
-        # The proto2 default scalar value of zero indicates that the run's end time is absent.
-        # An absent end time is represented with a NoneType in the `RunInfo` class
-        if end_time == 0:
-            end_time = None
+        end_time = proto.end_time if proto.HasField("end_time") else None
         return cls(
             run_id=proto.run_id,
             run_name=proto.run_name,

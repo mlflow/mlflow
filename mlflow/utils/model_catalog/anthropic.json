@@ -163,6 +163,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           }
         },
@@ -181,7 +182,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5-1": {
       "mode": "chat",
@@ -199,6 +200,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.125
           }
         },
@@ -217,7 +219,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5-2": {
       "mode": "chat",
@@ -235,6 +237,7 @@
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -253,7 +256,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-10"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-4-5": {
       "mode": "chat",
@@ -271,6 +274,7 @@
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
         }
@@ -282,7 +286,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-4-5-20251001": {
       "mode": "chat",
@@ -300,6 +304,7 @@
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
         }
@@ -311,7 +316,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-5-5": {
       "mode": "chat",
@@ -329,6 +334,7 @@
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -356,7 +362,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-mythos-5": {
       "mode": "chat",
@@ -374,6 +380,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           }
         },
@@ -392,7 +399,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-mythos-5-1": {
       "mode": "chat",
@@ -410,6 +417,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.125
           }
         },
@@ -428,7 +436,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-mythos-5-2": {
       "mode": "chat",
@@ -446,6 +454,7 @@
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -464,7 +473,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-11"
+      "last_updated_at": "2026-12-10"
     },
     "claude-mythos-preview": {
       "mode": "chat",
@@ -601,6 +610,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -620,7 +630,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-22",
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-5-20251101": {
       "mode": "chat",
@@ -638,6 +648,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -657,7 +668,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-22",
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-6": {
       "mode": "chat",
@@ -675,6 +686,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -693,7 +705,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-6-20260205": {
       "mode": "chat",
@@ -711,6 +723,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -729,7 +742,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-7": {
       "mode": "chat",
@@ -747,6 +760,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -765,7 +779,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-7-20260416": {
       "mode": "chat",
@@ -783,6 +797,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -801,7 +816,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-8": {
       "mode": "chat",
@@ -819,6 +834,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -837,7 +853,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-5": {
       "mode": "chat",
@@ -855,6 +871,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -873,7 +890,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-5-5": {
       "mode": "chat",
@@ -891,6 +908,7 @@
           "batch": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -909,7 +927,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-4-20250514": {
       "mode": "chat",
@@ -1041,6 +1059,7 @@
           "batch": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.875,
             "cache_read_per_million_tokens": 0.15
           }
         },
@@ -1059,7 +1078,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-5": {
       "mode": "chat",
@@ -1077,6 +1096,7 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -1095,7 +1115,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-5-5": {
       "mode": "chat",
@@ -1113,6 +1133,7 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -1131,7 +1152,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     }
   }
 }
