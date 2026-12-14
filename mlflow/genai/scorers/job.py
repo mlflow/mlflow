@@ -538,9 +538,10 @@ def _fetch_traces_batch(
         MlflowException: If any trace IDs are not found in the experiment.
     """
     loader = OnlineTraceLoader(tracking_store)
-    traces = loader.fetch_traces(trace_ids)
     # The submitting handler only rejects traces that already exist in another experiment, so
-    # a trace created with a requested ID after submission must be checked here, when it is read.
+    # a trace created with a requested ID after submission must be excluded here. Scoping the
+    # lookup keeps its spans from being loaded; the check below guards stores that ignore it.
+    traces = loader.fetch_traces(trace_ids, experiment_ids=[experiment_id])
     trace_map = {
         t.info.trace_id: t for t in traces if str(t.info.experiment_id) == str(experiment_id)
     }
