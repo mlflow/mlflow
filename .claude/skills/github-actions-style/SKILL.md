@@ -6,6 +6,12 @@ disable-model-invocation: false
 
 # GitHub Actions Workflow Guidelines
 
+## Scope
+
+This skill covers workflow decisions that require judgment. Before adding a
+guideline, check [`.github/policy.rego`](../../../.github/policy.rego). If
+Conftest already enforces the rule, keep it out of this skill.
+
 ## Name Steps When the Name Adds Information
 
 GitHub Actions UI shows only the first line of an unnamed `run:` step. Add a short,
@@ -59,9 +65,8 @@ be costly or error-prone to reproduce.
 
 ## Use `ubuntu-slim` for Lightweight Tasks
 
-Prefer `ubuntu-slim` over `ubuntu-24.04` for simple jobs (e.g., labeling, commenting, notifications).
-
-Note: `ubuntu-slim` has a 15-minute timeout limit. Use `ubuntu-24.04` for long-running jobs (e.g., polling).
+Use `ubuntu-slim` for simple jobs like labeling, commenting, and sending
+notifications. Use `ubuntu-24.04` for long-running jobs like polling.
 
 ```yaml
 # Bad
@@ -193,7 +198,7 @@ reduce nesting, request fewer fields, or split the query.
 
 ## Prefer `GITHUB_TOKEN` When Its Scope and Trigger Behavior Are Sufficient
 
-Use `${{ secrets.GITHUB_TOKEN }}` by default for operations in the current repository when its job-level permissions are sufficient. Use `actions/create-github-app-token` when access to other repositories or separately scoped credentials is required, or when the resulting GitHub event must trigger another workflow. Events created with `GITHUB_TOKEN` [generally do not trigger workflow runs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+Use `GITHUB_TOKEN` by default for operations in the current repository when its job-level permissions are sufficient. Use `actions/create-github-app-token` when access to other repositories or separately scoped credentials is required, or when the resulting GitHub event must trigger another workflow. Events created with `GITHUB_TOKEN` [generally do not trigger workflow runs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 
 ```yaml
 # Bad: this comment does not need to trigger another workflow
@@ -239,37 +244,21 @@ that runs author-controlled code with whatever secrets the workflow holds.
 
 ## Use `sparse-checkout` When Only a Subset of Files Is Needed
 
-When a workflow only needs a small subset of the repo (e.g., a single script under `.github/`), pass `sparse-checkout` to `actions/checkout` instead of cloning the whole tree. A full checkout of this repo takes around 10 seconds on average; a sparse checkout finishes in a fraction of that.
-
-```yaml
-# Bad: clones the entire repo just to run one script
-- uses: actions/checkout@...
-- run: bash .github/scripts/my-script.sh
-
-# Good: only fetches what the job actually reads
-- uses: actions/checkout@...
-  with:
-    sparse-checkout: |
-      .github/scripts/my-script.sh
-    sparse-checkout-cone-mode: false
-- run: bash .github/scripts/my-script.sh
-```
-
-When listing directories, leave cone mode on (the default):
+Use `sparse-checkout` to reduce checkout time when a job needs only a small
+part of the repository. Include any local actions the job calls.
 
 ```yaml
 - uses: actions/checkout@...
   with:
     sparse-checkout: |
-      .github/scripts
+      .github/actions/setup-python
       dev
 ```
 
-Set `sparse-checkout-cone-mode: false` only when you need to target individual files or non-prefix glob patterns.
-
 ## `pipefail` Is Already On
 
-Every workflow in this repo sets top-level `defaults.run.shell: bash` (enforced by [`.github/policy.rego`](../../../.github/policy.rego)). GitHub Actions runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`, so `pipefail` is already enabled. Don't ask for `set -o pipefail` in workflow `run:` steps. ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell))
+GitHub Actions [enables `pipefail` for explicit Bash steps](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell).
+Don't ask contributors to repeat `set -o pipefail` in those steps.
 
 ## Mask Secrets Generated Mid-Job
 
@@ -304,11 +293,9 @@ runner. Mint and mask it again in the job that needs it.
 
 ## Never Write Secrets to `$GITHUB_ENV`
 
-`$GITHUB_ENV` promotes a value into the environment of every later step in the
-job, and of every process those steps spawn (third-party actions, `npm install`
-lifecycle scripts, the test suite). Hand it to the consuming step through
-`$GITHUB_OUTPUT` and a step-level `env:` block instead, so a step that has no
-use for the secret never holds it.
+Writing a generated token to `$GITHUB_ENV` exposes it to every later step
+and its child processes, including dependency install scripts and tests.
+Use `$GITHUB_OUTPUT` to pass it only to the step that needs it.
 
 ```yaml
 # Bad: the test step inherits a token it never asked for
@@ -331,9 +318,6 @@ use for the secret never holds it.
   run: uv run dev/deploy.py
 - run: uv run pytest tests/ # no $TOKEN in its environment
 ```
-
-The same holds for a secret that comes straight from `secrets.*`: put it in the
-consuming step's `env:` block rather than exporting it job-wide.
 
 ## Run Independent Steps in Parallel
 
