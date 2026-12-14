@@ -338,7 +338,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     queries: providers.map((provider) => getProviderConfigQueryOptions({ provider })),
   });
 
-  const isFormComplete = useMemo(() => {
+  const checkFormComplete = () => {
     if (trafficSplitModels.length === 0) return false;
     if (hasMixedTypeSafeProviders([...trafficSplitModels, ...fallbackModels])) return false;
 
@@ -359,7 +359,8 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     const allFallbackComplete = fallbackModels.every(isModelComplete);
 
     return allTrafficSplitComplete && allFallbackComplete;
-  }, [trafficSplitModels, fallbackModels, providers, providerConfigs]);
+  };
+  const isFormComplete = checkFormComplete();
 
   const name = form.watch('name');
   const hasChanges = useMemo(() => {
