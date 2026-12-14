@@ -111,6 +111,9 @@ class EvalItem:
     """Whether ``predict_fn`` raised for this item. Scorers are skipped for such items."""
     predict_failed: bool = False
 
+    """Whether scores computed for this item could not be logged to its trace."""
+    assessment_logging_failed: bool = False
+
     @classmethod
     def from_trace(cls, trace: Trace) -> "EvalItem":
         """
@@ -238,6 +241,9 @@ class EvalResult:
     eval_error: str | None = None
     """Statistics for each scorer that ran on this eval item."""
     scorer_stats: dict[str, ScorerStat] = field(default_factory=dict)
+    """Name of the scorer that produced each feedback, keyed by feedback name. A scorer can name
+    its feedback differently from itself, so this links a feedback back to its scorer."""
+    scorer_names_by_feedback: dict[str, str] = field(default_factory=dict)
 
     def to_pd_series(self) -> pd.Series:
         """Converts the EvalResult to a flattened pd.Series."""
@@ -278,6 +284,11 @@ class EvaluationResult:
     # dataset expectations and feedback logged on the traces outside this run. ``None`` checks
     # every ``/value`` column. In-process only.
     scorer_feedback_names_by_trace: dict[str, set[str]] | None = None
+    # Name of the scorer that produced each feedback, keyed by trace ID and then feedback name.
+    # A scorer can name its feedback differently from itself, so ``passed`` uses this to look up
+    # the ``pass_criteria`` of the scorer that produced each row's feedback. Feedback without an
+    # entry uses its own name as the scorer name. In-process only.
+    scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def __repr__(self) -> str:
         metrics_str = "\n    ".join([f"{k}: {v}" for k, v in self.metrics.items()])
@@ -306,7 +317,9 @@ class EvaluationResult:
         and feedback logged on the traces outside this run stay in ``result_df`` but
         don't affect ``passed``. A run does not pass when ``predict_fn`` raised for any
         row (counted in the ``predict_error_count`` metric), when its per-row results are
-        unavailable, or when no scorer produced a value for any row.
+        unavailable, or when no scorer produced a value for any row. Scores are read from
+        the rows' traces, so scores that could not be logged to a trace (counted in the
+        ``assessment_logging_error_count`` metric) are not checked.
 
         Usage::
 
@@ -352,6 +365,9 @@ class EvaluationResult:
         failures: list[str] = []
         num_scored = 0
         for _, row in self.result_df.iterrows():
+            scorer_names_by_feedback = self.scorer_names_by_feedback_by_trace.get(
+                row.get("trace_id"), {}
+            )
             row_value_cols = value_cols
             if self.scorer_feedback_names_by_trace is not None:
                 # Filter per row: a trace the scorers skipped can still carry feedback with the
@@ -369,9 +385,10 @@ class EvaluationResult:
                 num_scored += 1
                 rationale = row.get(f"{scorer_name}/rationale")
                 rationale = None if is_none_or_nan(rationale) else rationale
-                passed, detail = _assertion_outcome(
-                    value, error_msg, rationale, self.pass_criteria.get(scorer_name)
+                pass_if = self.pass_criteria.get(
+                    scorer_names_by_feedback.get(scorer_name, scorer_name)
                 )
+                passed, detail = _assertion_outcome(value, error_msg, rationale, pass_if)
                 if not passed:
                     failures.append(f"{scorer_name}: {detail}" if detail else scorer_name)
         # Skipping a single missing cell is fine, but a run where no scorer produced a

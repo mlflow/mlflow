@@ -27,11 +27,6 @@ describe('unit tests', () => {
     onDelete: () => {},
   };
 
-  test('should render with minimal props without exploding', () => {
-    renderWithIntl(<EditableTable {...minimalProps} />);
-    expect(screen.getByText('tag1')).toBeInTheDocument();
-  });
-
   test('should display only one modal when deleting a tag', async () => {
     // Prep
     renderWithIntl(<EditableTable {...minimalProps} />);

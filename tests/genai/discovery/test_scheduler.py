@@ -22,6 +22,7 @@ from mlflow.genai.discovery.constants import DEFAULT_CATEGORIES
 from mlflow.genai.discovery.schedule import (
     DetectionCadence,
     DetectionSchedule,
+    DetectionScheduleOwner,
     DetectionScheduleState,
     ScheduleModel,
     ScheduleTraceFilter,
@@ -43,6 +44,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_CHECKPOINT,
     MLFLOW_ISSUE_DETECTION_PRIORITIES,
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_TRACE_FILTER,
     MLFLOW_ISSUE_DETECTION_TRIGGER,
@@ -688,6 +690,58 @@ def test_a_gateway_endpoint_is_passed_as_a_gateway_model_uri(store, dispatch):
     assert kwargs["extra_envs"] == {}
 
 
+@pytest.mark.parametrize(
+    ("owner", "expected_username"),
+    [
+        (DetectionScheduleOwner(username="alice", endpoint_name="prod-gateway"), "alice"),
+        # Recorded for an endpoint the schedule no longer names: it speaks for that one only.
+        (DetectionScheduleOwner(username="alice", endpoint_name="another-gateway"), None),
+        # Saved before owners were recorded, or on a server without authentication.
+        (None, None),
+    ],
+)
+def test_a_gateway_occurrence_is_run_as_the_owner_recorded_for_its_endpoint(
+    store, dispatch, owner, expected_username
+):
+    _experiment_with(
+        store,
+        "with-endpoint",
+        **_schedule_tags(
+            DetectionSchedule(
+                cadence=DetectionCadence.HOURLY, model=ScheduleModel(endpoint_name="prod-gateway")
+            )
+        ),
+        **({MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER: owner.to_json()} if owner else {}),
+    )
+    dispatch(ONE_PM_MS)
+
+    submit_job = dispatch(ONE_PM_MS + HOUR_MS)
+    assert submit_job.call_args.kwargs["params"]["username"] == expected_username
+
+
+def test_an_occurrence_on_a_provider_called_directly_is_run_as_nobody(store, dispatch):
+    # It never goes through the gateway, so a leftover owner is not handed to the job.
+    _experiment_with(
+        store,
+        "direct",
+        **_schedule_tags(
+            DetectionSchedule(
+                cadence=DetectionCadence.HOURLY,
+                model=ScheduleModel(provider="openai", model="gpt-5"),
+            )
+        ),
+        **{
+            MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER: DetectionScheduleOwner(
+                username="alice", endpoint_name="prod-gateway"
+            ).to_json()
+        },
+    )
+    dispatch(ONE_PM_MS)
+
+    submit_job = dispatch(ONE_PM_MS + HOUR_MS)
+    assert submit_job.call_args.kwargs["params"]["username"] is None
+
+
 def test_a_schedule_naming_no_model_leaves_the_job_on_the_server_default(store, dispatch):
     _experiment_with(
         store, "no-model", **_schedule_tags(DetectionSchedule(cadence=DetectionCadence.HOURLY))
@@ -757,7 +811,7 @@ def test_the_secret_the_schedule_names_is_handed_to_the_job(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
-    assert submit_job.call_args.kwargs["extra_envs"] == {"OPENAI_API_KEY": "sk-chosen"}
+    assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-chosen"
 
 
 def test_another_users_key_is_never_substituted(store, dispatch):
@@ -784,7 +838,7 @@ def test_another_users_key_is_never_substituted(store, dispatch):
     dispatch(ONE_PM_MS)
 
     submit_job = dispatch(ONE_PM_MS + DAY_MS)
-    assert submit_job.call_args.kwargs["extra_envs"] == {"OPENAI_API_KEY": "sk-mine"}
+    assert submit_job.call_args.kwargs["extra_envs"]["OPENAI_API_KEY"] == "sk-mine"
 
 
 def test_a_schedule_naming_a_deleted_secret_fails_rather_than_substituting(store, dispatch):
@@ -836,7 +890,7 @@ def test_only_a_direct_selection_has_its_secret_decrypted(store):
     )
 
     direct = ScheduleModel(provider="openai", model="gpt-5.6-sol", secret_id=secret.secret_id)
-    assert _provider_credentials(store, direct) == {"OPENAI_API_KEY": "sk-chosen"}
+    assert _provider_credentials(store, direct)["OPENAI_API_KEY"] == "sk-chosen"
 
     # An endpoint carries its own credential, so a secret id alongside it is ignored.
     endpoint = ScheduleModel(endpoint_name="prod-gateway", secret_id=secret.secret_id)

@@ -1,19 +1,29 @@
 import argparse
+import ast
 import json
 import os
 import re
 import subprocess
 import sys
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILLS_DIR = SKILL_DIR.parent
 SCHEMA = SKILL_DIR / "payload.schema.yml"
 PR_CONTEXT = SKILLS_DIR.parent / "scripts" / "pr_context.py"
-VALIDATE_REVIEW = SKILLS_DIR.parent / "scripts" / "validate_review.py"
+_HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_Side = Literal["LEFT", "RIGHT"]
+_Anchor = tuple[_Side, int]
+# Maps each anchor in a hunk to its row, so a range can be checked for order.
+_Hunk = dict[_Anchor, int]
+_ROW_SIDES: dict[str, tuple[_Side, ...]] = {
+    "-": ("LEFT",),
+    "+": ("RIGHT",),
+    " ": ("LEFT", "RIGHT"),
+}
 
 
 def command(*args: str | Path, input: str | None = None) -> str:
@@ -74,9 +84,10 @@ def write_step_outputs(**values: str) -> None:
 
 
 def collect(args: argparse.Namespace) -> int:
-    if re.match(r"/review\s+--", args.comment, re.ASCII):
+    comment = re.sub(r"<!--.*?-->", " ", args.comment, flags=re.DOTALL)
+    if re.match(r"/review\s+--", comment, re.ASCII):
         raise ValueError("Options are no longer supported; use plain /review.")
-    if not re.fullmatch(r"/review\s*", args.comment, re.ASCII):
+    if not re.fullmatch(r"/review\s*", comment, re.ASCII):
         sys.stdout.write("Not a /review command.\n")
         return 0
     context = json.loads(
@@ -108,24 +119,119 @@ def media_command(media_dir: Path) -> tuple[str | Path, ...]:
     )
 
 
+def _read_path(header: str, prefix: str) -> str | None:
+    path = header[4:].split("\t", 1)[0]
+    if path == "/dev/null":
+        return None
+    if path.startswith('"') and path.endswith('"'):
+        # Git uses C-style escapes, with one octal escape per UTF-8 byte.
+        path = ast.literal_eval(path).encode("latin-1").decode()
+    return path.removeprefix(prefix)
+
+
+def _read_hunk(header: str, lines: Iterator[str]) -> _Hunk:
+    if not (match := _HUNK_HEADER.match(header)):
+        raise ValueError(f"Invalid hunk header: {header!r}")
+
+    old_start, old_count, new_start, new_count = match.groups()
+    current: dict[_Side, int] = {"LEFT": int(old_start), "RIGHT": int(new_start)}
+    stops: dict[_Side, int] = {
+        "LEFT": current["LEFT"] + int(old_count or 1),
+        "RIGHT": current["RIGHT"] + int(new_count or 1),
+    }
+    hunk: _Hunk = {}
+    row = 0
+    # The header's line counts, not the next header, decide where the hunk ends.
+    while current != stops:
+        line = next(lines, None)
+        if line is None:
+            raise ValueError(f"Diff ends inside hunk {header!r}")
+        if line.startswith("\\"):
+            continue
+        # An empty line is an unchanged blank line under `diff.suppressBlankEmpty`.
+        sides = _ROW_SIDES.get(line[:1] or " ", ())
+        if not sides or any(current[s] >= stops[s] for s in sides):
+            raise ValueError(f"Hunk body does not match {header!r}")
+        for side in sides:
+            hunk[side, current[side]] = row
+            current[side] += 1
+        row += 1
+    return hunk
+
+
+def read_hunks(diff: str) -> dict[str, list[_Hunk]]:
+    files: dict[str, list[_Hunk]] = {}
+    old_path = path = None
+    # Drop the final newline so it is not read as a blank row of a truncated hunk.
+    lines = iter(diff.removesuffix("\n").split("\n"))
+    for line in lines:
+        if line.startswith("diff --git "):
+            old_path = path = None
+        elif line.startswith("--- "):
+            old_path = _read_path(line, "a/")
+        elif line.startswith("+++ "):
+            path = _read_path(line, "b/") or old_path
+        elif line.startswith("@@"):
+            if path is None:
+                raise ValueError(f"Hunk {line!r} is missing a file path")
+            files.setdefault(path, []).append(_read_hunk(line, lines))
+    return files
+
+
+def _label(anchor: _Anchor) -> str:
+    side, line = anchor
+    return f"{side[0]}{line}"
+
+
+def _check_comment(comment: dict[str, Any], files: dict[str, list[_Hunk]]) -> str | None:
+    path = comment["path"]
+    if not (hunks := files.get(path)):
+        return f"{path} has no lines in the diff"
+
+    end: _Anchor = (comment["side"], comment["line"])
+    anchors = [end]
+    if "start_line" in comment:
+        anchors.insert(0, (comment["start_side"], comment["start_line"]))
+
+    found = [next((h for h in hunks if a in h), None) for a in anchors]
+    if missing := [_label(a) for a, h in zip(anchors, found) if h is None]:
+        return f"{' and '.join(missing)} not in the diff of {path}"
+
+    match anchors, [h for h in found if h is not None]:
+        case [start, end], [start_hunk, end_hunk]:
+            if start_hunk is not end_hunk:
+                return f"{_label(start)} and {_label(end)} are in different hunks of {path}"
+            if start_hunk[start] >= start_hunk[end]:
+                return f"{_label(start)} does not come before {_label(end)} in {path}"
+    return None
+
+
+def check_positions(payload: dict[str, Any], diff: str) -> list[str]:
+    files = read_hunks(diff)
+    return [
+        f"comments[{i}]: {error}"
+        for i, c in enumerate(payload["comments"])
+        if (error := _check_comment(c, files))
+    ]
+
+
 def validate(args: argparse.Namespace) -> int:
-    # The diff stays on the verification runner, so the publisher skips the position check.
-    diff_args = () if args.diff_path is None else ("--diff", args.diff_path)
-    command(
-        sys.executable,
-        VALIDATE_REVIEW,
-        "--schema",
-        SCHEMA,
-        "--payload",
-        args.payload_path,
-        *diff_args,
-    )
+    command("uvx", "check-jsonschema@0.37.4", "--schemafile", args.schema, args.payload_path)
     payload = json.loads(args.payload_path.read_text())
-    command(
-        *media_command(args.media_dir),
-        "--check",
-        input="\n\n".join([payload["body"], *(comment["body"] for comment in payload["comments"])]),
-    )
+    # The diff stays on the review runner, so the publisher skips the position check.
+    if args.diff_path is not None:
+        try:
+            errors = check_positions(payload, args.diff_path.read_text())
+        except ValueError as e:
+            raise ValueError(f"Invalid diff: {e}") from e
+        if errors:
+            raise ValueError("\n".join(errors))
+    if args.media_dir is not None:
+        command(
+            *media_command(args.media_dir),
+            "--check",
+            input="\n\n".join([payload["body"], *(c["body"] for c in payload["comments"])]),
+        )
     sys.stdout.write("Review payload is valid.\n")
     return 0
 
@@ -138,8 +244,7 @@ def embed(args: argparse.Namespace) -> int:
             *media_command(args.media_dir),
             "--repository-id",
             os.environ["REPOSITORY_ID"],
-            # A failed upload must fail this step so the publisher posts the
-            # incomplete-verification notice instead of a review missing its evidence.
+            # A failed upload must stop publication of a review missing its evidence.
             "--strict",
             input=text,
         )
@@ -157,30 +262,23 @@ def publish(args: argparse.Namespace) -> int:
     if pr["state"] != "open":
         write_step_summary("PR closed; no review will be posted.")
         return 0
-    # Verification can run long enough for a new push to land, and a stale approval is
-    # not dismissed on push.
-    if pr["head"]["sha"] != args.head_sha:
-        write_step_summary("PR head changed during verification; run /review again.")
-        return 0
+    payload = json.loads(args.payload_path.read_text())
+    event = payload["event"]
     notice = f"> [Review run]({args.run_url})."
-    # Without a payload, verification did not produce a publishable review.
-    if args.payload_path is not None:
-        payload = json.loads(args.payload_path.read_text())
-        review = {
-            "commit_id": args.head_sha,
-            "event": payload["event"],
-            "body": f"{notice}\n\n{payload['body']}",
-            "comments": payload["comments"],
-        }
-    else:
-        review = {
-            "commit_id": args.head_sha,
-            "event": "COMMENT",
-            "body": f"{notice}\n\nVerification did not complete. See the workflow run for details.",
-        }
-    fields = review.copy()
-    comments = fields.pop("comments", [])
-    sections = ["## Review", summary_block(**fields), "## Comments"]
+    if pr["head"]["sha"] != args.head_sha:
+        # Publish the review without approving commits the reviewer hasn't seen.
+        event = "COMMENT"
+        notice += (
+            f"\n\n> [!WARNING]\n> The PR head has changed from {args.head_sha} since this review"
+            " started. Run `/review` again to cover the latest changes."
+        )
+    review = {
+        "commit_id": args.head_sha,
+        "event": event,
+        "body": f"{notice}\n\n{payload['body']}",
+    }
+    comments = payload["comments"]
+    sections = ["## Review", summary_block(**review), "## Comments"]
     sections.extend([summary_block(**comment) for comment in comments] or ["No inline comments."])
     write_step_summary("\n\n".join(sections) + "\n")
     if args.dry_run:
@@ -188,14 +286,15 @@ def publish(args: argparse.Namespace) -> int:
             "Dry run: no review or media was published. Local media paths are not GitHub links."
         )
     else:
-        sys.stdout.write(api(f"{endpoint}/reviews", data=review)["html_url"] + "\n")
+        posted = api(f"{endpoint}/reviews", data={**review, "comments": comments})
+        sys.stdout.write(posted["html_url"] + "\n")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify workflow commands")
+    parser = argparse.ArgumentParser(description="Review workflow commands")
     commands = parser.add_subparsers(dest="command", required=True)
-    collection = commands.add_parser("collect", help="Snapshot the PR for verification")
+    collection = commands.add_parser("collect", help="Snapshot the PR for review")
     collection.add_argument("--repo", required=True)
     collection.add_argument("--pr-number", required=True)
     collection.add_argument("--comment", required=True)
@@ -203,7 +302,12 @@ def main() -> int:
     collection.set_defaults(func=collect)
     validation = commands.add_parser("validate", help="Validate a review payload")
     validation.add_argument("--payload", dest="payload_path", type=Path, required=True)
-    validation.add_argument("--media-dir", type=Path, required=True)
+    validation.add_argument(
+        "--schema", type=Path, default=SCHEMA, help="Defaults to payload.schema.yml"
+    )
+    validation.add_argument(
+        "--media-dir", type=Path, help="Check media references in this directory"
+    )
     validation.add_argument("--diff", dest="diff_path", type=Path)
     validation.set_defaults(func=validate)
     embedding = commands.add_parser("embed", help="Upload cited media and rewrite its links")
@@ -215,7 +319,7 @@ def main() -> int:
     publication.add_argument("--pr-number", required=True)
     publication.add_argument("--head-sha", required=True)
     publication.add_argument("--run-url", required=True)
-    publication.add_argument("--payload", dest="payload_path", type=Path)
+    publication.add_argument("--payload", dest="payload_path", type=Path, required=True)
     publication.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     publication.set_defaults(func=publish)
     args = parser.parse_args()
@@ -226,7 +330,7 @@ def main() -> int:
         sys.stderr.write((error.stdout or "") + (error.stderr or str(error)) + "\n")
         return 1
     except (RuntimeError, ValueError, KeyError, TypeError, OSError) as error:
-        sys.stderr.write(f"Verify failed: {error}\n")
+        sys.stderr.write(f"Review failed: {error}\n")
         return 1
 
 

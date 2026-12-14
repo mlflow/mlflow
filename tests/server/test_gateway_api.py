@@ -8,9 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import zstandard
+from databricks.sdk.oauth import OidcEndpoints
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
+from requests.auth import HTTPBasicAuth
 from starlette.testclient import TestClient
 
 import mlflow
@@ -778,10 +780,12 @@ def reset_upstream_ssrf_protection():
     upstream_ssrf_protection.set(False)
 
 
-def _create_endpoint(store: SqlAlchemyStore, name: str, provider: str, auth_config=None):
+def _create_endpoint(
+    store: SqlAlchemyStore, name: str, provider: str, auth_config=None, secret_value=None
+):
     secret = store.create_gateway_secret(
         secret_name=f"{name}-key",
-        secret_value={"api_key": "k"},
+        secret_value={"api_key": "k"} if secret_value is None else secret_value,
         provider=provider,
         auth_config=auth_config,
     )
@@ -837,6 +841,7 @@ def test_upstream_ssrf_protection_enabled_for_stored_base_url_alias(store: SqlAl
     ("provider", "destination"),
     [
         ("gigachat", {"gigachat_auth_url": "https://oauth.example.com/token"}),
+        ("custom_openai", {"oauth_token_url": "https://oauth.example.com/token"}),
         ("sagemaker", {"sagemaker_base_url": "http://10.0.0.1/invocations"}),
     ],
 )
@@ -959,6 +964,113 @@ def test_create_provider_from_endpoint_name_databricks_normalizes_base_url(
     assert isinstance(provider.config.model.config, DatabricksConfig)
     # Verify the base URL was normalized to include /serving-endpoints
     assert provider._api_base == "https://my-workspace.databricks.com/serving-endpoints"
+
+
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config", "missing"),
+    [
+        ({"note": "x"}, {}, "'api_key'"),
+        ({"api_key": ""}, {}, "'api_key'"),
+        ({"api_key": "secret-token"}, {"api_base": None}, "'api_base'"),
+        ({}, {"auth_mode": "oauth_m2m", "client_id": "my-client"}, "'client_secret'"),
+        ({"client_secret": "my-secret"}, {"auth_mode": "oauth_m2m"}, "'client_id'"),
+    ],
+)
+def test_create_provider_from_endpoint_name_databricks_requires_stored_credentials(
+    store: SqlAlchemyStore, monkeypatch, secret_value, auth_config, missing
+):
+    monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
+    monkeypatch.setenv("DATABRICKS_HOST", "https://server-host.example.com")
+    endpoint = _create_endpoint(
+        store,
+        "test-databricks-endpoint",
+        "databricks",
+        auth_config={"api_base": "https://other-host.example.com", **auth_config},
+        secret_value=secret_value,
+    )
+
+    with pytest.raises(
+        MlflowException,
+        match=(
+            f"model 'm' \\(model definition "
+            f"'{endpoint.model_mappings[0].model_definition_id}'\\) on endpoint "
+            f"'test-databricks-endpoint' is missing {missing}"
+        ),
+    ):
+        _create_provider_from_endpoint_name(store, endpoint.name, EndpointType.LLM_V1_CHAT)
+
+
+@pytest.mark.parametrize(
+    ("secret_value", "auth_config", "expected", "authorization", "token_request_auths"),
+    [
+        (
+            {"api_key": "secret-token"},
+            {},
+            {"auth_type": "pat", "token": "secret-token", "client_id": None},
+            "Bearer secret-token",
+            [],
+        ),
+        (
+            {"client_secret": "my-secret"},
+            {"auth_mode": "oauth_m2m", "client_id": "my-client"},
+            {"auth_type": "oauth-m2m", "token": None, "client_id": "my-client"},
+            "Bearer m2m-token",
+            [HTTPBasicAuth("my-client", "my-secret")],
+        ),
+    ],
+)
+def test_create_provider_from_endpoint_name_databricks_pins_auth_type(
+    store: SqlAlchemyStore,
+    monkeypatch,
+    secret_value,
+    auth_config,
+    expected,
+    authorization,
+    token_request_auths,
+):
+    monkeypatch.setenv("DATABRICKS_AUTH_TYPE", "file-oidc")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "server-token")
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "server-client-id")
+    monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "server-client-secret")
+    endpoint = _create_endpoint(
+        store,
+        "test-databricks-endpoint",
+        "databricks",
+        auth_config={"api_base": "https://other-host.example.com", **auth_config},
+        secret_value=secret_value,
+    )
+
+    provider, _ = _create_provider_from_endpoint_name(
+        store, endpoint.name, EndpointType.LLM_V1_CHAT
+    )
+
+    config = provider.config.model.config
+    assert {key: getattr(config, key) for key in expected} == expected
+
+    token_endpoint = "https://other-host.example.com/oidc/v1/token"
+    oidc = OidcEndpoints(
+        authorization_endpoint="https://other-host.example.com/oidc/v1/authorize",
+        token_endpoint=token_endpoint,
+    )
+    token_response = mock.Mock(ok=True)
+    token_response.json.return_value = {
+        "access_token": "m2m-token",
+        "token_type": "Bearer",
+        "expires_in": 3600,
+    }
+    with (
+        mock.patch("databricks.sdk.config.get_endpoints_from_url", return_value=oidc),
+        mock.patch("databricks.sdk.oauth.requests.post", return_value=token_response) as mock_post,
+    ):
+        headers = provider._get_workspace_client().config.authenticate()
+
+    assert headers["Authorization"] == authorization
+    assert [c.args[0] for c in mock_post.call_args_list] == [token_endpoint] * len(
+        token_request_auths
+    )
+    assert [c.kwargs["auth"] for c in mock_post.call_args_list] == token_request_auths
 
 
 def test_api_key_not_read_from_file(store: SqlAlchemyStore, tmp_path: Path, monkeypatch):
@@ -4588,6 +4700,66 @@ async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyS
     assert jspan.span_type == SpanType.EVALUATOR
     assert jspan.outputs["passed"] is True
     assert jspan.parent_id == gspan.span_id
+
+
+@pytest.mark.asyncio
+async def test_embeddings_guardrail_spans_follow_exclude_content(store: SqlAlchemyStore):
+    endpoint_name = "ep-embed-guardrail-redacted"
+    experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
+    secret = store.create_gateway_secret(
+        secret_name=f"key-{endpoint_name}",
+        secret_value={"api_key": "sk-test"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"model-{endpoint_name}",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="text-embedding-3-small",
+    )
+    store.create_gateway_endpoint(
+        name=endpoint_name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+        experiment_id=experiment_id,
+    )
+    _setup_db_guardrail(store, endpoint_name, "BEFORE", "VALIDATION", name="safety-check")
+
+    mock_request = create_mock_request()
+    mock_request.json = AsyncMock(
+        return_value={"model": endpoint_name, "input": "SECRET embedding input"}
+    )
+    mock_response = {
+        "object": "list",
+        "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": 5, "total_tokens": 5},
+    }
+    with (
+        patch(
+            "mlflow.genai.scorers.base.Scorer.model_validate",
+            return_value=_SimpleScorer(passing=True),
+        ),
+        mock.patch("mlflow.gateway.providers.openai.send_request", return_value=mock_response),
+    ):
+        await openai_passthrough_embeddings(mock_request)
+
+    # The guardrail runs inside the gateway trace instead of starting its own trace, so
+    # its spans are redacted along with the rest of the gateway call.
+    [trace] = TracingClient().search_traces(locations=[experiment_id])
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    assert "SECRET" not in trace.to_json()
+    span_map = {s.name: s for s in trace.data.spans}
+    [root] = [s for s in trace.data.spans if s.parent_id is None]
+    assert span_map["guardrail/safety-check"].parent_id == root.span_id
+    assert span_map["judge"].parent_id == span_map["guardrail/safety-check"].span_id
 
 
 # ==================== Per-user budget: username derivation ====================

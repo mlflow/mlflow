@@ -120,9 +120,8 @@ def test_predict_with_pip_requirements_override(env_manager):
             extra_pip_requirements=extra_pip_requirements,
         )
 
-    requirements_override = ["xgboost==1.7.3", "scikit-learn==1.3.1"]
     if env_manager == CONDA:
-        requirements_override.append("scipy<1.16")
+        requirements_override = ["xgboost==1.7.3", "scikit-learn==1.3.1", "scipy<1.16"]
         # Install charset-normalizer with conda-forge to work around pip-vs-conda issue during
         # CI tests. At the beginning of the CI test, it installs MLflow dependencies via pip,
         # which includes charset-normalizer. Then when it runs this test case, the conda env
@@ -133,6 +132,9 @@ def test_predict_with_pip_requirements_override(env_manager):
         # To work around this, we install the latest cversion from the conda-forge.
         # TODO: Implement better isolation approach for pip and conda environments during testing.
         requirements_override.append("conda-forge::charset-normalizer")
+    else:
+        # A version range checks that each requirement is shell-quoted in the install command
+        requirements_override = ["xgboost==1.7.3", "scikit-learn>=1.3.1,<1.3.2"]
 
     mlflow.models.predict(
         model_uri=model_info.model_uri,

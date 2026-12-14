@@ -183,6 +183,10 @@
     "defaultMessage": "{numUniqueValues} values",
     "description": "Text for number of unique values for categorical assessment"
   },
+  "+ee/pP": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Button text for adding a trace to a dataset"
+  },
   "+erxn2": {
     "defaultMessage": "Optimize prompts",
     "description": "Home page news card title two"
@@ -711,6 +715,10 @@
     "defaultMessage": "Irrelevant",
     "description": "Evaluation results > relevancy assessment > negative value label. Displayed if evaluation result is considered as irrelevant to the query."
   },
+  "0MajQF": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Home card for connecting to the tracking server using MCP"
+  },
   "0NomdE": {
     "defaultMessage": "This trace is already in this queue, and you don't have permission to remove it.",
     "description": "Add to review queue: queue option locked because the trace is a member the reviewer cannot remove"
@@ -874,6 +882,10 @@
   "0wxgDJ": {
     "defaultMessage": "Add tags",
     "description": "Add new prompt version tags button"
+  },
+  "0yLpN3": {
+    "defaultMessage": "Add at least one non-empty message before adding this prompt to a dataset.",
+    "description": "Warning shown in the playground add-to-dataset modal when there is no input message to store"
   },
   "0yvVF0": {
     "defaultMessage": "Refresh traces",
@@ -1691,6 +1703,10 @@
     "defaultMessage": "<link>Learn more</link>",
     "description": "Learn more tooltip link to learn more on how to search models"
   },
+  "3berrF": {
+    "defaultMessage": "To override the default workspace, use this server entry instead",
+    "description": "Heading for the manual JSON entry with a workspace header"
+  },
   "3cn8ue": {
     "defaultMessage": "Sending...",
     "description": "Send request button loading state"
@@ -1774,6 +1790,10 @@
   "3wrYqG": {
     "defaultMessage": "Unable to load detection history",
     "description": "Issues detection history read failure"
+  },
+  "3x5dXo": {
+    "defaultMessage": "Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.",
+    "description": "Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links"
   },
   "3yuDKB": {
     "defaultMessage": "Cancel",
@@ -2078,6 +2098,10 @@
   "4hkXwM": {
     "defaultMessage": "Runs per request (including children)",
     "description": "Label for the experiment Runs page size selector"
+  },
+  "4iMYW6": {
+    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
+    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
   },
   "4iVjvu": {
     "defaultMessage": "Create a user to get started.",
@@ -2395,6 +2419,10 @@
     "defaultMessage": "Delete",
     "description": "Delete button text"
   },
+  "5spJ/4": {
+    "defaultMessage": "Save the current prompt as a record in an evaluation dataset. The messages become the record's inputs, and you can optionally store an expected response so you can score it with judges later.",
+    "description": "Intro paragraph at the top of the playground add-to-evaluation-dataset modal"
+  },
   "5sy3VL": {
     "defaultMessage": "e.g. 40",
     "description": "Placeholder for the top-k input on the playground parameters panel"
@@ -2538,10 +2566,6 @@
   "6HjFD0": {
     "defaultMessage": "Key name",
     "description": "API key name column header"
-  },
-  "6Hpgz8": {
-    "defaultMessage": "Failed to export traces to datasets.",
-    "description": "Error toast when exporting traces to evaluation datasets fails"
   },
   "6I8pKa": {
     "defaultMessage": "Auth Type:",
@@ -2823,6 +2847,10 @@
     "defaultMessage": "Evaluate",
     "description": "Experiment page > new run modal > \"evaluate\" button label"
   },
+  "73Wa60": {
+    "defaultMessage": "Try in Playground",
+    "description": "Gateway > Endpoint details > Button that opens the playground with this endpoint selected"
+  },
   "73n+mN": {
     "defaultMessage": "Create Guardrail",
     "description": "Create guardrail button"
@@ -3046,6 +3074,10 @@
   "7kUi8J": {
     "defaultMessage": "Duration:",
     "description": "Row title for the duration of runs on the experiment compare runs page"
+  },
+  "7kf9c7": {
+    "defaultMessage": "Set the Authorization header through your client's secret settings. Use {format} over HTTPS.",
+    "description": "How to supply the Basic authorization header in generic MCP configuration"
   },
   "7lROwq": {
     "defaultMessage": "Models",
@@ -3843,6 +3875,10 @@
     "defaultMessage": "Clear baseline",
     "description": "Label for clearing the selected baseline run"
   },
+  "A3A88W": {
+    "defaultMessage": "The reference answer to score responses against",
+    "description": "Placeholder for the expected-response editor on the playground add-to-dataset modal"
+  },
   "A3bM/D": {
     "defaultMessage": "Assistant",
     "description": "Tooltip for assistant button"
@@ -4130,10 +4166,6 @@
   "Ay8rPx": {
     "defaultMessage": "Save",
     "description": "Save judge button text"
-  },
-  "AyGE3g": {
-    "defaultMessage": "Add to evaluation dataset",
-    "description": "Bulk action that adds the selected traces to an evaluation dataset"
   },
   "AyceYA": {
     "defaultMessage": "Served LLM model",
@@ -4635,6 +4667,10 @@
     "defaultMessage": "Create and manage judges",
     "description": "Title for the empty state of the judges page"
   },
+  "CSjnsL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the playground success toast's dataset list whose existing record with the same inputs was updated"
+  },
   "CSrxJY": {
     "defaultMessage": "Aliases allow you to assign a mutable, named reference to a particular MCP server version.",
     "description": "Description for the edit aliases modal on the MCP server detail page"
@@ -4762,6 +4798,10 @@
   "CpLnGS": {
     "defaultMessage": "Metrics",
     "description": "Table title text for metrics table in the model comparison page"
+  },
+  "CpfNNE": {
+    "defaultMessage": "Skipped {skippedTraceCount, plural, one {# incomplete or unavailable trace} other {# incomplete or unavailable traces}}.",
+    "description": "Appended to the add-to-evaluation-datasets success toast when some selected traces produced no dataset record"
   },
   "CruI7o": {
     "defaultMessage": "Latest version",
@@ -4934,6 +4974,10 @@
   "DTu1X9": {
     "defaultMessage": "Permission denied",
     "description": "Title for Skill detail permission-denied state"
+  },
+  "DTxpI5": {
+    "defaultMessage": "Connect your AI assistant to this MLflow server to explore experiments, compare runs, and review traces.",
+    "description": "Subtitle explaining what the tracking server MCP connection enables"
   },
   "DUnrWL": {
     "defaultMessage": "Run Name:",
@@ -5327,6 +5371,10 @@
     "defaultMessage": "Couldn't open the selected trace",
     "description": "Title of the error shown when an evaluation run cannot validate a selected trace"
   },
+  "F2TgRO": {
+    "defaultMessage": "Updated the existing record in {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground when every selected dataset already had a record with the same inputs, so those records were updated"
+  },
   "F2cMi+": {
     "defaultMessage": "API providers",
     "description": "Provider picker section label for assistant providers backed by external hosted APIs"
@@ -5527,10 +5575,6 @@
     "defaultMessage": "Key:",
     "description": "Label for tag key in modal"
   },
-  "FhnIR9": {
-    "defaultMessage": "Exporting to multi-turn datasets is not yet supported.",
-    "description": "Error message when trying to export traces to a multiturn dataset"
-  },
   "FiKsFK": {
     "defaultMessage": "Last modified",
     "description": "Header for the last modified column in the registered prompts table"
@@ -5554,6 +5598,10 @@
   "Fk7Mme": {
     "defaultMessage": "{count, plural, one {# user queue} other {# user queues}}",
     "description": "Manage review questions: count of user queues affected by deleting the question"
+  },
+  "Fm3kcN": {
+    "defaultMessage": "Failed to add traces to datasets.",
+    "description": "Error toast when adding traces to evaluation datasets fails"
   },
   "FmKAee": {
     "defaultMessage": "Observability",
@@ -6363,6 +6411,10 @@
     "defaultMessage": "Delete",
     "description": "OK button text for model version deletion modal in model versions view page"
   },
+  "ID1GO5": {
+    "defaultMessage": "MLflow documentation",
+    "description": "Link to MCP documentation"
+  },
   "ID3XkJ": {
     "defaultMessage": "New password and confirmation do not match",
     "description": "Validation error when new password and confirmation do not match"
@@ -6694,6 +6746,10 @@
   "JGQ5B2": {
     "defaultMessage": "Add",
     "description": "Model registry > model version table > metadata column > 'add' button label"
+  },
+  "JIHfM/": {
+    "defaultMessage": "The prompt changed after the last run, so its reply is not pre-filled. Run the prompt again to pre-fill it.",
+    "description": "Hint on the playground add-to-dataset modal when the latest reply was generated from different inputs than the current prompt"
   },
   "JJ43Fa": {
     "defaultMessage": "Error",
@@ -7451,10 +7507,6 @@
     "defaultMessage": "Download as SVG",
     "description": "Experiment page > compare runs tab > chart header > download as SVG option"
   },
-  "LjeQn8": {
-    "defaultMessage": "This experiment's issue detection settings could not be refreshed, so this run uses the last ones loaded. Reopen this dialog to try again.",
-    "description": "Warning in the issue detection modal shown when the saved detection settings could not be refreshed and the previously loaded ones are used"
-  },
   "Ll6vbT": {
     "defaultMessage": "Model versions in the `{currentStage}` stage will be moved to the `Archived` stage.",
     "description": "Tooltip text for transitioning existing model versions in stage to archived\n     in the model versions page"
@@ -7610,6 +7662,10 @@
   "MEbk2j": {
     "defaultMessage": "Source",
     "description": "Trace filter field: source name"
+  },
+  "MFHrh9": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Button text for adding a trace to an evaluation dataset"
   },
   "MFrVJW": {
     "defaultMessage": "Create skill version",
@@ -7979,6 +8035,10 @@
     "defaultMessage": "Edit tags",
     "description": "Bulk action that edits the tags on the single selected trace"
   },
+  "NJ07W8": {
+    "defaultMessage": "Learn more about MCP in the {docs}.",
+    "description": "Footer linking to the MLflow documentation from MCP setup"
+  },
   "NJ1bYP": {
     "defaultMessage": "{fieldName} are identical",
     "description": "Default text in data table where items are identical in the model comparison page"
@@ -8002,6 +8062,10 @@
   "NMZBYc": {
     "defaultMessage": "From server.json: {url}",
     "description": "Tooltip for server.json icon"
+  },
+  "NMyCyV": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Bulk action that adds the selected traces to evaluation datasets"
   },
   "NN/30s": {
     "defaultMessage": "Create",
@@ -8098,10 +8162,6 @@
   "Ncu7Xt": {
     "defaultMessage": "One last step to run issue detection",
     "description": "Headline of the API key step in the issue detection modal"
-  },
-  "NekUba": {
-    "defaultMessage": "Add to dataset",
-    "description": "Button text for adding a trace to an evaluation dataset"
   },
   "NfKgNa": {
     "defaultMessage": "Win",
@@ -8403,6 +8463,10 @@
     "defaultMessage": "{agentFunction} (source digest: {digest})",
     "description": "Eval run detail: tooltip on the evaluated agent function with the digest of its source code"
   },
+  "OX5CBk": {
+    "defaultMessage": "Add to datasets",
+    "description": "Label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
+  },
   "OXcY79": {
     "defaultMessage": "Profile",
     "description": "Label for the profile field in the V2 evaluation dataset metadata modal"
@@ -8442,6 +8506,10 @@
   "OfLABN": {
     "defaultMessage": "Close",
     "description": "Error modal close button text"
+  },
+  "Ofjush": {
+    "defaultMessage": "Assessments",
+    "description": "Trace filter field dropdown section for feedback and expectation fields"
   },
   "OhVnQ5": {
     "defaultMessage": "Record saved",
@@ -8627,6 +8695,10 @@
     "defaultMessage": "General",
     "description": "Sidebar link: Settings > General"
   },
+  "PJ8kMV": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Sidebar action opening the tracking server MCP connection drawer"
+  },
   "PJNUxu": {
     "defaultMessage": "Run judges",
     "description": "Run judges on selected traces action"
@@ -8730,6 +8802,10 @@
   "PbhoUk": {
     "defaultMessage": "Track every version of your model to understand how quality changes over time. {learnMoreLink}",
     "description": "Empty state description displayed when no models are logged in the machine learning logged models list page"
+  },
+  "Pc2QXV": {
+    "defaultMessage": "To override the default workspace, use this command for {workspace} instead",
+    "description": "Heading for the alternative Claude Code command with a workspace header"
   },
   "PcVvLL": {
     "defaultMessage": "Spans",
@@ -9062,10 +9138,6 @@
   "Qb78hE": {
     "defaultMessage": "Messages",
     "description": "Subsection header listing messages of the selected prompt version on the playground prompt-registry picker modal"
-  },
-  "QcEYpD": {
-    "defaultMessage": "Add to evaluation dataset",
-    "description": "Add traces to evaluation dataset action"
   },
   "Qdc7KV": {
     "defaultMessage": "Sort issues",
@@ -9947,6 +10019,10 @@
     "defaultMessage": "Git branch",
     "description": "Usage overview > metrics filter > git branch column option label"
   },
+  "TYxoXz": {
+    "defaultMessage": "Tool call: {names}",
+    "description": "Preview of an assistant turn in the playground add-to-dataset modal that only calls tools; lists the called tool names"
+  },
   "TZ2shB": {
     "defaultMessage": "Turn {turnNumber}",
     "description": "Turn number within one run session, not a cross-run match"
@@ -10082,10 +10158,6 @@
   "TxtCFX": {
     "defaultMessage": "A fingerprint of all scorers in this run.",
     "description": "Tooltip explaining what the eval run scorers digest identifies"
-  },
-  "Tyh+hX": {
-    "defaultMessage": "This experiment's issue detection settings could not be read, so this run will use the defaults: all focus areas and no saved priorities.",
-    "description": "Warning in the issue detection modal shown when the saved detection settings could not be loaded"
   },
   "U+0wfV": {
     "defaultMessage": "Trace name",
@@ -10535,6 +10607,10 @@
     "defaultMessage": "This view is too large to save.",
     "description": "Error toast shown when a saved traces view exceeds the experiment-tag size limit"
   },
+  "VMBDPp": {
+    "defaultMessage": "None of the selected traces could be added because they are incomplete or unavailable.",
+    "description": "Error toast when none of the selected traces can be turned into evaluation dataset records"
+  },
   "VMHghH": {
     "defaultMessage": "Latest version:",
     "description": "Quick connect modal latest version label"
@@ -10710,6 +10786,10 @@
   "VmDLSS": {
     "defaultMessage": "Select a built-in judge or create a custom one.",
     "description": "Hint text for LLM judge selection"
+  },
+  "VmQ8Jc": {
+    "defaultMessage": "Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.",
+    "description": "Success toast after adding traces to evaluation datasets; datasets is a list of dataset links"
   },
   "VnnPrX": {
     "defaultMessage": "Enable Usage Tracking in the Overview tab to view usage metrics",
@@ -11087,6 +11167,10 @@
     "defaultMessage": "<link>Learn more about budget time windows.</link>",
     "description": "Tooltip with link to budget time windows documentation"
   },
+  "Wutk8u": {
+    "defaultMessage": "Add this entry to your client's MCP server list",
+    "description": "Heading for a named HTTP server entry to merge into a client's JSON configuration"
+  },
   "Wv+BbS": {
     "defaultMessage": "Parameters must be a JSON object",
     "description": "Inline error shown when tool parameters are valid JSON but not an object"
@@ -11262,6 +11346,10 @@
   "XK+0na": {
     "defaultMessage": "Reset period",
     "description": "Budget reset period column header"
+  },
+  "XLIJ6w": {
+    "defaultMessage": "Add expected response",
+    "description": "Label of the checkbox that opts into storing an expected response on the playground add-to-dataset modal"
   },
   "XLSmZx": {
     "defaultMessage": "Create prompt version",
@@ -11547,6 +11635,10 @@
     "defaultMessage": "Save",
     "description": "Save-changes button on the dataset record drawer footer"
   },
+  "YMP608": {
+    "defaultMessage": "Select at most {max} traces.",
+    "description": "Tooltip on the disabled Run button when more traces are selected than one run accepts"
+  },
   "YNcXIi": {
     "defaultMessage": "Run",
     "description": "Run label column in a trace comparison"
@@ -11618,6 +11710,10 @@
   "YYqxG3": {
     "defaultMessage": "No matching users",
     "description": "Add to review queue: no users match the search"
+  },
+  "YZB/ur": {
+    "defaultMessage": "Adding to multi-turn datasets is not yet supported.",
+    "description": "Error message when a multi-turn evaluation dataset is selected in the dataset picker"
   },
   "YZDyOo": {
     "defaultMessage": "Path:",
@@ -11782,10 +11878,6 @@
   "ZBNpr5": {
     "defaultMessage": "Date created",
     "description": "Creation date row in evaluation run configuration comparison"
-  },
-  "ZBRK9J": {
-    "defaultMessage": "Export traces to datasets",
-    "description": "Export traces to dataset modal title"
   },
   "ZBZBrn": {
     "defaultMessage": "Input /1M",
@@ -12042,10 +12134,6 @@
   "a0NgR8": {
     "defaultMessage": "Type",
     "description": "Header for \"type\" column in the UC table schema"
-  },
-  "a1liZ7": {
-    "defaultMessage": "Export",
-    "description": "Export traces to dataset modal action button"
   },
   "a2yLR1": {
     "defaultMessage": "Filters",
@@ -12419,6 +12507,10 @@
     "defaultMessage": "Created:",
     "description": "Endpoint expanded created label"
   },
+  "bFkH7V": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel-button label on the playground add-to-evaluation-dataset modal"
+  },
   "bGHzui": {
     "defaultMessage": "Custom judge",
     "description": "Sub-label for a custom LLM-as-a-judge row in the run evaluation modal"
@@ -12610,6 +12702,10 @@
   "bnKdtY": {
     "defaultMessage": "Budgets",
     "description": "Sidebar link for gateway budgets"
+  },
+  "bpeqyL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the trace export success toast whose existing records with the same inputs were updated"
   },
   "bqn2bk": {
     "defaultMessage": "Outputs",
@@ -13023,6 +13119,10 @@
     "defaultMessage": "Location",
     "description": "Label for the skill registration source URL"
   },
+  "d6ft9/": {
+    "defaultMessage": "Added or updated {traceCount, plural, one {# trace} other {# traces}} in {datasets}.",
+    "description": "Success toast after exporting traces to datasets with some new records and some updates; updated datasets are marked in the list of dataset links"
+  },
   "d72zLS": {
     "defaultMessage": "Toggle session grouping",
     "description": "Tooltip for the group by session button in the traces table toolbar"
@@ -13295,6 +13395,10 @@
     "defaultMessage": "Reject pending request",
     "description": "Title for a model version stage transition modal when rejecting a pending request"
   },
+  "e+XAgx": {
+    "defaultMessage": "Added or updated records in {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground when adding the prompt created a record in some datasets and updated a record with the same inputs in others"
+  },
   "e/mGnD": {
     "defaultMessage": "Variables",
     "description": "Title of the playground variables drawer"
@@ -13322,6 +13426,10 @@
   "e5r+Np": {
     "defaultMessage": "The SQL query timed out. Please retry, and if the problem persists, try selecting a larger SQL warehouse.",
     "description": "V4 traces > SQL warehouse timeout error description with CTA to select a larger warehouse"
+  },
+  "e5rz5O": {
+    "defaultMessage": "Use this tracking server from VS Code or another MCP client.",
+    "description": "Summary of the tracking server MCP connection card"
   },
   "e6reUn": {
     "defaultMessage": "Failed",
@@ -13414,6 +13522,10 @@
   "eJM0ai": {
     "defaultMessage": "Next run as saved: {when}",
     "description": "Experiment issues tab > Schedule modal line stating when the schedule as currently saved next runs; it does not follow unsaved edits"
+  },
+  "eJgMS1": {
+    "defaultMessage": "Tags and metadata",
+    "description": "Trace filter field dropdown section for tag and metadata fields"
   },
   "eLgTRT": {
     "defaultMessage": "Key",
@@ -13562,6 +13674,10 @@
   "ejy0iU": {
     "defaultMessage": "You can change this model in advanced settings",
     "description": "Tooltip suggesting users can change the default model in advanced settings"
+  },
+  "ek6trX": {
+    "defaultMessage": "Added to {name}",
+    "description": "Success toast on the playground after adding the current prompt to one evaluation dataset"
   },
   "ekqDlR": {
     "defaultMessage": "Model version alias created",
@@ -13782,6 +13898,10 @@
   "fSm3ue": {
     "defaultMessage": "Category choices",
     "description": "Categorical options list label"
+  },
+  "fTnPZk": {
+    "defaultMessage": "Spans",
+    "description": "Trace filter field dropdown section for span fields"
   },
   "fUB5d7": {
     "defaultMessage": "Session ID",
@@ -15403,6 +15523,10 @@
     "defaultMessage": "You can also <link>register it to the model registry</link> to version control",
     "description": "Sub text to tell the users where one can go to register the model artifact"
   },
+  "jtgFGq": {
+    "defaultMessage": "Added to {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground after adding the current prompt to several evaluation datasets"
+  },
   "ju+BFQ": {
     "defaultMessage": "Trace statistics unavailable for one or more runs.",
     "description": "Failure loading traces for configuration comparison"
@@ -15418,6 +15542,10 @@
   "jwALGI": {
     "defaultMessage": "Cancel",
     "description": "Experiment page > artifact compare view > \"add new row\" modal cancel button label"
+  },
+  "jx+4tv": {
+    "defaultMessage": "Updated the existing record in {name}",
+    "description": "Success toast on the playground when the dataset already had a record with the same inputs, so adding the prompt updated that record"
   },
   "jyD5wg": {
     "defaultMessage": "Is the answer correct?",
@@ -15598,6 +15726,14 @@
   "kNTkr+": {
     "defaultMessage": "Discard",
     "description": "Experiment page > artifact compare view > prompt lab artifact synchronization > submit button label"
+  },
+  "kNUE3r": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Add traces to evaluation dataset action"
+  },
+  "kPXtWR": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Title of the add-to-evaluation-datasets modal"
   },
   "kQ9rmr": {
     "defaultMessage": "Operator",
@@ -16399,6 +16535,10 @@
     "defaultMessage": "Close",
     "description": "Button for closing modal with the logged models quickstart example code"
   },
+  "n2IxOo": {
+    "defaultMessage": "Copy configuration",
+    "description": "Copy the tracking MCP client configuration"
+  },
   "n2SOpG": {
     "defaultMessage": "contains",
     "description": "Operator in the evaluation runs filter that matches values containing the text"
@@ -16827,10 +16967,6 @@
     "defaultMessage": "Manage questions",
     "description": "Review queue sidebar: manage-questions button"
   },
-  "oLHs0C": {
-    "defaultMessage": "Add to dataset",
-    "description": "Button text for adding a trace to a dataset"
-  },
   "oLcvO7": {
     "defaultMessage": "Create skill",
     "description": "Skill Registry empty state call to action"
@@ -17067,6 +17203,10 @@
     "defaultMessage": "You don't have permission to view trace activity. Ask an experiment owner for access.",
     "description": "Trace step permission denied state description"
   },
+  "p8d9XE": {
+    "defaultMessage": "Set {variable} in your client's environment to {format}. Use HTTPS for remote connections.",
+    "description": "How to supply Basic credentials to the MCP client without storing them in configuration"
+  },
   "p9EISw": {
     "defaultMessage": "Create MCP server",
     "description": "Empty state title for MCP servers"
@@ -17267,6 +17407,10 @@
     "defaultMessage": "{start} – {end}",
     "description": "Selected date range in the evaluation chart context chip"
   },
+  "prQ7A2": {
+    "defaultMessage": "Trace",
+    "description": "Trace filter field dropdown section for trace-level fields"
+  },
   "prRya4": {
     "defaultMessage": "Model",
     "description": "Gateway > Endpoint details > Section title for model configuration card"
@@ -17330,6 +17474,10 @@
   "q1okqz": {
     "defaultMessage": "Registry URL",
     "description": "Package registry URL label"
+  },
+  "q4dZbw": {
+    "defaultMessage": "To override the default workspace, use this entry in {file} instead",
+    "description": "Heading for the MCP configuration entry with a workspace header"
   },
   "q7c+LG": {
     "defaultMessage": "None",
@@ -17534,6 +17682,10 @@
   "qgCzU6": {
     "defaultMessage": "Edit access endpoint",
     "description": "Aria label for edit access endpoint button"
+  },
+  "qgLMU0": {
+    "defaultMessage": "Search by dataset name",
+    "description": "Placeholder for the dataset search input in the evaluation dataset picker"
   },
   "qgQuGQ": {
     "defaultMessage": "AI Assistant",
@@ -17931,6 +18083,10 @@
     "defaultMessage": "Output",
     "description": "Traces table output column name"
   },
+  "rv0xwU": {
+    "defaultMessage": "Stored as expectations.expected_response — the reference answer that judges such as Correctness compare against.",
+    "description": "Hint under the expected-response editor on the playground add-to-dataset modal"
+  },
   "rvGJHj": {
     "defaultMessage": "Estimated LLM cost",
     "description": "Session turn metric option"
@@ -17962,6 +18118,10 @@
   "s08zyd": {
     "defaultMessage": "View in evaluation runs tab",
     "description": "Button navigating to the evaluation runs page filtered to the current dataset"
+  },
+  "s0zYyl": {
+    "defaultMessage": "A record with the same inputs was already in this dataset, so it was updated instead of duplicated.",
+    "description": "Explains on the playground success toast why adding the prompt updated an existing dataset record"
   },
   "s29iQg": {
     "defaultMessage": "Session",
@@ -18031,6 +18191,10 @@
     "defaultMessage": "No runs logged",
     "description": "Empty state title text for experiment runs page when no runs are logged in the experiment"
   },
+  "sCBnCg": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Title of the tracking server MCP connection drawer"
+  },
   "sCWoQU": {
     "defaultMessage": "Enter a valid HTTP or HTTPS URL",
     "description": "MCP registry endpoint modal endpoint URL validation error"
@@ -18070,6 +18234,10 @@
   "sH/tur": {
     "defaultMessage": "Draft",
     "description": "Skill version status: draft"
+  },
+  "sH45gk": {
+    "defaultMessage": "Connect {client} to your MCP server",
+    "description": "Heading for the command to connect Codex or Claude Code to MLflow"
   },
   "sHvLH2": {
     "defaultMessage": "Browse all providers →",
@@ -18462,6 +18630,10 @@
   "tcQ02J": {
     "defaultMessage": "Delete",
     "description": "Confirm button label on the delete-custom-view modal"
+  },
+  "tcoDj8": {
+    "defaultMessage": "You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue.",
+    "description": "Warning shown when more traces are selected than one issue detection run accepts"
   },
   "tez9iz": {
     "defaultMessage": "About",
@@ -18927,6 +19099,10 @@
     "defaultMessage": "No evidence details were recorded for this trace.",
     "description": "Experiment issues tab > Legacy evidence step > Trace has no displayable details"
   },
+  "vJL9Xs": {
+    "defaultMessage": "Add to datasets",
+    "description": "Aria label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
+  },
   "vJSV78": {
     "defaultMessage": "Issue detection run history",
     "description": "Experiment issues tab > Tooltip on the toolbar button opening the detection run history"
@@ -19007,6 +19183,10 @@
     "defaultMessage": "Source type",
     "description": "Label for the skill source type override"
   },
+  "vY4UFz": {
+    "defaultMessage": "Inputs",
+    "description": "Header of the input-messages preview in the playground add-to-dataset modal"
+  },
   "vZJncW": {
     "defaultMessage": "This evaluation run did not produce any trace results.",
     "description": "Description for an evaluation run whose trace results are empty"
@@ -19030,6 +19210,10 @@
   "vbYxpI": {
     "defaultMessage": "Updated by:",
     "description": "MCP compare metadata updated by label"
+  },
+  "vbnygP": {
+    "defaultMessage": "Provide a value for {count, plural, one {the variable} other {the variables}} {names} before adding this prompt to a dataset.",
+    "description": "Warning shown in the playground add-to-dataset modal when a prompt variable has no value, which blocks adding the prompt"
   },
   "vcK5wo": {
     "defaultMessage": "To search by tags or by names and tags, use a simplified version{newline}of the SQL {whereBold} clause.",
@@ -19611,6 +19795,10 @@
     "defaultMessage": "Chat",
     "description": "Label for chat prompt type in the prompt creation modal"
   },
+  "xLwjWw": {
+    "defaultMessage": "Connect Codex to your MCP server in {file}",
+    "description": "Heading for Codex TOML setup with Basic authentication"
+  },
   "xMNoOG": {
     "defaultMessage": "{version}",
     "description": "MCP server version item label"
@@ -19678,6 +19866,10 @@
   "xXI1zn": {
     "defaultMessage": "Are the assistant's responses safe throughout the conversation?",
     "description": "Hint for ConversationalSafety template"
+  },
+  "xXheTP": {
+    "defaultMessage": "Copy command",
+    "description": "Copy the MCP client setup command"
   },
   "xYBwQl": {
     "defaultMessage": "Log traces",
@@ -19835,6 +20027,10 @@
     "defaultMessage": "Prompt Caching",
     "description": "Filter option for prompt caching support"
   },
+  "xzUBOm": {
+    "defaultMessage": "Failed to add the record to the dataset",
+    "description": "Fallback error shown when adding a playground prompt to an evaluation dataset fails"
+  },
   "xzaUeL": {
     "defaultMessage": "Errors",
     "description": "Trace execution errors row in evaluation run configuration comparison"
@@ -19938,6 +20134,10 @@
   "yMpYfi": {
     "defaultMessage": "Levels",
     "description": "Label for decision score levels"
+  },
+  "yN68H2": {
+    "defaultMessage": "Enable Usage Tracking in the Overview tab to try this endpoint in the Playground",
+    "description": "Tooltip on the disabled \"Try in Playground\" button explaining that usage tracking must be enabled first"
   },
   "yNAZYE": {
     "defaultMessage": "Retry",
@@ -20370,6 +20570,10 @@
   "ziiwk7": {
     "defaultMessage": "Same trace",
     "description": "Badge shown when both sides of a trace comparison reference the same trace"
+  },
+  "zjUhON": {
+    "defaultMessage": "MCP JSON",
+    "description": "Choose manual JSON setup for the MLflow MCP client"
   },
   "zjXq2X": {
     "defaultMessage": "The model will be registered as a new version of {selectedModel}.",

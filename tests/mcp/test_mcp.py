@@ -93,7 +93,6 @@ async def test_list_tools(client: Client):
         "set_trace_tag",
         "update_deployment",
         "update_deployment_endpoint",
-        "update_experiment",
         "update_model_pip_requirements",
         "update_trace_assessment",
     ]
@@ -123,10 +122,11 @@ async def test_call_tool(client: Client):
         "delete_traces",
         {
             "experiment_id": experiment.experiment_id,
-            "trace_ids": span.trace_id,
+            "trace_ids": [span.trace_id],
         },
         timeout=5,
     )
+    assert result.structured_content == {"traces_deleted": 1}
     result = await client.call_tool(
         "get_trace",
         {"trace_id": span.trace_id},

@@ -52,6 +52,7 @@ TypeSafe judge models use TypeSafe's System One evaluation API rather than a cha
 | Model URI                 | Default API              | Explicit `model_api` choices    |
 | ------------------------- | ------------------------ | ------------------------------- |
 | `openai:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS` |
+| `gemini:/`                | Chat Completions         | `CHAT_COMPLETIONS`, `DECISIONS` |
 | `typesafe:/`              | TypeSafe System One      | `DECISIONS`                     |
 | `gateway:/`               | Detect the endpoint type | `CHAT_COMPLETIONS`, `DECISIONS` |
 | Other supported providers | Chat Completions         | `CHAT_COMPLETIONS`              |
@@ -75,6 +76,20 @@ print(feedback.metadata["openai.decisions.probability"])
 ```
 
 For an OpenAI categorical Decision judge, use a `Literal` with at least two string or boolean values. MLflow stores the selected choice in `feedback.value` and the full distribution in `openai.decisions.probabilities`. A refusal raises an evaluation error; it is never treated as `False`. Decision models do not return a rationale, accept `inference_params`, or support `{{ trace }}` tool calling. They can evaluate `{{ inputs }}`, `{{ outputs }}`, `{{ expectations }}`, or `{{ conversation }}`. You can still pass a trace to a field-based judge to evaluate values extracted from its root span.
+
+For Gemini, install `google-genai>=3.2` and set `GEMINI_API_KEY` or `GOOGLE_API_KEY`. Select the Decisions API explicitly; Gemini judges still use chat by default:
+
+```python
+grounded = make_judge(
+    name="is_grounded",
+    instructions="Is {{ outputs }} supported by {{ inputs }}?",
+    model="gemini:/gemini-decision-1",
+    model_api=ModelAPI.DECISIONS,
+    feedback_value_type=bool,
+)
+```
+
+A boolean judge asks a `noul` question and returns `True` when its probability is at least 0.5. For a categorical judge, use a `Literal` of 2 to 255 non-empty strings without control characters or surrounding whitespace. Boolean Literals and integer scales are not supported. Feedback metadata includes `gemini.decisions.confidence` and either `gemini.decisions.probability` or the distribution in `gemini.decisions.probabilities`. Safety blocks raise an evaluation error. Like OpenAI Decisions judges, Gemini Decisions judges do not support rationale generation, `inference_params`, or `{{ trace }}` tool calling.
 
 For `typesafe:/` models, MLflow uses System One automatically. For `gateway:/` endpoints, MLflow tries chat first and switches to System One when the endpoint identifies itself as a decision model. Set `model_api=ModelAPI.DECISIONS` to call a System One Gateway endpoint directly, or `model_api=ModelAPI.CHAT_COMPLETIONS` to require the chat route. An explicit choice that the provider cannot serve is rejected.
 

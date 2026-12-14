@@ -131,8 +131,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2027-02-17",
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-11-17",
+      "last_updated_at": "2026-12-02"
     },
     "apac/gpt-6.2-sol": {
       "mode": "chat",
@@ -1520,6 +1520,7 @@
           "priority": {
             "input_per_million_tokens": 8.8,
             "output_per_million_tokens": 44.0,
+            "cache_write_per_million_tokens": 11.0,
             "cache_read_per_million_tokens": 0.88
           }
         },
@@ -1547,7 +1548,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "eu/gpt-5.6-luna": {
       "mode": "chat",
@@ -1564,6 +1565,7 @@
           "priority": {
             "input_per_million_tokens": 0.44,
             "output_per_million_tokens": 2.64,
+            "cache_write_per_million_tokens": 0.55,
             "cache_read_per_million_tokens": 0.044
           }
         },
@@ -1592,7 +1594,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "eu/gpt-5.6-sol": {
       "mode": "chat",
@@ -1609,6 +1611,7 @@
           "priority": {
             "input_per_million_tokens": 8.8,
             "output_per_million_tokens": 44.0,
+            "cache_write_per_million_tokens": 11.0,
             "cache_read_per_million_tokens": 0.88
           }
         },
@@ -1637,7 +1640,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "eu/gpt-5.6-terra": {
       "mode": "chat",
@@ -1654,6 +1657,7 @@
           "priority": {
             "input_per_million_tokens": 4.4,
             "output_per_million_tokens": 26.4,
+            "cache_write_per_million_tokens": 5.5,
             "cache_read_per_million_tokens": 0.44
           }
         },
@@ -1682,7 +1686,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "eu/gpt-6-astra": {
       "mode": "chat",
@@ -1909,8 +1913,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2027-02-17",
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-11-17",
+      "last_updated_at": "2026-12-02"
     },
     "eu/gpt-6.2-sol": {
       "mode": "chat",
@@ -4891,6 +4895,7 @@
           "priority": {
             "input_per_million_tokens": 8.0,
             "output_per_million_tokens": 40.0,
+            "cache_write_per_million_tokens": 10.0,
             "cache_read_per_million_tokens": 0.8
           }
         },
@@ -4918,7 +4923,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-luna": {
       "mode": "chat",
@@ -4935,11 +4940,13 @@
           "flex": {
             "input_per_million_tokens": 0.1,
             "output_per_million_tokens": 0.6,
+            "cache_write_per_million_tokens": 0.125,
             "cache_read_per_million_tokens": 0.01
           },
           "priority": {
             "input_per_million_tokens": 0.4,
             "output_per_million_tokens": 2.4,
+            "cache_write_per_million_tokens": 0.5,
             "cache_read_per_million_tokens": 0.04
           }
         },
@@ -4968,7 +4975,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-luna-2026-07-09": {
       "mode": "chat",
@@ -4985,11 +4992,13 @@
           "flex": {
             "input_per_million_tokens": 0.1,
             "output_per_million_tokens": 0.6,
+            "cache_write_per_million_tokens": 0.125,
             "cache_read_per_million_tokens": 0.01
           },
           "priority": {
             "input_per_million_tokens": 0.4,
             "output_per_million_tokens": 2.4,
+            "cache_write_per_million_tokens": 0.5,
             "cache_read_per_million_tokens": 0.04
           }
         },
@@ -5018,7 +5027,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-sol": {
       "mode": "chat",
@@ -5035,11 +5044,13 @@
           "flex": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.2
           },
           "priority": {
             "input_per_million_tokens": 8.0,
             "output_per_million_tokens": 40.0,
+            "cache_write_per_million_tokens": 10.0,
             "cache_read_per_million_tokens": 0.8
           }
         },
@@ -5068,7 +5079,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-sol-2026-07-09": {
       "mode": "chat",
@@ -5085,11 +5096,13 @@
           "flex": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.2
           },
           "priority": {
             "input_per_million_tokens": 8.0,
             "output_per_million_tokens": 40.0,
+            "cache_write_per_million_tokens": 10.0,
             "cache_read_per_million_tokens": 0.8
           }
         },
@@ -5118,7 +5131,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-terra": {
       "mode": "chat",
@@ -5135,11 +5148,13 @@
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 6.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 24.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -5168,7 +5183,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-terra-2026-07-09": {
       "mode": "chat",
@@ -5185,11 +5200,13 @@
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 6.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 24.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -5218,7 +5235,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-astra": {
       "mode": "chat",
@@ -5273,7 +5290,8 @@
           "flex": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
-            "cache_read_per_million_tokens": 0.5
+            "cache_read_per_million_tokens": 0.5,
+            "cache_write_per_million_tokens": 6.25
           }
         },
         "long_context": [
@@ -5301,7 +5319,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-luna": {
       "mode": "chat",
@@ -5318,6 +5336,7 @@
           "flex": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -5346,7 +5365,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-11-17"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-luna-2026-09-22": {
       "mode": "chat",
@@ -5363,6 +5382,7 @@
           "flex": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -5391,7 +5411,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-sol": {
       "mode": "chat",
@@ -5408,11 +5428,13 @@
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.1
+            "cache_read_per_million_tokens": 0.1,
+            "cache_write_per_million_tokens": 1.25
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -5441,7 +5463,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-sol-2026-09-22": {
       "mode": "chat",
@@ -5458,11 +5480,13 @@
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.1
+            "cache_read_per_million_tokens": 0.1,
+            "cache_write_per_million_tokens": 1.25
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -5491,7 +5515,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.1-sol": {
       "mode": "chat",
@@ -5508,7 +5532,8 @@
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.05
+            "cache_read_per_million_tokens": 0.05,
+            "cache_write_per_million_tokens": 1.25
           }
         },
         "long_context": [
@@ -5536,7 +5561,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.1-sol-2026-09-29": {
       "mode": "chat",
@@ -5553,7 +5578,8 @@
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.05
+            "cache_read_per_million_tokens": 0.05,
+            "cache_write_per_million_tokens": 1.25
           }
         },
         "long_context": [
@@ -5581,7 +5607,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.1-terra": {
       "mode": "chat",
@@ -5656,8 +5682,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2027-02-17",
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-11-17",
+      "last_updated_at": "2026-12-02"
     },
     "gpt-6.2-sol": {
       "mode": "chat",
@@ -7091,7 +7117,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-14",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-4.1-mini": {
       "mode": "chat",
@@ -7111,7 +7138,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-14",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-4o": {
       "mode": "chat",
@@ -7131,7 +7159,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-14",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-4o-2024-05-13": {
       "mode": "chat",
@@ -7212,7 +7241,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-07-13",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/gpt-5.6-luna": {
       "mode": "chat",
@@ -7348,7 +7378,7 @@
     "us-gov/text-embedding-3-large": {
       "mode": "embedding",
       "context_window": {
-        "max_input": 8191
+        "max_input": 8192
       },
       "pricing": {
         "input_per_million_tokens": 0.163,
@@ -7361,12 +7391,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-15",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/text-embedding-3-small": {
       "mode": "embedding",
       "context_window": {
-        "max_input": 8191
+        "max_input": 8192
       },
       "pricing": {
         "input_per_million_tokens": 0.025,
@@ -7379,7 +7410,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-15",
+      "last_updated_at": "2026-12-06"
     },
     "us-gov/text-embedding-ada-002": {
       "mode": "embedding",
@@ -7397,7 +7429,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-16"
+      "deprecation_date": "2027-04-15",
+      "last_updated_at": "2026-12-06"
     },
     "us/codex-mini": {
       "mode": "responses",
@@ -8760,6 +8793,7 @@
           "priority": {
             "input_per_million_tokens": 8.8,
             "output_per_million_tokens": 44.0,
+            "cache_write_per_million_tokens": 11.0,
             "cache_read_per_million_tokens": 0.88
           }
         },
@@ -8787,7 +8821,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "us/gpt-5.6-luna": {
       "mode": "chat",
@@ -8804,6 +8838,7 @@
           "priority": {
             "input_per_million_tokens": 0.44,
             "output_per_million_tokens": 2.64,
+            "cache_write_per_million_tokens": 0.55,
             "cache_read_per_million_tokens": 0.044
           }
         },
@@ -8832,7 +8867,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "us/gpt-5.6-sol": {
       "mode": "chat",
@@ -8849,6 +8884,7 @@
           "priority": {
             "input_per_million_tokens": 8.8,
             "output_per_million_tokens": 44.0,
+            "cache_write_per_million_tokens": 11.0,
             "cache_read_per_million_tokens": 0.88
           }
         },
@@ -8877,7 +8913,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "us/gpt-5.6-terra": {
       "mode": "chat",
@@ -8894,6 +8930,7 @@
           "priority": {
             "input_per_million_tokens": 4.4,
             "output_per_million_tokens": 26.4,
+            "cache_write_per_million_tokens": 5.5,
             "cache_read_per_million_tokens": 0.44
           }
         },
@@ -8922,7 +8959,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-01-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "us/gpt-6-astra": {
       "mode": "chat",
@@ -9015,6 +9052,7 @@
           "priority": {
             "input_per_million_tokens": 4.4,
             "output_per_million_tokens": 22.0,
+            "cache_write_per_million_tokens": 5.5,
             "cache_read_per_million_tokens": 0.44
           }
         },
@@ -9043,7 +9081,7 @@
         "response_schema": true
       },
       "deprecation_date": "2028-03-11",
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "us/gpt-6.1-sol": {
       "mode": "chat",
@@ -9156,8 +9194,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2027-02-17",
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-11-17",
+      "last_updated_at": "2026-12-02"
     },
     "us/gpt-6.2-sol": {
       "mode": "chat",

@@ -456,7 +456,10 @@ def _extract_litellm_error(e: Exception) -> tuple[str, str]:
     Returns (message, error_code).
     """
     error_str = str(e)
-    if match := re.search(r"\{'detail':\s*\{[^}]+\}\}", error_str):
+    # Consume incomplete candidates too, so repeated opening markers cannot make
+    # unsuccessful searches scan the same suffix over and over.
+    candidates = re.finditer(r"\{'detail':\s*\{([^}]*)(\}\})?", error_str)
+    if match := next((m for m in candidates if m[1] and m[2] is not None), None):
         try:
             parsed = json.loads(match.group(0).replace("'", '"'))
             detail = parsed.get("detail", {})

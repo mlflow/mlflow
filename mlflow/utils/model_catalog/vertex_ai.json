@@ -237,10 +237,12 @@
         "cache_read_per_million_tokens": 1.0,
         "cache_write_per_million_tokens": 12.5,
         "cache_write_1hr_per_million_tokens": 20.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           }
         },
@@ -259,7 +261,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5-1": {
       "mode": "chat",
@@ -273,10 +275,12 @@
         "cache_read_per_million_tokens": 0.25,
         "cache_write_per_million_tokens": 12.5,
         "cache_write_1hr_per_million_tokens": 20.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.125
           }
         },
@@ -295,7 +299,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5-1@default": {
       "mode": "chat",
@@ -309,10 +313,12 @@
         "cache_read_per_million_tokens": 0.25,
         "cache_write_per_million_tokens": 12.5,
         "cache_write_1hr_per_million_tokens": 20.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.125
           }
         },
@@ -331,7 +337,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5-2": {
       "mode": "chat",
@@ -345,10 +351,12 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 10.0,
         "cache_write_1hr_per_million_tokens": 16.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -367,7 +375,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5-2@default": {
       "mode": "chat",
@@ -381,10 +389,12 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 10.0,
         "cache_write_1hr_per_million_tokens": 16.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -403,7 +413,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-fable-5@default": {
       "mode": "chat",
@@ -417,10 +427,12 @@
         "cache_read_per_million_tokens": 1.0,
         "cache_write_per_million_tokens": 12.5,
         "cache_write_1hr_per_million_tokens": 20.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           }
         },
@@ -439,7 +451,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-4-5": {
       "mode": "chat",
@@ -453,10 +465,12 @@
         "cache_read_per_million_tokens": 0.1,
         "cache_write_per_million_tokens": 1.25,
         "cache_write_1hr_per_million_tokens": 2.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -476,7 +490,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-02-28",
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-4-5@20251001": {
       "mode": "chat",
@@ -490,10 +504,12 @@
         "cache_read_per_million_tokens": 0.1,
         "cache_write_per_million_tokens": 1.25,
         "cache_write_1hr_per_million_tokens": 2.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -513,7 +529,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-02-28",
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-5-5": {
       "mode": "chat",
@@ -527,10 +543,12 @@
         "cache_read_per_million_tokens": 0.01,
         "cache_write_per_million_tokens": 0.125,
         "cache_write_1hr_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -558,7 +576,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-haiku-5-5@default": {
       "mode": "chat",
@@ -572,10 +590,12 @@
         "cache_read_per_million_tokens": 0.01,
         "cache_write_per_million_tokens": 0.125,
         "cache_write_1hr_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -603,7 +623,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-mythos-5-2": {
       "mode": "chat",
@@ -617,10 +637,12 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 10.0,
         "cache_write_1hr_per_million_tokens": 16.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -640,7 +662,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-11-09",
-      "last_updated_at": "2026-11-11"
+      "last_updated_at": "2026-12-10"
     },
     "claude-mythos-5-2@default": {
       "mode": "chat",
@@ -654,10 +676,12 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 10.0,
         "cache_write_1hr_per_million_tokens": 16.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -677,7 +701,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-11-09",
-      "last_updated_at": "2026-11-11"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4": {
       "mode": "chat",
@@ -776,10 +800,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -799,7 +825,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-22",
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-5@20251101": {
       "mode": "chat",
@@ -813,10 +839,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -836,7 +864,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-22",
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-6": {
       "mode": "chat",
@@ -850,10 +878,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -872,7 +902,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-6@default": {
       "mode": "chat",
@@ -886,10 +916,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -908,7 +940,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-7": {
       "mode": "chat",
@@ -922,10 +954,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -944,7 +978,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-7@default": {
       "mode": "chat",
@@ -958,10 +992,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -980,7 +1016,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-8": {
       "mode": "chat",
@@ -994,10 +1030,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -1016,7 +1054,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4-8@default": {
       "mode": "chat",
@@ -1030,10 +1068,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -1052,7 +1092,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-4@20250514": {
       "mode": "chat",
@@ -1095,10 +1135,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -1117,7 +1159,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-5-5": {
       "mode": "chat",
@@ -1131,10 +1173,12 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 5.0,
         "cache_write_1hr_per_million_tokens": 8.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -1153,7 +1197,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-5-5@default": {
       "mode": "chat",
@@ -1167,10 +1211,12 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 5.0,
         "cache_write_1hr_per_million_tokens": 8.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -1189,7 +1235,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-opus-5@default": {
       "mode": "chat",
@@ -1203,10 +1249,12 @@
         "cache_read_per_million_tokens": 0.5,
         "cache_write_per_million_tokens": 6.25,
         "cache_write_1hr_per_million_tokens": 10.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -1225,7 +1273,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-4": {
       "mode": "chat",
@@ -1278,6 +1326,7 @@
         "cache_read_per_million_tokens": 0.3,
         "cache_write_per_million_tokens": 3.75,
         "cache_write_1hr_per_million_tokens": 6.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
@@ -1303,7 +1352,7 @@
         "response_schema": true
       },
       "deprecation_date": "2026-09-29",
-      "last_updated_at": "2026-09-23"
+      "last_updated_at": "2026-12-01"
     },
     "claude-sonnet-4-5@20250929": {
       "mode": "chat",
@@ -1318,6 +1367,7 @@
         "cache_read_per_million_tokens": 0.3,
         "cache_write_per_million_tokens": 3.75,
         "cache_write_1hr_per_million_tokens": 6.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
@@ -1343,7 +1393,7 @@
         "response_schema": true
       },
       "deprecation_date": "2026-09-29",
-      "last_updated_at": "2026-09-23"
+      "last_updated_at": "2026-12-01"
     },
     "claude-sonnet-4-6": {
       "mode": "chat",
@@ -1357,10 +1407,12 @@
         "cache_read_per_million_tokens": 0.3,
         "cache_write_per_million_tokens": 3.75,
         "cache_write_1hr_per_million_tokens": 6.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.88,
             "cache_read_per_million_tokens": 0.15
           }
         },
@@ -1379,7 +1431,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-4-6@default": {
       "mode": "chat",
@@ -1393,10 +1445,12 @@
         "cache_read_per_million_tokens": 0.3,
         "cache_write_per_million_tokens": 3.75,
         "cache_write_1hr_per_million_tokens": 6.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.88,
             "cache_read_per_million_tokens": 0.15
           }
         },
@@ -1415,7 +1469,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-4@20250514": {
       "mode": "chat",
@@ -1467,6 +1521,7 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 2.5,
         "cache_write_1hr_per_million_tokens": 4.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.0,
@@ -1502,10 +1557,12 @@
         "cache_read_per_million_tokens": 0.1,
         "cache_write_per_million_tokens": 2.5,
         "cache_write_1hr_per_million_tokens": 4.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -1524,7 +1581,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-5-5@default": {
       "mode": "chat",
@@ -1538,10 +1595,12 @@
         "cache_read_per_million_tokens": 0.1,
         "cache_write_per_million_tokens": 2.5,
         "cache_write_1hr_per_million_tokens": 4.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -1560,7 +1619,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude-sonnet-5@default": {
       "mode": "chat",
@@ -1574,6 +1633,7 @@
         "cache_read_per_million_tokens": 0.2,
         "cache_write_per_million_tokens": 2.5,
         "cache_write_1hr_per_million_tokens": 4.0,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.0,
@@ -1830,11 +1890,31 @@
       "deprecation_date": "2026-10-21",
       "last_updated_at": "2026-09-24"
     },
+    "deepseek-ai/deepseek-v4.1-flash-1017-maas": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 393216
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-04"
+    },
     "deepseek-ai/deepseek-v4.1-flash-maas": {
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 1048576
+        "max_output": 393216
       },
       "pricing": {
         "input_per_million_tokens": 0.3,
@@ -1848,7 +1928,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-04"
     },
     "gemini-2.0-flash": {
       "mode": "chat",
@@ -2544,7 +2624,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-3.1-flash-image-preview": {
       "mode": "image_generation",
@@ -2633,7 +2713,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-3.1-flash-lite-image": {
       "mode": "image_generation",
@@ -2810,6 +2890,7 @@
         "input_per_million_tokens": 1.5,
         "output_per_million_tokens": 9.0,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.75,
@@ -2847,7 +2928,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.5-flash-lite": {
       "mode": "chat",
@@ -2891,7 +2972,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-03"
     },
     "gemini-3.6-flash": {
       "mode": "chat",
@@ -2903,6 +2984,7 @@
         "input_per_million_tokens": 0.75,
         "output_per_million_tokens": 3.75,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.375,
@@ -2936,7 +3018,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-28",
-      "last_updated_at": "2026-11-22"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.7-flash": {
       "mode": "chat",
@@ -2948,6 +3030,7 @@
         "input_per_million_tokens": 0.75,
         "output_per_million_tokens": 3.75,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.375,
@@ -2981,7 +3064,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-28",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.8-flash": {
       "mode": "chat",
@@ -2993,6 +3076,7 @@
         "input_per_million_tokens": 0.75,
         "output_per_million_tokens": 3.75,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.375,
@@ -3025,7 +3109,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-3.8-flash-cyber": {
       "mode": "chat",
@@ -3037,6 +3121,7 @@
         "input_per_million_tokens": 1.5,
         "output_per_million_tokens": 7.5,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.75,
@@ -3069,7 +3154,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-argon": {
       "mode": "chat",
@@ -3081,6 +3166,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3125,6 +3211,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3157,7 +3244,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-13"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-carbon": {
       "mode": "chat",
@@ -3169,6 +3256,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3213,6 +3301,7 @@
         "input_per_million_tokens": 4.0,
         "output_per_million_tokens": 20.0,
         "cache_read_per_million_tokens": 0.2,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 2.0,
@@ -3245,7 +3334,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-11"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-hydrogen": {
       "mode": "chat",
@@ -3257,6 +3346,7 @@
         "input_per_million_tokens": 1.5,
         "output_per_million_tokens": 7.5,
         "cache_read_per_million_tokens": 0.075,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.75,
@@ -3289,7 +3379,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-13"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-neon": {
       "mode": "chat",
@@ -3301,6 +3391,7 @@
         "input_per_million_tokens": 3.0,
         "output_per_million_tokens": 15.0,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
@@ -3333,7 +3424,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-4-neon-cyber-permissive": {
       "mode": "chat",
@@ -3345,6 +3436,7 @@
         "input_per_million_tokens": 3.0,
         "output_per_million_tokens": 15.0,
         "cache_read_per_million_tokens": 0.15,
+        "regional_endpoint_uplift_multiplier": 1.1,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.5,
@@ -3377,7 +3469,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-01"
     },
     "gemini-embedding-001": {
       "mode": "embedding",
@@ -3532,6 +3624,50 @@
         "response_schema": false
       },
       "last_updated_at": "2026-10-27"
+    },
+    "gemini-nano-banana-3": {
+      "mode": "image_generation",
+      "context_window": {
+        "max_input": 131072,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 7.5,
+        "cache_read_per_million_tokens": 0.15,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.75,
+            "output_per_million_tokens": 3.75,
+            "cache_read_per_million_tokens": 0.075
+          },
+          "priority": {
+            "input_per_million_tokens": 2.7,
+            "output_per_million_tokens": 13.5,
+            "cache_read_per_million_tokens": 0.27
+          }
+        },
+        "modality": {
+          "image": {
+            "output_per_million_tokens": 30.0
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_low": 0.014,
+            "search_context_size_medium": 0.014,
+            "search_context_size_high": 0.014
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-09"
     },
     "gemini-omni-1.1-flash": {
       "mode": "chat",

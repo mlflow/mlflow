@@ -2584,6 +2584,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
     @classmethod
     def _get_comparison(cls, comparison):
         comp = super()._get_comparison(comparison)
+        comp["comparator"] = comp["comparator"].upper()
         if isinstance(comp["value"], tuple) and comp["comparator"] != "IN":
             raise MlflowException.invalid_parameter_value(
                 "List values for 'name' are only supported with the IN comparator."

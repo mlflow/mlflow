@@ -8,10 +8,12 @@ called server-side and never exposed to clients via MlflowClient.
 
 import json
 import logging
+from typing import Any
 
 from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayEndpoint,
     SqlGatewayEndpointBinding,
@@ -30,7 +32,7 @@ _logger = logging.getLogger(__name__)
 def get_resource_endpoint_configs(
     resource_type: str,
     resource_id: str,
-    store: SqlAlchemyStore | None = None,
+    store: AbstractStore | None = None,
 ) -> list[GatewayEndpointConfig]:
     """
     Get complete endpoint configurations for a resource (server-side only).
@@ -47,8 +49,8 @@ def get_resource_endpoint_configs(
     Args:
         resource_type: Type of resource (e.g., "scorer").
         resource_id: Unique identifier for the resource instance.
-        store: Optional SqlAlchemyStore instance. If not provided, the current
-            tracking store is used.
+        store: Optional SQL tracking store or coordinator backed by one. If not provided,
+            the current tracking store is used.
 
     Returns:
         List of GatewayEndpointConfig entities, each containing endpoint_id,
@@ -149,9 +151,22 @@ def get_resource_endpoint_configs(
         return endpoint_configs
 
 
+def _tracing_settings(
+    *, name: str, usage_tracking: bool, exclude_content: bool, experiment_id: int | None
+) -> dict[str, Any]:
+    """The tracing-related fields of an endpoint's GatewayEndpointConfig."""
+    experiment_id = str(experiment_id) if experiment_id is not None else None
+    return {
+        "endpoint_name": name,
+        "experiment_id": experiment_id,
+        "usage_tracking": bool(usage_tracking and experiment_id is not None),
+        "exclude_content": bool(exclude_content),
+    }
+
+
 def get_endpoint_config(
     endpoint_name: str,
-    store: SqlAlchemyStore | None = None,
+    store: AbstractStore | None = None,
 ) -> GatewayEndpointConfig:
     """
     Get complete endpoint configuration for a specific endpoint (server-side only).
@@ -166,8 +181,8 @@ def get_endpoint_config(
 
     Args:
         endpoint_name: Unique identifier for the endpoint.
-        store: Optional SqlAlchemyStore instance. If not provided, the current
-            tracking store is used.
+        store: Optional SQL tracking store or coordinator backed by one. If not provided,
+            the current tracking store is used.
 
     Returns:
         GatewayEndpointConfig entity containing endpoint_id, endpoint_name, and
@@ -272,13 +287,15 @@ def get_endpoint_config(
 
         result = GatewayEndpointConfig(
             endpoint_id=sql_endpoint.endpoint_id,
-            endpoint_name=sql_endpoint.name,
             models=model_configs,
             routing_strategy=endpoint_entity.routing_strategy,
             fallback_config=endpoint_entity.fallback_config,
-            experiment_id=endpoint_entity.experiment_id,
-            usage_tracking=endpoint_entity.usage_tracking
-            and endpoint_entity.experiment_id is not None,
+            **_tracing_settings(
+                name=sql_endpoint.name,
+                usage_tracking=sql_endpoint.usage_tracking,
+                exclude_content=sql_endpoint.exclude_content,
+                experiment_id=sql_endpoint.experiment_id,
+            ),
         )
 
     store.secret_cache.set(cache_key, result.to_dict())
