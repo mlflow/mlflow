@@ -2806,14 +2806,17 @@ def test_search_traces_by_skill_via_rest(mlflow_client):
     mlflow.set_tracking_uri(mlflow_client.tracking_uri)
     experiment_id = mlflow_client.create_experiment("search traces by skill")
 
-    def _create_skill_trace(name, version):
-        span = mlflow_client.start_trace(name=name, experiment_id=experiment_id)
+    def _create_skill_trace(name, version, start_time_ns):
+        span = mlflow_client.start_trace(
+            name=name, experiment_id=experiment_id, start_time_ns=start_time_ns
+        )
         span.link_skill(name="code-review", version=version, workspace="shared")
         mlflow_client.end_trace(trace_id=span.trace_id)
         return span.trace_id
 
-    version_one = _create_skill_trace("code-review-v1", 1)
-    version_ten = _create_skill_trace("code-review-v10", 10)
+    now_ns = time.time_ns()
+    version_one = _create_skill_trace("code-review-v1", 1, now_ns - 1_000_000_000)
+    version_ten = _create_skill_trace("code-review-v10", 10, now_ns)
 
     multi_skill_experiment_id = mlflow_client.create_experiment("search traces by multiple skills")
     multi_skill_root = mlflow_client.start_trace(
