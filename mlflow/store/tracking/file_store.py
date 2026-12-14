@@ -2338,6 +2338,7 @@ class FileStore(AbstractStore):
             )
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         name = name or _generate_random_name()
         model_id = f"m-{str(uuid.uuid4()).replace('-', '')}"
@@ -2383,6 +2384,7 @@ class FileStore(AbstractStore):
         """
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         model = self.get_logged_model(model_id)
         for param in params:

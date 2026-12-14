@@ -3,7 +3,14 @@ from typing import Callable
 
 import pytest
 
-from mlflow.entities import ExperimentTag, LoggedModelTag, Metric, Param, RunTag
+from mlflow.entities import (
+    ExperimentTag,
+    LoggedModelParameter,
+    LoggedModelTag,
+    Metric,
+    Param,
+    RunTag,
+)
 from mlflow.entities.model_registry import ModelVersionTag, RegisteredModelTag
 from mlflow.environment_variables import MLFLOW_ALLOW_FILE_STORE
 from mlflow.exceptions import MlflowException
@@ -46,6 +53,17 @@ def _set_logged_model_tag(store: FileStore, registry: RegistryFileStore, key: st
     store.set_logged_model_tags(model.model_id, [LoggedModelTag(key, "v")])
 
 
+def _log_logged_model_param(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    model = store.create_logged_model(experiment_id="0")
+    store.log_logged_model_params(model.model_id, [LoggedModelParameter(key, "v")])
+
+
+def _create_logged_model_with_param(
+    store: FileStore, registry: RegistryFileStore, key: str
+) -> None:
+    store.create_logged_model(experiment_id="0", params=[LoggedModelParameter(key, "v")])
+
+
 def _set_registered_model_tag(store: FileStore, registry: RegistryFileStore, key: str) -> None:
     registry.create_registered_model("model")
     registry.set_registered_model_tag("model", RegisteredModelTag(key, "v"))
@@ -63,6 +81,8 @@ _WRITES = [
     _set_run_tag,
     _set_experiment_tag,
     _set_logged_model_tag,
+    _log_logged_model_param,
+    _create_logged_model_with_param,
     _set_registered_model_tag,
     _set_model_version_tag,
 ]
