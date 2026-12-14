@@ -2157,7 +2157,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         (e.g. 'request_time > ... and request_time < ...' for time windows)
 
         Returns:
-            TraceFilterCorrelationResult which containst the NPMI analytics data.
+            TraceFilterCorrelationResult which contains the NPMI analytics data.
         """
 
         with self._tracking_store.ManagedSessionMaker() as session:
