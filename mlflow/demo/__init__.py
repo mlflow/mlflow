@@ -1,13 +1,7 @@
 import logging
 
 import mlflow.demo.generators  # noqa: F401
-from mlflow.demo.base import (
-    DEMO_EXPERIMENT_NAME,
-    DEMO_PROMPT_PREFIX,
-    BaseDemoGenerator,
-    DemoResult,
-    ensure_demo_experiment,
-)
+from mlflow.demo.base import DEMO_EXPERIMENT_NAME, DEMO_PROMPT_PREFIX, BaseDemoGenerator, DemoResult
 from mlflow.demo.registry import demo_registry
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 
@@ -37,7 +31,6 @@ def generate_all_demos(
     # the active workspace via the MLFLOW_WORKSPACE env-var fallback.  The ContextVar
     # set by the server middleware is thread-local and is invisible to new threads.
     with WorkspaceContext(get_request_workspace()):
-        ensure_demo_experiment()
         for name in generator_names:
             generator_cls = demo_registry.get(name)
             generator = generator_cls()

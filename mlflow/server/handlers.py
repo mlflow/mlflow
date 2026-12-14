@@ -8839,7 +8839,7 @@ def _generate_demo():
     are generated.
     """
     from mlflow.demo import generate_all_demos
-    from mlflow.demo.base import DEMO_EXPERIMENT_NAME, validate_demo_experiment
+    from mlflow.demo.base import DEMO_EXPERIMENT_NAME
     from mlflow.demo.registry import demo_registry
 
     request_json = request.get_json(silent=True) or {}
@@ -8854,9 +8854,6 @@ def _generate_demo():
     # for it instead of seeing a partially generated demo experiment.
     with _demo_generate_lock:
         experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-        # Before `is_generated()`, which deletes stale data from the experiment.
-        validate_demo_experiment(experiment)
-
         all_exist = False
         if experiment and experiment.lifecycle_stage == "active":
             all_exist = all(demo_registry.get(name)().is_generated() for name in generator_names)

@@ -85,25 +85,6 @@ describe('DemoBanner', () => {
     );
   });
 
-  it('opens an existing demo that only has the owner tag when generation is refused', async () => {
-    mockFetchAPI.mockRejectedValueOnce(new PermissionError({}));
-    mockFetchAPI.mockResolvedValueOnce({
-      experiment: {
-        experiment_id: '8',
-        lifecycle_stage: 'active',
-        tags: [{ key: 'mlflow.demo.owner', value: 'true' }],
-      },
-    });
-
-    renderWithDesignSystem(<DemoBanner />);
-
-    await userEvent.click(screen.getByText('Launch Demo'));
-
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith('/experiments/8');
-    });
-  });
-
   it('does not fall back to the existing demo when generation fails for another reason', async () => {
     mockFetchAPI.mockRejectedValueOnce(new Error('Internal server error'));
     mockFetchAPI.mockResolvedValueOnce({

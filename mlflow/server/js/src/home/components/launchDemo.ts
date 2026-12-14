@@ -3,7 +3,6 @@ import { fetchAPI, getAjaxUrl } from '../../common/utils/FetchUtils';
 
 const DEMO_EXPERIMENT_NAME = 'MLflow Demo';
 const DEMO_VERSION_TAG_PREFIX = 'mlflow.demo.version.';
-const DEMO_OWNER_TAG = 'mlflow.demo.owner';
 
 const findExistingDemoUrl = async (): Promise<string | undefined> => {
   try {
@@ -11,9 +10,7 @@ const findExistingDemoUrl = async (): Promise<string | undefined> => {
     const { experiment } = await fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/experiments/get-by-name?${params}`));
     const isDemo =
       experiment?.lifecycle_stage === 'active' &&
-      (experiment.tags ?? []).some(
-        (tag: { key: string }) => tag.key === DEMO_OWNER_TAG || tag.key.startsWith(DEMO_VERSION_TAG_PREFIX),
-      );
+      (experiment.tags ?? []).some((tag: { key: string }) => tag.key.startsWith(DEMO_VERSION_TAG_PREFIX));
     return isDemo ? `/experiments/${experiment.experiment_id}` : undefined;
   } catch {
     return undefined;
