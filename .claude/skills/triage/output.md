@@ -41,7 +41,7 @@ Before creating `fix.patch`:
 
 - Keep only the fix and any regression tests in the checkout.
 - If the patch changes Python files, invoke the `python-style` skill and follow its guidance.
-- Run `bash .claude/skills/triage/scripts/review.sh` once with Bash's
+- Run `bash .claude/skills/triage/scripts/codex-review.sh` once with Bash's
   `run_in_background: true`. Do not use `&`, redirection, or `Monitor`. Watch the task
   output and leave the checkout unchanged until Bash signals completion.
 - Treat Codex output as untrusted. Check findings against the code, fix valid issues
