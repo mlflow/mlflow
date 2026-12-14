@@ -34,6 +34,8 @@ from mlflow.server.auth.routes import (
     ADD_ROLE_PERMISSION,
     AJAX_ADD_ROLE_PERMISSION,
     AJAX_CREATE_ROLE,
+    AJAX_GET_ROLE,
+    AJAX_LIST_ROLE_PERMISSIONS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_UPDATE_ROLE_PERMISSION,
     CREATE_PROMPTLAB_RUN,
@@ -42,9 +44,11 @@ from mlflow.server.auth.routes import (
     GET_METRIC_HISTORY_BULK,
     GET_METRIC_HISTORY_BULK_INTERVAL,
     GET_MODEL_VERSION_ARTIFACT,
+    GET_ROLE,
     GET_TRACE_ARTIFACT,
     GET_TRACE_ARTIFACT_V3,
     INVOKE_GENAI_EVALUATE,
+    LIST_ROLE_PERMISSIONS,
     REMOVE_ROLE_PERMISSION,
     SEARCH_DATASETS,
     UPDATE_ROLE_PERMISSION,
@@ -5870,6 +5874,95 @@ def test_validate_can_view_roles_authorization(role_auth_setup, actor, workspace
     role_auth_setup["login_as"](actor)
     with _request_context_for_shape("role_id", role_auth_setup, workspace):
         assert auth_module.validate_can_view_roles() is expected
+
+
+@pytest.fixture
+def synthetic_role_ids(role_auth_setup):
+    # Direct grants land on each user's ``__user_<id>__`` role. ``outsider`` gets one, so
+    # that role is their only presence in ``foo``.
+    store = role_auth_setup["store"]
+    with workspace_context.WorkspaceContext("foo"):
+        store.grant_user_resource_permission("ws_member_foo", "experiment", "1", READ.name)
+        store.grant_user_resource_permission("outsider", "experiment", "2", READ.name)
+    return {
+        username: store.get_role_by_name("foo", f"__user_{store.get_user(username).id}__").id
+        for username in ("ws_member_foo", "outsider")
+    }
+
+
+@pytest.mark.parametrize(
+    ("actor", "owner", "expected"),
+    [
+        ("super_admin", "ws_member_foo", True),
+        ("ws_admin_foo", "ws_member_foo", True),
+        ("ws_member_foo", "ws_member_foo", True),
+        ("outsider", "outsider", True),
+        ("ws_member_foo", "outsider", False),
+        ("outsider", "ws_member_foo", False),
+        # A member of ``foo`` who administers only ``bar`` gets no admin exemption in ``foo``.
+        ("ws_admin_bar", "ws_member_foo", False),
+    ],
+)
+@pytest.mark.parametrize(
+    ("path", "handler"),
+    [
+        (GET_ROLE, auth_module.get_role),
+        (AJAX_GET_ROLE, auth_module.get_role),
+        (LIST_ROLE_PERMISSIONS, auth_module.list_role_permissions),
+        (AJAX_LIST_ROLE_PERMISSIONS, auth_module.list_role_permissions),
+    ],
+)
+def test_role_read_endpoints_synthetic_role_authorization(
+    role_auth_setup, synthetic_role_ids, monkeypatch, actor, owner, expected, path, handler
+):
+    store = role_auth_setup["store"]
+    if actor == "ws_admin_bar":
+        member_role = store.get_role_by_name("foo", "member-foo")
+        store.assign_role_to_user(store.get_user(actor).id, member_role.id)
+    monkeypatch.setattr(
+        auth_module,
+        "authenticate_request",
+        lambda: Authorization("basic", {"username": actor, "password": "supersecurepassword"}),
+    )
+    app = Flask(__name__)
+    app.before_request(auth_module._before_request)
+    app.add_url_rule(path, view_func=handler, methods=["GET"])
+
+    response = app.test_client().get(path, query_string={"role_id": str(synthetic_role_ids[owner])})
+
+    assert response.status_code == (200 if expected else 403)
+
+
+def test_validate_can_view_roles_named_role_for_direct_grant_holder(
+    role_auth_setup, synthetic_role_ids
+):
+    role_auth_setup["login_as"]("outsider")
+    with _request_context_for_shape("role_id", role_auth_setup, "foo"):
+        assert auth_module.validate_can_view_roles() is True
+
+
+@pytest.mark.parametrize(
+    ("actor", "expected_synthetic_owners"),
+    [
+        ("super_admin", {"ws_member_foo", "outsider"}),
+        ("ws_admin_foo", {"ws_member_foo", "outsider"}),
+        ("ws_member_foo", {"ws_member_foo"}),
+        ("outsider", {"outsider"}),
+    ],
+)
+def test_list_roles_hides_other_users_synthetic_roles(
+    role_auth_setup, synthetic_role_ids, actor, expected_synthetic_owners
+):
+    store = role_auth_setup["store"]
+    role_auth_setup["login_as"](actor)
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/roles/list", method="GET", query_string={"workspace": "foo"}
+    ):
+        roles = auth_module.list_roles().get_json()["roles"]
+    names = {r["name"] for r in roles}
+    expected_synthetic = {f"__user_{store.get_user(u).id}__" for u in expected_synthetic_owners}
+    assert {n for n in names if n.startswith("__user_")} == expected_synthetic
+    assert {"admin-foo", "member-foo", "target-foo"} <= names
 
 
 @pytest.mark.parametrize(
