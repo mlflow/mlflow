@@ -8,6 +8,7 @@ from mlflow.environment_variables import MLFLOW_ALLOW_FILE_STORE
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.store.model_registry.file_store import FileStore
+from mlflow.utils.os import is_windows
 
 # On Windows, "m." and "m. " name the folder of the existing model "m", and ". " and " ." name
 # the `models/` folder itself.
@@ -90,6 +91,9 @@ def test_windows_accepts_names_without_trailing_space_or_period(
     store.delete_registered_model(name)
 
 
+# A real Windows filesystem would map these names to the folder of "m", whatever `is_windows`
+# returns.
+@pytest.mark.skipif(is_windows(), reason="Not a distinct directory name on Windows")
 @pytest.mark.parametrize("name", ["m.", "m. ", "m.."])
 def test_names_with_trailing_space_or_period_are_accepted_off_windows(
     store: FileStore, monkeypatch: pytest.MonkeyPatch, name: str
