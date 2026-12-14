@@ -4,6 +4,7 @@ This module backs the `POST /ajax-api/3.0/mlflow/genai/evaluate/invoke` endpoint
 used by the "Run evaluation" modal's "Run judges" button.
 """
 
+import json
 import logging
 import os
 
@@ -22,6 +23,7 @@ from mlflow.genai.scorers.base import (
 )
 from mlflow.server.jobs import job
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
+from mlflow.utils.validation import _validate_scorer_destination_options
 
 _logger = logging.getLogger(__name__)
 
@@ -54,6 +56,10 @@ def invoke_genai_evaluate_job(
         for i in range(0, len(trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
             client.link_traces_to_run(trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
         traces = client._tracing_client.batch_get_traces(trace_ids)
+        # Jobs queued before the submit handler ran the current checks are re-enqueued as
+        # stored, so the payloads are checked again before they are deserialized.
+        for serialized_scorer in serialized_scorers:
+            _validate_scorer_destination_options(json.loads(serialized_scorer), show_value=False)
         # Reconstructing a custom scorer executes its code, which is permitted only in the
         # executor (never in the tracking server process).
         with _job_executor_scorer_context():
