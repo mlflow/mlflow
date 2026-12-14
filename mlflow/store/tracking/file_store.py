@@ -1150,7 +1150,7 @@ class FileStore(AbstractStore):
         else:
             append_to(metric_path, f"{metric.timestamp} {metric.value} {metric.step} {run_id}\n")
 
-    def _writeable_value(self, tag_value):
+    def _writable_value(self, tag_value):
         if tag_value is None:
             return ""
         elif is_string_type(tag_value):
@@ -1167,16 +1167,16 @@ class FileStore(AbstractStore):
 
     def _log_run_param(self, run_info, param):
         param_path = self._get_param_path(run_info.experiment_id, run_info.run_id, param.key)
-        writeable_param_value = self._writeable_value(param.value)
+        writable_param_value = self._writable_value(param.value)
         if os.path.exists(param_path):
             self._validate_new_param_value(
                 param_path=param_path,
                 param_key=param.key,
                 run_id=run_info.run_id,
-                new_value=writeable_param_value,
+                new_value=writable_param_value,
             )
         make_containing_dirs(param_path)
-        write_to(param_path, writeable_param_value)
+        write_to(param_path, writable_param_value)
 
     def _validate_new_param_value(self, param_path, param_key, run_id, new_value):
         """
@@ -1214,7 +1214,7 @@ class FileStore(AbstractStore):
             )
         tag_path = self._get_experiment_tag_path(experiment_id, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_experiment_tag(self, experiment_id, key):
         """
@@ -1253,7 +1253,7 @@ class FileStore(AbstractStore):
         tag_path = self._get_tag_path(run_info.experiment_id, run_info.run_id, tag.key)
         make_containing_dirs(tag_path)
         # Don't add trailing newline
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_tag(self, run_id, key):
         """
@@ -1781,7 +1781,7 @@ class FileStore(AbstractStore):
             _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
             # value are written as strings
-            write_to(tag_path, self._writeable_value(value))
+            write_to(tag_path, self._writable_value(value))
 
     def _get_dict_from_trace_sub_folder(self, trace_dir, sub_folder):
         parent_path, files = self._get_resource_files(trace_dir, sub_folder)
@@ -2400,7 +2400,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(param_path)
             # Don't add trailing newline
-            write_to(param_path, self._writeable_value(param.value))
+            write_to(param_path, self._writable_value(param.value))
 
     def finalize_logged_model(self, model_id: str, status: LoggedModelStatus) -> LoggedModel:
         """
@@ -2444,7 +2444,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(tag_path)
             # Don't add trailing newline
-            write_to(tag_path, self._writeable_value(tag.value))
+            write_to(tag_path, self._writable_value(tag.value))
 
     def delete_logged_model_tag(self, model_id: str, key: str) -> None:
         """

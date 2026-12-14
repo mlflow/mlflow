@@ -92,15 +92,15 @@ TOOLS = [
     ),
     Tool(
         name="typos",
-        version="1.39.2",
+        version="1.53.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/crate-ci/typos/releases/download/v1.39.2/typos-v1.39.2-x86_64-unknown-linux-musl.tar.gz",
-                "4acfb2123a9a295d34a411ad90af23717d06914c58023ab1a12b6605f0ce3e3c",
+                "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz",
+                "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/crate-ci/typos/releases/download/v1.39.2/typos-v1.39.2-aarch64-apple-darwin.tar.gz",
-                "1dac53624939bf7b638df8cd168af46532f4fbad2b512c8b092cdf1487b94612",
+                "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-apple-darwin.tar.gz",
+                "a4877e9ec7062dcd4115a65184c31452dbdc59f06e42c81e13a2230710d92717",
             ),
         },
     ),
