@@ -104,6 +104,9 @@ def test_secret_handlers_preserve_instance_overrides(store, instance_secret_call
 
 def test_assistant_secrets_preserve_instance_overrides(store, instance_secret_calls, monkeypatch):
     monkeypatch.setattr(gateway_connection, "_get_store", lambda: store)
+    monkeypatch.setattr(
+        gateway_connection, "ASSISTANT_GATEWAY_ENDPOINT_PREFIX", f"secrets-test-{uuid.uuid4().hex}-"
+    )
     name = gateway_connection.ensure_gateway_connection("openai", "synthetic-original")
     endpoint = store.get_gateway_endpoint(name=name)
     try:
@@ -114,6 +117,8 @@ def test_assistant_secrets_preserve_instance_overrides(store, instance_secret_ca
         assert instance_secret_calls == ["create_gateway_secret", "update_gateway_secret"]
     finally:
         store.delete_gateway_endpoint(endpoint.endpoint_id)
+        store.delete_experiment(endpoint.experiment_id)
+        store._hard_delete_experiment(endpoint.experiment_id)
 
 
 def test_gateway_era_names_alias_generic_secret_types():
@@ -566,7 +571,9 @@ def test_secret_aliases_support_class_level_mocks(operation):
     with patch.object(SqlAlchemyStore, legacy_name, autospec=True) as method:
         getattr(SqlAlchemyStore, legacy_name)(object(), *args)
         method.assert_called_once_with(ANY, *args)
-    getattr(create_autospec(SqlAlchemyStore, instance=True), legacy_name)(*args)
+    store = create_autospec(SqlAlchemyStore, instance=True)
+    getattr(store, legacy_name)(*args)
+    getattr(store, legacy_name).assert_called_once_with(*args)
 
     class Store(SecretsStoreMixin):
         pass
@@ -718,3 +725,174 @@ def test_captured_secret_alias_preserves_genuine_counterpart(
         for operation in ("create", "update", "delete")
         for label in expected_labels
     ]
+
+
+@pytest.mark.parametrize("hook_suffix", ["secret", "gateway_secret"])
+@pytest.mark.parametrize("captured_suffix", ["secret", "gateway_secret"])
+@pytest.mark.parametrize("entry_suffix", ["secret", "gateway_secret"])
+def test_secret_instance_hooks_preserve_crud(
+    store, monkeypatch, hook_suffix, captured_suffix, entry_suffix
+):
+    calls = []
+
+    def install_hook(operation):
+        original = getattr(store, f"{operation}_{captured_suffix}")
+
+        @wraps(original)
+        def tracked(*args, **kwargs):
+            calls.append((operation, args, kwargs))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(store, f"{operation}_{hook_suffix}", tracked)
+
+    for operation in ("create", "update", "delete"):
+        install_hook(operation)
+
+    name = f"instance-hook-{uuid.uuid4().hex}"
+    created = getattr(store, f"create_{entry_suffix}")(name, {"api_key": "synthetic-original"})
+    assert store.get_secret_info(secret_id=created.secret_id).secret_id == created.secret_id
+    assert store._get_decrypted_secret(created.secret_id) == {"api_key": "synthetic-original"}
+    updated = getattr(store, f"update_{entry_suffix}")(
+        created.secret_id, secret_value={"api_key": "synthetic-rotated"}
+    )
+    assert updated.secret_id == created.secret_id
+    assert store._get_decrypted_secret(created.secret_id) == {"api_key": "synthetic-rotated"}
+    getattr(store, f"delete_{entry_suffix}")(created.secret_id)
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_secret_info(secret_id=created.secret_id)
+    assert calls == [
+        ("create", (name, {"api_key": "synthetic-original"}), {}),
+        ("update", (created.secret_id,), {"secret_value": {"api_key": "synthetic-rotated"}}),
+        ("delete", (created.secret_id,), {}),
+    ]
+
+
+def test_secret_instance_hooks_keep_explicit_entry_names():
+    class Store(SecretsStoreMixin):
+        pass
+
+    store = Store()
+    store.delete_secret = lambda secret_id: ("generic", secret_id)
+    store.delete_gateway_secret = lambda secret_id: ("legacy", secret_id)
+    assert store.delete_secret("synthetic-id") == ("generic", "synthetic-id")
+    assert store.delete_gateway_secret("synthetic-id") == ("legacy", "synthetic-id")
+
+
+@pytest.mark.parametrize("entry_name", ["delete_secret", "delete_gateway_secret"])
+@pytest.mark.parametrize("data_descriptor", [False, True])
+def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_descriptor):
+    class NonDataDescriptor:
+        def __get__(self, instance, owner):
+            return lambda secret_id: ("descriptor", secret_id)
+
+    class DataDescriptor(NonDataDescriptor):
+        def __set__(self, instance, value):
+            raise AssertionError("This descriptor cannot be replaced")
+
+    descriptor = DataDescriptor() if data_descriptor else NonDataDescriptor()
+    Store = type("Store", (SecretsStoreMixin,), {entry_name: descriptor})
+    store = Store()
+    counterpart = "delete_gateway_secret" if entry_name == "delete_secret" else "delete_secret"
+    store.__dict__[counterpart] = lambda secret_id: ("counterpart", secret_id)
+    expected = "descriptor" if data_descriptor else "counterpart"
+    assert getattr(store, entry_name)("synthetic-id") == (expected, "synthetic-id")
+    store.__dict__[entry_name] = lambda secret_id: ("own", secret_id)
+    expected = "descriptor" if data_descriptor else "own"
+    assert getattr(store, entry_name)("synthetic-id") == (expected, "synthetic-id")
+
+
+@pytest.mark.parametrize("entry_name", ["delete_secret", "delete_gateway_secret"])
+def test_secret_instance_hooks_ignore_shadowed_counterpart_attributes(entry_name):
+    counterpart = "delete_gateway_secret" if entry_name == "delete_secret" else "delete_secret"
+    Store = type(
+        "Store",
+        (SecretsStoreMixin,),
+        {
+            entry_name: lambda self, secret_id: ("native", secret_id),
+            counterpart: property(lambda self: lambda secret_id: ("descriptor", secret_id)),
+        },
+    )
+    store = Store()
+    store.__dict__[counterpart] = lambda secret_id: ("hidden", secret_id)
+    assert getattr(store, entry_name)("synthetic-id") == ("native", "synthetic-id")
+    assert getattr(store, counterpart)("synthetic-id") == ("descriptor", "synthetic-id")
+
+
+@pytest.mark.parametrize("hook_name", ["delete_secret", "delete_gateway_secret"])
+def test_secret_instance_hooks_preserve_cross_name_super_continuation(hook_name):
+    calls = []
+
+    class BaseStore(SecretsStoreMixin):
+        def delete_secret(self, secret_id):
+            calls.append("base")
+            return secret_id
+
+    class CustomStore(BaseStore):
+        def delete_gateway_secret(self, secret_id):
+            calls.append("class")
+            return super().delete_secret(secret_id)
+
+    store = CustomStore()
+    entry_name = "delete_gateway_secret" if hook_name == "delete_secret" else "delete_secret"
+    original = getattr(store, entry_name)
+
+    def tracked(secret_id):
+        calls.append("instance")
+        return original(secret_id)
+
+    setattr(store, hook_name, tracked)
+    assert getattr(store, entry_name)("synthetic-id") == "synthetic-id"
+    assert calls == ["instance", "class", "base"]
+
+
+def test_secret_instance_hooks_support_hidden_instance_dict():
+    class Store(SecretsStoreMixin):
+        @property
+        def __dict__(self):
+            raise AttributeError("hidden")
+
+        def delete_secret(self, secret_id):
+            return secret_id
+
+    assert Store().delete_secret("synthetic-id") == "synthetic-id"
+
+
+def test_secret_instance_hooks_keep_cooperative_attribute_lookup():
+    class AttributeMixin:
+        def __getattribute__(self, name):
+            if name == "ordinary_attribute":
+                return "cooperative"
+            return super().__getattribute__(name)
+
+    class Store(SecretsStoreMixin, AttributeMixin):
+        pass
+
+    assert Store().ordinary_attribute == "cooperative"
+
+
+@pytest.mark.parametrize("value", [None, 42])
+def test_secret_instance_hooks_preserve_noncallable_values(value):
+    class Store(SecretsStoreMixin):
+        def delete_secret(self, secret_id):
+            return secret_id
+
+    store = Store()
+    store.delete_gateway_secret = value
+    assert store.delete_secret is value
+    store.delete_secret = value
+    store.delete_gateway_secret = object()
+    assert store.delete_secret is value
+
+
+def test_secret_instance_hooks_keep_explicit_none_class_shadows():
+    class BaseStore(SecretsStoreMixin):
+        @property
+        def delete_secret(self):
+            return lambda secret_id: ("descriptor", secret_id)
+
+    class Store(BaseStore):
+        delete_secret = None
+
+    store = Store()
+    store.delete_gateway_secret = lambda secret_id: ("hook", secret_id)
+    assert store.delete_secret("synthetic-id") == ("hook", "synthetic-id")
