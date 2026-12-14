@@ -29,6 +29,7 @@ from mlflow.utils.validation import (
     _validate_experiment_artifact_location,
     _validate_experiment_artifact_location_length,
     _validate_experiment_name,
+    _validate_file_store_key,
     _validate_gateway_api_base,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
@@ -250,6 +251,32 @@ def test_validate_param_name_bad(param_name):
     with pytest.raises(MlflowException, match=_bad_parameter_pattern(param_name)) as e:
         _validate_param_name(param_name)
     assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("name", ["foo/.. ", ". ", "x. ", "x.", "a /b", "a./b", "a/.../b"])
+def test_validate_file_store_key_rejects_trailing_space_or_period_on_windows(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: True)
+    with pytest.raises(MlflowException, match="ending in a space or period") as e:
+        _validate_file_store_key(name)
+    assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("name", ["a", "a/b/c", "a.b.c", ".a", "a b/c d", "a..a/._/o_O"])
+def test_validate_file_store_key_accepts_names_on_windows(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: True)
+    _validate_file_store_key(name)
+
+
+@pytest.mark.parametrize("name", ["foo/.. ", "x. ", "b.", "a..a/._./o_O/.e."])
+def test_validate_file_store_key_accepts_names_off_windows(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: False)
+    _validate_file_store_key(name)
 
 
 @pytest.mark.skipif(not is_windows(), reason="Windows do not support colon in params and metrics")
