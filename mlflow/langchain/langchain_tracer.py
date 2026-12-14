@@ -162,7 +162,7 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         The complex case is when BOTH are present but different. In this case, we need to
         resolve the correct parent span by traversing the span tree.
         """
-        parent_mlflow_span = mlflow.get_current_active_span()
+        parent_mlflow_span = self._get_open_span_or_ancestor(mlflow.get_current_active_span())
         parent_lc_span = self._get_span_by_run_id(parent_run_id) if parent_run_id else None
 
         if parent_mlflow_span and parent_lc_span:
@@ -174,6 +174,22 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
             return parent_mlflow_span
         elif parent_lc_span:
             return parent_lc_span
+
+    def _get_open_span_or_ancestor(self, span: LiveSpan | None) -> LiveSpan | None:
+        """
+        Return the span, or its closest ancestor that has not ended yet.
+
+        With inline callbacks in async code, a span's end callback can run in a different
+        context than its start callback, so the span cannot be detached from the context it was
+        attached to. Later spans created in that context would otherwise be nested under the
+        ended span.
+        """
+        trace_manager = InMemoryTraceManager.get_instance()
+        while span is not None and span.end_time_ns is not None:
+            if span.parent_id is None:
+                return None
+            span = trace_manager.get_span_from_id(span.trace_id, span.parent_id)
+        return span
 
     def _resolve_parent_span(self, parent_mlflow_span, parent_lc_span):
         """

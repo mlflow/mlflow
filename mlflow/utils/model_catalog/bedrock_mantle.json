@@ -616,7 +616,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -645,7 +646,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -674,7 +676,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -822,7 +825,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -1379,7 +1383,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/deepseek.v3.1": {
       "mode": "chat",
@@ -1705,7 +1710,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -1734,7 +1740,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -1763,7 +1770,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -1911,7 +1919,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -2468,7 +2477,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/deepseek.v3.1": {
       "mode": "chat",
@@ -2794,7 +2804,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -2823,7 +2834,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -2852,7 +2864,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -3000,7 +3013,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -3557,7 +3571,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/deepseek.v3.1": {
       "mode": "chat",
@@ -3883,7 +3898,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -3912,7 +3928,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -3941,7 +3958,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -4060,7 +4078,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -4617,7 +4636,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "deepseek.v3.1": {
       "mode": "chat",
@@ -5038,7 +5058,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-central-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -5067,7 +5088,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-central-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -5096,7 +5118,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-central-1/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -5920,7 +5943,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -5949,7 +5973,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -5978,7 +6003,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -6097,7 +6123,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -6478,7 +6505,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -6745,7 +6773,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -6774,7 +6803,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -6803,7 +6833,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -7598,7 +7629,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -7627,7 +7659,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -7656,7 +7689,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -8510,7 +8544,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -8539,7 +8574,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -8568,7 +8604,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -8687,7 +8724,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -9244,7 +9282,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "google.gemma-3-12b-it": {
       "mode": "chat",
@@ -9646,7 +9685,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -9679,7 +9719,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -9712,7 +9753,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -9880,7 +9922,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -11286,7 +11329,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -11315,7 +11359,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -11344,7 +11389,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -11492,7 +11538,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -12049,7 +12096,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-east-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -12871,11 +12919,13 @@
           "flex": {
             "input_per_million_tokens": 0.132,
             "output_per_million_tokens": 0.792,
+            "cache_write_per_million_tokens": 0.165,
             "cache_read_per_million_tokens": 0.0132
           },
           "priority": {
             "input_per_million_tokens": 0.528,
             "output_per_million_tokens": 3.168,
+            "cache_write_per_million_tokens": 0.66,
             "cache_read_per_million_tokens": 0.0528
           }
         },
@@ -12903,7 +12953,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-west-1/openai.gpt-5.6-terra": {
       "mode": "responses",
@@ -12920,11 +12970,13 @@
           "flex": {
             "input_per_million_tokens": 1.32,
             "output_per_million_tokens": 7.92,
+            "cache_write_per_million_tokens": 1.65,
             "cache_read_per_million_tokens": 0.132
           },
           "priority": {
             "input_per_million_tokens": 5.28,
             "output_per_million_tokens": 31.68,
+            "cache_write_per_million_tokens": 6.6,
             "cache_read_per_million_tokens": 0.528
           }
         },
@@ -12952,7 +13004,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-west-1/openai.gpt-oss-120b": {
       "mode": "chat",
@@ -13362,7 +13414,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-17"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     }
   }
 }

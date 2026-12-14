@@ -879,6 +879,16 @@ def test_set_terminated_status(mlflow_client):
     assert mlflow_client.get_run(run_id).info.end_time <= get_current_time_millis()
 
 
+def test_create_run_and_set_terminated_preserve_zero_timestamps(mlflow_client):
+    experiment_id = mlflow_client.create_experiment("Terminator 3")
+    run_id = mlflow_client.create_run(experiment_id, start_time=0).info.run_id
+    mlflow_client.set_terminated(run_id, end_time=0)
+    info = mlflow_client.get_run(run_id).info
+    assert info.status == "FINISHED"
+    assert info.start_time == 0
+    assert info.end_time == 0
+
+
 def test_artifacts(mlflow_client, tmp_path):
     experiment_id = mlflow_client.create_experiment("Art In Fact")
     experiment_info = mlflow_client.get_experiment(experiment_id)

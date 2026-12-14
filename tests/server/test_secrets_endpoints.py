@@ -114,14 +114,14 @@ def test_gateway_secrets_routes_share_storage_with_secrets_routes(client):
     assert client.get("/api/3.0/mlflow/secrets/list").get_json() == {}
 
 
-def test_secrets_config_route(client):
-    for path in [
-        "/ajax-api/3.0/mlflow/secrets/config",
-        "/ajax-api/3.0/mlflow/gateway/secrets/config",
-    ]:
-        response = client.get(path)
-        assert response.status_code == 200
-        assert response.get_json() == {"secrets_available": True, "using_default_passphrase": False}
+@pytest.mark.parametrize(
+    "path",
+    ["/ajax-api/3.0/mlflow/secrets/config", "/ajax-api/3.0/mlflow/gateway/secrets/config"],
+)
+def test_secrets_config_route(client, path):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.get_json() == {"secrets_available": True, "using_default_passphrase": False}
 
 
 def test_provider_metadata_routes_used_by_llm_connections(client):
