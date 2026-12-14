@@ -7430,9 +7430,10 @@ def _get_search_experiments_order_by_clauses(order_by):
 # Keep child-query IN clauses below SQLite and MSSQL bound-parameter limits.
 
 
-# SQL Server limits a statement to 2,100 parameters. A longer list of experiment IDs is passed
-# to it as one JSON parameter, which leaves room for the search scope, filters and pagination.
-_MSSQL_MAX_BOUND_EXPERIMENT_IDS = 500
+# SQL Server limits a statement to 2,100 parameters, and SQLite builds before 3.32 to 999. A
+# longer list of experiment IDs is passed to them as one JSON parameter, which leaves room for
+# the search scope, filters and pagination.
+_MAX_BOUND_EXPERIMENT_IDS = 300
 
 
 def _dataset_link_experiment_predicate(experiment_ids: list[str], dialect: str):
@@ -7440,14 +7441,17 @@ def _dataset_link_experiment_predicate(experiment_ids: list[str], dialect: str):
     A predicate on ``SqlEntityAssociation`` rows that link an evaluation dataset to one of
     ``experiment_ids``.
     """
-    if dialect == MSSQL and len(experiment_ids) > _MSSQL_MAX_BOUND_EXPERIMENT_IDS:
-        rows = func.OPENJSON(
-            sqlalchemy.literal(json.dumps(experiment_ids), type_=sqlalchemy.UnicodeText())
-        ).table_valued("key", "value", "type")
-        return exists(
-            select(1).select_from(rows).where(rows.c.value == SqlEntityAssociation.destination_id)
-        )
-    return SqlEntityAssociation.destination_id.in_(experiment_ids)
+    if dialect not in (MSSQL, SQLITE) or len(experiment_ids) <= _MAX_BOUND_EXPERIMENT_IDS:
+        return SqlEntityAssociation.destination_id.in_(experiment_ids)
+
+    ids_json = sqlalchemy.literal(json.dumps(experiment_ids), type_=sqlalchemy.UnicodeText())
+    if dialect == MSSQL:
+        rows = func.OPENJSON(ids_json).table_valued("key", "value", "type")
+    else:
+        rows = func.json_each(ids_json).table_valued("value")
+    return exists(
+        select(1).select_from(rows).where(rows.c.value == SqlEntityAssociation.destination_id)
+    )
 
 
 def _get_search_datasets_filter_clauses(parsed_filters, dialect):

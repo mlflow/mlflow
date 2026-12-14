@@ -1,17 +1,19 @@
 import json
+import sqlite3
 import time
 from unittest import mock
 
 import pytest
 import sqlalchemy
-from sqlalchemy.dialects import mssql
+from sqlalchemy.dialects import mssql, sqlite
 
 from mlflow.entities.dataset_record import DatasetRecord
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
+from mlflow.store.db.db_types import SQLITE
 from mlflow.store.tracking.dbmodels.models import SqlEntityAssociation, SqlEvaluationDatasetRecord
 from mlflow.store.tracking.sqlalchemy_store import (
-    _MSSQL_MAX_BOUND_EXPERIMENT_IDS,
+    _MAX_BOUND_EXPERIMENT_IDS,
     _dataset_link_experiment_predicate,
 )
 from mlflow.utils import mlflow_tags
@@ -437,18 +439,50 @@ def test_dataset_search_with_more_allowed_experiment_ids_than_sql_server_paramet
     assert [dataset.name for dataset in results] == ["dataset-a", "dataset-b"]
 
 
+def test_dataset_search_allowed_experiment_ids_fit_sqlite_variable_limit(store):
+    if store.db_type != SQLITE:
+        pytest.skip("The 999-variable limit is specific to SQLite builds before 3.32")
+
+    def limit_variables(dbapi_connection, connection_record):
+        dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
+    store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
+    other_ids = [str(10**9 + index) for index in range(999)]
+
+    sqlalchemy.event.listen(store.engine, "connect", limit_variables)
+    # Drop pooled connections so the search runs on one that has the limit.
+    store.engine.dispose()
+    try:
+        results = store.search_datasets(
+            experiment_ids=[exp_a],
+            max_results=1,
+            order_by=["name ASC"],
+            allowed_experiment_ids=[exp_a, *other_ids],
+        )
+    finally:
+        sqlalchemy.event.remove(store.engine, "connect", limit_variables)
+        store.engine.dispose()
+
+    assert [dataset.name for dataset in results] == ["dataset-a"]
+    assert results.token is None
+
+
 @pytest.mark.parametrize(
-    "size", [_MSSQL_MAX_BOUND_EXPERIMENT_IDS, _MSSQL_MAX_BOUND_EXPERIMENT_IDS + 1, 2500]
+    ("dialect", "json_function"),
+    [(mssql.dialect(), "OPENJSON"), (sqlite.dialect(), "json_each")],
 )
-def test_allowed_experiment_ids_use_bounded_sql_server_parameters(size):
+@pytest.mark.parametrize("size", [_MAX_BOUND_EXPERIMENT_IDS, _MAX_BOUND_EXPERIMENT_IDS + 1, 2500])
+def test_allowed_experiment_ids_use_bounded_parameters(dialect, json_function, size):
     experiment_ids = [str(index) for index in range(size)]
     query = sqlalchemy.select(SqlEntityAssociation.source_id).where(
-        ~_dataset_link_experiment_predicate(experiment_ids, "mssql")
+        ~_dataset_link_experiment_predicate(experiment_ids, dialect.name)
     )
-    compiled = query.compile(dialect=mssql.dialect(), compile_kwargs={"render_postcompile": True})
+    compiled = query.compile(dialect=dialect, compile_kwargs={"render_postcompile": True})
 
-    assert ("OPENJSON" in str(compiled)) is (size > _MSSQL_MAX_BOUND_EXPERIMENT_IDS)
-    assert len(compiled.params) <= _MSSQL_MAX_BOUND_EXPERIMENT_IDS
+    assert (json_function in str(compiled)) is (size > _MAX_BOUND_EXPERIMENT_IDS)
+    assert len(compiled.params) <= _MAX_BOUND_EXPERIMENT_IDS
 
 
 def test_search_dataset_experiment_ids(store):
