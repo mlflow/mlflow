@@ -106,29 +106,29 @@ TOOLS = [
     ),
     Tool(
         name="conftest",
-        version="0.63.0",
+        version="0.71.1",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/open-policy-agent/conftest/releases/download/v0.63.0/conftest_0.63.0_Linux_x86_64.tar.gz",
-                "59b354bedf0d761fb562404a8af3015a48415636382f975a2037ca81c0c6202f",
+                "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz",
+                "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/open-policy-agent/conftest/releases/download/v0.63.0/conftest_0.63.0_Darwin_arm64.tar.gz",
-                "026378585ed42609f23996663c2feea9535bc19dc3909a99dabe776b7708b85c",
+                "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Darwin_arm64.tar.gz",
+                "e1cc50d2590b6c5e3da6912666a71264bae82d60bdd62d7ae2b99971ccc8eedd",
             ),
         },
     ),
     Tool(
         name="regal",
-        version="0.36.1",
+        version="0.43.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/open-policy-agent/regal/releases/download/v0.36.1/regal_Linux_x86_64",
-                "75509b89de9d2fa12ac30157cc7269e7abc61e8c4c407a29ce897b681a78f8a4",
+                "https://github.com/open-policy-agent/regal/releases/download/v0.43.0/regal_Linux_x86_64",
+                "5e7d030064e307d54e6ffa3d85b8d9052d3d40b7afa10262c86c886f8a76559d",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/open-policy-agent/regal/releases/download/v0.36.1/regal_Darwin_arm64",
-                "66d1578885bf8fb7a4bd7b435a74acf8205af7fc49d6db84b6df0cddba9d7591",
+                "https://github.com/open-policy-agent/regal/releases/download/v0.43.0/regal_Darwin_arm64",
+                "23a6e4ef62f288c53e65d770e9325e6d8a9c35ca3f33f6ffb5943c1f381ef540",
             ),
         },
         version_args=["version"],
