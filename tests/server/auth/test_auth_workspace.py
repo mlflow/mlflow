@@ -3105,23 +3105,31 @@ def test_search_logged_models_redaction_preserves_backend_page_without_queries(
     predicate.assert_not_called()
 
 
-def test_search_model_versions_backfill_preserves_opaque_backend_page_tokens(
+def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
     workspace_permission_setup, monkeypatch
 ):
     from mlflow.entities.model_registry import ModelVersion
     from mlflow.store.entities import PagedList
+    from mlflow.utils.search_utils import SearchUtils
 
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
-    monkeypatch.setattr(
-        auth_module,
-        "_role_based_read_predicate",
-        lambda *_args, **_kwargs: lambda resource_id: resource_id != "denied",
-    )
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, NO_PERMISSIONS.name)
+    role = store.create_role(name="model-reader", workspace="team-a")
+    store.add_role_permission(role.id, "registered_model", "model", READ.name)
+    store.assign_role_to_user(store.get_user(username).id, role.id)
     search = Mock(
-        return_value=PagedList(
-            [ModelVersion(name="model", version="1", creation_timestamp=1)],
-            "opaque-next-token",
-        )
+        side_effect=[
+            PagedList(
+                [ModelVersion(name="model", version="1", creation_timestamp=1)],
+                "opaque-next-token",
+            ),
+            PagedList(
+                [ModelVersion(name="model", version="2", creation_timestamp=2)],
+                "opaque-last-token",
+            ),
+        ]
     )
     monkeypatch.setattr(
         auth_module,
@@ -3143,12 +3151,14 @@ def test_search_model_versions_backfill_preserves_opaque_backend_page_tokens(
     ):
         auth_module.filter_search_model_versions(flask_resp)
 
-    search.assert_called_once_with(
-        filter_string="", max_results=1, order_by=[], page_token="opaque-start-token"
-    )
+    # The page is full after the first refetch; the second only shows a readable row follows it.
+    assert [call.kwargs for call in search.call_args_list] == [
+        {"filter_string": "", "max_results": 1, "order_by": [], "page_token": token}
+        for token in ("opaque-start-token", "opaque-next-token")
+    ]
     response = json.loads(flask_resp.get_data(as_text=True))
-    assert response["next_page_token"] == "opaque-next-token"
-    assert [version["name"] for version in response["model_versions"]] == ["model"]
+    assert response["next_page_token"] == SearchUtils.create_page_token(1).decode()
+    assert [version["version"] for version in response["model_versions"]] == ["1"]
 
 
 def test_delete_can_manage_registered_model_permission_rejects_missing_name(

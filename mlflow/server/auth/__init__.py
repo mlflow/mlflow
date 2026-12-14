@@ -15,6 +15,7 @@ import functools
 import hmac
 import importlib
 import inspect
+import itertools
 import json
 import logging
 import os
@@ -53,7 +54,6 @@ from werkzeug.datastructures import Authorization
 from mlflow import MlflowException
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.lifecycle_stage import LifecycleStage
-from mlflow.entities.model_registry import RegisteredModel
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
     _MLFLOW_AUTH_ADMIN_BOOTSTRAPPED,
@@ -514,7 +514,6 @@ from mlflow.server.workspace_helpers import (
     resolve_workspace_for_request_if_enabled,
 )
 from mlflow.store.artifact.utils.models import _parse_model_uri
-from mlflow.store.entities import PagedList
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
@@ -541,6 +540,7 @@ from mlflow.utils.search_utils import (
     SearchMCPAccessEndpointUtils,
     SearchMCPServerUtils,
     SearchModelUtils,
+    SearchUtils,
 )
 from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
 from mlflow.utils.validation import (
@@ -3951,12 +3951,60 @@ def _scope_experiment_search_query() -> None:
     _set_request_field(message, "filter", scoped_filter)
 
 
+def _registry_search_hides_rows(username: str, versions: bool) -> bool:
+    """Whether a registry search can match a row that ``username`` may not read."""
+    for resource_type, version_type in (
+        (RESOURCE_TYPE_REGISTERED_MODEL, RESOURCE_TYPE_REGISTERED_MODEL_VERSION),
+        (RESOURCE_TYPE_PROMPT, RESOURCE_TYPE_PROMPT_VERSION),
+    ):
+        if _get_resource_read_scope(username, resource_type).comparator is not None:
+            return True
+        if versions and not _role_based_read_predicate(
+            username,
+            resource_type,
+            also_require=[Requirement(version_type, "*", ACTION_NOT_DENIED)],
+        )("*"):
+            return True
+    return False
+
+
+def _readable_page_offset(message, versions: bool) -> int | None:
+    """
+    The number of readable rows a registry search has already returned to the caller, or ``None``
+    when no row can be hidden from them and the store's own pagination applies.
+
+    The store's token counts every matching row, so it would tell a caller about rows they cannot
+    see. Such a caller's token counts readable rows instead, and never reaches the store.
+    """
+    if "_readable_page_offset" not in g:
+        offset = None
+        if _registry_search_hides_rows(authenticate_request().username, versions):
+            offset = SearchUtils.parse_start_offset_from_page_token(message.page_token)
+            if offset < 0:
+                raise MlflowException.invalid_parameter_value(
+                    f"Invalid page token, negative offset {offset}"
+                )
+        g._readable_page_offset = offset
+    return g._readable_page_offset
+
+
+def _hold_readable_page_offset(message, versions: bool) -> None:
+    # The response filter pages over readable rows itself, so the store searches from the start.
+    if _readable_page_offset(message, versions) is not None and message.page_token:
+        _set_request_field(message, "page_token", "")
+
+
+def _scope_model_version_search_query() -> None:
+    _hold_readable_page_offset(_get_request_message(SearchModelVersions()), versions=True)
+
+
 # Larger scopes can exceed old SQLite's 999 variables; the per-row filter handles them.
 _MAX_SCOPED_SEARCH_NAMES = 900
 
 
 def _scope_registered_model_search_query() -> None:
     message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
+    _hold_readable_page_offset(message, versions=False)
     # Validate before composing so caller comments cannot swallow the authorization clause.
     parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
     # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
@@ -4087,6 +4135,7 @@ REQUEST_SCOPE_FUNCTIONS = {
     ListScorers: _scope_list_scorers_query,
     SearchExperiments: _scope_experiment_search_query,
     SearchRegisteredModels: _scope_registered_model_search_query,
+    SearchModelVersions: _scope_model_version_search_query,
     BatchGetTraces: _scope_batch_trace_query,
     BatchGetTraceInfos: _scope_batch_trace_query,
     SearchLoggedModels: _scope_logged_model_query,
@@ -7133,43 +7182,80 @@ def redact_update_registered_model_versions(resp: Response) -> None:
     _redact_registered_model_response(resp, UpdateRegisteredModel.Response())
 
 
+def _readable_rows(first_page, token: str, fetch, can_read):
+    """
+    Yield, in store order, the rows of a registry search that ``can_read`` accepts.
+
+    ``first_page`` and ``token`` are what the handler got from the store, and ``fetch`` returns
+    the store page a token leads to. Store tokens are only followed here, never returned.
+    """
+    yield from (row for row in first_page if can_read(row))
+    visited_tokens = set()
+    while token:
+        if token in visited_tokens:
+            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
+        visited_tokens.add(token)
+        page = fetch(token)
+        yield from (row.to_proto() for row in page if can_read(row))
+        token = page.token
+
+
+def _keep_readable_page(
+    response_message, rows, fetch, can_read, max_results: int, offset: int | None
+) -> None:
+    """
+    Reduce a registry search response to the caller's page of readable rows.
+
+    ``offset`` is ``_readable_page_offset``. When rows can be hidden from the caller, the page is
+    the next ``max_results`` readable rows after it, and the token is that count moved past the
+    page, set only when another readable row follows. Neither depends on the rows the caller
+    cannot read.
+    """
+    if offset is None:
+        # Nothing is hidden from this caller, so the store's page and token are already theirs.
+        readable = [row for row in rows if can_read(row)]
+        del rows[:]
+        rows.extend(readable)
+        return
+    # One row past the page shows whether a readable row follows it.
+    window = list(
+        itertools.islice(
+            _readable_rows(list(rows), response_message.next_page_token, fetch, can_read),
+            offset,
+            offset + max_results + 1,
+        )
+    )
+    del rows[:]
+    rows.extend(window[:max_results])
+    if len(window) > max_results:
+        response_message.next_page_token = SearchUtils.create_page_token(
+            offset + max_results
+        ).decode()
+    else:
+        response_message.ClearField("next_page_token")
+
+
 def filter_search_registered_models(resp: Response):
     if sender_is_admin():
         return
 
     response_message = SearchRegisteredModels.Response()
     parse_dict(resp.json, response_message)
-
-    username = authenticate_request().username
-    can_read = _rm_or_prompt_read_predicate(username)
-
-    # filter out unreadable
-    for rm in list(response_message.registered_models):
-        if not can_read(rm):
-            response_message.registered_models.remove(rm)
-
-    # re-fetch to fill max results
     request_message = _get_request_message(SearchRegisteredModels())
-    filter_string = request_message.filter
-    visited_tokens = set()
-    while (
-        len(response_message.registered_models) < request_message.max_results
-        and response_message.next_page_token != ""
-    ):
-        if response_message.next_page_token in visited_tokens:
-            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
-        visited_tokens.add(response_message.next_page_token)
-        refetched: PagedList[RegisteredModel] = (
-            _get_model_registry_store().search_registered_models(
-                filter_string=filter_string,
-                max_results=request_message.max_results - len(response_message.registered_models),
-                order_by=request_message.order_by,
-                page_token=response_message.next_page_token,
-            )
-        )
-        refetched_readable_proto = [rm.to_proto() for rm in refetched if can_read(rm)]
-        response_message.registered_models.extend(refetched_readable_proto)
-        response_message.next_page_token = refetched.token or ""
+    username = authenticate_request().username
+    _keep_readable_page(
+        response_message,
+        response_message.registered_models,
+        lambda token: _get_model_registry_store().search_registered_models(
+            filter_string=request_message.filter,
+            max_results=request_message.max_results,
+            order_by=request_message.order_by,
+            page_token=token,
+        ),
+        _rm_or_prompt_read_predicate(username),
+        request_message.max_results,
+        _readable_page_offset(request_message, versions=False),
+    )
 
     # A row the caller may read can still embed versions the version tier withholds.
     _withhold_denied_latest_versions(response_message.registered_models, username)
@@ -7192,40 +7278,24 @@ def filter_search_model_versions(resp: Response):
 
     response_message = SearchModelVersions.Response()
     parse_dict(resp.json, response_message)
-
-    username = authenticate_request().username
-    can_read = _rm_or_prompt_version_read_predicate(username)
-
-    # filter out model versions whose parent model is unreadable
-    for mv in list(response_message.model_versions):
-        if not can_read(mv):
-            response_message.model_versions.remove(mv)
-
     request_message = _get_request_message(SearchModelVersions())
-    visited_tokens = set()
-    while (
-        len(response_message.model_versions) < request_message.max_results
-        and response_message.next_page_token != ""
-    ):
-        if response_message.next_page_token in visited_tokens:
-            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
-        visited_tokens.add(response_message.next_page_token)
-        remaining = request_message.max_results - len(response_message.model_versions)
-        refetched = _get_model_registry_store().search_model_versions(
+    username = authenticate_request().username
+    _keep_readable_page(
+        response_message,
+        response_message.model_versions,
+        lambda token: _get_model_registry_store().search_model_versions(
             filter_string=request_message.filter,
-            max_results=remaining,
+            max_results=request_message.max_results,
             order_by=request_message.order_by,
-            page_token=response_message.next_page_token,
-        )
-        response_message.model_versions.extend(
-            version.to_proto() for version in refetched if can_read(version)
-        )
-        response_message.next_page_token = refetched.token or ""
+            page_token=token,
+        ),
+        _rm_or_prompt_version_read_predicate(username),
+        request_message.max_results,
+        _readable_page_offset(request_message, versions=True),
+    )
 
     # A version the caller may read can still carry a denied run's or model's content.
-    _withhold_denied_version_siblings(
-        response_message.model_versions, authenticate_request().username
-    )
+    _withhold_denied_version_siblings(response_message.model_versions, username)
     resp.data = message_to_json(response_message)
 
 

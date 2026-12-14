@@ -2,7 +2,7 @@ import base64
 import json
 import sqlite3
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from cachetools import TTLCache
@@ -799,8 +799,8 @@ def test_model_version_pagination_preserves_readable_results(
         params["page_token"] = token
     else:
         pytest.fail("Pagination did not terminate")
-    # A full page retains its backend token even when only unreadable rows remain.
-    assert pages == [readable_names[:2], readable_names[2:]]
+    # A full page followed only by unreadable rows is the last page.
+    assert pages == [page for page in (readable_names[:2], readable_names[2:]) if page]
 
 
 @pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
@@ -2780,10 +2780,12 @@ def test_registered_model_auth_populates_request_filter(
         return_value=SimpleNamespace(comparator=comparator, resource_ids=resource_ids)
     )
     search = Mock(return_value=PagedList([], token=None))
+    hold_page_offset = Mock()
     monkeypatch.setattr(
         auth, "authenticate_request", Mock(return_value=SimpleNamespace(username="reader"))
     )
     monkeypatch.setattr(auth, "_get_resource_read_scope_for_user", read_scope)
+    monkeypatch.setattr(auth, "_hold_readable_page_offset", hold_page_offset)
     monkeypatch.setattr(
         handlers,
         "_get_model_registry_store",
@@ -2805,6 +2807,7 @@ def test_registered_model_auth_populates_request_filter(
         handlers._search_registered_models()
     assert search.call_args.kwargs["filter_string"] == expected
     read_scope.assert_called_once_with("reader", resource_type)
+    hold_page_offset.assert_called_once_with(ANY, versions=False)
 
 
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])
@@ -2812,7 +2815,9 @@ def test_registered_model_search_leaves_prompt_tag_patterns_to_response_filter(
     monkeypatch, comparator
 ):
     read_scope = Mock()
+    hold_page_offset = Mock()
     monkeypatch.setattr(auth, "_get_resource_read_scope_for_user", read_scope)
+    monkeypatch.setattr(auth, "_hold_readable_page_offset", hold_page_offset)
     caller_filter = f"tags.`{IS_PROMPT_TAG_KEY}` {comparator} 'tr%'"
     app = Flask(__name__)
     with app.test_request_context(method="GET", query_string={"filter": caller_filter}):
@@ -2820,6 +2825,7 @@ def test_registered_model_search_leaves_prompt_tag_patterns_to_response_filter(
         assert handlers._get_request_message(SearchRegisteredModels()).filter == caller_filter
         assert getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) is None
     read_scope.assert_not_called()
+    hold_page_offset.assert_called_once_with(ANY, versions=False)
 
 
 def test_registered_model_search_scopes_models_and_prompts_before_search(
