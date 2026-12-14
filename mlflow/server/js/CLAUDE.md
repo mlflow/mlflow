@@ -361,7 +361,7 @@ yarn test -u
 
 ### Data Fetching
 
-**Use React Query** for all API calls and data fetching:
+**Use React Query** for REST API calls and data fetching. GraphQL queries use Apollo Client through the `useQuery`/`useLazyQuery` hooks in `src/common/utils/graphQLHooks.tsx` (see [Updating GraphQL Queries](#updating-graphql-queries)).
 
 ```typescript
 // Good: Using React Query
