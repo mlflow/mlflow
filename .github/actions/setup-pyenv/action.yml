@@ -10,7 +10,18 @@ runs:
       # Ref: https://github.com/pyenv/pyenv/wiki#suggested-build-environment
       # Note: llvm is optional (required only for building PyPy/clang)
       run: |
-        sudo apt-get update
+        for attempt in 1 2 3; do
+          if sudo apt-get update; then
+            break
+          fi
+          if [ "$attempt" = 3 ]; then
+            echo "::error::Failed to update package lists after 3 attempts"
+            exit 1
+          fi
+          delay=$((attempt * 10))
+          echo "::warning::apt-get update failed (attempt $attempt/3). Retrying in $delay seconds."
+          sleep "$delay"
+        done
         sudo apt-get purge -y man-db || true
         sudo apt-get install -y --no-install-recommends make build-essential libssl-dev zlib1g-dev \
         libbz2-dev libreadline-dev libsqlite3-dev wget curl \
