@@ -172,6 +172,10 @@ async def send_request(
                 js = await response.json()
             elif content_type and "text/plain" in content_type:
                 js = {"message": await response.text()}
+            elif response.status >= 400:
+                # Keep the upstream status for error bodies in other formats, such as an
+                # HTML error page from a proxy, so clients can still act on 429 or 503.
+                js = {"message": await response.text(errors="replace") or response.reason}
             else:
                 raise HTTPException(
                     status_code=502,
