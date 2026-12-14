@@ -42,9 +42,16 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
 from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
-from mlflow.utils.validation import _validate_gateway_region_keys
+from mlflow.utils.validation import (
+    _GATEWAY_ENDPOINT_REMEDY,
+    _validate_gateway_region_keys,
+    _validate_model_identifier,
+)
 
 _logger = logging.getLogger(__name__)
+
+# The `model` tag of a scheduled run whose model was rejected as a URL.
+_REJECTED_MODEL_TAG = "(rejected: model name was a URL)"
 
 # Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
 # provider's credential or account from. A job that runs on a stored secret has these removed, so
@@ -390,6 +397,13 @@ def invoke_issue_detection_job(
     _identify_to_gateway(username)
 
     client = MlflowClient()
+    # Checked here as well as in the submitting handlers, so a job queued before they checked
+    # cannot call the model either.
+    try:
+        _validate_model_identifier(model, "The issue detection model", _GATEWAY_ENDPOINT_REMEDY)
+    except MlflowException as error:
+        _record_failure(client, run_id, error)
+        raise
     if trace_ids is None:
         try:
             traces = sample_traces(
@@ -563,6 +577,18 @@ def run_scheduled_issue_detection_job(
             lower_bound_ms,
         )
     window = SampleWindow(lower_bound_ms=lower_bound_ms, now_ms=window_upper_bound_ms)
+    # The dispatcher already drops a URL model when it reads the schedule, but an occurrence
+    # queued before it did still carries one. It fails with a run that says why, like any other
+    # failed occurrence, and the watermark stays put, so a later occurrence covers this window.
+    # The run is tagged with a placeholder rather than the rejected URL.
+    try:
+        _validate_model_identifier(model, "The issue detection model", _GATEWAY_ENDPOINT_REMEDY)
+    except MlflowException as error:
+        run_id = _create_scheduled_run(
+            client, experiment_id, categories, _REJECTED_MODEL_TAG, total_traces=0, window=window
+        )
+        _record_failure(client, run_id, error)
+        raise
     window_clause = window.to_filter_clause()
 
     # Deliberately the window alone, without the schedule's clauses: they scope what this
