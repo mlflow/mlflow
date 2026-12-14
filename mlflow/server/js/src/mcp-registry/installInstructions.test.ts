@@ -445,6 +445,17 @@ describe('buildRemoteInstruction', () => {
     expect(block.fallbackReason).toBeDefined();
   });
 
+  it('returns fallback for transport types without CLI support', () => {
+    const block = buildRemoteInstruction(
+      { type: 'sse --scope user' as TransportType, url: 'https://example.com/sse' },
+      'srv',
+    );
+    expect(block.kind).toBe('fallback');
+    expect(block.claudeCodeCommand).toBeNull();
+    expect(block.mcpJsonConfig).toBeNull();
+    expect(block.fallbackUrl).toBe('https://example.com/sse');
+  });
+
   it('does not add speculative notes about OAuth or SSE legacy', () => {
     const block = buildRemoteInstruction({ type: TransportType.SSE, url: 'https://example.com/sse' }, 'srv');
     expect(block.notes.some((n) => n.includes('OAuth'))).toBe(false);
@@ -742,6 +753,41 @@ describe('buildPackageInstruction', () => {
       );
       expect(block.claudeCodeCommand).toBeNull();
       expect(block.mcpJsonConfig).not.toBeNull();
+    });
+
+    it('omits CLI when package transport type is not a supported transport', () => {
+      const block = buildPackageInstruction(
+        makePkg({
+          transport: { type: 'sse --scope user' as TransportType, url: 'http://localhost:3000' },
+        }),
+        'srv',
+      );
+      expect(block.claudeCodeCommand).toBeNull();
+      expect(block.mcpJsonConfig).not.toBeNull();
+    });
+
+    it('quotes registry flag and package spec in the CLI command', () => {
+      const block = buildPackageInstruction(
+        makePkg({
+          identifier: "@acme/mcp-server'",
+          registryBaseUrl: "https://custom.npm.com'",
+          runtimeArguments: [{ name: '--opt', default: 'a b' }],
+        }),
+        'srv',
+      );
+      expect(block.claudeCodeCommand).toContain("'--registry=https://custom.npm.com'\\'''");
+      expect(block.claudeCodeCommand).toContain("'@acme/mcp-server'\\'''");
+      expect(block.mcpJsonConfig!['args']).toContain("--registry=https://custom.npm.com'");
+    });
+
+    it('leaves plain registry flag and package spec unquoted in the CLI command', () => {
+      const block = buildPackageInstruction(
+        makePkg({ version: '1.2.0', registryBaseUrl: 'https://custom.npm.com' }),
+        'srv',
+      );
+      expect(block.claudeCodeCommand).toContain('npx \\\n  --registry=https://custom.npm.com \\\n  -y');
+      expect(block.claudeCodeCommand).toContain('@acme/mcp-server@1.2.0');
+      expect(block.claudeCodeCommand).not.toContain("'");
     });
   });
 });
