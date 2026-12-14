@@ -51,6 +51,7 @@ from starlette.routing import BaseRoute, Match, Mount
 from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
+from mlflow.entities.entity_type import EntityAssociationType
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.model_registry import RegisteredModel
@@ -82,6 +83,7 @@ from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
@@ -6009,32 +6011,12 @@ def validate_can_search_evaluation_datasets():
 
 def filter_search_evaluation_datasets(resp: Response) -> None:
     # The store returns a dataset when any of its experiments is in the search scope, but
-    # reading one requires READ on all of them, so drop the rest from the response.
+    # reading one requires READ on all of them. Unreadable datasets are excluded in the store
+    # query instead of being dropped from its pages, so the page size and the page token are
+    # the same as if those datasets did not exist.
     if sender_is_admin():
         return
 
-    response_message = SearchEvaluationDatasets.Response()
-    parse_dict(resp.json, response_message)
-    username = authenticate_request().username
-
-    # Datasets in one search usually share experiments, so look up each grant once.
-    @functools.cache
-    def can_read_experiment(experiment_id):
-        return _get_experiment_permission(experiment_id, username).can_read
-
-    def can_read_dataset(dataset_id):
-        # Same rule as _can_read_dataset: a missing or unlinked dataset is denied.
-        experiment_ids, _ = _experiment_permissions_for_dataset(dataset_id, username)
-        return bool(experiment_ids) and all(can_read_experiment(eid) for eid in experiment_ids)
-
-    def readable(datasets):
-        return [d for d in datasets if can_read_dataset(d.dataset_id)]
-
-    kept = readable(response_message.datasets)
-    if len(kept) == len(response_message.datasets):
-        return
-
-    # Refetch to fill the page, like the other search filters.
     request_message = _get_request_message(
         SearchEvaluationDatasets(),
         schema={
@@ -6045,28 +6027,46 @@ def filter_search_evaluation_datasets(resp: Response) -> None:
             "page_token": [_assert_string],
         },
     )
-    page_token = response_message.next_page_token
-    visited_tokens = set()
-    while len(kept) < request_message.max_results and page_token:
-        if page_token in visited_tokens:
-            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
-        visited_tokens.add(page_token)
-        refetched = _get_tracking_store().search_datasets(
-            experiment_ids=list(request_message.experiment_ids),
-            filter_string=request_message.filter_string or None,
-            max_results=request_message.max_results - len(kept),
-            order_by=list(request_message.order_by) or None,
-            page_token=page_token,
-        )
-        kept.extend(readable(d.to_proto() for d in refetched))
-        page_token = refetched.token or ""
+    experiment_ids = list(request_message.experiment_ids)
+    if not experiment_ids:
+        # validate_can_search_evaluation_datasets requires a scope. Without one there is no
+        # set of datasets to derive the unreadable experiments from, so fail closed.
+        raise MlflowException("Permission denied", PERMISSION_DENIED)
 
-    del response_message.datasets[:]
-    response_message.datasets.extend(kept)
-    if page_token:
-        response_message.next_page_token = page_token
-    else:
-        response_message.ClearField("next_page_token")
+    store = _get_tracking_store()
+    username = authenticate_request().username
+    dataset_ids = store.search_entities_by_destination(
+        destination_ids=experiment_ids,
+        destination_type=EntityAssociationType.EXPERIMENT,
+        source_type=EntityAssociationType.EVALUATION_DATASET,
+    ).to_list()
+    if not dataset_ids:
+        return
+    linked_experiment_ids = store.search_entities_by_source(
+        source_ids=dataset_ids,
+        source_type=EntityAssociationType.EVALUATION_DATASET,
+        destination_type=EntityAssociationType.EXPERIMENT,
+    ).to_list()
+    unreadable_experiment_ids = [
+        experiment_id
+        for experiment_id in linked_experiment_ids
+        if not _get_experiment_permission(experiment_id, username).can_read
+    ]
+    if not unreadable_experiment_ids:
+        return
+
+    datasets = store.search_datasets(
+        experiment_ids=experiment_ids,
+        filter_string=request_message.filter_string or None,
+        max_results=request_message.max_results,
+        order_by=list(request_message.order_by) or None,
+        page_token=request_message.page_token or None,
+        exclude_experiment_ids=unreadable_experiment_ids,
+    )
+    response_message = SearchEvaluationDatasets.Response()
+    response_message.datasets.extend(d.to_proto() for d in datasets)
+    if datasets.token:
+        response_message.next_page_token = datasets.token
     resp.data = message_to_json(response_message)
 
 

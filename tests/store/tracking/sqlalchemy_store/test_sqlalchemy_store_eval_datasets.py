@@ -349,6 +349,49 @@ def test_dataset_search_name_in_with_experiment_filter_and_pagination(store):
     assert page2.token is None
 
 
+def test_dataset_search_excludes_experiments_before_pagination(store):
+    exp_a, exp_b, exp_c = _create_experiments(store, ["exp-a", "exp-b", "exp-c"])
+    for name, experiment_ids in [
+        ("dataset-a", [exp_a, exp_b]),
+        ("dataset-b", [exp_a]),
+        ("dataset-c", [exp_a, exp_b]),
+        ("dataset-d", [exp_a, exp_c]),
+        ("dataset-e", [exp_a, exp_b]),
+    ]:
+        store.create_dataset(name=name, experiment_ids=experiment_ids)
+
+    search_args = {
+        "experiment_ids": [exp_a],
+        "max_results": 1,
+        "order_by": ["name ASC"],
+        "exclude_experiment_ids": [exp_b],
+    }
+    page1 = store.search_datasets(**search_args)
+    assert [dataset.name for dataset in page1] == ["dataset-b"]
+    assert page1.token is not None
+
+    # dataset-e matches and sorts after dataset-d, but it is excluded, so no page follows.
+    page2 = store.search_datasets(**search_args, page_token=page1.token)
+    assert [dataset.name for dataset in page2] == ["dataset-d"]
+    assert page2.token is None
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a], order_by=["name ASC"], exclude_experiment_ids=[exp_b, exp_c]
+    )
+    assert [dataset.name for dataset in results] == ["dataset-b"]
+
+    results = store.search_datasets(order_by=["name ASC"], exclude_experiment_ids=[exp_c])
+    assert [dataset.name for dataset in results] == [
+        "dataset-a",
+        "dataset-b",
+        "dataset-c",
+        "dataset-e",
+    ]
+
+    results = store.search_datasets(experiment_ids=[exp_a], exclude_experiment_ids=[])
+    assert len(results) == 5
+
+
 def test_dataset_search_rejects_non_integer_time_filter(store):
     with pytest.raises(
         MlflowException,

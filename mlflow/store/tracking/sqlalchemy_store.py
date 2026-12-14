@@ -4672,6 +4672,7 @@ class SqlAlchemyStore(
         max_results: int = 1000,
         order_by: list[str] | None = None,
         page_token: str | None = None,
+        exclude_experiment_ids: list[str] | None = None,
     ) -> PagedList[EvaluationDataset]:
         """
         Search for evaluation datasets.
@@ -4682,6 +4683,9 @@ class SqlAlchemyStore(
             max_results: Maximum number of results to return.
             order_by: List of fields to order by.
             page_token: Token for pagination.
+            exclude_experiment_ids: Omit datasets associated with any of these experiment IDs.
+                They are left out before pagination, so they do not count toward
+                ``max_results`` or the page token.
 
         Returns:
             PagedList of EvaluationDataset objects (without records).
@@ -4712,6 +4716,18 @@ class SqlAlchemyStore(
                 )
                 dataset_ids = dataset_ids_result.to_list()
                 query = query.filter(SqlEvaluationDataset.dataset_id.in_(dataset_ids))
+
+            if exclude_experiment_ids and (
+                excluded := self._filter_entity_ids(
+                    session, EntityAssociationType.EXPERIMENT, exclude_experiment_ids
+                )
+            ):
+                excluded_dataset_ids = select(SqlEntityAssociation.source_id).where(
+                    SqlEntityAssociation.source_type == EntityAssociationType.EVALUATION_DATASET,
+                    SqlEntityAssociation.destination_type == EntityAssociationType.EXPERIMENT,
+                    SqlEntityAssociation.destination_id.in_(excluded),
+                )
+                query = query.filter(SqlEvaluationDataset.dataset_id.not_in(excluded_dataset_ids))
 
             query = query.filter(*attribute_filters)
 
