@@ -64,6 +64,7 @@ from mlflow.utils.validation import (
     _REGISTERED_MODEL_ALIAS_LATEST,
     _validate_alias_name,
     _validate_alias_name_reserved,
+    _validate_file_store_key,
     _validate_model_version,
     _validate_model_version_tag,
     _validate_registered_model_tag,
@@ -485,6 +486,7 @@ class FileStore(AbstractStore):
     def _get_registered_model_tag_path(self, name, tag_name):
         _validate_model_name(name)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         registered_model_path = self._get_registered_model_path(name)
         if not exists(registered_model_path):
             raise MlflowException(
@@ -977,6 +979,7 @@ class FileStore(AbstractStore):
 
     def _get_registered_model_version_tag_path(self, name, version, tag_name):
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         self._fetch_file_model_version_if_exists(name, version)
         registered_model_version_path = self._get_model_version_dir(name, version)
         return os.path.join(registered_model_version_path, FileStore.TAGS_FOLDER_NAME, tag_name)

@@ -353,6 +353,21 @@ def path_not_unique(name):
     return norm != str(name) or norm == "." or norm.startswith("..") or norm.startswith("/")
 
 
+def _validate_file_store_key(name, path="key"):
+    # The file stores save metric, param and tag keys as files. Windows drops trailing spaces and
+    # periods from path segments, so a key such as "x. " names the same file as "x", and
+    # "foo/.. " names the folder that holds the keys. `path_not_unique` only applies POSIX rules.
+    if is_windows() and any(segment.rstrip(" .") != segment for segment in name.split("/")):
+        raise MlflowException(
+            invalid_value(
+                path,
+                name,
+                "On Windows, names may not have a path segment ending in a space or period.",
+            ),
+            INVALID_PARAMETER_VALUE,
+        )
+
+
 def _validate_metric_name(name, path="name"):
     """Check that `name` is a valid metric name and raise an exception if it isn't."""
     if name is None:
