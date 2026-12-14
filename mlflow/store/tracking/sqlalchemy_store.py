@@ -4665,6 +4665,81 @@ class SqlAlchemyStore(
 
             session.delete(sql_dataset)
 
+    def _dataset_experiment_links(self, session):
+        """
+        Query the associations between evaluation datasets and experiments. Workspace-aware
+        subclasses only see the links to experiments in the active workspace.
+        """
+        query = session.query(SqlEntityAssociation).filter(
+            SqlEntityAssociation.source_type == EntityAssociationType.EVALUATION_DATASET,
+            SqlEntityAssociation.destination_type == EntityAssociationType.EXPERIMENT,
+        )
+        return self._filter_association_query(
+            session, query, EntityAssociationType.EXPERIMENT, SqlEntityAssociation.destination_id
+        )
+
+    def _filtered_dataset_query(
+        self, session, experiment_ids: list[str] | None, filter_string: str | None
+    ):
+        """
+        Query the evaluation datasets that ``search_datasets`` matches for ``experiment_ids``
+        and ``filter_string``, before ordering and pagination.
+        """
+        if filter_string:
+            parsed_filters = SearchEvaluationDatasetsUtils.parse_search_filter(filter_string)
+            attribute_filters, non_attribute_filters = _get_search_datasets_filter_clauses(
+                parsed_filters, self._get_dialect()
+            )
+        else:
+            attribute_filters = []
+            non_attribute_filters = []
+
+        query = self._dataset_query(session)
+        for f in non_attribute_filters:
+            query = query.join(f)
+
+        if experiment_ids:
+            scoped_links = self._dataset_experiment_links(session).filter(
+                SqlEntityAssociation.destination_id.in_(
+                    self._filter_entity_ids(
+                        session, EntityAssociationType.EXPERIMENT, experiment_ids
+                    )
+                )
+            )
+            query = query.filter(
+                SqlEvaluationDataset.dataset_id.in_(
+                    scoped_links.with_entities(SqlEntityAssociation.source_id)
+                )
+            )
+
+        return query.filter(*attribute_filters)
+
+    def search_dataset_experiment_ids(
+        self,
+        experiment_ids: list[str] | None = None,
+        filter_string: str | None = None,
+    ) -> list[str]:
+        """
+        Get the IDs of every experiment associated with an evaluation dataset that
+        ``search_datasets`` matches.
+
+        Args:
+            experiment_ids: Filter by associated experiment IDs.
+            filter_string: SQL-like filter string.
+
+        Returns:
+            List of distinct experiment IDs.
+        """
+        with self.ManagedSessionMaker() as session:
+            matching = self._filtered_dataset_query(session, experiment_ids, filter_string)
+            links = self._dataset_experiment_links(session).filter(
+                SqlEntityAssociation.source_id.in_(
+                    matching.with_entities(SqlEvaluationDataset.dataset_id)
+                )
+            )
+            rows = links.with_entities(SqlEntityAssociation.destination_id).distinct().all()
+            return [row[0] for row in rows]
+
     def search_datasets(
         self,
         experiment_ids: list[str] | None = None,
@@ -4672,7 +4747,7 @@ class SqlAlchemyStore(
         max_results: int = 1000,
         order_by: list[str] | None = None,
         page_token: str | None = None,
-        exclude_experiment_ids: list[str] | None = None,
+        allowed_experiment_ids: list[str] | None = None,
     ) -> PagedList[EvaluationDataset]:
         """
         Search for evaluation datasets.
@@ -4683,9 +4758,9 @@ class SqlAlchemyStore(
             max_results: Maximum number of results to return.
             order_by: List of fields to order by.
             page_token: Token for pagination.
-            exclude_experiment_ids: Omit datasets associated with any of these experiment IDs.
-                They are left out before pagination, so they do not count toward
-                ``max_results`` or the page token.
+            allowed_experiment_ids: If set, omit datasets associated with any experiment that
+                is not in this list. They are left out before pagination, so they do not
+                count toward ``max_results`` or the page token.
 
         Returns:
             PagedList of EvaluationDataset objects (without records).
@@ -4695,41 +4770,17 @@ class SqlAlchemyStore(
         offset = SearchUtils.parse_start_offset_from_page_token(page_token)
 
         with self.ManagedSessionMaker() as session:
-            if filter_string:
-                parsed_filters = SearchEvaluationDatasetsUtils.parse_search_filter(filter_string)
-                attribute_filters, non_attribute_filters = _get_search_datasets_filter_clauses(
-                    parsed_filters, self._get_dialect()
-                )
-            else:
-                attribute_filters = []
-                non_attribute_filters = []
+            query = self._filtered_dataset_query(session, experiment_ids, filter_string)
 
-            query = self._dataset_query(session)
-            for f in non_attribute_filters:
-                query = query.join(f)
-
-            if experiment_ids:
-                dataset_ids_result = self.search_entities_by_destination(
-                    destination_ids=experiment_ids,
-                    destination_type=EntityAssociationType.EXPERIMENT,
-                    source_type=EntityAssociationType.EVALUATION_DATASET,
+            if allowed_experiment_ids is not None:
+                other_links = self._dataset_experiment_links(session).filter(
+                    SqlEntityAssociation.destination_id.not_in(allowed_experiment_ids)
                 )
-                dataset_ids = dataset_ids_result.to_list()
-                query = query.filter(SqlEvaluationDataset.dataset_id.in_(dataset_ids))
-
-            if exclude_experiment_ids and (
-                excluded := self._filter_entity_ids(
-                    session, EntityAssociationType.EXPERIMENT, exclude_experiment_ids
+                query = query.filter(
+                    SqlEvaluationDataset.dataset_id.not_in(
+                        other_links.with_entities(SqlEntityAssociation.source_id)
+                    )
                 )
-            ):
-                excluded_dataset_ids = select(SqlEntityAssociation.source_id).where(
-                    SqlEntityAssociation.source_type == EntityAssociationType.EVALUATION_DATASET,
-                    SqlEntityAssociation.destination_type == EntityAssociationType.EXPERIMENT,
-                    SqlEntityAssociation.destination_id.in_(excluded),
-                )
-                query = query.filter(SqlEvaluationDataset.dataset_id.not_in(excluded_dataset_ids))
-
-            query = query.filter(*attribute_filters)
 
             order_by_clauses = _get_search_datasets_order_by_clauses(order_by)
             query = query.order_by(*order_by_clauses)

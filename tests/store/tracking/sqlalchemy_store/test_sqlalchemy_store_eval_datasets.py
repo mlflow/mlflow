@@ -349,7 +349,7 @@ def test_dataset_search_name_in_with_experiment_filter_and_pagination(store):
     assert page2.token is None
 
 
-def test_dataset_search_excludes_experiments_before_pagination(store):
+def test_dataset_search_allowed_experiment_ids_apply_before_pagination(store):
     exp_a, exp_b, exp_c = _create_experiments(store, ["exp-a", "exp-b", "exp-c"])
     for name, experiment_ids in [
         ("dataset-a", [exp_a, exp_b]),
@@ -364,32 +364,87 @@ def test_dataset_search_excludes_experiments_before_pagination(store):
         "experiment_ids": [exp_a],
         "max_results": 1,
         "order_by": ["name ASC"],
-        "exclude_experiment_ids": [exp_b],
+        "allowed_experiment_ids": [exp_a, exp_c],
     }
     page1 = store.search_datasets(**search_args)
     assert [dataset.name for dataset in page1] == ["dataset-b"]
     assert page1.token is not None
 
-    # dataset-e matches and sorts after dataset-d, but it is excluded, so no page follows.
+    # dataset-e matches and sorts after dataset-d, but it is linked to an experiment that is
+    # not allowed, so no page follows.
     page2 = store.search_datasets(**search_args, page_token=page1.token)
     assert [dataset.name for dataset in page2] == ["dataset-d"]
     assert page2.token is None
 
+
+@pytest.mark.parametrize(
+    ("allowed", "expected_names"),
+    [
+        (None, ["dataset-a", "dataset-b", "dataset-c"]),
+        (["a", "b", "c"], ["dataset-a", "dataset-b", "dataset-c"]),
+        (["a", "b"], ["dataset-a", "dataset-b"]),
+        (["a"], ["dataset-a"]),
+        # Every dataset in the search scope is linked to an experiment outside the list.
+        (["b", "c"], []),
+        ([], []),
+    ],
+)
+def test_dataset_search_allowed_experiment_ids(store, allowed, expected_names):
+    experiments = dict(zip("abc", _create_experiments(store, ["exp-a", "exp-b", "exp-c"])))
+    for name, keys in [
+        ("dataset-a", "a"),
+        ("dataset-b", "ab"),
+        ("dataset-c", "abc"),
+        ("dataset-other", "b"),
+    ]:
+        store.create_dataset(name=name, experiment_ids=[experiments[key] for key in keys])
+
     results = store.search_datasets(
-        experiment_ids=[exp_a], order_by=["name ASC"], exclude_experiment_ids=[exp_b, exp_c]
+        experiment_ids=[experiments["a"]],
+        order_by=["name ASC"],
+        allowed_experiment_ids=(None if allowed is None else [experiments[key] for key in allowed]),
     )
-    assert [dataset.name for dataset in results] == ["dataset-b"]
+    assert [dataset.name for dataset in results] == expected_names
 
-    results = store.search_datasets(order_by=["name ASC"], exclude_experiment_ids=[exp_c])
-    assert [dataset.name for dataset in results] == [
-        "dataset-a",
-        "dataset-b",
-        "dataset-c",
-        "dataset-e",
-    ]
 
-    results = store.search_datasets(experiment_ids=[exp_a], exclude_experiment_ids=[])
-    assert len(results) == 5
+def test_search_dataset_experiment_ids(store):
+    exp_a, exp_b, exp_c, exp_d = _create_experiments(store, ["exp-a", "exp-b", "exp-c", "exp-d"])
+    for name, experiment_ids in [
+        ("dataset-a", [exp_a]),
+        ("dataset-b", [exp_a, exp_b]),
+        ("other-c", [exp_a, exp_c]),
+        ("dataset-d", [exp_d]),
+    ]:
+        store.create_dataset(
+            name=name,
+            tags={"tagged": str(name == "other-c")},
+            experiment_ids=experiment_ids,
+        )
+
+    assert set(store.search_dataset_experiment_ids(experiment_ids=[exp_a])) == {
+        exp_a,
+        exp_b,
+        exp_c,
+    }
+    # Only the experiments of the datasets that the filter matches.
+    assert set(
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="name LIKE 'dataset-%'"
+        )
+    ) == {exp_a, exp_b}
+    assert set(
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="tags.tagged = 'True'"
+        )
+    ) == {exp_a, exp_c}
+    assert set(store.search_dataset_experiment_ids(experiment_ids=[exp_b])) == {exp_a, exp_b}
+    assert (
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="name = 'missing'"
+        )
+        == []
+    )
+    assert set(store.search_dataset_experiment_ids()) == {exp_a, exp_b, exp_c, exp_d}
 
 
 def test_dataset_search_rejects_non_integer_time_filter(store):

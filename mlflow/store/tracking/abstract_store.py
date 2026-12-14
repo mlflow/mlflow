@@ -1120,7 +1120,6 @@ class AbstractStore(
         max_results: int = 1000,
         order_by: list[str] | None = None,
         page_token: str | None = None,
-        exclude_experiment_ids: list[str] | None = None,
     ) -> PagedList["EvaluationDataset"]:
         """
         Search for evaluation datasets.
@@ -1131,9 +1130,6 @@ class AbstractStore(
             max_results: Maximum number of results to return.
             order_by: Ordering criteria.
             page_token: Token for retrieving the next page of results.
-            exclude_experiment_ids: Omit datasets associated with any of these experiment IDs.
-                They are left out before pagination, so they do not count toward
-                ``max_results`` or the page token.
 
         Returns:
             A PagedList of evaluation datasets.

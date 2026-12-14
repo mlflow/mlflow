@@ -563,7 +563,7 @@ def test_search_evaluation_datasets_name_in_is_workspace_scoped(workspace_tracki
             assert results.token is None
 
 
-def test_search_evaluation_datasets_exclude_experiment_ids_is_workspace_scoped(
+def test_search_evaluation_datasets_allowed_experiment_ids_is_workspace_scoped(
     workspace_tracking_store,
 ):
     with WorkspaceContext("team-b"):
@@ -581,28 +581,32 @@ def test_search_evaluation_datasets_exclude_experiment_ids_is_workspace_scoped(
         )
         assert workspace_tracking_store.get_dataset_experiment_ids(foreign.dataset_id) == [exp_a]
 
-        search_args = {"experiment_ids": [exp_a], "max_results": 1, "order_by": ["name ASC"]}
-        page1 = workspace_tracking_store.search_datasets(
-            **search_args, exclude_experiment_ids=[private_a]
-        )
+        # Like get_dataset_experiment_ids, neither call sees the link to another workspace's
+        # experiment, so it is not reported and does not have to be allowed.
+        assert set(workspace_tracking_store.search_dataset_experiment_ids([exp_a])) == {
+            exp_a,
+            private_a,
+        }
+        search_args = {
+            "experiment_ids": [exp_a],
+            "max_results": 1,
+            "order_by": ["name ASC"],
+            "allowed_experiment_ids": [exp_a],
+        }
+        page1 = workspace_tracking_store.search_datasets(**search_args)
         assert [dataset.name for dataset in page1] == ["foreign-link"]
-        page2 = workspace_tracking_store.search_datasets(
-            **search_args, exclude_experiment_ids=[private_a], page_token=page1.token
-        )
+        page2 = workspace_tracking_store.search_datasets(**search_args, page_token=page1.token)
         assert [dataset.name for dataset in page2] == ["shared"]
         assert page2.token is None
 
-        # Like a link to it, excluding an experiment of another workspace has no effect.
-        results = workspace_tracking_store.search_datasets(
-            experiment_ids=[exp_a], order_by=["name ASC"], exclude_experiment_ids=[exp_b]
-        )
-        assert [dataset.name for dataset in results] == ["foreign-link", "linked", "shared"]
-
     with WorkspaceContext("team-b"):
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_b]) == [exp_b]
         results = workspace_tracking_store.search_datasets(
-            experiment_ids=[exp_b], exclude_experiment_ids=[exp_a, private_a]
+            experiment_ids=[exp_b], allowed_experiment_ids=[exp_b]
         )
         assert [dataset.name for dataset in results] == ["other"]
+        # Experiments of another workspace are not a search scope here.
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_a]) == []
 
 
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
