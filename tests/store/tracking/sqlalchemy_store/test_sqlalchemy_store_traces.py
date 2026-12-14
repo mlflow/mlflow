@@ -3,6 +3,7 @@ import contextlib
 import json
 import random
 import re
+import sqlite3
 import threading
 import time
 import tracemalloc
@@ -11377,6 +11378,351 @@ def test_delete_traces_cleans_up_archived_payloads(store: SqlAlchemyStore):
 
         assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 1
         assert not archive_payload_path.exists()
+
+
+def _rebuild_sqlite_trace_tags(conn: sqlalchemy.engine.Connection, ddl: list[str]) -> None:
+    conn.exec_driver_sql("ALTER TABLE trace_tags RENAME TO trace_tags_old")
+    conn.exec_driver_sql(ddl[0])
+    conn.exec_driver_sql(
+        "INSERT INTO trace_tags (key, value, request_id) "
+        "SELECT key, value, request_id FROM trace_tags_old"
+    )
+    conn.exec_driver_sql("DROP TABLE trace_tags_old")
+    for statement in ddl[1:]:
+        conn.exec_driver_sql(statement)
+
+
+@pytest.fixture
+def case_insensitive_trace_tag_keys(store: SqlAlchemyStore):
+    # Mimic the case-insensitive default collations of MySQL and SQL Server on SQLite.
+    if store.db_type != SQLITE:
+        yield
+        return
+    with store.engine.begin() as conn:
+        # The table DDL comes first (type DESC), followed by its index definitions.
+        original_ddl = list(
+            conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE tbl_name = 'trace_tags' "
+                "AND type IN ('table', 'index') AND sql IS NOT NULL "
+                "ORDER BY type DESC, name"
+            ).scalars()
+        )
+        _rebuild_sqlite_trace_tags(
+            conn,
+            [
+                "CREATE TABLE trace_tags ("
+                "key VARCHAR(250) COLLATE NOCASE NOT NULL, "
+                "value VARCHAR(8000), "
+                "request_id VARCHAR(50) NOT NULL "
+                "REFERENCES trace_info (request_id) ON DELETE CASCADE, "
+                "CONSTRAINT trace_tag_pk PRIMARY KEY (request_id, key))"
+            ],
+        )
+    yield
+    # Restore the original schema so a shared database (MLFLOW_TRACKING_URI) stays intact.
+    with store.engine.begin() as conn:
+        _rebuild_sqlite_trace_tags(conn, original_ddl)
+
+
+@pytest.mark.usefixtures("case_insensitive_trace_tag_keys")
+@pytest.mark.parametrize(
+    ("spans_location_key", "archive_location_key"),
+    [
+        (TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION.upper()),
+        (TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION.upper()),
+        (TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION),
+    ],
+)
+def test_delete_traces_ignores_archive_tags_with_non_exact_keys(
+    store: SqlAlchemyStore, spans_location_key: str, archive_location_key: str
+):
+    archived_exp_id = store.create_experiment("archive-delete-exact-keys")
+    other_exp_id = store.create_experiment("archive-delete-exact-keys-other")
+    archived_trace_id = "tr-archive-delete-exact-keys"
+    other_trace_id = "tr-archive-delete-exact-keys-other"
+    now_millis = 26 * 24 * 60 * 60 * 1000
+    request_time = now_millis - 2 * 24 * 60 * 60 * 1000
+
+    _create_trace(store, archived_trace_id, archived_exp_id, request_time=request_time)
+    store.log_spans(
+        archived_exp_id,
+        [
+            create_test_span(
+                archived_trace_id,
+                span_id=521,
+                start_ns=request_time * 1_000_000,
+                end_ns=(request_time + 1_000) * 1_000_000,
+            )
+        ],
+    )
+
+    with TempDir() as tmp:
+        archive_root = Path(tmp.path("archive"))
+        archive_root.mkdir()
+        assert (
+            _archive_traces(
+                store,
+                default_trace_archival_location=archive_root.as_uri(),
+                default_retention="1d",
+                now_millis=now_millis,
+            )
+            == 1
+        )
+        archive_uri = store.get_trace_info(archived_trace_id).tags[TraceTagKey.ARCHIVE_LOCATION]
+        archive_payload_path = Path(local_file_uri_to_path(archive_uri)) / TRACE_ARCHIVAL_FILENAME
+        assert archive_payload_path.is_file()
+
+        _create_trace(store, other_trace_id, other_exp_id, request_time=now_millis)
+        store.set_trace_tag(other_trace_id, spans_location_key, SpansLocation.ARCHIVE_REPO.value)
+        store.set_trace_tag(other_trace_id, archive_location_key, archive_uri)
+
+        assert store.delete_traces(other_exp_id, trace_ids=[other_trace_id]) == 1
+        assert archive_payload_path.is_file()
+        with pytest.raises(MlflowException, match="not found"):
+            store.get_trace_info(other_trace_id)
+
+        assert store.delete_traces(archived_exp_id, trace_ids=[archived_trace_id]) == 1
+        assert not archive_payload_path.exists()
+
+
+@pytest.mark.usefixtures("case_insensitive_trace_tag_keys")
+@pytest.mark.parametrize(
+    "aliased_key",
+    [TraceTagKey.SPANS_LOCATION.upper(), TraceTagKey.ARCHIVE_LOCATION.upper()],
+)
+def test_trace_tag_mutations_cannot_alias_archive_tags_on_archived_trace(
+    store: SqlAlchemyStore, tmp_path: Path, aliased_key: str
+):
+    exp_id = store.create_experiment("archive-tag-alias")
+    trace_id = "tr-archive-tag-alias"
+    now_millis = 26 * 24 * 60 * 60 * 1000
+    request_time = now_millis - 2 * 24 * 60 * 60 * 1000
+    _create_trace(store, trace_id, exp_id, request_time=request_time)
+    store.log_spans(
+        exp_id,
+        [
+            create_test_span(
+                trace_id,
+                span_id=522,
+                start_ns=request_time * 1_000_000,
+                end_ns=(request_time + 1_000) * 1_000_000,
+            )
+        ],
+    )
+    archive_root = tmp_path / "archive"
+    archive_root.mkdir()
+    assert (
+        _archive_traces(
+            store,
+            default_trace_archival_location=archive_root.as_uri(),
+            default_retention="1d",
+            now_millis=now_millis,
+        )
+        == 1
+    )
+    tags = store.get_trace_info(trace_id).tags
+    archive_uri = tags[TraceTagKey.ARCHIVE_LOCATION]
+    archive_payload_path = Path(local_file_uri_to_path(archive_uri)) / TRACE_ARCHIVAL_FILENAME
+    assert archive_payload_path.is_file()
+
+    with store.ManagedSessionMaker(read_only=True) as session:
+        collation_aliases_key = (
+            session
+            .query(SqlTraceTag.key)
+            .filter(SqlTraceTag.request_id == trace_id, SqlTraceTag.key == aliased_key)
+            .first()
+            is not None
+        )
+
+    if collation_aliases_key:
+        with pytest.raises(MlflowException, match="conflict with the reserved tag"):
+            store.set_trace_tag(trace_id, aliased_key, "value")
+        with pytest.raises(MlflowException, match="conflict with the reserved tag"):
+            store.delete_trace_tag(trace_id, aliased_key)
+        with pytest.raises(MlflowException, match="conflict with the reserved tag"):
+            store.deprecated_end_trace_v2(
+                trace_id,
+                timestamp_ms=request_time + 1_000,
+                status=TraceStatus.OK,
+                request_metadata={},
+                tags={"user.tag": "value", aliased_key: "value"},
+            )
+    else:
+        # Case-sensitive collations (e.g., PostgreSQL) store the key as an independent tag.
+        store.set_trace_tag(trace_id, aliased_key, "value")
+        assert store.get_trace_info(trace_id).tags == {**tags, aliased_key: "value"}
+        store.delete_trace_tag(trace_id, aliased_key)
+    assert store.get_trace_info(trace_id).tags == tags
+
+    assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 1
+    assert not archive_payload_path.exists()
+
+
+def test_trace_tag_mutations_lock_trace_row_before_alias_check(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("archive-tag-alias-lock")
+    trace_id = "tr-archive-tag-alias-lock"
+    _create_trace(store, trace_id, exp_id)
+
+    with mock.patch.object(
+        store.trace_store, "_trace_row_lock_query", wraps=store.trace_store._trace_row_lock_query
+    ) as mock_lock:
+        store.set_trace_tag(trace_id, "user.tag", "value")
+        store.delete_trace_tag(trace_id, "user.tag")
+        store.deprecated_end_trace_v2(
+            trace_id,
+            timestamp_ms=1_000,
+            status=TraceStatus.OK,
+            request_metadata={},
+            tags={"user.tag": "value"},
+        )
+
+    assert [call.args[1] for call in mock_lock.call_args_list] == [[trace_id]] * 3
+
+
+@pytest.mark.parametrize(
+    ("mutation", "error_match"),
+    [
+        # The INSERT's primary key check sees the committed reserved row.
+        ("set", "Duplicate entry"),
+        # The snapshot has the user's look-alike tag, which archival has since rewritten to the
+        # reserved key. `merge()` would update that row in place, so the locking re-read of the
+        # row must see the reserved key.
+        ("set_over_existing_tag", "conflict with the reserved tag"),
+        # The locking read sees the committed reserved row.
+        ("delete", "conflict with the reserved tag"),
+    ],
+)
+def test_trace_tag_alias_check_sees_archive_tags_committed_after_snapshot(
+    store: SqlAlchemyStore, mutation: str, error_match: str
+):
+    if store.db_type != MYSQL:
+        pytest.skip("Requires MySQL REPEATABLE READ snapshots and a case-insensitive collation")
+    exp_id = store.create_experiment(f"archive-tag-alias-snapshot-{mutation}")
+    trace_id = f"tr-alias-snapshot-{mutation}"
+    _create_trace(store, trace_id, exp_id)
+    archive_uri = "file:///archive/payload"
+    aliased_key = TraceTagKey.ARCHIVE_LOCATION.upper()
+    if mutation == "set_over_existing_tag":
+        # Allowed while the trace has no reserved `archiveLocation` row yet.
+        store.set_trace_tag(trace_id, aliased_key, "user-value")
+    trace_store = store.trace_store
+    validate_trace_accessible = trace_store._validate_trace_accessible
+
+    def commit_archive_tag_after_snapshot(session, trace_id):
+        validate_trace_accessible(session, trace_id)
+        # Take the mutation's snapshot before archival commits the reserved row.
+        session.query(SqlTraceTag.key).filter(SqlTraceTag.request_id == trace_id).all()
+        # Write the row the way `_finalize_archived_trace()` does.
+        with store.ManagedSessionMaker(read_only=False) as archival_session:
+            archival_session.merge(
+                SqlTraceTag(
+                    request_id=trace_id, key=TraceTagKey.ARCHIVE_LOCATION, value=archive_uri
+                )
+            )
+
+    mutate = {
+        "set": lambda: store.set_trace_tag(trace_id, aliased_key, "file:///elsewhere"),
+        "set_over_existing_tag": lambda: store.set_trace_tag(
+            trace_id, aliased_key, "file:///elsewhere"
+        ),
+        "delete": lambda: store.delete_trace_tag(trace_id, aliased_key),
+    }[mutation]
+    with (
+        mock.patch.object(
+            trace_store,
+            "_validate_trace_accessible",
+            side_effect=commit_archive_tag_after_snapshot,
+        ),
+        pytest.raises(MlflowException, match=error_match),
+    ):
+        mutate()
+
+    assert store.get_trace_info(trace_id).tags[TraceTagKey.ARCHIVE_LOCATION] == archive_uri
+
+
+@pytest.fixture
+def sqlite_variable_limit_999(store: SqlAlchemyStore):
+    # Some SQLite builds limit a statement to 999 bound parameters (SQL Server allows 2,100).
+    if store.db_type != SQLITE:
+        yield
+        return
+
+    def limit_variables(dbapi_connection, connection_record):
+        dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+
+    sqlalchemy.event.listen(store.engine, "connect", limit_variables)
+    store.engine.dispose()
+    yield
+    sqlalchemy.event.remove(store.engine, "connect", limit_variables)
+    store.engine.dispose()
+
+
+@pytest.mark.usefixtures("sqlite_variable_limit_999")
+def test_deprecated_end_trace_v2_accepts_more_tags_than_bound_parameter_limit(
+    store: SqlAlchemyStore,
+):
+    exp_id = store.create_experiment("end-trace-v2-many-tags")
+    trace_id = "tr-end-trace-v2-many-tags"
+    _create_trace(store, trace_id, exp_id)
+    tags = {f"user.tag.{i}": "value" for i in range(1_000)}
+
+    store.deprecated_end_trace_v2(
+        trace_id,
+        timestamp_ms=1_000,
+        status=TraceStatus.OK,
+        request_metadata={},
+        tags=tags,
+    )
+
+    assert tags.items() <= store.get_trace_info(trace_id).tags.items()
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_concurrent_trace_tag_sets_with_same_key_do_not_deadlock(
+    store: SqlAlchemyStore, overwrite: bool
+):
+    if store.db_type != MYSQL:
+        pytest.skip("Exercises InnoDB gap locks")
+    exp_id = store.create_experiment(f"trace-tag-same-key-concurrency-{overwrite}")
+    trace_ids = [f"tr-trace-tag-same-key-{overwrite}-a0", f"tr-trace-tag-same-key-{overwrite}-a1"]
+    for trace_id in trace_ids:
+        _create_trace(store, trace_id, exp_id)
+        if overwrite:
+            store.set_trace_tag(trace_id, "eval.status", "pending")
+    trace_store = store.trace_store
+    validate_aliases = trace_store._validate_trace_tag_keys_do_not_alias_archive_tags
+    barrier = threading.Barrier(len(trace_ids), timeout=10)
+
+    def validate_then_wait(*args, **kwargs):
+        validate_aliases(*args, **kwargs)
+        # Hold both transactions after the alias check so that their inserts overlap.
+        barrier.wait()
+
+    errors = []
+
+    def set_tag(trace_id):
+        try:
+            store.set_trace_tag(trace_id, "eval.status", "done")
+        except Exception as e:
+            errors.append(e)
+
+    with mock.patch.object(
+        trace_store,
+        "_validate_trace_tag_keys_do_not_alias_archive_tags",
+        side_effect=validate_then_wait,
+    ):
+        threads = [
+            threading.Thread(target=set_tag, args=(trace_id,), name=f"set-trace-tag-{trace_id}")
+            for trace_id in trace_ids
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    assert errors == []
+    for trace_id in trace_ids:
+        assert store.get_trace_info(trace_id).tags["eval.status"] == "done"
 
 
 @pytest.mark.parametrize("max_workers", [None, 1, 2, 20])
