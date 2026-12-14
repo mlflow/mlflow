@@ -56,6 +56,7 @@ from mlflow.utils.file_utils import (
     read_file,
     write_to,
 )
+from mlflow.utils.os import is_windows
 from mlflow.utils.search_utils import SearchModelUtils, SearchModelVersionUtils, SearchUtils
 from mlflow.utils.string_utils import is_string_type
 from mlflow.utils.time import get_current_time_millis
@@ -89,6 +90,15 @@ def _validate_model_name(name):
     if contains_percent(name):
         raise MlflowException(
             f"Invalid name: '{name}'. Registered model name cannot contain '%' character",
+            INVALID_PARAMETER_VALUE,
+        )
+    # The name is used directly as a folder name under `models/`. Windows drops trailing spaces
+    # and periods from the last path segment, so "m." names the folder of "m" and ". " names
+    # `models/` itself.
+    if is_windows() and name.rstrip(" .") != name:
+        raise MlflowException(
+            f"Invalid name: '{name}'. On Windows, registered model name cannot end in a space "
+            "or period",
             INVALID_PARAMETER_VALUE,
         )
 
