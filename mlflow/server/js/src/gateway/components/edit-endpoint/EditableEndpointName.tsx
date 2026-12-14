@@ -16,6 +16,7 @@ import type { Endpoint } from '../../types';
 interface EditableEndpointNameProps {
   endpoint: Endpoint | undefined;
   existingEndpoints: Endpoint[] | undefined;
+  hasTraces?: boolean;
   onNameUpdate: (newName: string) => Promise<void>;
   isSubmitting?: boolean;
 }
@@ -23,6 +24,7 @@ interface EditableEndpointNameProps {
 export const EditableEndpointName = ({
   endpoint,
   existingEndpoints,
+  hasTraces = false,
   onNameUpdate,
   isSubmitting = false,
 }: EditableEndpointNameProps) => {
@@ -111,23 +113,34 @@ export const EditableEndpointName = ({
         </Typography.Title>
         <Tooltip
           componentId="mlflow.gateway.edit-endpoint.name-edit-tooltip"
-          content={intl.formatMessage({
-            defaultMessage: 'Edit endpoint name',
-            description: 'Tooltip for edit endpoint name button',
-          })}
+          content={
+            hasTraces
+              ? intl.formatMessage({
+                  defaultMessage:
+                    'This endpoint has logged traces that reference its current name, so it cannot be renamed.',
+                  description: 'Tooltip explaining why the endpoint name cannot be edited',
+                })
+              : intl.formatMessage({
+                  defaultMessage: 'Edit endpoint name',
+                  description: 'Tooltip for edit endpoint name button',
+                })
+          }
         >
-          <Button
-            componentId="mlflow.gateway.edit-endpoint.name-edit-button"
-            size="small"
-            type="tertiary"
-            icon={<PencilIcon />}
-            onClick={handleOpenModal}
-            disabled={isSubmitting}
-            aria-label={intl.formatMessage({
-              defaultMessage: 'Edit endpoint name',
-              description: 'Aria label for edit endpoint name button',
-            })}
-          />
+          {/* The span keeps the tooltip working while the button is disabled. */}
+          <span>
+            <Button
+              componentId="mlflow.gateway.edit-endpoint.name-edit-button"
+              size="small"
+              type="tertiary"
+              icon={<PencilIcon />}
+              onClick={handleOpenModal}
+              disabled={isSubmitting || hasTraces}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Edit endpoint name',
+                description: 'Aria label for edit endpoint name button',
+              })}
+            />
+          </span>
         </Tooltip>
       </div>
 

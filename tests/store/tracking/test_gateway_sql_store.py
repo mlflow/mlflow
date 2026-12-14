@@ -28,6 +28,9 @@ from mlflow.entities import (
     GuardrailAction,
     GuardrailStage,
     RoutingStrategy,
+    TraceInfo,
+    TraceLocation,
+    TraceState,
 )
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
@@ -1105,6 +1108,132 @@ def test_update_gateway_endpoint(store: SqlAlchemyStore):
 
     primary_model_ids = {m.model_definition_id for m in primary_mappings}
     assert primary_model_ids == {model_def2.model_definition_id, model_def3.model_definition_id}
+
+
+def _create_usage_tracked_endpoint(store: SqlAlchemyStore, name: str) -> GatewayEndpoint:
+    model_def = _create_gateway_test_model_definition(store, name)
+    return store.create_gateway_endpoint(
+        name=name,
+        model_configs=[_primary_gateway_model_config(model_def.model_definition_id)],
+        usage_tracking=True,
+    )
+
+
+def _log_gateway_trace(store: SqlAlchemyStore, endpoint: GatewayEndpoint) -> TraceInfo:
+    return store.start_trace(
+        TraceInfo(
+            trace_id=f"tr-{uuid.uuid4().hex}",
+            trace_location=TraceLocation.from_experiment_id(endpoint.experiment_id),
+            request_time=1000,
+            execution_duration=10,
+            state=TraceState.OK,
+            trace_metadata={TraceMetadataKey.GATEWAY_ENDPOINT_ID: endpoint.endpoint_id},
+        )
+    )
+
+
+def test_update_gateway_endpoint_rejects_rename_when_traces_exist(store: SqlAlchemyStore):
+    endpoint = _create_usage_tracked_endpoint(store, "traced-endpoint")
+    _log_gateway_trace(store, endpoint)
+
+    with pytest.raises(MlflowException, match="Cannot rename endpoint 'traced-endpoint'") as exc:
+        store.update_gateway_endpoint(endpoint.endpoint_id, name="renamed-endpoint")
+
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_CONFLICT)
+    assert store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).name == "traced-endpoint"
+
+
+def test_update_gateway_endpoint_rejected_rename_applies_no_other_changes(
+    store: SqlAlchemyStore,
+):
+    endpoint = _create_usage_tracked_endpoint(store, "traced-endpoint")
+    _log_gateway_trace(store, endpoint)
+
+    with pytest.raises(MlflowException, match="Cannot rename endpoint"):
+        store.update_gateway_endpoint(
+            endpoint.endpoint_id,
+            name="renamed-endpoint",
+            usage_tracking=False,
+            routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        )
+
+    fetched = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert fetched.usage_tracking is True
+    assert fetched.routing_strategy is None
+
+
+def test_update_gateway_endpoint_allows_unchanged_name_when_traces_exist(
+    store: SqlAlchemyStore,
+):
+    # The UI edit form resubmits the current name alongside every other change.
+    endpoint = _create_usage_tracked_endpoint(store, "traced-endpoint")
+    _log_gateway_trace(store, endpoint)
+
+    updated = store.update_gateway_endpoint(
+        endpoint.endpoint_id, name="traced-endpoint", usage_tracking=False
+    )
+
+    assert updated.name == "traced-endpoint"
+    assert updated.usage_tracking is False
+
+
+def test_update_gateway_endpoint_allows_rename_without_traces(store: SqlAlchemyStore):
+    endpoint = _create_usage_tracked_endpoint(store, "untraced-endpoint")
+    other = _create_usage_tracked_endpoint(store, "other-endpoint")
+    _log_gateway_trace(store, other)
+
+    renamed = store.update_gateway_endpoint(endpoint.endpoint_id, name="renamed-endpoint")
+
+    assert renamed.name == "renamed-endpoint"
+
+
+def test_update_gateway_endpoint_rejects_rename_after_experiment_change(
+    store: SqlAlchemyStore,
+):
+    endpoint = _create_usage_tracked_endpoint(store, "traced-endpoint")
+    _log_gateway_trace(store, endpoint)
+    new_experiment_id = store.create_experiment("traced-endpoint-new-experiment")
+    store.update_gateway_endpoint(endpoint.endpoint_id, experiment_id=new_experiment_id)
+
+    with pytest.raises(MlflowException, match="Cannot rename endpoint") as exc:
+        store.update_gateway_endpoint(endpoint.endpoint_id, name="renamed-endpoint")
+
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_CONFLICT)
+
+
+def test_update_gateway_endpoint_allows_rename_after_traces_deleted(store: SqlAlchemyStore):
+    endpoint = _create_usage_tracked_endpoint(store, "traced-endpoint")
+    trace = _log_gateway_trace(store, endpoint)
+    store.delete_traces(endpoint.experiment_id, trace_ids=[trace.trace_id])
+
+    renamed = store.update_gateway_endpoint(endpoint.endpoint_id, name="renamed-endpoint")
+
+    assert renamed.name == "renamed-endpoint"
+
+
+def test_update_gateway_endpoint_ignores_traces_from_other_workspaces(
+    store: SqlAlchemyStore, workspaces_enabled
+):
+    if not workspaces_enabled:
+        pytest.skip("Requires workspace isolation")
+
+    endpoint = _create_usage_tracked_endpoint(store, "untraced-endpoint")
+    with WorkspaceContext(f"other-{uuid.uuid4().hex}"):
+        experiment_id = store.create_experiment("other-workspace-experiment")
+        store.start_trace(
+            TraceInfo(
+                trace_id=f"tr-{uuid.uuid4().hex}",
+                trace_location=TraceLocation.from_experiment_id(experiment_id),
+                request_time=1000,
+                execution_duration=10,
+                state=TraceState.OK,
+                trace_metadata={TraceMetadataKey.GATEWAY_ENDPOINT_ID: endpoint.endpoint_id},
+            )
+        )
+
+    renamed = store.update_gateway_endpoint(endpoint.endpoint_id, name="renamed-endpoint")
+
+    assert renamed.name == "renamed-endpoint"
 
 
 def test_delete_gateway_endpoint(store: SqlAlchemyStore):
