@@ -11913,6 +11913,99 @@ def test_trace_tag_mutations_lock_trace_row_before_alias_check(store: SqlAlchemy
     assert [call.args[1] for call in mock_lock.call_args_list] == [[trace_id]] * 3
 
 
+@pytest.mark.parametrize(
+    ("mutation", "error_match"),
+    [
+        # The INSERT's primary key check sees the committed reserved row.
+        ("set", "Duplicate entry"),
+        # The locking read sees the committed reserved row.
+        ("delete", "conflict with the reserved tag"),
+    ],
+)
+def test_trace_tag_alias_check_sees_archive_tags_committed_after_snapshot(
+    store: SqlAlchemyStore, mutation: str, error_match: str
+):
+    if store.db_type != MYSQL:
+        pytest.skip("Requires MySQL REPEATABLE READ snapshots and a case-insensitive collation")
+    exp_id = store.create_experiment(f"archive-tag-alias-snapshot-{mutation}")
+    trace_id = f"tr-archive-tag-alias-snapshot-{mutation}"
+    _create_trace(store, trace_id, exp_id)
+    archive_uri = "file:///archive/payload"
+    trace_store = store.trace_store
+    validate_trace_accessible = trace_store._validate_trace_accessible
+
+    def commit_archive_tag_after_snapshot(session, trace_id):
+        validate_trace_accessible(session, trace_id)
+        # Take the mutation's snapshot before archival commits the reserved row.
+        session.query(SqlTraceTag.key).filter(SqlTraceTag.request_id == trace_id).all()
+        with store.ManagedSessionMaker(read_only=False) as archival_session:
+            archival_session.add(
+                SqlTraceTag(
+                    request_id=trace_id, key=TraceTagKey.ARCHIVE_LOCATION, value=archive_uri
+                )
+            )
+
+    aliased_key = TraceTagKey.ARCHIVE_LOCATION.upper()
+    mutate = {
+        "set": lambda: store.set_trace_tag(trace_id, aliased_key, "file:///elsewhere"),
+        "delete": lambda: store.delete_trace_tag(trace_id, aliased_key),
+    }[mutation]
+    with (
+        mock.patch.object(
+            trace_store,
+            "_validate_trace_accessible",
+            side_effect=commit_archive_tag_after_snapshot,
+        ),
+        pytest.raises(MlflowException, match=error_match),
+    ):
+        mutate()
+
+    assert store.get_trace_info(trace_id).tags[TraceTagKey.ARCHIVE_LOCATION] == archive_uri
+
+
+def test_concurrent_trace_tag_sets_with_same_key_do_not_deadlock(store: SqlAlchemyStore):
+    if store.db_type != MYSQL:
+        pytest.skip("Exercises InnoDB gap locks")
+    exp_id = store.create_experiment("trace-tag-same-key-concurrency")
+    trace_ids = ["tr-trace-tag-same-key-a0", "tr-trace-tag-same-key-a1"]
+    for trace_id in trace_ids:
+        _create_trace(store, trace_id, exp_id)
+    trace_store = store.trace_store
+    validate_aliases = trace_store._validate_trace_tag_keys_do_not_alias_archive_tags
+    barrier = threading.Barrier(len(trace_ids), timeout=10)
+
+    def validate_then_wait(*args, **kwargs):
+        validate_aliases(*args, **kwargs)
+        # Hold both transactions after the alias check so that their inserts overlap.
+        barrier.wait()
+
+    errors = []
+
+    def set_tag(trace_id):
+        try:
+            store.set_trace_tag(trace_id, "eval.status", "done")
+        except Exception as e:
+            errors.append(e)
+
+    with mock.patch.object(
+        trace_store,
+        "_validate_trace_tag_keys_do_not_alias_archive_tags",
+        side_effect=validate_then_wait,
+    ):
+        threads = [
+            threading.Thread(target=set_tag, args=(trace_id,), name=f"set-trace-tag-{trace_id}")
+            for trace_id in trace_ids
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    assert errors == []
+    for trace_id in trace_ids:
+        assert store.get_trace_info(trace_id).tags["eval.status"] == "done"
+
+
 @pytest.mark.parametrize("max_workers", [None, 1, 2, 20])
 def test_delete_traces_cleans_up_archived_payloads_concurrently(
     store: SqlAlchemyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_workers: int | None

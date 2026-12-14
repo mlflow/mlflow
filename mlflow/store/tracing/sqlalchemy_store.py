@@ -1380,7 +1380,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             return PagedList(data_points, None)
 
     def _validate_trace_tag_keys_do_not_alias_archive_tags(
-        self, session: Session, trace_id: str, keys: Iterable[str]
+        self, session: Session, trace_id: str, keys: Iterable[str], *, deleting: bool = False
     ) -> None:
         # On databases with case- or accent-insensitive collations (e.g., MySQL, SQL Server),
         # a key such as `MLFLOW.TRACE.ARCHIVELOCATION` matches the reserved row, so setting it
@@ -1396,12 +1396,16 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         query = session.query(SqlTraceTag.key).filter(
             SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys)
         )
-        # Under MySQL REPEATABLE READ, a plain SELECT reads the snapshot taken before the lock
-        # was acquired and could miss reserved rows that archival committed in the meantime.
-        if self._tracking_store.db_type == MYSQL:
+        # Under MySQL REPEATABLE READ, this read uses the transaction's snapshot, which can predate
+        # reserved rows that archival committed before the lock above was granted. A set is still
+        # safe: its INSERT checks the primary key against committed rows, so a key that aliases
+        # such a row fails with a duplicate-key error instead of rewriting it. A delete has no such
+        # check, so it reads the current rows with a locking read. Sets must not: a locking read of
+        # a missing key takes a gap lock, and two sets of the same key on different traces would
+        # then deadlock on their inserts.
+        if deleting and self._tracking_store.db_type == MYSQL:
             query = query.with_for_update()
-        matched_keys = query.all()
-        if aliased_key := next((k for (k,) in matched_keys if k in _ARCHIVE_TRACE_TAG_KEYS), None):
+        if aliased_key := next((k for (k,) in query.all() if k in _ARCHIVE_TRACE_TAG_KEYS), None):
             raise MlflowException.invalid_parameter_value(
                 f"Tag keys {keys} conflict with the reserved tag '{aliased_key}' on trace "
                 f"'{trace_id}' under the database collation."
@@ -1421,11 +1425,11 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             value = validate_trace_name(value)
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
             self._validate_trace_accessible(session, trace_id)
-            self._validate_trace_tag_keys_do_not_alias_archive_tags(session, trace_id, [key])
             if key == TraceTagKey.TRACE_NAME:
                 sql_trace_info = self._get_sql_trace_info(session, trace_id)
                 sql_trace_info.trace_name = value
             else:
+                self._validate_trace_tag_keys_do_not_alias_archive_tags(session, trace_id, [key])
                 session.merge(SqlTraceTag(request_id=trace_id, key=key, value=value))
 
     def delete_trace_tag(self, trace_id: str, key: str):
@@ -1447,7 +1451,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     )
                 sql_trace_info.trace_name = None
                 return
-            self._validate_trace_tag_keys_do_not_alias_archive_tags(session, trace_id, [key])
+            self._validate_trace_tag_keys_do_not_alias_archive_tags(
+                session, trace_id, [key], deleting=True
+            )
             deleted = (
                 session
                 .query(SqlTraceTag)
