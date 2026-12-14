@@ -632,6 +632,7 @@ def _set_agent_plugin_version_tag(
     from mlflow.server.handlers import _get_tracking_store
 
     _validate_agent_plugin_path_identity(organization, name)
+    parse_semver(version, param_name="agent plugin version")
     _get_tracking_store().set_agent_plugin_version_tag(
         name=name,
         version=version,
@@ -651,6 +652,7 @@ def _delete_agent_plugin_version_tag(
     from mlflow.server.handlers import _get_tracking_store
 
     _validate_agent_plugin_path_identity(organization, name)
+    parse_semver(version, param_name="agent plugin version")
     _get_tracking_store().delete_agent_plugin_version_tag(
         name=name,
         version=version,
@@ -669,6 +671,7 @@ def _set_agent_plugin_alias(
     from mlflow.server.handlers import _get_tracking_store
 
     _validate_agent_plugin_path_identity(organization, name)
+    parse_semver(version, param_name="agent plugin version")
     _get_tracking_store().set_agent_plugin_alias(
         name=name,
         alias=alias,
@@ -721,6 +724,7 @@ def _delete_agent_plugin_version(
     from mlflow.server.handlers import _get_tracking_store
 
     _validate_agent_plugin_path_identity(organization, name)
+    parse_semver(version, param_name="agent plugin version")
     _get_tracking_store().delete_agent_plugin_version(
         name=name,
         version=version,
@@ -733,18 +737,16 @@ def _delete_agent_plugin_version(
 
 def _delete_agent_plugin(
     name: str,
-    request: Request,
     cascade: bool = False,
     organization: str = "",
 ) -> dict[str, Any]:
-    from mlflow.server.handlers import _get_tracking_store
+    from mlflow.server.skill_registry.deletion import delete_agent_plugin
 
     _validate_agent_plugin_path_identity(organization, name)
-    _get_tracking_store().delete_agent_plugin(
+    delete_agent_plugin(
         name=name,
         organization=organization,
         cascade=cascade,
-        last_updated_by=getattr(request.state, "username", None),
     )
     return {}
 
@@ -932,23 +934,20 @@ def delete_organization_agent_plugin_version(
 @agent_plugin_router.delete("/{name}")
 def delete_agent_plugin(
     name: AgentPluginNamePath,
-    request: Request,
     cascade: bool = Query(False),
 ) -> dict[str, Any]:
-    return _delete_agent_plugin(name=name, request=request, cascade=cascade)
+    return _delete_agent_plugin(name=name, cascade=cascade)
 
 
 @agent_plugin_router.delete("/@{organization}/{name}")
 def delete_organization_agent_plugin(
     organization: str,
     name: AgentPluginNamePath,
-    request: Request,
     cascade: bool = Query(False),
 ) -> dict[str, Any]:
     return _delete_agent_plugin(
         name=name,
         organization=organization,
-        request=request,
         cascade=cascade,
     )
 

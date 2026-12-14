@@ -15,7 +15,7 @@ from mlflow.entities.mcp_server import MCPRemoteTransportType
 from mlflow.entities.skill import RegistryIcon, SkillStatus
 from mlflow.entities.skill_source import GitSource, SkillSourceType
 from mlflow.exceptions import MlflowException
-from mlflow.server import handlers
+from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR, handlers
 from mlflow.server.agent_plugin_api import (
     AgentPluginResponse,
     AgentPluginVersionResponse,
@@ -29,9 +29,22 @@ from mlflow.server.agent_plugin_api import (
     is_agent_plugin_api_path,
 )
 from mlflow.server.fastapi_app import add_registry_exception_handlers
+from mlflow.server.skill_registry.artifacts import store_agent_plugin_tree
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import NOT_SET
-from mlflow.store.tracking.dbmodels.models import SqlMCPAccessEndpoint
+from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPlugin,
+    SqlAgentPluginAlias,
+    SqlAgentPluginUpload,
+    SqlAgentPluginVersion,
+    SqlAgentPluginVersionMCPMember,
+    SqlAgentPluginVersionMember,
+    SqlMCPAccessEndpoint,
+)
+from mlflow.store.tracking.skill_registry.artifact_paths import (
+    new_agent_plugin_upload_path,
+    to_artifact_uri,
+)
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 
@@ -151,110 +164,487 @@ def test_search_agent_plugins_passes_pagination_and_filter_parameters():
     )
 
 
-def test_agent_plugin_tag_alias_and_delete_routes_forward_identity():
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+def test_search_agent_plugins_http_matches_historical_mcp_member_and_returns_latest_summary(
+    sql_agent_plugin_store, prefix: str
+):
+    store = sql_agent_plugin_store
+    name = "developer-tools"
+    organization = "acme"
+    skill = store.create_skill_version(
+        "linting",
+        organization=organization,
+        source_type="git",
+        source="https://example.com/linting.git",
+    )
+    store.create_agent_plugin(name, organization=organization)
+
+    github_server = "com.github/github"
+    confluence_server = "com.atlassian/confluence"
+    store.create_mcp_server(github_server)
+    store.create_mcp_server(confluence_server)
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add_all([
+            SqlMCPAccessEndpoint(
+                id="github-endpoint",
+                workspace=store._get_active_workspace(),
+                server_name=github_server,
+                url="https://github.example/mcp",
+                transport_type="streamable-http",
+            ),
+            SqlMCPAccessEndpoint(
+                id="confluence-endpoint",
+                workspace=store._get_active_workspace(),
+                server_name=confluence_server,
+                url="https://confluence.example/mcp",
+                transport_type="streamable-http",
+            ),
+        ])
+
+    store.create_agent_plugin_version(
+        name,
+        organization=organization,
+        version="1.0.0",
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": "1.0.0",
+        },
+        skills=[f"skills:/@{organization}/linting/{skill.version}"],
+        mcp_servers={
+            "search": MCPAccessEndpoint(id="github-endpoint"),
+            "docs": MCPAccessEndpoint(id="confluence-endpoint"),
+        },
+    )
+    store.create_agent_plugin_version(
+        name,
+        organization=organization,
+        version="2.0.0",
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": "2.0.0",
+        },
+        mcp_servers={
+            "code": MCPAccessEndpoint(id="github-endpoint"),
+            "local": MCPAccessEndpoint(id="github-endpoint"),
+        },
+        source="https://github.com/acme/developer-tools.git",
+    )
+    store.create_agent_plugin("zebra-tools", organization=organization)
+    store.create_agent_plugin_version(
+        "zebra-tools",
+        organization=organization,
+        version="1.0.0",
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "zebra-tools",
+            "version": "1.0.0",
+        },
+        mcp_servers={"search": MCPAccessEndpoint(id="github-endpoint")},
+    )
+    client = TestClient(_create_agent_plugin_app())
+    search_path = f"{prefix}"
+    query = "mcp_member_name = 'search' AND mcp_server_name = 'com.github/github'"
+    search_params = [
+        ("filter_string", query),
+        ("max_results", "1"),
+        ("order_by", "name ASC"),
+    ]
+
+    response = client.get(search_path, params=search_params)
+
+    assert response.status_code == 200, response.text
+    results = response.json()["agent_plugins"]
+    assert len(results) == 1
+    assert results[0]["name"] == name
+    assert results[0]["latest_version"] == "2.0.0"
+    assert results[0]["source_type"] == "git"
+    assert results[0]["asset_counts"] == {"skills": 0, "mcp_servers": 2}
+    next_page_token = response.json()["next_page_token"]
+    assert next_page_token
+
+    parent_response = client.get(f"{prefix}/@{organization}/{name}")
+    assert parent_response.status_code == 200, parent_response.text
+    assert results[0]["source_type"] == parent_response.json()["source_type"]
+    assert results[0]["asset_counts"] == parent_response.json()["asset_counts"]
+
+    response = client.get(
+        search_path,
+        params=[*search_params, ("page_token", next_page_token)],
+    )
+    assert response.status_code == 200, response.text
+    assert [plugin["name"] for plugin in response.json()["agent_plugins"]] == ["zebra-tools"]
+    assert response.json()["next_page_token"] is None
+
+    cross_member_query = (
+        "mcp_member_name = 'search' AND mcp_server_name = 'com.atlassian/confluence'"
+    )
+    response = client.get(search_path, params={"filter_string": cross_member_query})
+    assert response.status_code == 200, response.text
+    assert response.json()["agent_plugins"] == []
+
+    cross_version_query = "mcp_member_name = 'docs' AND mcp_server_name = 'com.github/github'"
+    response = client.get(search_path, params={"filter_string": cross_version_query})
+    assert response.status_code == 200, response.text
+    assert response.json()["agent_plugins"] == []
+
+    renamed_server = "com.github/github-v2"
+    store.create_mcp_server(renamed_server)
+    with store.ManagedSessionMaker(read_only=False) as session:
+        endpoint = session.get(SqlMCPAccessEndpoint, "github-endpoint")
+        endpoint.server_name = renamed_server
+
+    response = client.get(search_path, params={"filter_string": query})
+    assert response.status_code == 200, response.text
+    assert response.json()["agent_plugins"] == []
+
+    current_endpoint_query = (
+        "mcp_member_name = 'search' AND mcp_server_name = 'com.github/github-v2'"
+    )
+    response = client.get(search_path, params={"filter_string": current_endpoint_query})
+    assert response.status_code == 200, response.text
+    assert {plugin["name"] for plugin in response.json()["agent_plugins"]} == {
+        name,
+        "zebra-tools",
+    }
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(("organization", "path"), [("", "/demo"), ("acme", "/@acme/demo")])
+@pytest.mark.parametrize("cascade", [False, True])
+@pytest.mark.parametrize("delete_endpoint_first", [False, True])
+@pytest.mark.parametrize("share_endpoint", [False, True])
+def test_delete_agent_plugin_http_handles_mcp_endpoint_references(
+    sql_agent_plugin_store,
+    prefix: str,
+    organization: str,
+    path: str,
+    cascade: bool,
+    delete_endpoint_first: bool,
+    share_endpoint: bool,
+):
+    store = sql_agent_plugin_store
+    name = "demo"
+    skill = store.create_skill_version(
+        "linting",
+        organization=organization,
+        source_type="git",
+        source="https://example.com/linting.git",
+    )
+    skill_uri = (
+        f"skills:/@{organization}/linting/{skill.version}"
+        if organization
+        else f"skills:/linting/{skill.version}"
+    )
+    store.create_agent_plugin(name, organization=organization)
+    version = store.create_agent_plugin_version(
+        name,
+        organization=organization,
+        version="1.0.0",
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": "1.0.0",
+        },
+        skills=[skill_uri],
+        mcp_servers={"search": MCPAccessEndpoint(url="https://mcp.example.com")},
+    )
+    endpoint_id = version.mcp_servers["search"].id
+    if share_endpoint:
+        store.create_agent_plugin("other", organization=organization)
+        store.create_agent_plugin_version(
+            "other",
+            organization=organization,
+            version="1.0.0",
+            plugin_json={
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "other",
+                "version": "1.0.0",
+            },
+            mcp_servers={"search": MCPAccessEndpoint(id=endpoint_id)},
+        )
+    if delete_endpoint_first:
+        with store.ManagedSessionMaker(read_only=False) as session:
+            session.delete(session.get(SqlMCPAccessEndpoint, endpoint_id))
+
+    client = TestClient(_create_agent_plugin_app())
+    response = client.delete(f"{prefix}{path}", params={"cascade": str(cascade).lower()})
+
+    assert response.status_code == 200, response.text
+    with store.ManagedSessionMaker() as session:
+        endpoint = session.get(SqlMCPAccessEndpoint, endpoint_id)
+        assert (endpoint is None) is delete_endpoint_first
+        assert session.query(SqlAgentPluginVersionMCPMember).count() == int(share_endpoint)
+        assert session.query(SqlAgentPluginVersionMember).count() == 0
+        assert (
+            session
+            .query(SqlAgentPlugin)
+            .filter(
+                SqlAgentPlugin.organization == organization,
+                SqlAgentPlugin.name == name,
+            )
+            .count()
+            == 0
+        )
+        assert (
+            session
+            .query(SqlAgentPluginVersion)
+            .filter(
+                SqlAgentPluginVersion.organization == organization,
+                SqlAgentPluginVersion.name == name,
+            )
+            .count()
+            == 0
+        )
+    if share_endpoint:
+        assert store.get_agent_plugin("other", organization=organization).name == "other"
+    if cascade:
+        with pytest.raises(MlflowException, match="not found"):
+            store.get_skill("linting", organization=organization)
+    else:
+        assert store.get_skill("linting", organization=organization).name == "linting"
+
+
+def test_delete_agent_plugin_http_succeeds_when_artifact_cleanup_fails(sql_agent_plugin_store):
+    store = sql_agent_plugin_store
+    name = "demo"
+    organization = "acme"
+    path = new_agent_plugin_upload_path(name, organization)
+    store.record_agent_plugin_upload(path)
+    store.create_agent_plugin(name, organization=organization)
+    store.create_agent_plugin_version(
+        name,
+        organization=organization,
+        version="1.0.0",
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": "1.0.0",
+        },
+        source=to_artifact_uri(path),
+    )
+    repo = mock.Mock()
+
+    def fail_after_commit(artifact_path):
+        with pytest.raises(MlflowException, match="not found"):
+            store.get_agent_plugin(name, organization=organization)
+        raise OSError("storage offline")
+
+    repo.delete_artifacts.side_effect = fail_after_commit
+    client = TestClient(_create_agent_plugin_app())
+
+    with (
+        mock.patch("mlflow.server.skill_registry.deletion.is_serving_artifacts", return_value=True),
+        mock.patch(
+            "mlflow.server.skill_registry.artifacts._repo_and_scoped_path",
+            return_value=(repo, path),
+        ),
+        mock.patch("mlflow.server.skill_registry.artifacts._logger.warning") as warning_log,
+    ):
+        response = client.delete("/api/3.0/mlflow/agent-plugins/@acme/demo")
+
+    assert response.status_code == 200, response.text
+    repo.delete_artifacts.assert_called_once_with(path)
+    warning_log.assert_called_once()
+    assert "Failed to delete registry artifacts" in warning_log.call_args.args[0]
+    assert "storage offline" in str(warning_log.call_args.args[2])
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(("organization", "path"), [("", "/demo"), ("acme", "/@acme/demo")])
+@pytest.mark.parametrize("status_reason", [None, "Retired by maintainer"])
+def test_delete_agent_plugin_version_http_records_reason_and_removes_alias(
+    sql_agent_plugin_store,
+    tmp_path,
+    monkeypatch,
+    prefix: str,
+    organization: str,
+    path: str,
+    status_reason: str | None,
+):
+    store = sql_agent_plugin_store
+    name = "demo"
+    version = "1.0.0"
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, str(artifact_root))
+    monkeypatch.setattr(handlers, "_artifact_repo", None)
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "mcp.json").write_text("{}")
+    package_uri = store_agent_plugin_tree(package, name, organization)
+    package_path = package_uri.removeprefix("mlflow-artifacts:/")
+    store.create_agent_plugin(name, organization=organization)
+    store.create_agent_plugin_version(
+        name,
+        organization=organization,
+        version=version,
+        plugin_json={
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": name,
+            "version": version,
+        },
+        source=package_uri,
+    )
+    store.update_agent_plugin_version(
+        name,
+        version,
+        organization=organization,
+        status=SkillStatus.DEPRECATED,
+        status_reason="Superseded",
+    )
+    store.set_agent_plugin_alias(name, "stable", version, organization=organization)
+    params = {} if status_reason is None else {"status_reason": status_reason}
+    client = TestClient(_create_agent_plugin_app())
+
+    response = client.delete(f"{prefix}{path}/versions/{version}", params=params)
+
+    assert response.status_code == 200, response.text
+    with store.ManagedSessionMaker() as session:
+        row = session.get(
+            SqlAgentPluginVersion,
+            (store._get_active_workspace(), organization, name, version),
+        )
+        assert row.status == SkillStatus.DELETED.value
+        assert row.status_reason == status_reason
+        assert (
+            session
+            .query(SqlAgentPluginAlias)
+            .filter(
+                SqlAgentPluginAlias.organization == organization,
+                SqlAgentPluginAlias.name == name,
+                SqlAgentPluginAlias.alias == "stable",
+            )
+            .one_or_none()
+            is None
+        )
+        upload = session.get(SqlAgentPluginUpload, (store._get_active_workspace(), package_path))
+        assert upload is not None
+        assert not upload.retired
+    assert (artifact_root / package_path / "mcp.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize(("organization", "plugin_path"), [("", "/demo"), ("acme", "/@acme/demo")])
+def test_agent_plugin_tag_and_alias_routes_forward_identity(
+    prefix: str, organization: str, plugin_path: str
+):
     version = AgentPluginVersion(name="demo", version="1.0.0")
     store = mock.Mock()
     store.get_agent_plugin_version_by_alias.return_value = version
     client = TestClient(_create_agent_plugin_app())
 
     with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
-        response = client.post(
-            "/api/3.0/mlflow/agent-plugins/@acme/demo/tags",
-            json={"key": "team", "value": "platform"},
-        )
-        assert response.status_code == 200, response.text
-        assert response.json() == {}
-        store.set_agent_plugin_tag.assert_called_once_with(
-            name="demo",
-            key="team",
-            value="platform",
-            organization="acme",
-        )
+        base = f"{prefix}{plugin_path}"
+        operations = [
+            (
+                "post",
+                f"{base}/tags",
+                {"key": "team", "value": "platform"},
+                "set_agent_plugin_tag",
+                {"name": "demo", "key": "team", "value": "platform"},
+            ),
+            (
+                "delete",
+                f"{base}/tags/team",
+                None,
+                "delete_agent_plugin_tag",
+                {"name": "demo", "key": "team"},
+            ),
+            (
+                "post",
+                f"{base}/versions/1.0.0/tags",
+                {"key": "approved", "value": "true"},
+                "set_agent_plugin_version_tag",
+                {
+                    "name": "demo",
+                    "version": "1.0.0",
+                    "key": "approved",
+                    "value": "true",
+                },
+            ),
+            (
+                "delete",
+                f"{base}/versions/1.0.0/tags/approved",
+                None,
+                "delete_agent_plugin_version_tag",
+                {"name": "demo", "version": "1.0.0", "key": "approved"},
+            ),
+            (
+                "post",
+                f"{base}/aliases",
+                {"alias": "stable", "version": "1.0.0"},
+                "set_agent_plugin_alias",
+                {"name": "demo", "alias": "stable", "version": "1.0.0"},
+            ),
+            (
+                "get",
+                f"{base}/aliases/stable",
+                None,
+                "get_agent_plugin_version_by_alias",
+                {"name": "demo", "alias": "stable"},
+            ),
+            (
+                "delete",
+                f"{base}/aliases/stable",
+                None,
+                "delete_agent_plugin_alias",
+                {"name": "demo", "alias": "stable"},
+            ),
+        ]
+        for method, path, payload, store_method, expected_args in operations:
+            request_kwargs = {"json": payload} if payload is not None else {}
+            response = getattr(client, method)(path, **request_kwargs)
 
-        response = client.delete("/api/3.0/mlflow/agent-plugins/demo/tags/team")
-        assert response.status_code == 200, response.text
-        assert response.json() == {}
-        store.delete_agent_plugin_tag.assert_called_once_with(
-            name="demo",
-            key="team",
-            organization="",
-        )
+            assert response.status_code == 200, response.text
+            if method == "get":
+                assert response.json()["version"] == "1.0.0"
+            else:
+                assert response.json() == {}
+            getattr(store, store_method).assert_called_once_with(
+                **expected_args, organization=organization
+            )
+            store.reset_mock()
 
-        response = client.post(
-            "/api/3.0/mlflow/agent-plugins/@acme/demo/versions/1.0.0/tags",
-            json={"key": "approved", "value": "true"},
-        )
-        assert response.status_code == 200, response.text
-        store.set_agent_plugin_version_tag.assert_called_once_with(
-            name="demo",
-            version="1.0.0",
-            key="approved",
-            value="true",
-            organization="acme",
-        )
 
-        response = client.delete("/api/3.0/mlflow/agent-plugins/demo/versions/1.0.0/tags/approved")
-        assert response.status_code == 200, response.text
-        store.delete_agent_plugin_version_tag.assert_called_once_with(
-            name="demo",
-            version="1.0.0",
-            key="approved",
-            organization="",
-        )
+@pytest.mark.parametrize("prefix", get_agent_plugin_api_route_prefixes())
+@pytest.mark.parametrize("plugin_path", ["/demo", "/@acme/demo"])
+def test_agent_plugin_version_routes_reject_invalid_semver(prefix: str, plugin_path: str):
+    store = mock.Mock()
+    client = TestClient(_create_agent_plugin_app())
+    base = f"{prefix}{plugin_path}"
+    requests = [
+        (
+            "post",
+            f"{base}/versions/not-semver/tags",
+            {"key": "team", "value": "platform"},
+            "set_agent_plugin_version_tag",
+        ),
+        (
+            "delete",
+            f"{base}/versions/not-semver/tags/team",
+            None,
+            "delete_agent_plugin_version_tag",
+        ),
+        ("delete", f"{base}/versions/not-semver", None, "delete_agent_plugin_version"),
+        (
+            "post",
+            f"{base}/aliases",
+            {"alias": "stable", "version": "not-semver"},
+            "set_agent_plugin_alias",
+        ),
+    ]
 
-        response = client.post(
-            "/api/3.0/mlflow/agent-plugins/@acme/demo/aliases",
-            json={"alias": "stable", "version": "1.0.0"},
-        )
-        assert response.status_code == 200, response.text
-        assert response.json() == {}
-        store.set_agent_plugin_alias.assert_called_once_with(
-            name="demo",
-            alias="stable",
-            version="1.0.0",
-            organization="acme",
-        )
+    with mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store):
+        for method, path, payload, store_method in requests:
+            request_kwargs = {"json": payload} if payload is not None else {}
+            response = getattr(client, method)(path, **request_kwargs)
 
-        response = client.get("/api/3.0/mlflow/agent-plugins/demo/aliases/stable")
-        assert response.status_code == 200, response.text
-        assert response.json()["version"] == "1.0.0"
-        store.get_agent_plugin_version_by_alias.assert_called_once_with(
-            name="demo",
-            alias="stable",
-            organization="",
-        )
-
-        response = client.delete("/api/3.0/mlflow/agent-plugins/@acme/demo/aliases/stable")
-        assert response.status_code == 200, response.text
-        assert response.json() == {}
-        store.delete_agent_plugin_alias.assert_called_once_with(
-            name="demo",
-            alias="stable",
-            organization="acme",
-        )
-
-        response = client.delete(
-            "/api/3.0/mlflow/agent-plugins/@acme/demo/versions/1.0.0?status_reason=retired"
-        )
-        assert response.status_code == 200, response.text
-        assert response.json() == {}
-        store.delete_agent_plugin_version.assert_called_once_with(
-            name="demo",
-            version="1.0.0",
-            organization="acme",
-            status_reason="retired",
-            last_updated_by=None,
-        )
-
-        response = client.delete("/api/3.0/mlflow/agent-plugins/demo?cascade=true")
-        assert response.status_code == 200, response.text
-        assert response.json() == {}
-        store.delete_agent_plugin.assert_called_once_with(
-            name="demo",
-            organization="",
-            cascade=True,
-            last_updated_by=None,
-        )
+            assert response.status_code == 400, response.text
+            getattr(store, store_method).assert_not_called()
+            store.reset_mock()
 
 
 def test_agent_plugin_tag_and_alias_requests_reject_unknown_fields():
