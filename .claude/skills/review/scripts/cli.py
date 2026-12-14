@@ -3,6 +3,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -83,13 +84,25 @@ def write_step_outputs(**values: str) -> None:
             stream.writelines(f"{k}={v}\n" for k, v in values.items())
 
 
+def review_option(value: str) -> str:
+    # Keep comment values safe for line-based GITHUB_OUTPUT. The review job checks
+    # the allowed models and efforts after resolving all sources.
+    if not re.fullmatch(r"[\w.-]+", value, re.ASCII):
+        raise argparse.ArgumentTypeError("expected a single model name or effort level")
+    return value
+
+
 def collect(args: argparse.Namespace) -> int:
     comment = re.sub(r"<!--.*?-->", " ", args.comment, flags=re.DOTALL)
-    if re.match(r"/review\s+--", comment, re.ASCII):
-        raise ValueError("Options are no longer supported; use plain /review.")
-    if not re.fullmatch(r"/review\s*", comment, re.ASCII):
+    match = re.fullmatch(r"/review(?:\s+(-.*))?\s*", comment, re.ASCII | re.DOTALL)
+    if not match:
         sys.stdout.write("Not a /review command.\n")
         return 0
+    parser = argparse.ArgumentParser(prog="/review", add_help=False, allow_abbrev=False)
+    parser.add_argument("-m", "--model", type=review_option)
+    parser.add_argument("-e", "--effort", type=review_option)
+    options = parser.parse_args(shlex.split(match[1] or ""))
+
     context = json.loads(
         command(sys.executable, PR_CONTEXT, "--repo", args.repo, "--pr-number", args.pr_number)
     )
@@ -99,7 +112,9 @@ def collect(args: argparse.Namespace) -> int:
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("Unexpected PR head SHA")
     args.out_path.write_text(json.dumps(context, indent=2) + "\n")
-    write_step_outputs(head=head, allowed="true")
+    write_step_outputs(
+        head=head, allowed="true", model=options.model or "", effort=options.effort or ""
+    )
     return 0
 
 

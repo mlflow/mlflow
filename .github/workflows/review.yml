@@ -3,6 +3,7 @@
 # Share the Actions run URL when reporting a dry run in a PR description or comment.
 # To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # To publish the review, use the default branch for --ref and set -F dry_run=false.
+# Override either setting for one review with /review -m sonnet -e high.
 name: Review
 
 on:
@@ -75,6 +76,8 @@ jobs:
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
       head: ${{ steps.pr.outputs.head }}
+      model: ${{ steps.pr.outputs.model }}
+      effort: ${{ steps.pr.outputs.effort }}
     steps:
       # The job-level author_association check is only a prefilter: it admits any collaborator
       # or org member, and dispatch skips it.
@@ -171,21 +174,23 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
-          EFFORT: ${{ inputs.effort || vars.REVIEW_EFFORT || 'high' }}
+          MODEL: ${{ inputs.model || needs.gate.outputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
+          EFFORT: ${{ inputs.effort || needs.gate.outputs.effort || vars.REVIEW_EFFORT || 'high' }}
         run: |
           # Keep the allowed values in sync with the workflow_dispatch choices.
           case "$MODEL" in
-            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            opus | system.ai.claude-opus-5-5) MODEL=system.ai.claude-opus-5-5 ;;
+            sonnet | system.ai.claude-sonnet-5-5) MODEL=system.ai.claude-sonnet-5-5 ;;
+            haiku | system.ai.claude-haiku-5-5) MODEL=system.ai.claude-haiku-5-5 ;;
             *)
-              echo "::error::Invalid model. Check the REVIEW_MODEL repository variable."
+              echo "::error::Invalid model. Check --model or the REVIEW_MODEL repository variable."
               exit 1
               ;;
           esac
           case "$EFFORT" in
             low | medium | high | xhigh | max) ;;
             *)
-              echo "::error::Invalid effort. Check the REVIEW_EFFORT repository variable."
+              echo "::error::Invalid effort. Check --effort or the REVIEW_EFFORT repository variable."
               exit 1
               ;;
           esac

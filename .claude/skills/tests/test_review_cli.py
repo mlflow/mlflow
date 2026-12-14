@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 REVIEW_CLI = ROOT / ".claude/skills/review/scripts/cli.py"
@@ -29,15 +30,33 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 
 @pytest.mark.parametrize(
-    "comment",
+    ("comment", "model", "effort"),
     [
-        "/review",
-        "/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->",
-        "/review<!-- first -->\n<!-- second\nmarker -->",
+        ("/review", "", ""),
+        ("/review\n\n<!-- resolve:mlflow-review[bot]:123:review-request -->", "", ""),
+        ("/review<!-- first -->\n<!-- second\nmarker -->", "", ""),
+        ("/review -e medium", "", "medium"),
+        ("/review -m sonnet -e high", "sonnet", "high"),
+        ("/review --model=system.ai.claude-haiku-5-5", "system.ai.claude-haiku-5-5", ""),
+        (
+            "/review -m system.ai.claude-sonnet-5-5 -e xhigh <!-- marker -->",
+            "system.ai.claude-sonnet-5-5",
+            "xhigh",
+        ),
+        (
+            '/review --effort max --model "system.ai.claude-opus-5-5"',
+            "system.ai.claude-opus-5-5",
+            "max",
+        ),
     ],
 )
 def test_collect_review_request(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, comment: str
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    comment: str,
+    model: str,
+    effort: str,
 ) -> None:
     context = {"state": "open", "head": {"sha": REVIEWED}}
     command = Mock(return_value=json.dumps(context))
@@ -53,7 +72,54 @@ def test_collect_review_request(
         sys.executable, cli.PR_CONTEXT, "--repo", args.repo, "--pr-number", "1"
     )
     assert json.loads(args.out_path.read_text()) == context
-    assert "allowed=true" in output.read_text().splitlines()
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "head": REVIEWED,
+        "allowed": "true",
+        "model": model,
+        "effort": effort,
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        "--unknown",
+        "--eff high",
+        "-m",
+        "-e high extra",
+        '--effort ""',
+        '-m "system.ai.claude-opus-5-5\nallowed=true"',
+        '-e "high\rmodel=other"',
+    ],
+)
+def test_collect_rejects_invalid_options(
+    cli: ModuleType, options: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit, match="^2$"):
+        cli.collect(argparse.Namespace(comment=f"/review {options}"))
+    assert "/review: error:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("alias", ["opus", "sonnet", "haiku"])
+@pytest.mark.parametrize("use_alias", [True, False])
+def test_resolve_review_model(tmp_path: Path, alias: str, use_alias: bool) -> None:
+    config = yaml.safe_load((ROOT / ".github/workflows/review.yml").read_text())
+    step = next(s for s in config["jobs"]["review"]["steps"] if s.get("id") == "agent")
+    model = f"system.ai.claude-{alias}-5-5"
+    output = tmp_path / "output"
+    summary = tmp_path / "summary"
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env={
+            "MODEL": alias if use_alias else model,
+            "EFFORT": "high",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(summary),
+        },
+        check=True,
+    )
+    assert output.read_text() == f"model={model}\neffort=high\n"
+    assert f"`{model}`" in summary.read_text()
 
 
 def test_collect_ignores_request_with_visible_text(
