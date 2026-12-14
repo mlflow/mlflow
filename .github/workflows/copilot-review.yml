@@ -3,8 +3,6 @@ name: Copilot Review
 on:
   pull_request_target:
     types: [opened, ready_for_review]
-    # PRs against other branches (e.g. backports to release branches, which were already
-    # reviewed on master) can request a review manually if needed.
     branches:
       - master
 
