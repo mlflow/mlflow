@@ -287,3 +287,7 @@ class SqlAlchemySecretsStoreMixin:
                 secret_id=sql_secret.secret_id,
                 secret_name=sql_secret.secret_name,
             )
+
+    create_gateway_secret = create_secret
+    update_gateway_secret = update_secret
+    delete_gateway_secret = delete_secret

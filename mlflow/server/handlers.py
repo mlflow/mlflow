@@ -8756,8 +8756,8 @@ def get_secrets_endpoints(get_handler=get_handler):
     """
     Returns endpoint tuples for the secrets ("LLM connections") APIs at ``/mlflow/secrets/*``.
 
-    Handlers are resolved through ``get_handler`` from the proto request class, like proto-declared
-    routes, so selectors such as the basic-auth validators apply to these paths as well.
+    RPC handlers use the proto request class selector so that auth validators apply to both paths.
+    The config route requires explicit authorization and redaction in ``mlflow.server.auth``.
     """
     return [
         (http_path, get_handler(request_class), [method])

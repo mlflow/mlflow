@@ -1,8 +1,38 @@
 from __future__ import annotations
 
+from functools import wraps
 from typing import Any
 
 from mlflow.entities.secret_info import SecretInfo
+
+
+def _secret_method_alias(defining_class, name, counterpart, template, has_defined_counterpart):
+    @wraps(template)
+    def alias(self, *args, **kwargs):
+        # Start where Python found this alias so super() continues through the runtime MRO.
+        owner = type(self)
+        mro = owner.__mro__
+        displaced = vars(defining_class).get(name) is not alias
+        for base in mro[mro.index(defining_class) :]:
+            for candidate in (name, counterpart):
+                method = vars(base).get(candidate)
+                origin = getattr(method, "_secret_method_alias", None)
+                if method is None or origin is method:
+                    continue
+                # A captured original must not re-enter wrappers of this class's aliases.
+                if (
+                    base is defining_class
+                    and displaced
+                    and (candidate == name or not has_defined_counterpart)
+                ):
+                    continue
+                getter = getattr(type(method), "__get__", None)
+                bound = method if getter is None else getter(method, self, owner)
+                return bound(*args, **kwargs)
+        raise AttributeError(name)
+
+    alias._secret_method_alias = alias
+    return alias
 
 
 class SecretsStoreMixin:
@@ -79,7 +109,7 @@ class SecretsStoreMixin:
                   "aws_secret_access_key": "..."}
             auth_config: Optional updated provider-specific auth configuration.
                 If provided, replaces existing auth_config. If None, auth_config is
-                unchanged. If an empty dict, clears auth_config.
+                unchanged. An empty dict clears it in the SQL store; REST updates preserve it.
             updated_by: Username of the updater.
 
         Returns:
@@ -111,41 +141,27 @@ class SecretsStoreMixin:
         """
         raise NotImplementedError(self.__class__.__name__)
 
-    # Names from when secrets were scoped to the AI Gateway. Kept so existing callers keep
-    # working; they dispatch to the methods above so store implementations only override those.
+    # Fixed aliases keep super() calls on either name on the next implementation in the MRO.
+    create_gateway_secret = create_secret
+    update_gateway_secret = update_secret
+    delete_gateway_secret = delete_secret
 
-    def create_gateway_secret(
-        self,
-        secret_name: str,
-        secret_value: dict[str, str],
-        provider: str | None = None,
-        auth_config: dict[str, Any] | None = None,
-        created_by: str | None = None,
-    ) -> SecretInfo:
-        """Alias of :py:meth:`create_secret`."""
-        return self.create_secret(
-            secret_name=secret_name,
-            secret_value=secret_value,
-            provider=provider,
-            auth_config=auth_config,
-            created_by=created_by,
-        )
-
-    def update_gateway_secret(
-        self,
-        secret_id: str,
-        secret_value: dict[str, str] | None = None,
-        auth_config: dict[str, Any] | None = None,
-        updated_by: str | None = None,
-    ) -> SecretInfo:
-        """Alias of :py:meth:`update_secret`."""
-        return self.update_secret(
-            secret_id=secret_id,
-            secret_value=secret_value,
-            auth_config=auth_config,
-            updated_by=updated_by,
-        )
-
-    def delete_gateway_secret(self, secret_id: str) -> None:
-        """Alias of :py:meth:`delete_secret`."""
-        return self.delete_secret(secret_id)
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        defined_names = set(vars(cls))
+        for operation in ("create", "update", "delete"):
+            generic_name = f"{operation}_secret"
+            legacy_name = f"{operation}_gateway_secret"
+            for name, counterpart in ((generic_name, legacy_name), (legacy_name, generic_name)):
+                if name not in defined_names:
+                    setattr(
+                        cls,
+                        name,
+                        _secret_method_alias(
+                            cls,
+                            name,
+                            counterpart,
+                            vars(SecretsStoreMixin)[generic_name],
+                            has_defined_counterpart=counterpart in defined_names,
+                        ),
+                    )
