@@ -3,6 +3,7 @@ import contextlib
 import json
 import random
 import re
+import sqlite3
 import threading
 import time
 import tracemalloc
@@ -11918,6 +11919,10 @@ def test_trace_tag_mutations_lock_trace_row_before_alias_check(store: SqlAlchemy
     [
         # The INSERT's primary key check sees the committed reserved row.
         ("set", "Duplicate entry"),
+        # The snapshot has the user's look-alike tag, which archival has since rewritten to the
+        # reserved key. `merge()` would update that row in place, so the locking re-read of the
+        # row must see the reserved key.
+        ("set_over_existing_tag", "conflict with the reserved tag"),
         # The locking read sees the committed reserved row.
         ("delete", "conflict with the reserved tag"),
     ],
@@ -11928,9 +11933,13 @@ def test_trace_tag_alias_check_sees_archive_tags_committed_after_snapshot(
     if store.db_type != MYSQL:
         pytest.skip("Requires MySQL REPEATABLE READ snapshots and a case-insensitive collation")
     exp_id = store.create_experiment(f"archive-tag-alias-snapshot-{mutation}")
-    trace_id = f"tr-archive-tag-alias-snapshot-{mutation}"
+    trace_id = f"tr-alias-snapshot-{mutation}"
     _create_trace(store, trace_id, exp_id)
     archive_uri = "file:///archive/payload"
+    aliased_key = TraceTagKey.ARCHIVE_LOCATION.upper()
+    if mutation == "set_over_existing_tag":
+        # Allowed while the trace has no reserved `archiveLocation` row yet.
+        store.set_trace_tag(trace_id, aliased_key, "user-value")
     trace_store = store.trace_store
     validate_trace_accessible = trace_store._validate_trace_accessible
 
@@ -11938,16 +11947,19 @@ def test_trace_tag_alias_check_sees_archive_tags_committed_after_snapshot(
         validate_trace_accessible(session, trace_id)
         # Take the mutation's snapshot before archival commits the reserved row.
         session.query(SqlTraceTag.key).filter(SqlTraceTag.request_id == trace_id).all()
+        # Write the row the way `_finalize_archived_trace()` does.
         with store.ManagedSessionMaker(read_only=False) as archival_session:
-            archival_session.add(
+            archival_session.merge(
                 SqlTraceTag(
                     request_id=trace_id, key=TraceTagKey.ARCHIVE_LOCATION, value=archive_uri
                 )
             )
 
-    aliased_key = TraceTagKey.ARCHIVE_LOCATION.upper()
     mutate = {
         "set": lambda: store.set_trace_tag(trace_id, aliased_key, "file:///elsewhere"),
+        "set_over_existing_tag": lambda: store.set_trace_tag(
+            trace_id, aliased_key, "file:///elsewhere"
+        ),
         "delete": lambda: store.delete_trace_tag(trace_id, aliased_key),
     }[mutation]
     with (
@@ -11963,13 +11975,55 @@ def test_trace_tag_alias_check_sees_archive_tags_committed_after_snapshot(
     assert store.get_trace_info(trace_id).tags[TraceTagKey.ARCHIVE_LOCATION] == archive_uri
 
 
-def test_concurrent_trace_tag_sets_with_same_key_do_not_deadlock(store: SqlAlchemyStore):
+@pytest.fixture
+def sqlite_variable_limit_999(store: SqlAlchemyStore):
+    # Some SQLite builds limit a statement to 999 bound parameters (SQL Server allows 2,100).
+    if store.db_type != SQLITE:
+        yield
+        return
+
+    def limit_variables(dbapi_connection, connection_record):
+        dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+
+    sqlalchemy.event.listen(store.engine, "connect", limit_variables)
+    store.engine.dispose()
+    yield
+    sqlalchemy.event.remove(store.engine, "connect", limit_variables)
+    store.engine.dispose()
+
+
+@pytest.mark.usefixtures("sqlite_variable_limit_999")
+def test_deprecated_end_trace_v2_accepts_more_tags_than_bound_parameter_limit(
+    store: SqlAlchemyStore,
+):
+    exp_id = store.create_experiment("end-trace-v2-many-tags")
+    trace_id = "tr-end-trace-v2-many-tags"
+    _create_trace(store, trace_id, exp_id)
+    tags = {f"user.tag.{i}": "value" for i in range(1_000)}
+
+    store.deprecated_end_trace_v2(
+        trace_id,
+        timestamp_ms=1_000,
+        status=TraceStatus.OK,
+        request_metadata={},
+        tags=tags,
+    )
+
+    assert tags.items() <= store.get_trace_info(trace_id).tags.items()
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_concurrent_trace_tag_sets_with_same_key_do_not_deadlock(
+    store: SqlAlchemyStore, overwrite: bool
+):
     if store.db_type != MYSQL:
         pytest.skip("Exercises InnoDB gap locks")
-    exp_id = store.create_experiment("trace-tag-same-key-concurrency")
-    trace_ids = ["tr-trace-tag-same-key-a0", "tr-trace-tag-same-key-a1"]
+    exp_id = store.create_experiment(f"trace-tag-same-key-concurrency-{overwrite}")
+    trace_ids = [f"tr-trace-tag-same-key-{overwrite}-a0", f"tr-trace-tag-same-key-{overwrite}-a1"]
     for trace_id in trace_ids:
         _create_trace(store, trace_id, exp_id)
+        if overwrite:
+            store.set_trace_tag(trace_id, "eval.status", "pending")
     trace_store = store.trace_store
     validate_aliases = trace_store._validate_trace_tag_keys_do_not_alias_archive_tags
     barrier = threading.Barrier(len(trace_ids), timeout=10)

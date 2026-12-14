@@ -1393,23 +1393,44 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         # mutation commits, so archival cannot write the reserved rows between this check and
         # the mutation.
         self._trace_row_lock_query(session, [trace_id]).with_entities(SqlTraceInfo.request_id).all()
-        query = session.query(SqlTraceTag.key).filter(
-            SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys)
+        # Under MySQL REPEATABLE READ, a plain read uses the transaction's snapshot, which can
+        # predate reserved rows that archival committed before the lock above was granted.
+        # - A delete removes whichever row currently matches, so it reads all keys with a
+        #   locking read, which sees the current rows.
+        # - A set can't do that: a locking read of a missing key takes a gap lock, and two sets of
+        #   the same key on different traces would then deadlock on their inserts. For a key the
+        #   snapshot doesn't have, `merge()` inserts, and the INSERT's primary key check rejects a
+        #   key that aliases a committed reserved row. For a key the snapshot has, `merge()`
+        #   updates that row in place, and archival may have rewritten it to the reserved key
+        #   since. So re-read only those rows with a locking read, which locks just the rows.
+        is_mysql = self._tracking_store.db_type == MYSQL
+        stored_keys = self._select_trace_tag_keys(
+            session, trace_id, keys, for_update=deleting and is_mysql
         )
-        # Under MySQL REPEATABLE READ, this read uses the transaction's snapshot, which can predate
-        # reserved rows that archival committed before the lock above was granted. A set is still
-        # safe: its INSERT checks the primary key against committed rows, so a key that aliases
-        # such a row fails with a duplicate-key error instead of rewriting it. A delete has no such
-        # check, so it reads the current rows with a locking read. Sets must not: a locking read of
-        # a missing key takes a gap lock, and two sets of the same key on different traces would
-        # then deadlock on their inserts.
-        if deleting and self._tracking_store.db_type == MYSQL:
-            query = query.with_for_update()
-        if aliased_key := next((k for (k,) in query.all() if k in _ARCHIVE_TRACE_TAG_KEYS), None):
+        if is_mysql and not deleting and stored_keys:
+            stored_keys = self._select_trace_tag_keys(
+                session, trace_id, stored_keys, for_update=True
+            )
+        if aliased_key := next((k for k in stored_keys if k in _ARCHIVE_TRACE_TAG_KEYS), None):
             raise MlflowException.invalid_parameter_value(
                 f"Tag keys {keys} conflict with the reserved tag '{aliased_key}' on trace "
                 f"'{trace_id}' under the database collation."
             )
+
+    def _select_trace_tag_keys(
+        self, session: Session, trace_id: str, keys: list[str], *, for_update: bool
+    ) -> list[str]:
+        """Return the stored keys of the trace's tags that the database matches to ``keys``."""
+        stored_keys = []
+        # Batch the keys: a legacy end-trace update can carry more tags than a statement may bind.
+        for keys_chunk in chunk_list(keys, self._TRACE_BATCH_QUERY_ID_CHUNK_SIZE):
+            query = session.query(SqlTraceTag.key).filter(
+                SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys_chunk)
+            )
+            if for_update:
+                query = query.with_for_update()
+            stored_keys.extend(key for (key,) in query.all())
+        return stored_keys
 
     def set_trace_tag(self, trace_id: str, key: str, value: str):
         """
