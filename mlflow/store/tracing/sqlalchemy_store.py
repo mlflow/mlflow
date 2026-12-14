@@ -4877,6 +4877,24 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                             SqlAssessments.aggregate_value, value
                         ),
                     )
+                elif (
+                    comparator in ("=", "!=")
+                    and (number := SearchTraceUtils._parse_assessment_number(value)) is not None
+                ):
+                    # A number has more than one JSON spelling. `4` is stored as `4.0` when it is
+                    # logged through a tracking server, for example, so the stored text alone
+                    # doesn't tell whether a value equals the number.
+                    value_filter = sqlalchemy.or_(
+                        SearchTraceUtils._get_sql_json_comparison_func("=", dialect)(
+                            SqlAssessments.value, value
+                        ),
+                        sqlalchemy.and_(
+                            SqlAssessments.is_numeric_value == sqlalchemy.true(),
+                            SqlAssessments.aggregate_value == number,
+                        ),
+                    )
+                    if comparator == "!=":
+                        value_filter = sqlalchemy.not_(value_filter)
                 else:
                     value_filter = SearchTraceUtils._get_sql_json_comparison_func(
                         comparator, dialect
