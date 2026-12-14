@@ -30,6 +30,7 @@ class ExperimentKind(StrEnum):
 
 
 MLFLOW_RUN_NAME = "mlflow.runName"
+MLFLOW_RUN_ERROR = "mlflow.runError"
 MLFLOW_RUN_NOTE = "mlflow.note.content"
 MLFLOW_PARENT_RUN_ID = "mlflow.parentRunId"
 MLFLOW_ARTIFACT_LOCATION = "mlflow.artifactLocation"

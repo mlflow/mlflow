@@ -818,6 +818,7 @@ def test_start_run_with_parent_non_nested():
 
 def test_start_run_existing_run(empty_active_run_stack):
     mock_run = mock.Mock()
+    mock_run.data = RunData()
     mock_run.info.lifecycle_stage = LifecycleStage.ACTIVE
 
     run_id = uuid.uuid4().hex
@@ -832,6 +833,7 @@ def test_start_run_existing_run(empty_active_run_stack):
 
 def test_start_run_existing_run_from_environment(empty_active_run_stack, monkeypatch):
     mock_run = mock.Mock()
+    mock_run.data = RunData()
     mock_run.info.lifecycle_stage = LifecycleStage.ACTIVE
 
     run_id = uuid.uuid4().hex

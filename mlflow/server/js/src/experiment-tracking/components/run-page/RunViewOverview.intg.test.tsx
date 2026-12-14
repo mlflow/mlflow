@@ -110,6 +110,24 @@ const testEntitiesState: Partial<ReduxState['entities']> = {
 };
 
 describe('RunViewOverview integration', () => {
+  test.each(['FAILED', 'FINISHED', 'RUNNING'] as const)('shows failure reason only for failed runs (%s)', (status) => {
+    renderComponent({
+      runInfo: { status },
+      tags: { 'mlflow.runError': { key: 'mlflow.runError', value: 'ValueError: training failed' } },
+    });
+    if (status === 'FAILED') {
+      expect(screen.getByText('Failure reason')).toBeInTheDocument();
+      expect(screen.getByText('ValueError: training failed')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('Failure reason')).not.toBeInTheDocument();
+    }
+  });
+
+  test('handles failed runs without a recorded reason', () => {
+    renderComponent({ runInfo: { status: 'FAILED' } });
+    expect(screen.queryByText('Failure reason')).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     jest.mocked(useGetRunQuery).mockReset();
   });
