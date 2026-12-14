@@ -41,6 +41,7 @@ def test_codex_summary(tmp_path: Path) -> None:
     result = render(tmp_path, 0)
     assert "| Duration | 1m 23s |" in result
     assert "| Estimated cost | $0.50 |" in result
+    assert "retrieved on 2026-12-14" in result
     assert "| Shell commands | 1 |" in result
     assert "**Finding**" in result
     assert "private" not in result

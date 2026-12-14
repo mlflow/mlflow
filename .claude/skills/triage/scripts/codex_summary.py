@@ -7,6 +7,7 @@ from pathlib import Path
 
 ASTRA = "system.ai.gpt-6-3-astra"
 PRICING = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+PRICING_RETRIEVED = "2026-12-14"
 
 
 def read_file(path: Path) -> str:
@@ -71,8 +72,9 @@ def summary(directory: Path) -> str:
     lines.extend(f"| {key} | {value} |" for key, value in rows.items())
     if cost is not None:
         lines.append(
-            f"\nEstimate uses [OpenAI standard pricing]({PRICING}) for short context "
-            "and 30-minute cache writes. Databricks billing may differ."
+            f"\nEstimate uses [OpenAI standard pricing]({PRICING}) retrieved on "
+            f"{PRICING_RETRIEVED}. It assumes short context and 30-minute cache writes. "
+            "Databricks billing may differ."
         )
     lines.append("\n### Review findings\n")
     # Retain Markdown formatting while escaping HTML and link syntax from the review.

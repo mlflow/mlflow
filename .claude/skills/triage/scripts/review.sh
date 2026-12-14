@@ -115,3 +115,5 @@ fi
 test -s /tmp/triage-out/review.md
 echo "Codex review complete"
 cat /tmp/triage-out/review.md
+# Codex can omit the final newline. Keep subsequent log messages on their own line.
+printf '\n'
