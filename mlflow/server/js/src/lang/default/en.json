@@ -14615,6 +14615,10 @@
     "defaultMessage": "Manage queue",
     "description": "Review queue header: manage-queue menu item"
   },
+  "hWb3e5": {
+    "defaultMessage": "Usage information is unavailable. These API keys may still be in use. Deleting them can break existing endpoints and other features.",
+    "description": "Gateway > Bulk delete API keys modal > Unknown usage warning"
+  },
   "hX4/P0": {
     "defaultMessage": "User:",
     "description": "User selector label"
@@ -17950,6 +17954,10 @@
   "rj4nd8": {
     "defaultMessage": "Sampling controls. Adjust how creative or deterministic the model's responses are. Leave a field blank to use the provider's default. Some parameters may not be supported by the provider you are using.",
     "description": "Body of the info popover next to the Parameters section header."
+  },
+  "rj5TgB": {
+    "defaultMessage": "Unknown",
+    "description": "API key usage is unavailable"
   },
   "rjZ8Tw": {
     "defaultMessage": "Save failed",

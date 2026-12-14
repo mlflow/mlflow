@@ -8,6 +8,8 @@ interface BulkDeleteApiKeyModalProps {
   open: boolean;
   secrets: SecretInfo[];
   getEndpointsForSecret: (secretId: string) => Endpoint[];
+  isUsageUnknown?: boolean;
+  isEndpointUsageUnknown?: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -16,6 +18,8 @@ export const BulkDeleteApiKeyModal = ({
   open,
   secrets,
   getEndpointsForSecret,
+  isUsageUnknown = false,
+  isEndpointUsageUnknown = false,
   onClose,
   onSuccess,
 }: BulkDeleteApiKeyModalProps) => {
@@ -26,7 +30,7 @@ export const BulkDeleteApiKeyModal = ({
   const [error, setError] = useState<string | null>(null);
 
   const secretsWithEndpoints = secrets.filter((s) => getEndpointsForSecret(s.secret_id).length > 0);
-  const hasEndpoints = secretsWithEndpoints.length > 0;
+  const hasEndpoints = !isEndpointUsageUnknown && secretsWithEndpoints.length > 0;
 
   const handleDelete = async () => {
     setIsDeleting(true);
@@ -141,6 +145,19 @@ export const BulkDeleteApiKeyModal = ({
                 defaultMessage="{count, plural, one {# API key is} other {# API keys are}} currently in use by endpoints. Deleting will require attaching different keys to continue using those endpoints."
                 description="Gateway > Bulk delete API keys modal > Endpoints warning"
                 values={{ count: secretsWithEndpoints.length }}
+              />
+            }
+            closable={false}
+          />
+        )}
+        {isUsageUnknown && (
+          <Alert
+            componentId="mlflow.gateway.bulk-delete-api-key-modal.usage-warning"
+            type="warning"
+            message={
+              <FormattedMessage
+                defaultMessage="Usage information is unavailable. These API keys may still be in use. Deleting them can break existing endpoints and other features."
+                description="Gateway > Bulk delete API keys modal > Unknown usage warning"
               />
             }
             closable={false}
