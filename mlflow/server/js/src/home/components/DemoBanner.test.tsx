@@ -1,6 +1,7 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 import { renderWithDesignSystem, screen, waitFor } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
+import { PermissionError } from '@databricks/web-shared/errors';
 import { DemoBanner } from './DemoBanner';
 
 const mockNavigate = jest.fn();
@@ -19,7 +20,7 @@ jest.mock('../../common/utils/FetchUtils', () => ({
 describe('DemoBanner', () => {
   beforeEach(() => {
     mockNavigate.mockClear();
-    mockFetchAPI.mockClear();
+    mockFetchAPI.mockReset();
     localStorage.clear();
     jest.restoreAllMocks();
   });
@@ -63,7 +64,7 @@ describe('DemoBanner', () => {
   });
 
   it('opens the existing demo with a read when generation is refused', async () => {
-    mockFetchAPI.mockRejectedValueOnce(new Error('Permission denied'));
+    mockFetchAPI.mockRejectedValueOnce(new PermissionError({}));
     mockFetchAPI.mockResolvedValueOnce({
       experiment: {
         experiment_id: '7',
@@ -84,8 +85,47 @@ describe('DemoBanner', () => {
     );
   });
 
+  it('opens an existing demo that only has the owner tag when generation is refused', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new PermissionError({}));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: {
+        experiment_id: '8',
+        lifecycle_stage: 'active',
+        tags: [{ key: 'mlflow.demo.owner', value: 'true' }],
+      },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/experiments/8');
+    });
+  });
+
+  it('does not fall back to the existing demo when generation fails for another reason', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new Error('Internal server error'));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: {
+        experiment_id: '7',
+        lifecycle_stage: 'active',
+        tags: [{ key: 'mlflow.demo.version.traces', value: '1' }],
+      },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockFetchAPI).toHaveBeenCalledTimes(1);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('does not open a same-name experiment the demo did not create', async () => {
-    mockFetchAPI.mockRejectedValueOnce(new Error('Permission denied'));
+    mockFetchAPI.mockRejectedValueOnce(new PermissionError({}));
     mockFetchAPI.mockResolvedValueOnce({
       experiment: { experiment_id: '7', lifecycle_stage: 'active', tags: [] },
     });
