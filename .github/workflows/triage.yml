@@ -685,6 +685,11 @@ jobs:
             run: |
               .claude/scripts/install-claude.sh
               claude --version
+          - name: Install Codex
+            continue-on-error: true
+            run: |
+              .claude/scripts/install-codex.sh
+              codex --version
           - name: Install agent-browser
             run: |
               .claude/scripts/install-agent-browser.sh
@@ -705,8 +710,8 @@ jobs:
         env:
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
-          # Keep in sync with .claude/skills/model-providers.md.
-          GATEWAY_PROVIDERS: anthropic,openai,gemini
+          # SDK routes from .claude/skills/model-providers.md plus Codex for patch review.
+          GATEWAY_PROVIDERS: anthropic,openai,gemini,codex
           GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
