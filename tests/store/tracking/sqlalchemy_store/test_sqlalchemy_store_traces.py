@@ -11558,7 +11558,7 @@ def test_trace_tag_mutations_cannot_alias_archive_tags_on_archived_trace(
     assert not archive_payload_path.exists()
 
 
-def test_trace_tag_mutations_lock_trace_row_before_alias_check(store: SqlAlchemyStore):
+def test_trace_tag_mutations_lock_trace_row_on_row_locking_backends(store: SqlAlchemyStore):
     exp_id = store.create_experiment("archive-tag-alias-lock")
     trace_id = "tr-archive-tag-alias-lock"
     _create_trace(store, trace_id, exp_id)
@@ -11576,7 +11576,10 @@ def test_trace_tag_mutations_lock_trace_row_before_alias_check(store: SqlAlchemy
             tags={"user.tag": "value"},
         )
 
-    assert [call.args[1] for call in mock_lock.call_args_list] == [[trace_id]] * 3
+    if store.db_type == SQLITE:
+        mock_lock.assert_not_called()
+    else:
+        assert [call.args[1] for call in mock_lock.call_args_list] == [[trace_id]] * 3
 
 
 @pytest.mark.parametrize(

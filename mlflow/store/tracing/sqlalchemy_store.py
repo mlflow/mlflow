@@ -69,7 +69,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.analytics import trace_correlation
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
-from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracking import (
@@ -1389,10 +1389,15 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         keys = [key for key in keys if key not in _ARCHIVE_TRACE_TAG_KEYS]
         if not keys:
             return
-        # Hold the trace row lock that `_finalize_archived_trace()` takes until the caller's
-        # mutation commits, so archival cannot write the reserved rows between this check and
-        # the mutation.
-        self._trace_row_lock_query(session, [trace_id]).with_entities(SqlTraceInfo.request_id).all()
+        if self._tracking_store.db_type != SQLITE:
+            # Hold the same trace row lock as `_finalize_archived_trace()` so archival cannot
+            # write the reserved rows between this check and the mutation.
+            (
+                self
+                ._trace_row_lock_query(session, [trace_id])
+                .with_entities(SqlTraceInfo.request_id)
+                .all()
+            )
         # Under MySQL REPEATABLE READ, a plain read uses the transaction's snapshot, which can
         # predate reserved rows that archival committed before the lock above was granted.
         # - A delete removes whichever row currently matches, so it reads all keys with a
