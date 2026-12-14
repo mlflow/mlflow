@@ -91,11 +91,6 @@ If the trigger event already carries the data, read it from the `github` context
 
 Only fetch when the data isn't in the payload (e.g., check runs, review threads, changed files on `issue_comment`).
 
-## Keep Artifact Uploads Zipped
-
-Omit `archive` on `actions/upload-artifact` to keep the default ZIP format.
-With `archive: false`, [`gh run download` fails to extract the artifact](https://github.com/cli/cli/issues/13012).
-
 ## Prefer Links to Specific Workflow Run Attempts
 
 When logging a workflow run URL or posting it in an issue or PR comment, prefer
