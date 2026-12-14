@@ -66,20 +66,25 @@ def rerun(url: str, *, run_ids: set[int], selected: set[int], dry_run: bool) -> 
     run, _, job_id = url.rsplit("/", 3)[1:]
     run_id = int(run)
     if run_id not in run_ids:
-        raise ValueError(f"Run was not supplied to Nightly: {run_id}")
+        sys.stderr.write(f"Warning: Skipping {url}, run was not supplied to Nightly.\n")
+        return
     if run_id in selected:
         sys.stdout.write(f"Skipping {url}, already selected a job for this run.\n")
         return
-    selected.add(run_id)
     workflow = api(f"actions/runs/{run_id}")
     if workflow["status"] != "completed" or workflow["run_attempt"] != 1:
         sys.stdout.write(f"Skipping {url}, run is active or already retried.\n")
         return
     target = api(f"actions/jobs/{int(job_id)}")
     if target["run_id"] != run_id or target["run_attempt"] != 1:
-        raise ValueError(f"Job does not belong to the first attempt of run {run_id}")
+        sys.stderr.write(
+            f"Warning: Skipping {url}, job does not belong to run {run_id} attempt 1.\n"
+        )
+        return
     if target["conclusion"] not in {"failure", "timed_out"}:
-        raise ValueError(f"Job did not fail: {url}")
+        sys.stderr.write(f"Warning: Skipping {url}, job did not fail or time out.\n")
+        return
+    selected.add(run_id)
     if dry_run:
         sys.stdout.write(f"Would rerun {url}\n")
     else:
