@@ -1303,7 +1303,7 @@ def _artifact_proxy_child_types(artifact_path: str, *, recursive: bool) -> "tupl
 
 def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
     try:
-        return validate_path_is_safe(
+        canonical = validate_path_is_safe(
             artifact_path,
             validate_windows_aliases=get_uri_scheme(
                 os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR, "")
@@ -1312,6 +1312,12 @@ def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
         )
     except MlflowException:
         return None
+    # Auth splits the path on `/` only, but some object stores (and Windows filesystems) treat
+    # `\` as a separator too, so a backslash-spelled path could be judged as naming no workspace
+    # or experiment while the store serves it from one.
+    if "\\" in canonical:
+        return None
+    return canonical
 
 
 def _without_dot_segments(path: str) -> str:

@@ -10961,3 +10961,10 @@ def test_finalize_logged_model_acts_on_url_model_id(client, monkeypatch):
         assert client.get_logged_model(victim_model.model_id).status == LoggedModelStatus.PENDING
     with User(attacker, attacker_password, monkeypatch):
         assert client.get_logged_model(own_model.model_id).status == LoggedModelStatus.FAILED
+
+
+@pytest.mark.parametrize("path", ["42\\run-id\\artifacts\\f", "42%5Crun-id%5Cartifacts%5Cf"])
+def test_parse_artifact_auth_target_rejects_backslash(path):
+    # Auth splits on `/` only, so a backslash path would otherwise name no experiment and fall
+    # back to the default permission, while some stores serve it from experiment 42.
+    assert auth_module._parse_artifact_auth_target(path).invalid

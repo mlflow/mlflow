@@ -12212,3 +12212,39 @@ def test_admin_mcp_server_delete_requires_stored_name_spelling(
         assert lookups == [(server_path, "team-a")]
     else:
         assert lookups == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "workspaces\\team-b\\1\\models\\m-1\\artifacts\\model.pkl",
+        "1\\abc123\\artifacts\\model.pkl",
+        "1/abc123\\artifacts/model.pkl",
+        "workspaces%5Cteam-b%5C1%5Cmodels%5Cm-1%5Cartifacts%5Cmodel.pkl",
+    ],
+)
+def test_parse_artifact_auth_target_rejects_backslash(path):
+    # Auth splits on `/` only, while some stores also treat `\` as a separator.
+    assert auth_module._parse_artifact_auth_target(path).invalid
+
+
+@pytest.mark.parametrize(
+    "artifact_path",
+    [
+        "1\\abc123\\artifacts\\model.pkl",
+        "workspaces\\team-a\\1\\abc123\\artifacts\\model.pkl",
+    ],
+)
+def test_artifact_proxy_backslash_path_does_not_fall_back_to_workspace_grant(
+    workspace_permission_setup, artifact_path, monkeypatch
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "1", DENY.name)])
+    validator = "validate_can_read_experiment_artifact_proxy"
+    # A path naming no experiment is still judged against the workspace grant.
+    assert _run_artifact_proxy(validator, "dir/notes.txt") is True
+    assert _run_artifact_proxy(validator, "1/abc123/artifacts/model.pkl") is False
+    assert _run_artifact_proxy(validator, artifact_path) is False
