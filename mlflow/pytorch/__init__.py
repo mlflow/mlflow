@@ -180,6 +180,7 @@ def log_model(
     model_id: str | None = None,
     export_model: bool = False,
     serialization_format: Literal["pickle", "pt2"] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -246,6 +247,7 @@ def log_model(
             virtually executing model.forward) and only supports Numpy array / Tensor or a list
             of Numpy arrays / Tensors as inputs. For details, see
             https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export/pt2_archive.html.
+        inference: {{ inference }}
         kwargs: kwargs to pass to ``torch.save`` method.
 
     Returns:
@@ -347,6 +349,7 @@ def log_model(
         export_model=export_model,
         serialization_format=serialization_format,
         **kwargs,
+        inference=inference,
     )
 
 

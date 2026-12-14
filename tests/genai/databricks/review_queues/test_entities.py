@@ -1,3 +1,5 @@
+from unittest import mock
+
 import pytest
 
 from mlflow.genai.databricks.review_queues import (
@@ -6,6 +8,10 @@ from mlflow.genai.databricks.review_queues import (
     InputPassFail,
     InputText,
     ItemKind,
+    LabelingSessionMigrationIssue,
+    LabelingSessionMigrationIssueSeverity,
+    LabelingSessionMigrationPlan,
+    LabelingSessionMigrationResult,
     QuestionType,
     ReviewQuestion,
     ReviewQueue,
@@ -137,6 +143,60 @@ def test_review_queue_from_dict_minimal():
     )
 
 
+_ENTITIES = "mlflow.genai.databricks.review_queues.entities"
+
+
+def _queue(queue_id="rq1"):
+    return ReviewQueue(
+        queue_id=queue_id, experiment_id="123", display_name="", queue_type=ReviewQueueType.USER
+    )
+
+
+def test_review_queue_url_in_a_notebook_names_the_workspace():
+    with (
+        mock.patch(f"{_ENTITIES}.get_tracking_uri", return_value="databricks"),
+        mock.patch(
+            f"{_ENTITIES}.get_workspace_url", return_value="https://example.cloud.databricks.com/"
+        ),
+        mock.patch(f"{_ENTITIES}.get_workspace_id", return_value="6051"),
+    ):
+        url = _queue().url
+    assert url == (
+        "https://example.cloud.databricks.com/ml/experiments/123/review-queue"
+        "?o=6051&selectedQueueId=rq1"
+    )
+
+
+def test_review_queue_url_outside_a_notebook_uses_the_tracking_host():
+    creds = mock.Mock(host="https://example.cloud.databricks.com/")
+    with (
+        mock.patch(f"{_ENTITIES}.get_workspace_url", return_value=None),
+        mock.patch(f"{_ENTITIES}.get_databricks_host_creds", return_value=creds),
+    ):
+        url = _queue("my queue/1").url
+    assert url == (
+        "https://example.cloud.databricks.com/ml/experiments/123/review-queue"
+        "?selectedQueueId=my+queue%2F1"
+    )
+
+
+def test_review_queue_url_in_a_notebook_tracking_another_workspace_uses_that_host():
+    creds = mock.Mock(host="https://remote.cloud.databricks.com")
+    with (
+        mock.patch(f"{_ENTITIES}.get_tracking_uri", return_value="databricks://remote"),
+        mock.patch(
+            f"{_ENTITIES}.get_workspace_url", return_value="https://example.cloud.databricks.com/"
+        ),
+        mock.patch(f"{_ENTITIES}.get_workspace_id", return_value="6051"),
+        mock.patch(f"{_ENTITIES}.get_databricks_host_creds", return_value=creds) as mock_creds,
+    ):
+        url = _queue().url
+    mock_creds.assert_called_once_with("databricks://remote")
+    assert url == (
+        "https://remote.cloud.databricks.com/ml/experiments/123/review-queue?selectedQueueId=rq1"
+    )
+
+
 def test_review_queue_member_from_dict():
     member = ReviewQueueMember.from_dict({
         "user": "alice@example.com",
@@ -192,4 +252,121 @@ def test_review_queue_item_from_dict_pending_dataset_record():
         status=ReviewStatus.PENDING,
         dataset_id="ds1",
         dataset_record_id="r1",
+    )
+
+
+def test_labeling_session_migration_result_from_dict_dry_run():
+    result = LabelingSessionMigrationResult.from_dict({
+        "plan": {
+            "review_queue": "experiments/1/reviewQueues/rq-ls1",
+            "review_queue_display_name": "Support triage",
+            "questions": [
+                {"name": "experiments/1/reviewQuestions/q1", "title": "quality", "type": "FEEDBACK"}
+            ],
+            "items_to_add": "6",
+        },
+        "issues": [
+            {
+                "code": "TOO_MANY_ITEMS",
+                "severity": "BLOCKING",
+                "count": "300",
+                "limit": "150",
+                "message": "The session has 300 items, more than a review queue holds.",
+            },
+            {
+                "code": "TEXT_LIST_QUESTION_DROPPED",
+                "severity": "WARNING",
+                "count": 1,
+                "subjects": ["expected_facts"],
+                "message": "1 text-list question(s) are not migrated.",
+            },
+        ],
+        "plan_token": "v1.tok",
+    })
+
+    assert result.plan == LabelingSessionMigrationPlan(
+        review_queue_id="rq-ls1",
+        experiment_id="1",
+        review_queue_display_name="Support triage",
+        questions=[
+            ReviewQuestion(
+                question_id="q1",
+                experiment_id="1",
+                title="quality",
+                type=QuestionType.FEEDBACK,
+                input=None,
+            )
+        ],
+        items_to_add=6,
+    )
+    too_many = LabelingSessionMigrationIssue(
+        code="TOO_MANY_ITEMS",
+        severity=LabelingSessionMigrationIssueSeverity.BLOCKING,
+        count=300,
+        message="The session has 300 items, more than a review queue holds.",
+        limit=150,
+    )
+    text_list = LabelingSessionMigrationIssue(
+        code="TEXT_LIST_QUESTION_DROPPED",
+        severity=LabelingSessionMigrationIssueSeverity.WARNING,
+        count=1,
+        message="1 text-list question(s) are not migrated.",
+        subjects=["expected_facts"],
+    )
+    assert result.issues == [too_many, text_list]
+    assert result.blocking_issues == [too_many]
+    assert result.warnings == [text_list]
+    assert result.plan_token == "v1.tok"
+    assert result.review_queue is None
+
+
+def test_labeling_session_migration_result_from_dict_migration():
+    result = LabelingSessionMigrationResult.from_dict({
+        "plan": {"review_queue": "experiments/1/reviewQueues/rq-ls1", "items_to_add": 2},
+        "review_queue": {
+            "name": "experiments/1/reviewQueues/rq-ls1",
+            "display_name": "Support triage",
+            "queue_type": "CUSTOM",
+        },
+    })
+
+    assert result.plan.questions == []
+    assert result.issues == []
+    assert result.plan_token is None
+    assert result.review_queue.queue_id == "rq-ls1"
+    assert result.review_queue.queue_type == ReviewQueueType.CUSTOM
+
+
+def test_labeling_session_migration_result_from_dict_empty():
+    assert LabelingSessionMigrationResult.from_dict({}) == LabelingSessionMigrationResult(
+        plan=None, issues=[]
+    )
+
+
+@pytest.mark.parametrize(
+    ("severity", "expected"),
+    [
+        ("WARNING", LabelingSessionMigrationIssueSeverity.WARNING),
+        ("BLOCKING", LabelingSessionMigrationIssueSeverity.BLOCKING),
+        ("SEVERITY_UNSPECIFIED", LabelingSessionMigrationIssueSeverity.BLOCKING),
+        ("A_NEWER_SEVERITY", LabelingSessionMigrationIssueSeverity.BLOCKING),
+        (None, LabelingSessionMigrationIssueSeverity.BLOCKING),
+    ],
+)
+def test_labeling_session_migration_issue_treats_unknown_severity_as_blocking(severity, expected):
+    d = {"code": "TOO_MANY_MEMBERS", "count": 20}
+    if severity is not None:
+        d["severity"] = severity
+    assert LabelingSessionMigrationIssue.from_dict(d).severity == expected
+
+
+def test_labeling_session_migration_issue_from_dict_defaults():
+    assert LabelingSessionMigrationIssue.from_dict({
+        "code": "ALREADY_MIGRATED",
+        "severity": "WARNING",
+    }) == LabelingSessionMigrationIssue(
+        code="ALREADY_MIGRATED",
+        severity=LabelingSessionMigrationIssueSeverity.WARNING,
+        count=0,
+        message="",
     )

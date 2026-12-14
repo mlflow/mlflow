@@ -233,6 +233,11 @@ const sidebarsGenAI: SidebarsConfig = {
                 },
                 {
                   type: 'doc',
+                  id: 'tracing/integrations/listing/cloudflare-agents',
+                  label: 'Cloudflare Agents',
+                },
+                {
+                  type: 'doc',
                   id: 'tracing/integrations/listing/crewai',
                   label: 'CrewAI',
                 },
@@ -240,6 +245,11 @@ const sidebarsGenAI: SidebarsConfig = {
                   type: 'doc',
                   id: 'tracing/integrations/listing/dspy',
                   label: 'DSPy',
+                },
+                {
+                  type: 'doc',
+                  id: 'tracing/integrations/listing/flue',
+                  label: 'Flue',
                 },
                 {
                   type: 'doc',
@@ -964,6 +974,11 @@ const sidebarsGenAI: SidebarsConfig = {
               type: 'doc',
               id: 'assessments/review-queues',
               label: 'Review Queues',
+            },
+            {
+              type: 'doc',
+              id: 'assessments/labeling-sessions-to-review-queues',
+              label: 'Moving from Labeling Sessions',
             },
           ],
         },

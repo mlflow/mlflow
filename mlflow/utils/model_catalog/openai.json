@@ -181,7 +181,7 @@
     "chat-latest": {
       "mode": "chat",
       "context_window": {
-        "max_input": 400000,
+        "max_input": 272000,
         "max_output": 128000
       },
       "pricing": {
@@ -196,7 +196,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-11-25"
     },
     "chatgpt-4o-latest": {
       "mode": "chat",
@@ -309,17 +309,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8,
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 30.0
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0,
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 45.0
           }
         ]
       },
@@ -330,12 +330,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-02"
     },
     "daybreak-red-latest": {
       "mode": "chat",
       "context_window": {
-        "max_input": 400000,
+        "max_input": 272000,
         "max_output": 128000
       },
       "pricing": {
@@ -360,7 +360,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-11-05"
     },
     "gpt-3.5-turbo": {
       "mode": "chat",
@@ -673,7 +673,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-01-14",
+      "last_updated_at": "2026-11-03"
     },
     "gpt-4.1-2025-04-14": {
       "mode": "chat",
@@ -750,7 +751,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-01-14",
+      "last_updated_at": "2026-11-03"
     },
     "gpt-4.1-mini-2025-04-14": {
       "mode": "chat",
@@ -886,7 +888,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-01-14",
+      "last_updated_at": "2026-11-03"
     },
     "gpt-4o-2024-05-13": {
       "mode": "chat",
@@ -1098,7 +1101,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-01-14",
+      "last_updated_at": "2026-11-03"
     },
     "gpt-4o-mini-2024-07-18": {
       "mode": "chat",
@@ -1491,7 +1495,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-10-29"
     },
     "gpt-5-2025-08-07": {
       "mode": "chat",
@@ -1643,7 +1648,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-10-29"
     },
     "gpt-5-mini-2025-08-07": {
       "mode": "chat",
@@ -1710,9 +1716,6 @@
             "input_per_million_tokens": 0.025,
             "output_per_million_tokens": 0.2,
             "cache_read_per_million_tokens": 0.0025
-          },
-          "priority": {
-            "input_per_million_tokens": 2.5
           }
         },
         "tooling": {
@@ -1730,7 +1733,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-10-29"
     },
     "gpt-5-nano-2025-08-07": {
       "mode": "chat",
@@ -1752,9 +1756,6 @@
             "input_per_million_tokens": 0.025,
             "output_per_million_tokens": 0.2,
             "cache_read_per_million_tokens": 0.0025
-          },
-          "priority": {
-            "input_per_million_tokens": 2.5
           }
         },
         "tooling": {
@@ -1773,7 +1774,7 @@
         "response_schema": true
       },
       "deprecation_date": "2026-12-11",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-10-28"
     },
     "gpt-5-pro": {
       "mode": "responses",
@@ -1805,7 +1806,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-10-29"
     },
     "gpt-5-pro-2025-10-06": {
       "mode": "responses",
@@ -1981,7 +1983,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-01",
+      "last_updated_at": "2026-10-29"
     },
     "gpt-5.1-chat-latest": {
       "mode": "chat",
@@ -2572,7 +2575,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-01",
+      "last_updated_at": "2026-10-29"
     },
     "gpt-5.4-pro": {
       "mode": "responses",
@@ -2794,7 +2798,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-16"
+      "deprecation_date": "2027-02-01",
+      "last_updated_at": "2026-11-06"
     },
     "gpt-5.5-pro": {
       "mode": "responses",
@@ -2889,34 +2894,37 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.2
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 15.0,
+            "cache_read_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 3.125
           },
           "flex": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.2
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 15.0,
+            "cache_write_per_million_tokens": 3.125,
+            "cache_read_per_million_tokens": 0.25
           },
           "priority": {
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 40.0,
-            "cache_read_per_million_tokens": 0.8
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 60.0,
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8,
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 30.0
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0,
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 45.0
           }
         ],
         "tooling": {
@@ -2934,12 +2942,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-cyber": {
       "mode": "chat",
       "context_window": {
-        "max_input": 400000,
+        "max_input": 272000,
         "max_output": 128000
       },
       "pricing": {
@@ -2964,7 +2972,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-11-05"
     },
     "gpt-5.6-luna": {
       "mode": "chat",
@@ -2981,16 +2989,19 @@
           "batch": {
             "input_per_million_tokens": 0.1,
             "output_per_million_tokens": 0.6,
-            "cache_read_per_million_tokens": 0.01
+            "cache_read_per_million_tokens": 0.01,
+            "cache_write_per_million_tokens": 0.125
           },
           "flex": {
             "input_per_million_tokens": 0.1,
             "output_per_million_tokens": 0.6,
+            "cache_write_per_million_tokens": 0.125,
             "cache_read_per_million_tokens": 0.01
           },
           "priority": {
             "input_per_million_tokens": 0.4,
             "output_per_million_tokens": 2.4,
+            "cache_write_per_million_tokens": 0.5,
             "cache_read_per_million_tokens": 0.04
           }
         },
@@ -3018,7 +3029,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-sol": {
       "mode": "chat",
@@ -3027,34 +3038,37 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.2
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 15.0,
+            "cache_read_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 3.125
           },
           "flex": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.2
+            "input_per_million_tokens": 2.5,
+            "output_per_million_tokens": 15.0,
+            "cache_write_per_million_tokens": 3.125,
+            "cache_read_per_million_tokens": 0.25
           },
           "priority": {
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 40.0,
-            "cache_read_per_million_tokens": 0.8
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 60.0,
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8,
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 30.0
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0,
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 45.0
           }
         ],
         "tooling": {
@@ -3072,7 +3086,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-5.6-terra": {
       "mode": "chat",
@@ -3089,16 +3103,19 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 6.0,
-            "cache_read_per_million_tokens": 0.1
+            "cache_read_per_million_tokens": 0.1,
+            "cache_write_per_million_tokens": 1.25
           },
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 6.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 24.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -3126,7 +3143,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6-astra": {
       "mode": "chat",
@@ -3143,16 +3160,19 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
-            "cache_read_per_million_tokens": 0.5
+            "cache_read_per_million_tokens": 0.5,
+            "cache_write_per_million_tokens": 6.25
           },
           "flex": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           },
           "priority": {
             "input_per_million_tokens": 20.0,
             "output_per_million_tokens": 100.0,
+            "cache_write_per_million_tokens": 25.0,
             "cache_read_per_million_tokens": 2.0
           }
         },
@@ -3180,7 +3200,114 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
+    },
+    "gpt-6-astra-healthcare": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 10.0,
+        "output_per_million_tokens": 50.0,
+        "cache_read_per_million_tokens": 1.0,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 20.0,
+            "output_per_million_tokens": 100.0,
+            "cache_read_per_million_tokens": 2.0
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 20.0,
+            "output_per_million_tokens": 75.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-11-25"
+    },
+    "gpt-6-astra-law": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 10.0,
+        "output_per_million_tokens": 50.0,
+        "cache_read_per_million_tokens": 1.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 20.0,
+            "output_per_million_tokens": 75.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-11-17"
+    },
+    "gpt-6-cyber": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 20.0,
+        "output_per_million_tokens": 100.0,
+        "cache_read_per_million_tokens": 2.0,
+        "cache_write_per_million_tokens": 25.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 50.0,
+            "cache_read_per_million_tokens": 4.0,
+            "input_per_million_tokens": 40.0,
+            "output_per_million_tokens": 150.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-03"
     },
     "gpt-6-luna": {
       "mode": "chat",
@@ -3197,16 +3324,19 @@
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
-            "cache_read_per_million_tokens": 0.005
+            "cache_read_per_million_tokens": 0.005,
+            "cache_write_per_million_tokens": 0.0625
           },
           "flex": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           },
           "priority": {
             "input_per_million_tokens": 0.2,
             "output_per_million_tokens": 1.0,
+            "cache_write_per_million_tokens": 0.25,
             "cache_read_per_million_tokens": 0.02
           }
         },
@@ -3234,7 +3364,37 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
+    },
+    "gpt-6-rosalind": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 10.0,
+        "output_per_million_tokens": 50.0,
+        "cache_read_per_million_tokens": 1.0,
+        "cache_write_per_million_tokens": 12.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 25.0,
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 20.0,
+            "output_per_million_tokens": 75.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-11-21"
     },
     "gpt-6-sol": {
       "mode": "chat",
@@ -3251,16 +3411,19 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
-            "cache_read_per_million_tokens": 0.1
+            "cache_read_per_million_tokens": 0.1,
+            "cache_write_per_million_tokens": 1.25
           },
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.4
           }
         },
@@ -3288,7 +3451,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "gpt-6.1-sol": {
       "mode": "chat",
@@ -3305,13 +3468,342 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           },
           "flex": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           },
+          "priority": {
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2,
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 15.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "gpt-6.1-sol-healthcare": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.1,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.2
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_read_per_million_tokens": 0.2,
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 15.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-11-25"
+    },
+    "gpt-6.1-terra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 0.05,
+        "cache_write_per_million_tokens": 1.25,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.5,
+            "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
+            "cache_read_per_million_tokens": 0.025
+          },
+          "flex": {
+            "input_per_million_tokens": 0.5,
+            "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
+            "cache_read_per_million_tokens": 0.025
+          },
+          "priority": {
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
+            "cache_read_per_million_tokens": 0.1
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 2.5,
+            "cache_read_per_million_tokens": 0.1,
+            "input_per_million_tokens": 2.0,
+            "output_per_million_tokens": 7.5
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "gpt-6.2-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2
+          },
+          "priority": {
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 80.0,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "gpt-6.2-astra-healthcare": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 80.0,
+            "cache_read_per_million_tokens": 0.8
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-11-25"
+    },
+    "gpt-6.2-astra-law": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-11-17"
+    },
+    "gpt-6.2-sol": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 2.5,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.0,
+            "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
+            "cache_read_per_million_tokens": 0.05
+          },
+          "priority": {
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2,
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 15.0
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "gpt-6.2-sol-healthcare": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.1,
+        "cache_write_per_million_tokens": 2.5,
+        "service_tiers": {
           "priority": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
@@ -3342,43 +3834,40 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-11-25"
     },
-    "gpt-6.1-terra": {
+    "gpt-6.3-astra": {
       "mode": "chat",
       "context_window": {
         "max_input": 922000,
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 1.0,
-        "output_per_million_tokens": 5.0,
-        "cache_read_per_million_tokens": 0.05,
-        "cache_write_per_million_tokens": 1.25,
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
         "service_tiers": {
           "batch": {
-            "input_per_million_tokens": 0.5,
-            "output_per_million_tokens": 2.5,
-            "cache_read_per_million_tokens": 0.025
-          },
-          "flex": {
-            "input_per_million_tokens": 0.5,
-            "output_per_million_tokens": 2.5,
-            "cache_read_per_million_tokens": 0.025
+            "input_per_million_tokens": 4.0,
+            "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.2
           },
           "priority": {
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.1
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 80.0,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 2.5,
-            "cache_read_per_million_tokens": 0.1,
-            "input_per_million_tokens": 2.0,
-            "output_per_million_tokens": 7.5
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
           }
         ],
         "tooling": {
@@ -3396,7 +3885,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-12"
     },
     "gpt-audio": {
       "mode": "chat",
@@ -3560,17 +4049,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8,
-            "input_per_million_tokens": 8.0,
-            "output_per_million_tokens": 30.0
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0,
+            "input_per_million_tokens": 10.0,
+            "output_per_million_tokens": 45.0
           }
         ]
       },
@@ -3581,12 +4070,12 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-02"
     },
     "gpt-daybreak-red-latest": {
       "mode": "responses",
       "context_window": {
-        "max_input": 400000,
+        "max_input": 272000,
         "max_output": 128000
       },
       "pricing": {
@@ -3611,7 +4100,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-11-05"
     },
     "gpt-image-1": {
       "mode": "image_generation",
@@ -3759,7 +4248,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-25"
+      "deprecation_date": "2027-02-10",
+      "last_updated_at": "2026-11-10"
     },
     "gpt-image-2-2026-04-21": {
       "mode": "image_generation",
@@ -3781,7 +4271,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-25"
+      "deprecation_date": "2027-02-10",
+      "last_updated_at": "2026-11-10"
     },
     "gpt-image-2.5-flare": {
       "mode": "image_generation",
@@ -3882,6 +4373,62 @@
         "response_schema": false
       },
       "last_updated_at": "2026-09-25"
+    },
+    "gpt-image-2.6-flare": {
+      "mode": "image_generation",
+      "pricing": {
+        "input_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 1.25,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 2.5,
+            "cache_read_per_million_tokens": 0.625
+          }
+        },
+        "modality": {
+          "image": {
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 8.0,
+            "output_per_million_tokens": 30.0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-11-13"
+    },
+    "gpt-image-2.6-sunburst": {
+      "mode": "image_generation",
+      "pricing": {
+        "input_per_million_tokens": 5.0,
+        "cache_read_per_million_tokens": 1.25,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 2.5,
+            "cache_read_per_million_tokens": 0.625
+          }
+        },
+        "modality": {
+          "image": {
+            "cache_read_per_million_tokens": 2.0,
+            "input_per_million_tokens": 8.0,
+            "output_per_million_tokens": 30.0
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-11-13"
     },
     "gpt-realtime": {
       "mode": "chat",
@@ -4322,7 +4869,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-10-29"
     },
     "o3-2025-04-16": {
       "mode": "chat",
@@ -4475,7 +5023,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-10-29"
     },
     "o3-pro-2025-06-10": {
       "mode": "responses",

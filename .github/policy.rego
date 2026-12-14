@@ -270,6 +270,18 @@ deny_unpinned_actions contains msg if {
 	)
 }
 
+# regal ignore:todo-comment
+# TODO: Remove once the fix reaches hosted runners.
+deny_parallel_local_actions contains msg if {
+	some entry in step_entries(input)
+	entry.parallel
+	startswith(entry.step.uses, "./")
+	msg := sprintf(
+		"Run '%s' at %s sequentially (https://github.com/actions/runner/issues/4789).",
+		[entry.step.uses, entry.location],
+	)
+}
+
 deny_self_repo_actions contains msg if {
 	actions := self_repo_actions(input)
 	count(actions) > 0
@@ -321,6 +333,18 @@ deny_scheduled_workflow_without_repo_check contains msg if {
 	input["true"].schedule
 	not any_job_has_repo_check(input.jobs)
 	msg := "Scheduled workflows must have at least one job with github.repository == 'mlflow/mlflow' in its 'if' condition"
+}
+
+deny_schedule_without_timezone contains msg if {
+	some entry in input["true"].schedule
+	object.get(entry, "timezone", "") != "Asia/Tokyo"
+	msg := sprintf(
+		concat("", [
+			"Schedule '%s' must set 'timezone: \"Asia/Tokyo\"' so every cron in this repo ",
+			"reads in the same timezone. Without it GitHub interprets the cron as UTC.",
+		]),
+		[entry.cron],
+	)
 }
 
 deny_push_without_branches contains msg if {
@@ -401,6 +425,7 @@ step_entries(inp) := entries if {
 		],
 		[{
 			"step": step,
+			"parallel": true,
 			"location": sprintf("job '%s', step #%d, parallel step #%d", [job_id, i + 1, j + 1]),
 		} |
 			some job_id, job in inp.jobs
@@ -513,6 +538,17 @@ has_explicit_persist_credentials(step) if {
 	step["with"]["persist-credentials"] == true
 }
 
+deny_checkout_full_history contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/checkout@")
+	step["with"]["fetch-depth"] in {0, "0"}
+	msg := sprintf(
+		"'fetch-depth: 0' at %s is slow. Use a bounded depth (e.g., fetch-depth: 100).",
+		[entry.location],
+	)
+}
+
 deny_upload_artifact_without_retention contains msg if {
 	some entry in step_entries(input)
 	step := entry.step
@@ -531,6 +567,20 @@ deny_upload_artifact_without_if_no_files_found contains msg if {
 	not step["with"]["if-no-files-found"]
 	msg := sprintf(
 		"actions/upload-artifact at %s must set 'if-no-files-found' explicitly.",
+		[entry.location],
+	)
+}
+
+deny_upload_artifact_without_archive contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/upload-artifact@")
+	step["with"].archive in {false, "false", "False", "FALSE"}
+	msg := sprintf(
+		concat("", [
+			"Remove 'archive: false' from actions/upload-artifact at %s. ",
+			"'gh run download' requires a ZIP archive. See https://github.com/cli/cli/issues/13012",
+		]),
 		[entry.location],
 	)
 }
@@ -575,4 +625,113 @@ deny_mutable_install contains msg if {
 		"yarn or yarn install at %s may modify the lockfile. Use 'yarn install --immutable'.",
 		[entry.location],
 	)
+}
+
+deny_sparse_checkout_file_with_cone_mode contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/checkout@")
+	sparse := step["with"]["sparse-checkout"]
+	some line in split(sparse, "\n")
+	trimmed := trim_space(line)
+	regex.match(`\.(py|ya?ml|json|toml|md|mdx|sh|txt|cfg|ini|lock|js|ts|tsx|rego)$`, trimmed)
+	not sparse_checkout_cone_mode_disabled(step)
+	msg := sprintf(
+		"actions/checkout at %s lists file '%s' in 'sparse-checkout' without 'sparse-checkout-cone-mode: false'.",
+		[entry.location, trimmed],
+	)
+}
+
+sparse_checkout_cone_mode_disabled(step) if {
+	step["with"]["sparse-checkout-cone-mode"] == false
+}
+
+sparse_checkout_cone_mode_disabled(step) if {
+	step["with"]["sparse-checkout-cone-mode"] == "false"
+}
+
+deny_unnamed_multiline_run_step_with_id contains msg if {
+	some job_id, job in input.jobs
+	some idx, step in job.steps
+	step.id
+	contains(trim_space(step.run), "\n")
+	not step.name
+	msg := sprintf(
+		"Multi-line 'run:' step with id '%s' at job '%s', step #%d must set 'name:' so the Actions UI shows its purpose.",
+		[step.id, job_id, idx + 1],
+	)
+}
+
+deny_redundant_shell_env_self_assignment contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	some env_name, _ in step.env
+	not contains(step.run, "<<")
+	ref := sprintf(`\$(?:\{%s\}|%s)`, [env_name, env_name])
+	pattern := sprintf(`(?:^|[;&|]\s*|\bexport\s+)\s*%s=(?:"%s"|%s)(?:[\s;&|]|$)`, [
+		env_name,
+		ref,
+		ref,
+	])
+	lines := split(step.run, "\n")
+	some i, line in lines
+	regex.match(pattern, line)
+	not continues_previous_line(lines, i)
+	msg := sprintf(
+		"Step at %s redundantly assigns '%s=\"$%s\"' even though '%s' is already exported in 'env:'.",
+		[entry.location, env_name, env_name, env_name],
+	)
+}
+
+# A `\`-continued line is an argument of the previous command, not a standalone assignment.
+continues_previous_line(lines, i) if {
+	i > 0
+	endswith(trim_space(lines[i - 1]), "\\")
+}
+
+deny_failure_without_cancelled contains msg if {
+	some job_id, job in input.jobs
+	is_string(job["if"])
+	regex.match(`(?:^|[^!\w\s])\s*failure\(\)`, job["if"])
+	not contains(job["if"], "cancelled()")
+	not contains(job["if"], "always()")
+	some needed in job_needs_list(job)
+	input.jobs[needed]["timeout-minutes"]
+	msg := sprintf(
+		"Job '%s' uses 'failure()' without 'cancelled()' while depending on timed job '%s' (timeout produces 'cancelled').",
+		[job_id, needed],
+	)
+}
+
+job_needs_list(job) := job.needs if {
+	is_array(job.needs)
+}
+
+job_needs_list(job) := [job.needs] if {
+	is_string(job.needs)
+}
+
+deny_stop_commands_closed_before_cat contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	contains(step.run, "::stop-commands::")
+	lines := split(step.run, "\n")
+	some close_idx, close_line in lines
+	regex.match(`^\s*echo\s+["']?::\$\{?[A-Za-z_][A-Za-z0-9_]*\}?::["']?`, close_line)
+	some cat_idx, cat_line in lines
+	cat_idx > close_idx
+	regex.match(`^\s*cat\s+`, cat_line)
+	not regex.match(`(?:^|\s)1?>>?`, cat_line)
+	not has_stop_commands_between(lines, close_idx, cat_idx)
+	msg := sprintf(
+		"Step at %s closes '::stop-commands::' before 'cat'; keep untrusted output inside the stop-commands guard.",
+		[entry.location],
+	)
+}
+
+has_stop_commands_between(lines, start_idx, end_idx) if {
+	some i, line in lines
+	i > start_idx
+	i < end_idx
+	contains(line, "::stop-commands::")
 }

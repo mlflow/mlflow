@@ -35,12 +35,15 @@ class DatabricksConfig(ConfigModel):
         token: Databricks Personal Access Token.
         client_id: OAuth M2M client ID (Service Principal).
         client_secret: OAuth M2M client secret (Service Principal).
+        auth_type: Databricks SDK authentication type (e.g., "pat" or "oauth-m2m"). When set,
+            the SDK uses only this method instead of the default credential chain.
     """
 
     host: str | None = None
     token: str | None = None
     client_id: str | None = None
     client_secret: str | None = None
+    auth_type: str | None = None
 
 
 class DatabricksAdapter(OpenAICompatibleAdapter):

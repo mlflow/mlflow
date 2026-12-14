@@ -33,10 +33,13 @@ $defs:
             description: matches an open nightly issue.
           - const: already_resolved
             description: stopped failing; cite a later passing scheduled run or a closed issue.
+          - const: rerun
+            description: suspected flaky failure worth retrying once on the first attempt.
           - const: uncertain
             description: insufficient evidence or an incomplete investigation.
       summary:
         type: string
+        description: Markdown. Wrap code identifiers (e.g., file paths, test IDs, functions) in backticks.
         minLength: 1
         maxLength: 1000
       jobs:
@@ -47,10 +50,12 @@ $defs:
           $ref: "#/$defs/job"
       evidence:
         type: string
+        description: Markdown. Wrap code identifiers (e.g., file paths, test IDs, functions) in backticks.
         minLength: 1
         maxLength: 2000
       title:
         type: string
+        description: Wrap code identifiers (e.g., file paths, test IDs, functions) in backticks.
         minLength: 1
         maxLength: 200
         pattern: '^[^\r\n]+$'

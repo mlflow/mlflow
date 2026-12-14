@@ -13,7 +13,7 @@ import os
 import shutil
 import time
 import typing
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import anyio
 from fastapi import FastAPI, Request
@@ -25,7 +25,7 @@ from starlette.middleware.wsgi import WSGIResponder, build_environ
 from starlette.types import Receive, Scope, Send
 
 from mlflow.assistant.providers.base import assistant_sandbox_enabled
-from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT
+from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT, MLFLOW_SERVER_ENABLE_MCP
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import MLFLOW_GATEWAY_DURATION_HEADER, MLFLOW_GATEWAY_OVERHEAD_HEADER
 from mlflow.gateway.providers.utils import provider_call_duration_ms
@@ -46,9 +46,14 @@ from mlflow.server.mcp_server_api import (
     get_mcp_server_api_route_prefixes,
     is_mcp_server_api_path,
     mcp_server_router,
+    scoped_mcp_search_limit_error,
 )
 from mlflow.server.mlflow_response import mlflow_exception_response
-from mlflow.server.otel_api import otel_router
+from mlflow.server.otel_api import (
+    is_missing_experiment_id_header_error,
+    log_missing_experiment_id_header,
+    otel_router,
+)
 from mlflow.server.server_info_api import server_info_router
 from mlflow.server.skill_registry_api import (
     get_skill_registry_api_route_prefixes,
@@ -59,6 +64,7 @@ from mlflow.server.workspace_helpers import (
     WORKSPACE_HEADER_NAME,
     resolve_workspace_for_request_if_enabled,
 )
+from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
 from mlflow.utils.workspace_context import (
     clear_server_request_workspace,
     set_server_request_workspace,
@@ -220,6 +226,7 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
     async def registry_mlflow_exception_handler(request: Request, exc: MlflowException):
         path = get_routed_asgi_path(request)
         if is_mcp_server_api_path(path):
+            exc = scoped_mcp_search_limit_error(request, exc)
             return mlflow_exception_response(exc, handler_name="mcp_mlflow_exception_handler")
         if is_skill_registry_api_path(path):
             return mlflow_exception_response(exc, handler_name="skills_mlflow_exception_handler")
@@ -237,6 +244,8 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
         path = get_routed_asgi_path(request)
         if is_mcp_server_api_path(path) or is_skill_registry_api_path(path):
             return _request_validation_error_response(exc)
+        if is_missing_experiment_id_header_error(path, exc.errors()):
+            log_missing_experiment_id_header()
         return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
     @fastapi_app.exception_handler(HTTPException)
@@ -343,7 +352,9 @@ async def _lifespan(app: FastAPI):
             "MLFLOW_ENABLE_ASSISTANT_SANDBOX=true (requires Docker) to run non-admin users' tools "
             "in the sandbox, without full access."
         )
-    yield
+    mcp = getattr(app.state, "tracking_mcp", None)
+    async with mcp.router.lifespan_context(mcp) if mcp else nullcontext():
+        yield
 
 
 def create_fastapi_app(flask_app: Flask = flask_app):
@@ -360,17 +371,8 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     # FastAPI >= 0.142 natively instruments requests and exports spans to
     # OTEL_EXPORTER_OTLP_ENDPOINT, which can point back at this server's `/v1/traces`
     # endpoint and create a feedback loop. Disable it for the tracking server.
-    extra_kwargs = (
-        {
-            "telemetry": {
-                "tracing": False,
-                "metrics": False,
-                "logs": False,
-                "auto_configure": False,
-            }
-        }
-        if "telemetry" in inspect.signature(FastAPI.__init__).parameters
-        else {}
+    extra_kwargs = fastapi_telemetry_kwargs(
+        tracing=False, metrics=False, logs=False, auto_configure=False
     )
 
     # Create FastAPI app with metadata
@@ -409,8 +411,12 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     fastapi_app.include_router(assistant_router, prefix=static_prefix)
 
     # Include native artifact upload/download router for ASGI streaming
-    # This provides /api/2.0/mlflow-artifacts/artifacts/* and /ajax-api/2.0/... routes
+    # This provides /api/2.0/mlflow-artifacts/artifacts/* and /ajax-api/2.0/... routes.
+    # The unprefixed routes are kept for backward compatibility; without the prefixed ones,
+    # uploads under --static-prefix fall through to Flask and are buffered in memory.
     fastapi_app.include_router(artifact_router)
+    if static_prefix:
+        fastapi_app.include_router(artifact_router, prefix=static_prefix)
 
     add_registry_exception_handlers(fastapi_app)
     for route_prefix in get_mcp_server_api_route_prefixes():
@@ -420,6 +426,15 @@ def create_fastapi_app(flask_app: Flask = flask_app):
 
     fastapi_app.include_router(server_info_router, prefix=static_prefix)
 
+    if MLFLOW_SERVER_ENABLE_MCP.get():
+        from mlflow.mcp.http_server import create_server_mcp_app
+
+        path = _add_static_prefix("/mcp")
+        mcp = create_server_mcp_app(path, fastapi_app)
+        fastapi_app.state.tracking_mcp = mcp
+        # A mount would redirect /mcp to /mcp/, which not all MCP clients follow.
+        fastapi_app.add_route(path, mcp, methods=["GET", "POST", "DELETE"])
+
     # Mount the entire Flask application at the root path.
     # Must come AFTER include_router so native FastAPI routes take precedence.
     fastapi_app.mount("/", _EfficientWSGIMiddleware(flask_app))
@@ -427,5 +442,15 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     return fastapi_app
 
 
-# Create the app instance that can be used by ASGI servers
-app = create_fastapi_app()
+if typing.TYPE_CHECKING:
+    from mlflow.server.asgi import app as app
+
+
+def __getattr__(name: str):
+    # Keep the existing fastapi_app:app entry point without constructing the default
+    # application when an auth plugin imports just the factory.
+    if name == "app":
+        from mlflow.server.asgi import app
+
+        return app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

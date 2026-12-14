@@ -112,7 +112,22 @@ Or enable it for a single run with `pytest -p mlflow.pytest.plugin`.
 
 Mark the test with `@mlflow.test`, call <APILink fn="mlflow.genai.evaluate" /> with your agent and the scorers that encode the behavior you care about, then assert on the result.
 
-Here `agent` is a `pytest` fixture you define that returns your application, so `agent.invoke` is the entrypoint MLflow calls for each input.
+Here `agent` is a `pytest` fixture you define that returns your application, so `agent.invoke` is the entrypoint MLflow calls for each input. Define it in a `conftest.py` next to your tests, replacing `SupportAgent` with your real application:
+
+```python
+# tests/regression/conftest.py
+import pytest
+
+
+class SupportAgent:
+    def invoke(self, question: str) -> str:
+        return "Our support hours are 9am to 5pm, Monday to Friday."
+
+
+@pytest.fixture
+def agent():
+    return SupportAgent()
+```
 
 ```python
 # tests/regression/test_support_agent.py
@@ -133,7 +148,9 @@ def test_answers_concisely_in_english(agent):
     assert result.passed, result.reason
 ```
 
-`result.passed` is `True` only when every scorer passed for every row. `result.reason` names the failing scorers and their rationales, so when the assertion fails, pytest shows you _why_ without a second run.
+`result.passed` is `True` only when `predict_fn` succeeded for every row and every scorer passed for every row. `result.reason` names the failing scorers and their rationales, along with how many rows were not scored because `predict_fn` raised, so when the assertion fails, pytest shows you _why_ without a second run.
+
+`result.passed` reads the scores from each row's trace. If MLflow cannot log a row's scores, for example because the trace could not be read back, it counts the row in the `assessment_logging_error_count` metric, and `result.passed` does not check that row's scores. To fail the test in that case as well, also assert `"assessment_logging_error_count" not in result.metrics`.
 
 You can use the full range of MLflow scorers here, including [built-in LLM judges](/genai/eval-monitor/scorers/llm-judge/predefined), [custom judges](/genai/eval-monitor/scorers/llm-judge/custom-judges), and [code-based scorers](/genai/eval-monitor/scorers/custom).
 
@@ -147,18 +164,44 @@ Run it like any other pytest suite. The whole session is recorded as a single ML
 
 <ImageBox src="/images/mlflow-3/eval-monitor/regression-test-case-detail.png" alt="Regression test run detail showing a test case's conversation and per-assertion pass/fail results" width="100%" />
 
+## Turn a thumbs-down trace into a test
+
+The best inputs for new tests are the ones that already failed for real users. If your application [logs user feedback](/genai/tracing/collect-user-feedback) on its traces, for example a boolean `user_satisfaction` feedback, use [`mlflow.search_traces`](/genai/tracing/search-traces) to find the traces where users gave a thumbs-down and print their inputs:
+
+```python
+import json
+
+import mlflow
+
+mlflow.set_experiment("<your-app-experiment>")
+
+traces = mlflow.search_traces(
+    filter_string="feedback.user_satisfaction = 'false'",
+    return_type="list",
+)
+for trace in traces:
+    print(json.loads(trace.data.request))
+# {'question': 'What are your support hours?'}
+```
+
+:::note
+Filtering on `feedback.*` requires a SQL-backed tracking store, for example `sqlite:///mlflow.db` set with `mlflow.set_tracking_uri`, or an MLflow server with a SQL backend. A file-based store such as `./mlruns` raises `Assessment filtering requires database support`.
+:::
+
+Copy each input into the `data` of a `@mlflow.test`, such as `[{"inputs": {"question": "What are your support hours?"}}]` in Step 2, and add scorers that check the behavior the user expected. Pinning the inputs in the test, instead of searching traces when the test runs, keeps the suite deterministic and the failure covered even after the original trace is deleted.
+
 ## Run the suite in parallel
 
 Agent tests are slow: each one runs your real agent and its LLM-judge scorers. `pytest` runs tests sequentially by default, so even a modest suite quickly adds up to minutes. [pytest-xdist](https://pytest-xdist.readthedocs.io/) spreads the tests across worker processes to cut that down.
 
-First, install it and add a hook to your `conftest.py` so every worker reports to a single MLflow run. Without this hook, each worker records its own run and your results scatter across one run per worker:
+First, install it and add a hook to the `conftest.py` at the root of your project so every worker reports to a single MLflow run. Without this hook, each worker records its own run and your results scatter across one run per worker:
 
 ```bash
 pip install pytest-xdist
 ```
 
 ```python
-# conftest.py
+# conftest.py (project root)
 import os
 import mlflow
 
@@ -180,7 +223,7 @@ pytest -n 4           # fixed number of workers
 
 ## Running in CI
 
-Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent tracking server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the `conftest.py` from the previous section to keep all results on one run.
+Because these are plain pytest tests, running them in CI is just running pytest. Point `MLFLOW_TRACKING_URI` at a persistent MLflow server (or a Databricks workspace) so the run and its traces are recorded and reviewable after the job finishes. If your tests use LLM-judge scorers, pin the judge model with `MLFLOW_GENAI_JUDGE_DEFAULT_MODEL` so every run grades against the same model. The `-n auto` flag runs the suite in parallel, using the root `conftest.py` hook from the previous section to keep all results on one run.
 
 ```yaml
 # .github/workflows/agent-regression.yml

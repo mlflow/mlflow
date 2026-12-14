@@ -16,6 +16,7 @@ import {
   Popover,
   SimpleSelect,
   SimpleSelectOption,
+  SimpleSelectOptionGroup,
   Tooltip,
   Typography,
   XCircleFillIcon,
@@ -36,8 +37,28 @@ import { ToolbarCollapsibleLabel } from './TracesToolbarResponsive';
 // Module-local static analytics-id namespace (static componentId lint rule).
 const COMPONENT_ID = 'web-shared.traces-table';
 
+/** Lists each group at its first field's position; ungrouped fields stay single entries in place. */
+const groupFieldOptions = (fields: FilterFieldDef[]) => {
+  const entries: Array<{ group?: string; fields: FilterFieldDef[] }> = [];
+  for (const field of fields) {
+    const groupEntry = field.group ? entries.find(({ group }) => group === field.group) : undefined;
+    if (groupEntry) {
+      groupEntry.fields.push(field);
+    } else {
+      entries.push({ group: field.group, fields: [field] });
+    }
+  }
+  return entries;
+};
+
+const renderFieldOption = (field: FilterFieldDef) => (
+  <SimpleSelectOption key={field.id} value={field.id}>
+    {field.label}
+  </SimpleSelectOption>
+);
+
 export interface TraceFilterButtonProps {
-  /** The filterable fields, in dropdown order — drives every row (no field names are hardcoded). */
+  /** Filterable fields; fields sharing a group are listed together at its first member's position. */
   fields: FilterFieldDef[];
   filterModel: TraceFilterModel;
   onChange: (next: TraceFilterModel) => void;
@@ -208,11 +229,15 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
             });
           }}
         >
-          {fields.map((f) => (
-            <SimpleSelectOption key={f.id} value={f.id}>
-              {f.label}
-            </SimpleSelectOption>
-          ))}
+          {groupFieldOptions(fields).map(({ group, fields: groupFields }) =>
+            group ? (
+              <SimpleSelectOptionGroup key={`group:${group}`} label={group}>
+                {groupFields.map(renderFieldOption)}
+              </SimpleSelectOptionGroup>
+            ) : (
+              groupFields.map(renderFieldOption)
+            ),
+          )}
         </SimpleSelect>
       </div>
 
@@ -524,7 +549,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
             <>
               <Button
                 componentId={`${COMPONENT_ID}.filter.trigger`}
-                icon={<FilterIcon />}
+                icon={<FilterIcon css={{ color: theme.colors.textSecondary }} />}
                 onClick={toggleOpen}
                 // Popover.Anchor (unlike Trigger) adds no ARIA, so announce the popover state ourselves.
                 aria-haspopup="dialog"
@@ -581,7 +606,7 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
             >
               <Button
                 componentId={`${COMPONENT_ID}.filter.trigger`}
-                icon={<FilterIcon />}
+                icon={<FilterIcon css={{ color: theme.colors.textSecondary }} />}
                 aria-label={intl.formatMessage({
                   defaultMessage: 'Filters',
                   description: 'Aria label for the traces table filter button',

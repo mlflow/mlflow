@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import os
 import shutil
 import subprocess
@@ -25,7 +26,9 @@ from mlflow.assistant.providers.base import (
     ProviderConfig,
     ProviderNotConfiguredError,
 )
+from mlflow.assistant.providers.tool_executor import tool_workspace_env
 from mlflow.assistant.types import Event, Message, ToolUseBlock
+from mlflow.entities.workspace import Workspace
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
     _MLFLOW_SERVER_TLS_LISTENER,
@@ -43,6 +46,7 @@ from mlflow.server.assistant.api import (
     assistant_router,
 )
 from mlflow.server.assistant.session import SESSION_DIR, SessionManager, save_process_pid
+from mlflow.server.fastapi_app import add_fastapi_workspace_middleware
 from mlflow.utils.os import is_windows
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
@@ -139,6 +143,94 @@ def client():
         patch("mlflow.server.assistant.api._is_localhost", return_value=True),
     ):
         yield TestClient(app)
+
+
+@contextlib.contextmanager
+def _workspaces_enabled(monkeypatch, app):
+    # The server's real workspace middleware, with every named workspace treated as existing.
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
+    add_fastapi_workspace_middleware(app)
+    with patch(
+        "mlflow.server.fastapi_app.resolve_workspace_for_request_if_enabled",
+        side_effect=lambda path, header: Workspace(name=header or "default"),
+    ) as resolve:
+        yield
+    resolve.assert_called()
+
+
+@contextlib.contextmanager
+def _serving_provider(provider):
+    with (
+        patch(
+            "mlflow.server.assistant.api._get_selected_provider", return_value=provider
+        ) as selected,
+        patch("mlflow.server.assistant.api._is_localhost", return_value=True) as is_localhost,
+    ):
+        yield
+    selected.assert_called()
+    is_localhost.assert_called()
+
+
+class _WorkspaceRecordingProvider(MockProvider):
+    def __init__(self):
+        self.tool_envs: list[dict[str, str]] = []
+
+    async def astream(self, **kwargs):
+        self.tool_envs.append(tool_workspace_env())
+        yield Event.from_result(result="complete", session_id="provider-session")
+
+
+def test_stream_runs_tools_in_the_latest_message_workspace(monkeypatch):
+    app = FastAPI()
+    app.include_router(assistant_router)
+    provider = _WorkspaceRecordingProvider()
+    with _workspaces_enabled(monkeypatch, app), _serving_provider(provider):
+        client = TestClient(app)
+        session_id = None
+        for workspace in ["team-a", "team-b"]:
+            # Like the UI, only the message request carries the workspace header; the
+            # EventSource stream request cannot.
+            r = client.post(
+                "/ajax-api/3.0/mlflow/assistant/message",
+                json={"message": "Which experiments do you see?", "session_id": session_id},
+                headers={WORKSPACE_HEADER_NAME: workspace},
+            )
+            session_id = r.json()["session_id"]
+            assert SessionManager.load(session_id).workspace == workspace
+            assert client.get(r.json()["stream_url"]).status_code == 200
+
+    assert provider.tool_envs == [{"MLFLOW_WORKSPACE": "team-a"}, {"MLFLOW_WORKSPACE": "team-b"}]
+
+
+def test_stream_sets_no_tool_workspace_when_workspaces_are_disabled(monkeypatch):
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "team-a")
+    app = FastAPI()
+    app.include_router(assistant_router)
+    provider = _WorkspaceRecordingProvider()
+    with _serving_provider(provider):
+        client = TestClient(app)
+        r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
+        assert SessionManager.load(r.json()["session_id"]).workspace is None
+        assert client.get(r.json()["stream_url"]).status_code == 200
+
+    assert provider.tool_envs == [{}]
+
+
+def test_stream_ignores_saved_workspace_when_workspaces_are_disabled():
+    app = FastAPI()
+    app.include_router(assistant_router)
+    provider = _WorkspaceRecordingProvider()
+    with _serving_provider(provider):
+        client = TestClient(app)
+        r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
+        session_id = r.json()["session_id"]
+        # A session saved while workspaces were enabled, streamed after they were turned off.
+        session = SessionManager.load(session_id)
+        session.workspace = "team-a"
+        SessionManager.save(session_id, session)
+        assert client.get(r.json()["stream_url"]).status_code == 200
+
+    assert provider.tool_envs == [{}]
 
 
 def test_message(client):
@@ -1263,6 +1355,7 @@ def test_stream_gateway_provider_calls_the_server_itself_not_the_client_host(
             return False
 
     with (
+        _workspaces_enabled(monkeypatch, app),
         patch("mlflow.server.assistant.api.list_providers", return_value=[provider]),
         patch("mlflow.server.assistant.api._get_selected_provider", return_value=provider),
         patch("mlflow.server.assistant.api._is_localhost", return_value=True),
@@ -1275,11 +1368,12 @@ def test_stream_gateway_provider_calls_the_server_itself_not_the_client_host(
         ),
     ):
         client = TestClient(app, base_url="http://127.0.0.1:5000")
-        r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
-        response = client.get(
-            r.json()["stream_url"],
-            headers={"Host": "10.attacker.example:8080", WORKSPACE_HEADER_NAME: "team-a"},
+        r = client.post(
+            "/ajax-api/3.0/mlflow/assistant/message",
+            json={"message": "Hi"},
+            headers={WORKSPACE_HEADER_NAME: "team-a"},
         )
+        response = client.get(r.json()["stream_url"], headers={"Host": "10.attacker.example:8080"})
 
     assert response.status_code == 200
     ((url, headers, kwargs),) = calls
@@ -1292,8 +1386,74 @@ def test_stream_gateway_provider_calls_the_server_itself_not_the_client_host(
     assert headers["Host"] == "10.attacker.example:8080"
     # On a TLS listener the certificate is verified against that inbound name, not the address.
     assert kwargs.get("server_hostname") == ("10.attacker.example" if tls_listener else None)
-    # The inbound workspace header rides along, so the gateway resolves the same workspace.
+    # The message's workspace rides along, so the gateway resolves the chat's workspace even
+    # though the stream request carries no workspace header.
     assert headers[WORKSPACE_HEADER_NAME] == "team-a"
+
+
+def test_stream_gateway_provider_forwards_caller_credentials_without_gateway_token(monkeypatch):
+    # A third-party auth app (e.g. mlflow-oidc-auth) authenticates the gateway route with its own
+    # middleware and never sees the internal gateway token, so the self-call reuses the caller's
+    # credentials -- and only on the call to the server's own address.
+    monkeypatch.delenv(_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.name, raising=False)
+    app = FastAPI()
+    app.include_router(assistant_router)
+    provider = MlflowGatewayProvider()
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    class _Rejected:
+        status = 500
+
+        async def text(self):
+            return "unreachable"
+
+    class _FakePost:
+        def __init__(self, url, kwargs):
+            calls.append((url, kwargs.get("headers") or {}))
+
+        async def __aenter__(self):
+            return _Rejected()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    with (
+        patch(
+            "mlflow.server.assistant.api._get_selected_provider", return_value=provider
+        ) as get_selected_provider,
+        patch("mlflow.server.assistant.api._is_localhost", return_value=True) as is_localhost,
+        patch(
+            "mlflow.server.assistant.api.resolve_authenticated_username", return_value="alice"
+        ) as resolve_username,
+        patch(
+            "mlflow.server.assistant.api.ensure_assistant_gateway_use_permission"
+        ) as ensure_permission,
+        patch.object(
+            MlflowGatewayProvider, "list_models", return_value=["chat-endpoint"]
+        ) as list_models,
+        patch(
+            "aiohttp.ClientSession.post",
+            new=lambda self, url, **kwargs: _FakePost(url, kwargs),
+        ),
+    ):
+        client = TestClient(app, base_url="http://127.0.0.1:5000")
+        r = client.post("/ajax-api/3.0/mlflow/assistant/message", json={"message": "Hi"})
+        response = client.get(
+            r.json()["stream_url"],
+            headers={"Authorization": "Bearer user-token", "Cookie": "session=abc"},
+        )
+
+    get_selected_provider.assert_called()
+    is_localhost.assert_called()
+    resolve_username.assert_called()
+    ensure_permission.assert_called_once_with("alice")
+    list_models.assert_called_once_with(None, None)
+    assert response.status_code == 200
+    ((url, headers),) = calls
+    assert url == "http://127.0.0.1:5000/gateway/mlflow/v1/chat/completions"
+    assert headers["Authorization"] == "Bearer user-token"
+    assert headers["Cookie"] == "session=abc"
+    assert MLFLOW_GATEWAY_AUTH_HEADER not in headers
 
 
 def test_stream_gateway_provider_reports_old_aiohttp_on_a_tls_listener(monkeypatch):

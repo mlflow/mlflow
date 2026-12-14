@@ -31,6 +31,10 @@
     "defaultMessage": "Edit",
     "description": "Skill detail action that edits description and icons"
   },
+  "+5RdhF": {
+    "defaultMessage": "All endpoints and users in all workspaces",
+    "description": "Budget scope label covering every endpoint and user across every workspace"
+  },
   "+634bT": {
     "defaultMessage": "Feedback",
     "description": "Review question type: feedback"
@@ -135,6 +139,10 @@
     "defaultMessage": "Tool {number} parameters",
     "description": "Accessible label for an individual tool parameters JSON editor in the playground"
   },
+  "+UY0M7": {
+    "defaultMessage": "Unavailable",
+    "description": "Tag marking a budget policy whose target endpoint is missing from the endpoint list"
+  },
   "+VGmLL": {
     "defaultMessage": "Optional description",
     "description": "Webhook description placeholder"
@@ -174,6 +182,10 @@
   "+dbgRR": {
     "defaultMessage": "{numUniqueValues} values",
     "description": "Text for number of unique values for categorical assessment"
+  },
+  "+ee/pP": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Button text for adding a trace to a dataset"
   },
   "+erxn2": {
     "defaultMessage": "Optimize prompts",
@@ -306,6 +318,10 @@
   "/4Aok8": {
     "defaultMessage": "Run",
     "description": "Column header for the run name in the runs table on the logged model details page"
+  },
+  "/6QoXU": {
+    "defaultMessage": "Please select 1 run to rename",
+    "description": "Tooltip for disabled rename action in evaluation runs table actions"
   },
   "/7wdnF": {
     "defaultMessage": "Usage coverage",
@@ -579,6 +595,10 @@
     "defaultMessage": "Create webhook",
     "description": "Create webhook modal title"
   },
+  "/xdz9/": {
+    "defaultMessage": "Register one skill from a folder that directly contains SKILL.md. Clients fetch it with their own credentials.",
+    "description": "Guidance for registering a single externally hosted skill"
+  },
   "/y0ZU4": {
     "defaultMessage": "Updated",
     "description": "Secret last updated label"
@@ -695,9 +715,17 @@
     "defaultMessage": "Irrelevant",
     "description": "Evaluation results > relevancy assessment > negative value label. Displayed if evaluation result is considered as irrelevant to the query."
   },
+  "0MajQF": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Home card for connecting to the tracking server using MCP"
+  },
   "0NomdE": {
     "defaultMessage": "This trace is already in this queue, and you don't have permission to remove it.",
     "description": "Add to review queue: queue option locked because the trace is a member the reviewer cannot remove"
+  },
+  "0OljzO": {
+    "defaultMessage": "Edit description",
+    "description": "experiment page > edit description modal > title"
   },
   "0Ox6UC": {
     "defaultMessage": "Show run parameters",
@@ -855,6 +883,10 @@
     "defaultMessage": "Add tags",
     "description": "Add new prompt version tags button"
   },
+  "0yLpN3": {
+    "defaultMessage": "Add at least one non-empty message before adding this prompt to a dataset.",
+    "description": "Warning shown in the playground add-to-dataset modal when there is no input message to store"
+  },
   "0yvVF0": {
     "defaultMessage": "Refresh traces",
     "description": "Aria label for the refresh traces button in the traces table toolbar"
@@ -971,6 +1003,10 @@
     "defaultMessage": "Evaluate traces",
     "description": "Title for the run evaluation modal dialog"
   },
+  "1OnsUK": {
+    "defaultMessage": "Experiment settings",
+    "description": "Label for the experiment settings page in the MLflow experiment navbar and breadcrumb"
+  },
   "1QnDrr": {
     "defaultMessage": "Open trace comparison",
     "description": "Accessible label for a matched trace comparison row"
@@ -1047,9 +1083,17 @@
     "defaultMessage": "Version",
     "description": "Column title text for model version in model version table"
   },
+  "1fOEwn": {
+    "defaultMessage": "Runs appear here once you detect issues from the Issues tab, or once the schedule fires. The schedule next runs {when}.",
+    "description": "Experiment issues tab > Run history > Empty state body naming the first scheduled run"
+  },
   "1gnrjt": {
     "defaultMessage": "Back",
     "description": "Experiment issues tab > Schedule modal button that leaves the API key step"
+  },
+  "1h2fd4": {
+    "defaultMessage": "Hide import command",
+    "description": "Collapse the skill repository import tip"
   },
   "1hI96w": {
     "defaultMessage": "Showing only visible runs",
@@ -1107,10 +1151,6 @@
     "defaultMessage": "Show less",
     "description": "Link that collapses an expanded list when clicked"
   },
-  "1rqKJk": {
-    "defaultMessage": "View details",
-    "description": "Link to the issue detection run overview from the completion notification"
-  },
   "1rwkHf": {
     "defaultMessage": "Failed to load trace",
     "description": "Title shown in the V4 trace drawer when the trace fails to load"
@@ -1135,9 +1175,17 @@
     "defaultMessage": "Currently sorted by",
     "description": "Label for the custom column group in the logged model column selector"
   },
+  "1xiLzr": {
+    "defaultMessage": "Experiment settings",
+    "description": "Link to the experiment settings page"
+  },
   "1yIbZj": {
     "defaultMessage": "Presence penalty",
     "description": "Label for the presence-penalty input on the playground parameters panel"
+  },
+  "2+6H1o": {
+    "defaultMessage": "All endpoints and users",
+    "description": "Budget scope label covering every endpoint and user"
   },
   "2+EUFB": {
     "defaultMessage": "Cancel",
@@ -1218,6 +1266,10 @@
   "2Hf+yU": {
     "defaultMessage": "Time (wall)",
     "description": "Label for a radio button that configures the x-axis on a line chart. This option is for the absolute time that the metrics were logged."
+  },
+  "2I1BPi": {
+    "defaultMessage": "Alert",
+    "description": "Option of the budget policy \"On exceeded\" selector that sends a webhook alert"
   },
   "2I27Yy": {
     "defaultMessage": "(empty)",
@@ -1483,6 +1535,10 @@
     "defaultMessage": "Please complete all required fields",
     "description": "Tooltip shown when submit button is disabled due to incomplete form"
   },
+  "2vufvT": {
+    "defaultMessage": "Retry",
+    "description": "Experiment issues tab > Run history > Action retrying a failed read"
+  },
   "2xFiOo": {
     "defaultMessage": "Git commit",
     "description": "Usage overview > metrics filter > git commit column option label"
@@ -1571,6 +1627,10 @@
     "defaultMessage": "Hidden from Connect tab. Click to show.",
     "description": "Tooltip for hidden connect option toggle"
   },
+  "3HWEcr": {
+    "defaultMessage": "Requests",
+    "description": "Column header for gateway request count"
+  },
   "3JAJtl": {
     "defaultMessage": "Current password",
     "description": "Label for the current-password field"
@@ -1643,6 +1703,10 @@
     "defaultMessage": "<link>Learn more</link>",
     "description": "Learn more tooltip link to learn more on how to search models"
   },
+  "3berrF": {
+    "defaultMessage": "To override the default workspace, use this server entry instead",
+    "description": "Heading for the manual JSON entry with a workspace header"
+  },
   "3cn8ue": {
     "defaultMessage": "Sending...",
     "description": "Send request button loading state"
@@ -1703,6 +1767,14 @@
     "defaultMessage": "Draft - This view has unsaved changes. Save it to keep them.",
     "description": "Info banner shown when the current custom trace view has unsaved changes"
   },
+  "3tpLHj": {
+    "defaultMessage": "View run history",
+    "description": "Experiment issues tab > Schedule modal link to this experiment's detection run history"
+  },
+  "3uyRen": {
+    "defaultMessage": "Issue detection run history",
+    "description": "Experiment issues tab > Accessible label for the toolbar button opening the run history"
+  },
   "3v2Y8K": {
     "defaultMessage": "AI Gateway",
     "description": "Shared label for AI Gateway used in sidebar and breadcrumbs"
@@ -1718,6 +1790,10 @@
   "3wrYqG": {
     "defaultMessage": "Unable to load detection history",
     "description": "Issues detection history read failure"
+  },
+  "3x5dXo": {
+    "defaultMessage": "Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.",
+    "description": "Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links"
   },
   "3yuDKB": {
     "defaultMessage": "Cancel",
@@ -1742,6 +1818,10 @@
   "42O0S4": {
     "defaultMessage": "Clear all demo data",
     "description": "Clear demo data button"
+  },
+  "42P2c9": {
+    "defaultMessage": "To track their usage here, use {modelUri} as the model for judges, the conversation simulator, issue detection or prompt optimization.",
+    "description": "Gateway usage > usage by feature > hint for routing MLflow features through an endpoint"
   },
   "43FXJM": {
     "defaultMessage": "Updating Assistant settings is not allowed for a remote MLflow server. Contact your server admin to update the settings.",
@@ -1786,10 +1866,6 @@
   "46xd2Z": {
     "defaultMessage": "Compare",
     "description": "Runs charts > components > config > RunsChartsConfigureDifferenceChart > Compare config section"
-  },
-  "470t+y": {
-    "defaultMessage": "Registers {summary}",
-    "description": "Summary of what a skill location registers"
   },
   "47JmSp": {
     "defaultMessage": "Configure new model",
@@ -2019,6 +2095,14 @@
     "defaultMessage": "Outcome",
     "description": "Comparison outcome direction field"
   },
+  "4hkXwM": {
+    "defaultMessage": "Runs per request (including children)",
+    "description": "Label for the experiment Runs page size selector"
+  },
+  "4iMYW6": {
+    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
+    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
+  },
   "4iVjvu": {
     "defaultMessage": "Create a user to get started.",
     "description": "Empty state description for users table"
@@ -2154,6 +2238,10 @@
   "5GCYzy": {
     "defaultMessage": "Experiment Runs - Databricks",
     "description": "Title on a page used to manage MLflow experiments runs"
+  },
+  "5HA2td": {
+    "defaultMessage": "Actions",
+    "description": "Heading for other experiment actions"
   },
   "5JJwul": {
     "defaultMessage": "This file can't be previewed as text. Pull the skill to read it.",
@@ -2303,6 +2391,10 @@
     "defaultMessage": "Detailed assessments",
     "description": "Evaluation review > assessments > detailed assessments > title"
   },
+  "5kAHDh": {
+    "defaultMessage": "Schedule is off",
+    "description": "Experiment issues tab > Run history > Summary of a paused schedule"
+  },
   "5l4Xz/": {
     "defaultMessage": "Clear filters",
     "description": "Button that clears all evaluation runs search, filters, and time range"
@@ -2326,6 +2418,10 @@
   "5qRFq/": {
     "defaultMessage": "Delete",
     "description": "Delete button text"
+  },
+  "5spJ/4": {
+    "defaultMessage": "Save the current prompt as a record in an evaluation dataset. The messages become the record's inputs, and you can optionally store an expected response so you can score it with judges later.",
+    "description": "Intro paragraph at the top of the playground add-to-evaluation-dataset modal"
   },
   "5sy3VL": {
     "defaultMessage": "e.g. 40",
@@ -2375,6 +2471,10 @@
     "defaultMessage": "This key will be saved for reuse.",
     "description": "Text indicating API key will be saved for reuse"
   },
+  "6+BpJY": {
+    "defaultMessage": "The unique identifier used by MLflow APIs.",
+    "description": "Description for the experiment ID setting"
+  },
   "60b0vW": {
     "defaultMessage": "Always show spans with exceptions, regardless of filter conditions",
     "description": "Tooltip for a span filter setting that enables showing spans with exceptions"
@@ -2414,6 +2514,10 @@
   "65QLZO": {
     "defaultMessage": "No data found for trace ID: {traceId}",
     "description": "Body shown in the V4 trace drawer when a trace has no data"
+  },
+  "65nX7o": {
+    "defaultMessage": "Analyzed traces",
+    "description": "Experiment issues tab > Run history > Column header for how many traces a run analyzed"
   },
   "66SAEx": {
     "defaultMessage": "Swap baseline and candidate",
@@ -2462,10 +2566,6 @@
   "6HjFD0": {
     "defaultMessage": "Key name",
     "description": "API key name column header"
-  },
-  "6Hpgz8": {
-    "defaultMessage": "Failed to export traces to datasets.",
-    "description": "Error toast when exporting traces to evaluation datasets fails"
   },
   "6I8pKa": {
     "defaultMessage": "Auth Type:",
@@ -2586,6 +2686,10 @@
   "6csnxr": {
     "defaultMessage": "Delete",
     "description": "Gateway > Endpoints list > Delete button"
+  },
+  "6dHe3a": {
+    "defaultMessage": "Other",
+    "description": "Gateway usage > usage by feature > row for requests not made by an MLflow feature"
   },
   "6dK+y+": {
     "defaultMessage": "Comparison is limited to {limit, number} traces per run. Sessions may have missing turns, and matches and summaries may be incomplete.",
@@ -2743,6 +2847,10 @@
     "defaultMessage": "Evaluate",
     "description": "Experiment page > new run modal > \"evaluate\" button label"
   },
+  "73Wa60": {
+    "defaultMessage": "Try in Playground",
+    "description": "Gateway > Endpoint details > Button that opens the playground with this endpoint selected"
+  },
   "73n+mN": {
     "defaultMessage": "Create Guardrail",
     "description": "Create guardrail button"
@@ -2819,6 +2927,10 @@
     "defaultMessage": "Tags",
     "description": "Label for the tags section"
   },
+  "7KPehV": {
+    "defaultMessage": "Prompt optimization",
+    "description": "Gateway usage > MLflow feature name for prompt optimization"
+  },
   "7KTbHL": {
     "defaultMessage": "Tool Call Correctness",
     "description": "LLM template option"
@@ -2862,10 +2974,6 @@
   "7NfBeq": {
     "defaultMessage": "Display name and description could not be saved",
     "description": "Error notification when updating MCP server display name fails"
-  },
-  "7NvyO+": {
-    "defaultMessage": "Registering every skill under this folder? Run this instead:",
-    "description": "Pointer from single-skill registration to importing every skill under a repository folder"
   },
   "7O0x9Q": {
     "defaultMessage": "Create a custom judge function using the {decorator} decorator. All parameters ({inputs}, {outputs}, {expectations}, {trace}) are optional — include only the ones your logic needs. {link}",
@@ -2967,6 +3075,10 @@
     "defaultMessage": "Duration:",
     "description": "Row title for the duration of runs on the experiment compare runs page"
   },
+  "7kf9c7": {
+    "defaultMessage": "Set the Authorization header through your client's secret settings. Use {format} over HTTPS.",
+    "description": "How to supply the Basic authorization header in generic MCP configuration"
+  },
   "7lROwq": {
     "defaultMessage": "Models",
     "description": "Label for the Models tab in the MLflow experiment navbar"
@@ -3007,6 +3119,10 @@
     "defaultMessage": "Model",
     "description": "Summary model label"
   },
+  "7qIHOl": {
+    "defaultMessage": "Select an endpoint",
+    "description": "Placeholder for budget policy endpoint selector"
+  },
   "7rO5IT": {
     "defaultMessage": "Select reviewers",
     "description": "Review queue: reviewers dropdown placeholder"
@@ -3019,6 +3135,10 @@
     "defaultMessage": "Optional. Define a JSON schema for structured LLM responses.",
     "description": "Hint for the structured output field in the prompt creation modal"
   },
+  "7sIFOJ": {
+    "defaultMessage": "Unable to save the trace archival retention: {reason}",
+    "description": "Inline error shown when the server refuses a change to the experiment trace archival retention, with its reason, such as Permission denied"
+  },
   "7teFL4": {
     "defaultMessage": "Search metric charts",
     "description": "Placeholder for chart search input on the logged model chart view"
@@ -3026,6 +3146,10 @@
   "7tlSUw": {
     "defaultMessage": "Delete runs",
     "description": "Delete evaluation runs action"
+  },
+  "7ulNHG": {
+    "defaultMessage": "Judges",
+    "description": "Gateway usage > MLflow feature name for LLM judges and scorers"
   },
   "7vws6u": {
     "defaultMessage": "Trace",
@@ -3315,6 +3439,10 @@
     "defaultMessage": "All",
     "description": "Experiment issues tab > Filter option that matches every value in a dimension"
   },
+  "8of0GD": {
+    "defaultMessage": "Want to import multiple skills at once?",
+    "description": "Tip pointing from single-skill registration to the repository import command"
+  },
   "8oh0iW": {
     "defaultMessage": "Clear filters",
     "description": "Usage overview > clear metrics filters button"
@@ -3595,6 +3723,10 @@
     "defaultMessage": "Select parameter or metric",
     "description": "Placeholder text for parameter/metric selector in box plot comparison in MLflow"
   },
+  "9dh1iS": {
+    "defaultMessage": "Scheduled weekly on {weekday} at {time} ({zone})",
+    "description": "Experiment issues tab > Run history > Summary of a weekly schedule"
+  },
   "9e0bkg": {
     "defaultMessage": "Base",
     "description": "Small label shown inside the baseline run selector in eval-run comparison mode"
@@ -3614,6 +3746,10 @@
   "9gQk+t": {
     "defaultMessage": "Manage and version prompts using MLflow's Prompt Registry. <link>Learn more</link>",
     "description": "Subtitle for the empty state on the prompts list page"
+  },
+  "9hhQv6": {
+    "defaultMessage": "Issue detection run history",
+    "description": "Experiment issues tab > Run history > Page title"
   },
   "9i4YFp": {
     "defaultMessage": "No assertions recorded for this test.",
@@ -3723,6 +3859,10 @@
     "defaultMessage": "Create MCP server",
     "description": "Button to create a new MCP server"
   },
+  "A0GFGa": {
+    "defaultMessage": "Status",
+    "description": "Experiment issues tab > Run history > Column header for how a run ended"
+  },
   "A0m0mR": {
     "defaultMessage": "You're viewing a shared view. Your changes won't be saved unless you override your own saved view.",
     "description": "Experiment page > shared view banner > explanation that the shared view is read-only"
@@ -3734,6 +3874,10 @@
   "A23pxC": {
     "defaultMessage": "Clear baseline",
     "description": "Label for clearing the selected baseline run"
+  },
+  "A3A88W": {
+    "defaultMessage": "The reference answer to score responses against",
+    "description": "Placeholder for the expected-response editor on the playground add-to-dataset modal"
   },
   "A3bM/D": {
     "defaultMessage": "Assistant",
@@ -3923,6 +4067,10 @@
     "defaultMessage": "Tool call: {name}",
     "description": "Accessible label for an expandable assistant tool-call card"
   },
+  "Ag8fYY": {
+    "defaultMessage": "All endpoints and users in this workspace",
+    "description": "Budget scope label covering every endpoint and user within the current workspace"
+  },
   "AgXTXU": {
     "defaultMessage": "oldest first",
     "description": "Ascending creation date sort direction"
@@ -4018,10 +4166,6 @@
   "Ay8rPx": {
     "defaultMessage": "Save",
     "description": "Save judge button text"
-  },
-  "AyGE3g": {
-    "defaultMessage": "Add to evaluation dataset",
-    "description": "Bulk action that adds the selected traces to an evaluation dataset"
   },
   "AyceYA": {
     "defaultMessage": "Served LLM model",
@@ -4487,6 +4631,10 @@
     "defaultMessage": "Local packages",
     "description": "MCP compare packages heading"
   },
+  "CKH7uA": {
+    "defaultMessage": "Unable to save the experiment name.",
+    "description": "Inline error shown when an experiment rename fails"
+  },
   "CKwhUr": {
     "defaultMessage": "Move to Todo",
     "description": "Review focused view: send a completed/declined trace back to the to-do list"
@@ -4503,6 +4651,10 @@
     "defaultMessage": "Run judges",
     "description": "Button text for running multiple judges"
   },
+  "COgyHP": {
+    "defaultMessage": "Reject requests",
+    "description": "Option of the budget policy \"On exceeded\" selector that rejects requests"
+  },
   "CPO2ro": {
     "defaultMessage": "GenAI apps & agents",
     "description": "A short label for custom experiments automatically identified as being focused on generative AI app and agent development"
@@ -4514,6 +4666,10 @@
   "CRr6Tx": {
     "defaultMessage": "Create and manage judges",
     "description": "Title for the empty state of the judges page"
+  },
+  "CSjnsL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the playground success toast's dataset list whose existing record with the same inputs was updated"
   },
   "CSrxJY": {
     "defaultMessage": "Aliases allow you to assign a mutable, named reference to a particular MCP server version.",
@@ -4611,6 +4767,10 @@
     "defaultMessage": "Add filter",
     "description": "Button to add a filter row in the eval-runs filter"
   },
+  "Ch35p5": {
+    "defaultMessage": "Delete experiment",
+    "description": "Label for deleting the experiment"
+  },
   "Chht41": {
     "defaultMessage": "Select at least 2 runs to compare",
     "description": "Tooltip for the eval-runs compare button when fewer than 2 runs are selected"
@@ -4638,6 +4798,10 @@
   "CpLnGS": {
     "defaultMessage": "Metrics",
     "description": "Table title text for metrics table in the model comparison page"
+  },
+  "CpfNNE": {
+    "defaultMessage": "Skipped {skippedTraceCount, plural, one {# incomplete or unavailable trace} other {# incomplete or unavailable traces}}.",
+    "description": "Appended to the add-to-evaluation-datasets success toast when some selected traces produced no dataset record"
   },
   "CruI7o": {
     "defaultMessage": "Latest version",
@@ -4710,10 +4874,6 @@
   "D99bil": {
     "defaultMessage": "An error occurred while rendering chat sessions.",
     "description": "Description for default error message in the MLflow experiment chat sessions page"
-  },
-  "D9NBgY": {
-    "defaultMessage": "View progress",
-    "description": "Link to the issue detection run page from the job-started notification"
   },
   "DAXO9O": {
     "defaultMessage": "{count, plural, one {# regression} other {# regressions}} for {column} in {run} compared with baseline",
@@ -4814,6 +4974,10 @@
   "DTu1X9": {
     "defaultMessage": "Permission denied",
     "description": "Title for Skill detail permission-denied state"
+  },
+  "DTxpI5": {
+    "defaultMessage": "Connect your AI assistant to this MLflow server to explore experiments, compare runs, and review traces.",
+    "description": "Subtitle explaining what the tracking server MCP connection enables"
   },
   "DUnrWL": {
     "defaultMessage": "Run Name:",
@@ -5059,6 +5223,10 @@
     "defaultMessage": "{reviewed} of {total} reviewed ({percentage}%)",
     "description": "Review focused view: queue progress summary"
   },
+  "ELl1bW": {
+    "defaultMessage": "Deletes this experiment. Deleted experiments can be restored.",
+    "description": "Description for deleting the experiment in OSS MLflow, where deletion is a soft delete"
+  },
   "EN0lUA": {
     "defaultMessage": "Columns",
     "description": "Label for the column selector button in the logged model list page"
@@ -5203,6 +5371,10 @@
     "defaultMessage": "Couldn't open the selected trace",
     "description": "Title of the error shown when an evaluation run cannot validate a selected trace"
   },
+  "F2TgRO": {
+    "defaultMessage": "Updated the existing record in {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground when every selected dataset already had a record with the same inputs, so those records were updated"
+  },
   "F2cMi+": {
     "defaultMessage": "API providers",
     "description": "Provider picker section label for assistant providers backed by external hosted APIs"
@@ -5270,6 +5442,10 @@
   "FFe+Ug": {
     "defaultMessage": "Type a value",
     "description": "Key-value tag editor modal > Value input placeholder"
+  },
+  "FGnPTW": {
+    "defaultMessage": "Applies to",
+    "description": "Budget scope label"
   },
   "FHJ1NN": {
     "defaultMessage": "Endpoint Name",
@@ -5359,6 +5535,10 @@
     "defaultMessage": "Comparing {count} traces",
     "description": "Comparing traces title"
   },
+  "FbhstH": {
+    "defaultMessage": "Applies to",
+    "description": "Budget scope column header"
+  },
   "Fbx0Vd": {
     "defaultMessage": "Refresh evaluation runs",
     "description": "Tooltip for the refresh evaluation runs button in the eval-runs toolbar"
@@ -5395,10 +5575,6 @@
     "defaultMessage": "Key:",
     "description": "Label for tag key in modal"
   },
-  "FhnIR9": {
-    "defaultMessage": "Exporting to multi-turn datasets is not yet supported.",
-    "description": "Error message when trying to export traces to a multiturn dataset"
-  },
   "FiKsFK": {
     "defaultMessage": "Last modified",
     "description": "Header for the last modified column in the registered prompts table"
@@ -5422,6 +5598,10 @@
   "Fk7Mme": {
     "defaultMessage": "{count, plural, one {# user queue} other {# user queues}}",
     "description": "Manage review questions: count of user queues affected by deleting the question"
+  },
+  "Fm3kcN": {
+    "defaultMessage": "Failed to add traces to datasets.",
+    "description": "Error toast when adding traces to evaluation datasets fails"
   },
   "FmKAee": {
     "defaultMessage": "Observability",
@@ -5519,6 +5699,10 @@
     "defaultMessage": "Persona",
     "description": "Column label for simulation persona"
   },
+  "G4t9vF": {
+    "defaultMessage": "Duration",
+    "description": "Experiment issues tab > Run history > Column header for how long a run took"
+  },
   "G4tB4L": {
     "defaultMessage": "Key",
     "description": "Aria label for a skill tag key"
@@ -5574,6 +5758,10 @@
   "GC9Wxs": {
     "defaultMessage": "Reset to defaults",
     "description": "Menu item that resets the traces table column visibility to defaults"
+  },
+  "GCLJQD": {
+    "defaultMessage": "View run history",
+    "description": "Experiment issues tab > Empty state link to the detection run history"
   },
   "GDenB3": {
     "defaultMessage": "Metrics",
@@ -5634,6 +5822,10 @@
   "GNXbJl": {
     "defaultMessage": "Created: {time}",
     "description": "Run creation time in the evaluation metric timeline tooltip"
+  },
+  "GP5P7w": {
+    "defaultMessage": "Trigger",
+    "description": "Experiment issues tab > Run history > Column header for what started a run"
   },
   "GPOTWh": {
     "defaultMessage": "Tools",
@@ -5839,6 +6031,10 @@
     "defaultMessage": "Edit tags for version {version}",
     "description": "Title for editing tags on a skill version"
   },
+  "H6IGV4": {
+    "defaultMessage": "Edit permission on this experiment is required to create a dataset.",
+    "description": "Tooltip explaining why dataset creation is disabled"
+  },
   "H6aarx": {
     "defaultMessage": "Reset to saved",
     "description": "Menu item that discards unsaved edits and re-applies the active saved view's stored state"
@@ -5866,6 +6062,10 @@
   "HCAsed": {
     "defaultMessage": "Aliases:",
     "description": "MCP compare metadata aliases label"
+  },
+  "HDs3Rm": {
+    "defaultMessage": "Specific endpoint",
+    "description": "Budget scope option limiting the policy to one endpoint"
   },
   "HF6L/f": {
     "defaultMessage": "Monitor quality metrics from scorers",
@@ -6107,6 +6307,10 @@
     "defaultMessage": "All",
     "description": "Evaluation review > sidebar list of evaluation results > filter control > option for filtering evaluation results with no filter"
   },
+  "HqeTC9": {
+    "defaultMessage": "Issue detection run history",
+    "description": "Experiment issues tab > Breadcrumb leaf for the detection runs an experiment has recorded"
+  },
   "HqjnLn": {
     "defaultMessage": "The delta with baseline run is {delta}{percent}.",
     "description": "Delta and optional percent difference in a comparison run summary"
@@ -6187,10 +6391,6 @@
     "defaultMessage": "Manage workspace {name}",
     "description": "Aria label on the gear icon for managing a workspace"
   },
-  "IAuo/5": {
-    "defaultMessage": "Display",
-    "description": "Display control in session migration illustration"
-  },
   "IAyAgH": {
     "defaultMessage": "Move up",
     "description": "Experiment page > compare runs tab > chart header > move up option"
@@ -6199,6 +6399,10 @@
     "defaultMessage": "Description",
     "description": "Label for descriptions section on the logged models details page"
   },
+  "IC//6u": {
+    "defaultMessage": "Next run {when}",
+    "description": "Experiment issues tab > Run history > When the schedule next fires, beside what it does"
+  },
   "ICg2LX": {
     "defaultMessage": "Disable the new model stages",
     "description": "Model registry > Switcher for the new model registry UI containing aliases > disable confirmation modal title"
@@ -6206,6 +6410,10 @@
   "ICtiKS": {
     "defaultMessage": "Delete",
     "description": "OK button text for model version deletion modal in model versions view page"
+  },
+  "ID1GO5": {
+    "defaultMessage": "MLflow documentation",
+    "description": "Link to MCP documentation"
   },
   "ID3XkJ": {
     "defaultMessage": "New password and confirmation do not match",
@@ -6234,10 +6442,6 @@
   "IFJQom": {
     "defaultMessage": "{count, plural, one {# question} other {# questions}} selected",
     "description": "Create review queue: questions dropdown selected-count summary"
-  },
-  "IG9BAn": {
-    "defaultMessage": "GitHub links don't show where a branch name ends, so this assumes the branch is {ref}. If the branch name contains a slash, correct the branch and path under Advanced settings.",
-    "description": "Warning that a GitHub link's branch and path split is a guess"
   },
   "IHyeUr": {
     "defaultMessage": "Stage",
@@ -6507,6 +6711,10 @@
     "defaultMessage": "Filters{numFilters}",
     "description": "Evaluation review > evaluations list > filter dropdown button"
   },
+  "JA+Gce": {
+    "defaultMessage": "The location where run artifacts are stored.",
+    "description": "Description for the experiment artifact location setting"
+  },
   "JBZ+Q+": {
     "defaultMessage": "Delete saved view",
     "description": "Title of the confirmation dialog for deleting a saved experiment view"
@@ -6514,6 +6722,10 @@
   "JBt+0g": {
     "defaultMessage": "Aliases:",
     "description": "MCP server version detail aliases label"
+  },
+  "JCIDap": {
+    "defaultMessage": "Experiment name",
+    "description": "Label for the experiment name setting"
   },
   "JCboZ7": {
     "defaultMessage": "Path copied",
@@ -6535,6 +6747,10 @@
     "defaultMessage": "Add",
     "description": "Model registry > model version table > metadata column > 'add' button label"
   },
+  "JIHfM/": {
+    "defaultMessage": "The prompt changed after the last run, so its reply is not pre-filled. Run the prompt again to pre-fill it.",
+    "description": "Hint on the playground add-to-dataset modal when the latest reply was generated from different inputs than the current prompt"
+  },
   "JJ43Fa": {
     "defaultMessage": "Error",
     "description": "Title for error fallback component in Trace Explorer UI"
@@ -6554,6 +6770,10 @@
   "JM3sti": {
     "defaultMessage": "Auto-discover tools",
     "description": "MCP server auto-discover tools button"
+  },
+  "JMe3g3": {
+    "defaultMessage": "Window covered",
+    "description": "Experiment issues tab > Run history > Column header for the trace window a scheduled run covered"
   },
   "JNS471": {
     "defaultMessage": "No results. Try using a different keyword or adjusting your filters.",
@@ -6667,6 +6887,10 @@
     "defaultMessage": "Sample rate:",
     "description": "Sample rate label for scorer"
   },
+  "JfK0db": {
+    "defaultMessage": "Daily",
+    "description": "Budget reset period of 1 day"
+  },
   "JfLrpE": {
     "defaultMessage": "Add tags",
     "description": "Label for the add tags button in the MCP servers table"
@@ -6706,6 +6930,10 @@
   "JnS8nS": {
     "defaultMessage": "Loading run details",
     "description": "Loading label for evaluation run sidebar"
+  },
+  "Jni6h2": {
+    "defaultMessage": "{count, plural, one {Day} other {Days}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Days\""
   },
   "JnidmZ": {
     "defaultMessage": "Add row",
@@ -7123,10 +7351,6 @@
     "defaultMessage": "Transport type",
     "description": "Remote transport type label"
   },
-  "L5uIah": {
-    "defaultMessage": "Registering every skill in this repository? Run this instead:",
-    "description": "Pointer from single-skill registration to the repository import command"
-  },
   "L71uzj": {
     "defaultMessage": "Provider",
     "description": "Dimension toggle option for provider"
@@ -7231,6 +7455,10 @@
     "defaultMessage": "Artifact evaluation",
     "description": "A tooltip for the view mode switcher in the experiment view, corresponding to artifact evaluation view"
   },
+  "LUBoMz": {
+    "defaultMessage": "Key-value labels for organizing and finding this experiment.",
+    "description": "Description for the experiment tags setting"
+  },
   "LWkwgO": {
     "defaultMessage": "Added {count, plural, one {# trace} other {# traces}} to review.",
     "description": "Add to review queue: success toast after traces are added"
@@ -7278,10 +7506,6 @@
   "LiW/yM": {
     "defaultMessage": "Download as SVG",
     "description": "Experiment page > compare runs tab > chart header > download as SVG option"
-  },
-  "LjeQn8": {
-    "defaultMessage": "This experiment's issue detection settings could not be refreshed, so this run uses the last ones loaded. Reopen this dialog to try again.",
-    "description": "Warning in the issue detection modal shown when the saved detection settings could not be refreshed and the previously loaded ones are used"
   },
   "Ll6vbT": {
     "defaultMessage": "Model versions in the `{currentStage}` stage will be moved to the `Archived` stage.",
@@ -7439,6 +7663,10 @@
     "defaultMessage": "Source",
     "description": "Trace filter field: source name"
   },
+  "MFHrh9": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Button text for adding a trace to an evaluation dataset"
+  },
   "MFrVJW": {
     "defaultMessage": "Create skill version",
     "description": "Title for adding a skill version"
@@ -7458,10 +7686,6 @@
   "MHWark": {
     "defaultMessage": "Year",
     "description": "Time unit: year"
-  },
-  "MHhHib": {
-    "defaultMessage": "branch {ref}",
-    "description": "Git ref in the skill location summary"
   },
   "MJGFlf": {
     "defaultMessage": "Loading endpoints...",
@@ -7687,10 +7911,6 @@
     "defaultMessage": "Custom category",
     "description": "Issue detection settings modal > Custom category field label"
   },
-  "Myqag6": {
-    "defaultMessage": "View details",
-    "description": "Link to the issue detection run page from the failure notification"
-  },
   "N/Svk+": {
     "defaultMessage": "Guidelines",
     "description": "LLM template option"
@@ -7755,10 +7975,6 @@
     "defaultMessage": "{count, plural, =1 {1 month} other {# months}} ago",
     "description": "Time duration in months"
   },
-  "N7BCue": {
-    "defaultMessage": "Create dataset",
-    "description": "Create evaluation dataset button"
-  },
   "N7KBFa": {
     "defaultMessage": "Create view",
     "description": "Menu item to create a new custom trace view"
@@ -7819,6 +8035,10 @@
     "defaultMessage": "Edit tags",
     "description": "Bulk action that edits the tags on the single selected trace"
   },
+  "NJ07W8": {
+    "defaultMessage": "Learn more about MCP in the {docs}.",
+    "description": "Footer linking to the MLflow documentation from MCP setup"
+  },
   "NJ1bYP": {
     "defaultMessage": "{fieldName} are identical",
     "description": "Default text in data table where items are identical in the model comparison page"
@@ -7842,6 +8062,10 @@
   "NMZBYc": {
     "defaultMessage": "From server.json: {url}",
     "description": "Tooltip for server.json icon"
+  },
+  "NMyCyV": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Bulk action that adds the selected traces to evaluation datasets"
   },
   "NN/30s": {
     "defaultMessage": "Create",
@@ -7938,10 +8162,6 @@
   "Ncu7Xt": {
     "defaultMessage": "One last step to run issue detection",
     "description": "Headline of the API key step in the issue detection modal"
-  },
-  "NekUba": {
-    "defaultMessage": "Add to dataset",
-    "description": "Button text for adding a trace to an evaluation dataset"
   },
   "NfKgNa": {
     "defaultMessage": "Win",
@@ -8111,6 +8331,10 @@
     "defaultMessage": "+{count}",
     "description": "Compact suffix on the traces table tags column indicating how many additional tags are hidden in the preview"
   },
+  "OCBP3+": {
+    "defaultMessage": "Specific user",
+    "description": "Budget scope option limiting the policy to one user"
+  },
   "OCZ6Y6": {
     "defaultMessage": "Git branch",
     "description": "Column label for the git branch the trace was produced on"
@@ -8239,6 +8463,10 @@
     "defaultMessage": "{agentFunction} (source digest: {digest})",
     "description": "Eval run detail: tooltip on the evaluated agent function with the digest of its source code"
   },
+  "OX5CBk": {
+    "defaultMessage": "Add to datasets",
+    "description": "Label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
+  },
   "OXcY79": {
     "defaultMessage": "Profile",
     "description": "Label for the profile field in the V2 evaluation dataset metadata modal"
@@ -8267,6 +8495,10 @@
     "defaultMessage": "Expectations added for a trace",
     "description": "Description for expectations variable"
   },
+  "OeNC7r": {
+    "defaultMessage": "The detection runs this experiment has recorded could not be read. Nothing has been lost.",
+    "description": "Experiment issues tab > Run history > Body when the run history could not be read"
+  },
   "OePzrg": {
     "defaultMessage": "Only the most recent 100 versions are shown.",
     "description": "Hint when a registry entity has more versions than its detail page lists"
@@ -8274,6 +8506,10 @@
   "OfLABN": {
     "defaultMessage": "Close",
     "description": "Error modal close button text"
+  },
+  "Ofjush": {
+    "defaultMessage": "Assessments",
+    "description": "Trace filter field dropdown section for feedback and expectation fields"
   },
   "OhVnQ5": {
     "defaultMessage": "Record saved",
@@ -8375,6 +8611,10 @@
     "defaultMessage": "Classification",
     "description": "Label for experiments focused on classification modeling"
   },
+  "P0+7As": {
+    "defaultMessage": "Could not load this experiment's run history",
+    "description": "Experiment issues tab > Run history > Title when the run history could not be read"
+  },
   "P037Va": {
     "defaultMessage": "Passed",
     "description": "Pass status pill in the regression-test detail"
@@ -8454,6 +8694,10 @@
   "PIPzZY": {
     "defaultMessage": "General",
     "description": "Sidebar link: Settings > General"
+  },
+  "PJ8kMV": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Sidebar action opening the tracking server MCP connection drawer"
   },
   "PJNUxu": {
     "defaultMessage": "Run judges",
@@ -8559,6 +8803,10 @@
     "defaultMessage": "Track every version of your model to understand how quality changes over time. {learnMoreLink}",
     "description": "Empty state description displayed when no models are logged in the machine learning logged models list page"
   },
+  "Pc2QXV": {
+    "defaultMessage": "To override the default workspace, use this command for {workspace} instead",
+    "description": "Heading for the alternative Claude Code command with a workspace header"
+  },
   "PcVvLL": {
     "defaultMessage": "Spans",
     "description": "Header for the spans column within the MLflow trace UI"
@@ -8635,6 +8883,10 @@
     "defaultMessage": "Select endpoint",
     "description": "Placeholder for endpoint selector"
   },
+  "PuAOdF": {
+    "defaultMessage": "Found {newCount, plural, one {1 new issue} other {# new issues}} across {traceCount, plural, one {1 trace} other {# traces}}.",
+    "description": "Notification body shown when every issue an issue detection job found is newly reported"
+  },
   "PuXTcZ": {
     "defaultMessage": "Welcome to MLflow",
     "description": "Workspace landing page title"
@@ -8642,6 +8894,10 @@
   "PuoR9y": {
     "defaultMessage": "Copy the prompt below to fix this issue with your coding agent.",
     "description": "Experiment issues tab > Issue detail > Fix this issue section > Explains what the prompt below is for"
+  },
+  "PurQkQ": {
+    "defaultMessage": "Show import command",
+    "description": "Expand the skill repository import tip"
   },
   "Pv88gx": {
     "defaultMessage": "Model",
@@ -8674,6 +8930,10 @@
   "PzRXSn": {
     "defaultMessage": "Sort by created, {direction}",
     "description": "Accessible label for sorting evaluation runs by creation date in the dataset side panel"
+  },
+  "PzhlAQ": {
+    "defaultMessage": "Experiment name is required.",
+    "description": "Inline error shown when the experiment name is empty"
   },
   "PzytKT": {
     "defaultMessage": "Always show parents of matched spans, regardless of filter conditions",
@@ -8751,6 +9011,10 @@
     "defaultMessage": "No parameters match the search filter",
     "description": "Run page > Overview > Parameters table > No results after filtering"
   },
+  "QDRs8F": {
+    "defaultMessage": "Edit tags",
+    "description": "Accessible label and tooltip for the icon button that edits experiment tags in Settings"
+  },
   "QEL+JO": {
     "defaultMessage": "This assessment is the root cause of the overall evaluation failure.",
     "description": "Root cause assessment hint that explains that this assessment is causing the overall assessment to fail."
@@ -8758,6 +9022,10 @@
   "QEiCO8": {
     "defaultMessage": "The location, ref, or path is too long.",
     "description": "Validation error when a skill source field exceeds the length limit"
+  },
+  "QEm0Sg": {
+    "defaultMessage": "Retry",
+    "description": "Link-styled button to retry saving a setting"
   },
   "QGiy9C": {
     "defaultMessage": "About this run",
@@ -8790,6 +9058,10 @@
   "QLRaAz": {
     "defaultMessage": "Select all rows on this page",
     "description": "Aria label for the select-all checkbox in the V2 dataset records table header"
+  },
+  "QLY6UU": {
+    "defaultMessage": "Rename",
+    "description": "Rename evaluation runs action"
   },
   "QMCliz": {
     "defaultMessage": "Measure and compare LLM quality with built-in and custom scorers.",
@@ -8866,10 +9138,6 @@
   "Qb78hE": {
     "defaultMessage": "Messages",
     "description": "Subsection header listing messages of the selected prompt version on the playground prompt-registry picker modal"
-  },
-  "QcEYpD": {
-    "defaultMessage": "Add to evaluation dataset",
-    "description": "Add traces to evaluation dataset action"
   },
   "Qdc7KV": {
     "defaultMessage": "Sort issues",
@@ -9035,6 +9303,10 @@
     "defaultMessage": "Search run names for “{text}”",
     "description": "Run a plain text evaluation run-name search"
   },
+  "RDXmoF": {
+    "defaultMessage": "The budget applies only to requests made by this authenticated user. Requires server authentication to be enabled.",
+    "description": "Helper text for per-user budget scope"
+  },
   "RDg+Pl": {
     "defaultMessage": "Time",
     "description": "Label for the time select dropdown for experiment runs view"
@@ -9094,6 +9366,10 @@
   "RQ80MZ": {
     "defaultMessage": "You're not assigned to this queue, so you can't submit reviews here.",
     "description": "Review focused view: viewing a queue the reviewer is not assigned to"
+  },
+  "RQMby+": {
+    "defaultMessage": "Usage by Feature",
+    "description": "Title for the gateway usage breakdown by built-in MLflow feature"
   },
   "RQad6L": {
     "defaultMessage": "Capture inputs, tool calls, latency, and cost to understand how your agent behaves.",
@@ -9174,6 +9450,10 @@
   "RgVN+O": {
     "defaultMessage": "View all",
     "description": "Home page news section view more link"
+  },
+  "RgW12o": {
+    "defaultMessage": "This endpoint was deleted, or you don't have access to it. If it was deleted, edit the policy to choose another endpoint, or delete the policy.",
+    "description": "Tooltip explaining that an endpoint-scoped budget policy points at an endpoint missing from the endpoint list"
   },
   "RhQhT4": {
     "defaultMessage": "Model",
@@ -9334,6 +9614,10 @@
   "SAxj6I": {
     "defaultMessage": "Create budget policy",
     "description": "Gateway > Budgets page > Create budget policy button"
+  },
+  "SB5xKN": {
+    "defaultMessage": "Model",
+    "description": "Experiment issues tab > Run history > Column header for the model a run ran against"
   },
   "SBRP1X": {
     "defaultMessage": "Review real traces to surface failure modes and quality issues worth fixing.",
@@ -9599,9 +9883,17 @@
     "defaultMessage": "Go to the run",
     "description": "Tooltip for the run name cell in the evaluation runs table, opening the run page in a new tab"
   },
+  "T4NU1X": {
+    "defaultMessage": "Feature",
+    "description": "Column header for the MLflow feature name"
+  },
   "T4eipT": {
     "defaultMessage": "Line Smoothness",
     "description": "Label for the smoothness slider for the graph plot for metrics"
+  },
+  "T5zZ1W": {
+    "defaultMessage": "Username, e.g., alice",
+    "description": "Budget username placeholder"
   },
   "T7O9h/": {
     "defaultMessage": "Search traces by id or input",
@@ -9703,6 +9995,10 @@
     "defaultMessage": "{runName} session turns",
     "description": "Trace block for one run in an expanded session comparison"
   },
+  "TULATU": {
+    "defaultMessage": "User",
+    "description": "Tag marking a per-user budget policy"
+  },
   "TWnsnV": {
     "defaultMessage": "Run Name",
     "description": "Column header for run name in the evaluation runs table"
@@ -9722,6 +10018,10 @@
   "TXwmoT": {
     "defaultMessage": "Git branch",
     "description": "Usage overview > metrics filter > git branch column option label"
+  },
+  "TYxoXz": {
+    "defaultMessage": "Tool call: {names}",
+    "description": "Preview of an assistant turn in the playground add-to-dataset modal that only calls tools; lists the called tool names"
   },
   "TZ2shB": {
     "defaultMessage": "Turn {turnNumber}",
@@ -9859,10 +10159,6 @@
     "defaultMessage": "A fingerprint of all scorers in this run.",
     "description": "Tooltip explaining what the eval run scorers digest identifies"
   },
-  "Tyh+hX": {
-    "defaultMessage": "This experiment's issue detection settings could not be read, so this run will use the defaults: all focus areas and no saved priorities.",
-    "description": "Warning in the issue detection modal shown when the saved detection settings could not be loaded"
-  },
   "U+0wfV": {
     "defaultMessage": "Trace name",
     "description": "Column selector label for the trace-name column"
@@ -9983,6 +10279,10 @@
     "defaultMessage": "Add a run to compare against the baseline.",
     "description": "Details tab of the eval-run comparison when only the baseline run is selected"
   },
+  "UKPSF6": {
+    "defaultMessage": "This limit includes child runs even when collapsed, so parent rows may be fewer.",
+    "description": "Explanation that the Runs page size limits all matching runs rather than parent rows"
+  },
   "UL6Pya": {
     "defaultMessage": "Run stats",
     "description": "Heading for the run statistics section in the evaluation run sidebar"
@@ -9994,6 +10294,10 @@
   "ULljUX": {
     "defaultMessage": "Filter: {filterString}",
     "description": "Filter display for scorer"
+  },
+  "UN4ej5": {
+    "defaultMessage": "Tags",
+    "description": "Label for the experiment tags setting"
   },
   "UOhcg0": {
     "defaultMessage": "{count, number} traces scored",
@@ -10055,6 +10359,10 @@
     "defaultMessage": "Please select 2 runs to compare",
     "description": "Tooltip for disabled compare action in evaluation runs table actions"
   },
+  "UbA/Y5": {
+    "defaultMessage": "Scheduled",
+    "description": "Experiment issues tab > Run history > Trigger pill for a run the schedule fired"
+  },
   "UbXw8O": {
     "defaultMessage": "Expectations",
     "description": "Label for the expectations section in the assessments pane"
@@ -10078,6 +10386,10 @@
   "UgF7ax": {
     "defaultMessage": "Status",
     "description": "Label for the status of a logged model on the logged model details page"
+  },
+  "UgVp7H": {
+    "defaultMessage": "Endpoint",
+    "description": "Accessible label for the budget policy endpoint selector"
   },
   "UhdPmo": {
     "defaultMessage": "Transition to",
@@ -10187,6 +10499,10 @@
     "defaultMessage": "Flag for review",
     "description": "Assign traces to reviewers via a review queue action"
   },
+  "V/m6G2": {
+    "defaultMessage": "Experiment load error: {errorMessage}",
+    "description": "Error shown when experiment Settings cannot load the experiment"
+  },
   "V0/5Oy": {
     "defaultMessage": "Model: {model}",
     "description": "Display of default model for selected provider"
@@ -10291,6 +10607,10 @@
     "defaultMessage": "This view is too large to save.",
     "description": "Error toast shown when a saved traces view exceeds the experiment-tag size limit"
   },
+  "VMBDPp": {
+    "defaultMessage": "None of the selected traces could be added because they are incomplete or unavailable.",
+    "description": "Error toast when none of the selected traces can be turned into evaluation dataset records"
+  },
   "VMHghH": {
     "defaultMessage": "Latest version:",
     "description": "Quick connect modal latest version label"
@@ -10306,6 +10626,10 @@
   "VN5B4N": {
     "defaultMessage": "General",
     "description": "Accordion section header for general settings"
+  },
+  "VNZMMs": {
+    "defaultMessage": "No endpoints available",
+    "description": "Placeholder for the budget policy endpoint selector when no endpoints exist"
   },
   "VOP7Y5": {
     "defaultMessage": "No guardrails match your search.",
@@ -10423,6 +10747,10 @@
     "defaultMessage": "Deleted traces cannot be restored. Are you sure you want to proceed?",
     "description": "Experiment page > traces view controls > Delete traces modal > Confirmation message"
   },
+  "VhkBIs": {
+    "defaultMessage": "Experiment settings",
+    "description": "Title of the experiment Settings page"
+  },
   "ViqP7B": {
     "defaultMessage": "Traces",
     "description": "Label for the traces tab in the MLflow experiment navbar"
@@ -10458,6 +10786,10 @@
   "VmDLSS": {
     "defaultMessage": "Select a built-in judge or create a custom one.",
     "description": "Hint text for LLM judge selection"
+  },
+  "VmQ8Jc": {
+    "defaultMessage": "Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.",
+    "description": "Success toast after adding traces to evaluation datasets; datasets is a list of dataset links"
   },
   "VnnPrX": {
     "defaultMessage": "Enable Usage Tracking in the Overview tab to view usage metrics",
@@ -10506,6 +10838,10 @@
   "VuqpXo": {
     "defaultMessage": "AI Registry",
     "description": "Sidebar label for the AI Registry section"
+  },
+  "Vv6dy3": {
+    "defaultMessage": "Hourly",
+    "description": "Budget reset period of 1 hour"
   },
   "VwxvII": {
     "defaultMessage": "forecasting",
@@ -10771,6 +11107,10 @@
     "defaultMessage": "New icon theme",
     "description": "Registry icon editor label for the theme of an icon being added"
   },
+  "WkjE8U": {
+    "defaultMessage": "Copy artifact location",
+    "description": "Accessible label for the button that copies the experiment artifact location in Settings"
+  },
   "WlZLz9": {
     "defaultMessage": "Expectations Guidelines",
     "description": "LLM template option"
@@ -10827,6 +11167,10 @@
     "defaultMessage": "<link>Learn more about budget time windows.</link>",
     "description": "Tooltip with link to budget time windows documentation"
   },
+  "Wutk8u": {
+    "defaultMessage": "Add this entry to your client's MCP server list",
+    "description": "Heading for a named HTTP server entry to merge into a client's JSON configuration"
+  },
   "Wv+BbS": {
     "defaultMessage": "Parameters must be a JSON object",
     "description": "Inline error shown when tool parameters are valid JSON but not an object"
@@ -10858,10 +11202,6 @@
   "WzOAWU": {
     "defaultMessage": "Duration",
     "description": "Trace filter field: execution time"
-  },
-  "Wzhsx4": {
-    "defaultMessage": "Click the \"Group by session\" button to see the session-level view.",
-    "description": "Instruction explaining how to access the session-level view in the Traces tab"
   },
   "X+Bggt": {
     "defaultMessage": "Analyze: {range}",
@@ -10915,6 +11255,10 @@
     "defaultMessage": "Off",
     "description": "Usage tracking disabled state"
   },
+  "X6/fKP": {
+    "defaultMessage": "Unable to save the experiment name: {reason}",
+    "description": "Inline error shown when the server refuses an experiment rename, with its reason, such as Permission denied"
+  },
   "X6P8tX": {
     "defaultMessage": "No models found",
     "description": "Empty state title displayed when all models are filtered out in the logged models list page"
@@ -10923,6 +11267,10 @@
     "defaultMessage": "Custom LLM-as-a-judge ({llmCount})",
     "description": "Label for the custom LLM-as-a-judge filter pill in the run evaluation modal"
   },
+  "X7xZvw": {
+    "defaultMessage": "Ad hoc",
+    "description": "Experiment issues tab > Run history > Trigger pill for a run somebody started by hand"
+  },
   "X8OaXU": {
     "defaultMessage": "Scheduled",
     "description": "Run page > Overview > Run status cell > Value for scheduled state"
@@ -10930,6 +11278,10 @@
   "X8lcGb": {
     "defaultMessage": "Time in milliseconds",
     "description": "Placeholder for the duration filter value input"
+  },
+  "XAWjad": {
+    "defaultMessage": "These settings apply to this experiment only. For settings across MLflow, go to <link>Settings</link>.",
+    "description": "Subtitle of the experiment Settings page, linking to MLflow's own Settings page"
   },
   "XB7wGu": {
     "defaultMessage": "Manual setup",
@@ -10963,6 +11315,10 @@
     "defaultMessage": "Key is required if value is present",
     "description": "Error message for required key in trace tag assignment modal"
   },
+  "XGI2LK": {
+    "defaultMessage": "Runs appear here once you detect issues from the Issues tab, or once you turn on a schedule.",
+    "description": "Experiment issues tab > Run history > Empty state body with no schedule to name"
+  },
   "XGfSst": {
     "defaultMessage": "Input",
     "description": "Label for an assistant tool call's input"
@@ -10991,6 +11347,10 @@
     "defaultMessage": "Reset period",
     "description": "Budget reset period column header"
   },
+  "XLIJ6w": {
+    "defaultMessage": "Add expected response",
+    "description": "Label of the checkbox that opts into storing an expected response on the playground add-to-dataset modal"
+  },
   "XLSmZx": {
     "defaultMessage": "Create prompt version",
     "description": "A header for the create prompt version modal in the prompt management UI"
@@ -11014,6 +11374,10 @@
   "XREd2h": {
     "defaultMessage": "Learn more",
     "description": "Link text in column header tooltip that opens documentation in a new tab"
+  },
+  "XSDjEY": {
+    "defaultMessage": "You don't have access to any workspaces yet. Ask an administrator to create a workspace or grant you access.",
+    "description": "Home page workspaces empty state description for users who can't create workspaces"
   },
   "XUSSA9": {
     "defaultMessage": "Sort",
@@ -11271,6 +11635,10 @@
     "defaultMessage": "Save",
     "description": "Save-changes button on the dataset record drawer footer"
   },
+  "YMP608": {
+    "defaultMessage": "Select at most {max} traces.",
+    "description": "Tooltip on the disabled Run button when more traces are selected than one run accepts"
+  },
   "YNcXIi": {
     "defaultMessage": "Run",
     "description": "Run label column in a trace comparison"
@@ -11342,6 +11710,10 @@
   "YYqxG3": {
     "defaultMessage": "No matching users",
     "description": "Add to review queue: no users match the search"
+  },
+  "YZB/ur": {
+    "defaultMessage": "Adding to multi-turn datasets is not yet supported.",
+    "description": "Error message when a multi-turn evaluation dataset is selected in the dataset picker"
   },
   "YZDyOo": {
     "defaultMessage": "Path:",
@@ -11507,10 +11879,6 @@
     "defaultMessage": "Date created",
     "description": "Creation date row in evaluation run configuration comparison"
   },
-  "ZBRK9J": {
-    "defaultMessage": "Export traces to datasets",
-    "description": "Export traces to dataset modal title"
-  },
   "ZBZBrn": {
     "defaultMessage": "Input /1M",
     "description": "Table header for input cost"
@@ -11538,6 +11906,10 @@
   "ZIR7dS": {
     "defaultMessage": "Tall",
     "description": "Traces table row-height option: tall rows with longer text previews"
+  },
+  "ZIerTz": {
+    "defaultMessage": "Feature",
+    "description": "Gateway usage > metrics filter > MLflow feature column option label"
   },
   "ZJK1e+": {
     "defaultMessage": "The Sessions view has moved to the Traces tab.",
@@ -11606,6 +11978,10 @@
   "ZYBoeF": {
     "defaultMessage": "Transition to",
     "description": "Text for activity description under confirmation modal for model\n             version stage transition"
+  },
+  "ZYKZkE": {
+    "defaultMessage": "{count, plural, one {Minute} other {Minutes}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"15 Minutes\""
   },
   "Za9+Cg": {
     "defaultMessage": "Pass",
@@ -11723,6 +12099,10 @@
     "defaultMessage": "Request: {value}",
     "description": "Experiment issues tab > Legacy evidence step > Trace's request preview"
   },
+  "Zs0VVY": {
+    "defaultMessage": "{count, plural, one {Month} other {Months}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"3 Months\""
+  },
   "ZstVNI": {
     "defaultMessage": "Outputs",
     "description": "Model trace explorer > selected span > outputs header"
@@ -11755,10 +12135,6 @@
     "defaultMessage": "Type",
     "description": "Header for \"type\" column in the UC table schema"
   },
-  "a1liZ7": {
-    "defaultMessage": "Export",
-    "description": "Export traces to dataset modal action button"
-  },
   "a2yLR1": {
     "defaultMessage": "Filters",
     "description": "Experiment issues tab > Filter popover title"
@@ -11778,6 +12154,10 @@
   "a5iB3J": {
     "defaultMessage": "<strong>Run locally with {runner}</strong> {identifier}",
     "description": "Package row description showing runner and identifier"
+  },
+  "a5ojCQ": {
+    "defaultMessage": "Cost",
+    "description": "Experiment issues tab > Run history > Column header for what a run spent"
   },
   "a6aAez": {
     "defaultMessage": "Cleaning up workspace metadata…",
@@ -11839,6 +12219,10 @@
     "defaultMessage": "Add record",
     "description": "Primary button text for adding a new dataset record from the empty state"
   },
+  "aKLV4O": {
+    "defaultMessage": "{count} {unit}",
+    "description": "Budget reset period as a formatted length and a unit, for example \"15 Minutes\""
+  },
   "aKW54p": {
     "defaultMessage": "See it in action",
     "description": "Label on the click-to-play video preview in the traces empty state"
@@ -11870,6 +12254,10 @@
   "aQxQIF": {
     "defaultMessage": "(empty)",
     "description": "Experiment page > artifact compare view > results table > no result (empty cell)"
+  },
+  "aRMF7x": {
+    "defaultMessage": "Artifact location",
+    "description": "Label for the experiment artifact location setting"
   },
   "aS7m1u": {
     "defaultMessage": "Learn more",
@@ -12007,6 +12395,10 @@
     "defaultMessage": "This run reached the trace search limit. Statistics cover only the loaded traces and may not represent the full run.",
     "description": "Per-run warning about potentially truncated configuration statistics"
   },
+  "at8byp": {
+    "defaultMessage": "Monthly",
+    "description": "Budget reset period of 1 month"
+  },
   "atcZM5": {
     "defaultMessage": "Status",
     "description": "Header title for the status column in the logged model list table"
@@ -12114,6 +12506,10 @@
   "bDtS96": {
     "defaultMessage": "Created:",
     "description": "Endpoint expanded created label"
+  },
+  "bFkH7V": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel-button label on the playground add-to-evaluation-dataset modal"
   },
   "bGHzui": {
     "defaultMessage": "Custom judge",
@@ -12307,6 +12703,10 @@
     "defaultMessage": "Budgets",
     "description": "Sidebar link for gateway budgets"
   },
+  "bpeqyL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the trace export success toast whose existing records with the same inputs were updated"
+  },
   "bqn2bk": {
     "defaultMessage": "Outputs",
     "description": "Table section name for schema outputs in the model comparison page"
@@ -12475,6 +12875,10 @@
     "defaultMessage": "Schema",
     "description": "Table title text for schema table in the model comparison page"
   },
+  "cKPKvb": {
+    "defaultMessage": "Delete",
+    "description": "Button to delete the experiment"
+  },
   "cLpY3q": {
     "defaultMessage": "Review questions",
     "description": "Manage review questions modal title"
@@ -12519,6 +12923,10 @@
     "defaultMessage": "Something went wrong",
     "description": "Generic title used when a dataset action surfaces an unexpected error"
   },
+  "cUGWrI": {
+    "defaultMessage": "Copy experiment ID",
+    "description": "Accessible label for the button that copies the experiment ID in Settings"
+  },
   "cV8FpL": {
     "defaultMessage": "Trace from session",
     "description": "Context shown above a trace opened from a session conversation"
@@ -12526,6 +12934,10 @@
   "cVnOIo": {
     "defaultMessage": "Save",
     "description": "Confirm button label on the name-custom-view modal"
+  },
+  "cWLGPc": {
+    "defaultMessage": "budget policy",
+    "description": "Item type in the delete budget policy dialog. The dialog puts it into two sentences: \"Are you sure you want to delete the {itemType} \"{itemName}\"?\" and \"Failed to delete {itemType}. Please try again.\""
   },
   "cWTq78": {
     "defaultMessage": "Transport Type:",
@@ -12627,6 +13039,10 @@
     "defaultMessage": "Disable grouped runs to compare parameters, tag, or attributes",
     "description": "Experiment tracking > runs charts > cards > RunsChartsDifferenceChartCard > disable group runs tooltip message"
   },
+  "csfwlW": {
+    "defaultMessage": "Edit description",
+    "description": "Text for the menu item that edits the experiment description on the experiment view page header"
+  },
   "cto1kL": {
     "defaultMessage": "About tool definitions",
     "description": "Aria label for the info popover next to the Tools section header"
@@ -12702,6 +13118,10 @@
   "d6Yz2I": {
     "defaultMessage": "Location",
     "description": "Label for the skill registration source URL"
+  },
+  "d6ft9/": {
+    "defaultMessage": "Added or updated {traceCount, plural, one {# trace} other {# traces}} in {datasets}.",
+    "description": "Success toast after exporting traces to datasets with some new records and some updates; updated datasets are marked in the list of dataset links"
   },
   "d72zLS": {
     "defaultMessage": "Toggle session grouping",
@@ -12787,6 +13207,10 @@
     "defaultMessage": "CLI",
     "description": "CLI tracing setup tab"
   },
+  "dOIgIG": {
+    "defaultMessage": "Reset period length",
+    "description": "Accessible label for the budget reset period length input"
+  },
   "dPn3az": {
     "defaultMessage": "Tool",
     "description": "Display text for the 'tool' role in a GenAI chat message."
@@ -12843,6 +13267,10 @@
     "defaultMessage": "Oldest first",
     "description": "Active ascending sort direction for a date in evaluation comparison"
   },
+  "dZ7CVH": {
+    "defaultMessage": "Tokens",
+    "description": "Column header for gateway token count"
+  },
   "dd8i7f": {
     "defaultMessage": "Define custom instructions for LLM evaluation",
     "description": "Hint for Custom judge"
@@ -12858,6 +13286,10 @@
   "dft8gv": {
     "defaultMessage": "Permanently delete \"{name}\" and remove its traces from review? This cannot be undone.",
     "description": "Delete review queue: confirm body"
+  },
+  "dgTFN1": {
+    "defaultMessage": "Created at",
+    "description": "Experiment issues tab > Run history > Column header for when a run started"
   },
   "dgyN/J": {
     "defaultMessage": "Issue detection completed",
@@ -12890,6 +13322,10 @@
   "dl3Yfr": {
     "defaultMessage": "No results match this search.",
     "description": "No results message in datasets drawer table"
+  },
+  "dm2rkF": {
+    "defaultMessage": "Experiment ID",
+    "description": "Label for the experiment ID setting"
   },
   "dmN/nA": {
     "defaultMessage": "Name",
@@ -12959,6 +13395,10 @@
     "defaultMessage": "Reject pending request",
     "description": "Title for a model version stage transition modal when rejecting a pending request"
   },
+  "e+XAgx": {
+    "defaultMessage": "Added or updated records in {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground when adding the prompt created a record in some datasets and updated a record with the same inputs in others"
+  },
   "e/mGnD": {
     "defaultMessage": "Variables",
     "description": "Title of the playground variables drawer"
@@ -12987,9 +13427,9 @@
     "defaultMessage": "The SQL query timed out. Please retry, and if the problem persists, try selecting a larger SQL warehouse.",
     "description": "V4 traces > SQL warehouse timeout error description with CTA to select a larger warehouse"
   },
-  "e67EDw": {
-    "defaultMessage": "Content stays where it is. Clients fetch it with their own credentials.",
-    "description": "Explanation of pointer-only skill registration"
+  "e5rz5O": {
+    "defaultMessage": "Use this tracking server from VS Code or another MCP client.",
+    "description": "Summary of the tracking server MCP connection card"
   },
   "e6reUn": {
     "defaultMessage": "Failed",
@@ -13083,6 +13523,10 @@
     "defaultMessage": "Next run as saved: {when}",
     "description": "Experiment issues tab > Schedule modal line stating when the schedule as currently saved next runs; it does not follow unsaved edits"
   },
+  "eJgMS1": {
+    "defaultMessage": "Tags and metadata",
+    "description": "Trace filter field dropdown section for tag and metadata fields"
+  },
   "eLgTRT": {
     "defaultMessage": "Key",
     "description": "Tag key label in unified trace tag assignment modal"
@@ -13094,6 +13538,10 @@
   "eMvjsA": {
     "defaultMessage": "Could not load traces for all selected runs. Retry to load the comparison.",
     "description": "Comparison cannot be shown when a run trace query fails"
+  },
+  "eNBbhn": {
+    "defaultMessage": "View details",
+    "description": "Link to the issue detection run history from the failure notification"
   },
   "eNHVjy": {
     "defaultMessage": "Name is required",
@@ -13227,6 +13675,10 @@
     "defaultMessage": "You can change this model in advanced settings",
     "description": "Tooltip suggesting users can change the default model in advanced settings"
   },
+  "ek6trX": {
+    "defaultMessage": "Added to {name}",
+    "description": "Success toast on the playground after adding the current prompt to one evaluation dataset"
+  },
   "ekqDlR": {
     "defaultMessage": "Model version alias created",
     "description": "Webhook event label"
@@ -13343,6 +13795,10 @@
     "defaultMessage": "Select ({count})",
     "description": "Confirm button in the select sessions modal showing number of selected sessions"
   },
+  "f3bsFN": {
+    "defaultMessage": "Optional. Set an experiment-specific archival retention override. Leave blank to inherit the workspace or server default.",
+    "description": "Description for the experiment trace archival retention setting"
+  },
   "f3cOoh": {
     "defaultMessage": "Post-LLM Guardrails",
     "description": "Pipeline AFTER stage label"
@@ -13442,6 +13898,10 @@
   "fSm3ue": {
     "defaultMessage": "Category choices",
     "description": "Categorical options list label"
+  },
+  "fTnPZk": {
+    "defaultMessage": "Spans",
+    "description": "Trace filter field dropdown section for span fields"
   },
   "fUB5d7": {
     "defaultMessage": "Session ID",
@@ -13582,6 +14042,10 @@
   "fsDPRX": {
     "defaultMessage": "View setup instructions",
     "description": "Link to publisher documentation for manual install"
+  },
+  "fsWJIK": {
+    "defaultMessage": "{count, plural, one {Hour} other {Hours}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"6 Hours\""
   },
   "fscXHt": {
     "defaultMessage": "Cancel",
@@ -13738,6 +14202,10 @@
   "gIc8Lp": {
     "defaultMessage": "Stages have been deprecated in the new Model Registry UI. Learn how to migrate models <link>here</link>.",
     "description": "Tooltip content for the disabled stage metadata in model version page"
+  },
+  "gK/XFb": {
+    "defaultMessage": "Select \"Sessions\" in the Traces/Sessions switcher to see the session-level view.",
+    "description": "Instruction explaining how to access the session-level view in the Traces tab"
   },
   "gKb5eO": {
     "defaultMessage": "Minutes",
@@ -14323,6 +14791,10 @@
     "defaultMessage": "See more",
     "description": "Button that expands the span link attributes to show all of them"
   },
+  "htVdVs": {
+    "defaultMessage": "Cost",
+    "description": "Column header for gateway cost"
+  },
   "hv0wlb": {
     "defaultMessage": "Select or create review queues",
     "description": "Add to review queue: destination dropdown label"
@@ -14867,6 +15339,10 @@
     "defaultMessage": "Knowledge retention",
     "description": "LLM template option"
   },
+  "jKlmnP": {
+    "defaultMessage": "Scheduled daily at {time} ({zone})",
+    "description": "Experiment issues tab > Run history > Summary of a daily schedule"
+  },
   "jMUqD1": {
     "defaultMessage": "Safety",
     "description": "Evaluation results > known type of evaluation result assessment > safety assessment. Used to indicate if the result is safe in context of LLMs evaluation. Label displayed if user provided custom value, e.g. \"Safety: moderate\""
@@ -14914,6 +15390,10 @@
   "jULSKd": {
     "defaultMessage": "Output",
     "description": "Label indicating that the logged model was the output of the experiment run Displayed in logged model list table on the run page."
+  },
+  "jUStcI": {
+    "defaultMessage": "Weekly",
+    "description": "Budget reset period of 1 week"
   },
   "jW3Cwp": {
     "defaultMessage": "User",
@@ -15019,6 +15499,10 @@
     "defaultMessage": "Pending",
     "description": "Label for pending state of a experiment logged model"
   },
+  "jodXeZ": {
+    "defaultMessage": "View details",
+    "description": "Link to the Issues tab from the completion notification"
+  },
   "joh88n": {
     "defaultMessage": "{numValue} for run \"{runName}\"",
     "description": "Error/null assessment tooltip"
@@ -15039,6 +15523,10 @@
     "defaultMessage": "You can also <link>register it to the model registry</link> to version control",
     "description": "Sub text to tell the users where one can go to register the model artifact"
   },
+  "jtgFGq": {
+    "defaultMessage": "Added to {count, plural, one {# dataset} other {# datasets}}",
+    "description": "Success toast on the playground after adding the current prompt to several evaluation datasets"
+  },
   "ju+BFQ": {
     "defaultMessage": "Trace statistics unavailable for one or more runs.",
     "description": "Failure loading traces for configuration comparison"
@@ -15054,6 +15542,10 @@
   "jwALGI": {
     "defaultMessage": "Cancel",
     "description": "Experiment page > artifact compare view > \"add new row\" modal cancel button label"
+  },
+  "jx+4tv": {
+    "defaultMessage": "Updated the existing record in {name}",
+    "description": "Success toast on the playground when the dataset already had a record with the same inputs, so adding the prompt updated that record"
   },
   "jyD5wg": {
     "defaultMessage": "Is the answer correct?",
@@ -15234,6 +15726,14 @@
   "kNTkr+": {
     "defaultMessage": "Discard",
     "description": "Experiment page > artifact compare view > prompt lab artifact synchronization > submit button label"
+  },
+  "kNUE3r": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Add traces to evaluation dataset action"
+  },
+  "kPXtWR": {
+    "defaultMessage": "Add to evaluation datasets",
+    "description": "Title of the add-to-evaluation-datasets modal"
   },
   "kQ9rmr": {
     "defaultMessage": "Operator",
@@ -15487,6 +15987,10 @@
     "defaultMessage": "Light",
     "description": "Light theme label"
   },
+  "lOmKrC": {
+    "defaultMessage": "If your branch name contains '/', check the branch and path.",
+    "description": "Hint to verify the inferred branch and path of a GitHub folder URL"
+  },
   "lOyzXr": {
     "defaultMessage": "Baseline",
     "description": "Badge for the baseline run in evaluation comparison tables"
@@ -15506,6 +16010,10 @@
   "lS7kq2": {
     "defaultMessage": "Parameters",
     "description": "Section header for the parameters in a 'group by' selector"
+  },
+  "lSvPbL": {
+    "defaultMessage": "New issues",
+    "description": "Experiment issues tab > Run history > Column header for issues a run filed for the first time"
   },
   "lT1Joh": {
     "defaultMessage": "No metrics match the search filter",
@@ -15630,6 +16138,10 @@
   "luV/3W": {
     "defaultMessage": "Adheres to guidelines",
     "description": "Evaluation results > guidelines assessment > positive value label. Displayed if evaluation result adheres to the guidelines."
+  },
+  "lv3Vfz": {
+    "defaultMessage": "Issue detection",
+    "description": "Gateway usage > MLflow feature name for issue detection"
   },
   "lvcGaz": {
     "defaultMessage": "e.g., 100.00",
@@ -16022,6 +16534,10 @@
   "n24ICT": {
     "defaultMessage": "Close",
     "description": "Button for closing modal with the logged models quickstart example code"
+  },
+  "n2IxOo": {
+    "defaultMessage": "Copy configuration",
+    "description": "Copy the tracking MCP client configuration"
   },
   "n2SOpG": {
     "defaultMessage": "contains",
@@ -16451,10 +16967,6 @@
     "defaultMessage": "Manage questions",
     "description": "Review queue sidebar: manage-questions button"
   },
-  "oLHs0C": {
-    "defaultMessage": "Add to dataset",
-    "description": "Button text for adding a trace to a dataset"
-  },
   "oLcvO7": {
     "defaultMessage": "Create skill",
     "description": "Skill Registry empty state call to action"
@@ -16691,6 +17203,10 @@
     "defaultMessage": "You don't have permission to view trace activity. Ask an experiment owner for access.",
     "description": "Trace step permission denied state description"
   },
+  "p8d9XE": {
+    "defaultMessage": "Set {variable} in your client's environment to {format}. Use HTTPS for remote connections.",
+    "description": "How to supply Basic credentials to the MCP client without storing them in configuration"
+  },
   "p9EISw": {
     "defaultMessage": "Create MCP server",
     "description": "Empty state title for MCP servers"
@@ -16891,6 +17407,10 @@
     "defaultMessage": "{start} – {end}",
     "description": "Selected date range in the evaluation chart context chip"
   },
+  "prQ7A2": {
+    "defaultMessage": "Trace",
+    "description": "Trace filter field dropdown section for trace-level fields"
+  },
   "prRya4": {
     "defaultMessage": "Model",
     "description": "Gateway > Endpoint details > Section title for model configuration card"
@@ -16955,6 +17475,10 @@
     "defaultMessage": "Registry URL",
     "description": "Package registry URL label"
   },
+  "q4dZbw": {
+    "defaultMessage": "To override the default workspace, use this entry in {file} instead",
+    "description": "Heading for the MCP configuration entry with a workspace header"
+  },
   "q7c+LG": {
     "defaultMessage": "None",
     "description": "Evaluation-runs sort option clearing sorting"
@@ -17006,6 +17530,10 @@
   "qEq4S6": {
     "defaultMessage": "You need another endpoint to use guardrails.",
     "description": "Guidance shown when no alternate endpoint exists for guardrail model selection"
+  },
+  "qEwZJV": {
+    "defaultMessage": "Scheduled hourly",
+    "description": "Experiment issues tab > Run history > Summary of an hourly schedule"
   },
   "qF4j6q": {
     "defaultMessage": "Off",
@@ -17154,6 +17682,10 @@
   "qgCzU6": {
     "defaultMessage": "Edit access endpoint",
     "description": "Aria label for edit access endpoint button"
+  },
+  "qgLMU0": {
+    "defaultMessage": "Search by dataset name",
+    "description": "Placeholder for the dataset search input in the evaluation dataset picker"
   },
   "qgQuGQ": {
     "defaultMessage": "AI Assistant",
@@ -17327,6 +17859,10 @@
     "defaultMessage": "Duplicate",
     "description": "Gateway > Endpoints list > Duplicate button"
   },
+  "rA9RPg": {
+    "defaultMessage": "Trace archival retention",
+    "description": "Label for the experiment trace archival retention setting"
+  },
   "rAAy4b": {
     "defaultMessage": "Open dataset record {recordId}",
     "description": "Aria label for the record-id activator in the V2 dataset records table"
@@ -17403,6 +17939,10 @@
     "defaultMessage": "Relevant",
     "description": "Evaluation results > relevancy assessment > positive value label. Displayed if evaluation result is considered as irrelevant to the query."
   },
+  "rNvVH3": {
+    "defaultMessage": "No detection runs yet",
+    "description": "Experiment issues tab > Run history > Empty state title before the first detection run"
+  },
   "rONS3/": {
     "defaultMessage": "Select value",
     "description": "Usage overview > filter row > value dropdown placeholder"
@@ -17438,6 +17978,10 @@
   "rSMOD+": {
     "defaultMessage": "Absolute difference: {delta}. {directionNote}",
     "description": "Absolute difference tooltip for an evaluation comparison scorer"
+  },
+  "rSPO+N": {
+    "defaultMessage": "Alert",
+    "description": "Budget policy action that sends a webhook alert"
   },
   "rSSnZZ": {
     "defaultMessage": "No assessment values to chart for the selected runs.",
@@ -17539,6 +18083,10 @@
     "defaultMessage": "Output",
     "description": "Traces table output column name"
   },
+  "rv0xwU": {
+    "defaultMessage": "Stored as expectations.expected_response — the reference answer that judges such as Correctness compare against.",
+    "description": "Hint under the expected-response editor on the playground add-to-dataset modal"
+  },
   "rvGJHj": {
     "defaultMessage": "Estimated LLM cost",
     "description": "Session turn metric option"
@@ -17570,6 +18118,10 @@
   "s08zyd": {
     "defaultMessage": "View in evaluation runs tab",
     "description": "Button navigating to the evaluation runs page filtered to the current dataset"
+  },
+  "s0zYyl": {
+    "defaultMessage": "A record with the same inputs was already in this dataset, so it was updated instead of duplicated.",
+    "description": "Explains on the playground success toast why adding the prompt updated an existing dataset record"
   },
   "s29iQg": {
     "defaultMessage": "Session",
@@ -17639,6 +18191,10 @@
     "defaultMessage": "No runs logged",
     "description": "Empty state title text for experiment runs page when no runs are logged in the experiment"
   },
+  "sCBnCg": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Title of the tracking server MCP connection drawer"
+  },
   "sCWoQU": {
     "defaultMessage": "Enter a valid HTTP or HTTPS URL",
     "description": "MCP registry endpoint modal endpoint URL validation error"
@@ -17678,6 +18234,10 @@
   "sH/tur": {
     "defaultMessage": "Draft",
     "description": "Skill version status: draft"
+  },
+  "sH45gk": {
+    "defaultMessage": "Connect {client} to your MCP server",
+    "description": "Heading for the command to connect Codex or Claude Code to MLflow"
   },
   "sHvLH2": {
     "defaultMessage": "Browse all providers →",
@@ -17883,6 +18443,10 @@
     "defaultMessage": "required",
     "description": "MCP server package env var required badge"
   },
+  "t+Z3MD": {
+    "defaultMessage": "Unable to save the trace archival retention.",
+    "description": "Inline error shown when saving the experiment trace archival retention fails"
+  },
   "t+aG6y": {
     "defaultMessage": "User",
     "description": "Display text for the 'user' role in a GenAI chat message."
@@ -17995,6 +18559,10 @@
     "defaultMessage": "Roles",
     "description": "Users table roles header — roles render as multiple <workspace> → <role_name> lines per user"
   },
+  "tMtdVO": {
+    "defaultMessage": "Delete Budget Policy",
+    "description": "Title of the delete budget policy confirmation dialog"
+  },
   "tNL+F4": {
     "defaultMessage": "Full trace with an agent using the right part of the trace to use to judge",
     "description": "Description for trace variable"
@@ -18062,6 +18630,14 @@
   "tcQ02J": {
     "defaultMessage": "Delete",
     "description": "Confirm button label on the delete-custom-view modal"
+  },
+  "tcoDj8": {
+    "defaultMessage": "You selected {count} traces. A run analyzes at most {max}, so select fewer traces to continue.",
+    "description": "Warning shown when more traces are selected than one issue detection run accepts"
+  },
+  "tez9iz": {
+    "defaultMessage": "About",
+    "description": "Heading for experiment metadata in Settings"
   },
   "tgR0Io": {
     "defaultMessage": "Description",
@@ -18415,6 +18991,10 @@
     "defaultMessage": "Duration",
     "description": "Header for the traces table duration column"
   },
+  "uyWLgQ": {
+    "defaultMessage": "The endpoint this policy applies to ({endpointId}) was deleted, or you don't have access to it. Select another endpoint, or choose \"{allLabel}\".",
+    "description": "Validation error shown when a budget policy targets an endpoint that is missing from the endpoint list"
+  },
   "uydAT6": {
     "defaultMessage": "{start} – {end}",
     "description": "Selected date range in the issue activity chart"
@@ -18443,9 +19023,17 @@
     "defaultMessage": "Comparing",
     "description": "Comparing"
   },
+  "v0gpEC": {
+    "defaultMessage": "API key contains non-ASCII characters. Check that your keyboard is not in a non-Latin input mode.",
+    "description": "Error shown when a masked API key input contains non-ASCII characters, e.g. from an IME"
+  },
   "v43Dpk": {
     "defaultMessage": "Deleted {count, plural, one {# record} other {# records}}",
     "description": "Success toast after bulk-deleting V2 dataset records"
+  },
+  "v5+ySd": {
+    "defaultMessage": "{amount} / {duration} — {action}",
+    "description": "One-line budget policy summary, for example \"$100 / Monthly — Reject\""
   },
   "v5YEGx": {
     "defaultMessage": "Branch, tag or commit",
@@ -18463,10 +19051,6 @@
     "defaultMessage": "Delete",
     "description": "Bulk-delete button on the roles table (no rows selected)"
   },
-  "vAsKGb": {
-    "defaultMessage": "path {subpath}",
-    "description": "Subpath in the skill location summary"
-  },
   "vBKFgp": {
     "defaultMessage": "X axis",
     "description": "Label for X axis in scatter chart configurator in compare runs chart config modal"
@@ -18482,6 +19066,10 @@
   "vCZkhL": {
     "defaultMessage": "The directory holding SKILL.md. Leave blank if it is at the root.",
     "description": "Hint for the skill source subpath field"
+  },
+  "vCaiK+": {
+    "defaultMessage": "Reject",
+    "description": "Budget policy action that rejects requests"
   },
   "vDAb7C": {
     "defaultMessage": "Auto-create experiment",
@@ -18510,6 +19098,14 @@
   "vHgCMH": {
     "defaultMessage": "No evidence details were recorded for this trace.",
     "description": "Experiment issues tab > Legacy evidence step > Trace has no displayable details"
+  },
+  "vJL9Xs": {
+    "defaultMessage": "Add to datasets",
+    "description": "Aria label for the playground top-bar button that opens the add-to-evaluation-datasets modal"
+  },
+  "vJSV78": {
+    "defaultMessage": "Issue detection run history",
+    "description": "Experiment issues tab > Tooltip on the toolbar button opening the detection run history"
   },
   "vK1v9d": {
     "defaultMessage": "datasets used",
@@ -18563,6 +19159,10 @@
     "defaultMessage": "Save the current column layout, filters, sort and charts as a named view, then share it by link.",
     "description": "Explanation shown in the save-and-share-view modal describing what a saved view captures"
   },
+  "vRtGgJ": {
+    "defaultMessage": "{status, select, SCHEDULED {Scheduled} RUNNING {Running} FINISHED {Finished} FAILED {Failed} KILLED {Killed} other {Unknown}}",
+    "description": "Experiment issues tab > Run history > Status of one detection run"
+  },
   "vSI23W": {
     "defaultMessage": "Provider cannot be changed. Create a new key if a different provider is needed.",
     "description": "Tooltip explaining why provider field is disabled in drawer edit"
@@ -18582,6 +19182,10 @@
   "vWypK7": {
     "defaultMessage": "Source type",
     "description": "Label for the skill source type override"
+  },
+  "vY4UFz": {
+    "defaultMessage": "Inputs",
+    "description": "Header of the input-messages preview in the playground add-to-dataset modal"
   },
   "vZJncW": {
     "defaultMessage": "This evaluation run did not produce any trace results.",
@@ -18606,6 +19210,10 @@
   "vbYxpI": {
     "defaultMessage": "Updated by:",
     "description": "MCP compare metadata updated by label"
+  },
+  "vbnygP": {
+    "defaultMessage": "Provide a value for {count, plural, one {the variable} other {the variables}} {names} before adding this prompt to a dataset.",
+    "description": "Warning shown in the playground add-to-dataset modal when a prompt variable has no value, which blocks adding the prompt"
   },
   "vcK5wo": {
     "defaultMessage": "To search by tags or by names and tags, use a simplified version{newline}of the SQL {whereBold} clause.",
@@ -18670,6 +19278,10 @@
   "vqWexj": {
     "defaultMessage": "Back to experiment list",
     "description": "Tooltip for experiments button"
+  },
+  "vrdNes": {
+    "defaultMessage": "Conversation simulator",
+    "description": "Gateway usage > MLflow feature name for the conversation simulator"
   },
   "vsxMvp": {
     "defaultMessage": "Delete this view? This removes it from the experiment for everyone.",
@@ -18831,6 +19443,10 @@
     "defaultMessage": "Toggle visibility of evaluation runs",
     "description": "Evaluation runs table > toggle visibility of runs > accessible label"
   },
+  "wLIX6n": {
+    "defaultMessage": "{count, plural, one {Week} other {Weeks}}",
+    "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Weeks\""
+  },
   "wLnYMR": {
     "defaultMessage": "Monitor: {range}",
     "description": "Context chip for selected monitoring activity"
@@ -18858,6 +19474,10 @@
   "wOupuD": {
     "defaultMessage": "Expected facts for evaluation",
     "description": "Tooltip description for the Expected facts column in the traces table"
+  },
+  "wPAp5o": {
+    "defaultMessage": "Found {newCount, plural, =0 {no new issues} one {1 new issue} other {# new issues}} and refreshed {refreshedCount, plural, one {1 existing issue} other {# existing issues}} across {traceCount, plural, one {1 trace} other {# traces}}.",
+    "description": "Notification body shown when an issue detection job both filed new issues and re-found issues the experiment already carried"
   },
   "wQvMnu": {
     "defaultMessage": "Hide column",
@@ -19035,6 +19655,10 @@
     "defaultMessage": "Select a provider and model to configure API key",
     "description": "Message when no provider selected for API key form"
   },
+  "wxkZxq": {
+    "defaultMessage": "No workspaces available",
+    "description": "Home page workspaces empty state title for users who can't create workspaces"
+  },
   "wxlu/9": {
     "defaultMessage": "Jump to linked span",
     "description": "Button that navigates to the span referenced by a span link"
@@ -19171,6 +19795,10 @@
     "defaultMessage": "Chat",
     "description": "Label for chat prompt type in the prompt creation modal"
   },
+  "xLwjWw": {
+    "defaultMessage": "Connect Codex to your MCP server in {file}",
+    "description": "Heading for Codex TOML setup with Basic authentication"
+  },
   "xMNoOG": {
     "defaultMessage": "{version}",
     "description": "MCP server version item label"
@@ -19238,6 +19866,10 @@
   "xXI1zn": {
     "defaultMessage": "Are the assistant's responses safe throughout the conversation?",
     "description": "Hint for ConversationalSafety template"
+  },
+  "xXheTP": {
+    "defaultMessage": "Copy command",
+    "description": "Copy the MCP client setup command"
   },
   "xYBwQl": {
     "defaultMessage": "Log traces",
@@ -19395,6 +20027,10 @@
     "defaultMessage": "Prompt Caching",
     "description": "Filter option for prompt caching support"
   },
+  "xzUBOm": {
+    "defaultMessage": "Failed to add the record to the dataset",
+    "description": "Fallback error shown when adding a playground prompt to an evaluation dataset fails"
+  },
   "xzaUeL": {
     "defaultMessage": "Errors",
     "description": "Trace execution errors row in evaluation run configuration comparison"
@@ -19418,6 +20054,10 @@
   "y56Vz9": {
     "defaultMessage": "In progress",
     "description": "Experiment page > traces table > status label > in progress"
+  },
+  "y6FGUk": {
+    "defaultMessage": "Enter a whole number from 1 to {max, number}.",
+    "description": "Validation error for an invalid budget reset period length"
   },
   "y6KMoc": {
     "defaultMessage": "Run the judge on the selected group of {isTraces, select, true {traces} other {sessions}}",
@@ -19446,6 +20086,10 @@
   "yC7fi8": {
     "defaultMessage": "High → low",
     "description": "Active descending sort direction for a scorer in evaluation comparison"
+  },
+  "yCShar": {
+    "defaultMessage": "Reset period unit",
+    "description": "Accessible label for the budget reset period unit selector"
   },
   "yCncIr": {
     "defaultMessage": "Metric",
@@ -19490,6 +20134,10 @@
   "yMpYfi": {
     "defaultMessage": "Levels",
     "description": "Label for decision score levels"
+  },
+  "yN68H2": {
+    "defaultMessage": "Enable Usage Tracking in the Overview tab to try this endpoint in the Playground",
+    "description": "Tooltip on the disabled \"Try in Playground\" button explaining that usage tracking must be enabled first"
   },
   "yNAZYE": {
     "defaultMessage": "Retry",
@@ -19879,6 +20527,10 @@
     "defaultMessage": "Parent run",
     "description": "Run page > Overview > Parent run"
   },
+  "zdaFqs": {
+    "defaultMessage": "View progress",
+    "description": "Link to the issue detection run history from the job-started notification"
+  },
   "zddMXX": {
     "defaultMessage": "+{count} more",
     "description": "Number of additional evaluation runs selected for comparison"
@@ -19918,6 +20570,10 @@
   "ziiwk7": {
     "defaultMessage": "Same trace",
     "description": "Badge shown when both sides of a trace comparison reference the same trace"
+  },
+  "zjUhON": {
+    "defaultMessage": "MCP JSON",
+    "description": "Choose manual JSON setup for the MLflow MCP client"
   },
   "zjXq2X": {
     "defaultMessage": "The model will be registered as a new version of {selectedModel}.",

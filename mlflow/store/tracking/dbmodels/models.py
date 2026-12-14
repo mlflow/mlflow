@@ -1755,7 +1755,8 @@ class SqlLoggedModelMetric(Base):
     def to_mlflow_entity(self) -> Metric:
         return Metric(
             key=self.metric_name,
-            value=self.metric_value,
+            # NaN is stored as NULL because this table has no ``is_nan`` column.
+            value=float("nan") if self.metric_value is None else self.metric_value,
             timestamp=self.metric_timestamp_ms,
             step=self.metric_step,
             run_id=self.run_id,
@@ -3063,6 +3064,12 @@ class SqlGatewayEndpoint(Base):
     Usage tracking: `Boolean`. Whether usage tracking is enabled for this endpoint.
     When true, traces will be logged for endpoint invocations.
     """
+    exclude_content = Column(Boolean, nullable=False, default=False)
+    """
+    Exclude content: `Boolean`. Whether request/response content is excluded from traces.
+    When true, prompts, messages, and model responses are redacted from traces while
+    usage metadata (token counts, latency, status) is kept.
+    """
     workspace = Column(
         String(63),
         nullable=False,
@@ -3113,6 +3120,7 @@ class SqlGatewayEndpoint(Base):
             fallback_config=fallback_config,
             experiment_id=str(self.experiment_id) if self.experiment_id is not None else None,
             usage_tracking=self.usage_tracking,
+            exclude_content=self.exclude_content,
             workspace=self.workspace,
         )
 
@@ -4702,7 +4710,7 @@ class SqlMCPAccessEndpoint(Base):
 
     # Populated via contains_eager in _endpoint_query_with_version, which
     # resolves through both direct server_version and alias paths.
-    # Never auto-loaded (noload) — only filled by explicit JOIN.
+    # Never lazy-loaded (raise) — only filled by explicit JOIN.
     resolved_version_rel = relationship(
         "SqlMCPServerVersion",
         primaryjoin=lambda: sa.and_(
@@ -4712,7 +4720,7 @@ class SqlMCPAccessEndpoint(Base):
         ),
         foreign_keys=[workspace, server_name, server_version],
         viewonly=True,
-        lazy="noload",
+        lazy="raise",
     )
 
     __table_args__ = (
@@ -4734,7 +4742,8 @@ class SqlMCPAccessEndpoint(Base):
 
     def to_mlflow_entity(self):
         resolved = None
-        if self.resolved_version_rel:
+        # Endpoints loaded without contains_eager leave the relationship unloaded.
+        if "resolved_version_rel" not in sa.inspect(self).unloaded and self.resolved_version_rel:
             resolved = self.resolved_version_rel.to_mlflow_entity()
         return MCPAccessEndpoint(
             id=self.id,

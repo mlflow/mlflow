@@ -30,9 +30,12 @@ For a bug in an external API integration, such as OpenAI or Anthropic, reproduce
 call through the affected integration to the provider's real endpoint, and record the integration
 package version and any applicable provider API or model version. A direct call to the handler
 or implementation function, or inspection of the code alone, does not count as an endpoint
-reproduction. If the report does not provide enough information to make that live call, ask the
-reporter to share a minimal request and response against the provider's real endpoint, together
-with those versions.
+reproduction. For providers listed in the [model gateway instructions](../../model-providers.md),
+call through the gateway. This counts as a live call to the provider's real endpoint.
+The comment must say the call went through the gateway and name the model used.
+If the gateway does not serve the provider, model, or feature the bug depends on, or the report
+does not provide enough information to make that live call, ask the reporter to share a minimal
+request and response against the provider's real endpoint, together with those versions.
 
 If the symptom is not obvious in the screenshot, use `agent-browser eval` to add temporary
 JavaScript overlays such as an arrow, outline, or short label pointing out the bug, then
@@ -48,13 +51,13 @@ selectors you will put in `$out_dir/work/steps.json` (snapshot refs such as `@e1
 to a new session), and hide side panels, popups, and onboarding hints that cover the page, then:
 
 ```bash
-agent-browser --session <sess> --input-mode human --init-script .claude/skills/triage/scripts/init.js open <url>
+agent-browser --session <sess> --input-mode human --init-script .claude/scripts/browser-init.js open <url>
 agent-browser --session <sess> record start $out_dir/media/<name>.mp4 --cursor --contact-sheet
 timeout 120 agent-browser --session <sess> batch --bail < $out_dir/work/steps.json  # [["click", "<sel>"], ["wait", "500"], ...]
 agent-browser --session <sess> record stop
 ```
 
-`init.js` defines `caption(text, theme = "light", position = "top")`, which shows a short caption
+`browser-init.js` defines `caption(text, theme = "light", position = "top")`, which shows a short caption
 at the top of the page by default (`caption()` hides it; pass `"dark"` as the second argument when
 the page uses a dark theme). Pass `"bottom"` as the third argument to place it at the bottom, e.g.
 `caption("Step description", "light", "bottom")`.

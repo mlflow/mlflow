@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any, Callable, ContextManager
 
 from mlflow.entities._job_status import JobStatus
 from mlflow.environment_variables import (
+    _MLFLOW_SERVER_JOB_ID,
+    _MLFLOW_SERVER_JOB_NAME,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_LOGGING_LEVEL,
     MLFLOW_SERVER_JOB_EXECUTION_ENGINE,
@@ -29,6 +31,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_TRACE_STORE_URI,
     MLFLOW_WORKSPACE,
 )
 from mlflow.exceptions import MlflowException
@@ -57,8 +60,8 @@ _logger = logging.getLogger(__name__)
 HUEY_PERIODIC_TASKS_INSTANCE_KEY = "periodic_tasks"
 
 # Environment variable names for job execution
-MLFLOW_SERVER_JOB_NAME_ENV_VAR = "_MLFLOW_SERVER_JOB_NAME"
-MLFLOW_SERVER_JOB_ID_ENV_VAR = "_MLFLOW_SERVER_JOB_ID"
+MLFLOW_SERVER_JOB_NAME_ENV_VAR = _MLFLOW_SERVER_JOB_NAME.name
+MLFLOW_SERVER_JOB_ID_ENV_VAR = _MLFLOW_SERVER_JOB_ID.name
 MLFLOW_SERVER_JOB_PARAMS_ENV_VAR = "_MLFLOW_SERVER_JOB_PARAMS"
 MLFLOW_SERVER_JOB_FUNCTION_FULLNAME_ENV_VAR = "_MLFLOW_SERVER_JOB_FUNCTION_FULLNAME"
 MLFLOW_SERVER_JOB_RESULT_DUMP_PATH_ENV_VAR = "_MLFLOW_SERVER_JOB_RESULT_DUMP_PATH"
@@ -225,7 +228,7 @@ def _start_huey_consumer_proc(
     max_job_parallelism: int,
 ):
     from mlflow.server.constants import MLFLOW_HUEY_INSTANCE_KEY
-    from mlflow.utils.process import _exec_cmd
+    from mlflow.utils.process import _exec_cmd  # clint: disable=redundant-lazy-import
 
     cmd = [
         sys.executable,
@@ -286,7 +289,7 @@ def _prepare_job_subprocess(
     job_id: str,
     job_name: str,
     workspace: str | None,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
 ) -> _PreparedJobSubprocess:
     from mlflow.server.jobs._job_env_setup import _get_incomplete_marker_path
     from mlflow.utils.process import _join_commands
@@ -364,6 +367,8 @@ def _prepare_job_subprocess(
         MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR: str(os.getpid()),
         **(extra_envs or {}),
     }
+    # A ``None`` in ``extra_envs`` removes a variable the job would otherwise inherit.
+    job_env = {name: value for name, value in job_env.items() if value is not None}
 
     if workspace is None:
         job_env.pop(MLFLOW_WORKSPACE.name, None)
@@ -389,7 +394,7 @@ def _exec_job_in_subproc(
     job_id: str,
     job_name: str,
     workspace: str | None,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
 ) -> _SubprocessJobResult | None:
     """
     Executes the job function in a subprocess,
@@ -491,7 +496,7 @@ def _exec_job(
     params: dict[str, Any],
     timeout: float | None,
     exclusive: bool | list[str] = False,
-    extra_envs: dict[str, str] | None = None,
+    extra_envs: dict[str, str | None] | None = None,
 ) -> None:
     """
     Execute a job in a subprocess.
@@ -506,7 +511,7 @@ def _exec_job(
             at a time. If a list of parameter names, only those parameters are considered
             for exclusivity.
         extra_envs: Optional dictionary of additional environment variables to set
-            before executing the job.
+            before executing the job. A ``None`` value removes the variable instead.
     """
     from mlflow.server.handlers import _get_job_store
 
@@ -1048,16 +1053,15 @@ def initialize_periodic_tasks_tracking_store():
             "Periodic server tasks require MLFLOW_BACKEND_STORE_URI to be set."
         )
 
+    from mlflow.tracing.trace_rollup_service import validate_sql_trace_rollup_store
     from mlflow.tracking._tracking_service.utils import _get_store
 
     tracking_store = _get_store(
         store_uri=backend_store_uri,
         artifact_uri=os.environ.get("MLFLOW_DEFAULT_ARTIFACT_ROOT"),
+        trace_store_uri=MLFLOW_TRACE_STORE_URI.get(),
     )
-    if MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get() and getattr(tracking_store, "engine", None) is None:
-        raise MlflowException.invalid_parameter_value(
-            "SQL trace rollups require MLFLOW_BACKEND_STORE_URI to identify a SQL tracking store."
-        )
+    validate_sql_trace_rollup_store(tracking_store)
     return tracking_store
 
 

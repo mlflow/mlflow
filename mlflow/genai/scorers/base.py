@@ -42,6 +42,7 @@ from mlflow.genai.scorers.scorer_utils import (
     _parse_serialized_scorer,
     custom_scorer_without_source_error_message,
     extract_function_body,
+    find_undefined_names,
 )
 from mlflow.telemetry.events import ScorerCallEvent
 from mlflow.telemetry.track import record_usage_event
@@ -358,19 +359,27 @@ def _in_job_executor() -> bool:
 
 
 def _is_tracking_server_process() -> bool:
-    """True in the tracking server process or a subprocess it spawned.
+    """True in the tracking server, a subprocess it spawned, or an ``mlflow.server.app`` request.
 
     ``mlflow server`` sets ``_MLFLOW_SERVER_BOOT_ID`` at startup, and worker and job subprocesses
     inherit it. A server started by importing the app directly (for example
-    ``gunicorn mlflow.server:app`` or ``uvicorn mlflow.server.fastapi_app:app``) has no boot id, so
-    also honor ``mlflow.server``'s own ``is_running_as_server`` detection when that module is
-    already loaded. Otherwise such a server would be misclassified as a client and reconstruct
-    custom scorer code in the server process, defeating the confinement.
+    ``gunicorn mlflow.server:app`` or ``uvicorn mlflow.server.fastapi_app:app``) has no boot id,
+    so also honor ``mlflow.server``'s own detection when that module is already loaded:
+    ``is_running_as_server``, which recognizes some WSGI/ASGI servers, and
+    ``_is_serving_request()``, which is true in the app's request context under any of them.
+    Otherwise such a server would be misclassified as a client and reconstruct custom scorer code
+    in the server process, defeating the confinement.
     """
     if _MLFLOW_SERVER_BOOT_ID.get() is not None:
         return True
     server_module = sys.modules.get("mlflow.server")
-    return bool(server_module is not None and getattr(server_module, "is_running_as_server", False))
+    if server_module is None:
+        return False
+    # `mlflow.server` may still be initializing, so its attributes might not exist yet.
+    if getattr(server_module, "is_running_as_server", False):
+        return True
+    is_serving_request = getattr(server_module, "_is_serving_request", None)
+    return is_serving_request is not None and is_serving_request()
 
 
 def _should_reconstruct_scorer_code() -> bool:
@@ -639,7 +648,6 @@ class Scorer(BaseModel):
 
     def _extract_source_code_info(self) -> dict[str, str | None]:
         """Extract source code information for the original decorated function."""
-        from mlflow.genai.scorers.scorer_utils import extract_function_body
 
         result = {"call_source": None, "call_signature": None, "original_func_name": None}
 
@@ -1249,6 +1257,7 @@ class Scorer(BaseModel):
 
         self._check_can_be_registered()
         self._check_has_source_code()
+        self._warn_about_undefined_names()
         store = _get_scorer_store()
         # Create a new scorer instance
         new_scorer = self._create_copy()
@@ -1570,6 +1579,39 @@ class Scorer(BaseModel):
         if not (call_source or "").strip():
             raise MlflowException.invalid_parameter_value(
                 custom_scorer_without_source_error_message(self.name)
+            )
+
+    def _warn_about_undefined_names(self) -> None:
+        """Warn when a custom scorer's body reads names that only exist outside the function.
+
+        A registered scorer stores only its function body, so such names raise ``NameError`` when
+        it runs. Registration still goes ahead.
+        """
+        if self.kind == ScorerKind.ENSEMBLE:
+            for sub_scorer in self._scorers:
+                sub_scorer._warn_about_undefined_names()
+            return
+        if self.kind != ScorerKind.DECORATOR:
+            return
+        info = self._cached_dump or self._extract_source_code_info()
+        try:
+            names = find_undefined_names(
+                info["call_source"], info["call_signature"], info["original_func_name"]
+            )
+        except Exception:
+            # The check is advisory, so a body that can't be rebuilt doesn't block registration.
+            _logger.debug(
+                "Could not check scorer '%s' for undefined names", self.name, exc_info=True
+            )
+            return
+        if names:
+            _logger.warning(
+                "Scorer '%s' uses names defined outside its function: %s. A registered scorer "
+                "stores only its function body, so these names will not be defined when it runs "
+                "and scoring will fail with NameError. Define or import them inside the function, "
+                "then register the scorer again.",
+                self.name,
+                ", ".join(names),
             )
 
     def _check_can_be_registered(self, error_message: str | None = None) -> None:

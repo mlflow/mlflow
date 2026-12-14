@@ -22,7 +22,6 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation.entities import EvalItem
-from mlflow.genai.evaluation.harness import _compute_eval_scores, _log_assessments
 from mlflow.genai.evaluation.session_utils import (
     evaluate_session_level_scorers,
     get_first_trace_in_session,
@@ -52,6 +51,7 @@ from mlflow.server.jobs import job, submit_job
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
+from mlflow.utils.validation import _validate_scorer_destination_options
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 
 if TYPE_CHECKING:
@@ -89,15 +89,24 @@ def _extract_failures_from_feedbacks(feedbacks: list[Any]) -> list[ScorerFailure
 
 
 def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list[OnlineScorer]:
-    """Drop the custom scorers that this online scoring job must not run.
+    """Drop the scorers that this online scoring job must not run.
 
     Online scoring runs custom scorers only in job containers, never in the job's own process, and
     only while custom scorers are enabled. The scheduler and the tracking store check this too,
     but a job can run on a job runner whose settings differ from the ones it was submitted with.
+    Scorers whose options set where their LLM client sends requests are dropped as well: the
+    register and invoke handlers reject those options, but scorers stored before those checks
+    existed can still carry them.
     """
     runnable = []
     for online_scorer in online_scorers:
         serialized_data = _parse_serialized_scorer(online_scorer.serialized_scorer)
+        try:
+            # The error is logged, so the stored values it rejects are left out of it.
+            _validate_scorer_destination_options(serialized_data, show_value=False)
+        except MlflowException as e:
+            _logger.warning(f"Skipping scorer '{online_scorer.name}': {e.message}")
+            continue
         if not _serialized_scorer_is_custom_code(serialized_data):
             runnable.append(online_scorer)
         elif not container_scoring_enabled():
@@ -430,6 +439,8 @@ def _plan_invoke_scorer_job_for_docker(
     scorer_version = params.get("scorer_version")
 
     def finalize(value: Any) -> dict[str, Any]:
+        from mlflow.genai.evaluation.harness import _log_assessments
+
         if not isinstance(value, dict) or not set(value) <= set(trace_map):
             raise MlflowException("The job container returned results for traces outside this job.")
         # Check every entry before logging any, so a malformed entry cannot leave the job partly
@@ -562,6 +573,8 @@ def _score_session_traces(
     log_assessments: bool,
 ) -> dict[str, TraceResult]:
     """Run a session-level scorer on already-fetched traces, in conversation order."""
+    from mlflow.genai.evaluation.harness import _log_assessments
+
     if scorer.session_level is not None:
         warn_session_level_unsupported_online(scorer.name)
     session_items = [EvalItem.from_trace(t) for t in traces]
@@ -641,6 +654,9 @@ def _score_single_turn_traces(
     log_assessments: bool,
 ) -> dict[str, TraceResult]:
     """Run a single-turn scorer on each already-fetched trace in parallel."""
+    # Import here, in the calling thread before the pool starts, so the harness's optional
+    # dependency imports (e.g. litellm) never run concurrently in worker threads.
+    from mlflow.genai.evaluation.harness import _compute_eval_scores, _log_assessments
 
     def process_trace(trace_id: str, trace: Trace) -> tuple[str, TraceResult]:
         eval_item = EvalItem.from_trace(trace)
@@ -811,6 +827,9 @@ def run_online_scoring_scheduler() -> None:
                                 "is disabled (set MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS to enable)."
                             )
                             continue
+                        # Raising here logs and skips just this scorer, like a malformed one. The
+                        # error is logged, so the stored values it rejects are left out of it.
+                        _validate_scorer_destination_options(serialized_data, show_value=False)
                         scorer_obj = Scorer.model_validate(serialized_data)
                         if scorer_obj.is_session_level_scorer:
                             session_level_scorers.append(scorer)

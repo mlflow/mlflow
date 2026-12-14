@@ -8,6 +8,7 @@ import pytest
 
 from mlflow.assistant.providers.base import clear_config_cache
 from mlflow.assistant.providers.codex import CodexProvider
+from mlflow.assistant.providers.tool_executor import set_tool_workspace
 from mlflow.assistant.types import EventType
 
 
@@ -1091,6 +1092,33 @@ async def test_astream_in_sandbox_forwards_registry_uri(monkeypatch):
     assert "MLFLOW_REGISTRY_URI" not in env
 
 
+@pytest.mark.parametrize(
+    ("codex_key", "openai_key", "expected_codex_key"),
+    [
+        # `codex exec` reads CODEX_API_KEY, so a server with only OPENAI_API_KEY still
+        # authenticates.
+        (None, "sk-openai", "sk-openai"),
+        ("", "sk-openai", "sk-openai"),
+        ("sk-codex", "sk-openai", "sk-codex"),
+        ("sk-codex", None, "sk-codex"),
+        (None, None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_astream_in_sandbox_sets_codex_api_key(
+    monkeypatch, codex_key, openai_key, expected_codex_key
+):
+    monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: True)
+    for name, value in [("CODEX_API_KEY", codex_key), ("OPENAI_API_KEY", openai_key)]:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    env = await _capture_sandbox_env(CodexProvider())
+    assert env.get("CODEX_API_KEY") == expected_codex_key
+    assert env.get("OPENAI_API_KEY") == (openai_key or None)
+
+
 @pytest.mark.asyncio
 async def test_astream_in_sandbox_rewrites_loopback_base_url(monkeypatch):
     # A loopback OPENAI_BASE_URL is rewritten so the CLI can reach the host from the container;
@@ -1101,3 +1129,42 @@ async def test_astream_in_sandbox_rewrites_loopback_base_url(monkeypatch):
     env = await _capture_sandbox_env(CodexProvider())
     assert env["OPENAI_BASE_URL"] == "http://host.docker.internal:4000/v1"
     assert env["OPENAI_API_KEY"] == "sk-test"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("workspace", ["team-a", None])
+async def test_astream_forwards_turn_workspace(monkeypatch, workspace):
+    monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: False)
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "server-workspace")
+    set_tool_workspace(workspace)
+    try:
+        with (
+            patch(
+                "mlflow.assistant.providers.codex.shutil.which", return_value="/usr/bin/codex"
+            ) as mock_which,
+            patch(
+                "mlflow.assistant.providers.codex.SubprocessLineStream",
+                return_value=_mock_process(
+                    stdout_lines=_make_stdout_lines({"type": "thread.started", "thread_id": "t1"})
+                ),
+            ) as mock_exec,
+        ):
+            _ = [e async for e in CodexProvider().astream("hi", "http://localhost:5000")]
+    finally:
+        set_tool_workspace(None)
+
+    mock_which.assert_called()
+    mock_exec.assert_called_once()
+    assert mock_exec.call_args.kwargs["env"].get("MLFLOW_WORKSPACE") == workspace
+
+
+@pytest.mark.asyncio
+async def test_astream_in_sandbox_forwards_turn_workspace(monkeypatch):
+    monkeypatch.setattr("mlflow.assistant.providers.codex.assistant_sandbox_enabled", lambda: True)
+    set_tool_workspace("team-a")
+    try:
+        env = await _capture_sandbox_env(CodexProvider())
+    finally:
+        set_tool_workspace(None)
+
+    assert env["MLFLOW_WORKSPACE"] == "team-a"

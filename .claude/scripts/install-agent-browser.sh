@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Installs the agent-browser binary from its GitHub release. The npm package only wraps
 # these same per-platform binaries, so downloading one directly avoids needing Node.
-# Upstream publishes no checksum manifest, so the digest below is pinned here and must
-# be recomputed when VERSION changes.
+# Upstream publishes no checksum manifest, so the digests below are pinned here and must
+# be recomputed for every platform when VERSION changes.
 set -euo pipefail
 
 if [ "${CI:-}" != "true" ]; then
@@ -10,9 +10,21 @@ if [ "${CI:-}" != "true" ]; then
   exit 1
 fi
 
-VERSION="0.39.1"
-PLATFORM="linux-x64"
-CHECKSUM="6906d3a2a67b05809932a93d99e53d1132373f0a52a617b2d6032dbb954df6fc"
+VERSION="0.45.0"
+case "$(uname -m)" in
+  x86_64)
+    PLATFORM="linux-x64"
+    CHECKSUM="5eff2baaabb337ec728e4571ccfb228ad1fb6babce529fcaf7a6062fcdec6087"
+    ;;
+  aarch64 | arm64)
+    PLATFORM="linux-arm64"
+    CHECKSUM="dcdab91ae7ce8ee3bd6a189e3e5ce41b8f713e4b07c25cb18506b984960cd224"
+    ;;
+  *)
+    echo "Error: unsupported architecture $(uname -m)" >&2
+    exit 1
+    ;;
+esac
 
 URL="https://github.com/vercel-labs/agent-browser/releases/download/v$VERSION/agent-browser-$PLATFORM"
 
