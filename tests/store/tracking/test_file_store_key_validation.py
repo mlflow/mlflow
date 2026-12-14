@@ -44,6 +44,21 @@ def _set_run_tag(store: FileStore, registry: RegistryFileStore, key: str) -> Non
     store.set_tag(run.info.run_id, RunTag(key, "v"))
 
 
+def _log_batch_metric(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    run = store.create_run("0", "user", 0, [], "run")
+    store.log_batch(run.info.run_id, metrics=[Metric(key, 1.0, 0, 0)], params=[], tags=[])
+
+
+def _log_batch_param(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    run = store.create_run("0", "user", 0, [], "run")
+    store.log_batch(run.info.run_id, metrics=[], params=[Param(key, "v")], tags=[])
+
+
+def _log_batch_tag(store: FileStore, registry: RegistryFileStore, key: str) -> None:
+    run = store.create_run("0", "user", 0, [], "run")
+    store.log_batch(run.info.run_id, metrics=[], params=[], tags=[RunTag(key, "v")])
+
+
 def _set_experiment_tag(store: FileStore, registry: RegistryFileStore, key: str) -> None:
     store.set_experiment_tag("0", ExperimentTag(key, "v"))
 
@@ -79,6 +94,9 @@ _WRITES = [
     _log_metric,
     _log_param,
     _set_run_tag,
+    _log_batch_metric,
+    _log_batch_param,
+    _log_batch_tag,
     _set_experiment_tag,
     _set_logged_model_tag,
     _log_logged_model_param,
@@ -100,6 +118,26 @@ def test_writes_reject_keys_windows_would_trim(
     with pytest.raises(MlflowException, match="ending in a space or period") as e:
         write(*stores, key)
     assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+def test_log_batch_writes_nothing_when_a_key_is_rejected(
+    stores: tuple[FileStore, RegistryFileStore], monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: True)
+    store, _ = stores
+    run_id = store.create_run("0", "user", 0, [], "run").info.run_id
+    with pytest.raises(MlflowException, match=r"metrics\[1\]") as e:
+        store.log_batch(
+            run_id,
+            metrics=[Metric("good", 1.0, 0, 0), Metric("x.", 1.0, 0, 0)],
+            params=[Param("good", "v")],
+            tags=[RunTag("good", "v")],
+        )
+    assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    data = store.get_run(run_id).data
+    assert data.metrics == {}
+    assert data.params == {}
+    assert "good" not in data.tags
 
 
 @pytest.mark.parametrize("write", _WRITES)

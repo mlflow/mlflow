@@ -1286,6 +1286,11 @@ class FileStore(AbstractStore):
         metrics, params, tags = _validate_batch_log_data(metrics, params, tags)
         _validate_batch_log_limits(metrics, params, tags)
         _validate_param_keys_unique(params)
+        # Check every key before writing anything: the write loop below reports any error as
+        # INTERNAL_ERROR, and by then the earlier items in the batch are already written.
+        for name, entities in (("metrics", metrics), ("params", params), ("tags", tags)):
+            for idx, entity in enumerate(entities):
+                _validate_file_store_key(entity.key, f"{name}[{idx}]")
         run_info = self._get_run_info(run_id)
         check_run_is_active(run_info)
         try:
