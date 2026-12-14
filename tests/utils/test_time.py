@@ -17,6 +17,7 @@ def test_timer():
 @pytest.mark.parametrize(
     ("timestamp", "expected"),
     [
+        (0, "1969-12-31 16:00:00 PST"),
         (1705320000000, "2024-01-15 04:00:00 PST"),
         (1721044800000, "2024-07-15 05:00:00 PDT"),
     ],
