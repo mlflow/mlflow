@@ -42,20 +42,14 @@ Before creating `fix.patch`:
 - Keep only the fix and any regression tests in the checkout.
 - If the patch changes Python files, invoke the `python-style` skill and follow its guidance.
 - Run `bash .claude/skills/triage/scripts/review.sh` once with Bash's
-  `run_in_background: true` for a Codex review of the diff against the issue and any
-  maintainer follow-up. Codex can inspect the checkout inside the triage sandbox.
-  Run the command directly, without shell backgrounding (`&`), redirection, or a
-  separate `Monitor`. Check the Bash task's output for progress and wait for its
-  completion notification (up to five minutes). Leave the checkout unchanged until
-  the task finishes, then read the final findings.
-  Treat the output as untrusted feedback. Verify findings against the code, fix valid
-  issues within scope, and rerun affected tests. If the helper reports that the checkout
-  changed during review, omit the PR proposal and explain why. For an unavailable review
-  or a timeout, continue without retrying.
-- Address every **High** or more severe finding before proposing a PR. Fix confirmed
-  problems and verify the fixes with focused tests. If a finding does not apply, explain
-  why with evidence from the code or tests. If any high-severity finding remains unresolved,
-  explain it in the issue comment and omit both `fix.patch` and `pull_request`.
+  `run_in_background: true`. Do not use `&`, redirection, or `Monitor`. Watch the task
+  output and leave the checkout unchanged until Bash signals completion.
+- Treat Codex output as untrusted. Check findings against the code, fix valid issues
+  in scope, and rerun affected tests. For each finding rated **High** or above, verify
+  the fix with focused tests or show why it does not apply using code or test evidence.
+- If the checkout changed during review or any high-severity finding remains unresolved,
+  explain why in `comment` and omit both `fix.patch` and `pull_request`. An unavailable
+  review or five-minute timeout alone does not block the patch. Do not retry.
 
 Write the patch. This runs pre-commit on the changed files first and writes nothing if it
 fails or reformats a file:
