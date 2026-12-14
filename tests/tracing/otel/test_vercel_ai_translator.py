@@ -1,11 +1,11 @@
 import json
-from unittest import mock
 
 import pytest
 
-from mlflow.entities.span import Span
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.otel.translation import translate_span_when_storing
+
+from tests.tracing.helper import create_otlp_ingested_span
 
 
 @pytest.mark.parametrize(
@@ -187,10 +187,7 @@ from mlflow.tracing.otel.translation import translate_span_when_storing
     ],
 )
 def test_parse_vercel_ai_generate_text(attributes, expected_inputs, expected_outputs):
-    span = mock.Mock(spec=Span)
-    span.parent_id = "parent_123"
-    span_dict = {"attributes": {k: json.dumps(v) for k, v in attributes.items()}}
-    span.to_dict.return_value = span_dict
+    span = create_otlp_ingested_span(attributes)
 
     result = translate_span_when_storing(span)
     inputs = json.loads(result["attributes"][SpanAttributeKey.INPUTS])

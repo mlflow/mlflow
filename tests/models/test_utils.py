@@ -1,5 +1,7 @@
+import datetime
 import os
 import random
+import re
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -24,6 +26,7 @@ from mlflow.models.utils import (
     _enforce_object,
     _enforce_property,
     _flatten_nested_params,
+    _load_model_code_path,
     _validate_and_get_model_code_path,
     _validate_model_code_from_notebook,
     get_model_version_from_model_uri,
@@ -402,6 +405,56 @@ def test_enforce_array_on_numpy_array(data, schema):
     assert (_enforce_array(data, schema) == data).all()
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        [datetime.date(2025, 1, 2), datetime.date(2025, 1, 3)],
+        [datetime.datetime(2025, 1, 2), datetime.datetime(2025, 1, 3)],
+        [np.datetime64("2025-01-02", "s"), np.datetime64("2025-01-03", "s")],
+        [np.datetime64("2025-01-02T00:00:00.123456", "us")],
+        [np.datetime64("2025-01-02T00:00:00.123456789", "ns")],
+        [pd.Timestamp("2025-01-02T00:00:00.123456789")],
+        [datetime.datetime(2025, 1, 2), None],
+        [pd.Timestamp("2025-01-02"), pd.NaT],
+        [],
+    ],
+)
+@pytest.mark.parametrize("container", [list, np.array])
+def test_enforce_datetime_array(data, container):
+    result = _enforce_array(container(data), Array(DataType.datetime))
+
+    if container is list:
+        assert isinstance(result, list)
+        for value in result:
+            if pd.isna(value):
+                assert value is pd.NaT
+            else:
+                assert isinstance(value, pd.Timestamp)
+                assert value.year == 2025
+    else:
+        assert isinstance(result, np.ndarray)
+        if data:
+            assert result.dtype == np.dtype("datetime64[ns]")
+
+    np.testing.assert_array_equal(
+        pd.to_datetime(result).to_numpy(dtype="datetime64[ns]"),
+        pd.to_datetime(data).to_numpy(dtype="datetime64[ns]"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("dtype", "expected"),
+    [
+        (DataType.string, ["Question 1", "None", "Question 2"]),
+        (DataType.binary, [b"Question 1", b"None", b"Question 2"]),
+    ],
+)
+@pytest.mark.parametrize("container", [list, lambda d: np.array(d, dtype=object)])
+def test_enforce_string_array_with_none(dtype, expected, container):
+    result = _enforce_array(container(["Question 1", None, "Question 2"]), Array(dtype))
+    assert list(result) == expected
+
+
 def test_enforce_array_with_errors():
     with pytest.raises(MlflowException, match=r"Expected data to be list or numpy array, got str"):
         _enforce_array("abc", Array(DataType.string))
@@ -655,3 +708,13 @@ def test_enforce_schema_with_missing_and_extra_columns(monkeypatch):
         MlflowException, match=r"Input schema validation failed.*extra inputs provided"
     ):
         _enforce_schema(input_data, schema)
+
+
+def test_load_model_code_path_without_set_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(mlflow.models.model, "__mlflow_model__", None)
+    code_path = tmp_path / "no_set_model.py"
+    code_path.write_text("x = 1\n")
+    with pytest.raises(
+        MlflowException, match=rf"within the code file {re.escape(str(code_path))}\.$"
+    ):
+        _load_model_code_path(str(code_path), None)

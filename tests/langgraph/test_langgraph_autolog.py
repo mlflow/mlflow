@@ -1,10 +1,21 @@
 import json
+import logging
+import sys
+from typing import TypedDict
 
 import pytest
+from langchain_core.callbacks import CallbackManager
+from langchain_core.language_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.types import Command, interrupt
 
 import mlflow
 from mlflow.entities.span import SpanType
 from mlflow.entities.span_status import SpanStatusCode
+from mlflow.langchain.langchain_tracer import MlflowLangchainTracer
 from mlflow.tracing.constant import TokenUsageKey, TraceMetadataKey
 from mlflow.version import IS_TRACING_SDK_ONLY
 
@@ -246,6 +257,97 @@ async def test_langgraph_tracing_with_parent_span(is_async):
     assert root_span.span_type == SpanType.UNKNOWN
 
 
+@pytest.mark.asyncio
+async def test_langgraph_run_tracer_inline_async_steps_are_not_nested():
+    mlflow.langchain.autolog(run_tracer_inline=True)
+
+    @mlflow.trace
+    def latest_question(state):
+        return state["messages"][-1].content
+
+    usage = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
+    llm = GenericFakeChatModel(
+        messages=iter([
+            AIMessage("draft", usage_metadata=usage),
+            AIMessage("final", usage_metadata=usage),
+        ])
+    )
+    retrieve = RunnableLambda(latest_question) | RunnableLambda(
+        lambda question: {"messages": [{"role": "user", "content": f"docs about {question}"}]}
+    )
+    generate = (
+        RunnableLambda(lambda state: state["messages"])
+        | llm
+        | RunnableLambda(lambda message: {"messages": [message]})
+    )
+    builder = StateGraph(MessagesState)
+    builder.add_node("retrieve", retrieve)
+    builder.add_node("generate", generate)
+    builder.add_edge(START, "retrieve")
+    builder.add_edge("retrieve", "generate")
+    builder.add_conditional_edges(
+        "generate",
+        lambda state: END if state["messages"][-1].content == "final" else "retrieve",
+        ["retrieve", END],
+    )
+    graph = builder.compile()
+
+    await graph.ainvoke({"messages": [{"role": "user", "content": "tracing"}]})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    span_id_to_span = {span.span_id: span for span in spans}
+    root_span = spans[0]
+    assert root_span.name == "LangGraph"
+
+    node_spans = [span for span in spans if span.name in ("retrieve", "generate")]
+    assert [span.name for span in node_spans] == ["retrieve", "generate", "retrieve", "generate"]
+    assert all(span.parent_id == root_span.span_id for span in node_spans)
+
+    manual_spans = [span for span in spans if span.span_type == SpanType.UNKNOWN]
+    assert len(manual_spans) == 2
+    for span in manual_spans:
+        lc_span = span_id_to_span[span.parent_id]
+        assert lc_span.name == "latest_question"
+        assert span_id_to_span[lc_span.parent_id].name == "retrieve"
+
+    token_usage = json.loads(traces[0].info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
+    assert token_usage[TokenUsageKey.TOTAL_TOKENS] == 220
+
+
+@pytest.mark.asyncio
+async def test_langgraph_run_tracer_inline_async_calls_in_manual_span_are_not_nested():
+    mlflow.langchain.autolog(run_tracer_inline=True)
+
+    llm = GenericFakeChatModel(messages=iter([AIMessage("first"), AIMessage("second")]))
+    chain = RunnableLambda(lambda messages: messages) | llm
+
+    @mlflow.trace
+    async def helper(messages):
+        await chain.ainvoke(messages)
+        return await chain.ainvoke(messages)
+
+    async def node(state):
+        return {"messages": [await helper(state["messages"])]}
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("node", node)
+    builder.add_edge(START, "node")
+    builder.add_edge("node", END)
+    graph = builder.compile()
+
+    await graph.ainvoke({"messages": [{"role": "user", "content": "hi"}]})
+
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    helper_span = next(span for span in spans if span.name == "helper")
+    sequence_spans = [span for span in spans if span.name == "RunnableSequence"]
+    assert len(sequence_spans) == 2
+    assert all(span.parent_id == helper_span.span_id for span in sequence_spans)
+
+
 @skip_when_testing_trace_sdk
 def test_langgraph_chat_agent_trace():
     input_example = {"messages": [{"role": "user", "content": "hi"}]}
@@ -286,3 +388,79 @@ def test_langgraph_autolog_with_update_current_span():
     assert model_info.signature is not None
     assert model_info.signature.inputs is not None
     assert model_info.signature.outputs is not None
+
+
+def _build_interrupt_graph():
+    class State(TypedDict):
+        answer: str
+
+    def ask_human(state: State):
+        return {"answer": interrupt("need human input")}
+
+    builder = StateGraph(State)
+    builder.add_node("ask_human", ask_human)
+    builder.add_edge(START, "ask_human")
+    builder.add_edge("ask_human", END)
+    return builder.compile(checkpointer=InMemorySaver())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "is_async",
+    [
+        # `interrupt()` relies on contextvars, which only propagate into async tasks on 3.11+
+        pytest.param(
+            True,
+            id="async",
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 11),
+                reason="LangGraph interrupt() does not work with ainvoke on Python < 3.11",
+            ),
+        ),
+        pytest.param(False, id="sync"),
+    ],
+)
+async def test_langgraph_interrupt_and_resume_do_not_log_tracer_errors(is_async, caplog):
+    mlflow.langchain.autolog()
+    graph = _build_interrupt_graph()
+    config = {"configurable": {"thread_id": "1"}}
+
+    async def invoke(graph_input):
+        if is_async:
+            return await graph.ainvoke(graph_input, config)
+        return graph.invoke(graph_input, config)
+
+    with caplog.at_level(logging.WARNING):
+        result = await invoke({"answer": ""})
+        assert result["__interrupt__"][0].value == "need human input"
+        result = await invoke(Command(resume="ok"))
+        assert result == {"answer": "ok"}
+
+    tracer_errors = [r.message for r in caplog.records if "MlflowLangchainTracer" in r.message]
+    assert tracer_errors == []
+
+    traces = get_traces()
+    assert len(traces) == 2
+    assert all(trace.info.status == "OK" for trace in traces)
+    assert all(trace.data.spans[0].name == "LangGraph" for trace in traces)
+
+
+def test_langgraph_lifecycle_manager_does_not_get_tracer():
+    # Graph lifecycle callback managers were added in langgraph 1.1.8
+    callbacks = pytest.importorskip("langgraph.callbacks")
+    mlflow.langchain.autolog()
+
+    for manager in (
+        callbacks.get_sync_graph_callback_manager_for_config({}),
+        callbacks.get_async_graph_callback_manager_for_config({}),
+    ):
+        assert manager.handlers == []
+        assert manager.inheritable_handlers == []
+
+
+def test_ordinary_callback_manager_still_gets_tracer():
+    mlflow.langchain.autolog()
+
+    manager = CallbackManager(handlers=[])
+    tracers = [h for h in manager.inheritable_handlers if isinstance(h, MlflowLangchainTracer)]
+    assert len(tracers) == 1

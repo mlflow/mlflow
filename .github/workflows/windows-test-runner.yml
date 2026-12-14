@@ -46,6 +46,6 @@ jobs:
 
           run_url=$(printf '%s' "$payload" | gh api -X POST \
             "repos/$GH_REPO/actions/workflows/slow-tests.yml/dispatches" \
-            --input - --jq .html_url)
+            --input - --jq '.html_url + "/attempts/1"')
 
           gh pr comment "$PR_NUMBER" --body "Windows test run started: $run_url"

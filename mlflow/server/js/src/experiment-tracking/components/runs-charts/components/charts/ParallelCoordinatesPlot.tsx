@@ -19,7 +19,6 @@ const attachCustomTooltip = (toolTipClass: string, labelText: string, targetLabe
   const newRect = document.createElementNS(svgNS, 'rect');
   const newText = document.createElementNS(svgNS, 'text');
   newText.textContent = labelText;
-  newText.setAttribute('fill', 'black');
   tooltipGroup.classList.add(toolTipClass);
   tooltipGroup.appendChild(newRect);
   tooltipGroup.appendChild(newText);
@@ -31,7 +30,6 @@ const attachCustomTooltip = (toolTipClass: string, labelText: string, targetLabe
   newRect.setAttribute('y', (textBBox.y - tooltipPadding).toString());
   newRect.setAttribute('width', (textBBox.width + 2 * tooltipPadding).toString());
   newRect.setAttribute('height', (textBBox.height + 2 * tooltipPadding).toString());
-  newRect.setAttribute('fill', 'white');
 };
 
 const ParallelCoordinatesPlotImpl = (props: {
@@ -462,6 +460,13 @@ const ParallelCoordinatesPlot = (props: any) => {
           overflow: 'visible !important',
         },
         '.parcoords text.label': {
+          fill: theme.colors.textPrimary,
+        },
+        '.parcoords g.axis-label-tooltip rect, .parcoords g.tick-label-tooltip rect': {
+          fill: theme.colors.backgroundPrimary,
+          outline: `1px solid ${theme.isDarkMode ? theme.colors.grey300 : theme.colors.textSecondary}`,
+        },
+        '.parcoords g.axis-label-tooltip text, .parcoords g.tick-label-tooltip text': {
           fill: theme.colors.textPrimary,
         },
       }}

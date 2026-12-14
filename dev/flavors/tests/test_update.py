@@ -142,22 +142,23 @@ sklearn:
     run_test(src, src_expected, mock_packages)
 
 
-def test_unsupported_versions_are_ignored() -> None:
-    src = """
+@pytest.mark.parametrize("unsupported", ["==0.0.3", ">=0.0.3", ">=0.0.3,<0.1"])
+def test_unsupported_versions_are_ignored(unsupported: str) -> None:
+    src = f"""
 sklearn:
   package_info:
     pip_release: sklearn
   autologging:
-    unsupported: ["0.0.3"]
+    unsupported: ["{unsupported}"]
     maximum: "0.0.1"
 """
     mock_packages = {"sklearn": package_from_versions(["0.0.2", "0.0.3"])}
-    src_expected = """
+    src_expected = f"""
 sklearn:
   package_info:
     pip_release: sklearn
   autologging:
-    unsupported: ["0.0.3"]
+    unsupported: ["{unsupported}"]
     maximum: "0.0.2"
 """
     run_test(src, src_expected, mock_packages)

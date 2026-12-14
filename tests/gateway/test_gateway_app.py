@@ -2,6 +2,7 @@ from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.sdk._logs import LoggerProvider
 
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.app import create_app_from_config, create_app_from_env
@@ -88,6 +89,21 @@ def test_health(client: TestClient):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "OK"}
+
+
+def test_health_with_keyword_only_otel_get_logger():
+    # Mimics the keyword-only signature introduced in opentelemetry-api 1.46.0
+    def get_logger(name, *, version=None, logger_provider=None, schema_url=None, attributes=None):
+        pass
+
+    with (
+        mock.patch("opentelemetry._logs.get_logger_provider", return_value=LoggerProvider()),
+        mock.patch("opentelemetry._logs.get_logger", autospec=get_logger) as mock_get_logger,
+    ):
+        app = create_app_from_config(GatewayConfig(endpoints=[]))
+        response = TestClient(app).get("/health")
+    assert response.status_code == 200
+    mock_get_logger.assert_not_called()
 
 
 def test_runtime_feature_toggle_does_not_disable_legacy_standalone_app(

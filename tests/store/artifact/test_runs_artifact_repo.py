@@ -109,6 +109,26 @@ def test_runs_artifact_repo_uses_repo_download_artifacts():
     runs_repo.repo.download_artifacts.assert_called_once()
 
 
+def test_download_artifacts_chains_run_repo_error(tmp_path):
+    experiment_id = mlflow.create_experiment("expr_download_error", "s3://blah_bucket/")
+    with mlflow.start_run(experiment_id=experiment_id) as run:
+        pass
+    runs_repo = RunsArtifactRepository(f"runs:/{run.info.run_id}")
+    store_error = ConnectionError("Could not connect to the artifact store")
+
+    with (
+        mock.patch.object(
+            runs_repo.repo, "download_artifacts", side_effect=store_error
+        ) as mock_download,
+        pytest.raises(MlflowException, match="please ensure that the path is correct") as exc_info,
+    ):
+        runs_repo.download_artifacts("model", str(tmp_path))
+
+    mock_download.assert_called_once_with("model", str(tmp_path))
+    assert exc_info.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    assert exc_info.value.__cause__ is store_error
+
+
 def test_runs_artifact_repo_tracking_uri_passed_as_keyword():
     """
     Test that tracking_uri is passed as keyword argument to get_artifact_repository.

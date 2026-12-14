@@ -10,16 +10,18 @@ const queryFn = ({ queryKey }: QueryFunctionContext<ProviderConfigQueryKey>) => 
 
 type ProviderConfigQueryKey = ['gateway_provider_config', { provider: string }];
 
+export const getProviderConfigQueryOptions = ({ provider }: { provider: string }) => ({
+  queryKey: ['gateway_provider_config', { provider }] as ProviderConfigQueryKey,
+  queryFn,
+  retry: false,
+  staleTime: Infinity,
+  refetchOnWindowFocus: false,
+  enabled: Boolean(provider),
+});
+
 export const useProviderConfigQuery = ({ provider }: { provider: string }) => {
   const queryResult = useQuery<ProviderConfig, Error, ProviderConfig, ProviderConfigQueryKey>(
-    ['gateway_provider_config', { provider }],
-    {
-      queryFn,
-      retry: false,
-      staleTime: Infinity,
-      refetchOnWindowFocus: false,
-      enabled: Boolean(provider),
-    },
+    getProviderConfigQueryOptions({ provider }),
   );
 
   return {

@@ -101,7 +101,7 @@ class MlflowUtils {
   }
 
   static getExperimentChatSessionPageRoute(experimentId: string, sessionId: string) {
-    return `/experiments/${experimentId}/chat-sessions/${sessionId}`;
+    return `/experiments/${experimentId}/chat-sessions/${encodeURIComponent(sessionId)}`;
   }
 
   static getRunPageRoute(experimentId: string, runUuid: string) {
@@ -151,7 +151,17 @@ class MlflowUtils {
         url += `/tree/${branchName}/${fileDir}`;
       }
     }
-    return url;
+    return url && MlflowUtils.isValidHttpUrl(url) ? url : null;
+  }
+
+  static isValidHttpUrl(str: any) {
+    // The URL() constructor will throw on invalid URL
+    try {
+      const url = new URL(str);
+      return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch (err) {
+      return false;
+    }
   }
 
   static getNotebookRevisionId(tags: any) {
