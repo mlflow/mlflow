@@ -17,12 +17,11 @@ REVIEWED = "a" * 40
 PUSHED = "b" * 40
 COMMENT = {"path": "mlflow/x.py", "line": 3, "side": "RIGHT", "body": "finding"}
 RUN_URL = "https://github.com/mlflow/mlflow/actions/runs/123/attempts/2"
-COMMIT_URL = f"https://github.com/mlflow/mlflow/pull/1/commits/{REVIEWED}"
 RUN_DETAILS = f"""<details><summary>Run details</summary>
 
 | Run | Commit | Model | Effort | Turns | Cost | Duration |
 | --- | --- | --- | --- | --- | --- | --- |
-| [View]({RUN_URL}) | [`aaaaaaa`]({COMMIT_URL}) | Opus 5.5 | `high` | 13 | $0.47 | 1m 46s |
+| [View]({RUN_URL}) | {REVIEWED} | Opus 5.5 | `high` | 13 | $0.47 | 1m 46s |
 
 </details>"""
 
@@ -236,8 +235,6 @@ def test_preview_shows_run_details_after_evidence(
 )
 def test_run_details_usage(cli: ModuleType, usage: str, expected: str) -> None:
     args = argparse.Namespace(
-        repo="mlflow/mlflow",
-        pr_number="1",
         head_sha=REVIEWED,
         run_url=RUN_URL,
         model="system.ai.claude-sonnet-5-5",

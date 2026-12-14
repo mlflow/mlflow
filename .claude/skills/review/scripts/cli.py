@@ -272,7 +272,6 @@ def embed(args: argparse.Namespace) -> int:
 
 
 def run_details(args: argparse.Namespace) -> str:
-    commit_url = f"https://github.com/{args.repo}/pull/{args.pr_number}/commits/{args.head_sha}"
     family, _, version = args.model.removeprefix("system.ai.claude-").partition("-")
     model = f"{family.title()} {version.replace('-', '.')}"
     usage = json.loads(args.usage or "{}")
@@ -286,7 +285,7 @@ def run_details(args: argparse.Namespace) -> str:
         "<details><summary>Run details</summary>\n\n"
         "| Run | Commit | Model | Effort | Turns | Cost | Duration |\n"
         "| --- | --- | --- | --- | --- | --- | --- |\n"
-        f"| [View]({args.run_url}) | [`{args.head_sha[:7]}`]({commit_url}) | {model} "
+        f"| [View]({args.run_url}) | {args.head_sha} | {model} "
         f"| `{args.effort}` | {turns} | {cost} | {duration} |\n\n"
         "</details>"
     )
