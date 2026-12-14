@@ -15,6 +15,7 @@ from mlflow.store.tracking.dbmodels.models import SqlEntityAssociation, SqlEvalu
 from mlflow.store.tracking.sqlalchemy_store import (
     _MAX_BOUND_EXPERIMENT_IDS,
     _dataset_link_experiment_predicate,
+    _sqlite_packed_id_select,
 )
 from mlflow.utils import mlflow_tags
 
@@ -439,49 +440,77 @@ def test_dataset_search_with_more_allowed_experiment_ids_than_sql_server_paramet
     assert [dataset.name for dataset in results] == ["dataset-a", "dataset-b"]
 
 
-def test_dataset_search_allowed_experiment_ids_fit_sqlite_variable_limit(store):
-    if store.db_type != SQLITE:
-        pytest.skip("The 999-variable limit is specific to SQLite builds before 3.32")
+def _restrict_like_old_sqlite(dbapi_connection, connection_record):
+    # SQLite before 3.32 allows 999 variables per statement, and its JSON functions are
+    # optional before 3.38. MLflow supports SQLite 3.31.
+    def deny_json(action, arg1, arg2, database, source):
+        if any(isinstance(arg, str) and arg.lower().startswith("json") for arg in (arg1, arg2)):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
 
-    def limit_variables(dbapi_connection, connection_record):
-        dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    dbapi_connection.set_authorizer(deny_json)
+
+
+def test_dataset_search_allowed_experiment_ids_work_on_old_sqlite(store):
+    if store.db_type != SQLITE:
+        pytest.skip("The variable limit and optional JSON functions are specific to SQLite")
 
     exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
     store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
     store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
     other_ids = [str(10**9 + index) for index in range(999)]
 
-    sqlalchemy.event.listen(store.engine, "connect", limit_variables)
-    # Drop pooled connections so the search runs on one that has the limit.
+    sqlalchemy.event.listen(store.engine, "connect", _restrict_like_old_sqlite)
+    # Drop pooled connections so the searches run on restricted ones.
     store.engine.dispose()
     try:
-        results = store.search_datasets(
+        without_exp_b = store.search_datasets(
             experiment_ids=[exp_a],
             max_results=1,
             order_by=["name ASC"],
             allowed_experiment_ids=[exp_a, *other_ids],
         )
+        with_exp_b = store.search_datasets(
+            experiment_ids=[exp_a],
+            order_by=["name ASC"],
+            allowed_experiment_ids=[*other_ids, exp_b, exp_a],
+        )
     finally:
-        sqlalchemy.event.remove(store.engine, "connect", limit_variables)
+        sqlalchemy.event.remove(store.engine, "connect", _restrict_like_old_sqlite)
         store.engine.dispose()
 
-    assert [dataset.name for dataset in results] == ["dataset-a"]
-    assert results.token is None
+    assert [dataset.name for dataset in without_exp_b] == ["dataset-a"]
+    assert without_exp_b.token is None
+    assert [dataset.name for dataset in with_exp_b] == ["dataset-a", "dataset-b"]
+
+
+@pytest.mark.parametrize("size", [0, 1, 99, 100, 101, 2500])
+def test_sqlite_packed_id_select_returns_the_ids(size):
+    ids = ["", "1,2", "a'b", " padded ", "0004abcd", "%_", "日本語", "x" * 36]
+    ids += [str(index) for index in range(size)]
+    engine = sqlalchemy.create_engine("sqlite://")
+    sqlalchemy.event.listen(engine, "connect", _restrict_like_old_sqlite)
+    with engine.connect() as connection:
+        rows = connection.execute(_sqlite_packed_id_select(ids)).all()
+    engine.dispose()
+
+    assert sorted(row[0] for row in rows) == sorted(ids)
 
 
 @pytest.mark.parametrize(
-    ("dialect", "json_function"),
-    [(mssql.dialect(), "OPENJSON"), (sqlite.dialect(), "json_each")],
+    ("dialect", "marker"),
+    [(mssql.dialect(), "OPENJSON"), (sqlite.dialect(), "RECURSIVE")],
 )
 @pytest.mark.parametrize("size", [_MAX_BOUND_EXPERIMENT_IDS, _MAX_BOUND_EXPERIMENT_IDS + 1, 2500])
-def test_allowed_experiment_ids_use_bounded_parameters(dialect, json_function, size):
+def test_allowed_experiment_ids_use_bounded_parameters(dialect, marker, size):
     experiment_ids = [str(index) for index in range(size)]
     query = sqlalchemy.select(SqlEntityAssociation.source_id).where(
         ~_dataset_link_experiment_predicate(experiment_ids, dialect.name)
     )
     compiled = query.compile(dialect=dialect, compile_kwargs={"render_postcompile": True})
 
-    assert (json_function in str(compiled)) is (size > _MAX_BOUND_EXPERIMENT_IDS)
+    assert (marker in str(compiled)) is (size > _MAX_BOUND_EXPERIMENT_IDS)
     assert len(compiled.params) <= _MAX_BOUND_EXPERIMENT_IDS
 
 

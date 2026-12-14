@@ -7431,9 +7431,47 @@ def _get_search_experiments_order_by_clauses(order_by):
 
 
 # SQL Server limits a statement to 2,100 parameters, and SQLite builds before 3.32 to 999. A
-# longer list of experiment IDs is passed to them as one JSON parameter, which leaves room for
-# the search scope, filters and pagination.
+# longer list of experiment IDs is passed to them in a fixed number of parameters, which leaves
+# room for the search scope, filters and pagination.
 _MAX_BOUND_EXPERIMENT_IDS = 300
+_SQLITE_PACKED_ID_PARAMS = 100
+_SQLITE_PACKED_ID_LENGTH_DIGITS = 4
+
+
+def _sqlite_packed_id_select(ids: list[str]):
+    """
+    A ``SELECT`` of ``ids`` that binds at most ``_SQLITE_PACKED_ID_PARAMS`` strings.
+
+    SQLite's JSON functions are optional before 3.38, so the IDs are not passed as JSON. Each
+    string holds a share of the IDs, every ID prefixed with its length, and a recursive CTE
+    takes one ID off the front of each string per step. Spreading the IDs over several strings
+    keeps each one short, because every step copies the rest of its string.
+    """
+    digits = _SQLITE_PACKED_ID_LENGTH_DIGITS
+    # No stored ID is this long, so one in the list cannot match anything.
+    ids = [id_ for id_ in ids if len(id_) < 10**digits]
+    per_string = max(1, math.ceil(len(ids) / _SQLITE_PACKED_ID_PARAMS))
+    packed = [
+        "".join(f"{len(id_):0{digits}d}{id_}" for id_ in ids[start : start + per_string])
+        for start in range(0, len(ids), per_string)
+    ] or [""]
+    strings = sqlalchemy.union_all(
+        *(
+            select(sqlalchemy.literal(string, type_=sqlalchemy.UnicodeText()).label("rest"))
+            for string in packed
+        )
+    ).subquery("packed_ids")
+    unpacked = select(sqlalchemy.null().label("value"), strings.c.rest).cte(
+        "unpacked_ids", recursive=True
+    )
+    length = sqlalchemy.cast(func.substr(unpacked.c.rest, 1, digits), sqlalchemy.Integer)
+    unpacked = unpacked.union_all(
+        select(
+            func.substr(unpacked.c.rest, digits + 1, length),
+            func.substr(unpacked.c.rest, digits + 1 + length),
+        ).where(unpacked.c.rest != "")
+    )
+    return select(unpacked.c.value).where(unpacked.c.value.is_not(None))
 
 
 def _dataset_link_experiment_predicate(experiment_ids: list[str], dialect: str):
@@ -7443,12 +7481,11 @@ def _dataset_link_experiment_predicate(experiment_ids: list[str], dialect: str):
     """
     if dialect not in (MSSQL, SQLITE) or len(experiment_ids) <= _MAX_BOUND_EXPERIMENT_IDS:
         return SqlEntityAssociation.destination_id.in_(experiment_ids)
-
-    ids_json = sqlalchemy.literal(json.dumps(experiment_ids), type_=sqlalchemy.UnicodeText())
-    if dialect == MSSQL:
-        rows = func.OPENJSON(ids_json).table_valued("key", "value", "type")
-    else:
-        rows = func.json_each(ids_json).table_valued("value")
+    if dialect == SQLITE:
+        return SqlEntityAssociation.destination_id.in_(_sqlite_packed_id_select(experiment_ids))
+    rows = func.OPENJSON(
+        sqlalchemy.literal(json.dumps(experiment_ids), type_=sqlalchemy.UnicodeText())
+    ).table_valued("key", "value", "type")
     return exists(
         select(1).select_from(rows).where(rows.c.value == SqlEntityAssociation.destination_id)
     )
