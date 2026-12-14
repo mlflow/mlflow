@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 import json
 import logging
 import os
@@ -22,10 +23,13 @@ from mlflow import ai_commands, projects, version
 from mlflow.entities import ViewType
 from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.environment_variables import (
+    MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_EXPERIMENT_NAME,
+    MLFLOW_SERVER_ENABLE_MCP,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
+    MLFLOW_TRACE_STORE_URI,
     MLFLOW_WORKSPACE,
     MLFLOW_WORKSPACE_STORE_URI,
 )
@@ -54,12 +58,31 @@ from mlflow.utils.plugins import get_entry_points
 from mlflow.utils.process import ShellCommandException
 from mlflow.utils.server_cli_utils import (
     artifacts_only_config_validation,
+    artifacts_presigned_config_validation,
     assert_server_workspace_env_unset,
     resolve_default_artifact_root,
 )
 from mlflow.utils.workspace_utils import resolve_workspace_store_uri
 
 _logger = logging.getLogger(__name__)
+
+
+def _validate_trace_store_uri(ctx, param, value):
+    # Click treats an empty environment variable as unset.
+    if value is None:
+        value = MLFLOW_TRACE_STORE_URI.get()
+    if value is not None and not value.strip():
+        raise click.BadParameter("Trace store URI cannot be blank.")
+    return value
+
+
+_trace_store_uri_option = click.option(
+    "--trace-store-uri",
+    envvar=MLFLOW_TRACE_STORE_URI.name,
+    callback=_validate_trace_store_uri,
+    metavar="URI",
+    help="Trace store URI. Defaults to the backend store URI.",
+)
 
 
 class AliasedGroup(click.Group):
@@ -327,7 +350,6 @@ def _validate_server_args(
     using_flask_only = gunicorn_opts is not None or waitress_opts is not None
     # NB: Only check for security params that are explicitly passed via CLI (not env vars)
     # This allows Docker containers to set env vars while using gunicorn
-    from click.core import ParameterSource
 
     security_params_specified = False
     if ctx:
@@ -427,6 +449,17 @@ def _validate_static_prefix(ctx, param, value):
     "endpoints for uploading, downloading, and listing artifacts. "
     "Default: False",
 )
+@click.option(
+    "--artifacts-presigned-only",
+    envvar=MLFLOW_ARTIFACTS_PRESIGNED_ONLY.name,
+    is_flag=True,
+    default=False,
+    help=(
+        "Require direct-to-storage transfers for run and model artifacts using presigned URLs. "
+        "Trace attachments and artifact-backed trace data may still pass through the server. "
+        "Default: False"
+    ),
+)
 @cli_args.ARTIFACTS_DESTINATION
 @cli_args.HOST
 @cli_args.PORT
@@ -495,6 +528,7 @@ def _validate_static_prefix(ctx, param, value):
     default=None,
     help=("Path to the YAML config file for server-owned trace archival."),
 )
+@_trace_store_uri_option
 @click.option(
     "--secrets-cache-ttl",
     type=click.IntRange(10, 300),
@@ -538,6 +572,12 @@ def _validate_static_prefix(ctx, param, value):
     help="Enable backwards compatible workspaces mode for logical isolation of experiments, "
     + "registered models, and prompts.",
 )
+@click.option(
+    "--enable-mcp",
+    is_flag=True,
+    default=MLFLOW_SERVER_ENABLE_MCP.get,
+    help="Serve tracking tools at /mcp over Streamable HTTP. Requires uvicorn and mlflow[mcp].",
+)
 def server(
     ctx,
     backend_store_uri,
@@ -546,6 +586,7 @@ def server(
     default_artifact_root,
     serve_artifacts,
     artifacts_only,
+    artifacts_presigned_only,
     artifacts_destination,
     host,
     port,
@@ -560,12 +601,14 @@ def server(
     expose_prometheus,
     app_name,
     trace_archival_config,
+    trace_store_uri,
     dev,
     uvicorn_opts,
     secrets_cache_ttl,
     secrets_cache_max_size,
     workspace_store_uri,
     enable_workspaces,
+    enable_mcp,
 ):
     """Run the MLflow tracking server (UI + REST API).
 
@@ -614,6 +657,15 @@ def server(
 
         uvicorn_opts = "--reload --log-level debug"
 
+    if enable_mcp:
+        if gunicorn_opts is not None or waitress_opts is not None or artifacts_only:
+            raise click.UsageError(
+                "--enable-mcp requires the default uvicorn tracking server; it cannot be "
+                "combined with --gunicorn-opts, --waitress-opts, or --artifacts-only."
+            )
+        if importlib.util.find_spec("fastmcp") is None:
+            raise click.UsageError("--enable-mcp requires `pip install 'mlflow[mcp]'`.")
+
     _validate_server_args(
         ctx=ctx,
         gunicorn_opts=gunicorn_opts,
@@ -635,6 +687,8 @@ def server(
         and ctx.get_parameter_source("enable_workspaces") != ParameterSource.COMMANDLINE
     ):
         enable_workspaces = MLFLOW_ENABLE_WORKSPACES.get()
+    if ctx and ctx.get_parameter_source("artifacts_presigned_only") != ParameterSource.COMMANDLINE:
+        artifacts_presigned_only = MLFLOW_ARTIFACTS_PRESIGNED_ONLY.get()
     assert_server_workspace_env_unset()
 
     if disable_security_middleware:
@@ -678,6 +732,15 @@ def server(
         workspace_store_uri=workspace_store_uri,
         trace_archival_config_path=str(trace_archival_config) if trace_archival_config else None,
     )
+    artifacts_presigned_config_validation(
+        artifacts_presigned_only,
+        serve_artifacts=serve_artifacts,
+        artifacts_destination=artifacts_destination,
+    )
+    if artifacts_only and trace_store_uri is not None:
+        raise click.UsageError("--trace-store-uri cannot be used with --artifacts-only.")
+    if trace_store_uri is not None:
+        os.environ[MLFLOW_TRACE_STORE_URI.name] = trace_store_uri
     if trace_archival_config is not None:
         try:
             load_trace_archival_server_config(trace_archival_config)
@@ -687,6 +750,7 @@ def server(
     # Keep environment flag in sync with the resolved boolean so server-side gating
     # (which reads MLFLOW_ENABLE_WORKSPACES.get()) has a single source of truth.
     os.environ[MLFLOW_ENABLE_WORKSPACES.name] = "true" if enable_workspaces else "false"
+    os.environ[MLFLOW_SERVER_ENABLE_MCP.name] = "true" if enable_mcp else "false"
     if enable_workspaces and workspace_store_uri:
         os.environ[MLFLOW_WORKSPACE_STORE_URI.name] = workspace_store_uri
     elif workspace_store_uri:
@@ -768,6 +832,7 @@ def server(
             default_artifact_root=default_artifact_root,
             serve_artifacts=serve_artifacts,
             artifacts_only=artifacts_only,
+            artifacts_presigned_only=artifacts_presigned_only,
             artifacts_destination=artifacts_destination,
             host=host,
             port=port,
@@ -782,8 +847,8 @@ def server(
             secrets_cache_ttl=secrets_cache_ttl,
             secrets_cache_max_size=secrets_cache_max_size,
         )
-    except ShellCommandException:
-        eprint("Running the mlflow server failed. Please see the logs above for details.")
+    except ShellCommandException as e:
+        eprint(f"Running the mlflow server failed: {e} Please see the logs above for details.")
         sys.exit(1)
 
 
@@ -1123,6 +1188,7 @@ def _resolve_gc_workspaces(
     default=os.environ.get("MLFLOW_TRACKING_URI"),
     help="Tracking URI to use for deleting 'deleted' runs e.g. http://127.0.0.1:8080",
 )
+@_trace_store_uri_option
 @click.option(
     "--workspace",
     envvar=MLFLOW_WORKSPACE.name,
@@ -1150,6 +1216,7 @@ def gc(
     jobs,
     job_ids,
     tracking_uri,
+    trace_store_uri,
     workspace,
     all_workspaces,
 ):
@@ -1214,7 +1281,9 @@ def gc(
     """
     if (workspace or all_workspaces) and not MLFLOW_ENABLE_WORKSPACES.get():
         os.environ[MLFLOW_ENABLE_WORKSPACES.name] = "true"
-    backend_store = _get_store(backend_store_uri, artifacts_destination)
+    backend_store = _get_store(
+        backend_store_uri, artifacts_destination, trace_store_uri=trace_store_uri
+    )
     # Only error if --workspace was explicitly provided on CLI (not from env var)
     workspace_from_cli = ctx.get_parameter_source("workspace") == ParameterSource.COMMANDLINE
     if workspace_from_cli and all_workspaces:

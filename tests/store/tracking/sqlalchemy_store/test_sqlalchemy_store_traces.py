@@ -5,6 +5,7 @@ import random
 import re
 import threading
 import time
+import tracemalloc
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -14,13 +15,14 @@ from unittest import mock
 import pytest
 import sqlalchemy
 from opentelemetry import trace as trace_api
+from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from sqlalchemy.dialects import mssql, mysql, postgresql
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import mlflow
-import mlflow.store.tracking.sqlalchemy_store as sqlalchemy_store_module
+import mlflow.store.tracing.sqlalchemy_store as sqlalchemy_store_module
 import mlflow.tracing.trace_archival_service as trace_archival_service_module
 from mlflow.entities import (
     AssessmentSource,
@@ -28,6 +30,7 @@ from mlflow.entities import (
     ExperimentTag,
     Feedback,
     Link,
+    SpanType,
     ViewType,
     trace_location,
 )
@@ -38,7 +41,10 @@ from mlflow.entities.trace_state import TraceState
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.entities.workspace import TraceArchivalConfig, Workspace
 from mlflow.environment_variables import (
+    MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
+    MLFLOW_TRACE_DELETE_MAX_WORKERS,
 )
 from mlflow.exceptions import (
     MlflowException,
@@ -47,6 +53,8 @@ from mlflow.exceptions import (
     MlflowTracingException,
 )
 from mlflow.protos.databricks_pb2 import (
+    BAD_REQUEST,
+    DEADLINE_EXCEEDED,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
     RESOURCE_DOES_NOT_EXIST,
@@ -54,7 +62,9 @@ from mlflow.protos.databricks_pb2 import (
     ErrorCode,
 )
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
-from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
+from mlflow.store.db.utils import _get_managed_session_maker
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
     SqlSpan,
     SqlSpanMetrics,
@@ -63,25 +73,34 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceMetrics,
     SqlTraceTag,
 )
-from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore, _TraceArchiveCandidate
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.store.tracking.utils.trace_archival import _TraceArchiveCandidate, _TraceDeleteSelection
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
 from mlflow.tracing.constant import (
+    MAX_CHARS_IN_TRACE_INFO_METADATA,
     MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
     CostKey,
     SpanAttributeKey,
     SpansLocation,
+    TokenUsageKey,
     TraceArchivalFailureReason,
     TraceExperimentTagKey,
     TraceMetadataKey,
     TraceSizeStatsKey,
     TraceTagKey,
 )
-from mlflow.tracing.utils import TraceJSONEncoder
+from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME
+from mlflow.tracing.utils import TraceJSONEncoder, dump_span_attribute_value
 from mlflow.utils.file_utils import TempDir, local_file_uri_to_path
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import append_to_uri_path
-from mlflow.utils.workspace_context import WorkspaceContext
+from mlflow.utils.workspace_context import (
+    ServerWorkspaceContext,
+    WorkspaceContext,
+    get_request_workspace,
+    is_request_workspace_resolved,
+)
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACES_DIR_NAME
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
@@ -172,6 +191,86 @@ def test_legacy_start_and_end_trace_v2(store: SqlAlchemyStore):
     assert trace_info.to_v3() == store.get_trace_info(request_id)
 
 
+def test_legacy_trace_v2_writes_reserved_fields_to_authoritative_columns(
+    store: SqlAlchemyStore,
+):
+    experiment_id = store.create_experiment("test_legacy_reserved_fields")
+    trace_info = store.deprecated_start_trace_v2(
+        experiment_id=experiment_id,
+        timestamp_ms=1234,
+        request_metadata={
+            TraceMetadataKey.TRACE_SESSION: "session-1",
+            TraceMetadataKey.TOKEN_USAGE: json.dumps({
+                TokenUsageKey.INPUT_TOKENS: 4,
+                TokenUsageKey.OUTPUT_TOKENS: 6,
+                TokenUsageKey.TOTAL_TOKENS: 10,
+            }),
+            TraceMetadataKey.COST: json.dumps({
+                CostKey.INPUT_COST: 0.04,
+                CostKey.OUTPUT_COST: 0.06,
+                CostKey.TOTAL_COST: 0.1,
+            }),
+        },
+        tags={TraceTagKey.TRACE_NAME: "initial-name"},
+    )
+
+    trace_info = store.deprecated_end_trace_v2(
+        request_id=trace_info.request_id,
+        timestamp_ms=2345,
+        status=TraceStatus.OK,
+        request_metadata={
+            TraceMetadataKey.TOKEN_USAGE: json.dumps({"total_tokens": 20}),
+            TraceMetadataKey.COST: json.dumps({CostKey.TOTAL_COST: 0.2}),
+        },
+        tags={TraceTagKey.TRACE_NAME: "final-name"},
+    )
+
+    assert trace_info.tags[TraceTagKey.TRACE_NAME] == "final-name"
+    assert trace_info.request_metadata[TraceMetadataKey.TRACE_SESSION] == "session-1"
+    assert json.loads(trace_info.request_metadata[TraceMetadataKey.TOKEN_USAGE]) == {
+        TokenUsageKey.INPUT_TOKENS: 4,
+        TokenUsageKey.OUTPUT_TOKENS: 6,
+        TokenUsageKey.TOTAL_TOKENS: 20,
+    }
+    assert json.loads(trace_info.request_metadata[TraceMetadataKey.COST]) == {
+        CostKey.INPUT_COST: 0.04,
+        CostKey.OUTPUT_COST: 0.06,
+        CostKey.TOTAL_COST: 0.2,
+    }
+
+    with store.ManagedSessionMaker() as session:
+        sql_trace_info = session.get(SqlTraceInfo, trace_info.request_id)
+        assert sql_trace_info.trace_name == "final-name"
+        assert sql_trace_info.session_id == "session-1"
+        assert sql_trace_info.input_tokens == 4
+        assert sql_trace_info.output_tokens == 6
+        assert sql_trace_info.total_tokens == 20
+        assert sql_trace_info.input_cost == 0.04
+        assert sql_trace_info.output_cost == 0.06
+        assert sql_trace_info.total_cost == 0.2
+        assert (
+            session
+            .query(SqlTraceTag)
+            .filter_by(request_id=trace_info.request_id, key=TraceTagKey.TRACE_NAME)
+            .count()
+            == 0
+        )
+        assert (
+            session
+            .query(SqlTraceMetadata)
+            .filter(
+                SqlTraceMetadata.request_id == trace_info.request_id,
+                SqlTraceMetadata.key.in_([
+                    TraceMetadataKey.TRACE_SESSION,
+                    TraceMetadataKey.TOKEN_USAGE,
+                    TraceMetadataKey.COST,
+                ]),
+            )
+            .count()
+            == 0
+        )
+
+
 def test_start_trace(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("test_experiment")
     trace_info = TraceInfo(
@@ -201,6 +300,173 @@ def test_start_trace(store: SqlAlchemyStore):
         MLFLOW_ARTIFACT_LOCATION: artifact_location,
     }
     assert trace_info == store.get_trace_info(trace_id)
+
+
+@pytest.mark.parametrize("merge", [False, True])
+def test_start_trace_stringifies_non_string_tag_and_metadata_values(
+    store: SqlAlchemyStore, merge: bool
+):
+    experiment_id = store.create_experiment("test_experiment")
+    location = trace_location.TraceLocation.from_experiment_id(experiment_id)
+    if merge:
+        store.start_trace(
+            TraceInfo(
+                trace_id="tr-123", trace_location=location, request_time=1234, state=TraceState.OK
+            )
+        )
+    trace_info = TraceInfo(
+        trace_id="tr-123",
+        trace_location=location,
+        request_time=1234,
+        state=TraceState.OK,
+        tags={"is_eval": True, "doc_ids": ["d1", "d2"], "name": "apple"},
+        trace_metadata={"count": 3, "info": {"k": 3}, "user": "alice"},
+    )
+
+    store.start_trace(trace_info)
+
+    stored = store.get_trace_info("tr-123")
+    assert {"is_eval": "True", "doc_ids": "['d1', 'd2']", "name": "apple"}.items() <= (
+        stored.tags.items()
+    )
+    assert {"count": "3", "info": "{'k': 3}", "user": "alice"}.items() <= (
+        stored.trace_metadata.items()
+    )
+
+
+@pytest.mark.parametrize(
+    "trace_id",
+    [
+        "",
+        "..",
+        ".",
+        "tr-seed/..",
+        "a/b",
+        "/tmp/escaped",
+        ".. ",
+        ". ",
+        "...",
+        " ..",
+        "%2e%2e",
+        "%2e%2e%2fx",
+        "tr-a?b",
+        "tr-a#b",
+        "..\t",
+    ],
+)
+def test_start_trace_rejects_trace_ids_that_are_not_single_path_components(
+    store: SqlAlchemyStore, trace_id: str
+):
+    experiment_id = store.create_experiment("test_experiment")
+    trace_info = TraceInfo(
+        trace_id=trace_id,
+        trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+        request_time=1234,
+        state=TraceState.OK,
+    )
+
+    with pytest.raises(MlflowException, match="parameter 'trace_id'") as exc_info:
+        store.start_trace(trace_info)
+
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_trace_info(trace_id)
+
+
+def test_start_trace_allows_custom_single_component_trace_ids(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_experiment")
+    trace_info = TraceInfo(
+        trace_id="tr-custom.id",
+        trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+        request_time=1234,
+        state=TraceState.OK,
+    )
+
+    assert store.start_trace(trace_info).trace_id == "tr-custom.id"
+    assert store.get_trace_info("tr-custom.id").trace_id == "tr-custom.id"
+
+
+def test_log_spans_rejects_a_batch_with_an_invalid_new_trace_id(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_experiment")
+    spans = [
+        create_test_span("tr-valid", span_id=1, trace_num=1),
+        create_test_span("..", span_id=2, trace_num=2),
+    ]
+
+    with pytest.raises(MlflowException, match="parameter 'trace_id'") as exc_info:
+        store.log_spans(experiment_id, spans)
+
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_trace_info("tr-valid")
+
+
+@pytest.mark.parametrize("trace_id", ["%2e%2e", "tr-a?b", "tr-a#b"])
+def test_existing_traces_with_uri_special_characters_accept_spans_and_can_be_deleted(
+    store: SqlAlchemyStore, trace_id: str
+):
+    experiment_id = store.create_experiment("test_experiment")
+    trace_info = TraceInfo(
+        trace_id=trace_id,
+        trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+        request_time=1234,
+        state=TraceState.OK,
+    )
+    with mock.patch(
+        "mlflow.store.tracing.sqlalchemy_store._validate_new_trace_id"
+    ) as mock_validate:
+        store.start_trace(trace_info)
+    mock_validate.assert_called_once_with(trace_id)
+
+    store.log_spans(experiment_id, [create_test_span(trace_id)])
+
+    assert store.delete_traces(experiment_id, trace_ids=[trace_id]) == 1
+
+
+@pytest.mark.parametrize(
+    ("tags", "trace_metadata", "limit"),
+    [
+        (
+            {TraceTagKey.TRACE_NAME: "n" * (MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE + 1)},
+            {},
+            MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
+        ),
+        (
+            {},
+            {TraceMetadataKey.TRACE_SESSION: "s" * (MAX_CHARS_IN_TRACE_INFO_METADATA + 1)},
+            MAX_CHARS_IN_TRACE_INFO_METADATA,
+        ),
+    ],
+)
+def test_start_trace_rejects_oversized_promoted_dimensions(
+    store: SqlAlchemyStore, tags, trace_metadata, limit
+):
+    experiment_id = store.create_experiment(f"test_oversized_trace_dimension_{limit}")
+    trace_info = TraceInfo(
+        trace_id=f"tr-oversized-{limit}",
+        trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+        request_time=1234,
+        execution_duration=100,
+        state=TraceState.OK,
+        tags=tags,
+        trace_metadata=trace_metadata,
+    )
+
+    with pytest.raises(MlflowException, match=rf"maximum length of {limit}"):
+        store.start_trace(trace_info)
+
+
+def test_set_trace_tag_rejects_oversized_trace_name(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    with pytest.raises(
+        MlflowException, match=rf"maximum length of {MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE}"
+    ):
+        store.set_trace_tag(
+            trace_info.trace_id,
+            TraceTagKey.TRACE_NAME,
+            "n" * (MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE + 1),
+        )
 
 
 @pytest.fixture
@@ -272,6 +538,9 @@ def store_with_traces(store):
             ["execution_time DESC", "timestamp ASC"],
             ["tr-3", "tr-4", "tr-0", "tr-2", "tr-1"],
         ),
+        # Order by end time (timestamp + execution_time)
+        (["end_time"], ["tr-1", "tr-2", "tr-0", "tr-3", "tr-4"]),
+        (["end_time_ms DESC"], ["tr-4", "tr-3", "tr-2", "tr-0", "tr-1"]),
         # Order by experiment ID
         (["experiment_id"], ["tr-4", "tr-3", "tr-2", "tr-1", "tr-0"]),
         # Order by status
@@ -299,6 +568,193 @@ def test_search_traces_order_by(store_with_traces, order_by, expected_ids):
     )
     actual_ids = [trace_info.trace_id for trace_info in trace_infos]
     assert actual_ids == expected_ids
+
+
+@pytest.mark.parametrize(
+    ("order_by", "needs_null_ordering"),
+    [
+        ("timestamp ASC", False),
+        ("timestamp DESC", False),
+        ("experiment_id", False),
+        ("status", False),
+        ("execution_time DESC", True),
+        ("end_time DESC", False),
+        ("name", True),
+        ("tag.nonexistent", True),
+        ("run_id", True),
+    ],
+)
+def test_search_traces_order_by_null_handling(store, order_by, needs_null_ordering):
+    with store.ManagedSessionMaker() as session:
+        selects, clauses, joins = sqlalchemy_store_module._get_orderby_clauses_for_search_traces(
+            [order_by], session
+        )
+        query = session.query(SqlTraceInfo, *selects)
+        for join in joins:
+            query = query.outerjoin(join, SqlTraceInfo.request_id == join.c.request_id)
+        statement = str(query.order_by(*clauses).statement.compile(dialect=postgresql.dialect()))
+
+    assert ("CASE WHEN" in statement) == needs_null_ordering
+    assert statement.endswith("trace_info.request_id ASC") or statement.endswith(
+        "trace_info.request_id"
+    )
+    if order_by.startswith("timestamp"):
+        direction = " DESC" if order_by.endswith("DESC") else ""
+        assert f"ORDER BY trace_info.timestamp_ms{direction}, trace_info.request_id" in statement
+
+
+def test_search_traces_timeout_is_ignored_on_sqlite(store, monkeypatch):
+    if store.db_type != SQLITE:
+        pytest.skip("Other databases are covered by tests/db/test_search_traces_timeout.py")
+
+    exp_id = _create_experiments(store, "test_search_traces_timeout")
+    _create_trace(store, "tr-0", exp_id)
+    monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, "0.001")
+    statements = []
+
+    def capture(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture)
+    try:
+        traces, _ = store.search_traces(locations=[exp_id])
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture)
+
+    assert [t.trace_id for t in traces] == ["tr-0"]
+    assert not any("statement_timeout" in s or "MAX_EXECUTION_TIME" in s for s in statements)
+
+
+class _FakeDriverError(Exception):
+    def __init__(self, *args, pgcode=None, sqlstate=None):
+        super().__init__(*args)
+        self.pgcode = pgcode
+        self.sqlstate = sqlstate
+
+
+def _dbapi_error(orig):
+    return sqlalchemy.exc.DBAPIError("SELECT 1", {}, orig)
+
+
+@pytest.mark.parametrize(("value", "expected_ms"), [("0.0001", 1), ("1.5", 1500)])
+def test_search_traces_timeout_is_applied_on_postgres(store, monkeypatch, value, expected_ms):
+    monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, value)
+    monkeypatch.setattr(store, "db_type", POSTGRES)
+    session = mock.MagicMock()
+    stmt = mock.MagicMock()
+
+    assert store.trace_store._apply_search_traces_timeout(session, stmt) is stmt
+    session.execute.assert_called_once()
+    assert session.execute.call_args.args[1] == {"timeout": str(expected_ms)}
+    stmt.prefix_with.assert_not_called()
+
+
+@pytest.mark.parametrize(("value", "expected_ms"), [("0.0001", 1), ("1.5", 1500)])
+def test_search_traces_timeout_is_applied_on_mysql(store, monkeypatch, value, expected_ms):
+    monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, value)
+    monkeypatch.setattr(store, "db_type", MYSQL)
+    session = mock.MagicMock()
+    stmt = mock.MagicMock()
+
+    assert (
+        store.trace_store._apply_search_traces_timeout(session, stmt)
+        is stmt.prefix_with.return_value
+    )
+    stmt.prefix_with.assert_called_once_with(f"/*+ MAX_EXECUTION_TIME({expected_ms}) */")
+    session.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, "0", "-1", "inf", "nan"])
+@pytest.mark.parametrize(
+    ("db_type", "orig"),
+    [(POSTGRES, _FakeDriverError(pgcode="57014")), (MYSQL, _FakeDriverError(3024, "timeout"))],
+)
+def test_search_traces_timeout_is_disabled(store, monkeypatch, value, db_type, orig):
+    if value is None:
+        monkeypatch.delenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, raising=False)
+    else:
+        monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, value)
+    monkeypatch.setattr(store, "db_type", db_type)
+    session = mock.MagicMock()
+    stmt = mock.MagicMock()
+
+    assert store.trace_store._apply_search_traces_timeout(session, stmt) is stmt
+    session.execute.assert_not_called()
+    stmt.prefix_with.assert_not_called()
+    # A cancel from the server's own limit must not be attributed to the disabled variable.
+    assert not store.trace_store._is_search_traces_timeout_error(_dbapi_error(orig))
+
+
+@pytest.mark.parametrize(
+    ("db_type", "orig", "expected"),
+    [
+        (POSTGRES, _FakeDriverError(pgcode="57014"), True),
+        (POSTGRES, _FakeDriverError(sqlstate="57014"), True),
+        (POSTGRES, _FakeDriverError(pgcode="40P01"), False),
+        (POSTGRES, _FakeDriverError(), False),
+        (MYSQL, _FakeDriverError(3024, "maximum statement execution time exceeded"), True),
+        (MYSQL, _FakeDriverError(1205, "lock wait timeout exceeded"), False),
+        (MYSQL, _FakeDriverError(), False),
+        (SQLITE, _FakeDriverError(pgcode="57014"), False),
+    ],
+)
+def test_is_search_traces_timeout_error(store, monkeypatch, db_type, orig, expected):
+    monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, "1")
+    monkeypatch.setattr(store, "db_type", db_type)
+
+    assert store.trace_store._is_search_traces_timeout_error(_dbapi_error(orig)) is expected
+
+
+def test_search_traces_raises_deadline_exceeded_on_timeout(store, monkeypatch):
+    exp_id = _create_experiments(store, "test_search_traces_timeout_error")
+    _create_trace(store, "tr-0", exp_id)
+    monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, "2.5")
+    monkeypatch.setattr(store, "db_type", POSTGRES)
+    monkeypatch.setattr(
+        store.trace_store, "_apply_search_traces_timeout", lambda session, stmt: stmt
+    )
+    error = _dbapi_error(_FakeDriverError(pgcode="57014"))
+    monkeypatch.setattr(
+        sqlalchemy_store_module, "_build_trace_infos_from_rows", mock.Mock(side_effect=error)
+    )
+
+    with pytest.raises(MlflowException, match="2.5 second limit") as exc_info:
+        store.search_traces(locations=[exp_id])
+
+    assert exc_info.value.error_code == ErrorCode.Name(DEADLINE_EXCEEDED)
+    assert exc_info.value.__cause__ is error
+
+
+def test_search_traces_reraises_other_database_errors(store, monkeypatch):
+    exp_id = _create_experiments(store, "test_search_traces_other_error")
+    _create_trace(store, "tr-0", exp_id)
+    monkeypatch.setenv(MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS.name, "2.5")
+    monkeypatch.setattr(store, "db_type", POSTGRES)
+    monkeypatch.setattr(
+        store.trace_store, "_apply_search_traces_timeout", lambda session, stmt: stmt
+    )
+    error = _dbapi_error(_FakeDriverError("deadlock detected", pgcode="40P01"))
+    monkeypatch.setattr(
+        sqlalchemy_store_module, "_build_trace_infos_from_rows", mock.Mock(side_effect=error)
+    )
+
+    with pytest.raises(MlflowException, match="deadlock detected") as exc_info:
+        store.search_traces(locations=[exp_id])
+
+    assert exc_info.value.error_code == ErrorCode.Name(BAD_REQUEST)
+    assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.parametrize("direction", ["ASC", "DESC"])
+def test_search_traces_order_by_nullable_attribute(store, direction):
+    exp_id = store.create_experiment("nullable-ordering")
+    _create_trace(store, "tr-missing", exp_id, execution_duration=None)
+    _create_trace(store, "tr-fast", exp_id, execution_duration=1)
+    _create_trace(store, "tr-slow", exp_id, execution_duration=2)
+
+    traces, _ = store.search_traces([exp_id], order_by=[f"execution_time {direction}"])
+    ordered_ids = ["tr-fast", "tr-slow"] if direction == "ASC" else ["tr-slow", "tr-fast"]
+    assert [trace.trace_id for trace in traces] == [*ordered_ids, "tr-missing"]
 
 
 @pytest.mark.parametrize(
@@ -414,6 +870,99 @@ def test_search_traces_with_invalid_filter(store_with_traces, filter_string, err
         )
 
 
+@pytest.mark.parametrize(
+    ("metadata_key", "first_value", "second_value", "other_key", "other_value"),
+    [
+        (
+            TraceMetadataKey.TOKEN_USAGE,
+            {TokenUsageKey.INPUT_TOKENS: 1, TokenUsageKey.TOTAL_TOKENS: 3},
+            {TokenUsageKey.OUTPUT_TOKENS: 2, TokenUsageKey.TOTAL_TOKENS: 4},
+            TraceMetadataKey.COST,
+            {CostKey.TOTAL_COST: 0.1},
+        ),
+        (
+            TraceMetadataKey.COST,
+            {CostKey.INPUT_COST: 0.1, CostKey.TOTAL_COST: 0.3},
+            {CostKey.OUTPUT_COST: 0.2, CostKey.TOTAL_COST: 0.4},
+            TraceMetadataKey.TOKEN_USAGE,
+            {TokenUsageKey.TOTAL_TOKENS: 10},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("comparator", "value_kind", "expected"),
+    [
+        ("=", "canonical", {"first"}),
+        ("!=", "canonical", {"second"}),
+        ("=", "reversed", set()),
+        ("!=", "reversed", {"first", "second"}),
+        ("IS NOT NULL", None, {"first", "second"}),
+        ("IS NULL", None, {"other", "absent"}),
+    ],
+)
+def test_search_traces_filters_reserved_metadata_from_authoritative_columns(
+    store: SqlAlchemyStore,
+    metadata_key: str,
+    first_value: dict[str, int | float],
+    second_value: dict[str, int | float],
+    other_key: str,
+    other_value: dict[str, int | float],
+    comparator: str,
+    value_kind: str | None,
+    expected: set[str],
+):
+    exp_id = store.create_experiment(f"search-reserved-{metadata_key}")
+    for trace_id, request_time, metadata in (
+        ("first", 1, {metadata_key: json.dumps(first_value)}),
+        ("second", 2, {metadata_key: json.dumps(second_value)}),
+        ("other", 3, {other_key: json.dumps(other_value)}),
+        ("absent", 4, {}),
+    ):
+        _create_trace(
+            store,
+            trace_id,
+            exp_id,
+            request_time=request_time,
+            trace_metadata=metadata,
+        )
+
+    value = {
+        "canonical": json.dumps(first_value),
+        "reversed": json.dumps(dict(reversed(first_value.items()))),
+        None: None,
+    }[value_kind]
+    filter_string = f"metadata.`{metadata_key}` {comparator}"
+    if value is not None:
+        filter_string += f" '{value}'"
+    traces, _ = store.search_traces([exp_id], filter_string=filter_string)
+
+    assert {trace.trace_id for trace in traces} == expected
+
+
+@pytest.mark.parametrize("metadata_key", [TraceMetadataKey.TOKEN_USAGE, TraceMetadataKey.COST])
+@pytest.mark.parametrize("comparator", ["LIKE", "ILIKE", "RLIKE"])
+def test_search_traces_rejects_pattern_matching_for_reserved_metadata(
+    store: SqlAlchemyStore, metadata_key: str, comparator: str
+):
+    exp_id = store.create_experiment(f"reject-reserved-{metadata_key}-{comparator}")
+
+    with pytest.raises(MlflowException, match="is not supported for reserved metadata"):
+        store.search_traces(
+            [exp_id],
+            filter_string=f"metadata.`{metadata_key}` {comparator} '%total%'",
+        )
+
+
+@pytest.mark.parametrize("metadata_key", [TraceMetadataKey.TOKEN_USAGE, TraceMetadataKey.COST])
+def test_search_traces_rejects_ordering_by_reserved_metadata(
+    store: SqlAlchemyStore, metadata_key: str
+):
+    exp_id = store.create_experiment(f"reject-reserved-order-{metadata_key}")
+
+    with pytest.raises(MlflowException, match="Ordering by reserved metadata"):
+        store.search_traces([exp_id], order_by=[f"metadata.`{metadata_key}` ASC"])
+
+
 def test_search_traces_raise_if_max_results_arg_is_invalid(store):
     with pytest.raises(
         MlflowException,
@@ -444,7 +993,38 @@ def test_search_traces_pagination(store_with_traces):
     assert token is None
 
 
-def test_search_traces_pagination_tie_breaker(store):
+@pytest.mark.parametrize("page_size", [5, 2, 1])
+def test_search_traces_last_full_page_offers_no_token(store, page_size):
+    # A page that ends exactly on the last trace used to hand back a token anyway, because the
+    # token was issued whenever the page came back full. The page behind it was empty, so a UI
+    # that trusts the token -- as the Issues tab's evidence list does -- showed a "Show more"
+    # button that loaded nothing.
+    exp = store.create_experiment("exp-boundary")
+    total = 5
+    for index in range(total):
+        _create_trace(store, f"tr-{index}", exp, request_time=index)
+
+    seen = []
+    token = None
+    pages = 0
+    while True:
+        traces, token = store.search_traces([exp], max_results=page_size, page_token=token)
+        seen.extend(trace.trace_id for trace in traces)
+        pages += 1
+        if token is None:
+            break
+        # Every page a token promises has to contain something, or the promise was false.
+        assert traces, "a token was issued for an empty page"
+        assert pages <= total + 1, "pagination did not terminate"
+
+    assert len(seen) == total
+    # No empty trailing page: `total` divides evenly by each page size under test except 2, and
+    # the even cases are exactly the ones the old condition got wrong.
+    assert pages == -(-total // page_size)
+
+
+@pytest.mark.parametrize("order_by", [None, ["timestamp DESC"]])
+def test_search_traces_pagination_tie_breaker(store, order_by):
     # This test is for ensuring the tie breaker for ordering traces with the same timestamp
     # works correctly.
     exp1 = store.create_experiment("exp1")
@@ -461,13 +1041,13 @@ def test_search_traces_pagination_tie_breaker(store):
     for rid in trace_ids:
         _create_trace(store, rid, exp1, request_time=1)
 
-    traces, token = store.search_traces([exp1], max_results=3)
+    traces, token = store.search_traces([exp1], max_results=3, order_by=order_by)
     assert [t.trace_id for t in traces] == ["tr-5", "tr-6", "tr-7"]
-    traces, token = store.search_traces([exp1], max_results=3, page_token=token)
+    traces, token = store.search_traces([exp1], max_results=3, page_token=token, order_by=order_by)
     assert [t.trace_id for t in traces] == ["tr-8", "tr-9", "tr-0"]
-    traces, token = store.search_traces([exp1], max_results=3, page_token=token)
+    traces, token = store.search_traces([exp1], max_results=3, page_token=token, order_by=order_by)
     assert [t.trace_id for t in traces] == ["tr-1", "tr-2", "tr-3"]
-    traces, token = store.search_traces([exp1], max_results=3, page_token=token)
+    traces, token = store.search_traces([exp1], max_results=3, page_token=token, order_by=order_by)
     assert [t.trace_id for t in traces] == ["tr-4"]
 
 
@@ -607,6 +1187,74 @@ def test_search_traces_with_span_name_filter(store: SqlAlchemyStore):
     assert len(traces) == 0
 
 
+@pytest.mark.parametrize("field", ["name", "type"])
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        (r"INPUT\_GUARDRAIL", {"input_guardrail"}),
+        ("input_guardrail", {"input_guardrail", "inputXguardrail"}),
+        (r"100\%\_literal", {"100%_literal"}),
+        (r"%\%%", {"100%_literal"}),
+        (r"path\\name", {r"path\name"}),
+        (r"\[abc]", {"[abc]"}),
+        ("trailing\\", set()),
+        (r"trailing\\", {"trailing\\"}),
+    ],
+)
+def test_search_traces_span_ilike_escape(store: SqlAlchemyStore, field, pattern, expected):
+    if pattern == "trailing\\" and store.db_type != SQLITE:
+        pytest.skip("Incomplete LIKE escape patterns have database-specific behavior.")
+    exp_id = store.create_experiment("span_ilike_escape")
+    values = [
+        "input_guardrail",
+        "inputXguardrail",
+        "100%_literal",
+        r"path\name",
+        "[abc]",
+        "a",
+        "trailing\\",
+    ]
+    trace_names = {}
+    for index, value in enumerate(values):
+        trace_id = f"trace{index}"
+        _create_trace(store, trace_id, exp_id)
+        store.log_spans(
+            exp_id, [create_test_span(trace_id, name=value, span_type=value, span_id=index + 1)]
+        )
+        trace_names[trace_id] = value
+
+    traces, _ = store.search_traces([exp_id], filter_string=f"span.{field} ILIKE '{pattern}'")
+    assert {trace_names[trace.trace_id] for trace in traces} == expected
+
+
+@pytest.mark.parametrize("field", ["name", "type"])
+@pytest.mark.parametrize(
+    ("comparison", "expected"),
+    [
+        ("= '100%\\it''s'", {"100%\\it's"}),
+        ("!= '100%\\it''s'", {"plain", "100%\\it''s"}),
+        (r"ILIKE '100\%\\IT''S'", {"100%\\it's"}),
+        (r"ILIKE '%\%\\it''s%'", {"100%\\it's"}),
+        ("= \"100%\\it''s\"", {"100%\\it''s"}),
+        ("IN ('100%\\it''s')", {"100%\\it's"}),
+        ("NOT IN ('100%\\it''s', 'plain')", {"100%\\it''s"}),
+    ],
+)
+def test_search_traces_span_escaped_quote(store: SqlAlchemyStore, field, comparison, expected):
+    exp_id = store.create_experiment("span_escaped_quote")
+    trace_names = {}
+    for index, value in enumerate(["plain", "100%\\it's", "100%\\it''s"]):
+        trace_id = f"trace{index}"
+        _create_trace(store, trace_id, exp_id)
+        store.log_spans(
+            exp_id, [create_test_span(trace_id, name=value, span_type=value, span_id=index + 1)]
+        )
+        trace_names[trace_id] = value
+
+    traces, _ = store.search_traces([exp_id], filter_string=f"span.{field} {comparison}")
+    assert {trace_names[trace.trace_id] for trace in traces} == expected
+
+
 def test_search_traces_with_full_text_filter(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_plain_text_search")
 
@@ -684,6 +1332,42 @@ def test_search_traces_with_full_text_filter(store: SqlAlchemyStore):
     traces, _ = store.search_traces([exp_id], filter_string='trace.text LIKE "%90%%"')
     assert len(traces) == 1
     assert traces[0].trace_id == trace3_id
+
+
+@pytest.mark.skipif(IS_MSSQL, reason="MSSQL stores span content with non-ASCII escaped.")
+@pytest.mark.parametrize("text", ["café", "¿Qué es MLflow?", "什么是MLflow", "🚀 launch"])
+@pytest.mark.parametrize("key", ["trace.text", "span.content"])
+def test_search_traces_with_full_text_filter_non_ascii(store: SqlAlchemyStore, key, text):
+    exp_id = store.create_experiment("test_non_ascii_text_search")
+    trace_id = "trace_non_ascii"
+    _create_trace(store, trace_id, exp_id)
+    _create_trace(store, "trace_ascii", exp_id)
+
+    def make_span(trace_id, span_id, inputs):
+        # Serialize inputs the way the tracing SDK does, rather than with `json.dumps`
+        # defaults like `create_test_span`, which would already escape non-ASCII text.
+        otel_span = OTelReadableSpan(
+            name="chat",
+            context=create_mock_span_context(12345, span_id),
+            attributes={
+                SpanAttributeKey.REQUEST_ID: json.dumps(trace_id),
+                SpanAttributeKey.SPAN_TYPE: json.dumps("LLM"),
+                SpanAttributeKey.INPUTS: dump_span_attribute_value(inputs),
+            },
+            start_time=1_000_000_000,
+            end_time=2_000_000_000,
+            resource=_OTelResource.get_empty(),
+        )
+        return create_mlflow_span(otel_span, trace_id, "LLM")
+
+    store.log_spans(exp_id, [make_span(trace_id, 111, {"question": text})])
+    store.log_spans(exp_id, [make_span("trace_ascii", 222, {"question": "ascii only"})])
+
+    for comparator in ("LIKE", "ILIKE"):
+        traces, _ = store.search_traces([exp_id], filter_string=f'{key} {comparator} "%{text}%"')
+        assert [t.trace_id for t in traces] == [trace_id]
+
+    assert store.get_trace(trace_id).data.spans[0].inputs == {"question": text}
 
 
 def test_search_traces_with_invalid_span_attribute(store: SqlAlchemyStore):
@@ -1177,7 +1861,7 @@ def test_search_traces_span_filters_use_correlated_exists(store: SqlAlchemyStore
         cases_orderby, parsed_orderby, sorting_joins = (
             sqlalchemy_store_module._get_orderby_clauses_for_search_traces([], session)
         )
-        stmt = store._trace_query(session)
+        stmt = store.trace_store._trace_query(session)
         if cases_orderby:
             stmt = stmt.add_columns(*cases_orderby)
 
@@ -1194,8 +1878,11 @@ def test_search_traces_span_filters_use_correlated_exists(store: SqlAlchemyStore
             ),
             session,
             store._get_dialect(),
+            store.trace_store._trace_query(session).filter(
+                SqlTraceInfo.experiment_id == int(exp_id)
+            ),
         )
-        stmt = store._apply_trace_filter_clauses(
+        stmt = store.trace_store._apply_trace_filter_clauses(
             stmt,
             attribute_filters,
             non_attribute_filters,
@@ -1550,6 +2237,102 @@ def test_search_traces_numeric_filters_exclude_nan_and_infinity(store: SqlAlchem
     assert search("feedback.score > 4") == set()
     assert search("feedback.score > 0") == {"trace_finite"}
     assert search("feedback.score <= 3") == {"trace_finite"}
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("feedback.rating LIKE 'good'", {"trace_string"}),
+        ("feedback.rating LIKE 'go%'", {"trace_string"}),
+        ("feedback.rating LIKE '%good%'", {"trace_string"}),
+        ("feedback.rating LIKE 'GOOD'", set()),
+        ("feedback.rating LIKE '\"good\"'", set()),
+        ("feedback.rating ILIKE 'GOOD'", {"trace_string"}),
+        ("feedback.rating ILIKE 'GO%'", {"trace_string"}),
+        ("feedback.rating RLIKE '^good$'", {"trace_string"}),
+        ("feedback.rating LIKE '%café%'", {"trace_non_ascii"}),
+        ("feedback.rating ILIKE 'CAFé'", {"trace_non_ascii"}),
+        ("feedback.rating RLIKE '^café$'", {"trace_non_ascii"}),
+        # Stored as the surrogate pair escape `\ud83d\udc4d`
+        ("feedback.rating LIKE '%👍'", {"trace_emoji"}),
+        ("""feedback.rating LIKE 'say "hi"'""", {"trace_quoted"}),
+        ("""feedback.rating LIKE '%"hi"%'""", {"trace_quoted"}),
+        ("feedback.rating LIKE '4'", {"trace_numeric"}),
+        ("feedback.rating RLIKE '^4$'", {"trace_numeric"}),
+        ("feedback.rating LIKE 'true'", {"trace_bool"}),
+        ("feedback.rating RLIKE '^true$'", {"trace_bool"}),
+        ("feedback.rating LIKE 'NaN'", {"trace_nan"}),
+        # Longer than the 4000 characters MSSQL `JSON_VALUE` can return
+        ("feedback.rating LIKE '%needle'", {"trace_long"}),
+        ("feedback.rating ILIKE '%NEEDLE'", {"trace_long"}),
+        ("expectation.label LIKE 'success'", {"trace_string"}),
+        ("expectation.label LIKE 'succ%'", {"trace_string"}),
+        ("expectation.label ILIKE 'SUCCESS'", {"trace_string"}),
+        ("expectation.label RLIKE '^success$'", {"trace_string"}),
+        ("expectation.label LIKE '%ü%'", {"trace_non_ascii"}),
+        ("expectation.label LIKE '7'", {"trace_numeric"}),
+    ],
+)
+def test_search_traces_assessment_pattern_filters_match_decoded_strings(
+    store: SqlAlchemyStore, filter_string: str, expected_trace_ids: set[str]
+):
+    if IS_MSSQL and "RLIKE" in filter_string:
+        pytest.skip("RLIKE is not supported for MSSQL database dialect.")
+
+    exp_id = store.create_experiment("test_assessment_pattern_filters")
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+    for trace_id, feedback_value, expectation_value in [
+        ("trace_string", "good", "success"),
+        ("trace_non_ascii", "café", "über"),
+        ("trace_emoji", "ok 👍", None),
+        ("trace_quoted", 'say "hi"', None),
+        ("trace_numeric", 4, 7),
+        ("trace_bool", True, None),
+        ("trace_nan", float("nan"), None),
+        ("trace_long", "x" * 5000 + "needle", None),
+    ]:
+        _create_trace(store, trace_id, exp_id)
+        store.create_assessment(
+            Feedback(trace_id=trace_id, name="rating", value=feedback_value, source=source)
+        )
+        if expectation_value is not None:
+            store.create_assessment(
+                Expectation(trace_id=trace_id, name="label", value=expectation_value, source=source)
+            )
+
+    traces, _ = store.search_traces([exp_id], filter_string=filter_string)
+    assert {trace.request_id for trace in traces} == expected_trace_ids
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Stored as `"a\u0000b"`, which PostgreSQL can't convert to text
+        "a\x00b",
+        # Unpaired surrogate escapes, which PostgreSQL and MySQL reject as invalid JSON
+        "\ud800",
+        "x\udc00",
+        "\ud800é",
+    ],
+    ids=["nul", "lone-high-surrogate", "lone-low-surrogate", "high-surrogate-without-low"],
+)
+def test_search_traces_assessment_pattern_filters_tolerate_undecodable_strings(
+    store: SqlAlchemyStore, value: str
+):
+    exp_id = store.create_experiment("test_assessment_pattern_filters_undecodable")
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+    for trace_id, feedback_value in [("trace_good", "good"), ("trace_undecodable", value)]:
+        _create_trace(store, trace_id, exp_id)
+        store.create_assessment(
+            Feedback(trace_id=trace_id, name="rating", value=feedback_value, source=source)
+        )
+
+    def search(filter_string):
+        traces, _ = store.search_traces([exp_id], filter_string=filter_string)
+        return {trace.request_id for trace in traces}
+
+    assert search("feedback.rating LIKE 'go%'") == {"trace_good"}
+    assert search("feedback.rating LIKE '%'") == {"trace_good", "trace_undecodable"}
 
 
 def test_search_traces_with_run_id(store: SqlAlchemyStore):
@@ -1917,6 +2700,39 @@ def test_search_traces_session_scoped_assessment_expands_to_all_session_traces(
     trace_ids = {t.request_id for t in traces}
     # All session-A traces are excluded (session-scoped assessment covers the whole session)
     assert trace_ids == {"sb-t1", "sb-t2", "sb-t3"}
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ('feedback.session_quality = "good"', set()),
+        ("feedback.session_quality IS NOT NULL", set()),
+        ("feedback.session_quality IS NULL", {"searched-trace"}),
+    ],
+)
+def test_search_traces_session_scoped_assessment_is_limited_to_requested_experiments(
+    store: SqlAlchemyStore,
+    filter_string: str,
+    expected_trace_ids: set[str],
+):
+    searched_experiment_id = store.create_experiment("searched-experiment")
+    other_experiment_id = store.create_experiment("other-experiment")
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "shared-session"}
+    _create_trace(store, "searched-trace", searched_experiment_id, trace_metadata=session_metadata)
+    _create_trace(store, "other-trace", other_experiment_id, trace_metadata=session_metadata)
+    store.create_assessment(
+        Feedback(
+            trace_id="other-trace",
+            name="session_quality",
+            value="good",
+            source=AssessmentSource(source_type="HUMAN", source_id="user@example.com"),
+            metadata=session_metadata,
+        )
+    )
+
+    traces, _ = store.search_traces([searched_experiment_id], filter_string=filter_string)
+
+    assert {trace.request_id for trace in traces} == expected_trace_ids
 
 
 def test_search_traces_with_expectation_like_filters(store: SqlAlchemyStore):
@@ -3345,6 +4161,20 @@ def test_set_and_delete_tags(store: SqlAlchemyStore):
 
     assert store.get_trace_info(trace_id).tags == {}
 
+    store.set_trace_tag(trace_id, TraceTagKey.TRACE_NAME, "trace-name")
+    assert store.get_trace_info(trace_id).tags == {TraceTagKey.TRACE_NAME: "trace-name"}
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlTraceInfo, trace_id).trace_name == "trace-name"
+        assert (
+            session
+            .query(SqlTraceTag)
+            .filter_by(request_id=trace_id, key=TraceTagKey.TRACE_NAME)
+            .count()
+            == 0
+        )
+    store.delete_trace_tag(trace_id, TraceTagKey.TRACE_NAME)
+    assert store.get_trace_info(trace_id).tags == {}
+
     store.set_trace_tag(trace_id, "tag1", "apple")
     assert store.get_trace_info(trace_id).tags == {"tag1": "apple"}
 
@@ -3612,6 +4442,62 @@ async def test_log_spans(store: SqlAlchemyStore, is_async: bool):
         )
 
 
+@pytest.mark.parametrize(
+    ("operation", "original_type", "expected_type"),
+    [
+        ("execute_tool", None, SpanType.TOOL),
+        ("generate_content", None, SpanType.LLM),
+        ("chat", None, SpanType.CHAT_MODEL),
+        ("execute_tool", SpanType.UNKNOWN, SpanType.TOOL),
+        ("execute_tool", SpanType.CHAIN, SpanType.CHAIN),
+        (None, SpanType.TOOL, SpanType.TOOL),
+        (None, None, SpanType.UNKNOWN),
+        (None, "", SpanType.UNKNOWN),
+    ],
+)
+def test_log_spans_persists_translated_otel_span_type(
+    store: SqlAlchemyStore, operation, original_type, expected_type
+):
+    experiment_id = store.create_experiment("translated_otel_span_type")
+    proto_span = OTelProtoSpan(
+        trace_id=bytes.fromhex("0123456789abcdef0123456789abcdef"),
+        span_id=bytes.fromhex("0123456789abcdef"),
+        name="otel_operation",
+        start_time_unix_nano=1_000_000_000,
+        end_time_unix_nano=2_000_000_000,
+    )
+    if operation is not None:
+        proto_span.attributes.add(key="gen_ai.operation.name").value.string_value = operation
+    if original_type is not None:
+        proto_span.attributes.add(key=SpanAttributeKey.SPAN_TYPE).value.string_value = original_type
+    span = Span.from_otel_proto(proto_span)
+    assert span.span_type == original_type
+
+    store.log_spans(experiment_id, [span])
+
+    with store.ManagedSessionMaker() as session:
+        saved_span = session.query(SqlSpan).filter_by(trace_id=span.trace_id).one()
+        assert saved_span.type == expected_type
+        if operation is not None:
+            attributes = json.loads(saved_span.content)["attributes"]
+            assert json.loads(attributes[SpanAttributeKey.SPAN_TYPE]) == expected_type
+            assert json.loads(attributes["gen_ai.operation.name"]) == operation
+    assert span.span_type == original_type
+
+
+@pytest.mark.parametrize("output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]"])
+def test_log_spans_preserves_json_looking_string_outputs(store: SqlAlchemyStore, output: str):
+    experiment_id = store.create_experiment("test_json_looking_string_outputs")
+    trace_id = "tr-json-string-outputs"
+    span = create_test_span_with_content(trace_id, inputs=output, outputs=output)
+
+    store.log_spans(experiment_id, [span])
+
+    stored_span = store.get_trace(trace_id).data.spans[0]
+    assert stored_span.inputs == output
+    assert stored_span.outputs == output
+
+
 @pytest.mark.asyncio
 async def test_log_spans_async_offloads_to_worker_thread(store: SqlAlchemyStore):
     event_loop_ident = threading.get_ident()
@@ -3621,7 +4507,7 @@ async def test_log_spans_async_offloads_to_worker_thread(store: SqlAlchemyStore)
         worker_idents.append(threading.get_ident())
         return spans
 
-    with mock.patch.object(store, "log_spans", side_effect=fake_log_spans):
+    with mock.patch.object(store.trace_store, "log_spans", side_effect=fake_log_spans):
         result = await store.log_spans_async("1", [])
 
     assert result == []
@@ -3637,13 +4523,50 @@ async def test_log_spans_async_allows_concurrent_store_calls(store: SqlAlchemySt
         barrier.wait()
         return spans
 
-    with mock.patch.object(store, "log_spans", side_effect=fake_log_spans):
+    with mock.patch.object(store.trace_store, "log_spans", side_effect=fake_log_spans):
         results = await asyncio.gather(
             store.log_spans_async("1", []),
             store.log_spans_async("1", []),
         )
 
     assert results == [[], []]
+
+
+@pytest.mark.parametrize("rollups_enabled", [False, True])
+def test_log_spans_with_single_connection_pool(
+    store: SqlAlchemyStore, monkeypatch, rollups_enabled
+):
+    monkeypatch.setenv(MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.name, str(rollups_enabled).lower())
+    experiment_id = store.create_experiment("single_connection_pool")
+    artifact_location = store.get_experiment(experiment_id).artifact_location
+    spans = [create_test_span(f"tr-single-connection-{i}", span_id=i, trace_num=i) for i in (1, 2)]
+    engine = sqlalchemy.create_engine(
+        store.engine.url,
+        poolclass=sqlalchemy.pool.QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.1,
+    )
+    try:
+        managed_session_maker = _get_managed_session_maker(
+            sqlalchemy.orm.sessionmaker(bind=engine), store.db_type
+        )
+        with mock.patch.object(store, "ManagedSessionMaker", managed_session_maker):
+            assert store.log_spans(experiment_id, spans) == spans
+
+            for span in spans:
+                info = store.get_trace_info(span.trace_id)
+                assert info.experiment_id == experiment_id
+                assert info.tags[MLFLOW_ARTIFACT_LOCATION] == append_to_uri_path(
+                    artifact_location, "traces", span.trace_id, "artifacts"
+                )
+
+            with store.ManagedSessionMaker() as session:
+                assert {(row.trace_id, row.span_id) for row in session.query(SqlSpan).all()} == {
+                    (span.trace_id, span.span_id) for span in spans
+                }
+    finally:
+        engine.dispose()
 
 
 def test_log_spans_multiple_traces(store: SqlAlchemyStore):
@@ -3808,6 +4731,90 @@ def test_log_spans_resource_tags_do_not_overwrite_user_tags(store: SqlAlchemySto
 
     # User-defined tag should take precedence over resource attribute
     assert tags["service.name"] == "from-user"
+
+
+def test_log_spans_persists_empty_trace_name_from_otel_attribute(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_empty_otel_trace_name")
+    trace_id = "tr-empty-name"
+    span = create_mlflow_span(
+        OTelReadableSpan(
+            name="span_with_empty_trace_name",
+            context=trace_api.SpanContext(
+                trace_id=77777,
+                span_id=111,
+                is_remote=False,
+                trace_flags=trace_api.TraceFlags(1),
+            ),
+            parent=None,
+            attributes={
+                "mlflow.traceRequestId": json.dumps(trace_id),
+                f"{SpanAttributeKey.TRACE_TAG_PREFIX}{TraceTagKey.TRACE_NAME}": json.dumps(""),
+            },
+            start_time=1000000000,
+            end_time=2000000000,
+            resource=_OTelResource.get_empty(),
+        ),
+        trace_id,
+    )
+
+    store.log_spans(experiment_id, [span])
+
+    assert store.get_trace_info(trace_id).tags[TraceTagKey.TRACE_NAME] == ""
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlTraceInfo, trace_id).trace_name == ""
+        assert (
+            session
+            .query(SqlTraceTag)
+            .filter_by(request_id=trace_id, key=TraceTagKey.TRACE_NAME)
+            .count()
+            == 0
+        )
+
+
+@pytest.mark.parametrize(
+    ("attribute_key", "value", "limit"),
+    [
+        (
+            SpanAttributeKey.SESSION_ID,
+            "s" * (MAX_CHARS_IN_TRACE_INFO_METADATA + 1),
+            MAX_CHARS_IN_TRACE_INFO_METADATA,
+        ),
+        (
+            f"{SpanAttributeKey.TRACE_TAG_PREFIX}{TraceTagKey.TRACE_NAME}",
+            "n" * (MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE + 1),
+            MAX_CHARS_IN_TRACE_INFO_TAGS_VALUE,
+        ),
+    ],
+    ids=["session-id", "trace-name"],
+)
+def test_log_spans_rejects_oversized_promoted_dimensions(
+    store: SqlAlchemyStore, attribute_key, value, limit
+):
+    experiment_id = store.create_experiment(f"test_oversized_span_dimension_{limit}")
+    trace_id = f"tr-oversized-span-{limit}"
+    span = create_mlflow_span(
+        OTelReadableSpan(
+            name="span_with_oversized_dimension",
+            context=trace_api.SpanContext(
+                trace_id=88888,
+                span_id=222,
+                is_remote=False,
+                trace_flags=trace_api.TraceFlags(1),
+            ),
+            parent=None,
+            attributes={
+                "mlflow.traceRequestId": json.dumps(trace_id),
+                attribute_key: json.dumps(value),
+            },
+            start_time=1000000000,
+            end_time=2000000000,
+            resource=_OTelResource.get_empty(),
+        ),
+        trace_id,
+    )
+
+    with pytest.raises(MlflowException, match=rf"maximum length of {limit}"):
+        store.log_spans(experiment_id, [span])
 
 
 def test_log_spans_persists_links(store: SqlAlchemyStore):
@@ -4291,6 +5298,7 @@ def test_batch_get_traces_with_complex_attributes(store: SqlAlchemyStore) -> Non
 
     otel_span._attributes = {
         "llm.model_name": "gpt-4",
+        "llm.model_provider": "openai",
         "llm.input_tokens": 100,
         "llm.output_tokens": 50,
         "custom.key": "custom_value",
@@ -4312,6 +5320,7 @@ def test_batch_get_traces_with_complex_attributes(store: SqlAlchemyStore) -> Non
     assert loaded_span.status.description == "Test error"
 
     assert loaded_span.attributes.get("llm.model_name") == "gpt-4"
+    assert loaded_span.attributes.get("llm.model_provider") == "openai"
     assert loaded_span.attributes.get("llm.input_tokens") == 100
     assert loaded_span.attributes.get("llm.output_tokens") == 50
     assert loaded_span.attributes.get("custom.key") == "custom_value"
@@ -4539,6 +5548,7 @@ def test_log_spans_token_usage(store: SqlAlchemyStore) -> None:
         "output_tokens": 50,
         "total_tokens": 150,
     }
+    assert all(type(value) is int for value in trace_info.token_usage.values())
 
     # verify loaded trace has same token usage
     traces = store.batch_get_traces([trace_id])
@@ -4861,6 +5871,78 @@ def test_log_spans_cost_dedups_rollup_parent(store: SqlAlchemyStore, single_batc
     }
 
 
+def _price_per_token_by_model(model_name, token_usage, model_provider=None):
+    rate = {"gpt-4o": 10.0, "gpt-4o-mini": 1.0}[model_name]
+    input_cost = token_usage["input_tokens"] * rate
+    output_cost = token_usage["output_tokens"] * rate * 2
+    return {
+        "input_cost": input_cost,
+        "output_cost": output_cost,
+        "total_cost": input_cost + output_cost,
+    }
+
+
+@pytest.mark.parametrize("single_batch", [True, False])
+def test_log_spans_cost_skips_agent_rollup_and_sums_llm_children(
+    store: SqlAlchemyStore, single_batch: bool
+) -> None:
+    experiment_id = store.create_experiment(f"test_log_spans_cost_agent_rollup_{single_batch}")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+
+    parent = create_test_span(
+        trace_id,
+        name="agent",
+        span_id=1,
+        parent_id=None,
+        span_type="AGENT",
+        attributes={
+            SpanAttributeKey.MODEL: "gpt-4o",
+            SpanAttributeKey.CHAT_USAGE: {
+                "input_tokens": 80,
+                "output_tokens": 10,
+                "total_tokens": 90,
+            },
+        },
+    )
+    children = [
+        create_test_span(
+            trace_id,
+            name=f"llm_{i}",
+            span_id=10 + i,
+            parent_id=1,
+            span_type="LLM",
+            attributes={
+                SpanAttributeKey.MODEL: "gpt-4o-mini",
+                SpanAttributeKey.CHAT_USAGE: {
+                    "input_tokens": 40,
+                    "output_tokens": 5,
+                    "total_tokens": 45,
+                },
+            },
+        )
+        for i in range(2)
+    ]
+
+    with mock.patch(
+        "mlflow.tracing.otel.translation.calculate_cost_by_model_and_token_usage",
+        side_effect=_price_per_token_by_model,
+    ):
+        if single_batch:
+            store.log_spans(experiment_id, [parent, *children])
+        else:
+            store.log_spans(experiment_id, children)
+            store.log_spans(experiment_id, [parent])
+
+    trace = store.batch_get_traces([trace_id])[0]
+    assert trace.info.cost == {
+        "input_cost": 80.0,
+        "output_cost": 20.0,
+        "total_cost": 100.0,
+    }
+    agent_span = next(span for span in trace.data.spans if span.span_type == SpanType.AGENT)
+    assert SpanAttributeKey.LLM_COST not in agent_span.attributes
+
+
 def test_log_spans_token_usage_deep_trace(store: SqlAlchemyStore) -> None:
     # A span chain deeper than Python's recursion limit (default 1000) must not blow up
     # the tree-aware aggregation (see #24344 for the client-side counterpart).
@@ -4968,6 +6050,47 @@ def test_log_spans_token_usage_redelivered_span_not_double_counted(
     }
 
 
+@contextlib.contextmanager
+def _capture_stored_span_content_queries(store: SqlAlchemyStore):
+    queries = []
+
+    def capture_query(_conn, _cursor, statement, parameters, _context, _executemany):
+        normalized_statement = " ".join(statement.upper().split())
+        if (
+            normalized_statement.startswith("SELECT")
+            and "SPANS.CONTENT" in normalized_statement
+            and "FROM SPANS" in normalized_statement
+        ):
+            queries.append((normalized_statement, parameters))
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture_query)
+    try:
+        yield queries
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture_query)
+
+
+def _span_with_usage_and_cost(trace_id: str, span_id: int, value: int) -> Span:
+    return create_test_span(
+        trace_id,
+        name=f"llm-{span_id}",
+        span_id=span_id,
+        parent_id=None,
+        attributes={
+            SpanAttributeKey.CHAT_USAGE: {
+                "input_tokens": value,
+                "output_tokens": value,
+                "total_tokens": value * 2,
+            },
+            SpanAttributeKey.LLM_COST: {
+                "input_cost": value / 10,
+                "output_cost": value / 10,
+                "total_cost": value / 5,
+            },
+        },
+    )
+
+
 @pytest.mark.parametrize(
     ("db_type", "expected_clause"),
     [
@@ -4990,7 +6113,7 @@ def test_trace_row_lock_query_locks_only_trace_rows(
     with store.ManagedSessionMaker() as session:
         with mock.patch.object(store, "db_type", db_type):
             sql = str(
-                store._trace_row_lock_query(session, [trace_id]).statement.compile(
+                store.trace_store._trace_row_lock_query(session, [trace_id]).statement.compile(
                     dialect=dialects[db_type].dialect(),
                     compile_kwargs={"literal_binds": True},
                 )
@@ -5024,7 +6147,9 @@ def test_log_spans_locks_preexisting_trace_rows_only(store: SqlAlchemyStore) -> 
         )
 
     with mock.patch.object(
-        store, "_trace_row_lock_query", wraps=store._trace_row_lock_query
+        store.trace_store,
+        "_trace_row_lock_query",
+        wraps=store.trace_store._trace_row_lock_query,
     ) as mock_lock:
         # The trace does not exist yet: it is created by this call, so no lock is taken.
         store.log_spans(experiment_id, [_span(1, 100)])
@@ -5057,14 +6182,20 @@ def test_stored_span_rows_query_locking_read_only_on_mysql(
 
     with store.ManagedSessionMaker() as session:
         with mock.patch.object(store, "db_type", db_type):
-            sql = str(
-                store._stored_span_rows_query(session, [trace_id]).statement.compile(
-                    dialect=dialects[db_type].dialect(),
-                    compile_kwargs={"literal_binds": True},
+            sqls = [
+                str(
+                    query.statement.compile(
+                        dialect=dialects[db_type].dialect(),
+                        compile_kwargs={"literal_binds": True},
+                    )
                 )
-            )
+                for query in [
+                    store.trace_store._stored_span_rows_query(session, [trace_id]),
+                    store.trace_store._stored_child_span_rows_query(session, [trace_id], ["span"]),
+                ]
+            ]
 
-    assert ("FOR UPDATE" in sql) == locking
+    assert [("FOR UPDATE" in sql) for sql in sqls] == [locking, locking]
 
 
 def test_log_spans_concurrent_calls_do_not_lose_token_usage(store: SqlAlchemyStore) -> None:
@@ -5093,13 +6224,13 @@ def test_log_spans_concurrent_calls_do_not_lose_token_usage(store: SqlAlchemySto
     store.log_spans(experiment_id, [_span(1, 100)])
 
     barrier = threading.Barrier(2, timeout=30)
-    original = SqlAlchemyStore._trace_row_lock_query
+    original = SqlAlchemyTraceStore._trace_row_lock_query
 
     def synchronized(self, session, trace_ids):
         barrier.wait()
         return original(self, session, trace_ids)
 
-    with mock.patch.object(SqlAlchemyStore, "_trace_row_lock_query", synchronized):
+    with mock.patch.object(SqlAlchemyTraceStore, "_trace_row_lock_query", synchronized):
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="log_spans_race") as executor:
             futures = [
                 executor.submit(store.log_spans, experiment_id, [_span(2, 200)]),
@@ -5109,6 +6240,31 @@ def test_log_spans_concurrent_calls_do_not_lose_token_usage(store: SqlAlchemySto
                 future.result(timeout=60)
 
     assert store.get_trace_info(trace_id).token_usage["total_tokens"] == 600
+
+
+def test_log_spans_creates_new_traces_in_request_id_order(store: SqlAlchemyStore) -> None:
+    # Concurrent calls creating the same new traces must insert them in one global order, otherwise
+    # each holds a trace_info_pk entry the other waits on and the database reports a deadlock.
+    experiment_id = store.create_experiment("test_log_spans_new_trace_insert_order")
+    suffix = uuid.uuid4().hex
+    trace_ids = [f"tr-c{suffix}", f"tr-a{suffix}", f"tr-b{suffix}"]
+    spans = [
+        create_test_span(trace_id, span_id=i, trace_num=i)
+        for i, trace_id in enumerate(trace_ids, start=1)
+    ]
+
+    inserted = []
+
+    def record_insert(mapper, connection, target):
+        inserted.append(target.request_id)
+
+    sqlalchemy.event.listen(SqlTraceInfo, "after_insert", record_insert)
+    try:
+        store.log_spans(experiment_id, spans)
+    finally:
+        sqlalchemy.event.remove(SqlTraceInfo, "after_insert", record_insert)
+
+    assert inserted == sorted(trace_ids)
 
 
 def test_log_spans_recompute_reads_only_locked_traces(store: SqlAlchemyStore) -> None:
@@ -5139,10 +6295,14 @@ def test_log_spans_recompute_reads_only_locked_traces(store: SqlAlchemyStore) ->
 
     with (
         mock.patch.object(
-            store, "_trace_row_lock_query", wraps=store._trace_row_lock_query
+            store.trace_store,
+            "_trace_row_lock_query",
+            wraps=store.trace_store._trace_row_lock_query,
         ) as mock_lock,
         mock.patch.object(
-            store, "_stored_span_rows_query", wraps=store._stored_span_rows_query
+            store.trace_store,
+            "_stored_span_rows_query",
+            wraps=store.trace_store._stored_span_rows_query,
         ) as mock_stored,
     ):
         # The trace created by this call carries usage too, so a recompute derived from every
@@ -5162,9 +6322,56 @@ def test_log_spans_recompute_reads_only_locked_traces(store: SqlAlchemyStore) ->
     assert store.get_trace_info(new_trace_id).token_usage["total_tokens"] == 300
 
 
+def test_log_spans_recompute_does_not_hold_all_stored_spans(store: SqlAlchemyStore) -> None:
+    # The usage recompute reads every stored span of the trace, and each row carries the full
+    # span content. Adding one small span must not hold all of that content in memory at once.
+    experiment_id = store.create_experiment("test_log_spans_recompute_memory")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    num_stored = 128
+    payload = "x" * (64 * 1024)
+    usage = {"input_tokens": 10, "output_tokens": 1, "total_tokens": 11}
+
+    store.log_spans(experiment_id, [create_test_span(trace_id, name="agent", span_id=1)])
+    store.log_spans(
+        experiment_id,
+        [
+            create_test_span(
+                trace_id,
+                name=f"llm_{span_id}",
+                span_id=span_id,
+                parent_id=1,
+                attributes={SpanAttributeKey.INPUTS: payload, SpanAttributeKey.CHAT_USAGE: usage},
+            )
+            for span_id in range(2, num_stored + 2)
+        ],
+    )
+    new_span = create_test_span(
+        trace_id,
+        name="llm_new",
+        span_id=num_stored + 2,
+        parent_id=1,
+        attributes={SpanAttributeKey.CHAT_USAGE: usage},
+    )
+
+    tracemalloc.start()
+    try:
+        store.log_spans(experiment_id, [new_span])
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < num_stored * len(payload) / 2
+    assert store.get_trace_info(trace_id).token_usage == {
+        "input_tokens": 10 * (num_stored + 1),
+        "output_tokens": num_stored + 1,
+        "total_tokens": 11 * (num_stored + 1),
+    }
+
+
 def test_log_spans_does_not_overwrite_finalized_trace_info(store: SqlAlchemyStore) -> None:
     """start_trace() sets TRACE_INFO_FINALIZED; subsequent log_spans() must not overwrite
-    request_time, execution_duration, session_id, token_usage, or cost.
+    request_time, execution_duration, or session_id. Token usage and cost are recomputed from
+    the spans.
     """
     experiment_id = store.create_experiment("test_trace_info_finalized")
     trace_id = f"tr-{uuid.uuid4().hex}"
@@ -5189,7 +6396,7 @@ def test_log_spans_does_not_overwrite_finalized_trace_info(store: SqlAlchemyStor
         },
     )
 
-    # log_spans() arrives with different values that should all be ignored.
+    # log_spans() arrives with different values.
     otel_span = create_test_otel_span(
         trace_id=trace_id,
         name="llm_call",
@@ -5224,12 +6431,231 @@ def test_log_spans_does_not_overwrite_finalized_trace_info(store: SqlAlchemyStor
     # Session ID unchanged
     assert trace_info.trace_metadata.get(TraceMetadataKey.TRACE_SESSION) == authoritative_session
 
-    # Token usage unchanged
-    assert trace_info.token_usage == authoritative_token_usage
-
-    # Cost unchanged
+    # Token usage and cost recomputed from the spans
+    assert trace_info.token_usage == {
+        "input_tokens": 999,
+        "output_tokens": 999,
+        "total_tokens": 1998,
+    }
     stored_cost = json.loads(trace_info.trace_metadata[TraceMetadataKey.COST])
-    assert stored_cost == authoritative_cost
+    assert stored_cost == {"input_cost": 9.99, "output_cost": 9.99, "total_cost": 19.98}
+
+
+@pytest.mark.parametrize("start_trace_group", ["token_usage", "cost", None])
+def test_log_spans_recomputes_finalized_analytics_from_spans(
+    store: SqlAlchemyStore, start_trace_group: str | None
+) -> None:
+    experiment_id = store.create_experiment(
+        f"test_recompute_finalized_analytics_{start_trace_group}"
+    )
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    trace_metadata = {}
+    if start_trace_group == "token_usage":
+        trace_metadata[TraceMetadataKey.TOKEN_USAGE] = json.dumps({
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "total_tokens": 15,
+        })
+    elif start_trace_group == "cost":
+        trace_metadata[TraceMetadataKey.COST] = json.dumps({
+            "input_cost": 0.1,
+            "output_cost": 0.05,
+            "total_cost": 0.15,
+        })
+    _create_trace(store, trace_id, experiment_id, trace_metadata=trace_metadata)
+
+    with _capture_stored_span_content_queries(store) as queries:
+        store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 1, 2)])
+
+    assert len(queries) == 1
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == {"input_tokens": 2, "output_tokens": 2, "total_tokens": 4}
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == {
+        "input_cost": 0.2,
+        "output_cost": 0.2,
+        "total_cost": 0.4,
+    }
+
+
+def test_log_spans_infers_session_missing_from_finalized_trace(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_finalized_trace_without_session")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    _create_trace(store, trace_id, experiment_id)
+    span = create_test_span(
+        trace_id,
+        name="root",
+        span_id=1,
+        parent_id=None,
+        attributes={SpanAttributeKey.SESSION_ID: "session-from-span"},
+    )
+
+    store.log_spans(experiment_id, [span])
+
+    assert (
+        store.get_trace_info(trace_id).trace_metadata[TraceMetadataKey.TRACE_SESSION]
+        == "session-from-span"
+    )
+
+
+def test_log_spans_infers_usage_missing_from_finalized_trace(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_finalized_trace_without_usage")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    _create_trace(store, trace_id, experiment_id)
+    otel_span = create_test_otel_span(
+        trace_id=trace_id,
+        name="llm_call",
+        start_time=1_000_000,
+        end_time=2_000_000,
+        trace_id_num=99999,
+        span_id_num=1,
+    )
+    otel_span._attributes = {
+        "mlflow.traceRequestId": json.dumps(trace_id, cls=TraceJSONEncoder),
+        SpanAttributeKey.CHAT_USAGE: json.dumps({
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "total_tokens": 5,
+        }),
+        SpanAttributeKey.LLM_COST: json.dumps({
+            "input_cost": 0.03,
+            "output_cost": 0.02,
+            "total_cost": 0.05,
+        }),
+    }
+
+    store.log_spans(experiment_id, [create_mlflow_span(otel_span, trace_id, "LLM")])
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == {
+        "input_tokens": 3,
+        "output_tokens": 2,
+        "total_tokens": 5,
+    }
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == {
+        "input_cost": 0.03,
+        "output_cost": 0.02,
+        "total_cost": 0.05,
+    }
+
+
+@pytest.mark.parametrize("start_trace_first", [True, False])
+def test_log_spans_aggregates_spans_logged_after_start_trace(
+    store: SqlAlchemyStore, start_trace_first: bool
+) -> None:
+    # With async trace logging, start_trace() and each span's log_spans() can be stored in any
+    # order. A span logged after start_trace() must still count toward the trace's analytics.
+    experiment_id = store.create_experiment(f"test_spans_after_start_trace_{start_trace_first}")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    if start_trace_first:
+        _create_trace(store, trace_id, experiment_id)
+        store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 1, 1)])
+    else:
+        store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 1, 1)])
+        _create_trace(store, trace_id, experiment_id)
+
+    store.log_spans(experiment_id, [_span_with_usage_and_cost(trace_id, 2, 2)])
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == {"input_tokens": 3, "output_tokens": 3, "total_tokens": 6}
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == {
+        "input_cost": pytest.approx(0.3),
+        "output_cost": pytest.approx(0.3),
+        "total_cost": pytest.approx(0.6),
+    }
+
+
+@pytest.mark.parametrize("start_trace_first", [True, False])
+def test_log_spans_recomputes_analytics_when_usage_free_span_connects_rollup(
+    store: SqlAlchemyStore, start_trace_first: bool
+) -> None:
+    # A rollup parent (span 1) carries the cumulative usage/cost of its descendant LLM span (3),
+    # linked through a span without usage/cost (2). Until span 2 is stored, span 3 is a separate
+    # root and both values are counted, so span 2 arriving last must trigger a recompute.
+    # Span 3 also reports cache tokens that span 1 omits; the recompute must clear them.
+    experiment_id = store.create_experiment(f"test_usage_free_connecting_span_{start_trace_first}")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    usage = {"input_tokens": 60, "output_tokens": 40, "total_tokens": 100}
+    cost = {"input_cost": 0.6, "output_cost": 0.4, "total_cost": 1.0}
+    analytics = {SpanAttributeKey.CHAT_USAGE: usage, SpanAttributeKey.LLM_COST: cost}
+    llm_analytics = {
+        **analytics,
+        SpanAttributeKey.CHAT_USAGE: {**usage, "cache_read_input_tokens": 20},
+    }
+    rollup_parent, connecting_span, llm_span = (
+        create_test_span(
+            trace_id,
+            name=name,
+            span_id=span_id,
+            parent_id=parent_id,
+            span_type=span_type,
+            attributes=attributes,
+        )
+        for name, span_id, parent_id, span_type, attributes in [
+            ("agent", 1, None, "AGENT", analytics),
+            ("tool", 2, 1, "TOOL", {}),
+            ("llm", 3, 2, "LLM", llm_analytics),
+        ]
+    )
+
+    if start_trace_first:
+        _create_trace(
+            store,
+            trace_id,
+            experiment_id,
+            trace_metadata={
+                TraceMetadataKey.TOKEN_USAGE: json.dumps(usage),
+                TraceMetadataKey.COST: json.dumps(cost),
+            },
+        )
+    store.log_spans(experiment_id, [rollup_parent])
+    store.log_spans(experiment_id, [llm_span])
+    store.log_spans(experiment_id, [connecting_span])
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == usage
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == cost
+
+
+def test_log_spans_chunks_connecting_span_lookup(
+    store: SqlAlchemyStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sqlalchemy_store_module, "_TRACE_CHILD_QUERY_BATCH_SIZE", 1)
+    experiment_id = store.create_experiment("test_chunked_connecting_span_lookup")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    usage = {"input_tokens": 60, "output_tokens": 40, "total_tokens": 100}
+    cost = {"input_cost": 0.6, "output_cost": 0.4, "total_cost": 1.0}
+    analytics = {SpanAttributeKey.CHAT_USAGE: usage, SpanAttributeKey.LLM_COST: cost}
+    rollup_parent, connecting_span, llm_span, *other_spans = (
+        create_test_span(
+            trace_id,
+            name=name,
+            span_id=span_id,
+            parent_id=parent_id,
+            span_type=span_type,
+            attributes=attributes,
+        )
+        for name, span_id, parent_id, span_type, attributes in [
+            ("agent", 1, None, "AGENT", analytics),
+            ("tool", 2, 1, "TOOL", {}),
+            ("llm", 3, 2, "LLM", analytics),
+            ("other_1", 4, 1, "TOOL", {}),
+            ("other_2", 5, 1, "TOOL", {}),
+        ]
+    )
+    store.log_spans(experiment_id, [rollup_parent])
+    store.log_spans(experiment_id, [llm_span])
+
+    with mock.patch.object(
+        store.trace_store,
+        "_stored_child_span_rows_query",
+        wraps=store.trace_store._stored_child_span_rows_query,
+    ) as child_query:
+        store.log_spans(experiment_id, [*other_spans, connecting_span])
+
+    assert child_query.call_count == 3
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.token_usage == usage
+    assert json.loads(trace_info.trace_metadata[TraceMetadataKey.COST]) == cost
 
 
 def test_batch_get_traces_token_usage(store: SqlAlchemyStore) -> None:
@@ -5463,7 +6889,7 @@ def test_batch_get_traces_with_experiment_ids_chunking(store: SqlAlchemyStore, m
         )
         store.log_spans(exp_id, [span])
 
-    monkeypatch.setattr(SqlAlchemyStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
+    monkeypatch.setattr(SqlAlchemyTraceStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
 
     # Request order deliberately doesn't match experiment/chunk order.
     requested_trace_ids = [trace_ids[2], trace_ids[0], trace_ids[1]]
@@ -5521,7 +6947,7 @@ def test_batch_get_trace_infos_with_experiment_ids_chunking(
         )
         store.log_spans(exp_id, [span])
 
-    monkeypatch.setattr(SqlAlchemyStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
+    monkeypatch.setattr(SqlAlchemyTraceStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
 
     requested_trace_ids = [trace_ids[2], trace_ids[0], trace_ids[1]]
     trace_infos = store.batch_get_trace_infos(
@@ -5545,7 +6971,7 @@ def test_batch_get_trace_ids_chunking_without_experiment_ids(
             ],
         )
 
-    monkeypatch.setattr(SqlAlchemyStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
+    monkeypatch.setattr(SqlAlchemyTraceStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
     requested_trace_ids = [trace_ids[2], trace_ids[0], trace_ids[1]]
 
     traces = store.batch_get_traces(requested_trace_ids)
@@ -5555,7 +6981,7 @@ def test_batch_get_trace_ids_chunking_without_experiment_ids(
     assert [trace_info.trace_id for trace_info in trace_infos] == requested_trace_ids
 
 
-def test_start_trace_creates_trace_metrics(store: SqlAlchemyStore) -> None:
+def test_start_trace_writes_authoritative_token_columns(store: SqlAlchemyStore) -> None:
     experiment_id = store.create_experiment("test_start_trace_metrics")
     trace_id = f"tr-{uuid.uuid4().hex}"
 
@@ -5576,24 +7002,123 @@ def test_start_trace_creates_trace_metrics(store: SqlAlchemyStore) -> None:
     store.start_trace(trace_info)
 
     with store.ManagedSessionMaker() as session:
-        metrics = (
-            session
-            .query(SqlTraceMetrics)
-            .filter(SqlTraceMetrics.request_id == trace_id)
-            .order_by(SqlTraceMetrics.key)
-            .all()
+        sql_trace_info = session.get(SqlTraceInfo, trace_id)
+        assert (
+            sql_trace_info.input_tokens,
+            sql_trace_info.output_tokens,
+            sql_trace_info.total_tokens,
+        ) == (100, 50, 150)
+        assert all(
+            type(value) is int
+            for value in (
+                sql_trace_info.input_tokens,
+                sql_trace_info.output_tokens,
+                sql_trace_info.total_tokens,
+            )
+        )
+        assert (
+            session.query(SqlTraceMetrics).filter(SqlTraceMetrics.request_id == trace_id).count()
+            == 0
         )
 
-        metrics_by_key = {metric.key: metric.value for metric in metrics}
-        assert metrics_by_key == {
-            "input_tokens": 100,
-            "output_tokens": 50,
-            "total_tokens": 150,
-        }
+
+def test_trace_info_synthesizes_reserved_fields_from_authoritative_columns(
+    store: SqlAlchemyStore,
+) -> None:
+    experiment_id = store.create_experiment("test_authoritative_trace_info")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=get_current_time_millis(),
+            execution_duration=100,
+            state=TraceStatus.OK,
+            tags={TraceTagKey.TRACE_NAME: "authoritative-name", "custom-tag": "custom-value"},
+            trace_metadata={
+                TraceMetadataKey.TRACE_SESSION: "authoritative-session",
+                TraceMetadataKey.TOKEN_USAGE: json.dumps({"total_tokens": 12}),
+                TraceMetadataKey.COST: json.dumps({CostKey.TOTAL_COST: 0.25}),
+                "custom-metadata": "custom-value",
+            },
+        )
+    )
+
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add(
+            SqlTraceTag(
+                request_id=trace_id,
+                key=TraceTagKey.TRACE_NAME,
+                value="stale-name",
+            )
+        )
+        session.add_all([
+            SqlTraceMetadata(
+                request_id=trace_id,
+                key=TraceMetadataKey.TRACE_SESSION,
+                value="stale-session",
+            ),
+            SqlTraceMetadata(
+                request_id=trace_id,
+                key=TraceMetadataKey.TOKEN_USAGE,
+                value=json.dumps({"total_tokens": 999}),
+            ),
+            SqlTraceMetadata(
+                request_id=trace_id,
+                key=TraceMetadataKey.COST,
+                value=json.dumps({CostKey.TOTAL_COST: 999}),
+            ),
+            SqlTraceMetrics(request_id=trace_id, key="total_tokens", value=999),
+        ])
+
+    result = store.get_trace_info(trace_id)
+    assert result.tags[TraceTagKey.TRACE_NAME] == "authoritative-name"
+    assert result.tags["custom-tag"] == "custom-value"
+    assert result.trace_metadata[TraceMetadataKey.TRACE_SESSION] == "authoritative-session"
+    assert result.trace_metadata[TraceMetadataKey.TOKEN_USAGE] == '{"total_tokens": 12}'
+    assert json.loads(result.trace_metadata[TraceMetadataKey.COST]) == {CostKey.TOTAL_COST: 0.25}
+    assert result.trace_metadata["custom-metadata"] == "custom-value"
 
 
-def test_start_trace_merge_preserves_existing_metrics(store: SqlAlchemyStore) -> None:
-    experiment_id = store.create_experiment("test_merge_preserves_metrics")
+def test_start_trace_merge_preserves_authoritative_trace_name_when_omitted(
+    store: SqlAlchemyStore,
+) -> None:
+    experiment_id = store.create_experiment("test_merge_preserves_authoritative_trace_name")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    location = trace_location.TraceLocation.from_experiment_id(experiment_id)
+    timestamp = get_current_time_millis()
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=location,
+            request_time=timestamp,
+            execution_duration=100,
+            state=TraceStatus.OK,
+            tags={TraceTagKey.TRACE_NAME: "existing-name"},
+        )
+    )
+
+    result = store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=location,
+            request_time=timestamp,
+            execution_duration=200,
+            state=TraceStatus.OK,
+            trace_metadata={"custom-metadata": "custom-value"},
+        )
+    )
+
+    assert result.tags[TraceTagKey.TRACE_NAME] == "existing-name"
+    assert result.trace_metadata["custom-metadata"] == "custom-value"
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlTraceInfo, trace_id).trace_name == "existing-name"
+
+
+def test_start_trace_merge_preserves_omitted_authoritative_analytics_columns(
+    store: SqlAlchemyStore,
+) -> None:
+    experiment_id = store.create_experiment("test_merge_preserves_analytics_columns")
     trace_id = f"tr-{uuid.uuid4().hex}"
     loc = trace_location.TraceLocation.from_experiment_id(experiment_id)
     ts = get_current_time_millis()
@@ -5606,16 +7131,22 @@ def test_start_trace_merge_preserves_existing_metrics(store: SqlAlchemyStore) ->
             execution_duration=100,
             state=TraceStatus.OK,
             trace_metadata={
+                TraceMetadataKey.TRACE_SESSION: "existing-session",
                 TraceMetadataKey.TOKEN_USAGE: json.dumps({
                     "input_tokens": 10,
                     "output_tokens": 20,
                     "total_tokens": 30,
-                })
+                }),
+                TraceMetadataKey.COST: json.dumps({
+                    CostKey.INPUT_COST: 0.1,
+                    CostKey.OUTPUT_COST: 0.2,
+                    CostKey.TOTAL_COST: 0.3,
+                }),
             },
         )
     )
 
-    # Second start_trace with a subset of metric keys triggers the merge path.
+    # Second start_trace with a subset of token keys triggers the merge path.
     result = store.start_trace(
         TraceInfo(
             trace_id=trace_id,
@@ -5627,7 +7158,8 @@ def test_start_trace_merge_preserves_existing_metrics(store: SqlAlchemyStore) ->
                 TraceMetadataKey.TOKEN_USAGE: json.dumps({
                     "total_tokens": 110,
                     "cache_read_input_tokens": 5,
-                })
+                }),
+                TraceMetadataKey.COST: json.dumps({CostKey.TOTAL_COST: 0.4}),
             },
         )
     )
@@ -5635,24 +7167,109 @@ def test_start_trace_merge_preserves_existing_metrics(store: SqlAlchemyStore) ->
     assert result.trace_id == trace_id
 
     with store.ManagedSessionMaker() as session:
-        metrics = (
-            session
-            .query(SqlTraceMetrics)
-            .filter(SqlTraceMetrics.request_id == trace_id)
-            .order_by(SqlTraceMetrics.key)
-            .all()
+        sql_trace_info = session.get(SqlTraceInfo, trace_id)
+        assert sql_trace_info.input_tokens == 10
+        assert sql_trace_info.output_tokens == 20
+        assert sql_trace_info.total_tokens == 110
+        assert sql_trace_info.cache_read_input_tokens == 5
+        assert sql_trace_info.session_id == "existing-session"
+        assert sql_trace_info.input_cost == 0.1
+        assert sql_trace_info.output_cost == 0.2
+        assert sql_trace_info.total_cost == 0.4
+        assert (
+            session.query(SqlTraceMetrics).filter(SqlTraceMetrics.request_id == trace_id).count()
+            == 0
         )
-        metrics_by_key = {m.key: m.value for m in metrics}
-        assert metrics_by_key == {
-            "cache_read_input_tokens": 5,
-            "input_tokens": 10,
-            "output_tokens": 20,
-            "total_tokens": 110,
-        }
 
 
-def test_log_spans_creates_span_metrics(store: SqlAlchemyStore) -> None:
-    experiment_id = store.create_experiment("test_log_spans_metrics")
+def test_start_trace_merge_preserves_inferred_analytics_for_partial_metadata(
+    store: SqlAlchemyStore,
+) -> None:
+    experiment_id = store.create_experiment("test_merge_preserves_inferred_analytics")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    otel_span = create_test_otel_span(
+        trace_id=trace_id,
+        name="llm_call",
+        start_time=1_000_000_000,
+        end_time=2_000_000_000,
+        trace_id_num=12345,
+        span_id_num=111,
+    )
+    otel_span._attributes = {
+        "mlflow.traceRequestId": json.dumps(trace_id, cls=TraceJSONEncoder),
+        SpanAttributeKey.SESSION_ID: json.dumps("session-from-span"),
+        SpanAttributeKey.CHAT_USAGE: json.dumps({
+            TokenUsageKey.INPUT_TOKENS: 3,
+            TokenUsageKey.OUTPUT_TOKENS: 2,
+            TokenUsageKey.TOTAL_TOKENS: 5,
+        }),
+        SpanAttributeKey.LLM_COST: json.dumps({
+            CostKey.INPUT_COST: 0.1,
+            CostKey.OUTPUT_COST: 0.2,
+            CostKey.TOTAL_COST: 0.3,
+        }),
+    }
+    store.log_spans(
+        experiment_id,
+        [create_mlflow_span(otel_span, trace_id, "LLM")],
+    )
+
+    result = store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=get_current_time_millis(),
+            execution_duration=100,
+            state=TraceStatus.OK,
+            trace_metadata={
+                TraceMetadataKey.TOKEN_USAGE: json.dumps({TokenUsageKey.TOTAL_TOKENS: 10}),
+                TraceMetadataKey.COST: json.dumps({CostKey.TOTAL_COST: 0.4}),
+                "custom-metadata": "custom-value",
+            },
+        )
+    )
+
+    assert result.trace_metadata[TraceMetadataKey.TRACE_SESSION] == "session-from-span"
+    assert result.token_usage == {
+        TokenUsageKey.INPUT_TOKENS: 3,
+        TokenUsageKey.OUTPUT_TOKENS: 2,
+        TokenUsageKey.TOTAL_TOKENS: 10,
+    }
+    assert result.cost == {
+        CostKey.INPUT_COST: 0.1,
+        CostKey.OUTPUT_COST: 0.2,
+        CostKey.TOTAL_COST: 0.4,
+    }
+    assert result.trace_metadata["custom-metadata"] == "custom-value"
+
+
+def test_start_trace_preserves_extended_cache_creation_token_usage(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_extended_cache_creation_token_usage")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+
+    result = store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=get_current_time_millis(),
+            state=TraceStatus.OK,
+            trace_metadata={
+                TraceMetadataKey.TOKEN_USAGE: json.dumps({
+                    TokenUsageKey.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR: 300,
+                }),
+            },
+        )
+    )
+
+    assert result.token_usage == {
+        TokenUsageKey.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR: 300,
+    }
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlTraceInfo, trace_id).cache_creation_input_tokens_above_1hr == 300
+
+
+def test_log_spans_writes_authoritative_cost_and_model_columns(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_log_spans_authoritative_cost_and_model_columns")
     trace_id = f"tr-{uuid.uuid4().hex}"
 
     trace_info = TraceInfo(
@@ -5685,33 +7302,30 @@ def test_log_spans_creates_span_metrics(store: SqlAlchemyStore) -> None:
     store.log_spans(experiment_id, [span])
 
     with store.ManagedSessionMaker() as session:
-        metrics = (
-            session
-            .query(SqlSpanMetrics)
-            .filter(SqlSpanMetrics.trace_id == trace_id, SqlSpanMetrics.span_id == span.span_id)
-            .order_by(SqlSpanMetrics.key)
-            .all()
-        )
-        metrics_by_key = {metric.key: metric.value for metric in metrics}
-        assert metrics_by_key == {
-            CostKey.INPUT_COST: 0.01,
-            CostKey.OUTPUT_COST: 0.02,
-            CostKey.TOTAL_COST: 0.03,
-        }
-
-        # Check that dimension_attributes is stored on the span
         sql_span = (
             session
             .query(SqlSpan)
             .filter(SqlSpan.trace_id == trace_id, SqlSpan.span_id == span.span_id)
             .one()
         )
-        assert sql_span.dimension_attributes[SpanAttributeKey.MODEL] == "gpt-4-turbo"
-        assert sql_span.dimension_attributes[SpanAttributeKey.MODEL_PROVIDER] == "openai"
+        assert (sql_span.input_cost, sql_span.output_cost, sql_span.total_cost) == (
+            0.01,
+            0.02,
+            0.03,
+        )
+        assert sql_span.model_name == "gpt-4-turbo"
+        assert sql_span.model_provider == "openai"
+        assert (
+            session
+            .query(SqlSpanMetrics)
+            .filter(SqlSpanMetrics.trace_id == trace_id, SqlSpanMetrics.span_id == span.span_id)
+            .count()
+            == 0
+        )
 
 
-def test_log_spans_updates_trace_metrics_incrementally(store: SqlAlchemyStore) -> None:
-    experiment_id = store.create_experiment("test_log_spans_incremental_metrics")
+def test_log_spans_updates_authoritative_trace_tokens_incrementally(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_log_spans_updates_trace_tokens")
     trace_id = f"tr-{uuid.uuid4().hex}"
 
     otel_span1 = create_test_otel_span(
@@ -5734,20 +7348,12 @@ def test_log_spans_updates_trace_metrics_incrementally(store: SqlAlchemyStore) -
     store.log_spans(experiment_id, [span1])
 
     with store.ManagedSessionMaker() as session:
-        metrics = (
-            session
-            .query(SqlTraceMetrics)
-            .filter(SqlTraceMetrics.request_id == trace_id)
-            .order_by(SqlTraceMetrics.key)
-            .all()
-        )
-
-        metrics_by_key = {metric.key: metric.value for metric in metrics}
-        assert metrics_by_key == {
-            "input_tokens": 100,
-            "output_tokens": 50,
-            "total_tokens": 150,
-        }
+        sql_trace_info = session.get(SqlTraceInfo, trace_id)
+        assert (
+            sql_trace_info.input_tokens,
+            sql_trace_info.output_tokens,
+            sql_trace_info.total_tokens,
+        ) == (100, 50, 150)
 
     otel_span2 = create_test_otel_span(
         trace_id=trace_id,
@@ -5769,23 +7375,16 @@ def test_log_spans_updates_trace_metrics_incrementally(store: SqlAlchemyStore) -
     store.log_spans(experiment_id, [span2])
 
     with store.ManagedSessionMaker() as session:
-        metrics = (
-            session
-            .query(SqlTraceMetrics)
-            .filter(SqlTraceMetrics.request_id == trace_id)
-            .order_by(SqlTraceMetrics.key)
-            .all()
-        )
-        metrics_by_key = {metric.key: metric.value for metric in metrics}
-        assert metrics_by_key == {
-            "input_tokens": 300,
-            "output_tokens": 125,
-            "total_tokens": 425,
-        }
+        sql_trace_info = session.get(SqlTraceInfo, trace_id)
+        assert (
+            sql_trace_info.input_tokens,
+            sql_trace_info.output_tokens,
+            sql_trace_info.total_tokens,
+        ) == (300, 125, 425)
 
 
-def test_log_spans_stores_span_metrics_per_span(store: SqlAlchemyStore) -> None:
-    experiment_id = store.create_experiment("test_log_spans_metrics_per_span")
+def test_log_spans_stores_cost_columns_per_span(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_log_spans_cost_columns_per_span")
     trace_id = f"tr-{uuid.uuid4().hex}"
 
     trace_info = TraceInfo(
@@ -5835,27 +7434,20 @@ def test_log_spans_stores_span_metrics_per_span(store: SqlAlchemyStore) -> None:
     store.log_spans(experiment_id, [span1, span2])
 
     with store.ManagedSessionMaker() as session:
-        all_metrics = (
+        sql_spans = (
             session
-            .query(SqlSpanMetrics)
-            .filter(SqlSpanMetrics.trace_id == trace_id)
-            .order_by(SqlSpanMetrics.span_id, SqlSpanMetrics.key)
+            .query(SqlSpan)
+            .filter(SqlSpan.trace_id == trace_id)
+            .order_by(SqlSpan.span_id)
             .all()
         )
-
-        span1_metrics = {m.key: m.value for m in all_metrics if m.span_id == span1.span_id}
-        assert span1_metrics == {
-            CostKey.INPUT_COST: 0.001,
-            CostKey.OUTPUT_COST: 0.002,
-            CostKey.TOTAL_COST: 0.003,
-        }
-
-        span2_metrics = {m.key: m.value for m in all_metrics if m.span_id == span2.span_id}
-        assert span2_metrics == {
-            CostKey.INPUT_COST: 0.01,
-            CostKey.OUTPUT_COST: 0.02,
-            CostKey.TOTAL_COST: 0.03,
-        }
+        assert [(s.input_cost, s.output_cost, s.total_cost) for s in sql_spans] == [
+            (0.001, 0.002, 0.003),
+            (0.01, 0.02, 0.03),
+        ]
+        assert (
+            session.query(SqlSpanMetrics).filter(SqlSpanMetrics.trace_id == trace_id).count() == 0
+        )
 
 
 def test_get_trace_basic(store: SqlAlchemyStore) -> None:
@@ -6067,6 +7659,107 @@ def test_log_spans_then_start_trace_preserves_preview(store: SqlAlchemyStore):
     assert trace_info.response_preview is not None
     assert "Hello" in trace_info.request_preview
     assert "Hi" in trace_info.response_preview
+
+
+def test_start_trace_rejects_experiment_change(store: SqlAlchemyStore):
+    exp1 = store.create_experiment("exp1")
+    exp2 = store.create_experiment("exp2")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+
+    span = create_test_span(
+        trace_id=trace_id,
+        name="test_span",
+        span_id=111,
+        status=trace_api.StatusCode.OK,
+        start_ns=1_000_000_000,
+        end_ns=2_000_000_000,
+    )
+    store.log_spans(exp1, [span])
+
+    trace_info_for_start = TraceInfo(
+        trace_id=trace_id,
+        trace_location=trace_location.TraceLocation.from_experiment_id(exp1),
+        request_time=1000,
+        execution_duration=1000,
+        state=TraceState.OK,
+        trace_metadata={},
+    )
+    store.start_trace(trace_info_for_start)
+
+    trace_info_same_exp = store.get_trace_info(trace_id)
+    assert trace_info_same_exp.experiment_id == exp1
+
+    trace_info_different_exp = TraceInfo(
+        trace_id=trace_id,
+        trace_location=trace_location.TraceLocation.from_experiment_id(exp2),
+        request_time=2000,
+        execution_duration=2000,
+        state=TraceState.OK,
+        trace_metadata={},
+    )
+    with pytest.raises(MlflowException, match="already exists in another experiment"):
+        store.start_trace(trace_info_different_exp)
+
+    trace_info_final = store.get_trace_info(trace_id)
+    assert trace_info_final.experiment_id == exp1
+
+
+def test_log_spans_rejects_trace_in_another_experiment(store: SqlAlchemyStore):
+    exp1 = store.create_experiment("log_spans_owner")
+    exp2 = store.create_experiment("log_spans_other")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    store.log_spans(exp1, [create_test_span(trace_id=trace_id, name="original", span_id=1)])
+
+    with pytest.raises(MlflowException, match="already exists in another experiment"):
+        store.log_spans(exp2, [create_test_span(trace_id=trace_id, name="injected", span_id=2)])
+
+    trace = store.get_trace(trace_id, allow_partial=True)
+    assert trace.info.experiment_id == exp1
+    assert [span.name for span in trace.data.spans] == ["original"]
+
+
+def test_start_trace_replaces_nul_in_preview(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_start_trace_nul_preview")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    trace_info = TraceInfo(
+        trace_id=trace_id,
+        trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+        request_time=1000,
+        execution_duration=1000,
+        state=TraceState.OK,
+        request_preview="file contents: \x00",
+        response_preview="ok\x00",
+    )
+    store.start_trace(trace_info)
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.request_preview == "file contents: \ufffd"
+    assert trace_info.response_preview == "ok\ufffd"
+
+
+def test_log_spans_replaces_nul_in_preview(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_log_spans_nul_preview")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(
+        trace_id=trace_id,
+        name="llm_call",
+        span_id=111,
+        status=trace_api.StatusCode.OK,
+        start_ns=1_000_000_000,
+        end_ns=2_000_000_000,
+        trace_num=12345,
+        attributes={
+            "mlflow.spanInputs": {"messages": [{"role": "user", "content": "file contents: \x00"}]},
+            "mlflow.spanOutputs": {
+                "choices": [{"message": {"role": "assistant", "content": "ok\x00"}}]
+            },
+        },
+    )
+    store.log_spans(experiment_id, [span])
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.request_preview == "file contents: \ufffd"
+    assert trace_info.response_preview == "ok\ufffd"
 
 
 @pytest.mark.skipif(
@@ -6615,7 +8308,9 @@ def _archive_traces(
     if now_millis is None:
         return store.archive_traces(**kwargs)
 
-    with mock.patch.object(store, "_get_archive_traces_now_millis", return_value=now_millis):
+    with mock.patch.object(
+        store.trace_store, "_get_archive_traces_now_millis", return_value=now_millis
+    ):
         return store.archive_traces(**kwargs)
 
 
@@ -7366,12 +9061,12 @@ def test_archive_traces_treats_unset_max_traces_per_pass_as_unbounded(
         return True
 
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_find_archivable_trace_candidates_for_experiments",
         _capture_find_archivable_trace_candidates_for_experiments,
     )
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_archive_trace_candidate",
         _capture_archive_trace_candidate,
     )
@@ -7601,7 +9296,7 @@ def test_archive_traces_skips_regular_pass_when_archive_now_covers_retention(
         return []
 
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_find_archivable_trace_candidates_for_experiments",
         _capture_find_archivable_trace_candidates_for_experiments,
     )
@@ -7670,12 +9365,12 @@ def test_archive_traces_keeps_oldest_archive_now_candidates_when_bounded(
         return True
 
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_find_archivable_trace_candidates_for_experiments",
         _capture_find_archivable_trace_candidates_for_experiments,
     )
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_archive_trace_candidate",
         _capture_archive_trace_candidate,
     )
@@ -7706,7 +9401,7 @@ def test_archive_traces_groups_regular_candidate_queries_by_shared_cutoff(
         return []
 
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_find_archivable_trace_candidates_for_experiments",
         _capture_find_archivable_trace_candidates_for_experiments,
     )
@@ -7877,12 +9572,12 @@ def test_archive_traces_queries_all_archive_now_groups_before_selecting_bounded_
 
     with (
         mock.patch.object(
-            store,
+            store.trace_store,
             "_find_archivable_trace_candidates_for_experiments",
             side_effect=[[first_candidate], [second_candidate]],
         ) as mock_find_candidates,
         mock.patch.object(
-            store, "_archive_trace_candidate", side_effect=record_archive_candidate
+            store.trace_store, "_archive_trace_candidate", side_effect=record_archive_candidate
         ) as mock_archive_candidate,
     ):
         archived = _archive_traces(
@@ -7940,12 +9635,12 @@ def test_archive_traces_queries_all_regular_groups_before_selecting_bounded_batc
 
     with (
         mock.patch.object(
-            store,
+            store.trace_store,
             "_find_archivable_trace_candidates_for_experiments",
             side_effect=find_candidates,
         ) as mock_find_candidates,
         mock.patch.object(
-            store, "_archive_trace_candidate", side_effect=record_archive_candidate
+            store.trace_store, "_archive_trace_candidate", side_effect=record_archive_candidate
         ) as mock_archive_candidate,
     ):
         archived = _archive_traces(
@@ -8446,12 +10141,12 @@ def test_archive_traces_keeps_new_archive_now_request_added_mid_pass(
         return True
 
     monkeypatch.setattr(
-        store,
+        store.trace_store,
         "_find_archivable_trace_candidates_for_experiments",
         _find_candidates,
     )
-    monkeypatch.setattr(store, "_archive_trace_candidate", _archive_candidate)
-    monkeypatch.setattr(store, "_get_archive_now_remaining_state", lambda **_: "done")
+    monkeypatch.setattr(store.trace_store, "_archive_trace_candidate", _archive_candidate)
+    monkeypatch.setattr(store.trace_store, "_get_archive_now_remaining_state", lambda **_: "done")
 
     archived = _archive_traces(
         store,
@@ -8533,7 +10228,7 @@ def test_archive_traces_marks_serializer_failures_as_malformed_and_excludes_retr
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch(
-            "mlflow.store.tracking.sqlalchemy_store.spans_to_traces_data_pb",
+            "mlflow.store.tracing.sqlalchemy_store.spans_to_traces_data_pb",
             side_effect=MlflowException.invalid_parameter_value("simulated malformed trace"),
         ):
             archived = _archive_traces(
@@ -8624,7 +10319,7 @@ def test_archive_traces_raises_unexpected_deserialization_errors(
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
-            store,
+            store.trace_store,
             "_serialize_trace_archival_span_rows_to_pb",
             side_effect=RuntimeError("simulated unexpected serialize failure"),
         ):
@@ -8734,7 +10429,7 @@ def test_archive_traces_leaves_sqlalchemy_errors_retryable(
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
-            store,
+            store.trace_store,
             "_load_trace_archival_data",
             side_effect=SQLAlchemyError("simulated retryable db failure"),
         ):
@@ -8829,7 +10524,7 @@ def test_log_spans_then_start_trace_advances_db_payload_generation(store: SqlAlc
         trace_num=12345,
     )
     store.log_spans(experiment_id, [span])
-    snapshot = store._load_trace_archival_data(trace_id)
+    snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
     _, db_payload_generation, _ = snapshot
     assert db_payload_generation == 1
@@ -8851,7 +10546,7 @@ def test_log_spans_then_start_trace_advances_db_payload_generation(store: SqlAlc
         )
         assert sql_trace_info.db_payload_generation == 2
 
-    assert not store._finalize_archived_trace(
+    assert not store.trace_store._finalize_archived_trace(
         trace_id=trace_id,
         artifact_uri="file:///unused-archive-root",
         db_payload_generation=db_payload_generation,
@@ -8911,7 +10606,9 @@ def test_advance_db_payload_generations_reports_deleted_traces(store: SqlAlchemy
             MlflowException,
             match=f"Cannot log spans to traces that no longer exist: '{trace_id}'",
         ) as exc_info:
-            store._advance_db_payload_generations_for_db_span_writes(session, [trace_id])
+            store.trace_store._advance_db_payload_generations_for_db_span_writes(
+                session, [trace_id]
+            )
 
     assert exc_info.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
@@ -8941,7 +10638,7 @@ def test_log_spans_then_start_trace_reports_deleted_conflicting_trace(store: Sql
         trace_metadata={"source": "test"},
     )
 
-    original_trace_query = store._trace_query
+    original_trace_query = store.trace_store._trace_query
 
     class DeletingQuery:
         def __init__(self, query):
@@ -8952,7 +10649,7 @@ def test_log_spans_then_start_trace_reports_deleted_conflicting_trace(store: Sql
             return self
 
         def one_or_none(self):
-            with mock.patch.object(store, "_trace_query", original_trace_query):
+            with mock.patch.object(store.trace_store, "_trace_query", original_trace_query):
                 store.delete_traces(experiment_id=experiment_id, trace_ids=[trace_id])
             return self._query.one_or_none()
 
@@ -8966,7 +10663,7 @@ def test_log_spans_then_start_trace_reports_deleted_conflicting_trace(store: Sql
             return DeletingQuery(query)
         return query
 
-    with mock.patch.object(store, "_trace_query", side_effect=deleting_trace_query):
+    with mock.patch.object(store.trace_store, "_trace_query", side_effect=deleting_trace_query):
         with pytest.raises(
             MlflowException,
             match=f"Trace with ID '{trace_id}' no longer exists.",
@@ -9005,7 +10702,7 @@ def test_log_spans_then_start_trace_uses_locking_reread(store: SqlAlchemyStore):
         trace_metadata={"source": "test"},
     )
 
-    original_trace_query = store._trace_query
+    original_trace_query = store.trace_store._trace_query
     seen_locking_calls = []
 
     def tracked_trace_query(session, for_update_or_delete=False, workspace=None):
@@ -9016,7 +10713,7 @@ def test_log_spans_then_start_trace_uses_locking_reread(store: SqlAlchemyStore):
             workspace=workspace,
         )
 
-    with mock.patch.object(store, "_trace_query", side_effect=tracked_trace_query):
+    with mock.patch.object(store.trace_store, "_trace_query", side_effect=tracked_trace_query):
         store.start_trace(trace_info_for_start)
 
     assert True in seen_locking_calls
@@ -9061,7 +10758,7 @@ def test_finalize_archived_trace_rejects_stale_snapshot_generation(store: SqlAlc
             .update({SqlTraceInfo.db_payload_generation: 0}, synchronize_session=False)
         )
 
-    snapshot = store._load_trace_archival_data(trace_id)
+    snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
     _, db_payload_generation, _ = snapshot
     assert db_payload_generation == 0
@@ -9078,7 +10775,7 @@ def test_finalize_archived_trace_rejects_stale_snapshot_generation(store: SqlAlc
         ],
     )
 
-    assert not store._finalize_archived_trace(
+    assert not store.trace_store._finalize_archived_trace(
         trace_id=trace_id,
         artifact_uri="file:///unused-archive-root",
         db_payload_generation=db_payload_generation,
@@ -9203,7 +10900,7 @@ def test_trace_query_for_update_uses_backend_specific_lock_clause(store: SqlAlch
     with store.ManagedSessionMaker() as session:
         with mock.patch.object(store, "db_type", POSTGRES):
             postgres_sql = str(
-                store
+                store.trace_store
                 ._trace_query(session, for_update_or_delete=True)
                 .filter(SqlTraceInfo.request_id == trace_id)
                 .statement.compile(
@@ -9214,7 +10911,7 @@ def test_trace_query_for_update_uses_backend_specific_lock_clause(store: SqlAlch
 
         with mock.patch.object(store, "db_type", MYSQL):
             mysql_sql = str(
-                store
+                store.trace_store
                 ._trace_query(session, for_update_or_delete=True)
                 .filter(SqlTraceInfo.request_id == trace_id)
                 .statement.compile(
@@ -9225,7 +10922,7 @@ def test_trace_query_for_update_uses_backend_specific_lock_clause(store: SqlAlch
 
         with mock.patch.object(store, "db_type", MSSQL):
             mssql_sql = str(
-                store
+                store.trace_store
                 ._trace_query(session, for_update_or_delete=True)
                 .filter(SqlTraceInfo.request_id == trace_id)
                 .statement.compile(
@@ -9253,7 +10950,7 @@ def test_mark_trace_archival_failure_keeps_joined_tags_out_of_postgres_lock_quer
     with store.ManagedSessionMaker() as session:
         with mock.patch.object(store, "db_type", POSTGRES):
             postgres_sql = str(
-                store
+                store.trace_store
                 ._trace_query(session, for_update_or_delete=True)
                 .options(sqlalchemy.orm.selectinload(SqlTraceInfo.tags))
                 .filter(SqlTraceInfo.request_id == trace_id)
@@ -9348,10 +11045,10 @@ def test_finalize_archived_trace_rejects_writer_after_finalization(store: SqlAlc
         ],
     )
 
-    snapshot = store._load_trace_archival_data(trace_id)
+    snapshot = store.trace_store._load_trace_archival_data(trace_id)
     assert snapshot is not None
     _, db_payload_generation, _ = snapshot
-    assert store._finalize_archived_trace(
+    assert store.trace_store._finalize_archived_trace(
         trace_id=trace_id,
         artifact_uri="file:///unused-archive-root",
         db_payload_generation=db_payload_generation,
@@ -9411,7 +11108,7 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
             .update({SqlSpan.content: "not-json"}, synchronize_session=False)
         )
 
-    original_serialize = store._serialize_trace_archival_span_rows_to_pb
+    original_serialize = store.trace_store._serialize_trace_archival_span_rows_to_pb
 
     def serialize_after_repair(span_rows):
         store.log_spans(
@@ -9431,7 +11128,9 @@ def test_archive_traces_stale_malformed_snapshot_does_not_mark_new_generation_te
         archive_root = Path(tmp.path("archive"))
         archive_root.mkdir()
         with mock.patch.object(
-            store, "_serialize_trace_archival_span_rows_to_pb", side_effect=serialize_after_repair
+            store.trace_store,
+            "_serialize_trace_archival_span_rows_to_pb",
+            side_effect=serialize_after_repair,
         ):
             archived = _archive_traces(
                 store,
@@ -10015,6 +11714,168 @@ def test_delete_traces_cleans_up_archived_payloads(store: SqlAlchemyStore):
         assert not archive_payload_path.exists()
 
 
+@pytest.mark.parametrize("max_workers", [None, 1, 2, 20])
+def test_delete_traces_cleans_up_archived_payloads_concurrently(
+    store: SqlAlchemyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_workers: int | None
+):
+    exp_id = store.create_experiment("archive-delete-concurrently")
+    trace_ids = [f"tr-concurrent-delete-{index}" for index in range(6)]
+    now_millis = 26 * 24 * 60 * 60 * 1000
+    request_time = now_millis - 2 * 24 * 60 * 60 * 1000
+    for index, trace_id in enumerate(trace_ids):
+        _create_trace(store, trace_id, exp_id, request_time=request_time)
+        store.log_spans(
+            exp_id,
+            [
+                create_test_span(
+                    trace_id,
+                    span_id=index + 1,
+                    start_ns=request_time * 1_000_000,
+                    end_ns=(request_time + 1_000) * 1_000_000,
+                )
+            ],
+        )
+    archive_root = tmp_path / "archive"
+    archive_root.mkdir()
+    assert _archive_traces(
+        store,
+        default_trace_archival_location=archive_root.as_uri(),
+        default_retention="1d",
+        now_millis=now_millis,
+    ) == len(trace_ids)
+
+    active_deletes = 0
+    peak_deletes = 0
+    worker_contexts = []
+    lock = threading.Lock()
+
+    def slow_delete(artifact_path):
+        nonlocal active_deletes, peak_deletes
+        with lock:
+            active_deletes += 1
+            peak_deletes = max(peak_deletes, active_deletes)
+            worker_contexts.append((get_request_workspace(), is_request_workspace_resolved()))
+        try:
+            time.sleep(0.05)
+        finally:
+            with lock:
+                active_deletes -= 1
+
+    cleanup_repo = mock.Mock(
+        spec=ArtifactRepository, delete_artifacts=mock.Mock(side_effect=slow_delete)
+    )
+    expected_workspace = get_request_workspace()
+    with (
+        monkeypatch.context() as patch,
+        ServerWorkspaceContext(expected_workspace),
+        mock.patch(
+            "mlflow.store.tracing.sqlalchemy_store.get_artifact_repository",
+            return_value=cleanup_repo,
+        ) as get_repo,
+    ):
+        patch.delenv("MLFLOW_WORKSPACE", raising=False)
+        patch.delenv(MLFLOW_TRACE_DELETE_MAX_WORKERS.name, raising=False)
+        if max_workers is not None:
+            patch.setenv(MLFLOW_TRACE_DELETE_MAX_WORKERS.name, str(max_workers))
+        assert store.delete_traces(exp_id, trace_ids=trace_ids) == len(trace_ids)
+        assert get_repo.call_count == len(trace_ids)
+
+    expected_limit = min(max_workers if max_workers is not None else 8, len(trace_ids))
+    assert 1 <= peak_deletes <= expected_limit
+    if expected_limit > 1:
+        assert peak_deletes > 1
+    assert active_deletes == 0
+    assert worker_contexts == [(expected_workspace, True)] * len(trace_ids)
+    cleanup_repo.delete_artifacts.assert_has_calls(
+        [mock.call(TRACE_ARCHIVAL_FILENAME)] * len(trace_ids)
+    )
+    with store.ManagedSessionMaker() as session:
+        assert session.query(SqlTraceInfo).filter_by(experiment_id=int(exp_id)).count() == 0
+
+
+@pytest.mark.parametrize(
+    ("trace_count", "max_workers", "expected_workers"),
+    [
+        (0, None, None),
+        (1, None, None),
+        (2, None, 2),
+        (12, None, 8),
+        (4, 1, 1),
+        (4, 2, 2),
+        (4, 20, 4),
+    ],
+)
+def test_delete_archived_trace_payloads_limits_workers(
+    store: SqlAlchemyStore,
+    monkeypatch: pytest.MonkeyPatch,
+    trace_count,
+    max_workers,
+    expected_workers,
+):
+    monkeypatch.delenv(MLFLOW_TRACE_DELETE_MAX_WORKERS.name, raising=False)
+    if max_workers is not None:
+        monkeypatch.setenv(MLFLOW_TRACE_DELETE_MAX_WORKERS.name, str(max_workers))
+    selections = [_TraceDeleteSelection(trace_id=f"tr-{index}") for index in range(trace_count)]
+    with mock.patch.object(
+        sqlalchemy_store_module, "ThreadPoolExecutor", wraps=ThreadPoolExecutor
+    ) as pool:
+        assert store.trace_store._delete_archived_trace_payloads(selections) == [
+            selection.trace_id for selection in selections
+        ]
+    if expected_workers is None:
+        pool.assert_not_called()
+    else:
+        pool.assert_called_once()
+        assert pool.call_args.kwargs["max_workers"] == expected_workers
+
+
+def test_delete_archived_trace_payloads_keeps_order_and_continues_after_errors(
+    store: SqlAlchemyStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.setenv(MLFLOW_TRACE_DELETE_MAX_WORKERS.name, "4")
+    fast_deleted = threading.Event()
+
+    def delete_slow(artifact_path):
+        assert fast_deleted.wait(timeout=5)
+
+    repositories = {
+        "file:///archive/slow": mock.Mock(delete_artifacts=mock.Mock(side_effect=delete_slow)),
+        "file:///archive/missing": mock.Mock(
+            delete_artifacts=mock.Mock(side_effect=FileNotFoundError("payload already deleted"))
+        ),
+        "file:///archive/failed": mock.Mock(
+            delete_artifacts=mock.Mock(side_effect=PermissionError("access denied"))
+        ),
+        "file:///archive/fast": mock.Mock(
+            delete_artifacts=mock.Mock(side_effect=lambda artifact_path: fast_deleted.set())
+        ),
+    }
+    selections = [
+        _TraceDeleteSelection(trace_id="tr-slow", archived_artifact_uri="file:///archive/slow"),
+        _TraceDeleteSelection(
+            trace_id="tr-missing", archived_artifact_uri="file:///archive/missing"
+        ),
+        _TraceDeleteSelection(trace_id="tr-failed", archived_artifact_uri="file:///archive/failed"),
+        _TraceDeleteSelection(trace_id="tr-fast", archived_artifact_uri="file:///archive/fast"),
+        _TraceDeleteSelection(trace_id="tr-no-payload"),
+    ]
+    with mock.patch(
+        "mlflow.store.tracing.sqlalchemy_store.get_artifact_repository",
+        side_effect=repositories.__getitem__,
+    ) as get_repo:
+        assert store.trace_store._delete_archived_trace_payloads(selections) == [
+            "tr-slow",
+            "tr-missing",
+            "tr-fast",
+            "tr-no-payload",
+        ]
+    get_repo.assert_has_calls([mock.call(uri) for uri in repositories], any_order=True)
+    assert get_repo.call_count == len(repositories)
+    for repo in repositories.values():
+        repo.delete_artifacts.assert_called_once_with(TRACE_ARCHIVAL_FILENAME)
+    assert "Failed to clean up archived payload for trace tr-failed" in caplog.text
+
+
 def test_delete_traces_removes_db_backed_rows_before_archived_payload_cleanup(
     store: SqlAlchemyStore,
 ):
@@ -10079,7 +11940,7 @@ def test_delete_traces_removes_db_backed_rows_before_archived_payload_cleanup(
         cleanup_repo = mock.Mock()
         cleanup_repo.delete_artifacts.side_effect = delete_artifacts_side_effect
         with mock.patch(
-            "mlflow.store.tracking.sqlalchemy_store.get_artifact_repository",
+            "mlflow.store.tracing.sqlalchemy_store.get_artifact_repository",
             return_value=cleanup_repo,
         ):
             assert (
@@ -10136,7 +11997,7 @@ def test_delete_traces_keeps_trace_when_archived_cleanup_fails(store: SqlAlchemy
         failing_artifact_repo = mock.Mock()
         failing_artifact_repo.delete_artifacts.side_effect = RuntimeError("boom")
         with mock.patch(
-            "mlflow.store.tracking.sqlalchemy_store.get_artifact_repository",
+            "mlflow.store.tracing.sqlalchemy_store.get_artifact_repository",
             return_value=failing_artifact_repo,
         ):
             assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 0
@@ -10194,7 +12055,7 @@ def test_delete_traces_treats_missing_archived_payload_as_already_deleted(store:
             error_code=RESOURCE_DOES_NOT_EXIST,
         )
         with mock.patch(
-            "mlflow.store.tracking.sqlalchemy_store.get_artifact_repository",
+            "mlflow.store.tracing.sqlalchemy_store.get_artifact_repository",
             return_value=missing_artifact_repo,
         ):
             assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 1
@@ -10274,7 +12135,9 @@ def test_delete_traces_deletes_preselected_trace_ids(store: SqlAlchemyStore):
 
     # The timestamp filter would not match this trace, so this verifies the final DB delete
     # uses the preselected ID set directly instead of re-evaluating the original filters.
-    with mock.patch.object(store, "_select_trace_ids_for_delete", return_value=[trace_id]):
+    with mock.patch.object(
+        store.trace_store, "_select_trace_ids_for_delete", return_value=[trace_id]
+    ):
         assert store.delete_traces(exp_id, max_timestamp_millis=0) == 1
 
     traces, _ = store.search_traces([exp_id])
@@ -10695,6 +12558,7 @@ def test_log_spans_writes_metadata_in_sorted_key_order(store: SqlAlchemyStore):
         otel_span._attributes = {
             "mlflow.traceRequestId": json.dumps(trace_id, cls=TraceJSONEncoder),
             SpanAttributeKey.SESSION_ID: json.dumps(session_id, cls=TraceJSONEncoder),
+            "user.id": json.dumps(f"user-{session_id}", cls=TraceJSONEncoder),
             SpanAttributeKey.CHAT_USAGE: json.dumps({
                 "input_tokens": 100,
                 "output_tokens": 50,
@@ -10738,15 +12602,15 @@ def test_log_spans_writes_metadata_in_sorted_key_order(store: SqlAlchemyStore):
         assert keys == sorted(keys), f"keys for {rid} not sorted: {keys}"
 
 
-def test_start_trace_conflict_path_merges_metadata_and_metrics_in_sorted_key_order(
+def test_start_trace_conflict_path_merges_metadata_in_sorted_key_order(
     store: SqlAlchemyStore,
 ):
     """The IntegrityError conflict path is where the reported start_trace()/log_spans()
     race actually occurs (issue #24332): log_spans() creates the trace first, then
-    start_trace() hits IntegrityError and upserts metadata/metrics via per-row
-    session.merge(). This test forces that branch and asserts BOTH merge loops emit keys
-    in sorted order — the happy-path tests never execute these lines, so a regression
-    that dropped the sort there would otherwise pass CI silently.
+    start_trace() hits IntegrityError and upserts custom metadata via per-row
+    session.merge(). This test forces that branch and asserts merges emit keys in sorted
+    order — the happy-path tests never execute these lines, so a regression that dropped
+    the sort there would otherwise pass CI silently.
 
     We spy on Session.merge (the ORM operation the conflict branch actually uses) rather
     than the SQL cursor, because the merges here emit UPDATE statements (the keys were
@@ -10770,21 +12634,17 @@ def test_start_trace_conflict_path_merges_metadata_and_metrics_in_sorted_key_ord
     }
     store.log_spans(experiment_id, [create_mlflow_span(otel_span, trace_id, "LLM")])
 
-    # 2. Record the key order of every metadata/metric row merged during start_trace().
+    # 2. Record the key order of every metadata row merged during start_trace().
     merged_metadata_keys: list[str] = []
-    merged_metric_keys: list[str] = []
     real_merge = sqlalchemy.orm.Session.merge
 
     def _spy_merge(self, instance, *args, **kwargs):
         if isinstance(instance, SqlTraceMetadata) and instance.request_id == trace_id:
             merged_metadata_keys.append(instance.key)
-        elif isinstance(instance, SqlTraceMetrics) and instance.request_id == trace_id:
-            merged_metric_keys.append(instance.key)
         return real_merge(self, instance, *args, **kwargs)
 
-    # Metadata whose natural dict order is NOT sorted; token usage yields several
-    # trace_metrics rows (input/output/total_tokens) so metric ordering is observable.
-    # Values differ from the log_spans write above so the metric merges are real upserts.
+    # Metadata whose natural dict order is not sorted. Token usage differs from the
+    # log_spans value so the conflict path also has to replace authoritative columns.
     trace_metadata = {
         "mlflow.traceOutputs": "out",
         "mlflow.trace.tokenUsage": json.dumps({
@@ -10807,12 +12667,20 @@ def test_start_trace_conflict_path_merges_metadata_and_metrics_in_sorted_key_ord
     with mock.patch.object(sqlalchemy.orm.Session, "merge", _spy_merge):
         store.start_trace(trace_info)
 
-    # Both loops must actually have merged multiple keys, else the ordering assertions
-    # are vacuous (e.g. if start_trace took the happy path instead of the conflict path).
+    # Multiple keys must be merged, else the ordering assertion is vacuous.
     assert len(merged_metadata_keys) >= 2, merged_metadata_keys
-    assert len(merged_metric_keys) >= 2, merged_metric_keys
     assert merged_metadata_keys == sorted(merged_metadata_keys)
-    assert merged_metric_keys == sorted(merged_metric_keys)
+    with store.ManagedSessionMaker() as session:
+        sql_trace_info = session.get(SqlTraceInfo, trace_id)
+        assert (
+            sql_trace_info.input_tokens,
+            sql_trace_info.output_tokens,
+            sql_trace_info.total_tokens,
+        ) == (200, 70, 270)
+        assert (
+            session.query(SqlTraceMetrics).filter(SqlTraceMetrics.request_id == trace_id).count()
+            == 0
+        )
 
 
 @pytest.mark.parametrize(
@@ -10913,7 +12781,7 @@ def test_start_trace_gives_up_after_max_deadlock_retries(store: SqlAlchemyStore)
 
     with (
         mock.patch.object(
-            SqlAlchemyStore, "_start_trace_once", side_effect=_make_deadlock_exception()
+            SqlAlchemyTraceStore, "_start_trace_once", side_effect=_make_deadlock_exception()
         ),
         mock.patch("mlflow.store.tracking.sqlalchemy_store.time.sleep"),
         pytest.raises(MlflowException, match="deadlock"),
@@ -10927,7 +12795,7 @@ def test_log_spans_retries_on_deadlock(store: SqlAlchemyStore):
     trace_id = f"tr-{uuid.uuid4().hex}"
     span = create_test_span(trace_id, name="llm_call", span_id=111, span_type="LLM")
 
-    real_log_spans = SqlAlchemyStore._log_spans_once
+    real_log_spans = SqlAlchemyTraceStore._log_spans_once
     calls = {"n": 0}
 
     def _flaky(self, *args, **kwargs):
@@ -10937,7 +12805,7 @@ def test_log_spans_retries_on_deadlock(store: SqlAlchemyStore):
         return real_log_spans(self, *args, **kwargs)
 
     with (
-        mock.patch.object(SqlAlchemyStore, "_log_spans_once", _flaky),
+        mock.patch.object(SqlAlchemyTraceStore, "_log_spans_once", _flaky),
         mock.patch("mlflow.store.tracking.sqlalchemy_store.time.sleep"),
     ):
         store.log_spans(experiment_id, [span])

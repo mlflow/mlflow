@@ -2,7 +2,7 @@ import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import { mount } from 'enzyme';
 import { ATTRIBUTE_COLUMN_LABELS, COLUMN_TYPES } from '../../../constants';
 import type { UseRunsColumnDefinitionsParams } from './experimentPage.column-utils';
-import { useRunsColumnDefinitions } from './experimentPage.column-utils';
+import { getFrameworkComponents, useRunsColumnDefinitions } from './experimentPage.column-utils';
 import {
   EXPERIMENT_FIELD_PREFIX_METRIC,
   EXPERIMENT_FIELD_PREFIX_PARAM,
@@ -41,6 +41,25 @@ describe('ExperimentViewRuns column utils', () => {
       onToggleVisibility: jest.fn(),
       selectedColumns: createExperimentPageUIState().selectedColumns,
     });
+  });
+
+  test('does not forward ag-grid loading overlay params to spinner DOM', () => {
+    const LoadingOverlay = getFrameworkComponents().loadingOverlayComponent;
+    const wrapper = mount(
+      <LoadingOverlay
+        {...({
+          api: {},
+          columnApi: {},
+          context: {},
+          reactContainer: document.createElement('div'),
+          showImmediately: true,
+        } as any)}
+      />,
+    );
+
+    expect(wrapper.html()).not.toMatch(
+      /\s(api|columnapi|columnApi|context|reactcontainer|reactContainer|showimmediately|showImmediately)=/,
+    );
   });
 
   test('it creates proper column definitions with basic attributes', () => {
@@ -245,5 +264,34 @@ describe('ExperimentViewRuns column utils', () => {
     expect(result.find((r) => r.groupId === COLUMN_TYPES.METRICS)?.children?.map(({ colId }: ColDef) => colId)).toEqual(
       ['metrics.`metric_1`', 'metrics.`metric_2`'],
     );
+  });
+
+  test('reuses column definitions across refreshes until a new key appears', () => {
+    let result: ReturnType<typeof useRunsColumnDefinitions>;
+    const Component = ({ params }: { params: UseRunsColumnDefinitionsParams }) => {
+      result = useRunsColumnDefinitions(params);
+      return null;
+    };
+    const wrapper = mount(<Component params={MOCK_HOOK_PARAMS} />);
+    const initialColumns = result!;
+
+    for (const keys of [
+      { metricKeyList: [...MOCK_METRICS], paramKeyList: [...MOCK_PARAMS], tagKeyList: [...MOCK_TAGS] },
+      { metricKeyList: [...MOCK_METRICS].reverse(), paramKeyList: ['param_2'], tagKeyList: [] },
+      { metricKeyList: [], paramKeyList: [], tagKeyList: [] },
+    ]) {
+      wrapper.setProps({ params: { ...MOCK_HOOK_PARAMS, ...keys } });
+      expect(result!).toBe(initialColumns);
+    }
+
+    wrapper.setProps({ params: { ...MOCK_HOOK_PARAMS, metricKeyList: ['new_metric', 'metric_2'] } });
+    expect(result!).not.toBe(initialColumns);
+    const metrics = (result! as ColGroupDef[]).find((column) => column.groupId === COLUMN_TYPES.METRICS);
+    expect(metrics?.children.map((column: ColDef) => column.colId)).toEqual([
+      'metrics.`metric_1`',
+      'metrics.`metric_2`',
+      'metrics.`new_metric`',
+    ]);
+    wrapper.unmount();
   });
 });

@@ -22,7 +22,7 @@ cache-mode: none
 jobs:
   main:
     if: github.repository == 'mlflow/mlflow'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: write # To post comments on PRs
       actions: write # To delete artifacts
@@ -57,7 +57,7 @@ jobs:
           fi
           echo "value=$ALIAS" >> $GITHUB_OUTPUT
       - name: Download build artifact
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ github.event.workflow_run.id }}
@@ -101,10 +101,10 @@ jobs:
         env:
           COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
           PULL_NUMBER: ${{ steps.pr_number.outputs.value }}
-          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           STAGE: ${{ steps.netlify_deploy.outcome == 'success' && 'completed' || 'failed' }}
           NETLIFY_URL: ${{ steps.netlify_deploy.outputs.deploy_url }}
-          DOCS_WORKFLOW_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          DOCS_WORKFLOW_RUN_URL: ${{ github.event.workflow_run.html_url }}/attempts/${{ github.event.workflow_run.run_attempt }}
         with:
           retries: 3
           script: |

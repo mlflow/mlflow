@@ -4,10 +4,13 @@ import logging
 from threading import Lock
 from typing import Iterable
 
+import sqlalchemy as sa
 from cachetools import TTLCache
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import aliased, sessionmaker
 
+from mlflow.entities.entity_type import EntityAssociationType
+from mlflow.entities.skill_source import SkillSourceType
 from mlflow.entities.workspace import TraceArchivalConfig, Workspace, WorkspaceDeletionMode
 from mlflow.environment_variables import (
     MLFLOW_WORKSPACE_ARTIFACT_ROOT_CACHE_CAPACITY,
@@ -21,6 +24,9 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.model_registry.dbmodels.models import SqlRegisteredModel, SqlWebhook
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAssessmentDailyRollup,
+    SqlDataset,
+    SqlEntityAssociation,
     SqlEvaluationDataset,
     SqlExperiment,
     SqlGatewayBudgetPolicy,
@@ -28,8 +34,18 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayGuardrail,
     SqlGatewayModelDefinition,
     SqlGatewaySecret,
+    SqlInput,
+    SqlInputTag,
     SqlJob,
+    SqlLoggedModel,
     SqlMCPServer,
+    SqlRun,
+    SqlSkill,
+    SqlSkillVersion,
+    SqlSpanCostDailyRollup,
+    SqlTraceInfo,
+    SqlTraceMetricDailyRollup,
+    SqlTraceRollupRebuild,
 )
 from mlflow.store.workspace.abstract_store import (
     AbstractStore,
@@ -64,6 +80,7 @@ _WORKSPACE_ROOT_MODELS = [
     SqlGatewayGuardrail,
     SqlJob,
     SqlMCPServer,
+    SqlSkill,
 ]
 
 
@@ -221,6 +238,8 @@ class SqlAlchemyStore(AbstractStore):
                                 INVALID_STATE,
                             )
                 elif mode == WorkspaceDeletionMode.CASCADE:
+                    self._delete_workspace_links(session, workspace_name)
+                    self._delete_workspace_rollups(session, workspace_name)
                     for model in _WORKSPACE_ROOT_MODELS:
                         instances = (
                             session.query(model).filter(model.workspace == workspace_name).all()
@@ -228,6 +247,23 @@ class SqlAlchemyStore(AbstractStore):
                         for obj in instances:
                             session.delete(obj)
                 elif mode == WorkspaceDeletionMode.SET_DEFAULT:
+                    has_mlflow_skill_content = (
+                        session
+                        .query(SqlSkillVersion.version)
+                        .filter(
+                            SqlSkillVersion.workspace == workspace_name,
+                            SqlSkillVersion.source_type == SkillSourceType.MLFLOW.value,
+                        )
+                        .first()
+                        is not None
+                    )
+                    if has_mlflow_skill_content:
+                        raise MlflowException(
+                            f"Cannot move workspace '{workspace_name}' to the default workspace: "
+                            "MLflow-backed skill versions would lose access to their artifact "
+                            "content. Remove or re-register those versions before retrying.",
+                            INVALID_STATE,
+                        )
                     self._check_set_default_conflicts(session, workspace_name)
                     for model in _WORKSPACE_ROOT_MODELS:
                         session.query(model).filter(model.workspace == workspace_name).update(
@@ -241,31 +277,112 @@ class SqlAlchemyStore(AbstractStore):
                     )
                 session.delete(entity)
             except IntegrityError as exc:
-                if mode == WorkspaceDeletionMode.SET_DEFAULT:
-                    message = (
-                        f"Cannot delete workspace '{workspace_name}': resources in this workspace "
-                        f"conflict with existing resources in the '{DEFAULT_WORKSPACE_NAME}' "
-                        f"workspace. Resolve naming conflicts before deleting. Error: {exc}"
-                    )
-                else:
-                    message = (
-                        f"Cannot delete workspace '{workspace_name}': deletion failed due to "
-                        f"database integrity constraints while operating in '{mode.value}' mode. "
-                        "This often indicates that related resources still reference this "
-                        f"workspace. Error: {exc}"
-                    )
+                # A naming conflict in SET_DEFAULT mode is already surfaced by
+                # _check_set_default_conflicts before the UPDATE runs, so an
+                # IntegrityError reaching here is a genuine referential-integrity
+                # failure (not a name collision) regardless of mode.
+                message = (
+                    f"Cannot delete workspace '{workspace_name}': deletion failed due to "
+                    f"database integrity constraints while operating in '{mode.value}' mode. "
+                    "This often indicates that related resources still reference this "
+                    f"workspace. Error: {exc}"
+                )
                 raise MlflowException(message, INVALID_STATE) from exc
             _logger.info("Deleted workspace '%s' (mode=%s)", workspace_name, mode.value)
             if mode == WorkspaceDeletionMode.CASCADE:
                 _logger.info(
-                    "Run 'mlflow gc --backend-store-uri %s' to permanently clean up "
-                    "artifacts associated with deleted resources.",
-                    self._workspace_uri,
+                    # The store URI can embed database credentials, so it is not logged.
+                    "Run 'mlflow gc' against this server's backend store to permanently clean up "
+                    "artifacts associated with deleted resources."
                 )
         with self._artifact_root_cache_lock:
             self._artifact_root_cache.pop(workspace_name, None)
         with self._trace_archival_config_cache_lock:
             self._trace_archival_config_cache.pop(workspace_name, None)
+
+    @staticmethod
+    def _delete_workspace_links(session, workspace_name: str) -> None:
+        # inputs and entity_associations reference their ends by id without foreign keys, so
+        # neither the ORM cascade nor ondelete="CASCADE" removes them. Delete the rows that
+        # point at the workspace's entities before those entities are deleted.
+        experiment_ids = sa.select(SqlExperiment.experiment_id).where(
+            SqlExperiment.workspace == workspace_name
+        )
+        run_ids = sa.select(SqlRun.run_uuid).where(SqlRun.experiment_id.in_(experiment_ids))
+        dataset_ids = sa.select(SqlDataset.dataset_uuid).where(
+            SqlDataset.experiment_id.in_(experiment_ids)
+        )
+        model_ids = sa.select(SqlLoggedModel.model_id).where(
+            SqlLoggedModel.experiment_id.in_(experiment_ids)
+        )
+        trace_ids = sa.select(SqlTraceInfo.request_id).where(
+            SqlTraceInfo.experiment_id.in_(experiment_ids)
+        )
+        evaluation_dataset_ids = sa.select(SqlEvaluationDataset.dataset_id).where(
+            SqlEvaluationDataset.workspace == workspace_name
+        )
+
+        # Each arm is deleted in its own statement and matches its type with equality. OR-ing
+        # the arms into one DELETE, or matching types with IN (...), keeps MySQL from doing an
+        # index lookup, so it scans the table and, under REPEATABLE READ, locks every row and
+        # gap (blocking other workspaces' writes) until the transaction commits.
+        input_filters = [
+            sa.and_(SqlInput.source_type == "DATASET", SqlInput.source_id.in_(dataset_ids)),
+            sa.and_(SqlInput.source_type == "RUN_INPUT", SqlInput.source_id.in_(run_ids)),
+            sa.and_(SqlInput.source_type == "RUN_OUTPUT", SqlInput.source_id.in_(run_ids)),
+            sa.and_(SqlInput.destination_type == "RUN", SqlInput.destination_id.in_(run_ids)),
+            sa.and_(
+                SqlInput.destination_type == "MODEL_INPUT",
+                SqlInput.destination_id.in_(model_ids),
+            ),
+            sa.and_(
+                SqlInput.destination_type == "MODEL_OUTPUT",
+                SqlInput.destination_id.in_(model_ids),
+            ),
+        ]
+        for input_filter in input_filters:
+            session.query(SqlInputTag).filter(
+                SqlInputTag.input_uuid.in_(sa.select(SqlInput.input_uuid).where(input_filter))
+            ).delete(synchronize_session=False)
+            session.query(SqlInput).filter(input_filter).delete(synchronize_session=False)
+
+        # entity_associations stores experiment ids as strings.
+        experiment_id_strings = sa.select(
+            sa.cast(SqlExperiment.experiment_id, sa.String(36))
+        ).where(SqlExperiment.workspace == workspace_name)
+        entity_ids = {
+            EntityAssociationType.EXPERIMENT: experiment_id_strings,
+            EntityAssociationType.RUN: run_ids,
+            EntityAssociationType.MODEL: model_ids,
+            EntityAssociationType.TRACE: trace_ids,
+            EntityAssociationType.EVALUATION_DATASET: evaluation_dataset_ids,
+        }
+        for entity_type, ids in entity_ids.items():
+            for entity_type_col, entity_id_col in (
+                (SqlEntityAssociation.source_type, SqlEntityAssociation.source_id),
+                (SqlEntityAssociation.destination_type, SqlEntityAssociation.destination_id),
+            ):
+                session.query(SqlEntityAssociation).filter(
+                    entity_type_col == entity_type, entity_id_col.in_(ids)
+                ).delete(synchronize_session=False)
+
+    @staticmethod
+    def _delete_workspace_rollups(session, workspace_name: str) -> None:
+        # Rollup tables have no experiment foreign key, and backends that reuse integer
+        # experiment ids (notably SQLite) would expose stale aggregates to a recreated
+        # experiment. Mirrors the cleanup in the tracking store's _hard_delete_experiment.
+        experiment_ids = sa.select(SqlExperiment.experiment_id).where(
+            SqlExperiment.workspace == workspace_name
+        )
+        for model in (
+            SqlTraceRollupRebuild,
+            SqlTraceMetricDailyRollup,
+            SqlSpanCostDailyRollup,
+            SqlAssessmentDailyRollup,
+        ):
+            session.query(model).filter(model.experiment_id.in_(experiment_ids)).delete(
+                synchronize_session=False
+            )
 
     def get_default_workspace(self) -> Workspace:
         return self.get_workspace(DEFAULT_WORKSPACE_NAME)
@@ -332,12 +449,53 @@ class SqlAlchemyStore(AbstractStore):
 
     @staticmethod
     def _check_set_default_conflicts(session, workspace_name: str) -> None:
-        """Preflight check: report all name conflicts that would arise from reassigning
+        """Preflight check: report all identity conflicts that would arise from reassigning
         resources in *workspace_name* to the default workspace.
         """
         conflicts: list[str] = []
         for model in _WORKSPACE_ROOT_MODELS:
+            if model is SqlGatewaySecret:
+                # `secrets` has no `name` column. Unique on (workspace, secret_name).
+                overlapping = (
+                    session
+                    .query(model.secret_name)
+                    .filter(model.workspace == workspace_name)
+                    .filter(
+                        model.secret_name.in_(
+                            session.query(model.secret_name).filter(
+                                model.workspace == DEFAULT_WORKSPACE_NAME
+                            )
+                        )
+                    )
+                    .all()
+                )
+                for (secret_name,) in overlapping:
+                    conflicts.append(f"  - {model.__tablename__}: {secret_name!r}")
+                continue
             if not hasattr(model, "name"):
+                continue
+            if hasattr(model, "organization"):
+                # Skills are identified by (organization, name).
+                # EXISTS compares the columns one at a time, which works on every engine;
+                # SQL Server cannot compare two columns at once with IN.
+                in_default = aliased(model)
+                overlapping = (
+                    session
+                    .query(model.organization, model.name)
+                    .filter(model.workspace == workspace_name)
+                    .filter(
+                        sa
+                        .exists()
+                        .where(in_default.workspace == DEFAULT_WORKSPACE_NAME)
+                        .where(in_default.organization == model.organization)
+                        .where(in_default.name == model.name)
+                    )
+                    .all()
+                )
+                for organization, name in overlapping:
+                    conflicts.append(
+                        f"  - {model.__tablename__}: organization={organization!r}, name={name!r}"
+                    )
                 continue
             overlapping = (
                 session
@@ -356,7 +514,7 @@ class SqlAlchemyStore(AbstractStore):
             details = "\n".join(conflicts)
             raise MlflowException(
                 f"Cannot reassign resources from workspace '{workspace_name}' to "
-                f"'{DEFAULT_WORKSPACE_NAME}': the following names already exist in the "
+                f"'{DEFAULT_WORKSPACE_NAME}': the following resources already exist in the "
                 f"default workspace and would cause conflicts:\n{details}\n"
                 "Rename or remove the conflicting resources before retrying.",
                 INVALID_STATE,

@@ -6,11 +6,12 @@ from unittest import mock
 
 import boto3
 import pytest
-from botocore.exceptions import NoCredentialsError
+from botocore.exceptions import ClientError, NoCredentialsError
 from botocore.response import StreamingBody
 from packaging.version import Version
 
 import mlflow
+from mlflow.bedrock.utils import capture_exception
 from mlflow.entities import SpanLogLevel
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.version import IS_TRACING_SDK_ONLY
@@ -366,6 +367,44 @@ def test_bedrock_autolog_invoke_model_capture_exception():
     assert span.events[0].attributes["exception.message"].startswith("Unable to locate credentials")
 
 
+def _throttling_error(operation_name):
+    return ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "Too many requests"}}, operation_name
+    )
+
+
+def test_bedrock_autolog_invoke_model_stream_capture_exception():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+    request_body = json.dumps(_ANTHROPIC_REQUEST)
+
+    with (
+        mock.patch(
+            "botocore.client.BaseClient._make_api_call",
+            side_effect=_throttling_error("InvokeModelWithResponseStream"),
+        ),
+        pytest.raises(ClientError, match="ThrottlingException"),
+    ):
+        client.invoke_model_with_response_stream(
+            body=request_body,
+            modelId=_ANTHROPIC_MODEL_ID,
+        )
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.invoke_model_with_response_stream"
+    assert span.status.status_code == "ERROR"
+    assert span.outputs is None
+    assert span.model_name == _ANTHROPIC_MODEL_ID
+    assert len(span.events) == 1
+    assert span.events[0].name == "exception"
+    assert span.events[0].attributes["exception.type"] == "ClientError"
+
+
 def test_bedrock_autolog_invoke_model_stream():
     mlflow.bedrock.autolog()
 
@@ -457,6 +496,69 @@ def test_bedrock_autolog_invoke_model_stream():
     assert usage["input_tokens"] == 8
     assert usage["output_tokens"] == 12  # Updated from message_delta event
     assert usage["total_tokens"] == 20  # Calculated as input + output
+
+
+def test_bedrock_autolog_invoke_model_stream_openai_chat_chunks():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+    model_id = "us.openai.gpt-6-sol"
+    request_body = json.dumps({
+        "messages": [{"role": "user", "content": "Hi"}],
+        "max_completion_tokens": 64,
+    })
+
+    # OpenAI chat.completion.chunk bodies have no "type" key
+    dummy_chunks = [
+        {
+            "object": "chat.completion.chunk",
+            "model": model_id,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}],
+        },
+        {
+            "object": "chat.completion.chunk",
+            "model": model_id,
+            "choices": [{"index": 0, "delta": {"content": "pong"}}],
+        },
+        {
+            "object": "chat.completion.chunk",
+            "model": model_id,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 13, "completion_tokens": 5, "total_tokens": 18},
+            "amazon-bedrock-invocationMetrics": {"invocationLatency": 612},
+        },
+    ]
+
+    def dummy_stream():
+        for chunk in dummy_chunks:
+            yield {"chunk": {"bytes": json.dumps(chunk).encode("utf-8")}}
+
+    with mock.patch(
+        "botocore.client.BaseClient._make_api_call",
+        return_value={"body": dummy_stream()},
+    ):
+        response = client.invoke_model_with_response_stream(body=request_body, modelId=model_id)
+
+    events = list(response["body"])
+    assert len(events) == len(dummy_chunks)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert [event.name for event in span.events] == ["chunk"] * len(dummy_chunks)
+    assert [json.loads(event.attributes["json"]) for event in span.events] == dummy_chunks
+    _assert_token_usage_matches(span, {"input_tokens": 13, "output_tokens": 5, "total_tokens": 18})
+
+
+def test_capture_exception_does_not_raise_outside_tests(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TESTING", "false")
+
+    @capture_exception("Failed")
+    def fail():
+        raise ValueError("boom")
+
+    assert fail() is None
 
 
 @pytest.mark.parametrize("config", [{"disable": True}, {"log_traces": False}])
@@ -632,6 +734,32 @@ _CONVERSE_TOOL_CALLING_RESPONSE = {
     "stopReason": "end_turn",
     "usage": {"inputTokens": 8, "outputTokens": 12},
     "metrics": {"latencyMs": 551},
+}
+
+_CONVERSE_PARALLEL_TOOL_CALLING_RESPONSE = {
+    **_CONVERSE_TOOL_CALLING_RESPONSE,
+    "output": {
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"text": "I'll check the weather in both cities."},
+                {
+                    "toolUse": {
+                        "toolUseId": "tool_2",
+                        "name": "get_weather",
+                        "input": '{"location": "Paris, France"}',
+                    }
+                },
+                {
+                    "toolUse": {
+                        "toolUseId": "tool_3",
+                        "name": "get_weather",
+                        "input": '{"location": "Tokyo, Japan"}',
+                    }
+                },
+            ],
+        },
+    },
 }
 
 _CONVERSE_TOOL_CALLING_EXPECTED_CHAT_ATTRIBUTE = [
@@ -885,6 +1013,35 @@ def test_bedrock_autolog_converse_error():
 
 
 @pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
+def test_bedrock_autolog_converse_stream_error():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+
+    with (
+        mock.patch(
+            "botocore.client.BaseClient._make_api_call",
+            side_effect=_throttling_error("ConverseStream"),
+        ),
+        pytest.raises(ClientError, match="ThrottlingException"),
+    ):
+        client.converse_stream(**_CONVERSE_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.converse_stream"
+    assert span.status.status_code == "ERROR"
+    assert span.inputs == _CONVERSE_REQUEST
+    assert span.outputs is None
+    assert span.model_name == _CONVERSE_REQUEST["modelId"]
+    assert len(span.events) == 1
+    assert span.events[0].name == "exception"
+
+
+@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_skip_unsupported_content():
     mlflow.bedrock.autolog()
 
@@ -929,6 +1086,14 @@ def test_bedrock_autolog_converse_skip_unsupported_content():
             _CONVERSE_TOOL_CALLING_REQUEST,
             _CONVERSE_TOOL_CALLING_RESPONSE,
             _CONVERSE_TOOL_CALLING_EXPECTED_CHAT_ATTRIBUTE,
+            _CONVERSE_TOOL_CALLING_EXPECTED_TOOL_ATTRIBUTE,
+            {"input_tokens": 8, "output_tokens": 12, "total_tokens": 20},
+        ),
+        # 3. Parallel tool calls in a single turn
+        (
+            _CONVERSE_TOOL_CALLING_REQUEST,
+            _CONVERSE_PARALLEL_TOOL_CALLING_RESPONSE,
+            None,
             _CONVERSE_TOOL_CALLING_EXPECTED_TOOL_ATTRIBUTE,
             {"input_tokens": 8, "output_tokens": 12, "total_tokens": 20},
         ),
@@ -985,6 +1150,53 @@ def test_bedrock_autolog_converse_stream(
         assert span.llm_cost == expected_cost
 
 
+@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
+def test_bedrock_autolog_converse_stream_with_redacted_reasoning():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+    request = {
+        "modelId": "us.openai.gpt-6-luna",
+        "messages": [{"role": "user", "content": [{"text": "Is 391 a prime number?"}]}],
+    }
+    # OpenAI GPT-6 models stream their reasoning only as redactedContent bytes
+    stream_events = [
+        {"messageStart": {"role": "assistant"}},
+        {
+            "contentBlockDelta": {
+                "delta": {"reasoningContent": {"redactedContent": b"rsn_abc"}},
+                "contentBlockIndex": 0,
+            }
+        },
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"contentBlockDelta": {"delta": {"text": "No."}, "contentBlockIndex": 1}},
+        {"contentBlockStop": {"contentBlockIndex": 1}},
+        {"messageStop": {"stopReason": "end_turn"}},
+        {
+            "metadata": {
+                "usage": {"inputTokens": 18, "outputTokens": 27, "totalTokens": 45},
+                "metrics": {"latencyMs": 550},
+            }
+        },
+    ]
+
+    with mock.patch(
+        "botocore.client.BaseClient._make_api_call",
+        return_value={"stream": iter(stream_events)},
+    ):
+        response = client.converse_stream(**request)
+
+    assert list(response["stream"]) == stream_events
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert len(span.events) == len(stream_events)
+    assert span.outputs["output"]["message"]["content"] == [{"text": "No."}]
+    _assert_token_usage_matches(span, {"input_tokens": 18, "output_tokens": 27, "total_tokens": 45})
+
+
 def _event_stream(raw_response, chunk_size=10):
     """Split the raw response into chunks to simulate the event stream."""
     content = raw_response["output"]["message"]["content"]
@@ -1005,7 +1217,9 @@ def _event_stream(raw_response, chunk_size=10):
 
 
 def _generate_tool_use_chunks_if_present(content, chunk_size=10):
-    if len(content) > 1 and (tool_content := content[1].get("toolUse")):
+    for block in content[1:]:
+        if not (tool_content := block.get("toolUse")):
+            continue
         yield {
             "contentBlockStart": {
                 "start": {
@@ -1141,6 +1355,45 @@ TOKEN_USAGE_EDGE_CASE_DATA = [
             "cache_read_input_tokens": 0,
             "cache_creation_input_tokens": 0,
             "total_tokens": 20,
+        },
+    },
+    # 11. Converse API per-TTL breakdown of cache writes, with a 1-hour portion
+    {
+        "name": "converse_1h_cache_details",
+        "usage_data": {
+            "inputTokens": 10,
+            "outputTokens": 5,
+            "totalTokens": 1479,
+            "cacheReadInputTokens": 0,
+            "cacheWriteInputTokens": 1464,
+            "cacheDetails": [{"ttl": "1h", "inputTokens": 1000}, {"ttl": "5m", "inputTokens": 464}],
+        },
+        "expected_usage": {
+            "input_tokens": 1474,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1464,
+            "cache_creation_input_tokens_above_1hr": 1000,
+            "total_tokens": 1479,
+        },
+    },
+    # 12. Anthropic-native per-TTL breakdown of cache writes, with a 1-hour portion
+    {
+        "name": "anthropic_1h_cache_creation",
+        "usage_data": {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1462,
+            "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 1462},
+        },
+        "expected_usage": {
+            "input_tokens": 1472,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1462,
+            "cache_creation_input_tokens_above_1hr": 1462,
+            "total_tokens": 1477,
         },
     },
 ]
@@ -1402,6 +1655,77 @@ STREAM_TOKEN_USAGE_EDGE_CASES = [
             "cache_read_input_tokens": 10000,
             "cache_creation_input_tokens": 300,
             "total_tokens": 11000,
+        },
+    },
+    # 8. The 1-hour cache write breakdown in message_start must survive buffering
+    {
+        "name": "1h_cache_creation_in_message_start",
+        "chunks": [
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "123",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "usage": {
+                        "input_tokens": 10,
+                        "output_tokens": 1,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 1464,
+                        "cache_creation": {
+                            "ephemeral_5m_input_tokens": 0,
+                            "ephemeral_1h_input_tokens": 1464,
+                        },
+                    },
+                },
+            },
+            {
+                "type": "message_delta",
+                "delta": {},
+                "usage": {"output_tokens": 5},
+            },
+            {"type": "message_stop"},
+        ],
+        "expected_usage": {
+            "input_tokens": 1474,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 1464,
+            "cache_creation_input_tokens_above_1hr": 1464,
+            "total_tokens": 1479,
+        },
+    },
+    # 9. Amazon Nova reports usage in the final chunk's metadata
+    {
+        "name": "nova_usage_in_metadata",
+        "chunks": [
+            {"contentBlockDelta": {"delta": {"text": "Hi there!"}, "contentBlockIndex": 0}},
+            {
+                "metadata": {
+                    "usage": {
+                        "inputTokens": 6,
+                        "outputTokens": 6,
+                        "cacheReadInputTokenCount": 0,
+                        "cacheWriteInputTokenCount": 0,
+                    },
+                    "metrics": {},
+                    "trace": {},
+                },
+                "amazon-bedrock-invocationMetrics": {
+                    "inputTokenCount": 0,
+                    "outputTokenCount": 0,
+                    "invocationLatency": 463,
+                    "firstByteLatency": 413,
+                },
+            },
+        ],
+        "expected_usage": {
+            "input_tokens": 6,
+            "output_tokens": 6,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "total_tokens": 12,
         },
     },
 ]

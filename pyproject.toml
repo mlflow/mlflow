@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlflow"
-version = "3.16.2.dev0"
+version = "3.18.2.dev0"
 description = "MLflow is an open source platform for the complete machine learning lifecycle"
 readme = "README.md"
 keywords = ["mlflow", "ai", "databricks"]
@@ -23,9 +23,9 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
   "License :: OSI Approved :: Apache Software License",
   "Operating System :: OS Independent",
-  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # Dependency version ranges express compatibility, not security. We do not raise version
 # floors to exclude dependency versions with known CVEs; patched versions are already
 # installable within the existing ranges, and pinning them is the responsibility of the
@@ -36,7 +36,7 @@ dependencies = [
   "aiohttp<4,>=3.7.0",
   "alembic<2,!=1.10.0",
   "anyio<5,>=3.6.2,!=4.15.0",
-  "cachetools<8,>=5.0.0",
+  "cachetools<9,>=5.0.0",
   "click<9,>=7.0",
   "cloudpickle<4",
   "cryptography<51,>=43.0.0",
@@ -47,7 +47,6 @@ dependencies = [
   "graphene<4",
   "gunicorn<27; platform_system != 'Windows'",
   "huey<4,>=2.5.4",
-  "importlib_metadata<10,>=3.7.0,!=4.7.0",
   "matplotlib<4",
   "numpy<3",
   "opentelemetry-api<3,>=1.9.0",
@@ -56,9 +55,10 @@ dependencies = [
   "packaging<27",
   "pandas<4",
   "protobuf<8,>=3.12.0",
-  "pyarrow<26,>=4.0.0",
+  "pyarrow<27,>=4.0.0",
   "pydantic<3,>=2.0.0",
   "python-dotenv<2,>=0.19.0",
+  "python-multipart<1,>=0.0.18",
   "pyyaml<7,>=5.1",
   "requests<3,>=2.17.3",
   "scikit-learn<2",
@@ -87,10 +87,11 @@ extras = [
   "google-cloud-storage>=1.30.0",
   "azureml-core>=1.2.0",
   "pysftp",
+  "paramiko<4",
   "kubernetes",
   "prometheus-flask-exporter",
 ]
-db = ["PyMySQL", "psycopg2-binary", "pymssql"]
+db = ["PyMySQL", "psycopg2-binary", "psycopg[binary]", "pymssql"]
 databricks = [
   "azure-storage-file-datalake>12",
   "google-cloud-storage>=1.30.0",
@@ -114,13 +115,13 @@ genai = [
   "uvicorn[standard]<1",
   "watchfiles<2",
 ]
-mcp = ["fastmcp<4,>=2.7.0", "click!=8.3.0"]
+mcp = ["fastmcp<4,>=2.11.3", "click!=8.3.0"]
 azure = ["azure-storage-blob>=12", "azure-identity>=1.6.1"]
 sqlserver = ["mlflow-dbstore"]
 aliyun-oss = ["aliyunstoreplugin"]
 jfrog = ["mlflow-jfrog-plugin"]
 kubernetes = ["kubernetes"]
-langchain = ["langchain>=1.0.0,<=1.3.17"]
+langchain = ["langchain>=1.0.4,<=1.4.7"]
 auth = ["Flask-WTF<2"]
 
 [project.urls]
@@ -179,7 +180,7 @@ dev = [
   "mlflow-test-plugin",
 ]
 lint = [
-  "ruff==0.16.4",
+  "ruff==0.16.8",
   "pre-commit==4.6.1",
   "toml==0.10.2",
   "types-toml",
@@ -215,6 +216,15 @@ test = [
   "opentelemetry-exporter-otlp-proto-http",
 ]
 build = ["pip", "setuptools", "wheel", "build"]
+# Used by the DB test images in tests/db (drivers not covered by the `db` extra)
+db-test = [
+  { include-group = "pytest" },
+  "psutil",
+  "psycopg[binary]",
+  "mysqlclient",
+  "pyodbc",
+]
+protos = ["mypy-protobuf"]
 docs = [
   "sphinx==4.2.0",
   "sphinx-autobuild",
@@ -248,8 +258,16 @@ docs = [
 [tool.uv]
 exclude-newer = "P7D"
 exclude-newer-package = { torch = false, torchvision = false }
-required-version = ">=0.12.16"
+required-version = ">=0.13.6"
 constraint-dependencies = [
+  # pandas 3 is incompatible with the pyspark<4.1 used by tests and documentation.
+  "pandas<3",
+  # Keep the scikit-learn 1.7 test baseline compatible with xgboost<3.1.
+  "scikit-learn<1.8",
+  # The released MLflow package used by the migration check currently requires pyarrow<26.
+  # TODO: Remove once the latest released MLflow version supports pyarrow>=26.
+  # Then run `uv lock --upgrade-package pyarrow` to update only PyArrow.
+  "pyarrow<26",
   # xgboost 3.1.0 changed base_score format to vector for multi-output models, breaking shap compatibility
   # https://xgboost.readthedocs.io/en/latest/changes/v3.1.0.html#multi-target-class-intercept
   "xgboost<3.1.0",
@@ -290,8 +308,8 @@ explicit = true
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
-required-version = "0.16.4"
+target-version = "py311"
+required-version = "0.16.8"
 force-exclude = true
 extend-include = ["*.ipynb"]
 extension = { mdx = "markdown" }
@@ -313,87 +331,94 @@ docstring-code-format = true
 preview = true
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 select = [
-  "B006",    # multiple-argument-default
-  "B012",    # jump-statement-in-finally
-  "B015",    # useless-comparison
-  "D209",    # new-line-after-last-paragraph
-  "D411",    # no-blank-line-before-section
-  "DTZ003",  # call-datetime-utcnow
-  "E",       # error
-  "F",       # Pyflakes
-  "FURB110", # if-exp-instead-of-or-operator
-  "FURB129", # readlines-in-for
-  "FURB142", # for-loop-set-mutations
-  "FURB148", # unnecessary-enumerate
-  "FURB167", # regex-flag-alias
-  "FURB188", # slice-to-remove-prefix-or-suffix
-  "FURB192", # sorted-min-max
-  "C4",      # flake8-comprehensions
-  "I",       # isort
-  "ISC001",  # single-line-implicit-string-concatenation
-  "N804",    # invalid-first-argument-name-for-class-method
-  "PERF401", # manual-list-comprehension
-  "PIE790",  # unnecessary-placeholder
-  "PLR0402", # manual-from-import
-  "PLR1714", # repeated-equality-comparison
-  "PLE1205", # logging-too-many-args
-  "PLW0602", # global-variable-not-assigned
-  "PLW1508", # invalid-envvar-default
-  "PT001",   # pytest-fixture-incorrect-parentheses-style
-  "PT002",   # pytest-fixture-positional-args
-  "PT003",   # pytest-extraneous-scope-function
-  "PT006",   # pytest-parameterize-names-wrong-type
-  "PT007",   # pytest-parameterize-values-wrong-type
-  "PT009",   # pytest-unittest-assertion
-  "PT010",   # pytest-raises-without-exception
-  "PT011",   # pytest-raises-too-broad
-  "PT012",   # pytest-raises-with-multiple-statements
-  "PT013",   # pytest-incorrect-pytest-import
-  "PT014",   # pytest-duplicate-parametrize-test-cases
-  "PT017",   # pytest-assert-in-except
-  "PT018",   # pytest-composite-assertion
-  "PT022",   # pytest-useless-yield-fixture
-  "PT023",   # pytest-incorrect-mark-parentheses-style
-  "PT026",   # pytest-use-fixtures-without-parameters
-  "PT027",   # pytest-unittest-raises-assertion
-  "PT030",   # pytest-warns-too-broad
-  "PT031",   # pytest-warns-with-multiple-statements
-  "PYI024",  # collections-named-tuple
-  "RET504",  # unnecessary-assign
-  "RUF002",  # ambiguous-unicode-character-docstring
-  "RUF003",  # ambiguous-unicode-character-comment
-  "RUF010",  # explicit-f-string-type-conversion
-  "RUF013",  # implicit-optional
-  "RUF039",  # unraw-re-pattern
-  "RUF051",  # if-key-in-dict-del
-  "RUF068",  # duplicate-entry-in-dunder-all
-  "RUF100",  # unused-noqa
-  "S102",    # exec-builtin
-  "S307",    # suspicious-eval-usage
-  "S324",    # hashlib-insecure-hash-function
-  "S506",    # unsafe-yaml-load
-  "SIM101",  # duplicate-isinstance-call
-  "SIM108",  # if-else-block-instead-of-if-exp
-  "SIM114",  # if-with-same-arms
-  "SIM115",  # open-file-with-context-handler
-  "SIM210",  # if-expr-with-true-false
-  "SIM910",  # dict-get-with-none-default
-  "T20",     # flake8-print
-  "TID251",  # banned-api
-  "TID252",  # relative-import
-  "TRY203",  # useless-try-except
-  "UP004",   # useless-object-inheritance
-  "UP006",   # non-pep585-annotation
-  "UP007",   # non-pep604-annotation-union
-  "UP008",   # super-call-with-parameters
-  "UP011",   # lru-cache-without-parameters
-  "UP012",   # unnecessary-encode-utf8
-  "UP015",   # redundant-open-modes
-  "UP030",   # format-literals
-  "UP031",   # printf-string-format
-  "UP034",   # extraneous-parenthesis
-  "UP045",   # non-pep604-annotation-optional
-  "W",       # warning
+  "ASYNC110", # async-busy-wait
+  "ASYNC210", # blocking-http-call-in-async-function
+  "ASYNC220", # create-subprocess-in-async-function
+  "ASYNC221", # run-process-in-async-function
+  "ASYNC222", # wait-for-process-in-async-function
+  "ASYNC251", # blocking-sleep-in-async-function
+  "B006",     # multiple-argument-default
+  "B012",     # jump-statement-in-finally
+  "B015",     # useless-comparison
+  "D209",     # new-line-after-last-paragraph
+  "D411",     # no-blank-line-before-section
+  "DTZ003",   # call-datetime-utcnow
+  "E",        # error
+  "F",        # Pyflakes
+  "FURB110",  # if-exp-instead-of-or-operator
+  "FURB129",  # readlines-in-for
+  "FURB142",  # for-loop-set-mutations
+  "FURB148",  # unnecessary-enumerate
+  "FURB167",  # regex-flag-alias
+  "FURB188",  # slice-to-remove-prefix-or-suffix
+  "FURB192",  # sorted-min-max
+  "G010",     # logging-warn
+  "C4",       # flake8-comprehensions
+  "I",        # isort
+  "ISC001",   # single-line-implicit-string-concatenation
+  "N804",     # invalid-first-argument-name-for-class-method
+  "PERF401",  # manual-list-comprehension
+  "PIE790",   # unnecessary-placeholder
+  "PLR0402",  # manual-from-import
+  "PLR1714",  # repeated-equality-comparison
+  "PLE1205",  # logging-too-many-args
+  "PLW0602",  # global-variable-not-assigned
+  "PLW1508",  # invalid-envvar-default
+  "PT001",    # pytest-fixture-incorrect-parentheses-style
+  "PT002",    # pytest-fixture-positional-args
+  "PT003",    # pytest-extraneous-scope-function
+  "PT006",    # pytest-parameterize-names-wrong-type
+  "PT007",    # pytest-parameterize-values-wrong-type
+  "PT009",    # pytest-unittest-assertion
+  "PT010",    # pytest-raises-without-exception
+  "PT011",    # pytest-raises-too-broad
+  "PT012",    # pytest-raises-with-multiple-statements
+  "PT013",    # pytest-incorrect-pytest-import
+  "PT014",    # pytest-duplicate-parametrize-test-cases
+  "PT017",    # pytest-assert-in-except
+  "PT018",    # pytest-composite-assertion
+  "PT022",    # pytest-useless-yield-fixture
+  "PT023",    # pytest-incorrect-mark-parentheses-style
+  "PT026",    # pytest-use-fixtures-without-parameters
+  "PT027",    # pytest-unittest-raises-assertion
+  "PT030",    # pytest-warns-too-broad
+  "PT031",    # pytest-warns-with-multiple-statements
+  "PYI024",   # collections-named-tuple
+  "RET504",   # unnecessary-assign
+  "RUF002",   # ambiguous-unicode-character-docstring
+  "RUF003",   # ambiguous-unicode-character-comment
+  "RUF010",   # explicit-f-string-type-conversion
+  "RUF013",   # implicit-optional
+  "RUF039",   # unraw-re-pattern
+  "RUF051",   # if-key-in-dict-del
+  "RUF068",   # duplicate-entry-in-dunder-all
+  "RUF100",   # unused-noqa
+  "S102",     # exec-builtin
+  "S307",     # suspicious-eval-usage
+  "S324",     # hashlib-insecure-hash-function
+  "S506",     # unsafe-yaml-load
+  "SIM101",   # duplicate-isinstance-call
+  "SIM108",   # if-else-block-instead-of-if-exp
+  "SIM114",   # if-with-same-arms
+  "SIM115",   # open-file-with-context-handler
+  "SIM210",   # if-expr-with-true-false
+  "SIM910",   # dict-get-with-none-default
+  "T20",      # flake8-print
+  "TID251",   # banned-api
+  "TID252",   # relative-import
+  "TRY203",   # useless-try-except
+  "UP004",    # useless-object-inheritance
+  "UP006",    # non-pep585-annotation
+  "UP007",    # non-pep604-annotation-union
+  "UP008",    # super-call-with-parameters
+  "UP011",    # lru-cache-without-parameters
+  "UP012",    # unnecessary-encode-utf8
+  "UP015",    # redundant-open-modes
+  "UP030",    # format-literals
+  "UP031",    # printf-string-format
+  "UP034",    # extraneous-parenthesis
+  "UP045",    # non-pep604-annotation-optional
+  "W",        # warning
 ]
 ignore = [
   "E265", # no-space-after-block-comment
@@ -451,11 +476,6 @@ exclude = [
   "docs/docs/classic-ml/mlflow-3/index.mdx",
   "examples/open_webui/mlflow_filter_pipeline.py",
 ]
-typing-extensions-allowlist = [
-  # Docs: https://typing-extensions.readthedocs.io/en/latest/
-  "typing_extensions.Self",        # Added in 4.0.0
-  "typing_extensions.NotRequired", # Added in 4.0.0
-]
 # Rules that are only enabled for code examples.
 example-rules = [
   "lazy-import",
@@ -469,7 +489,11 @@ example-rules = [
 [tool.clint.per-file-ignores]
 # These rules guard against crashes on Databricks Serverless, which only runs `mlflow/`
 # production code (never tests), so they're scoped to `mlflow/`.
-"^(?!mlflow/).*$" = ["forbidden-set-active-model-usage", "unsafe-version-parse"]
+"^(?!mlflow/).*$" = [
+  "forbidden-set-active-model-usage",
+  "redundant-lazy-import",
+  "unsafe-version-parse",
+]
 "^(?!mlflow/|tests/).*$" = ["unnamed-thread", "unnamed-thread-pool"]
 # Multi-assign has better readability in this example.
 "docs/docs/classic-ml/getting-started/deep-learning.mdx" = ["multi-assign"]
@@ -495,6 +519,10 @@ tpe = "tpe"                        # Tree-structured Parzen Estimator (hyperopt/
 TPE = "TPE"                        # Tree-structured Parzen Estimator (hyperopt/optuna)
 indx = "indx"                      # intentional shorthand for index
 Tru = "Tru"                        # TruLens library name prefix
+Ded = "Ded"                        # "ANDed", i.e. combined with a logical AND
+
+[tool.typos.default.extend-identifiers]
+ttest_rel = "ttest_rel" # scipy.stats.ttest_rel (paired t-test)
 
 # https://github.com/crate-ci/typos/blob/master/docs/reference.md
 [tool.typos.files]
@@ -584,7 +612,7 @@ timeout = "1200"
 
 # Currently, type checking is only enabled for `dev/clint` and `.claude/skills`.
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 exclude_gitignore = true
 
