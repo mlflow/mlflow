@@ -232,6 +232,7 @@ def test_batch_get_traces_without_location():
     mock_store.batch_get_traces.assert_called_once_with(["id1"], None)
 
 
+@skip_when_testing_trace_sdk
 def test_batch_get_traces_scopes_every_store_read_to_experiment_ids(db_uri):
     mlflow.set_tracking_uri(db_uri)
     experiment_id = mlflow.set_experiment("own").experiment_id
