@@ -2096,13 +2096,19 @@ def _update_run():
             "end_time": [_assert_intlike],
             "status": [_assert_string],
             "run_name": [_assert_string],
+            "error_message": [_assert_string],
         },
     )
     run_id = request_message.run_id or request_message.run_uuid
     run_name = request_message.run_name if request_message.HasField("run_name") else None
     end_time = request_message.end_time if request_message.HasField("end_time") else None
     status = request_message.status if request_message.HasField("status") else None
-    updated_info = _get_tracking_store().update_run_info(run_id, status, end_time, run_name)
+    kwargs = {}
+    if request_message.HasField("error_message"):
+        kwargs["error_message"] = request_message.error_message
+    updated_info = _get_tracking_store().update_run_info(
+        run_id, status, end_time, run_name, **kwargs
+    )
     response_message = UpdateRun.Response(run_info=updated_info.to_proto())
     response = Response(mimetype="application/json")
     response.set_data(message_to_json(response_message))

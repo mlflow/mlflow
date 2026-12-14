@@ -3529,6 +3529,9 @@ message UpdateRun {
   // Updated name of the run.
   optional string run_name = 5;
 
+  // Optional failure diagnostic, persisted with status. Only valid for FAILED.
+  optional string error_message = 6;
+
   message Response {
     // Updated metadata of the run.
     optional RunInfo run_info = 1;

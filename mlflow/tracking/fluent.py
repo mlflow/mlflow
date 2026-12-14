@@ -85,15 +85,14 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_NAME,
     MLFLOW_MODEL_IS_EXTERNAL,
     MLFLOW_PARENT_RUN_ID,
-    MLFLOW_RUN_ERROR,
     MLFLOW_RUN_NAME,
     MLFLOW_RUN_NOTE,
 )
+from mlflow.utils.run_error import format_run_error
 from mlflow.utils.thread_utils import ThreadLocalVariable
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import is_databricks_uri
 from mlflow.utils.validation import (
-    MAX_TAG_VAL_LENGTH,
     _validate_experiment_id_type,
     _validate_logged_model_name,
     _validate_run_id,
@@ -390,18 +389,16 @@ class ActiveRun(Run):
         # stop a run and start it again with the same ID to restore session state
         if any(r.info.run_id == self.info.run_id for r in active_run_stack):
             status = RunStatus.FINISHED if exc_type is None else RunStatus.FAILED
-            if exc_type is not None:
-                try:
-                    error = f"{exc_type.__name__}: {exc_val}"
-                    if len(error) > MAX_TAG_VAL_LENGTH:
-                        error = error[: MAX_TAG_VAL_LENGTH - 3] + "..."
-                    MlflowClient().set_tag(
-                        self.info.run_id, MLFLOW_RUN_ERROR, error, synchronous=True
-                    )
-                except Exception:
-                    # Recording diagnostics must not prevent termination or mask the user's error.
-                    _logger.warning("Failed to record the run failure reason", exc_info=True)
-            end_run(RunStatus.to_string(status))
+            error_message = format_run_error(exc_type, exc_val) if exc_type else None
+            try:
+                if error_message is None:
+                    end_run(RunStatus.to_string(status))
+                else:
+                    end_run(RunStatus.to_string(status), error_message=error_message)
+            except Exception:
+                if exc_type is None:
+                    raise
+                _logger.warning("Failed to terminate the run after an exception")
 
         return exc_type is None
 
@@ -483,11 +480,13 @@ def start_run(
     MLflow sets a variety of default tags on the run, as defined in
     `MLflow system tags <../../tracking/tracking-api.html#system_tags>`_.
 
-    When an exception escapes a run context, its type and message are saved in the
-    ``mlflow.runError`` tag on a best-effort basis. Exception messages are visible to
-    users who can read the run. Resuming a run attempts to clear its previously
-    captured error; a cleanup failure is logged and does not prevent resumption,
-    but the previous error tag can remain.
+    When an exception escapes a run context, its type is recorded in the
+    ``mlflow.runError`` tag by default.
+    Set ``MLFLOW_RUN_ERROR_CAPTURE_MODE=message`` to opt into best-effort redacted
+    messages, or ``disabled`` to omit failure diagnostics. Redaction cannot recognize
+    all sensitive free text; recorded diagnostics are visible to everyone who can
+    read the run. SQL stores persist status and diagnostics together and clear old
+    diagnostics when the run changes status, including on resume.
 
     Args:
         run_id: If specified, get the run with the specified UUID and log parameters
@@ -623,11 +622,6 @@ def start_run(
             raise MlflowException(
                 f"Cannot start run with ID {existing_run_id} because it is in the deleted state."
             )
-        if MLFLOW_RUN_ERROR in active_run_obj.data.tags:
-            try:
-                client.delete_tag(existing_run_id, MLFLOW_RUN_ERROR)
-            except Exception:
-                _logger.warning("Failed to clear the previous run failure reason", exc_info=True)
         # Use previous `end_time` because a value is required for `update_run_info`.
         end_time = active_run_obj.info.end_time
         _get_store().update_run_info(
@@ -739,9 +733,16 @@ def start_run(
     return active_run_stack[-1]
 
 
-def end_run(status: str = RunStatus.to_string(RunStatus.FINISHED)) -> None:
+def end_run(
+    status: str = RunStatus.to_string(RunStatus.FINISHED), *, error_message: str | None = None
+) -> None:
     """
     End an active MLflow run (if there is one).
+
+    Args:
+        status: Final run status.
+        error_message: Optional diagnostic for a failed run. Pattern-based redaction
+            is applied before storage; arbitrary sensitive free text may remain.
 
     .. code-block:: python
         :test:
@@ -778,7 +779,11 @@ def end_run(status: str = RunStatus.to_string(RunStatus.FINISHED)) -> None:
         run = active_run_stack.pop()
         last_active_run_id = run.info.run_id
         _last_active_run_id.set(last_active_run_id)
-        MlflowClient().set_terminated(last_active_run_id, status)
+        client = MlflowClient()
+        if error_message is None:
+            client.set_terminated(last_active_run_id, status)
+        else:
+            client.set_terminated(last_active_run_id, status, error_message=error_message)
         if last_active_run_id in run_id_to_system_metrics_monitor:
             system_metrics_monitor = run_id_to_system_metrics_monitor.pop(last_active_run_id)
             system_metrics_monitor.finish()

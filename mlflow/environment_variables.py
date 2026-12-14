@@ -2104,3 +2104,9 @@ MLFLOW_READ_REPLICA_BACKEND_STORE_URI = _EnvironmentVariable(
 MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE = _EnvironmentVariable(
     "MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE", int, 25 * 1024**2
 )
+
+#: Controls capture of exceptions escaping Python run contexts: ``type`` (default)
+#: records only the exception type, ``message`` opts into best-effort redacted
+#: messages, and ``disabled`` records no failure reason. Free-text messages may
+#: contain sensitive data that pattern-based redaction cannot recognize.
+MLFLOW_RUN_ERROR_CAPTURE_MODE = _EnvironmentVariable("MLFLOW_RUN_ERROR_CAPTURE_MODE", str, "type")

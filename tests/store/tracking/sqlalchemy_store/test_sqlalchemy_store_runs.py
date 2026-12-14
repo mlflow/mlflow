@@ -5306,3 +5306,47 @@ def test_set_logged_model_tags_bulk_upsert(store: SqlAlchemyStore):
         ],
     )
     assert store.get_logged_model(model.model_id).tags["dup"] == "third"
+
+
+def test_failure_reason_updates_with_status(store):
+    experiment = store.create_experiment("atomic-failure-reason")
+    run = store.create_run(experiment, "user", 1, [], "test")
+    run_id = run.info.run_id
+    store.update_run_info(
+        run_id, RunStatus.FAILED, 2, None, error_message="ValueError: password=synthetic-secret"
+    )
+    failed = store.get_run(run_id)
+    assert failed.info.status == "FAILED"
+    assert failed.data.tags["mlflow.runError"] == "ValueError: password=[REDACTED]"
+    store.update_run_info(run_id, None, None, "renamed")
+    assert store.get_run(run_id).data.tags["mlflow.runError"] == failed.data.tags["mlflow.runError"]
+    store.update_run_info(run_id, RunStatus.RUNNING, 2, None)
+    resumed = store.get_run(run_id)
+    assert resumed.info.status == "RUNNING"
+    assert "mlflow.runError" not in resumed.data.tags
+    store.update_run_info(run_id, RunStatus.FAILED, 3, None)
+    assert "mlflow.runError" not in store.get_run(run_id).data.tags
+
+
+def test_failure_reason_write_rolls_back_status(store):
+    experiment = store.create_experiment("rollback-failure-reason")
+    run = store.create_run(experiment, "user", 1, [], "test")
+    with mock.patch.object(store, "_try_get_run_tag", side_effect=RuntimeError("write failed")):
+        with pytest.raises(MlflowException, match="write failed"):
+            store.update_run_info(
+                run.info.run_id, RunStatus.FAILED, 2, None, error_message="ValueError"
+            )
+    unchanged = store.get_run(run.info.run_id)
+    assert unchanged.info.status == "RUNNING"
+    assert unchanged.info.end_time is None
+    assert "mlflow.runError" not in unchanged.data.tags
+
+
+def test_failure_reason_requires_failed_status(store):
+    experiment = store.create_experiment("invalid-failure-reason")
+    run = store.create_run(experiment, "user", 1, [], "test")
+    with pytest.raises(MlflowException, match="requires FAILED"):
+        store.update_run_info(
+            run.info.run_id, RunStatus.FINISHED, 2, None, error_message="ValueError"
+        )
+    assert store.get_run(run.info.run_id).info.status == "RUNNING"

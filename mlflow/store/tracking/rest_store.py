@@ -379,7 +379,7 @@ class RestStore(
         response_proto = self._call_endpoint(GetRun, req_body)
         return Run.from_proto(response_proto.run)
 
-    def update_run_info(self, run_id, run_status, end_time, run_name):
+    def update_run_info(self, run_id, run_status, end_time, run_name, error_message=None):
         """Updates the metadata of the specified run."""
         req_body = message_to_json(
             UpdateRun(
@@ -388,6 +388,7 @@ class RestStore(
                 status=run_status,
                 end_time=end_time,
                 run_name=run_name,
+                error_message=error_message,
             )
         )
         response_proto = self._call_endpoint(UpdateRun, req_body)

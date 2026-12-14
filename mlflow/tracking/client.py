@@ -3882,7 +3882,11 @@ class MlflowClient:
         return self._tracking_client.download_artifacts(run_id, path, dst_path)
 
     def set_terminated(
-        self, run_id: str, status: str | None = None, end_time: int | None = None
+        self,
+        run_id: str,
+        status: str | None = None,
+        end_time: int | None = None,
+        error_message: str | None = None,
     ) -> None:
         """Set a run's status to terminated.
 
@@ -3890,6 +3894,9 @@ class MlflowClient:
             run_id: The ID of the run to terminate.
             status: A string value of :py:class:`mlflow.entities.RunStatus`. Defaults to "FINISHED".
             end_time: If not provided, defaults to the current time.
+            error_message: Optional failure diagnostic, valid only with FAILED status.
+                Pattern-based redaction is applied before transmission and storage.
+                Sensitive free text that does not match a pattern may remain.
 
         .. code-block:: python
 
@@ -3926,7 +3933,18 @@ class MlflowClient:
             status: KILLED
 
         """
-        self._tracking_client.set_terminated(run_id, status, end_time)
+        if error_message is not None and status != "FAILED":
+            raise MlflowException.invalid_parameter_value("error_message requires FAILED status")
+        if error_message is None:
+            self._tracking_client.set_terminated(run_id, status, end_time)
+        else:
+            try:
+                self._tracking_client.set_terminated(
+                    run_id, status, end_time, error_message=error_message
+                )
+            except Exception:
+                _logger.warning("Could not save failure diagnostics; terminating without a reason")
+                self._tracking_client.set_terminated(run_id, status, end_time)
 
     def delete_run(self, run_id: str) -> None:
         """Deletes a run with the given ID.

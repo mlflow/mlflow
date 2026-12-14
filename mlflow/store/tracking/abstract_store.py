@@ -252,9 +252,13 @@ class AbstractStore(SkillRegistryMixin, MCPServerRegistryMixin, GatewayStoreMixi
         """
 
     @abstractmethod
-    def update_run_info(self, run_id, run_status, end_time, run_name):
+    def update_run_info(self, run_id, run_status, end_time, run_name, error_message=None):
         """
         Update the metadata of the specified run.
+
+        SQL stores save ``error_message`` together with FAILED status. Any status
+        update without a reason clears an earlier reason; a name-only update
+        preserves it.
 
         Returns:
             mlflow.entities.RunInfo: Describing the updated run.

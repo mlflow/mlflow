@@ -293,11 +293,13 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_LOGGED_MODELS,
+    MLFLOW_RUN_ERROR,
     MLFLOW_RUN_NAME,
     MLFLOW_USER,
     _get_run_name_from_tags,
 )
 from mlflow.utils.name_utils import _generate_random_name
+from mlflow.utils.run_error import redact_run_error
 from mlflow.utils.search_utils import (
     SearchEvaluationDatasetsUtils,
     SearchExperimentsUtils,
@@ -1318,12 +1320,24 @@ class SqlAlchemyStore(
                 INVALID_PARAMETER_VALUE,
             )
 
-    def update_run_info(self, run_id, run_status, end_time, run_name):
+    def update_run_info(self, run_id, run_status, end_time, run_name, error_message=None):
+        if error_message is not None and run_status != RunStatus.FAILED:
+            raise MlflowException.invalid_parameter_value("error_message requires FAILED status")
+        if error_message is not None:
+            error_message = redact_run_error(error_message)
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
             self._check_run_is_active(run)
             if run_status is not None:
                 run.status = RunStatus.to_string(run_status)
+                error_tag = self._try_get_run_tag(session, run_id, MLFLOW_RUN_ERROR)
+                if error_message is None:
+                    if error_tag is not None:
+                        session.delete(error_tag)
+                elif error_tag is None:
+                    run.tags.append(SqlTag(key=MLFLOW_RUN_ERROR, value=error_message))
+                else:
+                    error_tag.value = error_message
             if end_time is not None:
                 run.end_time = end_time
             if run_name:

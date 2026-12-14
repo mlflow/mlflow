@@ -1338,6 +1338,7 @@ class UpdateRun(_message.Message):
     STATUS_FIELD_NUMBER: _builtins.int
     END_TIME_FIELD_NUMBER: _builtins.int
     RUN_NAME_FIELD_NUMBER: _builtins.int
+    ERROR_MESSAGE_FIELD_NUMBER: _builtins.int
     run_id: _builtins.str
     """ID of the run to update. Must be provided."""
     run_uuid: _builtins.str
@@ -1350,6 +1351,8 @@ class UpdateRun(_message.Message):
     """Unix timestamp in milliseconds of when the run ended."""
     run_name: _builtins.str
     """Updated name of the run."""
+    error_message: _builtins.str
+    """Optional failure diagnostic, persisted with status. Only valid for FAILED."""
     def __init__(
         self,
         *,
@@ -1358,10 +1361,11 @@ class UpdateRun(_message.Message):
         status: Global___RunStatus.ValueType | None = ...,
         end_time: _builtins.int | None = ...,
         run_name: _builtins.str | None = ...,
+        error_message: _builtins.str | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["end_time", b"end_time", "run_id", b"run_id", "run_name", b"run_name", "run_uuid", b"run_uuid", "status", b"status"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["end_time", b"end_time", "error_message", b"error_message", "run_id", b"run_id", "run_name", b"run_name", "run_uuid", b"run_uuid", "status", b"status"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["end_time", b"end_time", "run_id", b"run_id", "run_name", b"run_name", "run_uuid", b"run_uuid", "status", b"status"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["end_time", b"end_time", "error_message", b"error_message", "run_id", b"run_id", "run_name", b"run_name", "run_uuid", b"run_uuid", "status", b"status"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

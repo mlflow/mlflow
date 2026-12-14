@@ -4363,3 +4363,41 @@ def test_register_prompt_ui_link_logs_debug_on_error(tracking_uri):
         client._log_prompt_ui_link("catalog.schema.my_prompt", 1)
 
     log_debug.assert_called_once_with("Failed to log prompt UI link", exc_info=True)
+
+
+def test_set_terminated_sends_redacted_failure_in_status_update(mock_store):
+    MlflowClient().set_terminated(
+        "run_id",
+        status="FAILED",
+        end_time=123,
+        error_message="ValueError: password=synthetic-secret",
+    )
+    mock_store.update_run_info.assert_called_once_with(
+        "run_id",
+        run_status=RunStatus.FAILED,
+        end_time=123,
+        run_name=None,
+        error_message="ValueError: password=[REDACTED]",
+    )
+    mock_store.set_tag.assert_not_called()
+
+
+def test_set_terminated_rejects_reason_for_nonfailure(mock_store):
+    with pytest.raises(MlflowException, match="requires FAILED"):
+        MlflowClient().set_terminated("run_id", status="FINISHED", error_message="ValueError")
+    mock_store.update_run_info.assert_not_called()
+
+
+def test_set_terminated_falls_back_for_legacy_store(mock_store, caplog):
+    def legacy_update(run_id, run_status, end_time, run_name):
+        return None
+
+    mock_store.update_run_info.side_effect = legacy_update
+    MlflowClient().set_terminated("run_id", "FAILED", 123, error_message="ValueError")
+    assert mock_store.update_run_info.call_count == 2
+    assert mock_store.update_run_info.call_args.kwargs == {
+        "run_status": RunStatus.FAILED,
+        "end_time": 123,
+        "run_name": None,
+    }
+    assert "terminating without a reason" in caplog.text

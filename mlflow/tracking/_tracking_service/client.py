@@ -63,6 +63,7 @@ from mlflow.utils import chunk_list
 from mlflow.utils.async_logging.run_operations import RunOperations, get_combined_run_operations
 from mlflow.utils.databricks_utils import get_workspace_url, is_in_databricks_notebook
 from mlflow.utils.mlflow_tags import MLFLOW_RUN_TYPE, MLFLOW_RUN_TYPE_GENAI_EVALUATE, MLFLOW_USER
+from mlflow.utils.run_error import redact_run_error
 from mlflow.utils.string_utils import is_string_type
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import add_databricks_profile_info_to_artifact_uri, is_databricks_uri
@@ -785,13 +786,14 @@ class TrackingServiceClient:
         sys.stdout.write(f"🏃 View run {run_name} at: {run_url}\n")
         sys.stdout.write(f"🧪 View experiment at: {experiment_url}\n")
 
-    def set_terminated(self, run_id, status=None, end_time=None):
+    def set_terminated(self, run_id, status=None, end_time=None, error_message=None):
         """Set a run's status to terminated.
 
         Args:
             run_id: String ID of the run.
             status: A string value of :py:class:`mlflow.entities.RunStatus`. Defaults to "FINISHED".
             end_time: If not provided, defaults to the current time.
+            error_message: Optional failure diagnostic, saved with FAILED status.
         """
         end_time = end_time or get_current_time_millis()
         status = status or RunStatus.to_string(RunStatus.FINISHED)
@@ -800,11 +802,15 @@ class TrackingServiceClient:
         # submitted for logging, but not necessarily finished logging.
         self.store.shut_down_async_logging()
         self._log_url(run_id)
+        kwargs = {}
+        if error_message is not None:
+            kwargs["error_message"] = redact_run_error(error_message)
         self.store.update_run_info(
             run_id,
             run_status=RunStatus.from_string(status),
             end_time=end_time,
             run_name=None,
+            **kwargs,
         )
 
     def delete_run(self, run_id):
