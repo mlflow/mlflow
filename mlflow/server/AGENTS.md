@@ -40,7 +40,7 @@ mlflow server --allowed-hosts "mlflow.company.com,192.168.*,app-*.internal.com"
 mlflow server --allowed-hosts "*"
 ```
 
-**Default behavior**: Allows localhost (all ports) and private IP ranges (10._, 192.168._, 172.16-31.\*).
+**Default behavior**: Allows localhost (all ports) and private IP ranges (`10.*`, `192.168.*`, `172.16.*` through `172.31.*`).
 
 ### 2. CORS Origin Validation (`--cors-allowed-origins`)
 

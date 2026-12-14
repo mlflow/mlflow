@@ -2,9 +2,9 @@
 
 This file provides guidance to Claude Code when working with the MLflow frontend code in this directory.
 
-## Consistency is Critical
+## Consistency
 
-**IMPORTANT**: Always be consistent with the rest of the repository. This is extremely important!
+Match the patterns already used in this repository, so the UI and the code stay uniform.
 
 Before implementing any feature:
 
@@ -15,10 +15,10 @@ Before implementing any feature:
 
 ## Development Server
 
-**IMPORTANT**: Always start the development server from the repository root for the best development experience with hot reload:
+Start the development server from the repository root, which gives hot reload:
 
 ```bash
-# MUST be run from the repository root
+# Run from the repository root
 uv run dev/run_dev_server.py > /tmp/mlflow-dev-server.log 2>&1 &
 
 # Monitor the logs (server URLs are printed there)
@@ -63,7 +63,7 @@ yarn i18n:check         # Check i18n translations
 
 ### Before Committing
 
-**IMPORTANT**: Always run these checks and fix any remaining issues before committing:
+Run these checks and fix any remaining issues before committing:
 
 ```bash
 # From repository root
@@ -143,7 +143,7 @@ const Component = () => {
 
 ### Empty States
 
-**IMPORTANT**: Empty states must always be centered both vertically and horizontally within their container.
+Center empty states both vertically and horizontally within their container.
 
 When implementing empty states using the `Empty` component from `@databricks/design-system`, always wrap it in a centered container with styles to override the Design System's internal layout:
 
@@ -186,12 +186,12 @@ Key points for empty states:
 - Set `height: '100%'` to fill the parent container's height
 - Set `minHeight` (typically 400px or more) to ensure vertical centering is visible
 - Always set `width: '100%'` to ensure proper horizontal centering
-- **CRITICAL**: Override the Design System's `Empty` component internal wrapper styles using `'& > div'` selector to ensure it takes full height and centers content
+- Override the Design System's `Empty` component internal wrapper styles using `'& > div'` selector to ensure it takes full height and centers content
 - Use meaningful icons and descriptions to guide users
 
 ### Spacing Guidelines
 
-**ALWAYS use `theme.spacing` values instead of hard-coded pixel widths.** This ensures consistency and maintainability across the application.
+**Use `theme.spacing` values instead of hard-coded pixel widths.** This ensures consistency and maintainability across the application.
 
 ```typescript
 // ✅ GOOD - Use theme spacing
@@ -314,8 +314,7 @@ mlflow/server/js/
 ├── vendor/                     # Third-party dependencies
 ├── package.json               # Dependencies and scripts
 ├── tsconfig.json              # TypeScript configuration
-├── webpack.config.js          # Webpack bundler config
-└── jest.config.js             # Jest test configuration
+└── craco.config.js            # Webpack and Jest configuration (CRACO)
 ```
 
 ## Key Technologies
@@ -324,7 +323,6 @@ mlflow/server/js/
 - **TypeScript**: Type safety
 - **Redux**: State management
 - **Apollo Client**: GraphQL client
-- **Ant Design (antd)**: UI component library
 - **AG-Grid**: Data table component
 - **Jest**: Testing framework
 - **React Testing Library**: Component testing
@@ -342,8 +340,8 @@ mlflow/server/js/
 
 ### Updating GraphQL Queries
 
-1. Modify query in relevant `.graphql` file
-2. Run codegen to update TypeScript types (if configured)
+1. Modify the `gql` query in the relevant hook (e.g. `src/experiment-tracking/components/run-page/hooks/useGetRunQuery.tsx`)
+2. Run `yarn graphql-codegen` to regenerate the TypeScript types
 3. Update components using the query
 
 ### Testing Components
@@ -358,22 +356,6 @@ yarn test --watch
 # Update snapshots if needed
 yarn test -u
 ```
-
-### Debugging
-
-1. Use React Developer Tools browser extension
-2. Redux DevTools for state debugging
-3. Browser console for network requests
-4. Source maps are enabled in development mode
-
-## Code Style
-
-- Use functional components with hooks
-- Prefer TypeScript strict mode
-- Follow existing patterns in the codebase
-- Use meaningful component and variable names
-- Add JSDoc comments for complex logic
-- Keep components small and focused
 
 ## Best Practices
 
@@ -413,9 +395,3 @@ Use `useEffect` only for:
 - Side effects (DOM manipulation, subscriptions)
 - Synchronizing with external systems
 - Cleanup operations
-
-## Performance Considerations
-
-- Use React.memo for expensive components
-- Implement virtualization for large lists (AG-Grid handles this)
-- Lazy load routes and heavy components
