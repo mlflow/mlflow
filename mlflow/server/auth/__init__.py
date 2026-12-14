@@ -11,7 +11,6 @@ Usage
 from __future__ import annotations
 
 import asyncio
-import base64
 import functools
 import hmac
 import importlib
@@ -67,6 +66,7 @@ from mlflow.environment_variables import (
     MLFLOW_FLASK_SERVER_SECRET_KEY,
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
+    MLFLOW_SERVER_ENABLE_MCP,
 )
 from mlflow.genai.discovery.schedule import (
     DetectionScheduleOwner,
@@ -101,6 +101,9 @@ from mlflow.protos.label_schemas_pb2 import (
     GetLabelSchemaByName,
     ListLabelSchemas,
     UpdateLabelSchema,
+)
+from mlflow.protos.mlflow_artifacts_pb2 import (
+    ListArtifacts as ListArtifactsMlflowArtifacts,
 )
 from mlflow.protos.model_registry_pb2 import (
     CreateModelVersion,
@@ -1429,7 +1432,12 @@ def _authorize_flask_artifact_proxy(action: str) -> bool:
 
 def _artifact_proxy_path() -> "str | None":
     # ``view_args`` is None when no route matched, so guard it rather than assuming a match.
-    return (request.view_args or {}).get("artifact_path") or request.args.get("path")
+    if artifact_path := (request.view_args or {}).get("artifact_path"):
+        return artifact_path
+    # The listing handler reads ``path`` from the query string, or from the JSON body when the
+    # query string is empty. Parse it the same way so auth judges the directory that is listed.
+    message = _get_request_message(ListArtifactsMlflowArtifacts())
+    return message.path if message.HasField("path") else None
 
 
 def _parse_skill_upload_path_for_auth(artifact_path: str) -> SkillArtifactIdentity | None:
@@ -3188,7 +3196,7 @@ def _allow_authenticated():
 def validate_is_job_owner():
     # Jobs have no experiment scope, so ownership is the boundary: the recorded
     # creator must match the caller. Missing creator or missing job -> denied.
-    from mlflow.server.jobs import get_job
+    from mlflow.server.jobs import get_job  # clint: disable=redundant-lazy-import
 
     job_id = _get_request_param("job_id")
     try:
@@ -8920,16 +8928,10 @@ def _basic_auth_credentials(request: StarletteRequest, request_path: str) -> tup
         auth = request.headers.get(MLFLOW_GATEWAY_AUTH_HEADER)
     if not auth:
         auth = request.headers.get("Authorization")
-    if not auth:
-        return None
-    try:
-        scheme, encoded = auth.split()
-        if scheme.lower() != "basic":
-            return None
-        username, _, password = base64.b64decode(encoded).decode("ascii").partition(":")
-    except Exception:
-        return None
-    return username, password
+    credentials = Authorization.from_header(auth)
+    if credentials and credentials.type == "basic":
+        return credentials.username, credentials.password
+    return None
 
 
 def _authenticate_internal_gateway_token(request: StarletteRequest) -> User | None:
@@ -9428,7 +9430,6 @@ def _mcp_path_targets_an_access_endpoint(parts: list[str]) -> bool:
 def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     if not filter_string:
         return False
-    from mlflow.utils.search_utils import SearchMCPAccessEndpointUtils
 
     try:
         parsed = SearchMCPAccessEndpointUtils.parse_search_filter(filter_string)
@@ -9785,7 +9786,7 @@ def _get_job_route_validator(
     async def validator(username: str, request: StarletteRequest) -> bool:
         if job_id is None:
             return is_search
-        from mlflow.server.jobs import get_job
+        from mlflow.server.jobs import get_job  # clint: disable=redundant-lazy-import
 
         try:
             creator = get_job(job_id).creator
@@ -9919,6 +9920,10 @@ def _find_fastapi_validator(
 
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
+
+    if unprefixed == "/mcp" and method != "OPTIONS" and MLFLOW_SERVER_ENABLE_MCP.get():
+        # Each tool's tracking operations then run their normal Flask auth hooks.
+        return _get_require_authentication_validator()
 
     # `artifact_router` serves both the prefixed and the unprefixed paths under
     # `--static-prefix`. Match the raw path first so an unprefixed request still
