@@ -55,12 +55,17 @@ def publish(analysis: dict[str, Any], *, run_url: str, dry_run: bool) -> None:
         sys.stdout.write("No new nightly issues.\n")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Print or create nightly issues")
-    parser.add_argument("analysis", type=Path)
-    parser.add_argument("--run-url", required=True, help="URL of the Nightly workflow run")
-    parser.add_argument(
-        "--dry-run", action="store_true", help="Print issue drafts without creating issues"
-    )
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Nightly CI analysis")
+    commands = parser.add_subparsers(dest="command", required=True)
+    publish_parser = commands.add_parser("publish", help="Print or create nightly issues")
+    publish_parser.add_argument("analysis", type=Path)
+    publish_parser.add_argument("--run-url", required=True, help="URL of the Nightly workflow run")
+    publish_parser.add_argument("--dry-run", action="store_true", help="Print issue drafts")
     args = parser.parse_args()
-    publish(json.loads(args.analysis.read_text()), run_url=args.run_url, dry_run=args.dry_run)
+    if args.command == "publish":
+        publish(json.loads(args.analysis.read_text()), run_url=args.run_url, dry_run=args.dry_run)
+
+
+if __name__ == "__main__":
+    main()
