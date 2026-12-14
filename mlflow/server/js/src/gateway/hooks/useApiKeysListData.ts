@@ -13,9 +13,16 @@ interface UseApiKeysListDataParams {
 
 export const useApiKeysListData = ({ searchFilter, filter }: UseApiKeysListDataParams) => {
   const { data: secrets, isLoading: isLoadingSecrets, error: secretsError } = useSecretsQuery();
-  const { data: endpoints, isLoading: isLoadingEndpoints } = useEndpointsQuery();
-  const { data: modelDefinitions, isLoading: isLoadingModelDefinitions } = useModelDefinitionsQuery();
-  const { data: bindings, isLoading: isLoadingBindings } = useBindingsQuery();
+  const { data: endpoints, isLoading: isLoadingEndpoints, error: endpointsError } = useEndpointsQuery();
+  const {
+    data: modelDefinitions,
+    isLoading: isLoadingModelDefinitions,
+    error: modelDefinitionsError,
+  } = useModelDefinitionsQuery();
+  const { data: bindings, isLoading: isLoadingBindings, error: bindingsError } = useBindingsQuery();
+  const isEndpointUsageUnknown = Boolean(endpointsError);
+  const isBindingUsageUnknown = Boolean(endpointsError || bindingsError);
+  const isUsageUnknown = Boolean(endpointsError || modelDefinitionsError || bindingsError);
 
   const secretModelDefinitionsMap = useMemo(() => {
     const map = new Map<string, ModelDefinition[]>();
@@ -151,6 +158,9 @@ export const useApiKeysListData = ({ searchFilter, filter }: UseApiKeysListDataP
     filteredSecrets,
     isLoading,
     error: secretsError,
+    isUsageUnknown,
+    isEndpointUsageUnknown,
+    isBindingUsageUnknown,
     availableProviders,
     getModelDefinitionsForSecret,
     getEndpointsForSecret,
