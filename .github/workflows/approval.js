@@ -65,9 +65,13 @@ function hasAnyApproval(reviews) {
 module.exports = async ({ github, context, core }) => {
   const { pull_request: pr } = context.payload;
   const authorLogin = pr?.user?.login;
-  const isTriageBotPr =
-    authorLogin === "mlflow-app[bot]" && pr?.head?.ref?.startsWith("triage/") === true;
-  if (!isTriageBotPr && ["mlflow-app[bot]", "dependabot[bot]"].includes(authorLogin)) {
+  // Agent-written bot PRs still need a maintainer's approval.
+  const isAgentBotPr =
+    authorLogin === "mlflow-app[bot]" &&
+    ["triage/", "auto/maintain-verification-"].some(
+      (prefix) => pr?.head?.ref?.startsWith(prefix) === true
+    );
+  if (!isAgentBotPr && ["mlflow-app[bot]", "dependabot[bot]"].includes(authorLogin)) {
     return;
   }
   // Release PRs (e.g. version bumps) are filed by org members from `release/*` branches

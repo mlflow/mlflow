@@ -713,6 +713,30 @@ def test_evaluate_passed_ignores_dataset_expectations(server_config, scorer_valu
     assert result.result_df["expected_response/value"].tolist() == ["hello"]
 
 
+def test_evaluate_passed_uses_feedback_when_expectation_shares_scorer_name(server_config):
+    @scorer(name="refund_saved")
+    def grade_refund(outputs, expectations):
+        return outputs["refund_saved"] == expectations["refund_saved"]
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {
+                "inputs": {"ticket": "A"},
+                "outputs": {"refund_saved": True},
+                "expectations": {"refund_saved": True},
+            },
+            {
+                "inputs": {"ticket": "B"},
+                "outputs": {"refund_saved": False},
+                "expectations": {"refund_saved": True},
+            },
+        ],
+        scorers=[grade_refund],
+    )
+    assert result.result_df["refund_saved/value"].tolist() == [True, False]
+    assert not result.passed
+
+
 def test_evaluate_passed_ignores_feedback_logged_outside_the_run(server_config):
     @mlflow.trace
     def app(q):

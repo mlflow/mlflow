@@ -73,6 +73,7 @@ jobs:
       contents: read
     outputs:
       previous_run_id: ${{ steps.previous-run.outputs.run_id }}
+      previous_run_url: ${{ steps.previous-run.outputs.run_url }}
       previous_run_lookup_outcome: ${{ steps.previous-run.outcome }}
       matrix1: ${{ steps.set-matrix.outputs.matrix1 }}
       matrix2: ${{ steps.set-matrix.outputs.matrix2 }}
@@ -116,12 +117,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          previous_run_id=$(gh api --method GET --paginate --slurp \
+          gh api --method GET --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/actions/workflows/cross-version-tests.yml/runs" \
             -f branch="$GITHUB_REF_NAME" -f event=schedule -f status=completed -F per_page=100 |
-            jq --raw-output --argjson current "$GITHUB_RUN_NUMBER" \
-              '[.[].workflow_runs[] | select(.run_number < $current)] | max_by(.run_number).id // empty')
-          echo "run_id=$previous_run_id" >> "$GITHUB_OUTPUT"
+            jq --raw-output --argjson current "$GITHUB_RUN_NUMBER" '
+              [.[].workflow_runs[] | select(.run_number < $current)]
+              | max_by(.run_number) // empty
+              | "run_id=\(.id)", "run_url=\(.html_url)/attempts/\(.run_attempt)"
+            ' >> "$GITHUB_OUTPUT"
       - id: set-matrix
         name: Set matrix
         env:
@@ -229,6 +232,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PREVIOUS_RUN_ID: ${{ needs.set-matrix.outputs.previous_run_id }}
+          PREVIOUS_RUN_URL: ${{ needs.set-matrix.outputs.previous_run_url }}
           PREVIOUS_RUN_LOOKUP_OUTCOME: ${{ needs.set-matrix.outputs.previous_run_lookup_outcome }}
           ARTIFACT_NAME: snapshot-${{ matrix.name }}-${{ matrix.category }}-${{ matrix.version }}
         run: |
@@ -242,7 +246,7 @@ jobs:
             echo 'No baseline: no earlier completed scheduled run available.'
             exit 0
           fi
-          echo "Baseline: [$PREVIOUS_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN_ID)"
+          echo "Baseline: [$PREVIOUS_RUN_ID]($PREVIOUS_RUN_URL)"
           previous_dir=$(mktemp -d "$RUNNER_TEMP/previous-snapshot.XXXXXX")
           if ! gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name "$ARTIFACT_NAME" --dir "$previous_dir"; then

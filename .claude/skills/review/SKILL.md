@@ -94,8 +94,13 @@ Install missing dependencies as needed (e.g., `uv run --with pyspark python chec
 The binary tools from `bin/install.py` (e.g., `conftest`, `regal`, `buf`) are installed in
 `$trusted_checkout/bin`.
 
-- Exercise HTTP endpoints against a running server and UI flows in the browser. Mock external
-  providers. Check visual changes in both light and dark themes. Logic-only changes need one theme.
+- Exercise HTTP endpoints against a running server and UI flows in the browser.
+  Check visual changes in both light and dark themes. Logic-only changes need one theme.
+- When a check depends on real model provider behavior, make a live call through the affected
+  integration using the [local model gateway](../model-providers.md). Use small, synthetic inputs
+  and only the endpoints listed there. Report the model and that the call went through the gateway.
+  Mock other external services. If the gateway lacks the provider, model, or feature, use a mock
+  where useful and state what remains unverified.
 - For refactors, cleanups, and dependency bumps, verify that the affected features still work.
 
 Before starting a server, read [Servers](references/servers.md).

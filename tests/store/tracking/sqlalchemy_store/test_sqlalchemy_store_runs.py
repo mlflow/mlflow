@@ -2879,7 +2879,7 @@ def test_dedup_recovery_sparse_steps_bounded_result(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -2946,7 +2946,7 @@ def test_dedup_recovery_max_batch_chunking(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -4687,7 +4687,7 @@ def test_search_logged_models_eager_loads_tags_params_and_metrics(store: SqlAlch
             if s.lstrip().startswith("select") and re.search(rf"\bfrom\s+{table}\b", s)
         ]
         # One batched `WHERE model_id IN (...)` load per relationship, not one per model.
-        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECTs"
+        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECT queries"
 
 
 def _log_logged_model_metric_history(
