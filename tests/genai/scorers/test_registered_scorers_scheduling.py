@@ -235,6 +235,7 @@ def test_only_start_hints_agent_about_monitoring_wait(method, hinted):
         mock_update.return_value = length_check._create_copy()
         getattr(length_check, method)(sampling_config=ScorerSamplingConfig(sample_rate=0.5))
 
+    mock_update.assert_called_once()
     if hinted:
         warn.assert_called_once()
         issue_id, message = warn.call_args.args
