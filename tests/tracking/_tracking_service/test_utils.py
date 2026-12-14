@@ -336,6 +336,7 @@ def test_get_store_sqlalchemy_store(tmp_path, monkeypatch, db_type):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
     uri = f"{db_type}://hostname/database-{uuid.uuid4().hex}"
+    monkeypatch.setattr("mlflow.tracking._tracking_service.utils._tracking_uri", None)
     monkeypatch.setenv(MLFLOW_TRACKING_URI.name, uri)
     monkeypatch.delenv("MLFLOW_SQLALCHEMYSTORE_POOLCLASS", raising=False)
     with (
@@ -380,6 +381,7 @@ def test_get_store_sqlalchemy_store_with_artifact_uri(tmp_path, monkeypatch, db_
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
     uri = f"{db_type}://hostname/database-{uuid.uuid4().hex}"
     artifact_uri = "file:artifact/path"
+    monkeypatch.setattr("mlflow.tracking._tracking_service.utils._tracking_uri", None)
     monkeypatch.setenv(MLFLOW_TRACKING_URI.name, uri)
     monkeypatch.delenv("MLFLOW_SQLALCHEMYSTORE_POOLCLASS", raising=False)
     with (
