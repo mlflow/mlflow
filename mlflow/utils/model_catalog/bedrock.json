@@ -21503,7 +21503,13 @@
         "output_per_million_tokens": 18.0,
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
-        "cache_write_1hr_per_million_tokens": 7.2
+        "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -21513,7 +21519,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov-east-1/anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -22345,7 +22351,13 @@
         "output_per_million_tokens": 18.0,
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
-        "cache_write_1hr_per_million_tokens": 7.2
+        "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22355,7 +22367,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov-west-1/anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -22907,6 +22919,12 @@
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
         "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -22925,7 +22943,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov.anthropic.claude-sonnet-5": {
       "mode": "chat",

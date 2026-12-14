@@ -523,6 +523,8 @@ class Linter(ast.NodeVisitor):
         self.top_level_imports = rules.RedundantLazyImport.collect_top_level_imports(node)
         if docstring_node := rules.RedundantTestDocstring.check_module(node, self.path.name):
             self._check(Range.from_node(docstring_node), rules.RedundantTestDocstring())
+        for func, rule in rules.DuplicateTestName.check(node, self.path.name):
+            self._check(Range.from_node(func), rule)
         self.generic_visit(node)
 
     def _is_in_test(self) -> bool:

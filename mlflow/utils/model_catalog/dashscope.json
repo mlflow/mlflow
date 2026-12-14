@@ -210,7 +210,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-15"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "happyhorse-1.0-r2v": {
       "mode": "video_generation",
@@ -221,7 +222,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-15"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "happyhorse-1.0-t2v": {
       "mode": "video_generation",
@@ -232,7 +234,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-15"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "happyhorse-1.1-i2v": {
       "mode": "video_generation",
@@ -363,7 +366,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-flash-2025-07-28": {
       "mode": "chat",
@@ -378,7 +382,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-image-2.0": {
       "mode": "image_generation",
@@ -442,7 +447,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-plus": {
       "mode": "chat",
@@ -457,7 +463,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-plus-2025-01-25": {
       "mode": "chat",
@@ -476,7 +483,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-plus-2025-04-28": {
       "mode": "chat",
@@ -495,7 +503,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-plus-2025-07-14": {
       "mode": "chat",
@@ -514,7 +523,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-plus-2025-07-28": {
       "mode": "chat",
@@ -559,7 +569,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-plus-latest": {
       "mode": "chat",
@@ -574,7 +585,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen-turbo": {
       "mode": "chat",
@@ -680,7 +692,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3-coder-flash-2025-07-28": {
       "mode": "chat",
@@ -695,7 +708,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3-coder-plus": {
       "mode": "chat",
@@ -899,7 +913,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3.5-flash": {
       "mode": "chat",
@@ -919,7 +934,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3.5-flash-2026-02-23": {
       "mode": "chat",
@@ -938,7 +954,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3.5-plus": {
       "mode": "chat",
@@ -953,7 +970,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-01-19",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3.5-plus-2026-02-15": {
       "mode": "chat",
@@ -968,7 +986,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-01-19",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3.5-plus-2026-04-20": {
       "mode": "chat",
@@ -983,7 +1002,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-09"
+      "deprecation_date": "2027-01-19",
+      "last_updated_at": "2026-12-13"
     },
     "qwen3.6-flash": {
       "mode": "chat",
@@ -1290,7 +1310,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-15"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "wan2.7-t2v": {
       "mode": "video_generation",
@@ -1301,7 +1322,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-15"
+      "deprecation_date": "2027-03-01",
+      "last_updated_at": "2026-12-13"
     },
     "wan3.0-video": {
       "mode": "video_generation",

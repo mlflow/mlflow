@@ -64,15 +64,14 @@ state, commands, and observable proof.
 
 ## Changing the map
 
-Only two skills change this directory: `create-verification` seeds the map once, and the weekly
-maintenance pass keeps it correct and adds the features it lacks. Don't edit the map by hand or as
-part of another change. When an entry is wrong or missing, say so in your verification report's
-learnings.
+Only two skills change this directory: `create-verification` seeds the map once, and
+[maintain-verification](../../maintain-verification/SKILL.md) runs periodically to keep it correct
+and add the features it lacks. Don't edit the map by hand or as part of another change. When an
+entry is wrong or missing, say so in your verification report's learnings.
 
-The maintenance pass is planned and not built yet. Until it lands, a maintainer changes the map in
-a dedicated PR that follows the rules below. Whoever changes the map also keeps these conventions
-and the skill's harness scripts in step with the app and its tools, so a tool change is a
-one-file fix rather than a rewrite of every recipe.
+Whoever changes the map — whether the maintenance pass or a maintainer in a dedicated PR — also
+keeps these conventions and the skill's harness scripts in step with the app and its tools, so a
+tool change is a one-file fix rather than a rewrite of every recipe.
 
 One exception: a change that moves or deletes a mapped path updates that entry's `paths` in the
 same PR, because `validate` fails until it does.

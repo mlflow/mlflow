@@ -98,6 +98,8 @@ from mlflow.environment_variables import (
     MLFLOW_PRESIGNED_DOWNLOAD_URL_TTL_SECONDS,
     MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
     MLFLOW_SERVER_INFO_TRACKING_AUTH,
+    MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
+    MLFLOW_TRACE_STORE_URI,
 )
 from mlflow.exceptions import (
     MlflowException,
@@ -831,7 +833,12 @@ def _get_tracking_store(
     if _tracking_store is None:
         store_uri = backend_store_uri or os.environ.get(BACKEND_STORE_URI_ENV_VAR, None)
         artifact_root = default_artifact_root or os.environ.get(ARTIFACT_ROOT_ENV_VAR, None)
-        _tracking_store = _tracking_store_registry.get_store(store_uri, artifact_root)
+        if (trace_store_uri := MLFLOW_TRACE_STORE_URI.get()) is not None:
+            _tracking_store = _tracking_store_registry.get_store(
+                store_uri, artifact_root, trace_store_uri=trace_store_uri
+            )
+        else:
+            _tracking_store = _tracking_store_registry.get_store(store_uri, artifact_root)
         utils.set_tracking_uri(store_uri)
     return _tracking_store
 
@@ -923,6 +930,10 @@ def initialize_backend_stores(
         _verify_model_registry_store_workspace_support(registry_store)
 
     _verify_tracking_store_trace_archival_support(tracking_store)
+    if MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get():
+        from mlflow.tracing.trace_rollup_service import validate_sql_trace_rollup_store
+
+        validate_sql_trace_rollup_store(tracking_store)
 
 
 def initialize_workspace_store(workspace_store_uri: str) -> None:
@@ -939,6 +950,21 @@ def _store_supports_workspaces(
 def _store_supports_trace_archival(store: AbstractTrackingStore) -> bool:
     """Return whether the provided tracking store reports trace archival support."""
     return bool(getattr(store, "supports_trace_archival", False))
+
+
+def is_trace_archival_enabled(store: AbstractTrackingStore | None = None) -> bool:
+    try:
+        config = get_trace_archival_server_config()
+    except Exception:
+        _logger.warning(
+            "Failed to load trace archival config; reporting it disabled.", exc_info=True
+        )
+        return False
+    return bool(
+        config
+        and config.enabled
+        and _store_supports_trace_archival(store if store is not None else _get_tracking_store())
+    )
 
 
 def _verify_tracking_store_workspace_support(tracking_store: AbstractTrackingStore) -> None:
@@ -1904,10 +1930,21 @@ def _delete_workspace_handler(workspace_name: str):
             f"Must be one of: {', '.join(m.value for m in WorkspaceDeletionMode)}"
         )
     store = _get_workspace_store()
+    tracking_store = _get_tracking_store()
+    supports_trace_stores = tracking_store.supports_trace_stores()
+    if supports_trace_stores:
+        tracking_store.before_workspace_deleted(workspace_name, mode)
     try:
         store.delete_workspace(workspace_name, mode=mode)
     except NotImplementedError:
         raise _workspace_not_supported("Workspace deletion is not supported by this provider")
+    if supports_trace_stores and mode == WorkspaceDeletionMode.CASCADE:
+        try:
+            tracking_store.on_workspace_deleted(workspace_name)
+        except Exception:
+            _logger.exception(
+                "Trace store hook failed after cascading workspace deletion %s.", workspace_name
+            )
     return Response(status=204)
 
 
@@ -7330,6 +7367,27 @@ def _get_gateway_secret_info():
     return _wrap_response(response_message)
 
 
+# ``auth_config`` keys that name the host a gateway secret's credential is sent to.
+_GATEWAY_SECRET_DESTINATION_KEYS = ("api_base", "auth_url")
+
+
+def _validate_gateway_secret_destination_unchanged(secret_id: str, auth_config: dict[str, Any]):
+    # The stored secret value is never returned by the API, so pointing an existing secret at a
+    # new host requires supplying the credential again. Otherwise anyone allowed to update the
+    # secret could have the gateway send it to a host they control.
+    new_destinations = {
+        key: value for key in _GATEWAY_SECRET_DESTINATION_KEYS if (value := auth_config.get(key))
+    }
+    if not new_destinations:
+        return
+    stored = _get_tracking_store().get_secret_info(secret_id=secret_id).auth_config or {}
+    if changed := [k for k, v in new_destinations.items() if v != stored.get(k)]:
+        raise MlflowException.invalid_parameter_value(
+            f"Changing {', '.join(map(repr, changed))} in auth_config requires secret_value: "
+            "provide the credential again in the same request to send it to a new destination."
+        )
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 @_disable_if_gateway_disabled
@@ -7349,6 +7407,8 @@ def _update_gateway_secret():
     # Empty map means no update to secret_value
     secret_value = dict(request_message.secret_value) or None
     _validate_gateway_secret_value(secret_value)
+    if secret_value is None and auth_config:
+        _validate_gateway_secret_destination_unchanged(request_message.secret_id, auth_config)
 
     secret = _get_tracking_store().update_gateway_secret(
         secret_id=request_message.secret_id,
@@ -8377,7 +8437,7 @@ def _update_endpoint_guardrail_config():
     return _wrap_response(response_message)
 
 
-def build_server_info_payload() -> dict[str, Any]:
+def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str, Any]:
     # This JSON is returned with no login, including when basic auth is on.
     # Clients use it to learn how the server is set up before they authenticate.
     # Do not add secrets, credentials, tenant data, or internal addresses.
@@ -8412,20 +8472,7 @@ def build_server_info_payload() -> dict[str, Any]:
         trace_archival_enabled = False
     else:
         store = _get_tracking_store()
-        try:
-            trace_archival_config = get_trace_archival_server_config()
-        except Exception:
-            _logger.warning(
-                "Failed to load trace archival config while serving server-info; "
-                + "defaulting to disabled.",
-                exc_info=True,
-            )
-            trace_archival_config = None
-        trace_archival_enabled = bool(
-            trace_archival_config
-            and trace_archival_config.enabled
-            and _store_supports_trace_archival(store)
-        )
+        trace_archival_enabled = is_trace_archival_enabled(store)
 
         if isinstance(store, FileStore):
             store_type = "FileStore"
@@ -8492,6 +8539,7 @@ def build_server_info_payload() -> dict[str, Any]:
         SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED: presigned_transfers_supported,
         SERVER_INFO_FEATURES_ENABLED: {
             "gateway": MLFLOW_ENABLE_AI_GATEWAY.get(),
+            "tracking_mcp": tracking_mcp_enabled,
             "scheduled_issue_detection": scheduled_issue_detection_enabled,
         },
         SERVER_INFO_TRACKING_AUTH: MLFLOW_SERVER_INFO_TRACKING_AUTH.get() or "",

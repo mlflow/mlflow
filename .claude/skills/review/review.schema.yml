@@ -2,7 +2,7 @@ $schema: https://json-schema.org/draft/2020-12/schema
 title: Pull request review payload
 description: >-
   Stage 1 of review validation: everything that can be checked without the diff.
-  validate_review.py applies it, then checks comment positions against the diff.
+  Pass this schema to `cli.py validate --schema` to check a GitHub review payload.
 type: object
 additionalProperties: false
 required:
