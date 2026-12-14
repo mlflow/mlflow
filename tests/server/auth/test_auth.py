@@ -9459,6 +9459,56 @@ def test_dataset_apis_accept_double_encoded_bodies(client):
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
+def test_dataset_search_omits_datasets_with_unreadable_linked_experiments(client):
+    base = client.tracking_uri
+    alice = create_user(base)
+    bob = create_user(base)
+    private_exp = _create_experiment(base, alice, "private-exp")
+    shared_exp = _create_experiment(base, alice, "shared-exp")
+    grant = requests.post(
+        f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": bob[0],
+            "resource_type": "experiment",
+            "resource_id": shared_exp,
+            "permission": "READ",
+        },
+        auth=alice,
+    )
+    assert grant.status_code == 200
+
+    _create_dataset(base, alice, "shared-ds-1", shared_exp)
+    body = {"name": "linked-ds", "experiment_ids": [private_exp, shared_exp]}
+    response = requests.post(f"{base}{_DATASETS_CREATE}", json=body, auth=alice)
+    assert response.status_code == 200
+    linked_id = response.json()["dataset"]["dataset_id"]
+    _create_dataset(base, alice, "shared-ds-2", shared_exp)
+
+    assert requests.get(f"{base}/api/3.0/mlflow/datasets/{linked_id}", auth=bob).status_code == 403
+    assert _dataset_names(base, bob, shared_exp) == {"shared-ds-1", "shared-ds-2"}
+    assert _dataset_names(base, alice, shared_exp) == {"linked-ds", "shared-ds-1", "shared-ds-2"}
+
+    # Newest first, the linked dataset falls on the second page; the filter refetches to fill it.
+    pages = []
+    page_token = None
+    while True:
+        params = {"experiment_ids": shared_exp, "max_results": 1}
+        if page_token:
+            params["page_token"] = page_token
+        response = requests.get(f"{base}{_DATASETS_SEARCH}", params=params, auth=bob)
+        assert response.status_code == 200
+        pages.append([d["name"] for d in response.json().get("datasets", [])])
+        page_token = response.json().get("next_page_token")
+        if not page_token:
+            break
+    assert pages == [["shared-ds-2"], ["shared-ds-1"]]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_run_creating_endpoints_require_experiment_update_permission(client):
     # These routes create runs in an experiment -> a user without update on it is denied.
     base = client.tracking_uri
