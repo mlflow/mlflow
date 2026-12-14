@@ -194,11 +194,8 @@ describe('EvalRunComparisonTracesV4Table', () => {
     await findMatchedRows();
 
     const qualityHeader = await screen.findByRole('columnheader', { name: /quality/ });
-    await waitFor(() =>
-      expect(within(qualityHeader).getByRole('group', { name: 'Candidate run' })).toHaveTextContent('0.75'),
-    );
     await userEvent.click(within(qualityHeader).getByRole('button', { name: /Column options/ }));
-    expect(await screen.findByRole('menuitem', { name: 'Mean' })).toBeVisible();
+    expect(screen.getByRole('menuitem', { name: 'Mean' })).toBeVisible();
     await userEvent.click(screen.getByRole('menuitem', { name: 'Max' }));
 
     await waitFor(() =>

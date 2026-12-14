@@ -3,6 +3,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import type { ThemeType } from '@databricks/design-system';
 import { I18nUtils } from '@databricks/i18n';
 
+import { convertFeedbackAssessmentToRunEvalAssessment } from './TraceUtils';
 import {
   buildAggregatesFromCountMetrics,
   ERROR_KEY,
@@ -1244,6 +1245,34 @@ describe('getUniqueValueCountsBySourceId', () => {
     const assessment: RunEvaluationResultAssessment = { name: 'test_assessment', errorCode: 'INVALID_PARAMETER_VALUE' };
     expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, [assessment])).toEqual([
       { value: 'Error', count: 1, latestAssessment: assessment, errorMessages: ['INVALID_PARAMETER_VALUE'] },
+    ]);
+  });
+
+  it('orders converted V3 feedback errors by their last update time', () => {
+    const assessments = [
+      { errorMessage: 'Timed out', lastUpdateTime: '2026-01-01T00:00:01Z' },
+      { errorMessage: 'Rate limited', lastUpdateTime: '2026-01-01T00:00:03Z' },
+      { errorMessage: 'Timed out', lastUpdateTime: '2026-01-01T00:00:02Z' },
+    ].map(({ errorMessage, lastUpdateTime }, index) =>
+      convertFeedbackAssessmentToRunEvalAssessment({
+        assessment_id: `assessment-${index}`,
+        assessment_name: 'test_assessment',
+        trace_id: 'trace-1',
+        source: { source_type: 'LLM_JUDGE', source_id: 'judge-1' },
+        create_time: '2026-01-01T00:00:00Z',
+        last_update_time: lastUpdateTime,
+        feedback: {},
+        error: { error_code: 'INTERNAL_ERROR', error_message: errorMessage },
+      }),
+    );
+
+    expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, assessments)).toEqual([
+      {
+        value: 'Error',
+        count: 3,
+        latestAssessment: assessments[1],
+        errorMessages: ['Rate limited', 'Timed out'],
+      },
     ]);
   });
 
