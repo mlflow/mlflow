@@ -78,15 +78,15 @@ class Tool:
 TOOLS = [
     Tool(
         name="taplo",
-        version="0.9.3",
+        version="0.10.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/tamasfe/taplo/releases/download/0.9.3/taplo-linux-x86_64.gz",
-                "889efcfa067b179fda488427d3b13ce2d679537da8b9ed8138ba415db7da2a5e",
+                "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz",
+                "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/tamasfe/taplo/releases/download/0.9.3/taplo-darwin-aarch64.gz",
-                "39b84d62d6a47855b2c64148cde9c9ca5721bf422b8c9fe9c92776860badde5f",
+                "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-aarch64.gz",
+                "713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d",
             ),
         },
     ),
@@ -135,29 +135,29 @@ TOOLS = [
     ),
     Tool(
         name="buf",
-        version="1.59.0",
+        version="1.76.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/bufbuild/buf/releases/download/v1.59.0/buf-Linux-x86_64",
-                "d7462609e3814629c642ac10f0e7e27ec7e8e21d1dd75742f4434c31619e986b",
+                "https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-x86_64",
+                "a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/bufbuild/buf/releases/download/v1.59.0/buf-Darwin-arm64",
-                "71f060640b9f1a3fce43db31eb8e8faf714a3bfbbcb70617946bdeba3aadf56b",
+                "https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Darwin-arm64",
+                "e911a56bc976944429e4435e754a7bcd2431354e797be622eeed891611f2664c",
             ),
         },
     ),
     Tool(
         name="rg",
-        version="15.2.0",
+        version="16.0.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz",
-                "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c",
+                "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+                "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
-                "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4",
+                "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+                "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1",
             ),
         },
     ),
@@ -228,7 +228,7 @@ def extract_gzip(download_path: Path, dest: Path) -> None:
 def extract_tar(download_path: Path, dest: Path, binary_name: str) -> None:
     with tarfile.open(download_path, mode="r:*") as tar:
         for member in tar:
-            if member.isfile() and member.name.endswith(binary_name):
+            if member.isfile() and Path(member.name).name == binary_name:
                 f = tar.extractfile(member)
                 if f is not None:
                     dest.write_bytes(f.read())
