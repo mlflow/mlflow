@@ -5,37 +5,60 @@ import { renderWithDesignSystem, screen } from '@mlflow/mlflow/src/common/utils/
 import { UsageTrackingConfigurator } from './UsageTrackingConfigurator';
 
 describe('UsageTrackingConfigurator', () => {
-  test('renders toggle in off state by default', () => {
+  test('tracking off hides advanced settings and enables full tracking when switched on', async () => {
     const onChange = jest.fn();
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="off" onChange={onChange} />);
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value={false} onChange={onChange} />);
-
-    expect(screen.getByText('Enable usage tracking')).toBeInTheDocument();
-    expect(screen.getByRole('switch')).not.toBeChecked();
+    const tracking = screen.getByRole('switch', { name: 'Usage tracking' });
+    expect(tracking).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Advanced settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    await userEvent.click(tracking);
+    expect(onChange).toHaveBeenCalledWith('full');
   });
 
-  test('renders toggle in on state when value is true', () => {
+  test('redaction is nested in collapsed advanced settings and opening them does not save', async () => {
     const onChange = jest.fn();
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="full" onChange={onChange} />);
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value onChange={onChange} />);
-
-    expect(screen.getByRole('switch')).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Usage tracking' })).toBeChecked();
+    const advanced = screen.getByRole('button', { name: 'Advanced settings' });
+    expect(advanced).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('switch', { name: 'Redact message content' })).not.toBeInTheDocument();
+    await userEvent.click(advanced);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(advanced).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(screen.getByRole('switch', { name: 'Redact message content' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('metadata_only');
+    await userEvent.click(advanced);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  test('calls onChange when toggle is clicked', async () => {
+  test('existing redaction is visible and can be disabled independently of tracking', async () => {
     const onChange = jest.fn();
+    renderWithDesignSystem(<UsageTrackingConfigurator mode="metadata_only" onChange={onChange} />);
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value={false} onChange={onChange} />);
-
-    await userEvent.click(screen.getByRole('switch'));
-    expect(onChange).toHaveBeenCalledWith(true);
+    expect(screen.getByRole('switch', { name: 'Usage tracking' })).toBeChecked();
+    const redaction = screen.getByRole('switch', { name: 'Redact message content' });
+    expect(redaction).toBeChecked();
+    await userEvent.click(redaction);
+    expect(onChange).toHaveBeenLastCalledWith('full');
+    await userEvent.click(screen.getByRole('switch', { name: 'Usage tracking' }));
+    expect(onChange).toHaveBeenLastCalledWith('off');
   });
 
-  test('displays description text', () => {
+  test('reflects saved mode changes and disables both switches while saving', async () => {
     const onChange = jest.fn();
+    const { rerender } = renderWithDesignSystem(<UsageTrackingConfigurator mode="metadata_only" onChange={onChange} />);
+    rerender(<UsageTrackingConfigurator mode="full" onChange={onChange} disabled />);
 
-    renderWithDesignSystem(<UsageTrackingConfigurator value={false} onChange={onChange} />);
-
-    expect(screen.getByText(/all requests to this endpoint will be logged as traces/)).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Usage tracking' })).toBeChecked();
+    const redaction = screen.getByRole('switch', { name: 'Redact message content' });
+    expect(redaction).not.toBeChecked();
+    expect(redaction).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Usage tracking' })).toBeDisabled();
+    await userEvent.click(redaction);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

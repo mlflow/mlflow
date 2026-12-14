@@ -1,17 +1,17 @@
 import { useForm } from 'react-hook-form';
 import { useNavigate } from '../../common/utils/RoutingUtils';
-import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { useEffect, useCallback, useMemo } from 'react';
 import { useEndpointsQuery } from './useEndpointsQuery';
 import { useEndpointQuery } from './useEndpointQuery';
 import { useUpdateEndpointMutation } from './useUpdateEndpointMutation';
+import { useEndpointTracingModeUpdates } from './useUpdateEndpointTracingModeMutation';
 import { useCreateModelDefinitionMutation } from './useCreateModelDefinitionMutation';
 import { useUpdateModelDefinitionMutation } from './useUpdateModelDefinitionMutation';
 import { useCreateSecret } from './useCreateSecret';
 import { getReadableErrorMessage } from '../utils/errorUtils';
 import GatewayRoutes from '../routes';
 import type { Endpoint } from '../types';
-import { hasMixedTypeSafeProviders } from '../utils/gatewayUtils';
+import { getEndpointUsageTrackingMode, hasMixedTypeSafeProviders, type UsageTrackingMode } from '../utils/gatewayUtils';
 import { hasNonAsciiApiKey } from '../utils/secretUtils';
 
 export { getReadableErrorMessage };
@@ -52,7 +52,6 @@ export interface EditEndpointFormData {
   name: string;
   trafficSplitModels: TrafficSplitModel[];
   fallbackModels: FallbackModel[];
-  usageTracking: boolean;
   experimentId: string;
 }
 
@@ -62,6 +61,7 @@ export interface UseEditEndpointFormResult {
   isSubmitting: boolean;
   loadError: Error | null;
   mutationError: Error | null;
+  tracingModeError: Error | null;
   endpoint: Endpoint | undefined;
   existingEndpoints: Endpoint[] | undefined;
   isFormComplete: boolean;
@@ -69,12 +69,13 @@ export interface UseEditEndpointFormResult {
   handleSubmit: (values: EditEndpointFormData) => Promise<void>;
   handleCancel: () => void;
   handleNameUpdate: (newName: string) => Promise<void>;
-  handleUsageTrackingUpdate: (enabled: boolean) => Promise<void>;
+  /** The endpoint's stored tracing mode, or the one being saved */
+  tracingMode: UsageTrackingMode;
+  handleTracingModeUpdate: (mode: UsageTrackingMode) => Promise<void>;
 }
 
 export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResult {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   const { data: endpointData, isLoading: isLoadingEndpoint, error: loadError } = useEndpointQuery(endpointId);
   const endpoint = endpointData?.endpoint;
@@ -84,7 +85,6 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
       name: '',
       trafficSplitModels: [],
       fallbackModels: [],
-      usageTracking: false,
       experimentId: '',
     },
   });
@@ -130,7 +130,6 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
               },
               fallbackOrder: idx + 1,
             })),
-          usageTracking: endpoint.usage_tracking ?? false,
           experimentId: endpoint.experiment_id ?? '',
         },
         {
@@ -146,11 +145,21 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     isLoading: isUpdatingEndpoint,
   } = useUpdateEndpointMutation();
 
+  const {
+    updateTracingMode,
+    isUpdating: isUpdatingTracingMode,
+    isUpdatingNow: isUpdatingTracingModeNow,
+    pendingMode: pendingTracingMode,
+    error: tracingModeError,
+  } = useEndpointTracingModeUpdates(endpointId);
+
   const { mutateAsync: createSecret } = useCreateSecret();
   const { mutateAsync: createModelDefinition } = useCreateModelDefinitionMutation();
   const { mutateAsync: updateModelDefinition } = useUpdateModelDefinitionMutation();
 
-  const isSubmitting = isUpdatingEndpoint;
+  // Also true while Save is still creating secrets and model definitions, and while the
+  // tracing mode is saved, so the sidebar controls can't start overlapping updates.
+  const isSubmitting = isUpdatingEndpoint || isUpdatingTracingMode || form.formState.isSubmitting;
   const mutationError = updateEndpointError as Error | null;
 
   const handleSubmit = useCallback(
@@ -268,7 +277,8 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
           model_configs: modelConfigs,
           routing_strategy: routingStrategy,
           fallback_config: fallbackConfig,
-          usage_tracking: values.usageTracking,
+          // Tracing mode is not sent: the sidebar control persists it on its own, and
+          // resending possibly stale form values could silently undo a newer change.
         });
 
         navigate(GatewayRoutes.getEndpointDetailsRoute(endpoint.endpoint_id));
@@ -287,37 +297,33 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     async (newName: string) => {
       if (!endpoint) return;
 
+      // useUpdateEndpointMutation refetches the endpoint and the endpoints list on success
       await updateEndpoint({
         endpointId: endpoint.endpoint_id,
         name: newName,
       });
-
-      // Invalidate the endpoint query to refetch the updated data
-      queryClient.invalidateQueries({ queryKey: ['gateway', 'endpoint', endpointId] });
-      queryClient.invalidateQueries({ queryKey: ['gateway', 'endpoints'] });
     },
-    [endpoint, updateEndpoint, queryClient, endpointId],
+    [endpoint, updateEndpoint],
   );
 
-  const handleUsageTrackingUpdate = useCallback(
-    async (enabled: boolean) => {
-      if (!endpoint) return;
-
-      const previousValue = form.getValues('usageTracking');
-      if (previousValue === enabled) return;
-
-      form.setValue('usageTracking', enabled);
-
+  // Tracing mode is not part of the form: the sidebar shows the endpoint's stored mode (or
+  // the one being saved) and saves changes on their own, so Cancel, form resets, and stale
+  // form values can't affect it.
+  const tracingMode: UsageTrackingMode = pendingTracingMode
+    ? pendingTracingMode
+    : endpoint
+      ? getEndpointUsageTrackingMode(endpoint)
+      : 'off';
+  const handleTracingModeUpdate = useCallback(
+    async (mode: UsageTrackingMode) => {
+      if (!endpoint || isUpdatingTracingModeNow() || getEndpointUsageTrackingMode(endpoint) === mode) return;
       try {
-        await updateEndpoint({
-          endpointId: endpoint.endpoint_id,
-          usage_tracking: enabled,
-        });
+        await updateTracingMode(mode);
       } catch {
-        form.setValue('usageTracking', previousValue);
+        // Errors are captured by mutation error state
       }
     },
-    [endpoint, form, updateEndpoint],
+    [endpoint, isUpdatingTracingModeNow, updateTracingMode],
   );
 
   const trafficSplitModels = form.watch('trafficSplitModels');
@@ -437,6 +443,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     isSubmitting,
     loadError: loadError as Error | null,
     mutationError,
+    tracingModeError,
     endpoint,
     existingEndpoints,
     isFormComplete,
@@ -444,6 +451,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     handleSubmit,
     handleCancel,
     handleNameUpdate,
-    handleUsageTrackingUpdate,
+    tracingMode,
+    handleTracingModeUpdate,
   };
 }

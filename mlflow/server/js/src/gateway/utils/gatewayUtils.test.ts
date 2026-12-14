@@ -1,5 +1,10 @@
-import { describe, it, expect } from '@jest/globals';
-import { generateCopyName, hasMixedTypeSafeProviders } from './gatewayUtils';
+import { describe, it, test, expect } from '@jest/globals';
+import {
+  generateCopyName,
+  getEndpointUsageTrackingMode,
+  getUsageTrackingFlags,
+  hasMixedTypeSafeProviders,
+} from './gatewayUtils';
 
 describe('gatewayUtils', () => {
   describe('hasMixedTypeSafeProviders', () => {
@@ -37,5 +42,30 @@ describe('gatewayUtils', () => {
     it('handles the original name being in the list', () => {
       expect(generateCopyName('my-endpoint', ['my-endpoint'])).toBe('my-endpoint-copy-1');
     });
+  });
+});
+
+describe('getEndpointUsageTrackingMode', () => {
+  test.each([
+    [false, false, 'off'],
+    [false, true, 'off'],
+    [true, true, 'metadata_only'],
+    [true, false, 'full'],
+    [undefined, undefined, 'off'],
+  ] as const)('usage_tracking=%s exclude_content=%s -> %s', (usageTracking, excludeContent, expected) => {
+    expect(getEndpointUsageTrackingMode({ usage_tracking: usageTracking, exclude_content: excludeContent })).toBe(
+      expected,
+    );
+  });
+});
+
+describe('getUsageTrackingFlags', () => {
+  test.each(['off', 'metadata_only', 'full'] as const)('round-trips %s', (mode) => {
+    const { usageTracking, excludeContent } = getUsageTrackingFlags(mode);
+    expect(getEndpointUsageTrackingMode({ usage_tracking: usageTracking, exclude_content: excludeContent })).toBe(mode);
+  });
+
+  test('never enables exclude_content without usage tracking', () => {
+    expect(getUsageTrackingFlags('off')).toEqual({ usageTracking: false, excludeContent: false });
   });
 });
