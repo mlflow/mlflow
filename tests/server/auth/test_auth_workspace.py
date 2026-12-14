@@ -291,6 +291,7 @@ class _TrackingStore:
         self._experiment_names = experiment_names or {}
         self._logged_model_experiments = logged_model_experiments or {}
         self._experiment_tags: dict[str, dict[str, str]] = {}
+        self._deleted_experiments: set[str] = set()
         self._gateway_secret_workspaces = gateway_secret_workspaces or {}
         self._gateway_endpoint_workspaces = gateway_endpoint_workspaces or {}
         self._gateway_model_def_workspaces = gateway_model_def_workspaces or {}
@@ -316,6 +317,7 @@ class _TrackingStore:
         return SimpleNamespace(
             experiment_id=experiment_id,
             workspace=self._experiment_workspaces[experiment_id],
+            lifecycle_stage="deleted" if experiment_id in self._deleted_experiments else "active",
         )
 
     def get_run(self, run_id: str):
@@ -1295,6 +1297,155 @@ def test_workspace_permission_max_merges_legacy_and_role(workspace_permission_se
 
     with workspace_context.WorkspaceContext("team-a"):
         assert auth_module.validate_can_create_experiment()
+
+
+@pytest.mark.parametrize(
+    ("permission", "allowed"),
+    [(MANAGE.name, True), (USE.name, True), (NO_PERMISSIONS.name, False)],
+)
+def test_demo_generate_requires_create_in_request_workspace(
+    workspace_permission_setup, permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, permission)
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+def test_demo_generate_denied_in_workspace_without_grant(workspace_permission_setup):
+    with workspace_context.WorkspaceContext("team-b"):
+        assert not auth_module.validate_can_generate_demo()
+
+
+def test_demo_generate_allowed_when_workspaces_disabled(workspace_permission_setup, monkeypatch):
+    _set_workspace_permission(
+        workspace_permission_setup["store"],
+        workspace_permission_setup["username"],
+        NO_PERMISSIONS.name,
+    )
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+
+    assert auth_module.validate_can_generate_demo()
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "pattern"),
+    [
+        ("experiment", "*"),
+        ("prompt", "*"),
+        ("prompt", "mlflow-demo.prompts.customer-support"),
+        ("prompt_version", "*"),
+        ("run", "*"),
+        ("trace", "*"),
+        ("assessment", "*"),
+        ("scorer", "*"),
+        ("scorer_version", "*"),
+        ("review_queue", "*"),
+    ],
+)
+def test_demo_generate_honors_create_deny(workspace_permission_setup, resource_type, pattern):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo()
+
+    _grant(store, username, "team-a", [(resource_type, pattern, DENY.name)])
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert not auth_module.validate_can_generate_demo()
+
+
+def _add_existing_demo_experiment(deleted: bool = False) -> None:
+    tracking_store = auth_module._get_tracking_store()
+    tracking_store._experiment_names["MLflow Demo"] = "1"
+    if deleted:
+        tracking_store._deleted_experiments.add("1")
+
+
+def _add_existing_demo_prompt(name: str = "mlflow-demo.prompts.customer-support") -> None:
+    registry_store = auth_module._get_model_registry_store()
+    registry_store._model_workspaces[name] = "team-a"
+    registry_store._prompts.add(name)
+
+
+@pytest.mark.parametrize(
+    ("workspace_permission", "experiment_permission", "allowed"),
+    [
+        (USE.name, None, False),
+        (USE.name, READ.name, False),
+        (USE.name, EDIT.name, True),
+        (MANAGE.name, None, True),
+    ],
+)
+def test_demo_generate_requires_update_on_existing_demo_experiment(
+    workspace_permission_setup, workspace_permission, experiment_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, workspace_permission)
+    _add_existing_demo_experiment()
+    if experiment_permission:
+        _grant(store, username, "team-a", [("experiment", "1", experiment_permission)])
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+@pytest.mark.parametrize(
+    ("experiment_permission", "allowed"), [(EDIT.name, False), (MANAGE.name, True)]
+)
+def test_demo_generate_requires_delete_to_restore_deleted_demo_experiment(
+    workspace_permission_setup, experiment_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _add_existing_demo_experiment(deleted=True)
+    _grant(store, username, "team-a", [("experiment", "1", experiment_permission)])
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+@pytest.mark.parametrize(
+    ("prompt_permission", "allowed"), [(None, False), (EDIT.name, False), (MANAGE.name, True)]
+)
+def test_demo_generate_requires_delete_on_existing_demo_prompts(
+    workspace_permission_setup, prompt_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _add_existing_demo_prompt()
+    if prompt_permission:
+        _grant(
+            store,
+            username,
+            "team-a",
+            [("prompt", "mlflow-demo.prompts.customer-support", prompt_permission)],
+        )
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+def test_demo_generate_denies_default_read_on_existing_demo_when_workspaces_disabled(
+    workspace_permission_setup, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    monkeypatch.setattr(
+        auth_module,
+        "auth_config",
+        auth_module.auth_config._replace(default_permission=READ.name),
+    )
+    assert auth_module.validate_can_generate_demo()
+
+    _add_existing_demo_experiment()
+
+    assert not auth_module.validate_can_generate_demo()
 
 
 def test_use_workspace_permission_allows_create_but_blocks_reads_and_writes_on_others(

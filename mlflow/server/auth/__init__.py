@@ -52,6 +52,7 @@ from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
 from mlflow.entities.experiment import Experiment
+from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.model_registry import RegisteredModel
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
@@ -2957,6 +2958,70 @@ def validate_can_create_experiment() -> bool:
     return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
 
 
+# Resource types the demo generators create in the request workspace besides the experiment
+# and the named prompts.
+_DEMO_GENERATED_SUB_RESOURCE_TYPES = (
+    RESOURCE_TYPE_PROMPT_VERSION,
+    RESOURCE_TYPE_RUN,
+    RESOURCE_TYPE_TRACE,
+    RESOURCE_TYPE_ASSESSMENT,
+    RESOURCE_TYPE_SCORER,
+    RESOURCE_TYPE_SCORER_VERSION,
+    RESOURCE_TYPE_REVIEW_QUEUE,
+)
+
+
+def _can_modify_existing_demo(username: str) -> bool:
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.base import DEMO_EXPERIMENT_NAME
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    # A refresh deletes and rewrites the data in an existing demo experiment, and deletes and
+    # re-registers any existing demo prompt (even when the experiment is gone), so it needs
+    # the same rights as doing that directly. Restoring a deleted experiment takes `can_delete`.
+    if experiment := _get_tracking_store().get_experiment_by_name(DEMO_EXPERIMENT_NAME):
+        permission = _get_experiment_permission(experiment.experiment_id, username)
+        if experiment.lifecycle_stage == LifecycleStage.DELETED:
+            if not permission.can_delete:
+                return False
+        elif not permission.can_update:
+            return False
+    registry_store = _get_model_registry_store()
+    for prompt_def in DEMO_PROMPTS:
+        prompt = _fetch_or_none(registry_store.get_registered_model, prompt_def.name)
+        if prompt is None:
+            continue
+        permission = _get_role_permission_or_default(
+            _role_permission_for_known_workspace(
+                username, "prompt", prompt.name, getattr(prompt, "workspace", None)
+            )
+        )
+        if not permission.can_delete:
+            return False
+    return True
+
+
+def validate_can_generate_demo() -> bool:
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    # Demo generation creates an experiment, prompts and their data in the request workspace
+    # with server privileges, so it takes the same create checks as creating each one directly.
+    return (
+        _user_can_create_in_workspace()
+        and _workspace_create_not_denied(RESOURCE_TYPE_EXPERIMENT)
+        and all(
+            _workspace_create_not_denied(RESOURCE_TYPE_PROMPT, prompt_def.name)
+            for prompt_def in DEMO_PROMPTS
+        )
+        and all(
+            _workspace_create_not_denied(resource_type)
+            for resource_type in _DEMO_GENERATED_SUB_RESOURCE_TYPES
+        )
+        and _can_modify_existing_demo(authenticate_request().username)
+    )
+
+
 def validate_can_create_registered_model() -> bool:
     """The created type's veto, on whichever family the request is creating.
 
@@ -3189,7 +3254,7 @@ def sender_is_admin():
 
 
 def _allow_authenticated():
-    # For routes open to any logged-in user (no tenant-scoped data): discovery, demo.
+    # For routes open to any logged-in user (no tenant-scoped data), such as discovery.
     return True
 
 
@@ -5768,8 +5833,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
     (INVOKE_GENAI_EVALUATE, "POST"): validate_can_invoke_genai_evaluate,
-    # Demo: generate is open to any authenticated user; delete is admin-only.
-    (DEMO_GENERATE, "POST"): _allow_authenticated,
+    # Demo: generate needs create rights in the request workspace; delete is admin-only.
+    (DEMO_GENERATE, "POST"): validate_can_generate_demo,
     (DEMO_DELETE, "POST"): sender_is_admin,
     # Discovery + config back the gateway UI for any signed-in user: static capability
     # lists and provider/secret setup shapes, with no tenant-scoped secret material.
