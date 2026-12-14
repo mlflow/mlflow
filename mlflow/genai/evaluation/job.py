@@ -68,7 +68,11 @@ def invoke_genai_evaluate_job(
         linked_trace_ids = [trace_id for trace_id in trace_ids if trace_id in experiment_trace_ids]
         for i in range(0, len(linked_trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
             client.link_traces_to_run(linked_trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
-        traces = tracing_client.batch_get_traces(linked_trace_ids) if linked_trace_ids else []
+        traces = (
+            tracing_client.batch_get_traces(linked_trace_ids, experiment_ids=[experiment_id])
+            if linked_trace_ids
+            else []
+        )
         # Reconstructing a custom scorer executes its code, which is permitted only in the
         # executor (never in the tracking server process).
         with _job_executor_scorer_context():

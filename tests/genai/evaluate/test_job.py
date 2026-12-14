@@ -60,7 +60,9 @@ def test_invoke_genai_evaluate_job_success():
         )
 
         mock_client.link_traces_to_run.assert_called_once_with(["trace-1", "trace-2"], "run-123")
-        mock_client._tracing_client.batch_get_traces.assert_called_once_with(["trace-1", "trace-2"])
+        mock_client._tracing_client.batch_get_traces.assert_called_once_with(
+            ["trace-1", "trace-2"], experiment_ids=["exp-123"]
+        )
         assert mock_validate.call_count == 2
 
         # Run reuse is the whole reason the handler creates the run upfront —
@@ -151,7 +153,9 @@ def test_invoke_genai_evaluate_job_skips_traces_outside_experiment(
     mock_client._tracing_client.store.batch_get_trace_infos.assert_called_once_with(
         ["trace-1", "trace-2"], experiment_ids=["exp-123"]
     )
-    mock_client._tracing_client.batch_get_traces.assert_called_once_with(["trace-1"])
+    mock_client._tracing_client.batch_get_traces.assert_called_once_with(
+        ["trace-1"], experiment_ids=["exp-123"]
+    )
     if job_experiment_id is None:
         mock_client.get_run.assert_called_once_with("run-123")
     else:
@@ -179,7 +183,9 @@ def test_invoke_genai_evaluate_job_links_experiment_traces_whose_spans_are_not_l
         )
 
     mock_client.link_traces_to_run.assert_called_once_with(["trace-1", "trace-2"], "run-123")
-    mock_client._tracing_client.batch_get_traces.assert_called_once_with(["trace-1", "trace-2"])
+    mock_client._tracing_client.batch_get_traces.assert_called_once_with(
+        ["trace-1", "trace-2"], experiment_ids=["exp-123"]
+    )
     mock_evaluate.assert_called_once_with(data=[own_trace], scorers=[mock_validate.return_value])
 
 

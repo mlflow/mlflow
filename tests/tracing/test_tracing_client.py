@@ -232,6 +232,68 @@ def test_batch_get_traces_without_location():
     mock_store.batch_get_traces.assert_called_once_with(["id1"], None)
 
 
+def test_batch_get_traces_scopes_every_store_read_to_experiment_ids(db_uri):
+    mlflow.set_tracking_uri(db_uri)
+    experiment_id = mlflow.set_experiment("own").experiment_id
+    other_experiment_id = mlflow.create_experiment("other")
+    trace_ids = []
+    for i in range(2):
+        with mlflow.start_span(name=f"span_{i}") as span:
+            span.set_inputs({"question": i})
+        trace_ids.append(span.trace_id)
+    mlflow.flush_trace_async_logging()
+    client = TracingClient()
+    client.store.set_trace_tag(
+        trace_ids[1], TraceTagKey.SPANS_LOCATION, SpansLocation.ARTIFACT_REPO
+    )
+
+    with (
+        patch.object(
+            client.store, "batch_get_trace_infos", wraps=client.store.batch_get_trace_infos
+        ) as mock_get_infos,
+        patch.object(
+            client.store, "batch_get_traces", wraps=client.store.batch_get_traces
+        ) as mock_get_traces,
+        patch.object(
+            TracingClient, "_download_spans_from_artifact_repo", return_value=None
+        ) as mock_download,
+    ):
+        assert client.batch_get_traces(trace_ids, experiment_ids=[other_experiment_id]) == []
+        mock_get_infos.assert_called_once_with(trace_ids, experiment_ids=[other_experiment_id])
+        mock_download.assert_not_called()
+
+        # Control: in their own experiment, both the DB-backed and artifact-backed reads happen.
+        traces = client.batch_get_traces(trace_ids, experiment_ids=[experiment_id])
+        assert [t.info.trace_id for t in traces] == trace_ids[:1]
+        mock_get_traces.assert_called_once_with(trace_ids[:1], None, experiment_ids=[experiment_id])
+        mock_download.assert_called_once()
+        assert mock_download.call_args.args[0].trace_id == trace_ids[1]
+
+
+def test_batch_get_traces_scopes_archive_and_fallback_reads_to_experiment_ids():
+    mock_store = Mock()
+    archived_info = TraceInfo(
+        trace_id="id1",
+        trace_location=TraceLocation.from_experiment_id("0"),
+        request_time=1000,
+        state=TraceState.OK,
+        tags={TraceTagKey.SPANS_LOCATION: SpansLocation.ARCHIVE_REPO},
+    )
+    mock_store.batch_get_trace_infos.return_value = [archived_info]
+    mock_store.batch_get_traces.return_value = ["trace1"]
+
+    with patch("mlflow.tracing.client._get_store", return_value=mock_store):
+        client = TracingClient()
+        assert client.batch_get_traces(["id1"], experiment_ids=["0"]) == ["trace1"]
+        mock_store.batch_get_trace_infos.assert_called_once_with(["id1"], experiment_ids=["0"])
+        mock_store.batch_get_traces.assert_called_once_with(["id1"], None, experiment_ids=["0"])
+
+        mock_store.reset_mock()
+        mock_store.batch_get_trace_infos.side_effect = MlflowNotImplementedException()
+        assert client.batch_get_traces(["id1"], experiment_ids=["0"]) == ["trace1"]
+        mock_store.batch_get_traces.assert_called_once_with(["id1"], None, experiment_ids=["0"])
+
+
 _REQUEST_CTX = contextvars.ContextVar("request_ctx", default=None)
 
 
