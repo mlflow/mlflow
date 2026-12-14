@@ -5,6 +5,16 @@ from typing import Any
 
 from mlflow.entities.secret_info import SecretInfo
 
+_SECRET_METHOD_NOT_FOUND = object()
+_SECRET_METHOD_COUNTERPARTS = {
+    "create_secret": "create_gateway_secret",
+    "create_gateway_secret": "create_secret",
+    "update_secret": "update_gateway_secret",
+    "update_gateway_secret": "update_secret",
+    "delete_secret": "delete_gateway_secret",
+    "delete_gateway_secret": "delete_secret",
+}
+
 
 def _secret_method_alias(defining_class, name, counterpart, template, has_defined_counterpart):
     @wraps(template)
@@ -146,6 +156,31 @@ class SecretsStoreMixin:
     create_gateway_secret = create_secret
     update_gateway_secret = update_secret
     delete_gateway_secret = delete_secret
+
+    def __getattribute__(self, name):
+        # Resolve hooks during lookup so captured methods and super() can continue directly.
+        counterpart = _SECRET_METHOD_COUNTERPARTS.get(name)
+        if counterpart is not None:
+            try:
+                namespace = super().__getattribute__("__dict__")
+            except AttributeError:
+                return super().__getattribute__(name)
+            if name not in namespace:
+                instance_method = namespace.get(counterpart, _SECRET_METHOD_NOT_FOUND)
+                if instance_method is not _SECRET_METHOD_NOT_FOUND:
+                    for candidate in (name, counterpart):
+                        for base in type(self).__mro__:
+                            method = vars(base).get(candidate, _SECRET_METHOD_NOT_FOUND)
+                            if method is not _SECRET_METHOD_NOT_FOUND:
+                                descriptor_type = type(method)
+                                if hasattr(descriptor_type, "__get__") and (
+                                    hasattr(descriptor_type, "__set__")
+                                    or hasattr(descriptor_type, "__delete__")
+                                ):
+                                    return super().__getattribute__(name)
+                                break
+                    return instance_method
+        return super().__getattribute__(name)
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
