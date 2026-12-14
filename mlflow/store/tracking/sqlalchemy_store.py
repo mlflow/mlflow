@@ -4774,7 +4774,7 @@ class SqlAlchemyStore(
 
             if allowed_experiment_ids is not None:
                 other_links = self._dataset_experiment_links(session).filter(
-                    SqlEntityAssociation.destination_id.not_in(allowed_experiment_ids)
+                    ~_dataset_link_experiment_predicate(allowed_experiment_ids, self._get_dialect())
                 )
                 query = query.filter(
                     SqlEvaluationDataset.dataset_id.not_in(
@@ -7428,6 +7428,26 @@ def _get_search_experiments_order_by_clauses(order_by):
 
 
 # Keep child-query IN clauses below SQLite and MSSQL bound-parameter limits.
+
+
+# SQL Server limits a statement to 2,100 parameters. A longer list of experiment IDs is passed
+# to it as one JSON parameter, which leaves room for the search scope, filters and pagination.
+_MSSQL_MAX_BOUND_EXPERIMENT_IDS = 500
+
+
+def _dataset_link_experiment_predicate(experiment_ids: list[str], dialect: str):
+    """
+    A predicate on ``SqlEntityAssociation`` rows that link an evaluation dataset to one of
+    ``experiment_ids``.
+    """
+    if dialect == MSSQL and len(experiment_ids) > _MSSQL_MAX_BOUND_EXPERIMENT_IDS:
+        rows = func.OPENJSON(
+            sqlalchemy.literal(json.dumps(experiment_ids), type_=sqlalchemy.UnicodeText())
+        ).table_valued("key", "value", "type")
+        return exists(
+            select(1).select_from(rows).where(rows.c.value == SqlEntityAssociation.destination_id)
+        )
+    return SqlEntityAssociation.destination_id.in_(experiment_ids)
 
 
 def _get_search_datasets_filter_clauses(parsed_filters, dialect):

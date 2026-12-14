@@ -3,11 +3,17 @@ import time
 from unittest import mock
 
 import pytest
+import sqlalchemy
+from sqlalchemy.dialects import mssql
 
 from mlflow.entities.dataset_record import DatasetRecord
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
-from mlflow.store.tracking.dbmodels.models import SqlEvaluationDatasetRecord
+from mlflow.store.tracking.dbmodels.models import SqlEntityAssociation, SqlEvaluationDatasetRecord
+from mlflow.store.tracking.sqlalchemy_store import (
+    _MSSQL_MAX_BOUND_EXPERIMENT_IDS,
+    _dataset_link_experiment_predicate,
+)
 from mlflow.utils import mlflow_tags
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
@@ -405,6 +411,44 @@ def test_dataset_search_allowed_experiment_ids(store, allowed, expected_names):
         allowed_experiment_ids=(None if allowed is None else [experiments[key] for key in allowed]),
     )
     assert [dataset.name for dataset in results] == expected_names
+
+
+def test_dataset_search_with_more_allowed_experiment_ids_than_sql_server_parameters(store):
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
+    store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
+    # SQL Server rejects a statement with more than 2,100 parameters.
+    other_ids = [str(10**9 + index) for index in range(2200)]
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a],
+        max_results=1,
+        order_by=["name ASC"],
+        allowed_experiment_ids=[exp_a, *other_ids],
+    )
+    assert [dataset.name for dataset in results] == ["dataset-a"]
+    assert results.token is None
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a],
+        order_by=["name ASC"],
+        allowed_experiment_ids=[*other_ids, exp_b, exp_a],
+    )
+    assert [dataset.name for dataset in results] == ["dataset-a", "dataset-b"]
+
+
+@pytest.mark.parametrize(
+    "size", [_MSSQL_MAX_BOUND_EXPERIMENT_IDS, _MSSQL_MAX_BOUND_EXPERIMENT_IDS + 1, 2500]
+)
+def test_allowed_experiment_ids_use_bounded_sql_server_parameters(size):
+    experiment_ids = [str(index) for index in range(size)]
+    query = sqlalchemy.select(SqlEntityAssociation.source_id).where(
+        ~_dataset_link_experiment_predicate(experiment_ids, "mssql")
+    )
+    compiled = query.compile(dialect=mssql.dialect(), compile_kwargs={"render_postcompile": True})
+
+    assert ("OPENJSON" in str(compiled)) is (size > _MSSQL_MAX_BOUND_EXPERIMENT_IDS)
+    assert len(compiled.params) <= _MSSQL_MAX_BOUND_EXPERIMENT_IDS
 
 
 def test_search_dataset_experiment_ids(store):
