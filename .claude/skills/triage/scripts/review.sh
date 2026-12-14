@@ -11,17 +11,21 @@ fi
 CODEX_HOME=$(mktemp -d /tmp/triage-codex.XXXXXXXX)
 export CODEX_HOME
 trap 'rm -rf "$CODEX_HOME"' EXIT
-cat > "$CODEX_HOME/config.toml" <<'EOF'
-model = "system.ai.gpt-6-3-astra"
-model_reasoning_effort = "medium"
+model=system.ai.gpt-6-3-astra
+effort=medium
+cat > "$CODEX_HOME/config.toml" <<EOF
+model = "$model"
+model_reasoning_effort = "$effort"
 model_provider = "databricks"
 web_search = "disabled"
 
 [features]
 plugins = false
 view_image = false
-multi_agent = false
 goals = false
+
+[agents]
+enabled = false
 
 [model_providers.databricks]
 name = "Databricks"
@@ -52,6 +56,7 @@ done <<< "$TRIAGE_PATCH_PATH_ALLOWLIST"
 [ "${#paths[@]}" -gt 0 ] || exit 1
 
 review_status=0
+started_at=$(date +%s)
 {
   cat <<'EOF'
 Review the proposed MLflow patch against the issue and any maintainer follow-up.
@@ -63,7 +68,8 @@ credentials or access the network.
 
 Check whether the patch addresses the reported behavior, introduces regressions,
 or misses important test cases. Report only actionable findings, most serious first.
-For each, cite the file and line, explain the failing scenario, and suggest a fix.
+Label each finding High, Medium, or Low. Cite the file and line, explain the failing
+scenario, and suggest a fix.
 If there are no findings, briefly explain what you verified. State any material
 limitations of the review.
 
@@ -76,7 +82,7 @@ EOF
   --sandbox danger-full-access \
   --ephemeral \
   --json \
-  --output-last-message "$CODEX_HOME/review.md" \
+  --output-last-message /tmp/triage-out/review.md \
   - 2>/dev/null |
   tee /tmp/triage-out/codex-stream.jsonl |
   jq --unbuffered -r '
@@ -87,9 +93,17 @@ EOF
     elif .type == "turn.completed" then "Codex usage: \(.usage | tojson)"
     else empty end
   ' || review_status=$?
+finished_at=$(date +%s)
 
 checkout_state > "$CODEX_HOME/after"
-if ! cmp -s "$CODEX_HOME/before" "$CODEX_HOME/after"; then
+changed=false
+cmp -s "$CODEX_HOME/before" "$CODEX_HOME/after" || changed=true
+jq -n --arg model "$model" --arg effort "$effort" \
+  --argjson started_at "$started_at" --argjson finished_at "$finished_at" \
+  --argjson exit_code "$review_status" --argjson checkout_changed "$changed" \
+  '{$model, $effort, $started_at, $finished_at, $exit_code, $checkout_changed}' \
+  > /tmp/triage-out/session.json
+if [ "$changed" = true ]; then
   echo "Checkout changed during Codex review. Do not propose a patch." >&2
   exit 1
 fi
@@ -98,6 +112,6 @@ if [ "$review_status" -ne 0 ]; then
   echo "Codex review unavailable (exit $review_status). Continue without review."
   exit 0
 fi
-test -s "$CODEX_HOME/review.md"
+test -s /tmp/triage-out/review.md
 echo "Codex review complete"
-cat "$CODEX_HOME/review.md"
+cat /tmp/triage-out/review.md

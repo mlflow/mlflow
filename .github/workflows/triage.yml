@@ -626,6 +626,8 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
   triage:
     needs: [issue, label, start_triage]
+    outputs:
+      codex_artifact_id: ${{ steps.codex_stream.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -1019,11 +1021,14 @@ jobs:
 
           report_fd = os.open("/tmp/triage-out", flags | os.O_DIRECTORY)
           try:
-              # Preserve the review stream even if triage stopped before writing its payload.
-              try:
-                  copy_regular(report_fd, "codex-stream.jsonl", temp / "codex-stream.jsonl")
-              except FileNotFoundError:
-                  pass
+              # Keep partial review results even if triage stopped before writing its payload.
+              codex = temp / "codex"
+              codex.mkdir(mode=0o700)
+              for name in ("codex-stream.jsonl", "review.md", "session.json"):
+                  try:
+                      copy_regular(report_fd, name, codex / name)
+                  except FileNotFoundError:
+                      pass
               copy_regular(report_fd, "payload.json", stage / "payload.json")
               try:
                   copy_regular(report_fd, "fix.patch", stage / "fix.patch")
@@ -1047,12 +1052,13 @@ jobs:
           finally:
               os.close(report_fd)
           PY
-      - name: Upload Codex stream
+      - name: Upload Codex review
+        id: codex_stream
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: codex-stream-${{ github.run_id }}
-          path: ${{ runner.temp }}/codex-stream.jsonl
+          path: ${{ runner.temp }}/codex
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
@@ -1128,6 +1134,27 @@ jobs:
             echo "Tagged trace $trace_id"
             echo "Tagged trace \`$trace_id\` with \`$tags\`" >> "$GITHUB_STEP_SUMMARY"
           done
+  codex_review:
+    needs: triage
+    if: always() && needs.triage.outputs.codex_artifact_id != ''
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .claude/skills/triage/scripts/codex_summary.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codex-stream-${{ github.run_id }}
+          path: ${{ runner.temp }}/codex
+      - name: Summarize Codex review
+        run: |
+          python3 .claude/skills/triage/scripts/codex_summary.py "$RUNNER_TEMP/codex" >> "$GITHUB_STEP_SUMMARY"
   post_triage:
     needs: [issue, label, start_triage, triage]
     if: always() && needs.issue.result == 'success' && needs.start_triage.result == 'success'
