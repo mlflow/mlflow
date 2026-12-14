@@ -69,7 +69,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.analytics import trace_correlation
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
-from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracking import (
@@ -198,6 +198,8 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 _SPAN_SEARCH_TIMESTAMP_TOLERANCE_MS = 10_000
+
+_ARCHIVE_TRACE_TAG_KEYS = frozenset({TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION})
 
 
 def _stringify_trace_value(value: Any) -> str | None:
@@ -1377,6 +1379,64 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             # TODO: Implement pagination with page_token
             return PagedList(data_points, None)
 
+    def _validate_trace_tag_keys_do_not_alias_archive_tags(
+        self, session: Session, trace_id: str, keys: Iterable[str], *, deleting: bool = False
+    ) -> None:
+        # On databases with case- or accent-insensitive collations (e.g., MySQL, SQL Server),
+        # a key such as `MLFLOW.TRACE.ARCHIVELOCATION` matches the reserved row, so setting it
+        # would rewrite that row's key and value, and deleting it would remove the row. Either
+        # way, the payload cleanup in `delete_traces` would lose track of `traces.pb`.
+        keys = [key for key in keys if key not in _ARCHIVE_TRACE_TAG_KEYS]
+        if not keys:
+            return
+        if self._tracking_store.db_type != SQLITE:
+            # Hold the same trace row lock as `_finalize_archived_trace()` so archival cannot
+            # write the reserved rows between this check and the mutation.
+            (
+                self
+                ._trace_row_lock_query(session, [trace_id])
+                .with_entities(SqlTraceInfo.request_id)
+                .all()
+            )
+        # Under MySQL REPEATABLE READ, a plain read uses the transaction's snapshot, which can
+        # predate reserved rows that archival committed before the lock above was granted.
+        # - A delete removes whichever row currently matches, so it reads all keys with a
+        #   locking read, which sees the current rows.
+        # - A set can't do that: a locking read of a missing key takes a gap lock, and two sets of
+        #   the same key on different traces would then deadlock on their inserts. For a key the
+        #   snapshot doesn't have, `merge()` inserts, and the INSERT's primary key check rejects a
+        #   key that aliases a committed reserved row. For a key the snapshot has, `merge()`
+        #   updates that row in place, and archival may have rewritten it to the reserved key
+        #   since. So re-read only those rows with a locking read, which locks just the rows.
+        is_mysql = self._tracking_store.db_type == MYSQL
+        stored_keys = self._select_trace_tag_keys(
+            session, trace_id, keys, for_update=deleting and is_mysql
+        )
+        if is_mysql and not deleting and stored_keys:
+            stored_keys = self._select_trace_tag_keys(
+                session, trace_id, stored_keys, for_update=True
+            )
+        if aliased_key := next((k for k in stored_keys if k in _ARCHIVE_TRACE_TAG_KEYS), None):
+            raise MlflowException.invalid_parameter_value(
+                f"Tag keys {keys} conflict with the reserved tag '{aliased_key}' on trace "
+                f"'{trace_id}' under the database collation."
+            )
+
+    def _select_trace_tag_keys(
+        self, session: Session, trace_id: str, keys: list[str], *, for_update: bool
+    ) -> list[str]:
+        """Return the stored keys of the trace's tags that the database matches to ``keys``."""
+        stored_keys = []
+        # Batch the keys: a legacy end-trace update can carry more tags than a statement may bind.
+        for keys_chunk in chunk_list(keys, self._TRACE_BATCH_QUERY_ID_CHUNK_SIZE):
+            query = session.query(SqlTraceTag.key).filter(
+                SqlTraceTag.request_id == trace_id, SqlTraceTag.key.in_(keys_chunk)
+            )
+            if for_update:
+                query = query.with_for_update()
+            stored_keys.extend(key for (key,) in query.all())
+        return stored_keys
+
     def set_trace_tag(self, trace_id: str, key: str, value: str):
         """
         Set a tag on the trace with the given trace_id.
@@ -1395,6 +1455,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 sql_trace_info = self._get_sql_trace_info(session, trace_id)
                 sql_trace_info.trace_name = value
             else:
+                self._validate_trace_tag_keys_do_not_alias_archive_tags(session, trace_id, [key])
                 session.merge(SqlTraceTag(request_id=trace_id, key=key, value=value))
 
     def delete_trace_tag(self, trace_id: str, key: str):
@@ -1416,6 +1477,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     )
                 sql_trace_info.trace_name = None
                 return
+            self._validate_trace_tag_keys_do_not_alias_archive_tags(
+                session, trace_id, [key], deleting=True
+            )
             deleted = (
                 session
                 .query(SqlTraceTag)
@@ -1655,6 +1719,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             )
             .with_entities(
                 SqlTraceInfo.request_id,
+                spans_location_tag.key,
+                archive_location_tag.key,
                 archive_location_tag.value,
             )
             .filter(
@@ -1663,12 +1729,20 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             )
             .all()
         )
+        # Re-check the tag keys in Python: databases with case- or accent-insensitive default
+        # collations (e.g., MySQL, SQL Server) also match keys that only look like the reserved
+        # ones, and those must not decide which payload URI gets deleted.
         return [
             _TraceDeleteSelection(
                 trace_id=trace_id,
-                archived_artifact_uri=archived_artifact_uri,
+                archived_artifact_uri=(
+                    archived_artifact_uri
+                    if archive_location_key == TraceTagKey.ARCHIVE_LOCATION
+                    else None
+                ),
             )
-            for trace_id, archived_artifact_uri in rows
+            for trace_id, spans_location_key, archive_location_key, archived_artifact_uri in rows
+            if spans_location_key == TraceTagKey.SPANS_LOCATION
         ]
 
     @staticmethod
@@ -4297,6 +4371,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             tags = dict(tags)
             if TraceTagKey.TRACE_NAME in tags:
                 sql_trace_info.trace_name = validate_trace_name(tags.pop(TraceTagKey.TRACE_NAME))
+            self._validate_trace_tag_keys_do_not_alias_archive_tags(session, request_id, tags)
             session.merge(sql_trace_info)
             # Merge metadata in sorted key order so concurrent writers acquire the
             # trace_request_metadata PK-index locks in a consistent order and cannot

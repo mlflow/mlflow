@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## 3.8.3 (2026-12-14)
+
+MLflow 3.8.3 is a patch release that includes a bug fix for `spark_udf` environment packaging on Databricks Serverless.
+
+Bug fixes:
+
+- [Scoring] Avoid `..` symlinks in prebuilt `spark_udf` environment archives (#28816, @joshuawong-db)
+
+Small bug fixes and documentation updates:
+
+#28634, @joshuawong-db
+
+## 3.12.2 (2026-12-14)
+
+MLflow 3.12.2 is a patch release that fixes `spark_udf` environment archives being rejected on Databricks Serverless.
+
+Bug fixes:
+
+- [Scoring] Avoid `..` symlinks in prebuilt `spark_udf` environment archives (#28817, @joshuawong-db)
+
 ## 3.12.1 (2026-12-10)
 
 MLflow 3.12.1 is a patch release that includes bug fixes for Databricks runtime version parsing and `spark_udf` environment packaging.

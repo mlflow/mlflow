@@ -8897,25 +8897,26 @@ def _generate_demo():
     features = request_json.get("features")
 
     store = _get_tracking_store()
-    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-
     generator_names = demo_registry.list_generators()
     if features is not None:
         generator_names = [n for n in generator_names if n in features]
 
-    all_exist = False
-    if experiment and experiment.lifecycle_stage == "active":
-        all_exist = all(demo_registry.get(name)().is_generated() for name in generator_names)
-
-    if experiment and all_exist:
-        return jsonify({
-            "status": "exists",
-            "experiment_id": experiment.experiment_id,
-            "features_generated": [],
-            "navigation_url": f"/experiments/{experiment.experiment_id}",
-        })
-
+    # Hold the lock while checking so a request made during an in-progress generation waits
+    # for it instead of seeing a partially generated demo experiment.
     with _demo_generate_lock:
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        all_exist = False
+        if experiment and experiment.lifecycle_stage == "active":
+            all_exist = all(demo_registry.get(name)().is_generated() for name in generator_names)
+
+        if experiment and all_exist:
+            return jsonify({
+                "status": "exists",
+                "experiment_id": experiment.experiment_id,
+                "features_generated": [],
+                "navigation_url": f"/experiments/{experiment.experiment_id}",
+            })
+
         results = generate_all_demos(features=features)
 
     experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
