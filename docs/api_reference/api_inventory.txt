@@ -1693,6 +1693,7 @@ mlflow.log_table
 mlflow.log_text
 mlflow.log_trace
 mlflow.login
+mlflow.mem0.autolog
 mlflow.metrics.EvaluationMetric
 mlflow.metrics.MetricValue
 mlflow.metrics.ari_grade_level

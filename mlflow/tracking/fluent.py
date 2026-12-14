@@ -3794,6 +3794,7 @@ def autolog(
         "google.generativeai": "mlflow.gemini",
         "litellm": "mlflow.litellm",
         "llama_index.core": "mlflow.llama_index",
+        "mem0": "mlflow.mem0",
         "langchain": "mlflow.langchain",
         "dspy": "mlflow.dspy",
         "crewai": "mlflow.crewai",

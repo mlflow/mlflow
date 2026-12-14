@@ -1155,6 +1155,20 @@ groq:
     test_tracing_sdk: true
     test_every_n_versions: 10
 
+mem0:
+  package_info:
+    genai: true
+    repo: https://github.com/mem0ai/mem0/tree/HEAD
+    pip_release: "mem0ai"
+    install_dev: |
+      uv pip install --system "git+https://github.com/mem0ai/mem0"
+  autologging:
+    minimum: "2.0.0"
+    maximum: "2.2.1"
+    run: pytest tests/mem0
+    test_tracing_sdk: true
+    test_every_n_versions: 4
+
 bedrock:
   package_info:
     genai: true

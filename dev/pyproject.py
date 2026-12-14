@@ -93,6 +93,7 @@ TRACING_INCLUDE_FILES = [
     "mlflow.langchain*",
     "mlflow.litellm*",
     "mlflow.llama_index*",
+    "mlflow.mem0*",
     "mlflow.mistral*",
     "mlflow.openai*",
     "mlflow.strands*",

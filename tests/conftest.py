@@ -629,6 +629,7 @@ def pytest_ignore_collect(collection_path, config):
             "tests/keras",
             "tests/keras_core",
             "tests/llama_index",
+            "tests/mem0",
             "tests/langchain",
             "tests/langgraph",
             "tests/lightgbm",

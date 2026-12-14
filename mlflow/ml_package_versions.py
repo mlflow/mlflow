@@ -195,6 +195,15 @@ _ML_PACKAGE_VERSIONS = {
             "maximum": "1.7.0"
         }
     },
+    "mem0": {
+        "package_info": {
+            "pip_release": "mem0ai"
+        },
+        "autologging": {
+            "minimum": "2.0.0",
+            "maximum": "2.2.1"
+        }
+    },
     "bedrock": {
         "package_info": {
             "pip_release": "boto3",
@@ -476,6 +485,7 @@ GENAI_FLAVOR_TO_MODULE_NAME = {
     "strands": "strands",
     "mistral": "mistralai",
     "groq": "groq",
+    "mem0": "mem0",
     "bedrock": "boto3"
 }
 

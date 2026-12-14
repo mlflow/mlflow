@@ -1,0 +1,116 @@
+---
+title: Tracing Mem0
+description: Trace Mem0 memory operations with MLflow to see what your agent stored and retrieved, and when.
+sidebar_label: Mem0
+keywords: [mem0, memory, agent memory, tracing, mlflow]
+---
+
+import { APILink } from "@site/src/components/APILink";
+import StepHeader from "@site/src/components/StepHeader";
+import ServerSetup from "@site/src/content/setup_server_slim.mdx";
+
+# Tracing Mem0
+
+[Mem0](https://github.com/mem0ai/mem0) is a memory layer for AI agents. [MLflow Tracing](/genai/tracing) records Mem0 memory operations when auto-tracing is enabled with the <APILink fn="mlflow.mem0.autolog" /> function, so you can see which memories an agent wrote and which ones it read back before it answered.
+
+MLflow captures the following for each Mem0 call:
+
+- The operation and its arguments, such as the query, the messages and the `filters`
+- The memories that a read returned, as retriever documents with their id, score and other metadata
+- The result of a write
+- The `user_id`, `agent_id` and `run_id` that scope the call, as span attributes
+- Latency, and any exception that was raised
+
+Memory reads are logged as `RETRIEVER` spans and writes as `MEMORY` spans:
+
+| Method    | Span type   |
+| :-------- | :---------- |
+| `search`  | `RETRIEVER` |
+| `get`     | `RETRIEVER` |
+| `get_all` | `RETRIEVER` |
+| `add`     | `MEMORY`    |
+| `update`  | `MEMORY`    |
+| `delete`  | `MEMORY`    |
+
+Because retrieved memories are logged as documents, they appear as retrieval context to scorers that read retriever spans.
+
+## Getting Started
+
+<StepHeader number={1} title="Install Dependencies" />
+
+```bash
+pip install mlflow mem0ai
+```
+
+<StepHeader number={2} title="Start MLflow Server" />
+
+<ServerSetup />
+
+<StepHeader number={3} title="Enable Tracing and Use Mem0" />
+
+```python
+import mlflow
+from mem0 import Memory
+
+# Enable auto-tracing for Mem0
+mlflow.mem0.autolog()
+
+# Set a tracking URI and an experiment
+mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_experiment("Mem0")
+
+# The default configuration uses OpenAI, so OPENAI_API_KEY must be set
+memory = Memory()
+
+memory.add(
+    [{"role": "user", "content": "I'm vegetarian and I don't like mushrooms."}],
+    user_id="alice",
+)
+memories = memory.search("What should I cook for dinner?", filters={"user_id": "alice"})
+```
+
+When Mem0 is used inside a traced function, its spans are nested under the caller, so a single trace shows the memories an agent read and wrote while handling a request:
+
+```python
+@mlflow.trace(span_type="AGENT")
+def answer(question: str, user_id: str) -> str:
+    memories = memory.search(question, filters={"user_id": user_id})
+    ...  # call the LLM with the memories as context
+    memory.add([{"role": "user", "content": question}], user_id=user_id)
+    return response
+```
+
+<StepHeader number={4} title="View Traces in MLflow UI" />
+
+Browse to the MLflow UI at http://localhost:5000 (or your MLflow server URL) to see the traces for the Mem0 calls.
+
+## Supported APIs
+
+`Memory` and `AsyncMemory` (open source), and `MemoryClient` and `AsyncMemoryClient` (Mem0 Platform) are traced.
+
+| Normal | Async |
+| :----: | :---: |
+|   ✅   |  ✅   |
+
+When `infer=True`, `add` calls an LLM to extract memories. If auto-tracing is also enabled for that LLM provider (for example with `mlflow.openai.autolog()`), the LLM calls appear as child spans of the `add` span.
+
+## Redacting Memory Content
+
+Memory text is logged in span inputs and outputs. To keep it out of traces, register a span processor with <APILink fn="mlflow.tracing.configure" />:
+
+```python
+import mlflow
+
+
+def redact_memory_content(span):
+    if span.name.startswith(("Memory.", "AsyncMemory.", "MemoryClient.", "AsyncMemoryClient.")):
+        span.set_inputs(dict.fromkeys(span.inputs or {}, "[REDACTED]"))
+        span.set_outputs("[REDACTED]")
+
+
+mlflow.tracing.configure(span_processors=[redact_memory_content])
+```
+
+## Disable auto-tracing
+
+Auto tracing for Mem0 can be disabled globally by calling `mlflow.mem0.autolog(disable=True)` or `mlflow.autolog(disable=True)`.
