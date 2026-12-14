@@ -4,7 +4,6 @@
 # To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # To publish the review, use the default branch for --ref and set -F dry_run=false.
 # Override either setting for one review with /review -m system.ai.claude-sonnet-5-5 -e high.
-# The long forms are --model and --effort.
 name: Review
 
 on:
