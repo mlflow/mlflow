@@ -830,6 +830,7 @@ def test_scorer_detection_job_names_match_registered_jobs():
     from mlflow.genai.scorers.job import (
         invoke_scorer_job,
         run_online_session_scorer_job,
+        run_online_trace_scorer_dry_run_job,
         run_online_trace_scorer_job,
     )
     from mlflow.genai.scorers.scorer_utils import _scorer_job_param_names
@@ -841,6 +842,7 @@ def test_scorer_detection_job_names_match_registered_jobs():
         invoke_genai_evaluate_job._job_fn_metadata.name,
         run_online_trace_scorer_job._job_fn_metadata.name,
         run_online_session_scorer_job._job_fn_metadata.name,
+        run_online_trace_scorer_dry_run_job._job_fn_metadata.name,
     }
     assert detected == registered
 

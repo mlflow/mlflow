@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import json
 import threading
 import uuid
@@ -6,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mlflow.entities import AssessmentSourceType, Trace, TraceData, TraceInfo
+from mlflow.entities import AssessmentSourceType, Feedback, Trace, TraceData, TraceInfo
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer
 from mlflow.genai.evaluation.rate_limiter import NoOpRateLimiter, RPSRateLimiter
@@ -16,7 +17,7 @@ from mlflow.genai.judges.adapters.rate_limit_retry_adapters import (
     register_retry_adapter,
 )
 from mlflow.genai.scorers.base import _UnexecutedDecoratorScorer
-from mlflow.genai.scorers.builtin_scorers import Completeness
+from mlflow.genai.scorers.builtin_scorers import Completeness, ConversationCompleteness
 from mlflow.genai.scorers.online.container_scoring import OnlineContainerScorer
 from mlflow.genai.scorers.online.entities import OnlineScorer, OnlineScoringConfig
 from mlflow.genai.scorers.online.sampler import OnlineScorerSampler
@@ -27,9 +28,11 @@ from mlflow.genai.scorers.online.trace_checkpointer import (
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
 from mlflow.genai.scorers.online.trace_processor import (
+    DryRunTrace,
     OnlineTraceScoringProcessor,
     TraceScoringTask,
 )
+from mlflow.tracing.constant import TraceMetadataKey
 
 
 def make_online_scorer(scorer, sample_rate: float = 1.0, filter_string: str | None = None):
@@ -51,8 +54,19 @@ def make_trace_info(trace_id: str, timestamp_ms: int = 1000):
     return MagicMock(spec=TraceInfo, trace_id=trace_id, timestamp_ms=timestamp_ms)
 
 
-def make_trace(trace_id: str, timestamp_ms: int = 1000):
-    info = MagicMock(spec=TraceInfo, trace_id=trace_id, timestamp_ms=timestamp_ms)
+def make_trace(
+    trace_id: str,
+    timestamp_ms: int = 1000,
+    experiment_id: str = "exp1",
+    trace_metadata: dict[str, str] | None = None,
+):
+    info = MagicMock(
+        spec=TraceInfo,
+        trace_id=trace_id,
+        timestamp_ms=timestamp_ms,
+        experiment_id=experiment_id,
+        trace_metadata=trace_metadata or {},
+    )
     data = MagicMock(spec=TraceData)
     return MagicMock(spec=Trace, info=info, data=data)
 
@@ -906,3 +920,123 @@ def test_error_assessments_of_custom_scorers_have_a_code_source(
         "output_length": (AssessmentSourceType.CODE, "output_length"),
         "completeness": (AssessmentSourceType.LLM_JUDGE, "default"),
     }
+
+
+def _processor(trace_loader, checkpoint_manager, sampler, container_scorer=None):
+    return OnlineTraceScoringProcessor(
+        trace_loader=trace_loader,
+        checkpoint_manager=checkpoint_manager,
+        sampler=sampler,
+        experiment_id="exp1",
+        container_scorer=container_scorer,
+    )
+
+
+def test_dry_run_scores_each_given_trace_once_and_writes_nothing(
+    mock_trace_loader, mock_checkpoint_manager
+):
+    # Neither the sample rate nor the filter decides which traces a dry run scores.
+    sampler = OnlineScorerSampler([
+        make_online_scorer(Completeness(), sample_rate=0.0, filter_string="tags.env = 'prod'")
+    ])
+    mock_trace_loader.fetch_traces.return_value = [make_trace("tr-1"), make_trace("tr-2")]
+    feedback = Feedback(name="completeness", value="yes")
+    processor = _processor(mock_trace_loader, mock_checkpoint_manager, sampler)
+
+    with (
+        patch(
+            "mlflow.genai.evaluation.harness._compute_eval_scores",
+            return_value=MagicMock(assessments=[feedback]),
+        ) as compute,
+        patch("mlflow.genai.evaluation.harness._log_assessments") as log_assessments,
+    ):
+        results = processor.dry_run(["tr-2", "tr-1", "tr-2"])
+
+    assert results == {
+        "tr-2": DryRunTrace(feedbacks=[feedback]),
+        "tr-1": DryRunTrace(feedbacks=[feedback]),
+    }
+    assert list(results) == ["tr-2", "tr-1"]
+    assert compute.call_count == 2
+    mock_trace_loader.fetch_traces.assert_called_once_with(["tr-2", "tr-1"])
+    log_assessments.assert_not_called()
+    mock_trace_loader.fetch_trace_infos_in_range.assert_not_called()
+    mock_checkpoint_manager.calculate_time_window.assert_not_called()
+    mock_checkpoint_manager.get_checkpoint.assert_not_called()
+    mock_checkpoint_manager.persist_checkpoint.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("trace", "reason"),
+    [
+        (None, "The trace could not be fetched."),
+        (make_trace("tr-1", experiment_id="exp2"), "The trace is not in experiment exp1."),
+        (
+            make_trace("tr-1", trace_metadata={TraceMetadataKey.SOURCE_RUN: "run-1"}),
+            "Automatic evaluation does not score traces from evaluation runs.",
+        ),
+    ],
+    ids=["missing", "other_experiment", "evaluation_run"],
+)
+def test_dry_run_does_not_score_traces_online_scoring_would_not(
+    trace, reason, mock_trace_loader, mock_checkpoint_manager, sampler_with_scorers
+):
+    mock_trace_loader.fetch_traces.return_value = [trace] if trace else []
+    processor = _processor(mock_trace_loader, mock_checkpoint_manager, sampler_with_scorers)
+
+    with patch("mlflow.genai.evaluation.harness._compute_eval_scores") as compute:
+        results = processor.dry_run(["tr-1"])
+
+    assert results == {"tr-1": DryRunTrace(not_scored_reason=reason)}
+    compute.assert_not_called()
+
+
+def test_dry_run_returns_the_error_feedback_online_scoring_would_log(
+    mock_trace_loader, mock_checkpoint_manager, sampler_with_scorers
+):
+    mock_trace_loader.fetch_traces.return_value = [make_trace("tr-1")]
+    processor = _processor(mock_trace_loader, mock_checkpoint_manager, sampler_with_scorers)
+
+    with (
+        patch(
+            "mlflow.genai.evaluation.harness._compute_eval_scores",
+            side_effect=Exception("Scorer failed"),
+        ),
+        patch("mlflow.genai.evaluation.harness._log_assessments") as log_assessments,
+    ):
+        results = processor.dry_run(["tr-1"])
+
+    [error_feedback] = results["tr-1"].feedbacks
+    assert error_feedback.name == "completeness"
+    assert error_feedback.error.error_message == "Scorer failed"
+    log_assessments.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("online_scorer", "message"),
+    [
+        (
+            make_online_scorer(ConversationCompleteness()),
+            "Dry runs do not support session-level scorers yet: conversation_completeness.",
+        ),
+        (
+            dataclasses.replace(
+                make_online_scorer(Completeness()),
+                name="broken",
+                serialized_scorer=json.dumps({"name": "broken"}),
+            ),
+            "Automatic evaluation skips scorer 'broken': it could not be loaded",
+        ),
+    ],
+    ids=["session_level", "not_loaded"],
+)
+def test_dry_run_says_why_it_has_no_scorer_to_run(
+    online_scorer, message, mock_trace_loader, mock_checkpoint_manager
+):
+    sampler = OnlineScorerSampler([online_scorer])
+    processor = _processor(mock_trace_loader, mock_checkpoint_manager, sampler)
+
+    with pytest.raises(MlflowException, match=message):
+        processor.dry_run(["tr-1"])
+
+    mock_trace_loader.fetch_traces.assert_not_called()

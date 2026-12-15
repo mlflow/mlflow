@@ -3,10 +3,10 @@
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from mlflow.entities import Trace
+from mlflow.entities import Feedback, Trace
 from mlflow.environment_variables import (
     MLFLOW_GENAI_EVAL_MAX_RETRIES,
     MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT,
@@ -23,6 +23,7 @@ from mlflow.genai.scorers.online.trace_checkpointer import (
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
 from mlflow.store.tracking.abstract_store import AbstractStore
+from mlflow.tracing.constant import TraceMetadataKey
 
 if TYPE_CHECKING:
     # Type-only: importing the job container code here would import the server's job package,
@@ -39,6 +40,16 @@ class TraceScoringTask:
     trace: Trace
     scorers: list[Scorer]
     timestamp_ms: int
+
+
+@dataclass
+class DryRunTrace:
+    """One trace of a dry run: the feedbacks online scoring would log on it, or why it would not
+    score it.
+    """
+
+    feedbacks: list[Feedback] = field(default_factory=list)
+    not_scored_reason: str | None = None
 
 
 class OnlineTraceScoringProcessor:
@@ -166,6 +177,75 @@ class OnlineTraceScoringProcessor:
 
         _logger.debug(f"Online trace scoring completed for experiment {self._experiment_id}")
 
+    def dry_run(self, trace_ids: list[str]) -> dict[str, DryRunTrace]:
+        """
+        Score the given traces as process_traces would, without writing anything.
+
+        Every trace-level scorer the sampler loaded scores every given trace that process_traces
+        would score, whatever the scorer's sample rate and filter. The feedbacks it would log,
+        including the error feedbacks it logs for a failure, are returned instead. No time window
+        or checkpoint is read, and the checkpoint does not move.
+
+        Args:
+            trace_ids: The traces to score. A trace given twice is scored once.
+
+        Returns:
+            Dict mapping each trace ID, in the given order, to its DryRunTrace.
+
+        Raises:
+            MlflowException: If the sampler loaded no trace-level scorer, because it skipped them
+                or they are session-level.
+        """
+        scorers = [
+            scorer
+            for group in self._sampler.group_scorers_by_filter(session_level=False).values()
+            for scorer in group
+        ]
+        if not scorers:
+            raise MlflowException.invalid_parameter_value(self._no_dry_run_scorer_message())
+
+        trace_ids = list(dict.fromkeys(trace_ids))
+        fetched = {
+            trace.info.trace_id: trace for trace in self._trace_loader.fetch_traces(trace_ids)
+        }
+        results: dict[str, DryRunTrace] = {}
+        tasks: dict[str, TraceScoringTask] = {}
+        for trace_id in trace_ids:
+            trace = fetched.get(trace_id)
+            if trace is None:
+                reason = "The trace could not be fetched."
+            elif trace.info.experiment_id != self._experiment_id:
+                reason = f"The trace is not in experiment {self._experiment_id}."
+            elif TraceMetadataKey.SOURCE_RUN in trace.info.trace_metadata:
+                # process_traces leaves these out with EXCLUDE_EVAL_RUN_TRACES_FILTER.
+                reason = "Automatic evaluation does not score traces from evaluation runs."
+            else:
+                reason = None
+                tasks[trace_id] = TraceScoringTask(
+                    trace=trace, scorers=scorers, timestamp_ms=trace.info.timestamp_ms
+                )
+            results[trace_id] = DryRunTrace(not_scored_reason=reason)
+
+        collected: dict[str, list[Feedback]] = {}
+        self._execute_scoring(tasks, collected)
+        for trace_id in tasks:
+            results[trace_id].feedbacks = collected.get(trace_id, [])
+        return results
+
+    def _no_dry_run_scorer_message(self) -> str:
+        if session_level := [
+            scorer.name
+            for group in self._sampler.group_scorers_by_filter(session_level=True).values()
+            for scorer in group
+        ]:
+            return f"Dry runs do not support session-level scorers yet: {', '.join(session_level)}."
+        if reasons := self._sampler.skip_reasons:
+            return "; ".join(
+                f"Automatic evaluation skips scorer '{name}': {reason}"
+                for name, reason in reasons.items()
+            )
+        return "There is no scorer to run."
+
     def _build_scoring_tasks(
         self,
         time_window,
@@ -255,8 +335,21 @@ class OnlineTraceScoringProcessor:
             scorers: List of scorers that were being executed.
             trace: The trace being scored.
         """
-        from mlflow.entities import AssessmentSource, AssessmentSourceType, Feedback
         from mlflow.genai.evaluation.harness import _log_assessments
+
+        error_feedbacks = self._error_feedbacks(error, scorers, trace)
+        try:
+            _log_assessments(trace=trace, assessments=error_feedbacks, run_id=None)
+        except Exception as log_error:
+            _logger.warning(
+                f"Failed to log error assessments for trace {trace.info.trace_id}: {log_error}",
+                exc_info=_logger.isEnabledFor(logging.DEBUG),
+            )
+
+    @staticmethod
+    def _error_feedbacks(error: Exception, scorers: list[Scorer], trace: Trace) -> list[Feedback]:
+        """The error Feedback, one for each scorer, that a scoring failure gives the trace."""
+        from mlflow.entities import AssessmentSource, AssessmentSourceType
         from mlflow.genai.evaluation.utils import add_scorer_metadata
 
         error_feedbacks = [
@@ -275,24 +368,24 @@ class OnlineTraceScoringProcessor:
         ]
         for scorer, feedback in zip(scorers, error_feedbacks, strict=True):
             add_scorer_metadata(scorer, [feedback])
-        try:
-            _log_assessments(trace=trace, assessments=error_feedbacks, run_id=None)
-        except Exception as log_error:
-            _logger.warning(
-                f"Failed to log error assessments for trace {trace.info.trace_id}: {log_error}",
-                exc_info=_logger.isEnabledFor(logging.DEBUG),
-            )
+        return error_feedbacks
 
-    def _execute_scoring(self, tasks: dict[str, TraceScoringTask]) -> None:
+    def _execute_scoring(
+        self,
+        tasks: dict[str, TraceScoringTask],
+        collected: dict[str, list[Feedback]] | None = None,
+    ) -> None:
         """
         Execute trace scoring tasks: custom scorers in job containers when a container scorer is
         set, and all other scorers in parallel in this process.
 
         Args:
             tasks: Trace-level scoring tasks.
+            collected: If given, the feedbacks of each trace, including the error feedbacks of
+                failures, are added to it under the trace's ID instead of being logged.
         """
         if self._container_scorer is None:
-            self._execute_scoring_on_host(tasks)
+            self._execute_scoring_on_host(tasks, collected)
             return
 
         host_tasks: dict[str, TraceScoringTask] = {}
@@ -316,21 +409,40 @@ class OnlineTraceScoringProcessor:
                     trace=task.trace, scorers=host_scorers, timestamp_ms=task.timestamp_ms
                 )
 
-        self._execute_scoring_on_host(host_tasks)
+        self._execute_scoring_on_host(host_tasks, collected)
 
         def on_failure(online_scorer: OnlineScorer, traces: list[Trace], error: str) -> None:
             scorer = self._sampler.scorer(online_scorer.name)
             for trace in traces:
-                self._log_error_assessments(MlflowException(error), [scorer], trace)
+                if collected is None:
+                    self._log_error_assessments(MlflowException(error), [scorer], trace)
+                else:
+                    collected.setdefault(trace.info.trace_id, []).extend(
+                        self._error_feedbacks(MlflowException(error), [scorer], trace)
+                    )
 
-        self._container_scorer.score(list(container_work.values()), on_failure)
+        if collected is None:
+            self._container_scorer.score(list(container_work.values()), on_failure)
+        else:
 
-    def _execute_scoring_on_host(self, tasks: dict[str, TraceScoringTask]) -> None:
+            def on_result(_: OnlineScorer, trace: Trace, feedbacks: list[Feedback]) -> None:
+                collected.setdefault(trace.info.trace_id, []).extend(feedbacks)
+
+            self._container_scorer.score(
+                list(container_work.values()), on_failure, on_result=on_result
+            )
+
+    def _execute_scoring_on_host(
+        self,
+        tasks: dict[str, TraceScoringTask],
+        collected: dict[str, list[Feedback]] | None = None,
+    ) -> None:
         """
         Execute trace scoring tasks in parallel in this process.
 
         Args:
             tasks: Trace-level scoring tasks.
+            collected: See _execute_scoring.
         """
         # Import evaluation modules lazily to avoid pulling in pandas at module load
         # time, which would break the skinny client.
@@ -385,7 +497,16 @@ class OnlineTraceScoringProcessor:
                 task = futures[future]
                 try:
                     result = future.result()
-                    if feedbacks := result.assessments:
+                    if collected is not None:
+                        collected.setdefault(task.trace.info.trace_id, []).extend(
+                            result.assessments
+                        )
+                    elif feedbacks := result.assessments:
                         _log_assessments(trace=task.trace, assessments=feedbacks, run_id=None)
                 except Exception as e:
-                    self._log_error_assessments(e, task.scorers, task.trace)
+                    if collected is None:
+                        self._log_error_assessments(e, task.scorers, task.trace)
+                    else:
+                        collected.setdefault(task.trace.info.trace_id, []).extend(
+                            self._error_feedbacks(e, task.scorers, task.trace)
+                        )

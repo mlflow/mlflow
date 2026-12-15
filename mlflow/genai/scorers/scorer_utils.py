@@ -421,13 +421,20 @@ def _scorer_job_param_names() -> _ScorerJobParamNames:
     from mlflow.genai.scorers.job import (
         INVOKE_SCORER_JOB_NAME,
         ONLINE_SESSION_SCORER_JOB_NAME,
+        ONLINE_TRACE_SCORER_DRY_RUN_JOB_NAME,
         ONLINE_TRACE_SCORER_JOB_NAME,
     )
 
     return _ScorerJobParamNames(
         inline=frozenset({INVOKE_SCORER_JOB_NAME}),
         inline_list=frozenset({INVOKE_GENAI_EVALUATE_JOB_NAME}),
-        online=frozenset({ONLINE_TRACE_SCORER_JOB_NAME, ONLINE_SESSION_SCORER_JOB_NAME}),
+        # The dry run job runs custom scorers like the online trace scoring job, whose scoring it
+        # runs.
+        online=frozenset({
+            ONLINE_TRACE_SCORER_JOB_NAME,
+            ONLINE_SESSION_SCORER_JOB_NAME,
+            ONLINE_TRACE_SCORER_DRY_RUN_JOB_NAME,
+        }),
     )
 
 

@@ -1,5 +1,6 @@
 import json
 import uuid
+from dataclasses import asdict
 from unittest import mock
 
 import pytest
@@ -7,7 +8,9 @@ from docker import errors as docker_errors
 
 import mlflow
 from mlflow.entities._job_status import JobStatus
+from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer
+from mlflow.genai.scorers.job import run_online_trace_scorer_dry_run_job
 from mlflow.genai.scorers.online import container_scoring
 from mlflow.genai.scorers.online.container_scoring import OnlineContainerScorer
 from mlflow.genai.scorers.online.entities import OnlineScorer, OnlineScoringConfig
@@ -20,6 +23,7 @@ from mlflow.server.jobs.utils import _load_function
 from mlflow.server.sandbox.container import SandboxUnavailableError
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracking._tracking_service.utils import _get_store
+from mlflow.utils.mlflow_tags import MLFLOW_LATEST_ONLINE_SCORING_TRACE_CHECKPOINT
 
 _JOB_NAME = "run_online_trace_scorer"
 
@@ -112,6 +116,60 @@ def test_scores_in_batches_and_logs_on_the_host(traces, docker, monkeypatch):
     for trace in trace_list:
         assessments = mlflow.get_trace(trace.info.trace_id).info.assessments
         assert [a.name for a in assessments] == ["output_length"]
+
+
+def test_dry_run_job_returns_what_online_scoring_would_log_and_writes_nothing(
+    traces, docker, monkeypatch
+):
+    experiment_id, trace_list = traces
+    client, calls = docker
+    monkeypatch.setenv("MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND", "docker")
+    monkeypatch.setenv("MLFLOW_SERVER_SCORER_INVOKE_BATCH_SIZE", "2")
+    crashed = JobResult(status=JobStatus.FAILED, error_message="container crashed")
+    outcomes = iter([_run_in_process, lambda *args, **kwargs: crashed])
+    run = mock.Mock(side_effect=lambda *args, **kwargs: next(outcomes)(*args, **kwargs))
+    monkeypatch.setattr(container_scoring, "run_plan_in_container", run)
+    trace_ids = [trace.info.trace_id for trace in trace_list]
+
+    result = run_online_trace_scorer_dry_run_job(
+        experiment_id=experiment_id,
+        online_scorers=[asdict(_custom_online_scorer(experiment_id))],
+        trace_ids=[*trace_ids, "tr-missing"],
+    )
+
+    assert [r["status"] for r in result.values()] == ["OK", "OK", "ERROR", "NOT_SCORED"]
+    for i, trace_id in enumerate(trace_ids[:2]):
+        [assessment] = result[trace_id]["assessments"]
+        assert assessment["feedback"]["value"] == len(str({"answer": "x" * (i + 1)}))
+    [failure] = result[trace_ids[2]]["failures"]
+    assert failure["error_message"] == "container crashed"
+    assert result["tr-missing"]["reason"] == "The trace could not be fetched."
+    for trace_id in trace_ids:
+        assert mlflow.get_trace(trace_id).info.assessments == []
+    tags = mlflow.get_experiment(experiment_id).tags
+    assert MLFLOW_LATEST_ONLINE_SCORING_TRACE_CHECKPOINT not in tags
+    # The online trace scoring job's resource limits, but a label of its own, so neither job
+    # removes the other's running containers.
+    label = f"run_online_trace_scorer_dry_run-{experiment_id}"
+    assert {c.kwargs["job_name"] for c in run.call_args_list} == {_JOB_NAME}
+    assert {c.kwargs["job_id"] for c in run.call_args_list} == {label}
+    calls.remove_job_containers.assert_called_once_with(client, label)
+
+
+def test_dry_run_job_fails_with_the_reason_online_scoring_skips_its_scorer(monkeypatch):
+    monkeypatch.delenv("MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND", raising=False)
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS", "true")
+
+    with pytest.raises(
+        MlflowException,
+        match="Automatic evaluation skips scorer 'output_length': online scoring runs custom "
+        "scorers only in job containers",
+    ):
+        run_online_trace_scorer_dry_run_job(
+            experiment_id="1",
+            online_scorers=[asdict(_custom_online_scorer("1"))],
+            trace_ids=["tr-1"],
+        )
 
 
 def test_reports_each_failed_batch(traces, docker, monkeypatch):
