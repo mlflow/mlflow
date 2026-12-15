@@ -410,6 +410,32 @@ def test_send_chat_request_remembers_the_endpoint_per_fallback(confirmed_endpoin
     assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, BASE_URL, messages_url]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "This model's maximum context length is 8192 tokens",
+        "response_format is not supported by this model",
+    ],
+)
+def test_send_chat_request_does_not_try_fallback_when_endpoint_rejects_the_payload(
+    confirmed_endpoints, message: str
+):
+    outcomes = {
+        BASE_URL: [_response(400, {"error": {"message": message}}), _response(500, "oops")],
+    }
+    with _mock_post(outcomes) as mock_post:
+        with pytest.raises(ChatCompletionError, match=message) as exc_info:
+            _send()
+        # The 400 showed that the URL is a chat API, so later errors do not try the fallback.
+        with pytest.raises(ChatCompletionError, match="oops"):
+            _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, BASE_URL]
+    assert exc_info.value.endpoint == BASE_URL
+    assert exc_info.value.other_url_failure is None
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): BASE_URL}
+
+
 def test_send_chat_request_does_not_try_fallback_on_connection_error(confirmed_endpoints):
     outcomes = {BASE_URL: [requests.exceptions.ConnectionError("refused")]}
     with (

@@ -170,6 +170,12 @@ def send_chat_request(
                 timeout=timeout,
             )
 
+            if resp.status_code >= 400 and fallback is not None and _is_chat_api_response(resp):
+                # The base_url rejected the payload the way only a chat API does, so it is the
+                # endpoint: there is nothing to fall back to.
+                _CONFIRMED_ENDPOINTS.setdefault((base_url, fallback_endpoint), endpoint)
+                fallback = None
+
             if resp.status_code >= 400 and fallback is not None:
                 try:
                     fallback_resp = requests.post(
