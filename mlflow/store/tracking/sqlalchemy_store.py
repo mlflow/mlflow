@@ -4828,6 +4828,8 @@ class SqlAlchemyStore(
 
             if (outputs := record.get("outputs")) is not None:
                 if isinstance(outputs, dict):
+                    if not isinstance(schema["outputs"], dict):
+                        schema["outputs"] = {}
                     for key, value in outputs.items():
                         if key not in schema["outputs"]:
                             schema["outputs"][key] = self._infer_field_type(value)

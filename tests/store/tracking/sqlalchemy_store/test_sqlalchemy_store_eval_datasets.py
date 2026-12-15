@@ -687,6 +687,80 @@ def test_dataset_schema_and_profile_incremental_updates(store):
     assert profile2["num_records"] == 2
 
 
+@pytest.mark.parametrize(
+    ("scalar_output", "scalar_type"),
+    [
+        ("answer", "string"),
+        ("", "string"),
+        (0, "integer"),
+        (False, "boolean"),
+        (0.0, "float"),
+        ([], "array"),
+    ],
+)
+@pytest.mark.parametrize("upsert_mode", ["batch", "insert", "update"])
+def test_dataset_schema_scalar_to_structured_outputs(
+    store, scalar_output, scalar_type, upsert_mode
+):
+    dataset = store.create_dataset(name="scalar_to_structured")
+    initial_record = {"inputs": {"id": 1}, "outputs": scalar_output}
+    structured_output = {"answer": "structured", "string": True, "integer": 2, "array": []}
+    structured_record = {
+        "inputs": {"id": 1 if upsert_mode == "update" else 2},
+        "outputs": structured_output,
+    }
+
+    if upsert_mode == "batch":
+        result = store.upsert_dataset_records(
+            dataset.dataset_id, [initial_record, structured_record]
+        )
+        assert result == {"inserted": 2, "updated": 0}
+    else:
+        store.upsert_dataset_records(dataset.dataset_id, [initial_record])
+        assert json.loads(store.get_dataset(dataset.dataset_id).schema)["outputs"] == scalar_type
+        result = store.upsert_dataset_records(dataset.dataset_id, [structured_record])
+        expected_result = (
+            {"inserted": 0, "updated": 1}
+            if upsert_mode == "update"
+            else {"inserted": 1, "updated": 0}
+        )
+        assert result == expected_result
+
+    updated_dataset = store.get_dataset(dataset.dataset_id)
+    assert json.loads(updated_dataset.schema)["outputs"] == {
+        "answer": "string",
+        "string": "boolean",
+        "integer": "integer",
+        "array": "array",
+    }
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    outputs_by_id = {record.inputs["id"]: record.outputs for record in records}
+    expected_outputs = {structured_record["inputs"]["id"]: structured_output}
+    if upsert_mode != "update":
+        expected_outputs[1] = scalar_output
+    assert outputs_by_id == expected_outputs
+    assert json.loads(updated_dataset.profile) == {"num_records": len(expected_outputs)}
+
+
+@pytest.mark.parametrize(
+    ("outputs", "expected_schema"),
+    [
+        (["answer", {"string": True}], {"string": "boolean"}),
+        (["answer", {}], {}),
+        ([{"answer": "first"}, "scalar", {"score": 1}], {"answer": "string", "score": "integer"}),
+        ([{"answer": "first"}, {"answer": 1}], {"answer": "string"}),
+        (["answer", None], "string"),
+    ],
+)
+def test_dataset_output_schema_merging(store, outputs, expected_schema):
+    dataset = store.create_dataset(name="output_schema_merging")
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [{"inputs": {"id": index}, "outputs": output} for index, output in enumerate(outputs)],
+    )
+    assert json.loads(store.get_dataset(dataset.dataset_id).schema)["outputs"] == expected_schema
+
+
 def test_dataset_user_detection(store):
     test_prefix = "test_user_detection_"
     exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
