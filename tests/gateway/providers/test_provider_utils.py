@@ -12,6 +12,7 @@ from mlflow.gateway.providers.utils import (
     proxy_root_url,
     rename_payload_keys,
     send_proxy_request,
+    send_request,
     send_stream_request,
 )
 
@@ -197,10 +198,17 @@ class _FailingResponse:
     """
 
     def __init__(
-        self, json_body=_UNREADABLE, text_body=_UNREADABLE, status=400, message="Bad Request"
+        self,
+        json_body=_UNREADABLE,
+        text_body=_UNREADABLE,
+        status=400,
+        message="Bad Request",
+        headers=None,
     ):
         self.status = status
+        self.headers = {"Content-Type": "application/json"} if headers is None else headers
         self.message = message
+        self.reason = message
         self._json_body = json_body
         self._text_body = text_body
 
@@ -212,7 +220,7 @@ class _FailingResponse:
             raise ValueError("body is not JSON")
         return self._json_body
 
-    async def text(self):
+    async def text(self, errors="strict"):
         if self._text_body is _UNREADABLE:
             raise ValueError("body could not be read")
         return self._text_body
@@ -221,6 +229,91 @@ class _FailingResponse:
 @contextlib.asynccontextmanager
 async def _upstream(response):
     yield response
+
+
+@pytest.mark.parametrize("status_code", [400, 429, 503])
+@pytest.mark.parametrize(
+    ("error_body", "expected_detail"),
+    [
+        ({"error": {"message": "quota exhausted"}}, "quota exhausted"),
+        # MosaicML's status translation reads the unwrapped error dictionary.
+        ({"message": "quota exhausted"}, {"message": "quota exhausted"}),
+        ({"error": None, "message": "quota exhausted"}, "quota exhausted"),
+        ({"error": "quota exhausted"}, "{'error': 'quota exhausted'}"),
+        ({"error": None}, "{'error': None}"),
+        ("quota exhausted", "quota exhausted"),
+        (None, "Bad Request"),
+        ({}, {}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_send_request_preserves_upstream_error_status(
+    status_code, error_body, expected_detail
+):
+    response = _FailingResponse(json_body=error_body, status=status_code)
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            side_effect=lambda *args, **kwargs: _upstream(response),
+        ),
+        pytest.raises(HTTPException, match=re.escape(str(expected_detail))) as exc_info,
+    ):
+        await send_request({}, "https://api.example.com", "chat", {})
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == expected_detail
+
+
+@pytest.mark.parametrize(
+    ("headers", "text_body", "expected_detail"),
+    [
+        ({}, "", {"message": "Bad Request"}),
+        (
+            {"Content-Type": "text/html; charset=utf-8"},
+            "<html>Service Unavailable</html>",
+            {"message": "<html>Service Unavailable</html>"},
+        ),
+        (
+            {"Content-Type": "application/problem+json"},
+            '{"title": "Too Many Requests"}',
+            {"message": '{"title": "Too Many Requests"}'},
+        ),
+    ],
+)
+@pytest.mark.parametrize("status_code", [401, 429, 503])
+@pytest.mark.asyncio
+async def test_send_request_preserves_upstream_error_status_for_unsupported_content_type(
+    status_code, headers, text_body, expected_detail
+):
+    response = _FailingResponse(text_body=text_body, status=status_code, headers=headers)
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            side_effect=lambda *args, **kwargs: _upstream(response),
+        ) as mock_post,
+        pytest.raises(HTTPException, match=re.escape(str(expected_detail))) as exc_info,
+    ):
+        await send_request({}, "https://api.example.com", "chat", {})
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == expected_detail
+    mock_post.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_send_request_rejects_unsupported_content_type_on_success():
+    response = MockAsyncResponse({"headers": {"Content-Type": "text/html"}})
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            side_effect=lambda *args, **kwargs: _upstream(response),
+        ) as mock_post,
+        pytest.raises(HTTPException, match="Received content type: text/html") as exc_info,
+    ):
+        await send_request({}, "https://api.example.com", "chat", {})
+
+    assert exc_info.value.status_code == 502
+    mock_post.assert_called_once()
 
 
 @pytest.mark.parametrize(

@@ -2086,12 +2086,43 @@ def test_tool_call_correctness_exact_match_count_mismatch(tool_call_trace_one_to
     assert "Expected 2 tool call(s), but got 1" in result.rationale
 
 
+@pytest.mark.parametrize("should_consider_ordering", [True, False])
+def test_tool_call_correctness_exact_match_does_not_call_llm(
+    tool_call_trace_one_tool, should_consider_ordering
+):
+    scorer = ToolCallCorrectness(
+        should_exact_match=True, should_consider_ordering=should_consider_ordering
+    )
+    expectations = {"expected_tool_calls": [{"name": "search", "arguments": {"query": "MLflow"}}]}
+    with (
+        patch(
+            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace"
+        ) as mock_extract,
+        patch("mlflow.genai.judges.builtin.invoke_judge_model") as mock_invoke,
+    ):
+        result = scorer(trace=tool_call_trace_one_tool, expectations=expectations)
+
+    assert result.value == CategoricalRating.YES
+    assert result.source.source_type == AssessmentSourceType.CODE
+    mock_extract.assert_not_called()
+    mock_invoke.assert_not_called()
+
+
 def test_tool_call_correctness_exact_match_without_expectations_raises_error(
     tool_call_trace_one_tool,
 ):
     scorer = ToolCallCorrectness(should_exact_match=True)
-    with pytest.raises(MlflowException, match="should_exact_match=True requires expectations"):
+    with (
+        patch(
+            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace"
+        ) as mock_extract,
+        patch("mlflow.genai.judges.builtin.invoke_judge_model") as mock_invoke,
+        pytest.raises(MlflowException, match="should_exact_match=True requires expectations"),
+    ):
         scorer(trace=tool_call_trace_one_tool)
+
+    mock_extract.assert_not_called()
+    mock_invoke.assert_not_called()
 
 
 def test_tool_call_correctness_fuzzy_match_with_expectations(tool_call_trace_one_tool):

@@ -244,7 +244,9 @@ jobs:
             exit 1
           fi
       - parallel:
-          - run: |
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
@@ -592,6 +594,8 @@ jobs:
             .github/actions/mint-telemetry-token
             .github/actions/setup-python
       - name: Install Claude Code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
           claude --version

@@ -53,6 +53,7 @@ from starlette.routing import BaseRoute, Match, Mount
 from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
+from mlflow.entities.evaluation_dataset import EvaluationDataset
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.skill import Skill
@@ -84,6 +85,7 @@ from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
@@ -516,6 +518,7 @@ from mlflow.server.workspace_helpers import (
     resolve_workspace_for_request_if_enabled,
 )
 from mlflow.store.artifact.utils.models import _parse_model_uri
+from mlflow.store.entities import PagedList
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
@@ -527,6 +530,9 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
     SkillArtifactIdentity,
     is_skill_upload_namespace,
     parse_skill_upload_path,
+)
+from mlflow.store.tracking.sqlalchemy_store import (
+    SqlAlchemyStore as SqlAlchemyTrackingStore,
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
@@ -6191,15 +6197,68 @@ def validate_can_search_evaluation_datasets():
     )
 
 
+def _search_readable_evaluation_datasets(
+    tracking_store: SqlAlchemyTrackingStore, request_message, username: str
+) -> PagedList[EvaluationDataset]:
+    experiment_ids = list(request_message.experiment_ids)
+    if not experiment_ids:
+        # validate_can_search_evaluation_datasets requires a scope. An unscoped search would
+        # also match datasets with no experiment, which only admins may read.
+        raise MlflowException("Permission denied", PERMISSION_DENIED)
+    filter_string = request_message.filter_string or None
+    # One grants query decides READ for every experiment the matching datasets are linked to.
+    can_read_experiment = _role_based_read_predicate(username, RESOURCE_TYPE_EXPERIMENT)
+    linked_experiment_ids = tracking_store.search_dataset_experiment_ids(
+        experiment_ids=experiment_ids, filter_string=filter_string
+    )
+    # The search itself requires every link of a dataset to be in the allowed list, so a
+    # link added after the lookup above hides the dataset instead of going unchecked.
+    return tracking_store.search_datasets(
+        experiment_ids=experiment_ids,
+        filter_string=filter_string,
+        max_results=request_message.max_results,
+        order_by=list(request_message.order_by) or None,
+        page_token=request_message.page_token or None,
+        allowed_experiment_ids=[
+            experiment_id
+            for experiment_id in linked_experiment_ids
+            if can_read_experiment(experiment_id)
+        ],
+    )
+
+
 def filter_search_evaluation_datasets(resp: Response) -> None:
     # The store returns a dataset when any of its experiments is in the search scope, but
-    # reading one requires READ on all of them, so drop the rest from the response.
+    # reading one requires READ on all of them.
     if sender_is_admin():
         return
 
-    response_message = SearchEvaluationDatasets.Response()
-    parse_dict(resp.json, response_message)
+    request_message = _get_request_message(
+        SearchEvaluationDatasets(),
+        schema={
+            "experiment_ids": [_assert_array],
+            "filter_string": [_assert_string],
+            "max_results": [_assert_intlike],
+            "order_by": [_assert_array],
+            "page_token": [_assert_string],
+        },
+    )
     username = authenticate_request().username
+    tracking_store = _get_tracking_store()
+    response_message = SearchEvaluationDatasets.Response()
+
+    if isinstance(tracking_store, SqlAlchemyTrackingStore):
+        # Search again with the unreadable datasets left out of the query, so the page size
+        # and the page token are the same as if those datasets did not exist.
+        datasets = _search_readable_evaluation_datasets(tracking_store, request_message, username)
+        response_message.datasets.extend(d.to_proto() for d in datasets)
+        if datasets.token:
+            response_message.next_page_token = datasets.token
+        resp.data = message_to_json(response_message)
+        return
+
+    # Other stores cannot filter in the query: drop the unreadable datasets from the page.
+    parse_dict(resp.json, response_message)
 
     # Datasets in one search usually share experiments, so look up each grant once.
     @functools.cache
@@ -6219,23 +6278,13 @@ def filter_search_evaluation_datasets(resp: Response) -> None:
         return
 
     # Refetch to fill the page, like the other search filters.
-    request_message = _get_request_message(
-        SearchEvaluationDatasets(),
-        schema={
-            "experiment_ids": [_assert_array],
-            "filter_string": [_assert_string],
-            "max_results": [_assert_intlike],
-            "order_by": [_assert_array],
-            "page_token": [_assert_string],
-        },
-    )
     page_token = response_message.next_page_token
     visited_tokens = set()
     while len(kept) < request_message.max_results and page_token:
         if page_token in visited_tokens:
             raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
         visited_tokens.add(page_token)
-        refetched = _get_tracking_store().search_datasets(
+        refetched = tracking_store.search_datasets(
             experiment_ids=list(request_message.experiment_ids),
             filter_string=request_message.filter_string or None,
             max_results=request_message.max_results - len(kept),

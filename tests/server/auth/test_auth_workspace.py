@@ -14,6 +14,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import PlainTextResponse
 from werkzeug.datastructures import Authorization
 
+from mlflow.entities.evaluation_dataset import EvaluationDataset
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.exceptions import MlflowException
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
@@ -64,6 +65,7 @@ from mlflow.server.auth.sqlalchemy_store import (
 )
 from mlflow.server.constants import ARTIFACTS_DESTINATION_ENV_VAR
 from mlflow.server.handlers import _batch_get_trace_infos, _batch_get_traces
+from mlflow.store.entities import PagedList
 from mlflow.store.tracking.dbmodels.models import SqlSkill
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore as TrackingSqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
@@ -3277,6 +3279,109 @@ def test_search_datasets_validator_uses_workspace_permissions(workspace_permissi
         json={"experiment_ids": ["exp-1", "exp-2"]},
     ):
         assert auth_module.validate_can_search_datasets()
+
+
+def test_filter_search_evaluation_datasets_hides_dataset_linked_during_request(
+    workspace_permission_setup, db_uri, tmp_path, request, monkeypatch
+):
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    auth_store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(auth_store, username, NO_PERMISSIONS.name)
+    tracking_store = WorkspaceAwareSqlAlchemyStore(db_uri, (tmp_path / "artifacts").as_uri())
+    request.addfinalizer(tracking_store._dispose_engine)
+    monkeypatch.setattr(auth_module, "_get_tracking_store", lambda: tracking_store)
+    shared_experiment = tracking_store.create_experiment("shared")
+    private_experiment = tracking_store.create_experiment("private")
+    role = auth_store.create_role(name="experiment-reader", workspace="team-a")
+    auth_store.add_role_permission(role.id, "experiment", shared_experiment, READ.name)
+    auth_store.assign_role_to_user(auth_store.get_user(username).id, role.id)
+    kept = tracking_store.create_dataset(name="kept", experiment_ids=[shared_experiment])
+    linked = tracking_store.create_dataset(name="linked", experiment_ids=[shared_experiment])
+
+    original = tracking_store.search_dataset_experiment_ids
+
+    def link_after_lookup(*args, **kwargs):
+        experiment_ids = original(*args, **kwargs)
+        tracking_store.add_dataset_to_experiments(linked.dataset_id, [private_experiment])
+        return experiment_ids
+
+    lookup = Mock(side_effect=link_after_lookup)
+    monkeypatch.setattr(tracking_store, "search_dataset_experiment_ids", lookup)
+
+    # The handler built this page before the link existed. The filter must not pass it on.
+    payload = json.dumps({
+        "datasets": [
+            {"dataset_id": kept.dataset_id, "name": "kept"},
+            {"dataset_id": linked.dataset_id, "name": "linked"},
+        ],
+    })
+    flask_resp = Response(payload, mimetype="application/json")
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/datasets/search",
+        method="POST",
+        json={"experiment_ids": [shared_experiment]},
+    ):
+        auth_module.filter_search_evaluation_datasets(flask_resp)
+
+    lookup.assert_called_once_with(experiment_ids=[shared_experiment], filter_string=None)
+    out = json.loads(flask_resp.get_data(as_text=True))
+    assert [d["name"] for d in out["datasets"]] == ["kept"]
+
+
+def test_filter_search_evaluation_datasets_filters_pages_of_other_stores(
+    workspace_permission_setup, monkeypatch
+):
+    # A tracking store that is not ``SqlAlchemyStore`` cannot leave unreadable datasets out of
+    # its query, so the filter drops them from the page and refetches to fill it.
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, NO_PERMISSIONS.name)
+    role = store.create_role(name="experiment-reader", workspace="team-a")
+    store.add_role_permission(role.id, "experiment", "1", READ.name)
+    store.assign_role_to_user(store.get_user(username).id, role.id)
+
+    def dataset(dataset_id):
+        return EvaluationDataset(
+            dataset_id=dataset_id,
+            name=dataset_id,
+            digest="digest",
+            created_time=1,
+            last_update_time=1,
+        )
+
+    # Experiment "2" is not one the user can read.
+    links = {"d-1": ["1"], "d-2": ["1", "2"], "d-3": ["1"]}
+    tracking_store = auth_module._get_tracking_store()
+    monkeypatch.setattr(
+        tracking_store, "get_dataset_experiment_ids", links.__getitem__, raising=False
+    )
+    search_datasets = Mock(return_value=PagedList([dataset("d-3")], token=None))
+    monkeypatch.setattr(tracking_store, "search_datasets", search_datasets, raising=False)
+
+    payload = json.dumps({
+        "datasets": [{"dataset_id": "d-1", "name": "d-1"}, {"dataset_id": "d-2", "name": "d-2"}],
+        "next_page_token": "page-2",
+    })
+    flask_resp = Response(payload, mimetype="application/json")
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/datasets/search",
+        method="POST",
+        json={"experiment_ids": ["1"], "max_results": 2},
+    ):
+        auth_module.filter_search_evaluation_datasets(flask_resp)
+
+    out = json.loads(flask_resp.get_data(as_text=True))
+    assert [d["dataset_id"] for d in out["datasets"]] == ["d-1", "d-3"]
+    assert "next_page_token" not in out
+    search_datasets.assert_called_once_with(
+        experiment_ids=["1"],
+        filter_string=None,
+        max_results=1,
+        order_by=None,
+        page_token="page-2",
+    )
 
 
 def test_create_promptlab_run_validator_uses_workspace_permissions(workspace_permission_setup):
