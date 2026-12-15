@@ -287,7 +287,12 @@ export const useEvaluateTracesAsync = ({
         },
       }),
     onSuccess: (data, { requestKey, invocation }) => {
-      if (activeInvocationsRef.current.get(requestKey) !== invocation) return;
+      if (activeInvocationsRef.current.get(requestKey) !== invocation) {
+        for (const { job_id } of data.jobs) {
+          fetchAPI(getAjaxUrl(`ajax-api/3.0/jobs/cancel/${job_id}`), { method: 'PATCH' }).catch(() => {});
+        }
+        return;
+      }
       const jobIds = data.jobs.map((j) => j.job_id);
       setEvaluations((prev) =>
         prev[requestKey]

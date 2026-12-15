@@ -321,6 +321,69 @@ describe('useEvaluateTracesAsync', () => {
       expect(invoke).not.toHaveBeenCalled();
     });
 
+    it.each(['request', 'all', 'replacement'])(
+      'cancels jobs returned after a pending submission becomes obsolete (%s)',
+      async (resetMode) => {
+        const trace = createMockTrace('trace-1');
+        setupTraceFetchHandlers(server, new Map([['trace-1', trace]]));
+        let releaseSubmission!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          releaseSubmission = resolve;
+        });
+        const submissionStarted = jest.fn();
+        const cancelledJobs = jest.fn();
+        server.use(
+          rest.post('ajax-api/3.0/mlflow/scorer/invoke', async (_req, res, ctx) => {
+            submissionStarted();
+            if (submissionStarted.mock.calls.length === 1) {
+              await gate;
+              return res(ctx.json({ jobs: [{ job_id: 'obsolete-job-1' }, { job_id: 'obsolete-job-2' }] }));
+            }
+            return res(ctx.json({ jobs: [{ job_id: 'current-job' }] }));
+          }),
+          rest.patch('ajax-api/3.0/jobs/cancel/:jobId', (req, res, ctx) => {
+            cancelledJobs(req.params['jobId']);
+            return res(ctx.json({}));
+          }),
+        );
+        const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+        const params = {
+          locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' as const }],
+          experimentId: 'exp-123',
+          itemIds: ['trace-1'],
+          serializedScorer: 'mock-serialized-scorer',
+          judgeInstructions: 'Test instructions',
+        };
+        await act(async () => {
+          await result.current[0](params, 'pending');
+        });
+        await waitFor(() => expect(submissionStarted).toHaveBeenCalledTimes(1));
+        if (resetMode !== 'replacement') {
+          act(() => result.current[1].reset(resetMode === 'all' ? undefined : 'pending'));
+        } else {
+          await act(async () => {
+            await result.current[0](params, 'pending');
+          });
+          await waitFor(() => expect(result.current[1].allEvaluations['pending'].jobIds).toEqual(['current-job']));
+        }
+        await act(async () => {
+          releaseSubmission();
+        });
+        await waitFor(() => expect(cancelledJobs).toHaveBeenCalledTimes(2));
+        expect(cancelledJobs.mock.calls).toEqual([['obsolete-job-1'], ['obsolete-job-2']]);
+        if (resetMode === 'replacement') {
+          expect(result.current[1].allEvaluations['pending']).toMatchObject({
+            jobIds: ['current-job'],
+            isLoading: true,
+          });
+        } else {
+          expect(result.current[1].allEvaluations).toEqual({});
+          expect(result.current[1].isLoading).toBe(false);
+        }
+        expect(result.current[1].error).toBeNull();
+      },
+    );
+
     it.each(['metadata', 'artifact'])('finalizes the evaluation when trace %s retrieval fails', async (failure) => {
       const invoke = jest.fn();
       const trace = createMockTrace('trace-1');
