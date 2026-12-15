@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { isNotFoundError, parseAgentPluginVersion, resolveDefaultAgentPluginVersion } from '../utils';
-import { useCallback } from 'react';
 import { useSearchParams } from '../../common/utils/RoutingUtils';
 import { AgentPluginStatus, type AgentPlugin } from '../types';
 import { useAgentPluginVersionQuery, useAgentPluginVersionsQuery } from './useAgentPluginVersionQuery';
@@ -11,17 +10,13 @@ const VERSION_QUERY_PARAM = 'version';
 const useSelectedAgentPluginVersion = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const selectedVersion = parseAgentPluginVersion(searchParams.get(VERSION_QUERY_PARAM));
+  const versionParam = searchParams.get(VERSION_QUERY_PARAM);
 
   const setSelectedVersion = useCallback(
-    (version: string | undefined) => {
+    (version: string) => {
       setSearchParams(
         (params) => {
-          if (version == null) {
-            params.delete(VERSION_QUERY_PARAM);
-          } else {
-            params.set(VERSION_QUERY_PARAM, version);
-          }
+          params.set(VERSION_QUERY_PARAM, version);
           return params;
         },
         { replace: true },
@@ -30,38 +25,40 @@ const useSelectedAgentPluginVersion = () => {
     [setSearchParams],
   );
 
-  return [selectedVersion, setSelectedVersion] as const;
+  return [versionParam, setSelectedVersion] as const;
 };
 
 /**
- * Loads the version list and resolves the version selected in the URL. A selected version outside the loaded
- * page is fetched on its own; a deleted or missing one is reported as missing rather than as an error.
- * Copied from skills registry
+ * Loads the version list and resolves the version selected in the URL. If the loaded pages don't contain that
+ * version, fetch it on its own without advancing the rail's pagination.
  */
 export const useAgentPluginVersionSelection = (name: string, organization: string, plugin: AgentPlugin | undefined) => {
-  const [selectedVersion, setSelectedVersion] = useSelectedAgentPluginVersion();
+  const [versionParam, setSelectedVersion] = useSelectedAgentPluginVersion();
   const versionsQuery = useAgentPluginVersionsQuery(name, organization);
-  const { data: versions, isLoading: versionsLoading } = versionsQuery;
+  const { versions, isLoading: versionsLoading } = versionsQuery;
+  const selectedVersion =
+    versionParam == null
+      ? plugin
+        ? resolveDefaultAgentPluginVersion(plugin, versions)
+        : undefined
+      : parseAgentPluginVersion(versionParam);
 
-  const fromList = versions?.find((version) => version.version === selectedVersion);
+  const fromList = versions.find((version) => version.version === selectedVersion);
   const shouldFetch = selectedVersion != null && !fromList && !versionsLoading;
   const fetched = useAgentPluginVersionQuery(name, organization, selectedVersion, shouldFetch);
   const fetchSettled = shouldFetch && !fetched.isLoading;
 
   const isMissing =
-    fetchSettled && (isNotFoundError(fetched.error) || fetched.data?.status === AgentPluginStatus.DELETED);
+    (versionParam != null && selectedVersion == null) ||
+    (fetchSettled && (isNotFoundError(fetched.error) || fetched.data?.status === AgentPluginStatus.DELETED));
   const currentVersion = isMissing ? undefined : (fromList ?? fetched.data);
   const error = fetchSettled && !isMissing ? (fetched.error ?? undefined) : undefined;
-  const isLoading =
-    selectedVersion != null && !currentVersion && !isMissing && !error && (versionsLoading || fetched.isLoading);
+  const isLoading = !currentVersion && !isMissing && !error && (versionsLoading || (shouldFetch && fetched.isLoading));
 
   // Pick a default version once the plugin (and, without latest_version, the list) is known.
   useEffect(() => {
-    if (selectedVersion != null || !plugin) return;
-    if (plugin.latest_version == null && versionsLoading) return;
-    const next = resolveDefaultAgentPluginVersion(plugin, versions);
-    if (next != null) setSelectedVersion(next);
-  }, [selectedVersion, plugin, versions, versionsLoading, setSelectedVersion]);
+    if (versionParam == null && selectedVersion != null) setSelectedVersion(selectedVersion);
+  }, [versionParam, selectedVersion, setSelectedVersion]);
 
   return {
     versionsQuery,

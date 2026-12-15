@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { rest } from 'msw';
 import { IntlProvider } from 'react-intl';
-import { getAjaxUrl } from '../../common/utils/FetchUtils';
-import { QueryClient, QueryClientProvider } from '../../common/utils/reactQueryHooks';
-import { testRoute, TestRouter } from '../../common/utils/RoutingTestUtils';
-import { setupServer } from '../../common/utils/setup-msw';
-import { setActiveWorkspace } from '../../workspaces/utils/WorkspaceUtils';
-import { createMockAgentPlugin, createMockAgentPluginVersion, getMockedAgentPluginHandlers } from '../test-utils';
-import { AgentPluginStatus } from '../types';
-import AgentPluginDetailPage from './AgentPluginDetailPage';
+import { getAjaxUrl } from '../../../common/utils/FetchUtils';
+import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
+import { testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
+import { setupServer } from '../../../common/utils/setup-msw';
+import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import { createMockAgentPlugin, createMockAgentPluginVersion, getMockedAgentPluginHandlers } from '../../test-utils';
+import { AgentPluginStatus } from '../../types';
+import AgentPluginDetailPage from '../AgentPluginDetailPage';
 
 const plugin = createMockAgentPlugin({
   name: 'incident-response',
@@ -20,6 +20,7 @@ const plugin = createMockAgentPlugin({
   latest_version: '10.2.0',
   source_type: 'git',
   tags: { team: 'reliability' },
+  last_updated_by: 'registry-admin@example.com',
   aliases: [
     { alias: 'production', version: '10.2.0' },
     { alias: 'preview', version: '11.0.0-rc.1' },
@@ -59,8 +60,10 @@ const latestVersion = createMockAgentPluginVersion({
   ref: 'release/10.2',
   subpath: 'plugins/incident-response',
   created_by: 'alice@example.com',
+  last_updated_by: 'release-manager@example.com',
   tags: { release: 'stable', owner: 'on-call' },
   creation_timestamp: Date.UTC(2026, 10, 10, 12),
+  last_updated_timestamp: Date.UTC(2026, 10, 12, 12),
 });
 const beta10Version = createMockAgentPluginVersion({
   name: plugin.name,
@@ -85,6 +88,7 @@ const legacyVersion = createMockAgentPluginVersion({
   organization: plugin.organization,
   version: '2.9.0',
   status: AgentPluginStatus.DEPRECATED,
+  status_reason: 'Replaced by version 10.2.0',
   aliases: ['legacy'],
   source_type: 'zip',
   source: 's3://private-plugins/incident-response-2.9.0.zip',
@@ -108,7 +112,8 @@ const versionsByCreationTime = [
   beta2Version,
 ];
 const detailRoute = '/agent-plugins/@platform/incident-response';
-const versionsEndpoint = 'ajax-api/3.0/mlflow/agent-plugins/@platform/incident-response/versions';
+const pluginEndpoint = 'ajax-api/3.0/mlflow/agent-plugins/@platform/incident-response';
+const versionsEndpoint = `${pluginEndpoint}/versions`;
 
 const getVersionLabels = () =>
   screen.getAllByRole('row').flatMap((row) => {
@@ -161,8 +166,7 @@ describe('AgentPluginDetailPage', () => {
   it('shows the requested plugin name, organization, and parent description', async () => {
     renderPage();
 
-    expect(await screen.findByRole('heading', { level: 2, name: 'incident-response' })).toBeInTheDocument();
-    expect(screen.getByText('@platform')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: '@platform/incident-response' })).toBeInTheDocument();
     expect(screen.getByText('Investigate incidents and prepare remediation reports.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Agent Plugins' })).toHaveAttribute('href', '/agent-plugins');
     expect(screen.queryByRole('heading', { name: 'pr-workflow' })).not.toBeInTheDocument();
@@ -190,36 +194,34 @@ describe('AgentPluginDetailPage', () => {
     expect(getVersionLabels()).toEqual(versionsLabels);
   });
 
-  it('shows the most recent 100 versions and a truncation notice when more versions exist', async () => {
-    const versions = Array.from({ length: 101 }, (_, index) =>
-      createMockAgentPluginVersion({
-        name: plugin.name,
-        organization: plugin.organization,
-        version: `1.0.${100 - index}`,
-      }),
-    );
+  it('defaults to the first non-deleted version when latest is absent and keeps it selected during pagination', async () => {
     server.use(
-      rest.get(getAjaxUrl('ajax-api/3.0/mlflow/agent-plugins/@platform/incident-response'), (_req, res, ctx) =>
-        res(ctx.json({ ...plugin, latest_version: '1.0.100', aliases: [] })),
+      rest.get(getAjaxUrl(pluginEndpoint), (_req, res, ctx) =>
+        res(ctx.json({ ...plugin, latest_version: null, status: null })),
       ),
       rest.get(getAjaxUrl(versionsEndpoint), (req, res, ctx) => {
-        const isSecondPage = req.url.searchParams.get('page_token') === 'older-versions';
+        if (req.url.searchParams.get('page_token') === 'older-versions') {
+          return res(ctx.json({ agent_plugin_versions: [beta10Version, legacyVersion], next_page_token: null }));
+        }
         return res(
           ctx.json({
-            agent_plugin_versions: isSecondPage ? versions.slice(100) : versions.slice(0, 100),
-            next_page_token: isSecondPage ? null : 'older-versions',
+            agent_plugin_versions: [{ ...nextVersion, status: AgentPluginStatus.DELETED }, latestVersion],
+            next_page_token: 'older-versions',
           }),
         );
       }),
     );
 
     renderPage();
+    await screen.findByRole('heading', { name: 'Viewing version 10.2.0' });
+    expect(screen.queryByText('Version 2.9.0')).not.toBeInTheDocument();
 
-    await screen.findByRole('heading', { name: 'Viewing version 1.0.100' });
-    expect(getVersionLabels()).toHaveLength(100);
-    expect(screen.getByText('Version 1.0.1')).toBeInTheDocument();
-    expect(screen.queryByText('Version 1.0.0')).not.toBeInTheDocument();
-    expect(screen.getByText('Only the most recent 100 versions are shown.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Load more versions' }));
+
+    await screen.findByText('Version 2.9.0');
+    expect(getVersionLabels()).toEqual(['Version 10.2.0', 'Version 10.2.0-beta.10+build.7', 'Version 2.9.0']);
+    expect(within(screen.getByRole('row', { selected: true })).getByText('Version 10.2.0')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more versions' })).not.toBeInTheDocument();
   });
 
   it('selects the latest active version rather than a higher draft and marks only it as latest', async () => {
@@ -243,6 +245,9 @@ describe('AgentPluginDetailPage', () => {
     expect(details.getByText('Active')).toBeInTheDocument();
     expect(details.getByText('alice@example.com')).toBeInTheDocument();
     expect(details.getByText('11/10/2026, 12:00:00 PM')).toBeInTheDocument();
+    expect(details.getByText('release-manager@example.com')).toBeInTheDocument();
+    expect(details.getByText('11/12/2026, 12:00:00 PM')).toBeInTheDocument();
+    expect(details.getByText('Packaged')).toBeInTheDocument();
     expect(details.getByText('Git')).toBeInTheDocument();
     expect(details.getByRole('link', { name: 'https://github.com/acme/incident-plugins.git' })).toHaveAttribute(
       'href',
@@ -260,7 +265,7 @@ describe('AgentPluginDetailPage', () => {
     expect(details.queryByText('bob@example.com')).not.toBeInTheDocument();
   });
 
-  it('updates the selected version details without changing the parent identity or description', async () => {
+  it('updates version details without changing the parent metadata', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Viewing version 10.2.0' });
 
@@ -270,6 +275,7 @@ describe('AgentPluginDetailPage', () => {
 
     expect(within(screen.getByRole('row', { selected: true })).getByText('Version 2.9.0')).toBeInTheDocument();
     expect(details.getByText('Deprecated')).toBeInTheDocument();
+    expect(details.getByText('Replaced by version 10.2.0')).toBeInTheDocument();
     expect(details.getByText('bob@example.com')).toBeInTheDocument();
     expect(details.getByText('ZIP archive')).toBeInTheDocument();
     expect(details.getByText('s3://private-plugins/incident-response-2.9.0.zip')).toBeInTheDocument();
@@ -277,29 +283,36 @@ describe('AgentPluginDetailPage', () => {
     expect(details.getByText(/^@\s*legacy$/)).toBeInTheDocument();
     expect(details.getByText('agent-plugins:/@platform/incident-response/2.9.0')).toBeInTheDocument();
     expect(details.getByText('agent-plugins:/@platform/incident-response@legacy')).toBeInTheDocument();
-    expect(details.queryByText('alice@example.com')).not.toBeInTheDocument();
+    expect(details.queryByText('release-manager@example.com')).not.toBeInTheDocument();
     expect(details.queryByText('Ref: release/10.2')).not.toBeInTheDocument();
     expect(details.queryByTitle('production')).not.toBeInTheDocument();
     expect(details.queryByText('@ latest')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'incident-response' })).toBeInTheDocument();
-    expect(screen.getByText('@platform')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: '@platform/incident-response' })).toBeInTheDocument();
+    expect(screen.getByText('Latest version: 10.2.0')).toBeInTheDocument();
+    expect(screen.getByText('Updated by: registry-admin@example.com')).toBeInTheDocument();
     expect(screen.getByText('Investigate incidents and prepare remediation reports.')).toBeInTheDocument();
     expect(getVersionLabels()).toHaveLength(6);
   });
 
-  it('restores a prerelease and build-metadata version from a direct URL without truncating it', async () => {
+  it('opens a pinned prerelease with build metadata even when it is not on the first page', async () => {
+    server.use(
+      rest.get(getAjaxUrl(versionsEndpoint), (_req, res, ctx) =>
+        res(ctx.json({ agent_plugin_versions: [latestVersion], next_page_token: 'older-versions' })),
+      ),
+    );
     renderPage(`${detailRoute}?version=10.2.0-beta.10%2Bbuild.7`);
 
     await screen.findByRole('heading', { name: 'Viewing version 10.2.0-beta.10+build.7' });
     const details = getSelectedVersionDetails();
-    expect(
-      within(screen.getByRole('row', { selected: true })).getByText('Version 10.2.0-beta.10+build.7'),
-    ).toBeInTheDocument();
-    expect(details.getByText('Draft')).toBeInTheDocument();
     expect(details.getByText('Ref: beta.10')).toBeInTheDocument();
-    expect(details.getByTitle('beta')).toBeInTheDocument();
-    expect(details.getByText('agent-plugins:/@platform/incident-response/10.2.0-beta.10+build.7')).toBeInTheDocument();
-    expect(details.queryByText('@ latest')).not.toBeInTheDocument();
+    expect(screen.queryByRole('row', { selected: true })).not.toBeInTheDocument();
+  });
+
+  it('does not silently fall back to latest for an invalid explicit version', async () => {
+    renderPage(`${detailRoute}?version=typo`);
+
+    expect(await screen.findByText('This version is no longer available.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Viewing version / })).not.toBeInTheDocument();
   });
 
   it.each(selectableVersions)('allows selecting version %s from the full version list', async (version) => {

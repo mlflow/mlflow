@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Card, Spacer, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import type { AgentPlugin, AgentPluginVersion } from '../types';
+import { AgentPluginSourceType, type AgentPlugin, type AgentPluginVersion } from '../types';
 import {
   formatAgentPluginSourceLabel,
   formatAgentPluginStatusLabel,
@@ -15,6 +15,8 @@ import { AliasTag } from '../../common/components/AliasTag';
 import { flexRowStyles, inlineCodeStyles, tagListStyles } from '../../common/styles/registry-styles';
 import { sanitizeHref } from '../../common/utils/registryIcons';
 import Utils from '../../common/utils/Utils';
+import { isPermissionDeniedError } from '../../skill-registry/utils';
+import { emptyValuePlaceholder } from './const';
 
 const MetadataLabel = ({ children }: { children: ReactNode }) => <Typography.Text bold>{children}</Typography.Text>;
 
@@ -48,7 +50,7 @@ const AgentPluginSourceDetails = ({ version }: { version: AgentPluginVersion }) 
   const source = version.source?.trim();
   const href = sanitizeHref(source);
   if (!label && !source) {
-    return <MetadataValue>—</MetadataValue>;
+    return <MetadataValue>{emptyValuePlaceholder}</MetadataValue>;
   }
 
   return (
@@ -132,7 +134,17 @@ export const AgentPluginVersionDetail = ({
       </PaneMessage>
     );
   }
-  if (error && !isMissing) {
+  if (isPermissionDeniedError(error)) {
+    return (
+      <PaneMessage>
+        <FormattedMessage
+          defaultMessage="You do not have permission to view this version."
+          description="Permission denied message for the selected Agent Plugin version"
+        />
+      </PaneMessage>
+    );
+  }
+  if (error) {
     return (
       <PaneMessage>
         {error.message || (
@@ -149,7 +161,7 @@ export const AgentPluginVersionDetail = ({
       <PaneMessage centered>
         <FormattedMessage
           defaultMessage="This version is no longer available."
-          description="Agent Plugin detail message when the selected version is missing, deleted, or withdrawn"
+          description="Agent Plugin detail message when the selected version is unavailable"
         />
       </PaneMessage>
     );
@@ -158,13 +170,14 @@ export const AgentPluginVersionDetail = ({
     return (
       <PaneMessage centered>
         <FormattedMessage
-          defaultMessage="Select a version to view details."
-          description="Agent Plugin detail placeholder when no version is selected"
+          defaultMessage="No version to display."
+          description="Agent Plugin detail placeholder when no version can be selected"
         />
       </PaneMessage>
     );
   }
 
+  const isAssembled = version.source_type === AgentPluginSourceType.Assembled;
   const aliases = [
     ...new Set([
       ...plugin.aliases.filter((alias) => alias.version === version.version).map((alias) => alias.alias),
@@ -213,19 +226,22 @@ export const AgentPluginVersionDetail = ({
             />
           </MetadataLabel>
           <MetadataValue>
-            {version.creation_timestamp != null ? Utils.formatTimestamp(version.creation_timestamp, intl) : '—'}
+            {version.creation_timestamp != null
+              ? Utils.formatTimestamp(version.creation_timestamp, intl)
+              : emptyValuePlaceholder}
           </MetadataValue>
 
           <MetadataLabel>
             <FormattedMessage defaultMessage="Status:" description="Agent Plugin version stored status label" />
           </MetadataLabel>
-          <span css={flexRowStyles(theme)}>
+          <span css={{ ...flexRowStyles(theme), flexWrap: 'wrap' }}>
             <Tag
               componentId="mlflow.agent_plugin_registry.detail.version.status"
               color={STATUS_TAG_COLOR[version.status]}
             >
               {formatAgentPluginStatusLabel(intl, version.status)}
             </Tag>
+            {version.status_reason && <MetadataValue>{version.status_reason}</MetadataValue>}
           </span>
 
           {/* Without auth the server records no user, so an empty creator is hidden rather than shown as "—". */}
@@ -253,7 +269,7 @@ export const AgentPluginVersionDetail = ({
                   description: 'Accessible label for an empty Agent Plugin alias list',
                 })}
               >
-                —
+                {emptyValuePlaceholder}
               </span>
             )}
           </div>
@@ -264,9 +280,26 @@ export const AgentPluginVersionDetail = ({
           <AgentPluginTags tags={version.tags || {}} wrap />
 
           <MetadataLabel>
-            <FormattedMessage defaultMessage="Source:" description="Agent Plugin version source label" />
+            <FormattedMessage defaultMessage="Kind:" description="Agent Plugin version kind label" />
           </MetadataLabel>
-          <AgentPluginSourceDetails version={version} />
+          <MetadataValue>
+            {version.source_type == null ? (
+              emptyValuePlaceholder
+            ) : isAssembled ? (
+              <FormattedMessage defaultMessage="Assembled" description="Kind of a plugin made from references" />
+            ) : (
+              <FormattedMessage defaultMessage="Packaged" description="Kind of a plugin made from a package" />
+            )}
+          </MetadataValue>
+
+          {version.source_type != null && !isAssembled && (
+            <>
+              <MetadataLabel>
+                <FormattedMessage defaultMessage="Source:" description="Agent Plugin version source label" />
+              </MetadataLabel>
+              <AgentPluginSourceDetails version={version} />
+            </>
+          )}
 
           <MetadataLabel>
             <FormattedMessage

@@ -35,6 +35,7 @@ export const RegistryVersionList = <V,>({
   emptyState,
   isLoading,
   hasMoreVersions,
+  footer,
   compareMode,
 }: {
   versions?: V[];
@@ -50,6 +51,7 @@ export const RegistryVersionList = <V,>({
   isLoading?: boolean;
   /** The page shows a capped number of versions; this says some were left out. */
   hasMoreVersions?: boolean;
+  footer?: ReactNode;
   compareMode?: RegistryVersionCompareMode;
 }) => {
   const { theme } = useDesignSystemTheme();
@@ -148,6 +150,7 @@ export const RegistryVersionList = <V,>({
           />
         </Typography.Hint>
       )}
+      {footer}
     </div>
   );
 };

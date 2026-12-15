@@ -550,14 +550,11 @@ module.exports = {
 
   // -- mlflow.agent_plugin_registry --
   "mlflow.agent_plugin_registry.create": "",
-  "mlflow.agent_plugin_registry.detail.actions": "",
-  "mlflow.agent_plugin_registry.detail.actions.delete": "",
   "mlflow.agent_plugin_registry.detail.breadcrumb_back": "",
   "mlflow.agent_plugin_registry.detail.description_toggle": "",
   "mlflow.agent_plugin_registry.detail.error": "",
   "mlflow.agent_plugin_registry.detail.error.retry": "",
   "mlflow.agent_plugin_registry.detail.status": "",
-  "mlflow.agent_plugin_registry.detail.tags.edit": "",
   "mlflow.agent_plugin_registry.detail.version.details": "",
   "mlflow.agent_plugin_registry.detail.version.source": "",
   "mlflow.agent_plugin_registry.detail.version.source_type": "",
@@ -566,6 +563,7 @@ module.exports = {
   "mlflow.agent_plugin_registry.detail.version_latest_alias_tooltip": "",
   "mlflow.agent_plugin_registry.detail.version_status_tag": "",
   "mlflow.agent_plugin_registry.detail.versions": "",
+  "mlflow.agent_plugin_registry.detail.versions.load_more": "",
   "mlflow.agent_plugin_registry.detail.versions_error": "",
   "mlflow.agent_plugin_registry.empty_state.create": "",
   "mlflow.agent_plugin_registry.error": "",

@@ -191,4 +191,14 @@ export const agentPluginDevEntries: AgentPluginDevEntry[] = [
       icons: [{ src: 'https://github.com/mlflow.png', mimeType: 'image/png' }],
     }),
   ),
+  createEntry(
+    {
+      name: 'long-version-list',
+      organization: 'acme',
+      description: 'Long version list',
+      tags: { team: 'whatever', type: 'long' },
+      icons: [{ src: 'https://github.com/mlflow.png', mimeType: 'image/png' }],
+    },
+    ...Array.from({ length: 120 }, (_, index) => ({ version: `1.0.${120 - index}` })),
+  ),
 ];

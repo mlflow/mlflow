@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useQuery } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { useInfiniteQuery, useQuery } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { useActiveWorkspace } from '../../workspaces/utils/WorkspaceUtils';
 import type { AgentPluginVersion, SearchAgentPluginVersionsResponse } from '../types';
 import { AGENT_PLUGIN_QUERY_KEYS, visibleAgentPluginVersions } from '../utils';
@@ -9,27 +9,30 @@ const AGENT_PLUGIN_VERSION_LIST_LIMIT = 100;
 
 export const useAgentPluginVersionsQuery = (name: string, organization = '') => {
   const activeWorkspace = useActiveWorkspace();
-  const queryResult = useQuery<SearchAgentPluginVersionsResponse, Error>(
+  const queryResult = useInfiniteQuery<SearchAgentPluginVersionsResponse, Error>(
     [AGENT_PLUGIN_QUERY_KEYS.AGENT_PLUGIN_VERSIONS, name, organization, activeWorkspace],
     {
-      queryFn: () =>
+      queryFn: ({ pageParam }: { pageParam?: string }) =>
         AgentPluginApi.searchPluginVersions(
           name,
-          { order_by: ['version DESC'], max_results: AGENT_PLUGIN_VERSION_LIST_LIMIT },
+          { order_by: ['version DESC'], max_results: AGENT_PLUGIN_VERSION_LIST_LIMIT, page_token: pageParam },
           organization,
         ),
+      getNextPageParam: ({ next_page_token }) => next_page_token || undefined,
       retry: false,
       enabled: Boolean(name),
     },
   );
 
-  const returned = queryResult.data?.agent_plugin_versions;
-  const data = useMemo(() => visibleAgentPluginVersions(returned), [returned]);
+  const { pages } = queryResult.data ?? {};
+  const versions = useMemo(
+    () => visibleAgentPluginVersions(pages?.flatMap(({ agent_plugin_versions }) => agent_plugin_versions)),
+    [pages],
+  );
 
   return {
     ...queryResult,
-    data,
-    hasMoreVersions: Boolean(queryResult.data?.next_page_token),
+    versions,
   };
 };
 

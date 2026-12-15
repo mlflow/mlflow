@@ -31,8 +31,7 @@ import { flexRowStyles, textEllipsisStyles, noShrinkStyles } from '../../common/
 import { AgentPluginIcon } from './AgentPluginIcon';
 import { AgentPluginsEmptyState } from './AgentPluginsEmptyState';
 import { AgentPluginTags } from './AgentPluginTags';
-
-const emptyCellPlaceholder = '—';
+import { emptyValuePlaceholder as emptyCellPlaceholder } from './const';
 
 const coreRowModel = getCoreRowModel<AgentPlugin>();
 const getRowId = (row: AgentPlugin) => formatAgentPluginIdentity(row.name, row.organization);

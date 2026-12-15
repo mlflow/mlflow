@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { Empty, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Button, Empty, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 
 import { AliasTag } from '../../common/components/AliasTag';
@@ -57,16 +57,21 @@ export const AgentPluginVersionList = ({
   selectedVersion,
   onSelectVersion,
   isLoading,
-  hasMoreVersions,
+  onLoadMore,
+  isFetching,
+  hasRefreshError,
 }: {
   versions?: AgentPluginVersion[];
   latestVersion?: string | null;
   selectedVersion?: string;
   onSelectVersion: (version: string) => void;
   isLoading?: boolean;
-  hasMoreVersions?: boolean;
+  onLoadMore?: () => void;
+  isFetching?: boolean;
+  hasRefreshError?: boolean;
 }) => {
   const intl = useIntl();
+  const { theme } = useDesignSystemTheme();
   const renderVersion = useCallback(
     (version: AgentPluginVersion) => (
       <AgentPluginVersionSummary
@@ -101,7 +106,37 @@ export const AgentPluginVersionList = ({
         />
       }
       isLoading={isLoading}
-      hasMoreVersions={hasMoreVersions}
+      footer={
+        (onLoadMore || hasRefreshError) && (
+          <div
+            css={{ ...flexColumnGapStyles(theme, theme.spacing.xs), alignItems: 'center', padding: theme.spacing.sm }}
+          >
+            {hasRefreshError && (
+              <div role="alert">
+                <Typography.Text color="error">
+                  <FormattedMessage
+                    defaultMessage="Couldn't update the version list."
+                    description="Error when refreshing or loading another page of Agent Plugin versions"
+                  />
+                </Typography.Text>
+              </div>
+            )}
+            {onLoadMore && (
+              <Button
+                componentId="mlflow.agent_plugin_registry.detail.versions.load_more"
+                type="tertiary"
+                loading={isFetching}
+                onClick={onLoadMore}
+              >
+                <FormattedMessage
+                  defaultMessage="Load more versions"
+                  description="Button to load the next page of Agent Plugin versions"
+                />
+              </Button>
+            )}
+          </div>
+        )
+      }
     />
   );
 };

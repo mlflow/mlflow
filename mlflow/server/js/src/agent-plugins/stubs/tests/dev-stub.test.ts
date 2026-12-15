@@ -98,6 +98,28 @@ describe('agent plugin dev stub', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('paginates a long version list and serves a version beyond the first page directly', async () => {
+    stop = startAgentPluginDevStub();
+
+    const name = 'long-version-list';
+    const organization = 'acme';
+    const params = { max_results: 100, order_by: ['version DESC'] };
+    const first = await AgentPluginApi.searchPluginVersions(name, params, organization);
+    expect(first.agent_plugin_versions).toHaveLength(100);
+    expect(first.next_page_token).toBeTruthy();
+    expect(await AgentPluginApi.getPluginVersion(name, '1.0.1', organization)).toMatchObject({ version: '1.0.1' });
+
+    const second = await AgentPluginApi.searchPluginVersions(
+      name,
+      { ...params, page_token: first.next_page_token ?? undefined },
+      organization,
+    );
+    expect(second.next_page_token).toBeNull();
+    expect([...first.agent_plugin_versions, ...second.agent_plugin_versions].map(({ version }) => version)).toEqual(
+      Array.from({ length: 120 }, (_, index) => `1.0.${120 - index}`),
+    );
+  });
+
   it('keeps the latest active version separate from a newer draft and resolves aliases across versions', async () => {
     stop = startAgentPluginDevStub();
 

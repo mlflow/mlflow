@@ -100,20 +100,28 @@ const matchesEntry = ({ plugin, versions }: AgentPluginDevEntry, clauses: Filter
   });
 };
 
-const getCatalogResponse = (url: URL) => {
+const getPage = <T>(url: URL, items: T[]) => {
   const pageSize = Number(url.searchParams.get('max_results') ?? 25);
   const token = url.searchParams.get('page_token');
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000 || (token && !/^stub:\d+$/.test(token))) {
     throw new Error('Invalid dev-stub pagination parameters');
   }
   const offset = token ? Number(token.slice(5)) : 0;
+  return {
+    items: items.slice(offset, offset + pageSize),
+    next_page_token: offset + pageSize < items.length ? `stub:${offset + pageSize}` : null,
+  };
+};
+
+const getCatalogResponse = (url: URL) => {
   const clauses = parseFilter(url.searchParams.get('filter_string') ?? '');
   const entries = agentPluginDevEntries.filter((entry) => matchesEntry(entry, clauses));
+  const { items, next_page_token } = getPage(url, entries);
   return {
     status: 200,
     body: {
-      agent_plugins: entries.slice(offset, offset + pageSize).map(({ plugin }) => plugin),
-      next_page_token: offset + pageSize < entries.length ? `stub:${offset + pageSize}` : null,
+      agent_plugins: items.map(({ plugin }) => plugin),
+      next_page_token,
     },
   };
 };
@@ -142,6 +150,10 @@ const getDevResponse = (url: URL) => {
   }
   for (const { plugin, versions } of agentPluginDevEntries) {
     const response = getAgentPluginFixtureResponse(url, plugin, versions);
+    if (response?.status === 200 && 'agent_plugin_versions' in response.body) {
+      const { items, next_page_token } = getPage(url, versions);
+      return { status: 200, body: { agent_plugin_versions: items, next_page_token } };
+    }
     if (response?.status !== 404) return response;
   }
   return { status: 404, body: { error_code: 'RESOURCE_DOES_NOT_EXIST', message: 'Agent plugin not found' } };

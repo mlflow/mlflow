@@ -9,3 +9,4 @@ export const AGENT_PLUGIN_CATALOG_SOURCE_TYPE_OPTIONS: AgentPluginSourceType[] =
   AgentPluginSourceType,
 ) as Array<AgentPluginSourceType>;
 export const EMPTY_MEMBER_NAMES: string[] = [];
+export const emptyValuePlaceholder = '—';

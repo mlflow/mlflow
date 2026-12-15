@@ -359,10 +359,6 @@
     "defaultMessage": "A network error occurred.",
     "description": "Generic message for a network error"
   },
-  "/DT/rs": {
-    "defaultMessage": "Select a version to view details.",
-    "description": "Agent Plugin detail placeholder when no version is selected"
-  },
   "/DcBLQ": {
     "defaultMessage": "role",
     "description": "Placeholder for chat message role input"
@@ -762,10 +758,6 @@
   "0SomUd": {
     "defaultMessage": "All time",
     "description": "Date range preset in the evaluation runs filters"
-  },
-  "0SsrBV": {
-    "defaultMessage": "Edit tags",
-    "description": "Aria label for editing agent plugin parent tags"
   },
   "0T1I+b": {
     "defaultMessage": "MLflow documentation",
@@ -1555,6 +1547,10 @@
     "defaultMessage": "Retry",
     "description": "Experiment issues tab > Run history > Action retrying a failed read"
   },
+  "2wJFxQ": {
+    "defaultMessage": "Assembled",
+    "description": "Kind of a plugin made from references"
+  },
   "2xFiOo": {
     "defaultMessage": "Git commit",
     "description": "Usage overview > metrics filter > git commit column option label"
@@ -1594,6 +1590,10 @@
   "32GwrT": {
     "defaultMessage": "Share",
     "description": "Label for the share trace button"
+  },
+  "32fZTc": {
+    "defaultMessage": "Updated by:",
+    "description": "Agent Plugin version updater label"
   },
   "35bW7o": {
     "defaultMessage": "Step 2: Run the judge",
@@ -1682,6 +1682,10 @@
   "3PV8Q2": {
     "defaultMessage": "Use",
     "description": "Header for the use-skill action column in the Skill Registry table"
+  },
+  "3RGx6H": {
+    "defaultMessage": "No version to display.",
+    "description": "Agent Plugin detail placeholder when no version can be selected"
   },
   "3Rb4sG": {
     "defaultMessage": "Delete",
@@ -1826,6 +1830,10 @@
   "3zU3+M": {
     "defaultMessage": "Version",
     "description": "Header for version column in linked prompts table on logged model details page"
+  },
+  "4+1o7I": {
+    "defaultMessage": "Updated by: {principal}",
+    "description": "The last updater in the Agent Plugin header"
   },
   "4+RPaz": {
     "defaultMessage": "Delete",
@@ -2778,6 +2786,10 @@
   "6oKqWI": {
     "defaultMessage": "Both runs reference the same trace.",
     "description": "Tooltip explaining the same trace badge in a trace comparison header"
+  },
+  "6ruDJq": {
+    "defaultMessage": "Couldn't update the version list.",
+    "description": "Error when refreshing or loading another page of Agent Plugin versions"
   },
   "6sFPJF": {
     "defaultMessage": "Learn more",
@@ -5231,6 +5243,10 @@
     "defaultMessage": "More options",
     "description": "Experiment page > control bar > more options button accessible label"
   },
+  "E7G8Y3": {
+    "defaultMessage": "Created by: {principal}",
+    "description": "The creator in the Agent Plugin header"
+  },
   "E7mv3b": {
     "defaultMessage": "Save",
     "description": "Text for saving changes on rows in editable form table in MLflow"
@@ -5610,6 +5626,10 @@
   "FZubuU": {
     "defaultMessage": "Input an experiment name",
     "description": "Input placeholder to enter experiment name for create experiment"
+  },
+  "FacP1a": {
+    "defaultMessage": "This version is no longer available.",
+    "description": "Agent Plugin detail message when the selected version is unavailable"
   },
   "FbAMd+": {
     "defaultMessage": "Error",
@@ -7099,6 +7119,10 @@
     "defaultMessage": "MCP Server:",
     "description": "MCP registry endpoint modal server label"
   },
+  "K05LzA": {
+    "defaultMessage": "Registered at: {timestamp}",
+    "description": "The creation timestamp in the Agent Plugin header"
+  },
   "K0BdF9": {
     "defaultMessage": "Save",
     "description": "Edit server modal save button"
@@ -7298,10 +7322,6 @@
   "KcGozs": {
     "defaultMessage": "Endpoint:",
     "description": "Endpoint selector label"
-  },
-  "KdA5nW": {
-    "defaultMessage": "Delete",
-    "description": "Agent Plugin detail action that deletes the agent plugin"
   },
   "KdsrPi": {
     "defaultMessage": "Assessments",
@@ -7635,10 +7655,6 @@
     "defaultMessage": "Only alphanumeric characters, underscores, hyphens, and dots are allowed",
     "description": "Validation error for an invalid prompt name in the playground save-prompt-version modal"
   },
-  "LopeJR": {
-    "defaultMessage": "This version is no longer available.",
-    "description": "Agent Plugin detail message when the selected version is missing, deleted, or withdrawn"
-  },
   "LpdcPw": {
     "defaultMessage": "Model versions",
     "description": "Label for the model versions of a logged model on the logged model details page"
@@ -7706,6 +7722,10 @@
   "M+HfWb": {
     "defaultMessage": "Irrelevant",
     "description": "Evaluation results > chunk relevancy assessment > negative value label. Displayed if evaluation result is considered as irrelevant to the query."
+  },
+  "M+f0RJ": {
+    "defaultMessage": "You do not have permission to view this version.",
+    "description": "Permission denied message for the selected Agent Plugin version"
   },
   "M+iC03": {
     "defaultMessage": "Save",
@@ -11983,6 +12003,10 @@
     "defaultMessage": "Follow these steps to create a custom code judge using your own code. {link}",
     "description": "Brief instructions for custom code judge creation"
   },
+  "YsZgs8": {
+    "defaultMessage": "Updated at:",
+    "description": "Agent Plugin version update time label"
+  },
   "YuYnxd": {
     "defaultMessage": "Delete",
     "description": "Text for delete button on the experiment view page header"
@@ -12579,10 +12603,6 @@
     "defaultMessage": "Manage prompt updates and collaborate across teams.",
     "description": "Home page quick action description for registering prompts"
   },
-  "aqqpgn": {
-    "defaultMessage": "More actions",
-    "description": "Aria label for agent plugin detail actions menu"
-  },
   "arFT1W": {
     "defaultMessage": "Tags",
     "description": "Title for the tags section on the run details page"
@@ -13174,6 +13194,10 @@
   "chIROf": {
     "defaultMessage": "Tools",
     "description": "MCP compare tools heading"
+  },
+  "ciWDpZ": {
+    "defaultMessage": "Latest version: {version}",
+    "description": "The latest resolved version in the Agent Plugin header"
   },
   "ckRx1h": {
     "defaultMessage": "{column} (descending)",
@@ -13947,10 +13971,6 @@
     "defaultMessage": "Created:",
     "description": "Label for created date"
   },
-  "evp+Dn": {
-    "defaultMessage": "Read more",
-    "description": "Expands a long skill description"
-  },
   "ew8ReB": {
     "defaultMessage": "Max Input Tokens",
     "description": "Table header for max input tokens"
@@ -13986,6 +14006,10 @@
   "f0MCzt": {
     "defaultMessage": "Mark resolved",
     "description": "Experiment issue resolve action"
+  },
+  "f15lBR": {
+    "defaultMessage": "Kind:",
+    "description": "Agent Plugin version kind label"
   },
   "f3Ck6m": {
     "defaultMessage": "Total tokens",
@@ -14066,6 +14090,10 @@
   "fKx4kG": {
     "defaultMessage": "Aggregation: {value}",
     "description": "Experiment page > group by runs control > current aggregation function tooltip"
+  },
+  "fLaH6y": {
+    "defaultMessage": "Load more versions",
+    "description": "Button to load the next page of Agent Plugin versions"
   },
   "fMDibn": {
     "defaultMessage": "Optional. Set an experiment-specific archival retention override. Leave blank to inherit the workspace or server default.",
@@ -15615,6 +15643,10 @@
     "defaultMessage": "Weekly",
     "description": "Budget reset period of 1 week"
   },
+  "jVa5EP": {
+    "defaultMessage": "Updated at: {timestamp}",
+    "description": "The last update timestamp in the Agent Plugin header"
+  },
   "jW3Cwp": {
     "defaultMessage": "User",
     "description": "Trace filter field: user"
@@ -16830,10 +16862,6 @@
   "nAJlQl": {
     "defaultMessage": "Deprecated",
     "description": "Deprecated status option in create MCP server modal"
-  },
-  "nAZXwf": {
-    "defaultMessage": "Show less",
-    "description": "Collapses a long skill description"
   },
   "nAhHpm": {
     "defaultMessage": "Cancel",
@@ -19623,6 +19651,10 @@
     "defaultMessage": "Enter an expectation name",
     "description": "Placeholder for the expectation name typeahead"
   },
+  "w+oF0R": {
+    "defaultMessage": "Aliases:",
+    "description": "Label for aliases in the Agent Plugin header"
+  },
   "w/sljb": {
     "defaultMessage": "Sort descending",
     "description": "Label for the sort descending button in the logged model list page"
@@ -20742,6 +20774,10 @@
   "zLvFyW": {
     "defaultMessage": "Filter value",
     "description": "Aria label for the trace filter value selector"
+  },
+  "zMQt6f": {
+    "defaultMessage": "Packaged",
+    "description": "Kind of a plugin made from a package"
   },
   "zMhOr3": {
     "defaultMessage": "Cancel",
