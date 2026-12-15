@@ -3629,6 +3629,27 @@ class SqlAlchemyStore(
         return scorer if scorer is not None and scorer.scorer_name == name else None
 
     @staticmethod
+    def _validate_online_scorer(scorer_name: str, serialized_scorer: str) -> None:
+        """Raise if automatic evaluation can't run this serialized scorer."""
+        serialized_data = json.loads(serialized_scorer)
+        # The register handler rejects these options, but versions stored before it did can still
+        # carry them, and online scoring skips such scorers.
+        try:
+            _validate_scorer_destination_options(serialized_data, show_value=False)
+        except MlflowException as e:
+            raise MlflowException(
+                f"Scorer '{scorer_name}' cannot be used for automatic evaluation: "
+                f"{e.message} Register a new version of the scorer without these options.",
+                INVALID_PARAMETER_VALUE,
+            ) from None
+        # Without job containers, a custom scorer gets the judge checks, so it keeps the "does not
+        # use a gateway model" error on servers that do not run custom scorers.
+        if _serialized_scorer_is_custom_code(serialized_data) and container_scoring_enabled():
+            SqlAlchemyStore._validate_online_custom_scorer(scorer_name, serialized_data)
+        else:
+            SqlAlchemyStore._validate_online_judge(scorer_name, serialized_scorer)
+
+    @staticmethod
     def _validate_online_judge(scorer_name: str, serialized_scorer: str) -> None:
         serialized_data = json.loads(serialized_scorer)
         model = extract_model_from_serialized_scorer(serialized_data)
@@ -3765,28 +3786,9 @@ class SqlAlchemyStore(
                 .order_by(SqlScorerVersion.scorer_version.desc())
                 .first()
             )
+            # Disabling (a zero sample rate) is always allowed so any scorer can be turned off.
             if latest_version is not None and sample_rate > 0:
-                serialized_data = json.loads(latest_version.serialized_scorer)
-                # The register handler rejects these options, but versions stored before it did
-                # can still carry them, and online scoring skips such scorers. Disabling (a zero
-                # sample rate) is still allowed so such a scorer can be turned off.
-                try:
-                    _validate_scorer_destination_options(serialized_data, show_value=False)
-                except MlflowException as e:
-                    raise MlflowException(
-                        f"Scorer '{scorer_name}' cannot be used for automatic evaluation: "
-                        f"{e.message} Register a new version of the scorer without these options.",
-                        INVALID_PARAMETER_VALUE,
-                    ) from None
-                # Without job containers, a custom scorer gets the judge checks, so it keeps the
-                # "does not use a gateway model" error on servers that do not run custom scorers.
-                if (
-                    _serialized_scorer_is_custom_code(serialized_data)
-                    and container_scoring_enabled()
-                ):
-                    self._validate_online_custom_scorer(scorer_name, serialized_data)
-                else:
-                    self._validate_online_judge(scorer_name, latest_version.serialized_scorer)
+                self._validate_online_scorer(scorer_name, latest_version.serialized_scorer)
 
             # Delete existing online configs for this scorer
             session.query(SqlOnlineScoringConfig).filter(

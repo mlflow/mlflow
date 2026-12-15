@@ -8,6 +8,9 @@ MAX_LOOKBACK_MS = 60 * 60 * 1000
 # Maximum traces to include in a single scoring job
 MAX_TRACES_PER_JOB = 500
 
+# Maximum traces a dry run of a scorer scores
+MAX_DRY_RUN_TRACES = 20
+
 # Maximum sessions to include in a single scoring job
 MAX_SESSIONS_PER_JOB = 100
 
