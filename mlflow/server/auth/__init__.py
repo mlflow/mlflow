@@ -4879,7 +4879,9 @@ def validate_can_create_logged_model():
     msg = _get_request_message(CreateLoggedModel())
     if not _authorize_create_in_experiment(msg.experiment_id, RESOURCE_TYPE_LOGGED_MODEL):
         return False
-    return not msg.source_run_id or _authorize_run_id(msg.source_run_id, "read")
+    # Naming a run as the model's source records the model as that run's output, which
+    # `LogOutputs` only allows a user who can update the run.
+    return not msg.source_run_id or _authorize_run_id(msg.source_run_id, "update")
 
 
 def _assessment_trace_context(trace_id: str) -> "tuple[tuple[str, str], str] | None":

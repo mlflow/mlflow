@@ -1565,6 +1565,67 @@ def test_create_model_version_accepts_missing_registered_model_lineage(
     assert _create_model_version().status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("request_lineage", "model_source_run_id", "status_code"),
+    [
+        ({"run_id": "source-run"}, "source-run", 200),
+        ({}, "source-run", 200),
+        ({"run_id": ""}, "source-run", 200),
+        ({}, None, 200),
+        ({"run_id": "other-run"}, "source-run", 400),
+        ({"run_id": "other-run"}, None, 400),
+    ],
+)
+def test_create_model_version_binds_run_id_to_logged_model_source_run(
+    mock_get_request_message,
+    mock_model_registry_store,
+    mock_tracking_store,
+    request_lineage,
+    model_source_run_id,
+    status_code,
+):
+    model_id = f"m-{uuid.uuid4().hex}"
+    mock_get_request_message.return_value = CreateModelVersion(
+        name="model", source=f"models:/{model_id}", model_id=model_id, **request_lineage
+    )
+    mock_tracking_store.get_logged_model.return_value.source_run_id = model_source_run_id
+    mock_model_registry_store.create_model_version.return_value = ModelVersion(
+        name="model", version="1", creation_timestamp=123
+    )
+
+    response = _create_model_version()
+
+    assert response.status_code == status_code
+    if status_code == 400:
+        assert "run_id request parameter must identify" in response.get_json()["message"]
+        mock_tracking_store.get_logged_model.assert_called_once_with(model_id)
+        mock_model_registry_store.create_model_version.assert_not_called()
+    else:
+        mock_model_registry_store.create_model_version.assert_called_once()
+
+
+def test_create_model_version_binds_run_id_for_proxied_logged_model_source(
+    mock_get_request_message, mock_model_registry_store, mock_tracking_store
+):
+    model_id = f"m-{uuid.uuid4().hex}"
+    root = f"mlflow-artifacts:/1/models/{model_id}/artifacts"
+    mock_get_request_message.return_value = CreateModelVersion(
+        name="model", source=f"{root}/model", model_id=model_id, run_id="other-run"
+    )
+    mock_tracking_store.get_logged_model.return_value.artifact_location = root
+    mock_tracking_store.get_logged_model.return_value.source_run_id = "source-run"
+    mock_model_registry_store.create_model_version.return_value = ModelVersion(
+        name="model", version="1", creation_timestamp=123
+    )
+
+    response = _create_model_version()
+
+    assert response.status_code == 400
+    assert "run_id request parameter must identify" in response.get_json()["message"]
+    mock_tracking_store.get_logged_model.assert_called_with(model_id)
+    mock_model_registry_store.create_model_version.assert_not_called()
+
+
 @pytest.mark.parametrize("source", ["models:/source-prompt/7", "models:/source-prompt@champion"])
 def test_create_model_version_rejects_prompt_source(
     mock_get_request_message, mock_model_registry_store, source
