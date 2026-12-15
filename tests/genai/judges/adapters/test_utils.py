@@ -263,7 +263,7 @@ def test_send_chat_request_raises_the_original_error_when_fallback_does_not_answ
     assert exc_info.value.status_code == 404
     assert exc_info.value.message == "no such route"
     assert exc_info.value.endpoint == BASE_URL
-    assert exc_info.value.fallback_failure == expected_failure
+    assert exc_info.value.other_url_failure == expected_failure
     assert confirmed_endpoints == {}
 
 
@@ -285,6 +285,86 @@ def test_send_chat_request_tries_fallback_once_per_call_and_keeps_retrying_endpo
     assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): BASE_URL}
 
 
+def test_send_chat_request_retries_fallback_when_base_url_is_not_an_endpoint(
+    confirmed_endpoints,
+):
+    outcomes = {
+        BASE_URL: [_response(404, "not found")],
+        FALLBACK_URL: [
+            _response(503, "busy"),
+            _response(429, "slow"),
+            _response(200, CHAT_RESPONSE),
+        ],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+    ):
+        assert _send(num_retries=3) == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, FALLBACK_URL, FALLBACK_URL]
+    assert mock_sleep.call_count == 2
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+def test_send_chat_request_raises_fallback_error_when_its_retries_run_out(confirmed_endpoints):
+    outcomes = {
+        BASE_URL: [_response(405, "method not allowed")],
+        FALLBACK_URL: [_response(503, "busy")],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises(ChatCompletionError, match="busy") as exc_info,
+    ):
+        _send(num_retries=2)
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, FALLBACK_URL, FALLBACK_URL]
+    assert mock_sleep.call_count == 2
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.endpoint == FALLBACK_URL
+    assert exc_info.value.other_url_failure == f"{BASE_URL} returned HTTP 405"
+    assert confirmed_endpoints == {}
+
+
+def test_send_chat_request_keeps_trying_fallback_while_both_urls_fail_transiently(
+    confirmed_endpoints,
+):
+    outcomes = {
+        BASE_URL: [_response(503, "busy")],
+        FALLBACK_URL: [_response(503, "busy"), _response(200, CHAT_RESPONSE)],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+    ):
+        assert _send(num_retries=3) == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, BASE_URL, FALLBACK_URL]
+    mock_sleep.assert_called_once()
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+def test_send_chat_request_does_not_retry_fallback_when_endpoint_rejects_the_request(
+    confirmed_endpoints,
+):
+    outcomes = {
+        BASE_URL: [_response(401, {"error": {"message": "bad key"}})],
+        FALLBACK_URL: [_response(503, "busy")],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises(ChatCompletionError, match="bad key") as exc_info,
+    ):
+        _send(num_retries=3)
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    mock_sleep.assert_not_called()
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.other_url_failure == f"{FALLBACK_URL} returned HTTP 503"
+
+
 def test_send_chat_request_does_not_try_fallback_after_endpoint_has_answered(
     confirmed_endpoints,
 ):
@@ -295,7 +375,7 @@ def test_send_chat_request_does_not_try_fallback_after_endpoint_has_answered(
             _send()
 
     assert _called_urls(mock_post) == [BASE_URL, BASE_URL]
-    assert exc_info.value.fallback_failure is None
+    assert exc_info.value.other_url_failure is None
 
 
 def test_send_chat_request_adopts_fallback_that_rejects_the_payload(confirmed_endpoints):

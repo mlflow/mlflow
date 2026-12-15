@@ -705,8 +705,8 @@ class GatewayAdapter(BaseJudgeAdapter):
                         message += (
                             f" (request to {redact_url(e.endpoint)} returned HTTP {e.status_code}"
                         )
-                        if e.fallback_failure:
-                            message += f"; {e.fallback_failure}"
+                        if e.other_url_failure:
+                            message += f"; {e.other_url_failure}"
                         message += ")"
 
                     raise MlflowException(message, error_code=error_code) from e
