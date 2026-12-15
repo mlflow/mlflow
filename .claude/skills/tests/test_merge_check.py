@@ -492,7 +492,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     verdicts = tmp_path / "verdicts"
     verdicts.mkdir()
     (verdicts / f"{entry['name']}.json").write_text(
-        json.dumps({"merge": True, "rationale": "Small fix.\nCovers <input> and @example."})
+        json.dumps({"merge": True, "rationale": "Fix `x`.\nCovers <input> and @example."})
     )
     gh.assert_called_once_with(*issue.args)
     gh.reset_mock()
@@ -533,7 +533,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
             assert body == (
                 f"✅ Enabled auto-merge for {head} ([workflow run]"
                 "(https://github.com/mlflow/mlflow/actions/runs/456/attempts/2?pr=123)).\n\n"
-                "<p>Small fix.<br>Covers &lt;input&gt; and &#64;example.</p>"
+                "Fix `x`.\nCovers &lt;input&gt; and &#64;example."
             )
         else:
             status = "Would enable auto-merge"

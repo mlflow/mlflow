@@ -424,10 +424,10 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
                 return "This revision was removed from the merge queue."
     if os.environ.get("AUTO_MERGE") != "true":
         return "Would enable auto-merge for the assessed commit."
-    text = "<br>".join(html.escape(rationale).replace("@", "&#64;").splitlines())
+    text = html.escape(rationale, quote=False).replace("@", "&#64;")
     head = entry["head"]
     run_url = f"{os.environ['RUN_URL']}?pr={number}"
-    comment = f"✅ Enabled auto-merge for {head} ([workflow run]({run_url})).\n\n<p>{text}</p>"
+    comment = f"✅ Enabled auto-merge for {head} ([workflow run]({run_url})).\n\n{text}"
     gh("pr", "merge", number, "--repo", REPO, "--auto", "--match-head-commit", head)
     try:
         gh(
