@@ -300,6 +300,45 @@ def test_alias_lookup_does_not_override_default_workspace_for_concurrent_calls()
     assert observed_workspaces == ["team-b", "team-a"]
 
 
+@pytest.mark.parametrize(
+    ("current_workspace", "workspace", "sent_workspace"),
+    [
+        (None, None, None),
+        # A server with workspaces disabled rejects any workspace it is sent, even "default".
+        (None, "default", None),
+        (None, "team-a", "team-a"),
+        ("team-a", None, "team-a"),
+        ("team-a", "default", "default"),
+    ],
+)
+def test_alias_lookup_sends_workspace_only_when_it_differs_from_current(
+    current_workspace, workspace, sent_workspace
+):
+    resolved_workspace = workspace or current_workspace or "default"
+    sent_workspaces = []
+
+    def get_skill_version_by_alias(**_):
+        sent_workspaces.append(get_request_workspace())
+        return SkillVersion(name="code-review", version=7, workspace=resolved_workspace)
+
+    with (
+        WorkspaceContext(current_workspace) if current_workspace else nullcontext(),
+        mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls,
+    ):
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = (
+            get_skill_version_by_alias
+        )
+        assert resolve_skill_alias(
+            name="code-review",
+            alias="production",
+            organization="acme",
+            workspace=workspace,
+            cache_ttl_seconds=0,
+        ) == (7, resolved_workspace)
+
+    assert sent_workspaces == [sent_workspace]
+
+
 @skip_when_testing_trace_sdk
 @pytest.mark.parametrize("workspaces_enabled", [False, True], ids=["disabled", "enabled"])
 def test_alias_lookup_validates_registry_workspace(tmp_path, monkeypatch, workspaces_enabled):

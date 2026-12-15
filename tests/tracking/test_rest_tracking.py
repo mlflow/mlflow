@@ -2802,6 +2802,25 @@ def test_search_traces(mlflow_client):
     assert traces.token is None
 
 
+def test_link_skill_alias_with_default_workspace_on_server_without_workspaces(mlflow_client):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    mlflow_client.create_skill(name="code-review")
+    mlflow_client.create_skill_version(name="code-review", source="https://example.com/skills.git")
+    mlflow_client.set_skill_alias(name="code-review", alias="production", version=1)
+
+    with mlflow.start_span("review") as span:
+        span.link_skill(
+            name="code-review", alias="production", workspace="default", cache_ttl_seconds=0
+        )
+        with pytest.raises(MlflowException, match="does not support workspaces"):
+            span.link_skill(
+                name="code-review", alias="production", workspace="team-b", cache_ttl_seconds=0
+            )
+
+    assert span.get_attribute(SpanAttributeKey.SKILL_VERSION) == 1
+    assert span.get_attribute(SpanAttributeKey.SKILL_WORKSPACE) == "default"
+
+
 def test_search_traces_by_skill_via_rest(mlflow_client):
     mlflow.set_tracking_uri(mlflow_client.tracking_uri)
     experiment_id = mlflow_client.create_experiment("search traces by skill")

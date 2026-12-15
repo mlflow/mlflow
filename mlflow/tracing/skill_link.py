@@ -106,12 +106,12 @@ def resolve_skill_alias(
             error_code=INVALID_PARAMETER_VALUE,
         )
 
-    resolved_workspace = resolve_entity_workspace_name(workspace)
-    WorkspaceNameValidator.validate(resolved_workspace)
+    skill_workspace = resolve_entity_workspace_name(workspace)
+    WorkspaceNameValidator.validate(skill_workspace)
     tracking_uri = mlflow.get_tracking_uri()
     cache_key = SkillAliasCacheKey(
         tracking_namespace=_get_skill_cache_namespace(tracking_uri),
-        workspace=resolved_workspace,
+        workspace=skill_workspace,
         organization=organization,
         name=name,
         alias=alias,
@@ -119,23 +119,26 @@ def resolve_skill_alias(
     cache = SkillAliasCache.get_instance()
     if cache_ttl_seconds > 0:
         if cached := cache.get(cache_key, cache_ttl_seconds):
-            return cached.version, resolved_workspace
+            return cached.version, skill_workspace
 
-    workspace_context = (
-        ServerWorkspaceContext(resolved_workspace) if workspace is not None else nullcontext()
-    )
-    with workspace_context:
+    # A skill version can live in a workspace other than the client's own.
+    client_workspace = resolve_entity_workspace_name(None)
+    if skill_workspace != client_workspace:
+        skill_version_workspace_context = ServerWorkspaceContext(skill_workspace)
+    else:
+        skill_version_workspace_context = nullcontext()
+    with skill_version_workspace_context:
         # `TracingClient` rather than `MlflowClient`, which the mlflow-tracing package lacks.
         skill_version = TracingClient(tracking_uri).store.get_skill_version_by_alias(
             name=name, alias=alias, organization=organization
         )
 
-    if skill_version.workspace != resolved_workspace:
+    if skill_version.workspace != skill_workspace:
         raise MlflowException.invalid_parameter_value(
             f"Skill alias '{alias}' resolved to workspace '{skill_version.workspace}', "
-            f"but workspace '{resolved_workspace}' was requested."
+            f"but workspace '{skill_workspace}' was requested."
         )
 
     if cache_ttl_seconds > 0:
         cache.set(cache_key, skill_version, cache_ttl_seconds)
-    return skill_version.version, resolved_workspace
+    return skill_version.version, skill_workspace
